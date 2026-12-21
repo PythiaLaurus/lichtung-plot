@@ -12,9 +12,10 @@ pub(crate) use axes::{
     SharedUnit,
 };
 pub(crate) use colors::{
-    channel_guides_visible, local_category_count, prepare_panel_categorical_colors,
-    prepare_panel_categorical_colors_over, CategoricalBinding, CategoricalDomainSource,
-    CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
+    channel_guides_visible, local_category_count, member_categorical_conditions,
+    prepare_panel_categorical_colors, prepare_panel_categorical_colors_over,
+    prepare_scope_categorical_colors, prepare_shared_legend_categorical_colors, CategoricalBinding,
+    CategoricalDomainSource, CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
 };
 pub(crate) use policy::{
     ContinuousMaterialization, FacetEdges, GutterOwner, LinkedAxis, PlotScopePolicy,
@@ -61,6 +62,8 @@ pub(crate) struct EffectiveScaleOverrides {
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::scales::CategoricalColorScale>,
     >,
+    pub(crate) categorical_opaque_point_fills:
+        std::collections::HashSet<crate::scales::resolve::SharedScaleKey>,
     pub(crate) continuous_scales: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::scales::ContinuousColorScale>,
@@ -120,6 +123,26 @@ impl EffectiveScaleOverrides {
         self.categorical_scales
             .get(&(slot, channel, component))
             .map(std::sync::Arc::as_ref)
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_opaque_point_fill(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> bool {
+        self.categorical_opaque_point_fills
+            .contains(&(slot, channel, component))
+    }
+
+    #[must_use]
+    pub(crate) fn primary_categorical_opaque_point_fill(&self) -> bool {
+        self.categorical_opaque_point_fills
+            .iter()
+            .any(|(slot, _, component)| {
+                *slot == crate::elements::LayerSlot::Primary && component.is_none()
+            })
     }
 
     #[must_use]
@@ -335,6 +358,10 @@ impl EffectiveScaleOverrides {
                             out.categorical_scales
                                 .insert((*slot, *ch, *comp), std::sync::Arc::clone(scale));
                         }
+                        if reconciled.categorical_full_opaque_point_fill(gid) {
+                            out.categorical_opaque_point_fills
+                                .insert((*slot, *ch, *comp));
+                        }
                     }
                 }
             }
@@ -380,6 +407,12 @@ impl EffectiveScaleOverrides {
             if *slot == target {
                 out.categorical_scales
                     .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
+            }
+        }
+        for &(slot, ch, comp) in &self.categorical_opaque_point_fills {
+            if slot == target {
+                out.categorical_opaque_point_fills
+                    .insert((primary, ch, comp));
             }
         }
         for ((slot, ch, comp), scale) in &self.continuous_scales {
@@ -1006,6 +1039,7 @@ impl<'src> PlotRegistrationBuild<'src> {
             binding.install_shared(
                 self.scope.scales.primary_categorical_scale_arc().cloned(),
                 self.scope.scales.primary_categorical_order().cloned(),
+                self.scope.scales.primary_categorical_opaque_point_fill(),
             );
         }
         Ok(())

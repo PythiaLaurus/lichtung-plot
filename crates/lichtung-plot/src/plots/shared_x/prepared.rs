@@ -870,11 +870,17 @@ pub(crate) fn prepare_independent(
         resources.frame.as_deref(),
     )?;
     let mut reconciled_scales = reconcile_independent_scales(source, appearance, 0)?;
-    reconciled_scales.resolve_categorical_defaults(|_| {
-        Some(crate::theme::CategoricalColorScale::from_palette(
-            appearance.color_scales().get_qualitative().clone(),
-        ))
-    })?;
+    reconciled_scales.resolve_categorical_defaults(
+        |_| {
+            Some(crate::scales::resolve::CategoricalMount {
+                plot: source,
+                theme: appearance,
+                shared_guide_theme: None,
+                guide_hidden: false,
+            })
+        },
+        resources,
+    )?;
     prepare_registered(panels, composition, resources, (&reconciled_scales, 0))?;
     if source.has_facets() {
         finish_facets(panels, resources)?;

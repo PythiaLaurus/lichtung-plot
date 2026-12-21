@@ -314,7 +314,42 @@ pub(crate) struct Background {
     mixed: bool,
 }
 
+fn normalize_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
+    }
+}
+
 impl Background {
+    pub(super) fn normalize(self) -> Self {
+        Self {
+            linear: self.linear.map(normalize_zero),
+            encoded: self.encoded.map(normalize_zero),
+            mixed: self.mixed,
+        }
+    }
+
+    pub(super) fn cmp_canonical(self, other: Self) -> std::cmp::Ordering {
+        let left = self.normalize();
+        let right = other.normalize();
+        left.mixed
+            .cmp(&right.mixed)
+            .then_with(|| {
+                left.linear[0]
+                    .total_cmp(&right.linear[0])
+                    .then_with(|| left.linear[1].total_cmp(&right.linear[1]))
+                    .then_with(|| left.linear[2].total_cmp(&right.linear[2]))
+            })
+            .then_with(|| {
+                left.encoded[0]
+                    .total_cmp(&right.encoded[0])
+                    .then_with(|| left.encoded[1].total_cmp(&right.encoded[1]))
+                    .then_with(|| left.encoded[2].total_cmp(&right.encoded[2]))
+            })
+    }
+
     pub(super) fn surface(backdrop: OpaqueColor, canvas: Color, panel: Color) -> Self {
         match (panel.get_alpha(), canvas.get_alpha()) {
             (1.0, _) => Self::solid(panel),

@@ -1,6 +1,6 @@
-//! Selection for automatic, independently mapped categorical point colors.
+//! Selection for automatic categorical colors across one or more structural conditions.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use super::{
     candidate_lab, Oklab, PaletteCharacter, CHROMA_BANDS, EXHAUSTED_PALETTE, HUE_DIRECTIONS,
@@ -23,22 +23,81 @@ const RING_CAPACITY: usize = HUE_DIRECTIONS * LIGHTNESS_BANDS.len() * CHROMA_BAN
 type Coordinates = [Oklab; CONDITIONS];
 
 #[derive(Clone, Debug)]
+enum CandidateCoordinates {
+    /// Every condition produced the same visible RGB8 pixel (for example a single
+    /// condition or multiple opaque backgrounds), so CVD simulation runs once.
+    Uniform(Coordinates),
+    /// Multiple distinct visible RGB8 pixels across conditions; each unique pixel
+    /// is simulated once and indexed per condition for exact same-condition comparison.
+    Varying {
+        unique: Box<[Coordinates]>,
+        by_condition: Box<[usize]>,
+    },
+}
+
+fn include_pair(minima: &mut [f64; CONDITIONS], actual: &Coordinates, prior: &Coordinates) {
+    for ((actual, prior), minimum) in actual.iter().zip(prior).zip(minima) {
+        let dl = actual.l - prior.l;
+        let da = actual.a - prior.a;
+        let db = actual.b - prior.b;
+        *minimum = minimum.min(dl * dl + da * da + db * db);
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Candidate {
     rgb: OpaqueColor,
     seed_slot: Option<usize>,
-    coordinates: Coordinates,
+    coordinates: CandidateCoordinates,
     minima: [f64; CONDITIONS],
     visibility: f64,
     used: bool,
 }
 
 impl Candidate {
-    fn include(&mut self, prior: &Coordinates) {
-        for ((actual, prior), minimum) in self.coordinates.iter().zip(prior).zip(&mut self.minima) {
-            let dl = actual.l - prior.l;
-            let da = actual.a - prior.a;
-            let db = actual.b - prior.b;
-            *minimum = minimum.min(dl * dl + da * da + db * db);
+    fn include(&mut self, prior: &CandidateCoordinates) -> usize {
+        match (&self.coordinates, prior) {
+            (CandidateCoordinates::Uniform(actual), CandidateCoordinates::Uniform(prior)) => {
+                include_pair(&mut self.minima, actual, prior);
+                1
+            }
+            (
+                CandidateCoordinates::Uniform(actual),
+                CandidateCoordinates::Varying { unique, .. },
+            ) => {
+                for prior in unique {
+                    include_pair(&mut self.minima, actual, prior);
+                }
+                unique.len()
+            }
+            (
+                CandidateCoordinates::Varying { unique, .. },
+                CandidateCoordinates::Uniform(prior),
+            ) => {
+                for actual in unique {
+                    include_pair(&mut self.minima, actual, prior);
+                }
+                unique.len()
+            }
+            (
+                CandidateCoordinates::Varying {
+                    unique: actual_unique,
+                    by_condition: actual_map,
+                },
+                CandidateCoordinates::Varying {
+                    unique: prior_unique,
+                    by_condition: prior_map,
+                },
+            ) => {
+                for (&actual_idx, &prior_idx) in actual_map.iter().zip(prior_map.iter()) {
+                    include_pair(
+                        &mut self.minima,
+                        &actual_unique[actual_idx],
+                        &prior_unique[prior_idx],
+                    );
+                }
+                actual_map.len()
+            }
         }
     }
 
@@ -57,41 +116,82 @@ impl Candidate {
 struct Pool {
     candidates: Vec<Candidate>,
     indices: HashMap<OpaqueColor, usize>,
-    selected: Vec<Coordinates>,
-    conditions: CategoricalConditions,
+    selected: Vec<CandidateCoordinates>,
+    conditions: Vec<CategoricalConditions>,
     observers: [Observer; OBSERVERS],
     #[cfg(test)]
     comparisons: usize,
+    #[cfg(test)]
+    cvd_simulations: usize,
 }
 
 impl Pool {
-    fn admit(&mut self, rgb: OpaqueColor, seed_slot: Option<usize>) -> Result<usize> {
-        if let Some(index) = self.indices.get(&rgb) {
-            return Ok(*index);
-        }
-        let (contrast, pixel) = self.conditions.sample(rgb)?;
+    fn simulate_pixel(&mut self, pixel: [u8; 3]) -> Result<Coordinates> {
         let ordinary = Oklab::from_rgb((pixel[0], pixel[1], pixel[2]))?;
         let mut coordinates = [ordinary; CONDITIONS];
         for (lab, observer) in coordinates[1..].iter_mut().zip(&self.observers) {
             let [r, g, b] = observer.rgb(pixel)?;
             *lab = Oklab::from_rgb((r, g, b))?;
         }
+        #[cfg(test)]
+        {
+            self.cvd_simulations += 1;
+        }
+        Ok(coordinates)
+    }
+
+    fn admit(&mut self, rgb: OpaqueColor, seed_slot: Option<usize>) -> Result<usize> {
+        if let Some(index) = self.indices.get(&rgb) {
+            return Ok(*index);
+        }
+        let mut min_ratio = f64::INFINITY;
+        let mut unique_pixels: Vec<[u8; 3]> = Vec::new();
+        let mut by_condition: Vec<usize> = Vec::new();
+        crate::data::source::reserve_source(&mut by_condition, self.conditions.len())?;
+        for &condition in &self.conditions {
+            let (contrast, pixel) = condition.sample(rgb)?;
+            min_ratio = min_ratio.min(contrast);
+            let slot = if let Some(existing) = unique_pixels.iter().position(|&p| p == pixel) {
+                existing
+            } else {
+                crate::data::source::reserve_source(&mut unique_pixels, 1)?;
+                let idx = unique_pixels.len();
+                unique_pixels.push(pixel);
+                idx
+            };
+            by_condition.push(slot);
+        }
+        let coordinates = if unique_pixels.len() == 1 {
+            CandidateCoordinates::Uniform(self.simulate_pixel(unique_pixels[0])?)
+        } else {
+            let mut unique = Vec::new();
+            crate::data::source::reserve_source(&mut unique, unique_pixels.len())?;
+            for pixel in unique_pixels {
+                unique.push(self.simulate_pixel(pixel)?);
+            }
+            CandidateCoordinates::Varying {
+                unique: unique.into_boxed_slice(),
+                by_condition: by_condition.into_boxed_slice(),
+            }
+        };
         let mut candidate = Candidate {
             rgb,
             seed_slot,
             coordinates,
             minima: [f64::INFINITY; CONDITIONS],
-            visibility: (contrast / TARGET).min(1.0),
+            visibility: (min_ratio / TARGET).min(1.0),
             used: false,
         };
         for chunk in self.selected.chunks(CHUNK) {
             crate::operation::check()?;
             for prior in chunk {
-                candidate.include(prior);
-            }
-            #[cfg(test)]
-            {
-                self.comparisons += chunk.len();
+                let count = candidate.include(prior);
+                #[cfg(test)]
+                {
+                    self.comparisons += count;
+                }
+                #[cfg(not(test))]
+                let _ = count;
             }
         }
         self.indices
@@ -121,8 +221,8 @@ impl Pool {
                 let rank = candidate.rank();
                 if best.is_none_or(
                     |(best_index, best_rank)| match rank.partial_cmp(&best_rank) {
-                        Some(std::cmp::Ordering::Greater) => true,
-                        Some(std::cmp::Ordering::Equal) => index < best_index,
+                        Some(Ordering::Greater) => true,
+                        Some(Ordering::Equal) => index < best_index,
                         _ => false,
                     },
                 ) {
@@ -154,7 +254,7 @@ impl Pool {
     fn select(&mut self, index: usize) -> Result<OpaqueColor> {
         let candidate = &mut self.candidates[index];
         candidate.used = true;
-        let coordinates = candidate.coordinates;
+        let coordinates = candidate.coordinates.clone();
         let rgb = candidate.rgb;
         crate::data::source::reserve_source(&mut self.selected, 1)?;
         self.selected.push(coordinates);
@@ -167,11 +267,13 @@ impl Pool {
             crate::operation::check()?;
             for candidate in chunk {
                 if !candidate.used {
-                    candidate.include(selected);
+                    let count = candidate.include(selected);
                     #[cfg(test)]
                     {
-                        self.comparisons += 1;
+                        self.comparisons += count;
                     }
+                    #[cfg(not(test))]
+                    let _ = count;
                 }
             }
         }
@@ -201,10 +303,62 @@ fn hue_alternatives(lab: Oklab) -> impl Iterator<Item = Result<OpaqueColor>> {
         )
 }
 
+fn norm_f64(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
+    }
+}
+
+fn cmp_opt_bg(left: Option<Background>, right: Option<Background>) -> Ordering {
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(a), Some(b)) => a.cmp_canonical(b),
+    }
+}
+
+fn cmp_opt_f64(left: Option<f64>, right: Option<f64>) -> Ordering {
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(a), Some(b)) => norm_f64(a).total_cmp(&norm_f64(b)),
+    }
+}
+
+fn cmp_opt_pair(left: Option<(f64, f64)>, right: Option<(f64, f64)>) -> Ordering {
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some((a0, a1)), Some((b0, b1))) => norm_f64(a0)
+            .total_cmp(&norm_f64(b0))
+            .then_with(|| norm_f64(a1).total_cmp(&norm_f64(b1))),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CategoricalBackgrounds {
     pub(crate) surface: Background,
     pub(crate) key: Option<Background>,
+}
+
+impl CategoricalBackgrounds {
+    fn normalize(self) -> Self {
+        Self {
+            surface: self.surface.normalize(),
+            key: self.key.map(Background::normalize),
+        }
+    }
+
+    fn cmp_canonical(self, other: Self) -> Ordering {
+        self.surface
+            .cmp_canonical(other.surface)
+            .then_with(|| cmp_opt_bg(self.key, other.key))
+    }
 }
 
 /// The meaning and nominal size of the paint are part of the palette key.
@@ -230,6 +384,108 @@ pub(crate) enum CategoricalUse {
     },
 }
 
+impl CategoricalUse {
+    fn normalize(self) -> Self {
+        match self {
+            Self::Point { alpha, radius } => Self::Point {
+                alpha: norm_f64(alpha),
+                radius: norm_f64(radius),
+            },
+            Self::Area {
+                alpha,
+                legend_alpha,
+                breadth,
+            } => Self::Area {
+                alpha: norm_f64(alpha),
+                legend_alpha: norm_f64(legend_alpha),
+                breadth: norm_f64(breadth),
+            },
+            Self::Line {
+                alpha,
+                width,
+                band_alpha,
+                marker,
+                legend_alpha,
+                legend_band_alpha,
+            } => Self::Line {
+                alpha: norm_f64(alpha),
+                width: norm_f64(width),
+                band_alpha: band_alpha.map(norm_f64),
+                marker: marker.map(|(a, r)| (norm_f64(a), norm_f64(r))),
+                legend_alpha: norm_f64(legend_alpha),
+                legend_band_alpha: legend_band_alpha.map(norm_f64),
+            },
+        }
+    }
+
+    const fn discriminant(self) -> u8 {
+        match self {
+            Self::Point { .. } => 0,
+            Self::Area { .. } => 1,
+            Self::Line { .. } => 2,
+        }
+    }
+
+    fn cmp_canonical(self, other: Self) -> Ordering {
+        self.discriminant()
+            .cmp(&other.discriminant())
+            .then_with(|| match (self, other) {
+                (
+                    Self::Point {
+                        alpha: a0,
+                        radius: r0,
+                    },
+                    Self::Point {
+                        alpha: a1,
+                        radius: r1,
+                    },
+                ) => norm_f64(a0)
+                    .total_cmp(&norm_f64(a1))
+                    .then_with(|| norm_f64(r0).total_cmp(&norm_f64(r1))),
+                (
+                    Self::Area {
+                        alpha: a0,
+                        legend_alpha: la0,
+                        breadth: b0,
+                    },
+                    Self::Area {
+                        alpha: a1,
+                        legend_alpha: la1,
+                        breadth: b1,
+                    },
+                ) => norm_f64(a0)
+                    .total_cmp(&norm_f64(a1))
+                    .then_with(|| norm_f64(la0).total_cmp(&norm_f64(la1)))
+                    .then_with(|| norm_f64(b0).total_cmp(&norm_f64(b1))),
+                (
+                    Self::Line {
+                        alpha: a0,
+                        width: w0,
+                        band_alpha: ba0,
+                        marker: m0,
+                        legend_alpha: key0,
+                        legend_band_alpha: band_key0,
+                    },
+                    Self::Line {
+                        alpha: a1,
+                        width: w1,
+                        band_alpha: ba1,
+                        marker: m1,
+                        legend_alpha: key1,
+                        legend_band_alpha: band_key1,
+                    },
+                ) => norm_f64(a0)
+                    .total_cmp(&norm_f64(a1))
+                    .then_with(|| norm_f64(w0).total_cmp(&norm_f64(w1)))
+                    .then_with(|| cmp_opt_f64(ba0, ba1))
+                    .then_with(|| cmp_opt_pair(m0, m1))
+                    .then_with(|| norm_f64(key0).total_cmp(&norm_f64(key1)))
+                    .then_with(|| cmp_opt_f64(band_key0, band_key1)),
+                _ => Ordering::Equal,
+            })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CategoricalConditions {
     pub(crate) backgrounds: CategoricalBackgrounds,
@@ -238,6 +494,28 @@ pub(crate) struct CategoricalConditions {
 }
 
 impl CategoricalConditions {
+    fn normalize(self) -> Self {
+        Self {
+            backgrounds: self.backgrounds.normalize(),
+            alternate_key: self.alternate_key.map(Background::normalize),
+            usage: self.usage.normalize(),
+        }
+    }
+
+    fn cmp_canonical(&self, other: &Self) -> Ordering {
+        self.backgrounds
+            .cmp_canonical(other.backgrounds)
+            .then_with(|| cmp_opt_bg(self.alternate_key, other.alternate_key))
+            .then_with(|| self.usage.cmp_canonical(other.usage))
+    }
+
+    fn with_opaque_point_alpha(mut self) -> Self {
+        if let CategoricalUse::Point { alpha, .. } = &mut self.usage {
+            *alpha = 1.0;
+        }
+        self
+    }
+
     fn sample(self, color: OpaqueColor) -> Result<(f64, [u8; 3])> {
         let surface = self.backgrounds.surface;
         let (mut ratio, pixel) = match self.usage {
@@ -305,6 +583,23 @@ impl CategoricalConditions {
     }
 }
 
+fn canonicalize(conditions: &[CategoricalConditions]) -> Result<Vec<CategoricalConditions>> {
+    if conditions.is_empty() {
+        return Err(Error::Render(
+            "automatic categorical palette requires at least one condition".into(),
+        ));
+    }
+    let mut canonical = Vec::new();
+    crate::data::source::reserve_source(&mut canonical, conditions.len())?;
+    for &condition in conditions {
+        crate::operation::check()?;
+        canonical.push(condition.normalize());
+    }
+    crate::data::source::sort_source_by(&mut canonical, CategoricalConditions::cmp_canonical)?;
+    canonical.dedup_by(|a, b| a.cmp_canonical(b).is_eq());
+    Ok(canonical)
+}
+
 #[derive(Clone, Debug)]
 struct Prefix {
     pool: Pool,
@@ -315,7 +610,12 @@ struct Prefix {
 }
 
 impl Prefix {
-    fn new(seeds: &[OpaqueColor], conditions: CategoricalConditions) -> Result<Self> {
+    fn new(seeds: &[OpaqueColor], conditions: Vec<CategoricalConditions>) -> Result<Self> {
+        if conditions.is_empty() {
+            return Err(Error::Render(
+                "automatic categorical palette requires at least one condition".into(),
+            ));
+        }
         let observers = [
             CvdSpec::protan(0.5)?,
             CvdSpec::protan(1.0)?,
@@ -333,6 +633,8 @@ impl Prefix {
             observers,
             #[cfg(test)]
             comparisons: 0,
+            #[cfg(test)]
+            cvd_simulations: 0,
         };
         if seeds.is_empty() {
             return Err(Error::Data(
@@ -346,7 +648,7 @@ impl Prefix {
         crate::data::source::reserve_source(&mut labs, seeds.len())?;
         let (mut lightness, mut chroma) = (0.0, 0.0);
         for (slot, &seed) in seeds.iter().enumerate() {
-            crate::operation::check()?;
+            crate::operation::checkpoint()?;
             let lab = Oklab::from_rgb(seed.as_rgb())?;
             lightness += lab.l;
             chroma += (lab.a * lab.a + lab.b * lab.b).sqrt();
@@ -417,18 +719,18 @@ pub(in crate::theme) struct AutomaticPalettes {
 }
 
 impl AutomaticPalettes {
-    fn find(&self, seeds: &[OpaqueColor], conditions: CategoricalConditions) -> Option<usize> {
+    fn find(&self, seeds: &[OpaqueColor], conditions: &[CategoricalConditions]) -> Option<usize> {
         self.entries.iter().position(|entry| {
-            entry.pool.conditions == conditions
+            entry.pool.conditions.as_slice() == conditions
                 && entry.seeds.iter().map(|(seed, _)| seed).eq(seeds)
         })
     }
 }
 
-pub(in crate::theme) fn select(
+fn select_canonical(
     seeds: &[OpaqueColor],
     requested: usize,
-    conditions: CategoricalConditions,
+    canonical: Vec<CategoricalConditions>,
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<Vec<Option<OpaqueColor>>> {
     if requested == 0 {
@@ -443,7 +745,7 @@ pub(in crate::theme) fn select(
     let prior = {
         let cache = lock()?;
         let auto = &cache.automatic;
-        auto.find(seeds, conditions)
+        auto.find(seeds, &canonical)
             .map(|index| Arc::clone(&auto.entries[index]))
     };
     let resolved = if let Some(hit) = prior
@@ -454,13 +756,13 @@ pub(in crate::theme) fn select(
     } else {
         let mut next = match prior {
             Some(ref entry) => (**entry).clone(),
-            None => Prefix::new(seeds, conditions)?,
+            None => Prefix::new(seeds, canonical)?,
         };
         next.extend(requested)?;
         let next = crate::data::source::source_arc(next)?;
         let mut cache = lock()?;
         let auto = &mut cache.automatic;
-        if let Some(index) = auto.find(seeds, conditions) {
+        if let Some(index) = auto.find(seeds, &next.pool.conditions) {
             if auto.entries[index].colors.len() >= requested {
                 Arc::clone(&auto.entries[index])
             } else {
@@ -481,10 +783,92 @@ pub(in crate::theme) fn select(
     )
 }
 
+pub(in crate::theme) fn select(
+    seeds: &[OpaqueColor],
+    requested: usize,
+    conditions: &[CategoricalConditions],
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<Vec<Option<OpaqueColor>>> {
+    if requested == 0 {
+        return Ok(Vec::new());
+    }
+    let canonical = canonicalize(conditions)?;
+    select_canonical(seeds, requested, canonical, operation)
+}
+
+fn worst_visibility(
+    colors: &[Option<OpaqueColor>],
+    conditions: &[CategoricalConditions],
+) -> Result<f64> {
+    let mut worst = 1.0_f64;
+    for color in colors.iter().flatten() {
+        for &condition in conditions {
+            crate::operation::check()?;
+            let (ratio, _) = condition.sample(*color)?;
+            worst = worst.min((ratio / TARGET).min(1.0));
+        }
+    }
+    Ok(worst)
+}
+
+/// Select a prefix-stable palette across `conditions`. When `upgradable_point_alpha`
+/// is true and no color satisfies the 3:1 contrast target under translucent automatic
+/// point alpha, check whether opaque point fill (`alpha = 1.0`) achieves strictly
+/// better worst-case visibility on slot 0 (preserving prefix stability for all `n`).
+pub(in crate::theme) fn select_adaptive(
+    seeds: &[OpaqueColor],
+    requested: usize,
+    conditions: &[CategoricalConditions],
+    upgradable_point_alpha: bool,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<(Vec<Option<OpaqueColor>>, bool)> {
+    if requested == 0 {
+        return Ok((Vec::new(), false));
+    }
+    let canonical = canonicalize(conditions)?;
+    let has_translucent_point = upgradable_point_alpha
+        && canonical
+            .iter()
+            .any(|c| matches!(c.usage, CategoricalUse::Point { alpha, .. } if alpha < 1.0));
+    if has_translucent_point {
+        let first_default = select_canonical(seeds, 1, canonical.clone(), operation)?;
+        let default_vis = worst_visibility(&first_default, &canonical)?;
+        if default_vis < 1.0 {
+            let opaque_raw: Vec<CategoricalConditions> = canonical
+                .iter()
+                .copied()
+                .map(CategoricalConditions::with_opaque_point_alpha)
+                .collect();
+            let opaque = canonicalize(&opaque_raw)?;
+            let first_opaque = select_canonical(seeds, 1, opaque.clone(), operation)?;
+            let opaque_vis = worst_visibility(&first_opaque, &opaque)?;
+            if opaque_vis > default_vis {
+                let colors = select_canonical(seeds, requested, opaque, operation)?;
+                return Ok((colors, true));
+            }
+        }
+    }
+    let colors = select_canonical(seeds, requested, canonical, operation)?;
+    Ok((colors, false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operation::{CancelToken, OperationOptions};
     use crate::{Color, Theme};
+
+    fn point_condition(panel: Color, alpha: f64) -> CategoricalConditions {
+        let surface = Background::known_surface(panel, panel).unwrap();
+        CategoricalConditions {
+            backgrounds: CategoricalBackgrounds {
+                surface,
+                key: Some(surface),
+            },
+            alternate_key: None,
+            usage: CategoricalUse::Point { alpha, radius: 3.0 },
+        }
+    }
 
     #[test]
     fn automatic_points_preserve_prefixes_and_update_each_pair_once() -> Result<()> {
@@ -492,44 +876,31 @@ mod tests {
         let seeds = theme.color_scales().get_qualitative().colors();
         let operation = crate::font::canonical::OperationContext::new();
         for panel in [Color::rgb(255, 255, 255), Color::rgb(20, 32, 51)] {
-            let surface = Background::known_surface(panel, panel).unwrap();
-            let conditions = CategoricalConditions {
-                backgrounds: CategoricalBackgrounds {
-                    surface,
-                    key: Some(surface),
-                },
-                alternate_key: None,
-                usage: CategoricalUse::Point {
-                    alpha: 1.0,
-                    radius: 3.0,
-                },
-            };
-            let small = select(seeds, 2, conditions, &operation)?;
-            let full = select(seeds, 12, conditions, &operation)?;
+            let conditions = point_condition(panel, 1.0);
+            let small = select(seeds, 2, &[conditions], &operation)?;
+            let full = select(seeds, 12, &[conditions], &operation)?;
             assert_eq!(small, full[..2]);
             assert!(full
                 .iter()
                 .copied()
                 .take(4)
                 .eq(seeds.iter().copied().take(4).map(Some)));
-            let snapshot = |c| {
+            let snapshot = |c: CategoricalConditions| {
+                let canonical = canonicalize(&[c]).unwrap();
                 let cache = operation.palette_cache.lock().unwrap();
-                Arc::clone(&cache.automatic.entries[cache.automatic.find(seeds, c).unwrap()])
+                Arc::clone(
+                    &cache.automatic.entries[cache.automatic.find(seeds, &canonical).unwrap()],
+                )
             };
             let before = snapshot(conditions);
             for n in [2, 4, 8, 12] {
-                assert_eq!(select(seeds, n, conditions, &operation)?, full[..n]);
+                assert_eq!(select(seeds, n, &[conditions], &operation)?, full[..n]);
             }
             assert!(Arc::ptr_eq(&before, &snapshot(conditions)));
-            let mut uninterrupted = Prefix::new(seeds, conditions)?;
+            let mut uninterrupted = Prefix::new(seeds, canonicalize(&[conditions])?)?;
             uninterrupted.extend(12)?;
             assert_eq!(before.colors, uninterrupted.colors);
             assert_eq!(before.pool.comparisons, uninterrupted.pool.comparisons);
-            println!(
-                "{} candidates; {} coordinate-set comparisons",
-                before.pool.candidates.len(),
-                before.pool.comparisons
-            );
         }
         let white = Color::rgb(255, 255, 255);
         let surface = Background::known_surface(white, white).unwrap();
@@ -560,5 +931,117 @@ mod tests {
             2
         );
         Ok(())
+    }
+
+    #[test]
+    fn multi_background_selection_is_order_invariant_prefix_stable_and_deduplicates_opaque_cvd(
+    ) -> Result<()> {
+        let theme = Theme::publication();
+        let seeds = theme.color_scales().get_qualitative().colors();
+        let operation = crate::font::canonical::OperationContext::new();
+        let white = point_condition(Color::rgb(255, 255, 255), 1.0);
+        let dark = point_condition(Color::rgb(20, 32, 51), 1.0);
+
+        let forward = select(seeds, 12, &[white, dark], &operation)?;
+        let reversed = select(seeds, 12, &[dark, white], &operation)?;
+        let duplicated = select(seeds, 12, &[dark, white, dark], &operation)?;
+        assert_eq!(forward, reversed);
+        assert_eq!(forward, duplicated);
+
+        // Canonicalization shares one cache entry across permutations and duplicates.
+        {
+            let cache = operation.palette_cache.lock().unwrap();
+            assert_eq!(cache.automatic.entries.len(), 1);
+            let entry = &cache.automatic.entries[0];
+            // Opaque dual backgrounds share one visible pixel per candidate, so CVD
+            // simulation runs once per admitted candidate rather than twice.
+            assert_eq!(entry.pool.cvd_simulations, entry.pool.candidates.len());
+        }
+
+        // Prefix stability across n = 2, 4, 8, 12 on dual backgrounds.
+        let fresh = crate::font::canonical::OperationContext::new();
+        let full = select(seeds, 12, &[white, dark], &fresh)?;
+        for n in [2, 4, 8, 12] {
+            let independent = crate::font::canonical::OperationContext::new();
+            assert_eq!(select(seeds, n, &[white, dark], &independent)?, full[..n]);
+            assert_eq!(select(seeds, n, &[dark, white], &independent)?, full[..n]);
+        }
+
+        // Every selected color meets 3:1 on BOTH white and dark backgrounds.
+        assert!(worst_visibility(&full, &[white, dark])? >= 1.0);
+        Ok(())
+    }
+
+    #[test]
+    fn dual_background_translucent_points_upgrade_only_when_automatic() -> Result<()> {
+        let theme = Theme::publication();
+        let seeds = theme.color_scales().get_qualitative().colors();
+        let operation = crate::font::canonical::OperationContext::new();
+        let alpha = 209.0 / 255.0;
+        let white = point_condition(Color::rgb(255, 255, 255), alpha);
+        let dark = point_condition(Color::rgb(20, 32, 51), alpha);
+
+        // Automatic translucent dual-background points upgrade to opaque and reach 3:1.
+        let (upgraded, opaque_flag) = select_adaptive(seeds, 12, &[white, dark], true, &operation)?;
+        assert!(opaque_flag);
+        let white_opaque = point_condition(Color::rgb(255, 255, 255), 1.0);
+        let dark_opaque = point_condition(Color::rgb(20, 32, 51), 1.0);
+        assert!(worst_visibility(&upgraded, &[white_opaque, dark_opaque])? >= 1.0);
+
+        // Prefix stability holds for adaptive upgrade too.
+        for n in [2, 4, 8, 12] {
+            let fresh = crate::font::canonical::OperationContext::new();
+            let (prefix, flag) = select_adaptive(seeds, n, &[dark, white], true, &fresh)?;
+            assert!(flag);
+            assert_eq!(prefix, upgraded[..n]);
+        }
+
+        // Explicit/locked alpha never upgrades to opaque.
+        let (locked, locked_flag) = select_adaptive(seeds, 12, &[white, dark], false, &operation)?;
+        assert!(!locked_flag);
+        assert!(worst_visibility(&locked, &[white, dark])? < 1.0);
+        assert_ne!(locked, upgraded);
+
+        // Single white background already reaches 3:1 under 209/255, so stays translucent.
+        let (_, single_flag) = select_adaptive(seeds, 8, &[white], true, &operation)?;
+        assert!(!single_flag);
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_during_palette_extension_returns_cancelled() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let theme = Theme::publication();
+        let seeds = theme.color_scales().get_qualitative().colors();
+        let operation = crate::font::canonical::OperationContext::new();
+        let white = point_condition(Color::rgb(255, 255, 255), 1.0);
+        let dark = point_condition(Color::rgb(20, 32, 51), 1.0);
+        let token = CancelToken::new();
+        let cancel_on_checkpoint = token.clone();
+        let seen = Arc::new(AtomicUsize::new(0));
+        let seen_hook = Arc::clone(&seen);
+        let options = OperationOptions::default()
+            .cancellation(token)
+            .with_interrupt_check(move |_| {
+                if seen_hook.fetch_add(1, Ordering::Relaxed) >= 4 {
+                    cancel_on_checkpoint.cancel();
+                }
+                Ok(())
+            });
+        let err = crate::operation::run(&options, || select(seeds, 12, &[white, dark], &operation))
+            .expect_err("cancelled operation must fail");
+        assert!(
+            matches!(err, Error::Cancelled),
+            "expected Cancelled, got {err:?}"
+        );
+        assert!(seen.load(Ordering::Relaxed) >= 4);
+        assert!(operation
+            .palette_cache
+            .lock()
+            .unwrap()
+            .automatic
+            .entries
+            .is_empty());
     }
 }

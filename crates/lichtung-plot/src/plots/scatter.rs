@@ -576,11 +576,14 @@ impl PreparedScatter {
                     .ok_or_else(|| Error::Render("Scatter accent owner is missing".into()))?
                     .color(0)?
             };
-            let base_style = chart.point_style(
+            let mut base_style = chart.point_style(
                 theme,
                 color,
                 theme.marks.get_points().get_radii().get_scatter(),
             );
+            if map.uses_opaque_point_fill() && group.label.is_some() {
+                base_style.color = base_style.color.with_alpha(1.0);
+            }
             for point in &group.points {
                 crate::operation::check()?;
                 if projection

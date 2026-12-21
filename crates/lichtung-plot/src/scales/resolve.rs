@@ -1285,9 +1285,26 @@ impl DisjointSet {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct CategoricalFullMember {
+    occurrence: usize,
+    scoped_key: ScopedScaleKey,
+    explicit_scale: Option<CategoricalColorScale>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct CategoricalFullGroup {
     representative: usize,
+    members: Vec<CategoricalFullMember>,
+    union_len: usize,
     selected: Option<std::sync::Arc<CategoricalColorScale>>,
+    opaque_point_fill: bool,
+}
+
+pub(crate) struct CategoricalMount<'a> {
+    pub(crate) plot: &'a PlotDescription,
+    pub(crate) theme: &'a crate::theme::ResolvedTheme,
+    pub(crate) shared_guide_theme: Option<&'a crate::theme::ResolvedTheme>,
+    pub(crate) guide_hidden: bool,
 }
 
 /// Trained outputs across one or more plots (indexed by plot occurrence id, `0` for standalone `Plot`).
@@ -1341,17 +1358,23 @@ impl ReconciledScales {
         self.categorical_full_groups.get(&group)?.selected.as_ref()
     }
 
-    pub(crate) fn resolve_categorical_defaults<F>(&mut self, mut default_for: F) -> Result<()>
+    pub(crate) fn categorical_full_opaque_point_fill(&self, group: usize) -> bool {
+        self.categorical_full_groups
+            .get(&group)
+            .is_some_and(|group| group.opaque_point_fill)
+    }
+
+    pub(crate) fn resolve_categorical_defaults<'a, F>(
+        &mut self,
+        mut mount_for: F,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<()>
     where
-        F: FnMut(usize) -> Option<CategoricalColorScale>,
+        F: FnMut(usize) -> Option<CategoricalMount<'a>>,
     {
         for group in self.categorical_full_groups.values_mut() {
             crate::operation::check()?;
-            if group.selected.is_none() {
-                if let Some(scale) = default_for(group.representative) {
-                    group.selected = Some(std::sync::Arc::new(scale));
-                }
-            }
+            resolve_categorical_full_group(group, &mut mount_for, operation)?;
         }
         Ok(())
     }
@@ -1654,11 +1677,24 @@ fn reconcile_groups(
                     root,
                     CategoricalFullGroup {
                         representative: gkey.0,
+                        members: Vec::new(),
+                        union_len: 0,
                         selected: None,
+                        opaque_point_fill: false,
                     },
                 );
             }
             let group = categorical_groups.get_mut(&root).expect("inserted group");
+            crate::layout::fit::reserve_growth(
+                &mut group.members,
+                1,
+                "categorical full group members",
+            )?;
+            group.members.push(CategoricalFullMember {
+                occurrence: gkey.0,
+                scoped_key: gkey.1.clone(),
+                explicit_scale: scale.clone(),
+            });
             if let Some(scale) = scale {
                 if let Some(previous) = &group.selected {
                     if previous.as_ref() != scale {
@@ -1853,9 +1889,19 @@ fn reconcile_groups(
                 }
             }
             let shared_order = crate::data::source::source_arc(union_order)?;
+            let order_len = shared_order.len();
             for &idx in members {
                 crate::operation::check()?;
                 let gkey = node_keys[idx].clone();
+                if let Some(&gid) = out
+                    .full_groups
+                    .get(&gkey.0)
+                    .and_then(|groups| groups.get(&gkey.1))
+                {
+                    if let Some(group) = out.categorical_full_groups.get_mut(&gid) {
+                        group.union_len = group.union_len.max(order_len);
+                    }
+                }
                 insert_panel_value(
                     &mut out.categorical_orders,
                     gkey.0,
@@ -1867,6 +1913,208 @@ fn reconcile_groups(
     }
 
     Ok(out)
+}
+
+fn resolve_member_layer_appearance(
+    plot: &PlotDescription,
+    slot: LayerSlot,
+    host_theme: &crate::theme::ResolvedTheme,
+) -> Result<Option<crate::theme::ResolvedTheme>> {
+    use crate::builder::AddedLayerContent;
+
+    match slot {
+        LayerSlot::Primary => Ok(None),
+        LayerSlot::Added(slot_id) => {
+            let Some(entry) = plot
+                .added_layers_spec()
+                .iter()
+                .find(|entry| entry.slot == slot_id)
+            else {
+                return Ok(None);
+            };
+            match &entry.content {
+                AddedLayerContent::Scientific(sci) => Ok(Some(
+                    crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
+                        sci, host_theme,
+                    )?,
+                )),
+                AddedLayerContent::Authored(_) => Ok(None),
+            }
+        }
+    }
+}
+
+fn collect_member_host_themes(
+    plot: &PlotDescription,
+    panel_path: &crate::layout::PanelPath,
+    base_theme: &crate::theme::ResolvedTheme,
+) -> Result<Vec<(crate::layout::PanelPath, crate::theme::ResolvedTheme)>> {
+    if !panel_path.steps().is_empty()
+        || !plot.has_facets()
+        || plot.payload.panel_themes.entries().is_empty()
+    {
+        let resolved = plot
+            .payload
+            .panel_themes
+            .get(panel_path)
+            .map(|explicit| {
+                crate::orchestrator::facets::panel_appearance(plot, base_theme, Some(explicit))
+            })
+            .transpose()?
+            .unwrap_or_else(|| base_theme.clone());
+        return Ok(vec![(panel_path.clone(), resolved)]);
+    }
+    let mut out = Vec::new();
+    crate::orchestrator::facets::visit_frame_rows(plot, |_, cell| {
+        let path = crate::layout::PanelPath::root().facet(cell.clone());
+        let resolved = plot
+            .payload
+            .panel_themes
+            .get(&path)
+            .map(|explicit| {
+                crate::orchestrator::facets::panel_appearance(plot, base_theme, Some(explicit))
+            })
+            .transpose()?
+            .unwrap_or_else(|| base_theme.clone());
+        crate::data::source::reserve_source(&mut out, 1)?;
+        out.push((path, resolved));
+        Ok(())
+    })?;
+    if out.is_empty() {
+        out.push((panel_path.clone(), base_theme.clone()));
+    }
+    Ok(out)
+}
+
+fn resolve_categorical_full_group<'a, F>(
+    group: &mut CategoricalFullGroup,
+    mount_for: &mut F,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<()>
+where
+    F: FnMut(usize) -> Option<CategoricalMount<'a>>,
+{
+    let mut locked: Option<CategoricalColorScale> = group.selected.as_deref().cloned();
+    let mut representative_palette: Option<crate::theme::QualitativePalette> = None;
+    let mut common_palette: Option<crate::theme::QualitativePalette> = None;
+    let mut palettes_compatible = true;
+    let mut all_conditions_eligible = true;
+    let mut all_point_upgradable = true;
+    let mut conditions = Vec::new();
+
+    for member in &group.members {
+        crate::operation::check()?;
+        let Some(mount) = mount_for(member.occurrence) else {
+            all_conditions_eligible = false;
+            continue;
+        };
+        let host_themes =
+            collect_member_host_themes(mount.plot, &member.scoped_key.0, mount.theme)?;
+        for (panel_path, host_theme) in host_themes {
+            let scoped_plot = mount.plot.scale_view(&panel_path);
+            let overlay_theme =
+                resolve_member_layer_appearance(scoped_plot, member.scoped_key.1, &host_theme)?;
+            let appearance = overlay_theme.as_ref().unwrap_or(&host_theme);
+            let palette = appearance.color_scales().get_qualitative();
+            if member.occurrence == group.representative && representative_palette.is_none() {
+                representative_palette = Some(palette.clone());
+            }
+
+            let member_constraint = if let Some(explicit) = &member.explicit_scale {
+                Some(explicit.clone())
+            } else if appearance.color_scales().origins.qualitative.is_none() {
+                Some(CategoricalColorScale::from_palette(palette.clone()))
+            } else {
+                None
+            };
+            if let Some(constraint) = member_constraint {
+                if let Some(previous) = &locked {
+                    if previous != &constraint {
+                        return Err(Error::Data(
+                            "full scale_group requires compatible categorical color scales".into(),
+                        ));
+                    }
+                } else {
+                    locked = Some(constraint);
+                }
+                continue;
+            }
+
+            if let Some(common) = &common_palette {
+                if common != palette {
+                    palettes_compatible = false;
+                }
+            } else {
+                common_palette = Some(palette.clone());
+            }
+
+            if !all_conditions_eligible {
+                continue;
+            }
+            let shared_guide_theme = mount.shared_guide_theme.or_else(|| {
+                (mount.plot.has_facets() && member.scoped_key.0.steps().is_empty())
+                    .then_some(mount.theme)
+            });
+            if let Some(sample) = crate::orchestrator::registration::member_categorical_conditions(
+                scoped_plot,
+                member.scoped_key.1,
+                member.scoped_key.2,
+                &host_theme,
+                appearance,
+                shared_guide_theme,
+                mount.guide_hidden,
+                false,
+            ) {
+                if matches!(
+                    sample.conditions.usage,
+                    crate::theme::CategoricalUse::Point { .. }
+                ) {
+                    all_point_upgradable &= sample.upgradable_point_alpha;
+                }
+                crate::data::source::reserve_source(&mut conditions, 1)?;
+                conditions.push(sample.conditions);
+            } else {
+                all_conditions_eligible = false;
+            }
+        }
+    }
+
+    if let Some(scale) = locked {
+        group.selected = Some(std::sync::Arc::new(scale));
+        group.opaque_point_fill = false;
+        return Ok(());
+    }
+
+    if operation.frame.is_none()
+        && group.union_len > 0
+        && palettes_compatible
+        && all_conditions_eligible
+        && !conditions.is_empty()
+    {
+        if let Some(palette) = common_palette
+            .as_ref()
+            .filter(|p| p.capacity() == crate::theme::PaletteCapacity::Extendable)
+        {
+            let (scale, opaque_point_fill) = crate::theme::select_automatic_categorical_scale(
+                palette,
+                group.union_len,
+                &conditions,
+                all_point_upgradable,
+                operation,
+            )?;
+            group.selected = Some(std::sync::Arc::new(scale));
+            group.opaque_point_fill = opaque_point_fill;
+            return Ok(());
+        }
+    }
+
+    if let Some(palette) = representative_palette.or(common_palette) {
+        group.selected = Some(std::sync::Arc::new(CategoricalColorScale::from_palette(
+            palette,
+        )));
+    }
+    group.opaque_point_fill = false;
+    Ok(())
 }
 
 /// Reconcile and reinstall all intra-plot `scale_groups` on `desc` atomically.

@@ -211,12 +211,42 @@ pub(crate) struct CategoryColors {
     colors: Vec<Option<OpaqueColor>>,
     indices: std::collections::HashMap<crate::data::RawKey, usize>,
     token_indices: std::collections::HashMap<Arc<str>, usize>,
+    opaque_point_fill: bool,
 }
 
 impl PartialEq for CategoryColors {
     fn eq(&self, other: &Self) -> bool {
-        self.identities == other.identities && self.colors == other.colors
+        self.identities == other.identities
+            && self.colors == other.colors
+            && self.opaque_point_fill == other.opaque_point_fill
     }
+}
+
+pub(crate) fn select_automatic_categorical_scale(
+    palette: &QualitativePalette,
+    requested: usize,
+    conditions: &[super::CategoricalConditions],
+    upgradable_point_alpha: bool,
+    operation: &OperationContext,
+) -> Result<(CategoricalColorScale, bool), Error> {
+    if requested == 0 {
+        return Ok((CategoricalColorScale::from_palette(palette.clone()), false));
+    }
+    let (colors, opaque_point_fill) = super::color::categorical::select_adaptive(
+        palette.colors(),
+        requested,
+        conditions,
+        upgradable_point_alpha,
+        operation,
+    )?;
+    let resolved: Vec<OpaqueColor> =
+        crate::data::source::collect_source(colors.into_iter().map(|color| {
+            color.ok_or_else(|| Error::Render("missing automatic categorical color slot".into()))
+        }))?;
+    Ok((
+        CategoricalColorScale::from_palette(QualitativePalette::extendable(resolved)?),
+        opaque_point_fill,
+    ))
 }
 
 impl CategoryColors {
@@ -276,21 +306,32 @@ impl CategoryColors {
         Self::with_colors(identities, colors)
     }
 
-    pub(crate) fn automatic_point_colors(
+    pub(crate) fn automatic_colors(
         domain: &crate::data::category::CategoryDomain,
         palette: &QualitativePalette,
-        conditions: super::CategoricalConditions,
+        conditions: &[super::CategoricalConditions],
+        upgradable_point_alpha: bool,
         operation: &OperationContext,
     ) -> Result<Self, Error> {
         let identities =
             crate::data::source::collect_source(domain.ordered.iter().cloned().map(Ok))?;
-        let colors = super::color::categorical::select(
+        let (colors, opaque_point_fill) = super::color::categorical::select_adaptive(
             palette.colors(),
             identities.len(),
             conditions,
+            upgradable_point_alpha,
             operation,
         )?;
-        Self::with_colors(identities, colors)
+        Ok(Self::with_colors(identities, colors)?.with_opaque_point_fill(opaque_point_fill))
+    }
+
+    pub(crate) const fn uses_opaque_point_fill(&self) -> bool {
+        self.opaque_point_fill
+    }
+
+    pub(crate) const fn with_opaque_point_fill(mut self, opaque: bool) -> Self {
+        self.opaque_point_fill = opaque;
+        self
     }
 
     pub(crate) fn position_accent(
@@ -337,6 +378,7 @@ impl CategoryColors {
             colors,
             indices,
             token_indices,
+            opaque_point_fill: false,
         })
     }
 
@@ -389,7 +431,10 @@ impl CategoryColors {
     }
 
     pub(crate) fn mapping_signature(&self) -> String {
-        format!("{:?}|{:?}", self.identities, self.colors)
+        format!(
+            "{:?}|{:?}|{}",
+            self.identities, self.colors, self.opaque_point_fill
+        )
     }
 }
 

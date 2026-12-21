@@ -7,7 +7,7 @@ use crate::scales::resolve::{
     reconcile_mounted_groups, resolve_mounted_continuous, resolve_plot_scale,
     resolve_plot_scale_in_panel, ReconciledScales, ResolvedPlotScale, ResolvedScaleGroup,
 };
-use crate::scales::{CategoricalColorScale, ScaleGroup, ScaleRef};
+use crate::scales::{ScaleGroup, ScaleRef};
 use crate::Error;
 
 trait ScaleTopology {
@@ -181,33 +181,47 @@ impl CanvasScalePlan {
 
     pub(super) fn resolve_categorical_defaults(
         &mut self,
+        nodes: &[CanvasNodeMeta<'_>],
+        root_themes: &[crate::theme::ResolvedTheme],
         appearances: &[Vec<Option<crate::theme::ResolvedTheme>>],
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<(), Error> {
-        let default_scale = |theme: &crate::theme::ResolvedTheme| {
-            CategoricalColorScale::from_palette(theme.color_scales().get_qualitative().clone())
+        use crate::scales::resolve::CategoricalMount;
+        let mount_at = |node: usize, local: usize| -> Option<CategoricalMount<'_>> {
+            let canvas = nodes.get(node)?.canvas;
+            let plot = canvas.placements.plot(local)?;
+            let theme = appearances.get(node)?.get(local)?.as_ref()?;
+            let shared_guide_theme = (canvas.legend_policy == super::CanvasLegendPolicy::Shared)
+                .then(|| root_themes.get(node))
+                .flatten();
+            let guide_hidden = canvas.legend_policy == super::CanvasLegendPolicy::Hidden;
+            Some(CategoricalMount {
+                plot,
+                theme,
+                shared_guide_theme,
+                guide_hidden,
+            })
         };
         match self {
             Self::Local(plans) => {
                 for (node, reconciled) in plans.iter_mut().enumerate() {
-                    let level = appearances.get(node);
-                    reconciled.resolve_categorical_defaults(|representative| {
-                        let theme = level?.get(representative)?.as_ref()?;
-                        Some(default_scale(theme))
-                    })?;
+                    reconciled
+                        .resolve_categorical_defaults(|local| mount_at(node, local), operation)?;
                 }
             }
             Self::Tree(tree) => {
                 let bases = &tree.node_bases;
-                tree.reconciled
-                    .resolve_categorical_defaults(|representative| {
+                tree.reconciled.resolve_categorical_defaults(
+                    |occurrence| {
                         let node = bases
-                            .partition_point(|&base| base <= representative)
+                            .partition_point(|&base| base <= occurrence)
                             .checked_sub(1)?;
                         let base = *bases.get(node)?;
-                        let local = representative.checked_sub(base)?;
-                        let theme = appearances.get(node)?.get(local)?.as_ref()?;
-                        Some(default_scale(theme))
-                    })?;
+                        let local = occurrence.checked_sub(base)?;
+                        mount_at(node, local)
+                    },
+                    operation,
+                )?;
             }
         }
         Ok(())

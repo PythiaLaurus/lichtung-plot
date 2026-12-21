@@ -50,7 +50,8 @@ pub use color_spaces::{
 };
 pub use normalization::{ColorExtremes, CustomNormalization, Normalization};
 pub(crate) use scale::{
-    AccentColors, CategoryColors, ColorbarPaint, ContinuousColors, PaletteCache,
+    select_automatic_categorical_scale, AccentColors, CategoryColors, ColorbarPaint,
+    ContinuousColors, PaletteCache,
 };
 pub use scale_values::ColorScales;
 pub(crate) use scale_values::{

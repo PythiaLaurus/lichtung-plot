@@ -732,9 +732,11 @@ pub(crate) fn prepare_discrete_guides(
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
     let mut panels = Vec::new();
     crate::data::source::reserve_source(&mut panels, registered.len())?;
-    for panel in registered.iter_mut() {
-        crate::orchestrator::registration::prepare_panel_categorical_colors(panel, resources)?;
-    }
+    crate::orchestrator::registration::prepare_scope_categorical_colors(
+        registered,
+        facet_theme,
+        resources,
+    )?;
     for panel in registered.iter() {
         panel.data(resources)?;
         panels.push(prepare_guide_contribution(

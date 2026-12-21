@@ -5821,16 +5821,28 @@ impl Canvas {
         &self,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        root_theme: &ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<(), Error> {
         let color_domains = self.shared_color_domains(registry, slots)?;
+        let mut group_panel_indices: Vec<Vec<usize>> = Vec::new();
+        crate::data::source::reserve_source(&mut group_panel_indices, color_domains.len())?;
+        for _ in 0..color_domains.len() {
+            group_panel_indices.push(Vec::new());
+        }
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
             if plot.has_facets() && self.legend_policy != CanvasLegendPolicy::Shared {
                 continue;
             }
-            let panels = &mut registry.panels[Self::guide_slots(slots[index].as_ref())?];
+            let range = Self::guide_slots(slots[index].as_ref())?;
+            let panels = &mut registry.panels[range.clone()];
             if let Some(field) = plot.categorical_color_field() {
-                if let Some((_, domain)) = color_domains.iter().find(|(other, _)| *other == field) {
+                if let Some((group_idx, (_, domain))) = color_domains
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (other, _))| *other == field)
+                {
                     let values = plot.color_category_values().ok_or_else(|| {
                         Error::Render("Canvas color field has no original values".into())
                     })?;
@@ -5840,8 +5852,24 @@ impl Canvas {
                         crate::operation::check()?;
                         panel.set_parent_colors(Arc::clone(&projected));
                     }
+                    if row_facets::topology(slots[index].as_ref()).is_some() {
+                        crate::orchestrator::facets::validate_shared_colors(panels, operation)?;
+                    }
+                    crate::data::source::reserve_source(
+                        &mut group_panel_indices[group_idx],
+                        range.len(),
+                    )?;
+                    group_panel_indices[group_idx].extend(range);
                 }
             }
+        }
+        for indices in &group_panel_indices {
+            crate::orchestrator::registration::prepare_shared_legend_categorical_colors(
+                &mut registry.panels,
+                indices,
+                root_theme,
+                operation,
+            )?;
         }
         Ok(())
     }
@@ -6450,7 +6478,7 @@ impl Canvas {
         operation: &crate::font::canonical::OperationContext,
         level: usize,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
-        self.prepare_color_domains(registry, slots)?;
+        self.prepare_color_domains(registry, slots, root, operation)?;
         self.prepare_discrete_guides(registry, slots, root, prefix_path, operation, level)
     }
 
@@ -6693,7 +6721,8 @@ impl Canvas {
             &appearances,
             stage.operation().frame.is_some(),
         )?;
-        scale_plan.resolve_categorical_defaults(&appearances)?;
+        let scale_operation = stage.operation();
+        scale_plan.resolve_categorical_defaults(nodes, &themes, &appearances, &scale_operation)?;
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
         );

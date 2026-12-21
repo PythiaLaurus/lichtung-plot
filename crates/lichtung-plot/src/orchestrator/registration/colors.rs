@@ -83,6 +83,7 @@ pub(crate) struct CategoricalBinding {
     source: Option<crate::CategoryValues>,
     selection: CategoricalColorSource,
     shared: Option<std::sync::Arc<CategoricalColorScale>>,
+    shared_opaque_point_fill: bool,
     shared_order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
     resolved: Option<Arc<CategoryColors>>,
 }
@@ -155,6 +156,7 @@ impl CategoricalBinding {
             source: source.color_category_values().cloned(),
             selection,
             shared: None,
+            shared_opaque_point_fill: false,
             shared_order: None,
             resolved: None,
         })
@@ -164,9 +166,11 @@ impl CategoricalBinding {
         &mut self,
         scale: Option<std::sync::Arc<CategoricalColorScale>>,
         order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
+        opaque_point_fill: bool,
     ) {
         if scale.is_some() {
             self.shared = scale;
+            self.shared_opaque_point_fill = opaque_point_fill;
         }
         if order.is_some() {
             self.shared_order = order;
@@ -282,13 +286,15 @@ impl CategoricalBinding {
             CategoricalColorSource::Theme => None,
         });
         let (domain, active) = self.resolve_domain_and_active(values)?;
-        Ok(Arc::new(CategoryColors::resolve_domain_active(
+        let resolved = CategoryColors::resolve_domain_active(
             &domain,
             active.as_ref(),
             palette,
             selection,
             operation,
-        )?))
+        )?
+        .with_opaque_point_fill(self.shared.is_some() && self.shared_opaque_point_fill);
+        Ok(Arc::new(resolved))
     }
 
     fn resolve_domain_and_active<'a>(
@@ -632,6 +638,59 @@ fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
     uniform_alpha(panel, crate::alpha::AlphaTarget::Point, role)
 }
 
+fn channel_automatic_conditions(
+    panel: &PlotRegistrationBuild<'_>,
+    slot: LayerSlot,
+    labels_needed: bool,
+    background: Option<CategoricalBackgrounds>,
+) -> Option<CategoricalConditions> {
+    let mut backgrounds = background.filter(|bg| !labels_needed || bg.key.is_some())?;
+    let (alpha, radius) = match slot {
+        LayerSlot::Primary => {
+            let alpha = automatic_point_alpha(panel)?;
+            let radius = panel.source.point_size_fixed_spec().unwrap_or_else(|| {
+                f64::from(
+                    panel
+                        .appearance
+                        .marks
+                        .get_points()
+                        .get_radii()
+                        .get_scatter(),
+                )
+            });
+            (alpha, radius)
+        }
+        LayerSlot::Added(slot_id) => {
+            let entry = panel
+                .source
+                .added_layers_spec()
+                .iter()
+                .find(|e| e.slot == slot_id)?;
+            let AddedLayerContent::Authored(layer) = &entry.content else {
+                return None;
+            };
+            let alpha = authored_point_layer_alpha(panel.source, layer)?;
+            let radius = f64::from(
+                panel
+                    .appearance
+                    .marks
+                    .get_points()
+                    .get_radii()
+                    .get_scatter(),
+            );
+            (alpha, radius)
+        }
+    };
+    if !labels_needed {
+        backgrounds.key = None;
+    }
+    Some(CategoricalConditions {
+        backgrounds,
+        alternate_key: None,
+        usage: CategoricalUse::Point { alpha, radius },
+    })
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "preparation uses the actual routed slot, row membership and structural background"
@@ -680,10 +739,8 @@ fn prepare_category_channel(
         let palette = panel.appearance.color_scales().get_qualitative();
         // Frame preparation can replace local scope overrides. Keep its
         // current mappings until automatic colors are solved jointly there.
-        let automatic = slot == LayerSlot::Primary
-            && operation.frame.is_none()
+        let automatic = operation.frame.is_none()
             && selected.is_none()
-            && shared_order.is_none()
             && !is_full
             && panel
                 .appearance
@@ -692,35 +749,19 @@ fn prepare_category_channel(
                 .qualitative
                 .is_some()
             && palette.capacity() == crate::theme::PaletteCapacity::Extendable;
-        let conditions = background
-            .filter(|background| automatic && (!labels_needed || background.key.is_some()))
-            .zip(automatic_point_alpha(panel));
-        if let Some((mut backgrounds, alpha)) = conditions {
-            if !labels_needed {
-                backgrounds.key = None;
-            }
-            let radius = panel.source.point_size_fixed_spec().unwrap_or_else(|| {
-                f64::from(
-                    panel
-                        .appearance
-                        .marks
-                        .get_points()
-                        .get_radii()
-                        .get_scatter(),
-                )
-            });
-            CategoryColors::automatic_point_colors(
-                &projected,
-                palette,
-                crate::theme::CategoricalConditions {
-                    backgrounds,
-                    alternate_key: None,
-                    usage: CategoricalUse::Point { alpha, radius },
-                },
-                operation,
-            )?
+        let conditions = automatic
+            .then(|| channel_automatic_conditions(panel, slot, labels_needed, background))
+            .flatten();
+        if let Some(conditions) = conditions {
+            CategoryColors::automatic_colors(&projected, palette, &[conditions], false, operation)?
         } else {
+            let opaque = panel.scope.scales.categorical_opaque_point_fill(
+                slot,
+                ScaleChannel::PointColor,
+                None,
+            );
             CategoryColors::resolve_domain_active(&projected, active, palette, selected, operation)?
+                .with_opaque_point_fill(opaque)
         }
     };
     let mut entries = Vec::new();
@@ -747,89 +788,115 @@ fn prepare_category_channel(
     }))
 }
 
-fn automatic_hue_conditions(panel: &PlotRegistrationBuild<'_>) -> Option<CategoricalConditions> {
-    use crate::guides::LegendPosition;
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CategoricalConditionSample {
+    pub(crate) conditions: CategoricalConditions,
+    pub(crate) upgradable_point_alpha: bool,
+}
 
-    let chart = panel.source;
-    if chart.colors_by_sign()
-        || chart.point_color_spec().is_some()
-        || chart.hue_col().is_none()
-        || chart.has_facets()
-        || panel.scope.id.layer_slot.is_some()
-        || panel.policy.discrete_guide_use
-            == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
-        || chart.legend_content_spec().has_native_refs()
-        || crate::elements::ops::has_any_primary_overrides(chart)
+fn authored_point_layer_alpha(
+    host: &PlotDescription,
+    layer: &crate::elements::scene::AuthoredLayer,
+) -> Option<f64> {
+    let [element] = layer.elements.as_slice() else {
+        return None;
+    };
+    if matches!(
+        host.kind(),
+        PlotKind::Heatmap | PlotKind::Drawing | PlotKind::Table
+    ) || host.has_element_root()
+        || crate::elements::ops::has_any_primary_overrides(host)
+        || !matches!(element.kind(), crate::elements::ElementKind::Point { .. })
+        || !matches!(element.get_fill(), crate::style::StyleOverride::Inherited)
+        || element.local_edits.is_some()
+        || element.get_blend().is_some()
     {
         return None;
     }
-    let theme = &panel.appearance;
-    let usage = hue_usage(panel)?;
-    let mut backgrounds = theme.categorical_backgrounds()?;
-    let mut alternate_key = None;
-    if channel_guides_visible(panel) {
-        let position = chart.legend_position_spec();
-        let frame = theme.legend.get_frame();
-        let covered = |background: crate::theme::contrast::Background| {
-            frame.map_or(background, |frame| background.with_cover(frame.get_fill()))
-        };
-        if position == LegendPosition::Auto || crate::decorations::plan::is_outside(position) {
-            backgrounds.key = Some(covered(backgrounds.key?));
-            if position == LegendPosition::Auto {
-                // Auto can fall back inside. Compare both structural surfaces.
-                alternate_key = Some(covered(backgrounds.surface));
-            }
-        } else {
-            backgrounds.key = Some(covered(backgrounds.surface));
-        }
-    } else {
-        backgrounds.key = None;
-    }
-    Some(CategoricalConditions {
-        backgrounds,
-        alternate_key,
-        usage,
-    })
+    let alpha = element.get_opacity().unwrap_or(1.0);
+    (alpha > 0.0).then_some(alpha)
 }
 
-fn hue_usage(panel: &PlotRegistrationBuild<'_>) -> Option<CategoricalUse> {
-    use crate::alpha::AlphaTarget;
-    use crate::plots::bar_data::BarMode;
+fn resolve_legend_key_backgrounds(
+    backgrounds: &mut CategoricalBackgrounds,
+    alternate_key: &mut Option<crate::theme::contrast::Background>,
+    chart: &PlotDescription,
+    key_theme: &ResolvedTheme,
+    visible: bool,
+    shared_outside_only: bool,
+) -> bool {
+    use crate::guides::LegendPosition;
 
-    let chart = panel.source;
-    let theme = &panel.appearance;
-    Some(match panel.family.as_ref()? {
-        PreparedFamily::Scatter(_) => {
+    *alternate_key = None;
+    if !visible {
+        backgrounds.key = None;
+        return true;
+    }
+    let frame = key_theme.legend.get_frame();
+    let covered = |background: crate::theme::contrast::Background| {
+        frame.map_or(background, |frame| background.with_cover(frame.get_fill()))
+    };
+    if shared_outside_only {
+        let Some(key_surface) = key_theme.categorical_backgrounds().and_then(|bg| bg.key) else {
+            return false;
+        };
+        backgrounds.key = Some(covered(key_surface));
+        return true;
+    }
+    let position = chart.legend_position_spec();
+    if position == LegendPosition::Auto || crate::decorations::plan::is_outside(position) {
+        let Some(key_surface) = key_theme.categorical_backgrounds().and_then(|bg| bg.key) else {
+            return false;
+        };
+        backgrounds.key = Some(covered(key_surface));
+        if position == LegendPosition::Auto {
+            // Auto can fall back inside. Compare both structural surfaces.
+            *alternate_key = Some(covered(backgrounds.surface));
+        }
+    } else {
+        backgrounds.key = Some(covered(backgrounds.surface));
+    }
+    true
+}
+
+fn desc_hue_usage(
+    chart: &PlotDescription,
+    theme: &ResolvedTheme,
+    complete_band: Option<bool>,
+) -> Option<(CategoricalUse, bool)> {
+    use crate::alpha::AlphaTarget;
+
+    match chart.kind() {
+        PlotKind::Scatter => {
             if chart.point_size_spec().is_some() {
                 return None;
             }
             let points = theme.marks.get_points();
-            let alpha = uniform_alpha(
-                panel,
+            let alpha = uniform_alpha_for(
+                chart,
                 AlphaTarget::Point,
                 points.get_primary().get_fill_alpha(),
             )?;
             let radius = chart
                 .point_size_fixed_spec()
                 .unwrap_or_else(|| f64::from(points.get_radii().get_scatter()));
-            CategoricalUse::Point { alpha, radius }
+            let upgradable = points.get_primary().origins.fill_alpha.is_some()
+                && chart.alpha_inputs().get(AlphaTarget::Point).is_theme();
+            Some((CategoricalUse::Point { alpha, radius }, upgradable))
         }
-        PreparedFamily::Line {
-            kind: PlotKind::Line,
-            marks,
-        } => {
+        PlotKind::Line => {
             if chart.group_col().is_some() || chart.line_width_spec().is_some() {
                 return None;
             }
             let line = theme.marks.get_data_lines().get_series_line();
             let band = theme.marks.get_fills().get_bands().get_line_band();
-            let alpha = uniform_alpha(panel, AlphaTarget::Line, line.get_alpha())?;
+            let alpha = uniform_alpha_for(chart, AlphaTarget::Line, line.get_alpha())?;
             let band_alpha = if chart.line_band_configured() {
-                if !marks.complete_band() {
+                if complete_band == Some(false) {
                     return None;
                 }
-                Some(uniform_alpha(
-                    panel,
+                Some(uniform_alpha_for(
+                    chart,
                     AlphaTarget::Fill,
                     band.get_fill_alpha(),
                 )?)
@@ -838,8 +905,8 @@ fn hue_usage(panel: &PlotRegistrationBuild<'_>) -> Option<CategoricalUse> {
             };
             let marker = if chart.markers_visible() {
                 let points = theme.marks.get_points();
-                let alpha = uniform_alpha(
-                    panel,
+                let alpha = uniform_alpha_for(
+                    chart,
                     AlphaTarget::Point,
                     points.get_primary().get_fill_alpha(),
                 )?;
@@ -847,24 +914,28 @@ fn hue_usage(panel: &PlotRegistrationBuild<'_>) -> Option<CategoricalUse> {
             } else {
                 None
             };
-            CategoricalUse::Line {
-                alpha,
-                width: chart
-                    .line_width_fixed_spec()
-                    .unwrap_or_else(|| f64::from(line.get_width())),
-                band_alpha,
-                marker,
-                legend_alpha: line.get_alpha(),
-                legend_band_alpha: band_alpha.map(|_| band.get_fill_alpha()),
-            }
+            Some((
+                CategoricalUse::Line {
+                    alpha,
+                    width: chart
+                        .line_width_fixed_spec()
+                        .unwrap_or_else(|| f64::from(line.get_width())),
+                    band_alpha,
+                    marker,
+                    legend_alpha: line.get_alpha(),
+                    legend_band_alpha: band_alpha.map(|_| band.get_fill_alpha()),
+                },
+                false,
+            ))
         }
-        PreparedFamily::Bars {
-            kind,
-            mode: BarMode::Grouped | BarMode::Stacked,
-            ..
-        } => {
+        kind @ (PlotKind::Bar
+        | PlotKind::HorizontalBar
+        | PlotKind::StackedBar
+        | PlotKind::StackedHorizontalBar)
+            if chart.hue_col().is_some() =>
+        {
             let body = theme.marks.get_fills().get_bodies().get_bar_body();
-            let alpha = uniform_alpha(panel, AlphaTarget::Fill, body.get_fill_alpha())?;
+            let alpha = uniform_alpha_for(chart, AlphaTarget::Fill, body.get_fill_alpha())?;
             let horizontal = matches!(
                 kind,
                 PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
@@ -877,14 +948,276 @@ fn hue_usage(panel: &PlotRegistrationBuild<'_>) -> Option<CategoricalUse> {
                         .get_categories()
                         .group_span(horizontal)
                 });
-            CategoricalUse::Area {
-                alpha,
-                legend_alpha: body.get_fill_alpha(),
-                breadth,
+            Some((
+                CategoricalUse::Area {
+                    alpha,
+                    legend_alpha: body.get_fill_alpha(),
+                    breadth,
+                },
+                false,
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn primary_member_conditions(
+    host_plot: &PlotDescription,
+    channel: ScaleChannel,
+    host_theme: &ResolvedTheme,
+    layer_theme: &ResolvedTheme,
+    shared_guide_theme: Option<&ResolvedTheme>,
+    guide_hidden: bool,
+    is_overlay: bool,
+) -> Option<CategoricalConditionSample> {
+    use crate::alpha::AlphaTarget;
+
+    if host_plot.colors_by_sign()
+        || host_plot.legend_content_spec().has_native_refs()
+        || crate::elements::ops::has_any_primary_overrides(host_plot)
+    {
+        return None;
+    }
+    let mut backgrounds = host_theme.categorical_backgrounds()?;
+    if matches!(
+        host_plot.point_color_spec(),
+        Some(ColorChannel::Categorical(_))
+    ) && channel == ScaleChannel::PointColor
+    {
+        if host_plot.kind() != PlotKind::Scatter || host_plot.point_size_spec().is_some() {
+            return None;
+        }
+        let role = layer_theme
+            .marks
+            .get_points()
+            .get_primary()
+            .lookup_rgb_alpha()
+            .unwrap_or(1.0);
+        let alpha = uniform_alpha_for(host_plot, AlphaTarget::Point, role)?;
+        let radius = host_plot
+            .point_size_fixed_spec()
+            .unwrap_or_else(|| f64::from(layer_theme.marks.get_points().get_radii().get_scatter()));
+        let visible =
+            !guide_hidden && host_plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
+        if visible {
+            backgrounds.key = Some(
+                shared_guide_theme
+                    .unwrap_or(host_theme)
+                    .categorical_backgrounds()?
+                    .key?,
+            );
+        } else {
+            backgrounds.key = None;
+        }
+        return Some(CategoricalConditionSample {
+            conditions: CategoricalConditions {
+                backgrounds,
+                alternate_key: None,
+                usage: CategoricalUse::Point { alpha, radius },
+            },
+            upgradable_point_alpha: false,
+        });
+    }
+    if host_plot.point_color_spec().is_some() || host_plot.hue_col().is_none() {
+        return None;
+    }
+    let (usage, upgradable_point_alpha) = desc_hue_usage(host_plot, layer_theme, None)?;
+    let visible = !is_overlay
+        && !guide_hidden
+        && host_plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
+    let mut alternate_key = None;
+    if !resolve_legend_key_backgrounds(
+        &mut backgrounds,
+        &mut alternate_key,
+        host_plot,
+        shared_guide_theme.unwrap_or(host_theme),
+        visible,
+        shared_guide_theme.is_some(),
+    ) {
+        return None;
+    }
+    Some(CategoricalConditionSample {
+        conditions: CategoricalConditions {
+            backgrounds,
+            alternate_key,
+            usage,
+        },
+        upgradable_point_alpha,
+    })
+}
+
+/// Compute automatic categorical conditions for one mounted member of a
+/// `ScaleShare::Full` group before family preparation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Full group evaluation combines mount slot, host/layer appearances and shared guide policy"
+)]
+pub(crate) fn member_categorical_conditions(
+    host_plot: &PlotDescription,
+    slot: LayerSlot,
+    channel: ScaleChannel,
+    host_theme: &ResolvedTheme,
+    layer_theme: &ResolvedTheme,
+    shared_guide_theme: Option<&ResolvedTheme>,
+    guide_hidden: bool,
+    is_overlay: bool,
+) -> Option<CategoricalConditionSample> {
+    match slot {
+        LayerSlot::Primary => primary_member_conditions(
+            host_plot,
+            channel,
+            host_theme,
+            layer_theme,
+            shared_guide_theme,
+            guide_hidden,
+            is_overlay,
+        ),
+        LayerSlot::Added(slot_id) => {
+            let entry = host_plot
+                .added_layers_spec()
+                .iter()
+                .find(|entry| entry.slot == slot_id)?;
+            match &entry.content {
+                AddedLayerContent::Scientific(sci) => {
+                    if matches!(
+                        host_plot.kind(),
+                        PlotKind::Marginal
+                            | PlotKind::Matrix
+                            | PlotKind::Drawing
+                            | PlotKind::Table
+                            | PlotKind::Heatmap
+                    ) || host_plot.has_element_root()
+                        || sci.from_read_element
+                    {
+                        return None;
+                    }
+                    let hidden = guide_hidden
+                        || !entry.content.visible()
+                        || matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden);
+                    primary_member_conditions(
+                        &sci.source,
+                        channel,
+                        host_theme,
+                        layer_theme,
+                        shared_guide_theme,
+                        hidden,
+                        true,
+                    )
+                }
+                AddedLayerContent::Authored(layer) => {
+                    let alpha = authored_point_layer_alpha(host_plot, layer)?;
+                    let mut backgrounds = host_theme.categorical_backgrounds()?;
+                    let visible = !guide_hidden
+                        && host_plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+                        && entry.content.visible()
+                        && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
+                        && matches!(layer.point_color, Some(ColorChannel::Categorical(_)));
+                    if visible {
+                        backgrounds.key = Some(
+                            shared_guide_theme
+                                .unwrap_or(host_theme)
+                                .categorical_backgrounds()?
+                                .key?,
+                        );
+                    } else {
+                        backgrounds.key = None;
+                    }
+                    let radius = f64::from(host_theme.marks.get_points().get_radii().get_scatter());
+                    Some(CategoricalConditionSample {
+                        conditions: CategoricalConditions {
+                            backgrounds,
+                            alternate_key: None,
+                            usage: CategoricalUse::Point { alpha, radius },
+                        },
+                        upgradable_point_alpha: false,
+                    })
+                }
             }
         }
-        _ => return None,
+    }
+}
+
+fn panel_hue_conditions(
+    panel: &PlotRegistrationBuild<'_>,
+    background: Option<CategoricalBackgrounds>,
+    key_theme: Option<&ResolvedTheme>,
+    key_visible: bool,
+    shared_outside_only: bool,
+) -> Option<CategoricalConditionSample> {
+    let chart = panel.source;
+    if chart.colors_by_sign()
+        || chart.point_color_spec().is_some()
+        || chart.hue_col().is_none()
+        || chart.legend_content_spec().has_native_refs()
+        || crate::elements::ops::has_any_primary_overrides(chart)
+    {
+        return None;
+    }
+    let (usage, upgradable_point_alpha) = hue_usage(panel)?;
+    let mut backgrounds = background?;
+    let mut alternate_key = None;
+    if !resolve_legend_key_backgrounds(
+        &mut backgrounds,
+        &mut alternate_key,
+        chart,
+        key_theme.unwrap_or(&panel.appearance),
+        key_visible,
+        shared_outside_only,
+    ) {
+        return None;
+    }
+    Some(CategoricalConditionSample {
+        conditions: CategoricalConditions {
+            backgrounds,
+            alternate_key,
+            usage,
+        },
+        upgradable_point_alpha,
     })
+}
+
+fn automatic_hue_conditions(
+    panel: &PlotRegistrationBuild<'_>,
+    background: Option<CategoricalBackgrounds>,
+) -> Option<CategoricalConditionSample> {
+    if panel.source.has_facets()
+        || panel.policy.discrete_guide_use
+            == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
+    {
+        return None;
+    }
+    let key_visible = panel.scope.id.layer_slot.is_none() && channel_guides_visible(panel);
+    panel_hue_conditions(panel, background, None, key_visible, false)
+}
+
+fn hue_usage(panel: &PlotRegistrationBuild<'_>) -> Option<(CategoricalUse, bool)> {
+    use crate::plots::bar_data::BarMode;
+
+    let complete_band = match panel.family.as_ref()? {
+        PreparedFamily::Line {
+            kind: PlotKind::Line,
+            marks,
+        } => Some(marks.complete_band()),
+        PreparedFamily::Scatter(_)
+        | PreparedFamily::Bars {
+            mode: BarMode::Grouped | BarMode::Stacked,
+            ..
+        } => None,
+        _ => return None,
+    };
+    desc_hue_usage(panel.source, &panel.appearance, complete_band)
+}
+
+fn uniform_alpha_for(
+    chart: &PlotDescription,
+    target: crate::alpha::AlphaTarget,
+    role: f64,
+) -> Option<f64> {
+    let encoding = chart.alpha_inputs().get(target);
+    let alpha = encoding
+        .get_fixed()
+        .or_else(|| encoding.is_theme().then_some(role))?;
+    (alpha > 0.0).then_some(alpha)
 }
 
 fn uniform_alpha(
@@ -892,16 +1225,13 @@ fn uniform_alpha(
     target: crate::alpha::AlphaTarget,
     role: f64,
 ) -> Option<f64> {
-    let encoding = panel.source.alpha_inputs().get(target);
-    let alpha = encoding
-        .get_fixed()
-        .or_else(|| encoding.is_theme().then_some(role))?;
-    (alpha > 0.0).then_some(alpha)
+    uniform_alpha_for(panel.source, target, role)
 }
 
 fn prepare_binding_colors(
     panel: &PlotRegistrationBuild<'_>,
     operation: &OperationContext,
+    background: Option<CategoricalBackgrounds>,
 ) -> Result<Option<Arc<CategoryColors>>> {
     let Some(binding) = panel.categorical.as_ref() else {
         return Ok(None);
@@ -912,26 +1242,29 @@ fn prepare_binding_colors(
     let values = binding_values_for_panel(panel);
     if matches!(binding.selection, CategoricalColorSource::Theme)
         && binding.shared.is_none()
-        && binding.shared_order.is_none()
         && binding.parent.is_none()
         && panel.appearance.color_scales.origins.qualitative.is_some()
         && panel.appearance.color_scales.get_qualitative().capacity()
             != crate::theme::PaletteCapacity::Fixed
     {
-        if let Some(accent) = crate::plots::bar_data::position_accent(panel)? {
-            let domain = binding.local_or_values_domain(values.iter().map(String::as_str))?;
-            return crate::data::source::source_arc(CategoryColors::position_accent(
-                &domain, accent,
-            )?)
-            .map(Some);
+        if binding.shared_order.is_none() {
+            if let Some(accent) = crate::plots::bar_data::position_accent(panel)? {
+                let domain = binding.local_or_values_domain(values.iter().map(String::as_str))?;
+                return crate::data::source::source_arc(CategoryColors::position_accent(
+                    &domain, accent,
+                )?)
+                .map(Some);
+            }
         }
         if operation.frame.is_none() {
-            if let Some(conditions) = automatic_hue_conditions(panel) {
-                let domain = binding.local_or_values_domain(values.iter().map(String::as_str))?;
-                let colors = CategoryColors::automatic_point_colors(
+            if let Some(sample) = automatic_hue_conditions(panel, background) {
+                let (domain, _) =
+                    binding.resolve_domain_and_active(values.iter().map(String::as_str))?;
+                let colors = CategoryColors::automatic_colors(
                     &domain,
                     panel.appearance.color_scales().get_qualitative(),
-                    conditions,
+                    &[sample.conditions],
+                    sample.upgradable_point_alpha,
                     operation,
                 )?;
                 return crate::data::source::source_arc(colors).map(Some);
@@ -943,6 +1276,185 @@ fn prepare_binding_colors(
         &panel.appearance,
         operation,
     )?))
+}
+
+/// Jointly select automatic categorical hue colors for a faceted scope over
+/// all occupied facet panels and the parent legend surface, preserving exact
+/// parent `RawKey` slots even with empty panels or hidden legends.
+pub(crate) fn prepare_scope_categorical_colors(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    parent_theme: Option<&ResolvedTheme>,
+    operation: &OperationContext,
+) -> Result<()> {
+    if let Some(parent_theme) = parent_theme {
+        if operation.frame.is_none() && !panels.is_empty() {
+            prepare_facet_hue_colors(panels, parent_theme, operation)?;
+        }
+    }
+    for panel in panels {
+        prepare_panel_categorical_colors(panel, operation)?;
+    }
+    Ok(())
+}
+
+fn prepare_facet_hue_colors(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    parent_theme: &ResolvedTheme,
+    operation: &OperationContext,
+) -> Result<()> {
+    let parent_palette = parent_theme.color_scales().get_qualitative();
+    if parent_theme.color_scales().origins.qualitative.is_none()
+        || parent_palette.capacity() != crate::theme::PaletteCapacity::Extendable
+    {
+        return Ok(());
+    }
+    let mut conditions = Vec::new();
+    let mut all_point_upgradable = true;
+    let mut has_any_binding = false;
+    for panel in panels.iter() {
+        let Some(binding) = panel.categorical.as_ref() else {
+            return Ok(());
+        };
+        if binding.resolved.is_some()
+            || !matches!(binding.selection, CategoricalColorSource::Theme)
+            || binding.shared.is_some()
+            || binding.parent.is_none()
+            || panel.policy.discrete_guide_use
+                == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
+        {
+            return Ok(());
+        }
+        let palette = panel.appearance.color_scales().get_qualitative();
+        if panel
+            .appearance
+            .color_scales()
+            .origins
+            .qualitative
+            .is_none()
+            || palette != parent_palette
+        {
+            return Ok(());
+        }
+        let key_visible = channel_guides_visible(panel);
+        let Some(sample) = panel_hue_conditions(
+            panel,
+            panel.appearance.categorical_backgrounds(),
+            Some(parent_theme),
+            key_visible,
+            false,
+        ) else {
+            return Ok(());
+        };
+        if matches!(sample.conditions.usage, CategoricalUse::Point { .. }) {
+            all_point_upgradable &= sample.upgradable_point_alpha;
+        }
+        crate::data::source::reserve_source(&mut conditions, 1)?;
+        conditions.push(sample.conditions);
+        has_any_binding = true;
+    }
+    if !has_any_binding || conditions.is_empty() {
+        return Ok(());
+    }
+    let first_binding = panels[0].categorical.as_ref().expect("facet binding");
+    let (domain, _) = first_binding.resolve_domain_and_active(std::iter::empty())?;
+    let colors = crate::data::source::source_arc(CategoryColors::automatic_colors(
+        &domain,
+        parent_palette,
+        &conditions,
+        all_point_upgradable,
+        operation,
+    )?)?;
+    for panel in panels.iter_mut() {
+        if let Some(binding) = panel.categorical.as_mut() {
+            binding.resolved = Some(Arc::clone(&colors));
+        }
+    }
+    Ok(())
+}
+
+/// Jointly select automatic categorical hue colors for one Canvas shared-legend
+/// `RawField` group across all participating panels (including facets) and the
+/// Canvas root legend key surface.
+pub(crate) fn prepare_shared_legend_categorical_colors(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    indices: &[usize],
+    root_theme: &ResolvedTheme,
+    operation: &OperationContext,
+) -> Result<()> {
+    if operation.frame.is_some() || indices.is_empty() {
+        return Ok(());
+    }
+    let mut common_palette: Option<&crate::theme::QualitativePalette> = None;
+    let mut conditions = Vec::new();
+    let mut all_point_upgradable = true;
+    for &idx in indices {
+        let panel = &panels[idx];
+        let Some(binding) = panel.categorical.as_ref() else {
+            return Ok(());
+        };
+        if binding.resolved.is_some()
+            || !matches!(binding.selection, CategoricalColorSource::Theme)
+            || binding.shared.is_some()
+            || binding.parent.is_none()
+        {
+            return Ok(());
+        }
+        let palette = panel.appearance.color_scales().get_qualitative();
+        if panel
+            .appearance
+            .color_scales()
+            .origins
+            .qualitative
+            .is_none()
+            || palette.capacity() != crate::theme::PaletteCapacity::Extendable
+        {
+            return Ok(());
+        }
+        if let Some(previous) = common_palette {
+            if previous != palette {
+                return Ok(());
+            }
+        } else {
+            common_palette = Some(palette);
+        }
+        let Some(sample) = panel_hue_conditions(
+            panel,
+            panel.appearance.categorical_backgrounds(),
+            Some(root_theme),
+            true,
+            true,
+        ) else {
+            return Ok(());
+        };
+        if matches!(sample.conditions.usage, CategoricalUse::Point { .. }) {
+            all_point_upgradable &= sample.upgradable_point_alpha;
+        }
+        crate::data::source::reserve_source(&mut conditions, 1)?;
+        conditions.push(sample.conditions);
+    }
+    let Some(palette) = common_palette else {
+        return Ok(());
+    };
+    if conditions.is_empty() {
+        return Ok(());
+    }
+    let palette = palette.clone();
+    for &idx in indices {
+        let panel = &mut panels[idx];
+        let Some(binding) = panel.categorical.as_mut() else {
+            continue;
+        };
+        let (domain, _) = binding.resolve_domain_and_active(std::iter::empty())?;
+        let colors = crate::data::source::source_arc(CategoryColors::automatic_colors(
+            &domain,
+            &palette,
+            &conditions,
+            all_point_upgradable,
+            operation,
+        )?)?;
+        binding.resolved = Some(colors);
+    }
+    Ok(())
 }
 
 pub(crate) fn channel_guides_visible(panel: &PlotRegistrationBuild<'_>) -> bool {
@@ -968,7 +1480,7 @@ pub(crate) fn prepare_panel_categorical_colors_over(
     background: Option<CategoricalBackgrounds>,
     primary_key_visible: bool,
 ) -> Result<()> {
-    let binding_colors = prepare_binding_colors(panel, operation)?;
+    let binding_colors = prepare_binding_colors(panel, operation, background)?;
     let mut channels = Vec::new();
     let source = panel.source;
     if source.payload.primary_present
@@ -1044,7 +1556,7 @@ pub(crate) fn prepare_panel_categorical_colors_over(
                 layer_scale,
                 labels_needed,
                 operation,
-                None,
+                background,
             )?,
         ));
     }
@@ -1301,6 +1813,343 @@ mod tests {
         assert_eq!(duplicate_colors.color("dup")?, (1, 2, 3));
         assert_eq!(duplicate_colors.index_of_key(&RawKey::from("B")), Some(1));
         assert_eq!(duplicate_colors.color_at(1)?, (4, 5, 6));
+        Ok(())
+    }
+
+    fn dark_theme() -> Result<crate::Theme> {
+        let dark = crate::Color::rgb(20, 32, 51);
+        let surfaces = crate::Theme::publication()
+            .surfaces()
+            .clone()
+            .canvas_root(dark)?
+            .plot_panel(dark)?;
+        crate::Theme::publication()
+            .customize()
+            .surfaces(surfaces)
+            .build()
+    }
+
+    fn dark_theme_with_explicit_point_alpha(alpha: f64) -> Result<crate::Theme> {
+        let base = dark_theme()?;
+        let primary = base
+            .marks()
+            .get_points()
+            .get_primary()
+            .clone()
+            .fill_alpha(alpha)?;
+        let points = base.marks().get_points().clone().primary(primary)?;
+        let marks = base.marks().clone().points(points)?;
+        base.customize().marks(marks).build()
+    }
+
+    fn extract_circle_fills(svg: &str) -> Vec<(String, Option<String>)> {
+        let doc = roxmltree::Document::parse(svg).expect("SVG parses");
+        doc.descendants()
+            .filter(|node| node.has_tag_name("circle"))
+            .filter_map(|node| {
+                let fill = node.attribute("fill")?.to_owned();
+                if fill == "none" {
+                    return None;
+                }
+                let opacity = node.attribute("fill-opacity").map(str::to_owned);
+                Some((fill, opacity))
+            })
+            .collect()
+    }
+
+    fn svg_text(output: &crate::Output) -> Result<String> {
+        let bytes = output.encode(crate::output::Format::svg().preserve_text(true))?;
+        Ok(String::from_utf8(bytes.to_vec()).expect("utf-8 SVG"))
+    }
+
+    fn render_full_scatter_pair(
+        left: Plot<crate::kind::Scatter>,
+        right: Plot<crate::kind::Scatter>,
+    ) -> Result<Vec<(String, Option<String>)>> {
+        use crate::canvas::Canvas;
+        use crate::layout::PanelPath;
+        use crate::scales::{ScaleChannel, ScaleRef, ScaleShare};
+
+        let out = Canvas::grid(1, 2)?
+            .size(1200, 480)
+            .panel(0, 0, left)?
+            .panel(0, 1, right)?
+            .scale_group_with(
+                ScaleShare::Full,
+                [
+                    ScaleRef::at(
+                        PanelPath::from((0, 0)),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointColor,
+                    ),
+                    ScaleRef::at(
+                        PanelPath::from((0, 1)),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointColor,
+                    ),
+                ],
+            )?
+            .render()?;
+        Ok(extract_circle_fills(&svg_text(&out)?))
+    }
+
+    #[test]
+    fn scale_share_full_white_and_dark_canvas_is_order_invariant_and_respects_locks() -> Result<()>
+    {
+        use crate::Theme;
+
+        let white_theme = Theme::publication();
+        let dark = dark_theme()?;
+        let make_plot = |theme: &Theme| {
+            Plot::scatter(
+                NumericValues::new("x", [1., 2., 3., 4., 5., 6.]),
+                NumericValues::new("y", [1., 2., 3., 4., 5., 6.]),
+            )
+            .hue(CategoryValues::new("species", ["A", "B", "C", "D", "E", "F"]).unwrap())
+            .theme(theme.clone())
+            .legend(crate::guides::LegendPolicy::Hidden)
+        };
+
+        let forward = render_full_scatter_pair(make_plot(&white_theme), make_plot(&dark))?;
+        let reversed = render_full_scatter_pair(make_plot(&dark), make_plot(&white_theme))?;
+        assert_eq!(forward.len(), 12);
+        assert_eq!(reversed.len(), 12);
+        assert_eq!(forward[..6], forward[6..]);
+        assert_eq!(forward[..6], reversed[..6]);
+        assert_eq!(reversed[..6], reversed[6..]);
+        for (_, opacity) in &forward {
+            assert!(
+                opacity.as_deref().is_none_or(|v| v == "1"),
+                "expected opaque automatic fallback on dual white+dark backgrounds, got {opacity:?}"
+            );
+        }
+
+        let explicit_alpha_dark = dark_theme_with_explicit_point_alpha(209.0 / 255.0)?;
+        let locked_alpha =
+            render_full_scatter_pair(make_plot(&white_theme), make_plot(&explicit_alpha_dark))?;
+        assert!(
+            locked_alpha
+                .iter()
+                .any(|(_, opacity)| opacity.as_deref().is_some_and(|v| v != "1")),
+            "author-explicit fill_alpha must not be upgraded to opaque"
+        );
+
+        let explicit_palette = QualitativePalette::extendable([
+            OpaqueColor::rgb(200, 30, 40),
+            OpaqueColor::rgb(20, 90, 200),
+            OpaqueColor::rgb(40, 160, 60),
+            OpaqueColor::rgb(170, 80, 190),
+            OpaqueColor::rgb(210, 150, 20),
+            OpaqueColor::rgb(120, 120, 120),
+        ])?;
+        let explicit_scales = dark.color_scales().clone().qualitative(explicit_palette)?;
+        let locked_theme = dark
+            .clone()
+            .customize()
+            .color_scales(explicit_scales)
+            .build()?;
+        let locked_fills =
+            render_full_scatter_pair(make_plot(&white_theme), make_plot(&locked_theme))?;
+        assert_eq!(locked_fills[0].0, "#C81E28");
+        assert_eq!(locked_fills[6].0, "#C81E28");
+
+        let other_scale = CategoricalColorScale::from_palette(QualitativePalette::extendable([
+            OpaqueColor::rgb(10, 20, 30),
+        ])?);
+        assert!(
+            render_full_scatter_pair(
+                make_plot(&white_theme).categorical_color_scale(other_scale),
+                make_plot(&locked_theme),
+            )
+            .is_err(),
+            "conflicting explicit CategoricalColorScale and explicit theme palette must fail"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scale_share_domain_shares_order_while_keeping_independent_white_and_dark_palettes(
+    ) -> Result<()> {
+        use crate::canvas::Canvas;
+        use crate::layout::PanelPath;
+        use crate::scales::{ScaleChannel, ScaleRef, ScaleShare};
+        use crate::Theme;
+
+        let white = Theme::publication();
+        let dark = dark_theme()?;
+        // Panel 0 has ["A", "B", "C", "D", "E"]; panel 1 has ["E", "F"] so shared order puts
+        // "E" at slot 4 in both panels, where white and dark select different automatic RGBs.
+        let p0 = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4., 5.]),
+            NumericValues::new("y", [1., 2., 3., 4., 5.]),
+        )
+        .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E"])?)
+        .theme(white)
+        .legend(crate::guides::LegendPolicy::Hidden);
+        let p1 = Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            NumericValues::new("y", [1., 2.]),
+        )
+        .hue(CategoryValues::new("g", ["E", "F"])?)
+        .theme(dark)
+        .legend(crate::guides::LegendPolicy::Hidden);
+
+        let canvas = Canvas::grid(1, 2)?
+            .size(1200, 480)
+            .panel(0, 0, p0)?
+            .panel(0, 1, p1)?
+            .scale_group_with(
+                ScaleShare::Domain,
+                [
+                    ScaleRef::at(
+                        PanelPath::from((0, 0)),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointColor,
+                    ),
+                    ScaleRef::at(
+                        PanelPath::from((0, 1)),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointColor,
+                    ),
+                ],
+            )?;
+        let out = canvas.render()?;
+        let fills = extract_circle_fills(&svg_text(&out)?);
+        assert_eq!(fills.len(), 7);
+        // Slot 4 ("E") on white (index 4) vs slot 4 ("E") on dark (index 5) use different
+        // background-adapted palettes rather than forcing one shared RGB.
+        assert_ne!(fills[4].0, fills[5].0);
+        // Meanwhile "E" on dark uses slot 4 of the dark palette, not slot 0!
+        let dark_solo = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4., 5., 6.]),
+            NumericValues::new("y", [1., 2., 3., 4., 5., 6.]),
+        )
+        .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E", "F"])?)
+        .theme(dark_theme()?)
+        .legend(crate::guides::LegendPolicy::Hidden)
+        .size(600, 480)
+        .render()?;
+        let dark_solo_fills = extract_circle_fills(&svg_text(&dark_solo)?);
+        assert_eq!(fills[5].0, dark_solo_fills[4].0);
+        assert_eq!(fills[6].0, dark_solo_fills[5].0);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_canvas_legend_selects_order_invariant_dual_background_palette() -> Result<()> {
+        use crate::canvas::Canvas;
+        use crate::guides::CanvasLegendPolicy;
+        use crate::Theme;
+
+        let white = Theme::publication();
+        let dark = dark_theme()?;
+        let make = |theme: &Theme| {
+            Plot::scatter(
+                NumericValues::new("x", [1., 2., 3., 4., 5.]),
+                NumericValues::new("y", [1., 2., 3., 4., 5.]),
+            )
+            .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E"]).unwrap())
+            .theme(theme.clone())
+        };
+        let render = |left: &Theme, right: &Theme| -> Result<Vec<(String, Option<String>)>> {
+            let out = Canvas::grid(1, 2)?
+                .size(1400, 520)
+                .legend_policy(CanvasLegendPolicy::Shared)
+                .panel(0, 0, make(left))?
+                .panel(0, 1, make(right))?
+                .render()?;
+            Ok(extract_circle_fills(&svg_text(&out)?))
+        };
+        let forward = render(&white, &dark)?;
+        let reversed = render(&dark, &white)?;
+        // 5 points in left panel + 5 points in right panel + 5 legend glyphs = 15 circles.
+        assert_eq!(forward.len(), 15);
+        assert_eq!(forward[..5], forward[5..10]);
+        assert_eq!(forward[..5], reversed[..5]);
+        assert_eq!(reversed[..5], reversed[5..10]);
+        Ok(())
+    }
+
+    #[test]
+    fn faceted_plot_with_empty_cell_hidden_legend_and_mixed_themes_preserves_parent_slots(
+    ) -> Result<()> {
+        use crate::elements::ViewTarget;
+        use crate::layout::{FacetEmpty, FacetSpec};
+        use crate::Theme;
+
+        // 2x2 grid with ("N", "b") empty; ("N", "a") has only ["A", "B", "C", "D", "E"],
+        // ("S", "a") has only ["E"] (slot 4!), ("S", "b") has ["B", "E"] on dark background.
+        let split = FacetSpec::grid(
+            CategoryValues::new("row", ["N", "N", "N", "N", "N", "S", "S", "S"])?,
+            CategoryValues::new("col", ["a", "a", "a", "a", "a", "a", "b", "b"])?,
+        )?
+        .empty(FacetEmpty::Keep);
+        let plot = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4., 5., 1., 1., 2.]),
+            NumericValues::new("y", [1., 2., 3., 4., 5., 1., 1., 2.]),
+        )
+        .hue(CategoryValues::new(
+            "cat",
+            ["A", "B", "C", "D", "E", "E", "B", "E"],
+        )?)
+        .facet(split)
+        .theme_in(ViewTarget::facet(("S", "b")), dark_theme()?)?
+        .legend(crate::guides::LegendPolicy::Hidden)
+        .size(1000, 720);
+
+        let out = plot.render()?;
+        let fills = extract_circle_fills(&svg_text(&out)?);
+        assert_eq!(fills.len(), 8);
+        // Panel ("N", "a"): slots 0..5 -> indices 0..5.
+        // Panel ("S", "a"): slot 4 ("E") -> index 5 must match index 4!
+        assert_eq!(fills[5].0, fills[4].0);
+        // Panel ("S", "b"): slot 1 ("B") -> index 6 matches index 1; slot 4 ("E") -> index 7 matches index 4!
+        assert_eq!(fills[6].0, fills[1].0);
+        assert_eq!(fills[7].0, fills[4].0);
+        // Automatic palette must NOT use Publication's raw yellow #F0E442 at slot 4 on white+dark.
+        let raw_slot_4 = Theme::publication()
+            .color_scales()
+            .get_qualitative()
+            .colors()[4];
+        let raw_hex = format!(
+            "#{:02X}{:02X}{:02X}",
+            raw_slot_4.red(),
+            raw_slot_4.green(),
+            raw_slot_4.blue()
+        );
+        assert_ne!(fills[4].0, raw_hex);
+        Ok(())
+    }
+
+    #[test]
+    fn scientific_overlay_hue_adapts_to_known_dark_host_surface() -> Result<()> {
+        let host = Plot::scatter(
+            NumericValues::new("x", [0., 5.]),
+            NumericValues::new("y", [0., 5.]),
+        )
+        .theme(dark_theme()?)
+        .legend(crate::guides::LegendPolicy::Hidden);
+        let overlay = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4., 5.]),
+            NumericValues::new("y", [1., 2., 3., 4., 5.]),
+        )
+        .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E"])?)
+        .legend(crate::guides::LegendPolicy::Hidden);
+        let combined = host.overlay(overlay)?.size(700, 480).render()?;
+        let fills = extract_circle_fills(&svg_text(&combined)?);
+        // 2 host points + 5 overlay points = 7 circles; overlay circles are last 5.
+        assert_eq!(fills.len(), 7);
+        let dark_solo = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4., 5.]),
+            NumericValues::new("y", [1., 2., 3., 4., 5.]),
+        )
+        .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E"])?)
+        .theme(dark_theme()?)
+        .legend(crate::guides::LegendPolicy::Hidden)
+        .size(700, 480)
+        .render()?;
+        let solo_fills = extract_circle_fills(&svg_text(&dark_solo)?);
+        assert_eq!(&fills[2..], solo_fills.as_slice());
         Ok(())
     }
 }

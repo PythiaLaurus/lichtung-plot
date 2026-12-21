@@ -1016,8 +1016,9 @@ fn prepare_overlay_registration<'src>(
     };
     let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
     let shared_order = panel.scope.scales.primary_categorical_order().cloned();
+    let shared_opaque = panel.scope.scales.primary_categorical_opaque_point_fill();
     if let Some(binding) = panel.categorical.as_mut() {
-        binding.install_shared(shared_cat, shared_order);
+        binding.install_shared(shared_cat, shared_order, shared_opaque);
     }
     crate::scales::resolve::install_facet_channels(source, &mut panel.scope)?;
     match source.kind() {
@@ -1166,12 +1167,15 @@ pub(crate) fn prepare_panel_scientific_overlays(
             continue;
         };
         let appearance = resolve_overlay_appearance(sci, &panel.appearance)?;
-        // Composite and authored drawing hosts do not provide one known
+        // Composite, heatmap and authored drawing hosts do not provide one known
         // structural panel for the entire overlay.
         let background = (!is_composite_host
             && !panel.source.has_element_root()
             && !sci.from_read_element
-            && !matches!(panel.source.kind(), PlotKind::Drawing | PlotKind::Table))
+            && !matches!(
+                panel.source.kind(),
+                PlotKind::Drawing | PlotKind::Table | PlotKind::Heatmap
+            ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();
         let channel_guides_visible = sci.source.kind() == PlotKind::Scatter

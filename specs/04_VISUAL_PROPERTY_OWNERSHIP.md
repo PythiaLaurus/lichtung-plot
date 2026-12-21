@@ -45,20 +45,33 @@ engineering target. With a known uniform fill alpha, preparation may adjust
 its lightness against the structural background; authored accents and cases
 without a known uniform alpha keep the original color.
 
-An independent Scatter categorical point-color channel with an inherited
-palette may select its stable color prefix during preparation, using the
-structural background of its actual panel and known fill alpha. The point
-paint and its separate color key read the same prepared mapping. This does
-not reselect authored palettes or shared Domain/Full mappings, and does
-not change the owner or value of point alpha.
+A Scatter categorical point-color channel, Scatter hue, ordinary Line hue, or
+grouped/stacked bar fill with an inherited extendable qualitative palette may
+select a prefix-stable palette during preparation over the canonicalized
+structural backgrounds, legend-key surfaces, and known paint alphas of its
+scope. A Line and its same-color band keep one mapping; preparation compares
+the line against both the panel and the composited band. An unknown physical
+background or varying paint alpha keeps the existing mapping. Visible keys
+contribute their own structural contrast conditions. Mounted scientific
+overlays and simple categorical point layers over a known bare structural host
+surface participate on the host background.
 
-The same automatic selection can serve independent Scatter hue, ordinary Line
-hue, and grouped or stacked bar fill. A Line and its same-color band keep one
-mapping; preparation compares the line against both the panel and the
-composited band. An unknown physical background or varying paint alpha keeps
-the existing mapping. Visible keys contribute their own structural contrast
-conditions. These are contrast screens, not substitutes for measured interior
-coverage or reader tasks.
+Faceted plots select once on the parent raw-key domain across all occupied
+facet surfaces and the parent key surface, preserving exact category slots
+across empty facets and hidden legends. `ScaleShare::Full` categorical groups
+and shared Canvas discrete legend groups collect all explicit scale and theme
+constraints before deciding colors: conflicting explicit declarations still
+fail atomically, an explicit categorical scale or authored theme qualitative
+palette locks the group without reselection, and fully inherited compatible
+groups jointly select one order-invariant palette over the union of member
+conditions. When a multi-background translucent point group has only automatic
+point fill alphas and no color meets the 3:1 target at that opacity,
+preparation checks opaque fill (`alpha = 1.0`) and adopts opaque automatic
+point fill if it strictly improves worst-case visibility, without altering
+authored fill alpha or independent `point_alpha`. `ScaleShare::Domain` shares
+only the raw-key order while allowing each member to select its own local
+automatic palette. These are contrast screens, not substitutes for measured
+interior coverage or reader tasks.
 
 ## Scope And Precedence
 
