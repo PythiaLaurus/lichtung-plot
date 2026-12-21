@@ -1844,8 +1844,10 @@ unresolved paint contribution. An opaque fill or a matte can provide that
 ground. Earlier translucent solid fills, including straight-edged bands,
 can preserve that proof when they cover the entire site. The strongest
 available ratio within the stripe describes that site, including partial
-pixel coverage. A large solid rectangle can be measured at a local edge,
-without a claim about its middle. A good site does not clear a weak site
+pixel coverage. A solid pen on a straight-segment path uses its local
+envelope at each sampled stripe, regardless of the number of segments.
+A large solid rectangle can be measured at a local edge without a claim
+about its middle. A good site does not clear a weak site
 elsewhere on the same occurrence. Use 4.5:1 for text
 and 3:1 for other marks as engineering review screens, separately from
 publication presets and without certifying legibility or compliance.

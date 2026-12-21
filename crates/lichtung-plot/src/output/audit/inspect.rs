@@ -761,7 +761,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                     && style.dashes.is_empty()
                     && matches!(paint, PublicationPaint::Solid(_))
                 {
-                    Some(local::Profile::pen(centerline, padding))
+                    Some(local::Profile::pen(path, transform, padding))
                 } else {
                     None
                 };

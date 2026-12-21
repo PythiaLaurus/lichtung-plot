@@ -5,9 +5,9 @@ use std::{
     ops::{ControlFlow, Range},
 };
 
-use kurbo::{BezPath, Line, ParamCurve, PathEl, PathSeg, Point, Rect, Shape};
+use kurbo::{Affine, BezPath, Line, ParamCurve, PathEl, PathSeg, Point, Rect, Shape};
 
-use crate::output::page::PublicationPaint;
+use crate::output::page::{PathVerb, PublicationPaint, PublicationPath};
 use crate::output::{AccessibilityReport, PixelBuffer};
 use crate::style::FillRule;
 use crate::theme::contrast::{contrast, linear_channel, luminance};
@@ -119,7 +119,22 @@ pub(super) enum Profile {
     Filled(Rect),
     // For a continuous polyline, use a conservative pen envelope only at the
     // sampled cross-section. A long or sloping line doesn't fill its AABB.
-    Pen(Box<BezPath>, f64),
+    Pen(Box<Pen>),
+}
+
+#[derive(Debug)]
+pub(super) struct Pen {
+    path: PublicationPath,
+    transform: Affine,
+    padding: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Section {
+    low: f64,
+    high: f64,
+    crosses: bool,
+    interior: Option<Rect>,
 }
 
 impl Profile {
@@ -154,55 +169,94 @@ impl Profile {
         }
     }
 
-    pub(super) fn pen(path: BezPath, padding: f64) -> Self {
-        if line_segments(&path) {
-            Self::Pen(Box::new(path), padding)
-        } else {
-            Self::Box
-        }
+    pub(super) fn pen(path: &PublicationPath, transform: Affine, padding: f64) -> Self {
+        Self::Pen(Box::new(Pen {
+            path: path.clone(),
+            transform,
+            padding,
+        }))
     }
 
-    fn crosses(&self, axis: Axis, column_center: f64) -> bool {
-        let Self::Pen(path, _) = self else {
-            return false;
-        };
-        path.segments().any(|seg| {
-            let PathSeg::Line(line) = seg else {
-                return false;
-            };
-            line_range(
-                Line::new(axis.point(line.p0), axis.point(line.p1)),
-                column_center,
-                column_center,
-            )
-            .is_some()
-        })
-    }
-
-    fn range(&self, bounds: Rect, axis: Axis, lo: f64, hi: f64) -> Option<(f64, f64)> {
+    fn section(
+        &self,
+        bounds: Rect,
+        axis: Axis,
+        (start, end): (f64, f64),
+        margin: f64,
+    ) -> Result<Option<Section>> {
         let bounds = axis.rect(bounds);
-        match self {
-            Self::Box | Self::Filled(_) => Some((bounds.y0, bounds.y1)),
-            Self::Pen(path, pad) => {
-                let range = path
-                    .segments()
-                    .filter_map(|seg| {
-                        let PathSeg::Line(line) = seg else {
-                            return None;
-                        };
-                        line_range(
-                            Line::new(axis.point(line.p0), axis.point(line.p1)),
-                            lo - pad,
-                            hi + pad,
-                        )
-                    })
-                    .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?;
-                Some((
-                    (range.0 - pad).max(bounds.y0),
-                    (range.1 + pad).min(bounds.y1),
-                ))
+        let envelope = Section {
+            low: bounds.y0,
+            high: bounds.y1,
+            crosses: false,
+            interior: match self {
+                Self::Filled(core) => Some(axis.rect(*core)),
+                _ => None,
+            },
+        };
+        let Self::Pen(pen) = self else {
+            return Ok(Some(envelope));
+        };
+
+        // Read the existing frozen path instead of retaining a second path in
+        // the report. Include every segment touching the padded slab, even
+        // when a winding line visits this column more than once.
+        let mut range: Option<(f64, f64)> = None;
+        let mut contour: Option<(Point, Point)> = None;
+        let mut crosses = false;
+        let lo = start - margin - pen.padding;
+        let hi = end + margin + pen.padding;
+        let center = f64::midpoint(start, end);
+        let map = |x, y| axis.point(pen.transform * Point::new(x, y));
+        for (i, verb) in pen.path.verbs().enumerate() {
+            if i.is_multiple_of(128) {
+                operation::checkpoint()?;
+            }
+            let line = match verb {
+                PathVerb::MoveTo(x, y) => {
+                    let point = map(x, y);
+                    contour = Some((point, point));
+                    continue;
+                }
+                PathVerb::LineTo(x, y) => {
+                    let Some((_, last)) = &mut contour else {
+                        return Ok(Some(envelope));
+                    };
+                    let next = map(x, y);
+                    Line::new(std::mem::replace(last, next), next)
+                }
+                PathVerb::Close => {
+                    let Some((start, last)) = &mut contour else {
+                        return Ok(Some(envelope));
+                    };
+                    if *last == *start {
+                        continue;
+                    }
+                    Line::new(std::mem::replace(last, *start), *start)
+                }
+                // For other contours, keep the conservative bounds without
+                // claiming a local centerline.
+                _ => return Ok(Some(envelope)),
+            };
+            if !line.p0.is_finite() || !line.p1.is_finite() {
+                return Ok(Some(envelope));
+            }
+            if let Some((low, high)) = line_range(line, lo, hi) {
+                range = Some(range.map_or((low, high), |(a, b)| (a.min(low), b.max(high))));
+                crosses |= line_range(line, center, center)
+                    .is_some_and(|(low, high)| low <= bounds.y1 && bounds.y0 <= high);
             }
         }
+        Ok(range.and_then(|(low, high)| {
+            let low = (low - pen.padding).max(bounds.y0);
+            let high = (high + pen.padding).min(bounds.y1);
+            (low <= high).then_some(Section {
+                low,
+                high,
+                crosses,
+                interior: None,
+            })
+        }))
     }
 }
 
@@ -534,8 +588,7 @@ impl Pixels<'_> {
         &self,
         axis: Axis,
         column: u32,
-        profile: &Profile,
-        bounds: Rect,
+        section: Section,
         local_edge: bool,
         comparable: impl Fn(Rect) -> bool,
     ) -> Option<Site> {
@@ -546,7 +599,12 @@ impl Pixels<'_> {
         };
         let x0 = f64::from(column) * dx;
         let x1 = x0 + dx;
-        let (lo, hi) = profile.range(bounds, axis, x0 - self.margin, x1 + self.margin)?;
+        let Section {
+            low: lo,
+            high: hi,
+            crosses,
+            interior,
+        } = section;
         let first = ((lo - self.margin) / dy).floor();
         let past = ((hi + self.margin) / dy).ceil();
         if !first.is_finite()
@@ -605,13 +663,10 @@ impl Pixels<'_> {
                 site.point = axis.point(Point::new(x0 + dx * 0.5, (f64::from(row) + 0.5) * dy));
             }
         }
-        if site.ink || profile.crosses(axis, x0 + dx * 0.5) {
+        if site.ink || crosses {
             return Some(site);
         }
-        let Profile::Filled(core) = profile else {
-            return None;
-        };
-        let core = axis.rect(*core);
+        let core = interior?;
         let row = (first..past).find(|&row| {
             let y0 = f64::from(row) * dy;
             contains_krect(
@@ -813,10 +868,13 @@ impl Audit<'_> {
                 continue;
             }
             previous = Some(column);
-            let site = pixels.site(axis, column, profile, bounds, local_edge, |window| {
-                contains_krect(clip, window) && self.comparable(i, window)
-            });
-            observe(site);
+            let x0 = f64::from(column) * dx;
+            let section = profile.section(bounds, axis, (x0, x0 + dx), pixels.margin)?;
+            observe(section.and_then(|section| {
+                pixels.site(axis, column, section, local_edge, |window| {
+                    contains_krect(clip, window) && self.comparable(i, window)
+                })
+            }));
         }
         Ok(())
     }
@@ -1079,6 +1137,81 @@ fn indistinguishable_pixels_need_a_witness_inside_the_fill() -> Result<()> {
                 .and_then(PublicationFinding::measured),
             (!unproven).then_some(1.0)
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn polyline_sections_preserve_coverage_across_vertex_counts_and_occlusion() -> Result<()> {
+    use crate::elements::Path2D;
+    use crate::output::{PixelFormat, RowOrder};
+
+    let viewport = Rect::new(0., 0., 660., 430.);
+    let buffer = PixelBuffer::new(
+        vec![255; 660 * 430 * 4],
+        660,
+        430,
+        PixelFormat::Rgba8,
+        RowOrder::TopDown,
+        None,
+    );
+    let spec =
+        PublicationSpec::custom(89.)?.matte(Some(crate::style::OpaqueColor::rgb(255, 255, 255)));
+    let bounds = Rect::new(0.14 * 660., 0.20 * 430., 0.86 * 660., 0.82 * 430.).inflate(3., 3.);
+    let occurrence = |index| Occurrence {
+        index,
+        node: None,
+        group: false,
+        rect_clip: Some(viewport),
+    };
+    for n in [1024, 1025, 4096] {
+        let path = PublicationPath::from(Path2D::from_points(
+            (0..n).map(|i| {
+                let t = f64::from(i) / f64::from(n - 1);
+                (0.14 + 0.72 * t, 0.20 + 0.59 * t + 0.03 * t * t)
+            }),
+            false,
+        )?);
+        let mut scene = Scene {
+            viewport,
+            ..Scene::default()
+        };
+        scene.push(
+            occurrence(0),
+            Some(Class::Mark),
+            bounds,
+            false,
+            None,
+            Some(Profile::pen(
+                &path,
+                Affine::scale_non_uniform(660., 430.),
+                3.,
+            )),
+            false,
+        )?;
+        let [_, clear, _] = review(&scene, Some(&buffer), spec, &mut Vec::new())?;
+        assert_eq!(
+            (clear.measured_sites, clear.attempted_sites),
+            (9, 9),
+            "{n} vertices"
+        );
+
+        scene.push(
+            occurrence(1),
+            None,
+            Rect::new(326., 0., 334., 430.),
+            false,
+            None,
+            None,
+            false,
+        )?;
+        let [_, covered, _] = review(&scene, Some(&buffer), spec, &mut Vec::new())?;
+        assert_eq!(
+            (covered.measured_sites, covered.attempted_sites),
+            (8, 9),
+            "{n} vertices"
+        );
+        assert_eq!(covered.partial, 1);
     }
     Ok(())
 }
