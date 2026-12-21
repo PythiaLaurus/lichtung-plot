@@ -269,8 +269,10 @@ fn evaluate_raster(
             "Check the source against Nature's 450 DPI main-figure image export checklist. Use editable vectors where possible."),
         PublicationPreset::Science if ppi < 300.0 => (PublicationSeverity::Warning,
             "Science calls for 300 PPI at final size. Use a higher-resolution source or reduce its placed size."),
+        PublicationPreset::Chi if ppi < 300.0 => (PublicationSeverity::Advisory,
+            "If this is a bitmap diagram, its resolution is below CHI's 300 PPI minimum. ACM TAPS recommends more than 300 PPI."),
         PublicationPreset::Chi if ppi <= 300.0 => (PublicationSeverity::Advisory,
-            "ACM TAPS recommends more than 300 PPI. CHI prefers vectors and specifies at least 300 PPI for raster alternatives."),
+            "ACM TAPS recommends more than 300 PPI."),
         _ => return,
     };
     push(

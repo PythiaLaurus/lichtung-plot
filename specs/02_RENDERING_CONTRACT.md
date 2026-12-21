@@ -1874,11 +1874,17 @@ outside this tolerance from the threshold.
   has separate rules outside this preset.
 - [Science](https://www.science.org/content/page/instructions-preparing-revised-manuscript):
   warn below 300 PPI at final size.
-- [CHI](https://chi2027.acm.org/publication-ready-author-instructions/) prefers
-  vectors and accepts a raster alternative at 300 PPI or above. Advise at or
-  below 300 PPI because [ACM TAPS](https://authors.acm.org/proceedings/production-information/taps-image-specifications)
-  recommends more than 300. The library chooses 450 DPI for sampling; CHI
-  imposes no such threshold. Custom widths have no preset raster threshold.
+- [CHI](https://chi2027.acm.org/publication-ready-author-instructions/) asks
+  for vector diagrams. If a vector diagram is impractical, the bitmap
+  alternative must have at least 300 PPI. Fixed assets carry no verified
+  content type; do not infer diagrams or photographs from MIME type, pixel
+  data or drawing primitives. Below 300 PPI, issue one advisory explaining
+  that the resolution falls below the CHI minimum **if this is a bitmap
+  diagram**, and include the [ACM TAPS](https://authors.acm.org/proceedings/production-information/taps-image-specifications)
+  recommendation of more than 300 PPI. At 300 PPI within the comparison
+  tolerance, advise only on TAPS. Above 300 PPI, omit this finding.
+  The library chooses 450 DPI for sampling; CHI imposes no such threshold.
+  Custom widths have no preset raster threshold.
 
 ### Photoshop pixel layers
 

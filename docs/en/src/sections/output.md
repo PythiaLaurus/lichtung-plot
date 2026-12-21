@@ -395,9 +395,9 @@ printing the wider page scaled down.
 
 By default the report samples the frozen page once at its **final width**
 using 450 DPI for Nature main figures and CHI, or 300 DPI for Science and
-custom widths. CHI prefers vectors and accepts raster alternatives from
-300 PPI. We chose 450 for inspection because ACM TAPS recommends more than
-300 PPI. In Rust, use `spec.dpi(300.0)?` to override the density,
+custom widths. The library chooses 450 DPI for CHI inspection because
+ACM TAPS recommends more than 300 PPI. In Rust, use `spec.dpi(300.0)?`
+to override the density,
 `spec.raster_width_px(750)?` for a fixed device width or `spec.without_sampling()`
 to skip the raster step and its device limits. Read `report.sample_width_px()`
 and `report.sample_height_px()` for the actual grid. A final 89 × 57 mm page
@@ -410,8 +410,15 @@ the grid leaves the theme, export options and `min_raster_dpi` unchanged.
 bitmaps at their final placement, even with sampling disabled. For Nature,
 below 300 PPI check the photographic minimum if applicable; from 300 to
 under 450 PPI review the main-figure image export checklist. Extended Data
-has separate requirements. Science warns below 300 PPI. CHI gives an
-advisory at or below 300 PPI. A 3242-pixel image across 183 mm gives
+has separate requirements. Science warns below 300 PPI.
+
+CHI asks for vector diagrams. If you need to use a bitmap for a diagram,
+it must have at least 300 PPI. The report cannot tell whether a bitmap
+is a diagram. Below 300 PPI it flags this conditional minimum and the
+ACM TAPS recommendation in one advisory. At 300 PPI it mentions only
+TAPS. Above 300 PPI it gives no resolution advisory.
+
+A 3242-pixel image across 183 mm gives
 449.9825 PPI even though the 450 DPI sampling grid is 3242 pixels wide.
 Raster findings use `unit="ppi"` and retain the original measurement.
 Threshold checks allow for floating-point roundoff in placement.

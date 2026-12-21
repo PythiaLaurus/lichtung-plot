@@ -241,11 +241,17 @@ fn raster_thresholds_absorb_placement_roundoff_but_preserve_measurements() -> Re
     let science = PublicationSpec::science(1)?;
     let chi = PublicationSpec::chi(2)?;
     let checklist = Some("checklist");
-    let taps = Some("TAPS");
     // Last representable offsets inside the relative tolerance, in ULP.
     for (spec, target, edge, below, equal, above) in [
         (science, 300_f64, 9., Some("Science"), None, None),
-        (chi, 300., 9., taps, taps, None),
+        (
+            chi,
+            300.,
+            9.,
+            Some("If this is a bitmap diagram"),
+            Some("TAPS"),
+            None,
+        ),
         (nature, 300., 9., Some("photograph"), checklist, checklist),
         (nature, 450., 14., checklist, None, None),
     ] {
@@ -273,6 +279,17 @@ fn raster_thresholds_absorb_placement_roundoff_but_preserve_measurements() -> Re
                 assert!(finding.message().contains(hint), "{}", finding.message());
                 assert_eq!(finding.unit(), Some("ppi"));
                 assert_eq!(finding.measured(), Some(measured));
+                if spec == chi {
+                    assert_eq!(finding.severity(), PublicationSeverity::Advisory);
+                    assert!(finding
+                        .message()
+                        .contains("TAPS recommends more than 300 PPI"));
+                    if offset < -edge {
+                        assert!(finding.message().contains("below CHI's 300 PPI minimum"));
+                    } else {
+                        assert!(!finding.message().contains("CHI"));
+                    }
+                }
                 let shown = if offset.abs() <= edge {
                     target
                 } else {
