@@ -7,6 +7,45 @@ use super::{
 use crate::{layout::PanelStep, scales::ScaleShare, Error, Result};
 use std::sync::Arc;
 
+fn restore_color_component(
+    color: &mut super::ColorChannel,
+    original: &super::ColorChannel,
+    index: usize,
+) -> Result<()> {
+    let (
+        super::ColorChannel::Components {
+            values,
+            units,
+            scale,
+        },
+        super::ColorChannel::Components {
+            values: original_values,
+            units: original_units,
+            scale: original_scale,
+        },
+    ) = (color, original)
+    else {
+        return Err(Error::Data(
+            "component target requires a multi-component color channel".into(),
+        ));
+    };
+    let column = values
+        .get_mut(index)
+        .ok_or_else(|| Error::Data(format!("component index {index} is out of bounds").into()))?;
+    let original_column = original_values
+        .get(index)
+        .ok_or_else(|| Error::Data(format!("component index {index} is out of bounds").into()))?;
+    column.clone_from(original_column);
+    let unit = units
+        .get_mut(index)
+        .ok_or_else(|| Error::Data(format!("component index {index} is out of bounds").into()))?;
+    let original_unit = original_units
+        .get(index)
+        .ok_or_else(|| Error::Data(format!("component index {index} is out of bounds").into()))?;
+    unit.clone_from(original_unit);
+    scale.restore_component_from(original_scale, index)
+}
+
 impl PlotDescription {
     pub(crate) fn scale_view(&self, panel: &PanelPath) -> &Self {
         self.payload
@@ -276,96 +315,135 @@ impl PlotDescription {
 
     fn restore_local_scale_input(&mut self, original: &Self, key: &ScaleRef) -> Result<()> {
         match key.slot() {
-            LayerSlot::Primary => {
-                let payload = self.payload_mut();
-                match key.channel() {
-                    super::Channel::PointSize => {
-                        if let Some(declaration) = original.payload.point_size.clone() {
-                            payload.point_size = Some(declaration);
-                        }
-                    }
-                    super::Channel::LineWidth => {
-                        if let Some(declaration) = original.payload.line_width.clone() {
-                            payload.line_width = Some(declaration);
-                        }
-                    }
-                    super::Channel::PointColor | super::Channel::FillColor => {
-                        payload
-                            .point_color
-                            .clone_from(&original.payload.point_color);
-                        payload
-                            .continuous_color_scale
-                            .clone_from(&original.payload.continuous_color_scale);
-                        match (original.input_ref(), Arc::make_mut(&mut payload.input)) {
-                            (
-                                super::PlotInput::Heatmap { fill: source, .. },
-                                super::PlotInput::Heatmap { fill, .. },
-                            ) => fill.clone_from(source),
-                            (
-                                super::PlotInput::Beeswarm { color: source, .. },
-                                super::PlotInput::Beeswarm { color, .. },
-                            ) => color.clone_from(source),
-                            _ => {}
-                        }
-                    }
-                    channel => {
-                        if let Some((_, target)) = super::ALPHAS
-                            .iter()
-                            .find(|(candidate, _)| *candidate == channel)
-                        {
-                            payload
-                                .alpha
-                                .set(*target, original.payload.alpha.get(*target).clone());
-                        }
+            LayerSlot::Primary => self.restore_primary_scale_input(original, key),
+            LayerSlot::Added(id) => self.restore_added_scale_input(original, key, id),
+        }
+    }
+
+    fn restore_primary_scale_input(&mut self, original: &Self, key: &ScaleRef) -> Result<()> {
+        let payload = self.payload_mut();
+        match key.channel() {
+            super::Channel::PointSize => {
+                if let Some(declaration) = original.payload.point_size.clone() {
+                    payload.point_size = Some(declaration);
+                }
+            }
+            super::Channel::LineWidth => {
+                if let Some(declaration) = original.payload.line_width.clone() {
+                    payload.line_width = Some(declaration);
+                }
+            }
+            super::Channel::PointColor | super::Channel::FillColor => {
+                if let Some(index) = key.component_index() {
+                    let color = payload.point_color.as_mut().ok_or_else(|| {
+                        Error::Data(
+                            "component target requires a multi-component color channel".into(),
+                        )
+                    })?;
+                    let original_color =
+                        original.payload.point_color.as_ref().ok_or_else(|| {
+                            Error::Data(
+                                "component target requires a multi-component color channel".into(),
+                            )
+                        })?;
+                    restore_color_component(color, original_color, index)?;
+                } else {
+                    payload
+                        .point_color
+                        .clone_from(&original.payload.point_color);
+                    payload
+                        .continuous_color_scale
+                        .clone_from(&original.payload.continuous_color_scale);
+                    match (original.input_ref(), Arc::make_mut(&mut payload.input)) {
+                        (
+                            super::PlotInput::Heatmap { fill: source, .. },
+                            super::PlotInput::Heatmap { fill, .. },
+                        ) => fill.clone_from(source),
+                        (
+                            super::PlotInput::Beeswarm { color: source, .. },
+                            super::PlotInput::Beeswarm { color, .. },
+                        ) => color.clone_from(source),
+                        _ => {}
                     }
                 }
             }
-            LayerSlot::Added(id) => {
-                let Some(original_entry) = original
-                    .payload
-                    .added_layers
+            channel => {
+                if let Some((_, target)) = super::ALPHAS
                     .iter()
-                    .find(|entry| entry.slot == id)
-                else {
-                    return Ok(());
-                };
-                let Some(entry) = self
-                    .payload_mut()
-                    .added_layers
-                    .iter_mut()
-                    .find(|entry| entry.slot == id)
-                else {
-                    return Ok(());
-                };
-                match (&mut entry.content, &original_entry.content) {
-                    (AddedLayerContent::Authored(layer), AddedLayerContent::Authored(original)) => {
-                        match key.channel() {
-                            super::Channel::PointColor => {
-                                layer.point_color.clone_from(&original.point_color);
-                                layer
-                                    .continuous_color_scale
-                                    .clone_from(&original.continuous_color_scale);
-                            }
-                            super::Channel::PointSize => {
-                                layer.point_size.clone_from(&original.point_size);
-                            }
-                            super::Channel::LineWidth => {
-                                layer.line_width.clone_from(&original.line_width);
-                            }
-                            _ => {}
+                    .find(|(candidate, _)| *candidate == channel)
+                {
+                    payload
+                        .alpha
+                        .set(*target, original.payload.alpha.get(*target).clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn restore_added_scale_input(
+        &mut self,
+        original: &Self,
+        key: &ScaleRef,
+        id: usize,
+    ) -> Result<()> {
+        let Some(original_entry) = original
+            .payload
+            .added_layers
+            .iter()
+            .find(|entry| entry.slot == id)
+        else {
+            return Ok(());
+        };
+        let Some(entry) = self
+            .payload_mut()
+            .added_layers
+            .iter_mut()
+            .find(|entry| entry.slot == id)
+        else {
+            return Ok(());
+        };
+        match (&mut entry.content, &original_entry.content) {
+            (AddedLayerContent::Authored(layer), AddedLayerContent::Authored(original_layer)) => {
+                match key.channel() {
+                    super::Channel::PointColor => {
+                        if let Some(index) = key.component_index() {
+                            let color = layer.point_color.as_mut().ok_or_else(|| {
+                                Error::Data(
+                                    "component target requires a multi-component color channel"
+                                        .into(),
+                                )
+                            })?;
+                            let original_color =
+                                original_layer.point_color.as_ref().ok_or_else(|| {
+                                    Error::Data(
+                                        "component target requires a multi-component color channel"
+                                            .into(),
+                                    )
+                                })?;
+                            restore_color_component(color, original_color, index)?;
+                        } else {
+                            layer.point_color.clone_from(&original_layer.point_color);
+                            layer
+                                .continuous_color_scale
+                                .clone_from(&original_layer.continuous_color_scale);
                         }
                     }
-                    (
-                        AddedLayerContent::Scientific(layer),
-                        AddedLayerContent::Scientific(original),
-                    ) => {
-                        layer
-                            .source
-                            .restore_local_scale_input(&original.source, &super::primary(key))?;
+                    super::Channel::PointSize => {
+                        layer.point_size.clone_from(&original_layer.point_size);
+                    }
+                    super::Channel::LineWidth => {
+                        layer.line_width.clone_from(&original_layer.line_width);
                     }
                     _ => {}
                 }
             }
+            (AddedLayerContent::Scientific(layer), AddedLayerContent::Scientific(original)) => {
+                layer
+                    .source
+                    .restore_local_scale_input(&original.source, &super::primary(key))?;
+            }
+            _ => {}
         }
         Ok(())
     }

@@ -509,6 +509,61 @@ impl ComponentColorScale {
         }
     }
 
+    /// Restore one component's source state from an unconverted copy while
+    /// retaining every other component's independent prepared state.
+    pub(crate) fn restore_component_from(&mut self, original: &Self, index: usize) -> Result<()> {
+        match (self.kind.as_mut(), original.kind.as_ref()) {
+            (
+                ComponentScaleKind::Table {
+                    domains,
+                    normalizations,
+                    ..
+                },
+                ComponentScaleKind::Table {
+                    domains: original_domains,
+                    normalizations: original_normalizations,
+                    ..
+                },
+            ) => {
+                let domain = domains.get_mut(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds table arity").into())
+                })?;
+                let original_domain = original_domains.get(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds table arity").into())
+                })?;
+                domain.clone_from(original_domain);
+                let normalization = normalizations.get_mut(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds table arity").into())
+                })?;
+                let original_normalization =
+                    original_normalizations.get(index).ok_or_else(|| {
+                        Error::Data(format!("component index {index} exceeds table arity").into())
+                    })?;
+                normalization.clone_from(original_normalization);
+                Ok(())
+            }
+            (
+                ComponentScaleKind::Combine { scales, .. },
+                ComponentScaleKind::Combine {
+                    scales: original_scales,
+                    ..
+                },
+            ) => {
+                let scale = scales.get_mut(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds combine arity").into())
+                })?;
+                let original_scale = original_scales.get(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds combine arity").into())
+                })?;
+                scale.clone_from(original_scale);
+                Ok(())
+            }
+            _ => Err(Error::Data(
+                "cannot restore a component from a different component scale kind".into(),
+            )),
+        }
+    }
+
     pub(crate) fn convert_measurement(
         &mut self,
         index: usize,
