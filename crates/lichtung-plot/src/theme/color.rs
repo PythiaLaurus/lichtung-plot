@@ -6,6 +6,8 @@
     reason = "T5d1 numerical kernel is wired to active scale consumers in T5d2/T5d3"
 )]
 
+pub(super) mod categorical;
+
 use super::OpaqueColor;
 use crate::Error;
 use num_bigint::BigUint;
@@ -423,6 +425,9 @@ pub(super) fn interpolate(
     .map(|(rgb, _)| rgb)
 }
 
+const EXHAUSTED_PALETTE: &str =
+    "extendable color palette exhausted its finite distinct candidate set";
+
 /// Finite, prefix-stable maximin candidates for private qualitative and accent
 /// palettes. Hues traverse a normalized rational square ring (no host trig);
 /// lightness bands and chroma bands have a fixed order independent of the
@@ -573,9 +578,7 @@ fn select_candidate(
             }
         }
     }
-    let selected = best.ok_or_else(|| {
-        Error::Data("extendable color palette exhausted its finite distinct candidate set".into())
-    })?;
+    let selected = best.ok_or_else(|| Error::Data(EXHAUSTED_PALETTE.into()))?;
     Ok((selected.color, selected.lab))
 }
 

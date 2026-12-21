@@ -308,7 +308,7 @@ fn channels(paint: Color) -> [u8; 3] {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Background {
+pub(crate) struct Background {
     linear: [f64; 3],
     encoded: [f64; 3],
     mixed: bool,
@@ -323,6 +323,27 @@ impl Background {
         }
     }
 
+    /// Compare both structural compositing models; report encoded visible RGB8
+    /// separately, for observation of the resolved paint.
+    pub(super) fn mark_sample(
+        self,
+        color: OpaqueColor,
+        alpha: f64,
+    ) -> Result<(f64, [u8; 3]), Error> {
+        let background = self.luminances();
+        let ink = self.mark(color, alpha)?;
+        let visible = ink.encoded.map(super::color_spaces::unit_to_u8);
+        Ok((background.contrast_with(ink.luminances()), visible))
+    }
+
+    fn mark(self, color: OpaqueColor, alpha: f64) -> Result<Self, Error> {
+        let paint = Color::from(color).alpha(alpha)?;
+        Ok(match alpha {
+            1.0 => Self::solid(paint),
+            _ => self.over(paint),
+        })
+    }
+
     pub(super) fn position_accent(
         self,
         original: OpaqueColor,
@@ -333,19 +354,12 @@ impl Background {
             return Ok(original);
         }
         let background = self.luminances();
-        let score = |color: OpaqueColor| -> Result<f64, Error> {
-            let paint = Color::from(color).alpha(alpha)?;
-            let ink = match alpha {
-                1.0 => Self::solid(paint),
-                _ => self.over(paint),
-            }
-            .luminances();
-            Ok(contrast(background.linear, ink.linear)
-                .min(contrast(
-                    background.encoded.unwrap_or(background.linear),
-                    ink.encoded.unwrap_or(ink.linear),
-                ))
-                .min(TARGET))
+        let score = |color| {
+            Ok::<_, Error>(
+                background
+                    .contrast_with(self.mark(color, alpha)?.luminances())
+                    .min(TARGET),
+            )
         };
         let mut best = original;
         let mut best_score = score(original)?;
@@ -438,6 +452,13 @@ impl BackgroundLuminance {
             linear: luminance(rgb.map(linear_channel)),
             encoded: None,
         }
+    }
+
+    fn contrast_with(self, ink: Self) -> f64 {
+        contrast(self.linear, ink.linear).min(contrast(
+            self.encoded.unwrap_or(self.linear),
+            ink.encoded.unwrap_or(ink.linear),
+        ))
     }
 
     fn worst_contrast(self, ink: f64) -> f64 {

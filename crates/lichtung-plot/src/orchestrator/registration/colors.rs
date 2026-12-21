@@ -611,6 +611,35 @@ fn primary_category_rows<'a>(panel: &'a PlotRegistrationBuild<'_>) -> CategoryRo
         .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots))
 }
 
+/// The opaque RGB lookup default belongs to the native Scatter. Do not train
+/// on row-dependent alpha, exact style edits, or role alpha whose categorical
+/// consumption is not yet guaranteed by the renderer.
+fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
+    if !matches!(panel.family, Some(PreparedFamily::Scatter(_)))
+        || crate::elements::ops::has_any_primary_overrides(panel.source)
+    {
+        return None;
+    }
+    let encoding = panel
+        .source
+        .alpha_inputs()
+        .get(crate::alpha::AlphaTarget::Point);
+    if let Some(alpha) = encoding.get_fixed() {
+        return (alpha > 0.0).then_some(alpha);
+    }
+    let role = panel
+        .appearance
+        .marks
+        .get_points()
+        .get_primary()
+        .lookup_rgb_alpha();
+    (encoding.is_theme() && role.is_none_or(|alpha| alpha >= 1.0)).then_some(1.0)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "preparation uses the actual routed slot, row membership and structural background"
+)]
 fn prepare_category_channel(
     panel: &PlotRegistrationBuild<'_>,
     slot: LayerSlot,
@@ -619,6 +648,7 @@ fn prepare_category_channel(
     layer_scale: Option<&CategoricalColorScale>,
     labels_needed: bool,
     operation: &OperationContext,
+    background: Option<crate::theme::contrast::Background>,
 ) -> Result<Arc<PreparedCategoryChannel>> {
     let field = cats.raw_field();
     let members = collect_local_category_members(panel.source, cats, rows)?;
@@ -651,13 +681,31 @@ fn prepare_category_channel(
             .categorical_scale(slot, ScaleChannel::PointColor, None)
             .or(layer_scale)
             .or_else(|| panel.source.categorical_color_scale_spec());
-        CategoryColors::resolve_domain_active(
-            &projected,
-            active,
-            panel.appearance.color_scales().get_qualitative(),
-            selected,
-            operation,
-        )?
+        let palette = panel.appearance.color_scales().get_qualitative();
+        // Frame preparation can replace local scope overrides. Keep its
+        // current mappings until automatic colors are solved jointly there.
+        let automatic = slot == LayerSlot::Primary
+            && operation.frame.is_none()
+            && selected.is_none()
+            && shared_order.is_none()
+            && !is_full
+            && panel
+                .appearance
+                .color_scales()
+                .origins
+                .qualitative
+                .is_some()
+            && palette.capacity() == crate::theme::PaletteCapacity::Extendable;
+        let conditions = if automatic {
+            background.zip(automatic_point_alpha(panel))
+        } else {
+            None
+        };
+        if let Some((background, alpha)) = conditions {
+            CategoryColors::automatic_point_colors(&projected, palette, background, alpha)?
+        } else {
+            CategoryColors::resolve_domain_active(&projected, active, palette, selected, operation)?
+        }
     };
     let mut entries = Vec::new();
     let mut labels = Vec::new();
@@ -717,7 +765,7 @@ fn prepare_binding_colors(
     )?))
 }
 
-fn channel_guides_visible(panel: &PlotRegistrationBuild<'_>) -> bool {
+pub(crate) fn channel_guides_visible(panel: &PlotRegistrationBuild<'_>) -> bool {
     panel.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
         && !matches!(
             panel.policy.discrete_guide_use,
@@ -729,10 +777,20 @@ pub(crate) fn prepare_panel_categorical_colors(
     panel: &mut PlotRegistrationBuild<'_>,
     operation: &OperationContext,
 ) -> Result<()> {
+    let background = panel.appearance.structural_background();
+    let guides_visible = channel_guides_visible(panel);
+    prepare_panel_categorical_colors_over(panel, operation, Some(background), guides_visible)
+}
+
+pub(crate) fn prepare_panel_categorical_colors_over(
+    panel: &mut PlotRegistrationBuild<'_>,
+    operation: &OperationContext,
+    background: Option<crate::theme::contrast::Background>,
+    primary_key_visible: bool,
+) -> Result<()> {
     let binding_colors = prepare_binding_colors(panel, operation)?;
     let mut channels = Vec::new();
     let source = panel.source;
-    let guides_visible = channel_guides_visible(panel);
     if source.payload.primary_present
         && panel
             .scope
@@ -750,12 +808,14 @@ pub(crate) fn prepare_panel_categorical_colors(
                     cats,
                     rows,
                     None,
-                    guides_visible,
+                    primary_key_visible,
                     operation,
+                    background,
                 )?,
             ));
         }
     }
+    let guides_visible = channel_guides_visible(panel);
     let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
     let panel_path = panel.scope.local_panel_path();
     for entry in source.added_layers_spec() {
@@ -804,6 +864,7 @@ pub(crate) fn prepare_panel_categorical_colors(
                 layer_scale,
                 labels_needed,
                 operation,
+                None,
             )?,
         ));
     }

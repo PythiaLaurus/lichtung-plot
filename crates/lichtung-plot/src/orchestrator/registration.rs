@@ -12,8 +12,9 @@ pub(crate) use axes::{
     SharedUnit,
 };
 pub(crate) use colors::{
-    local_category_count, prepare_panel_categorical_colors, CategoricalBinding,
-    CategoricalDomainSource, CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
+    channel_guides_visible, local_category_count, prepare_panel_categorical_colors,
+    prepare_panel_categorical_colors_over, CategoricalBinding, CategoricalDomainSource,
+    CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
 };
 pub(crate) use policy::{
     ContinuousMaterialization, FacetEdges, GutterOwner, LinkedAxis, PlotScopePolicy,

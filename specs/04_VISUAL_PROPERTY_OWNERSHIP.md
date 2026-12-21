@@ -45,6 +45,13 @@ engineering target. With a known uniform fill alpha, preparation may adjust
 its lightness against the structural background; authored accents and cases
 without a known uniform alpha keep the original color.
 
+An independent Scatter categorical point-color channel with an inherited
+palette may select its stable color prefix during preparation, using the
+structural background of its actual panel and known fill alpha. The point
+paint and its separate color key read the same prepared mapping. This does
+not reselect authored palettes or shared Domain/Full mappings, and does
+not change the owner or value of point alpha.
+
 ## Scope And Precedence
 
 Resolve complete appearance first: explicit Plot Theme, otherwise the effective

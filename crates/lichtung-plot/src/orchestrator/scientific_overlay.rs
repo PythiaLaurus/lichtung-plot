@@ -971,6 +971,8 @@ fn prepare_overlay_registration<'src>(
     appearance: ResolvedTheme,
     rows: RowSelection,
     operation: &OperationContext,
+    background: Option<crate::theme::contrast::Background>,
+    channel_guides_visible: bool,
 ) -> Result<PreparedScientificOverlay<'src>> {
     #[cfg(test)]
     SCIENTIFIC_OVERLAY_PREPARATIONS.with(|count| count.set(count.get() + 1));
@@ -1065,7 +1067,14 @@ fn prepare_overlay_registration<'src>(
     let raw_bounds = extract_raw_bounds(source, &panel);
     prepare_panel_axes(&mut panel, false)?;
     finish_panel(&mut panel, operation)?;
-    crate::orchestrator::registration::prepare_panel_categorical_colors(&mut panel, operation)?;
+    // A mounted layer's native discrete legend is suppressed, but its
+    // independent channel key is placed by the host.
+    crate::orchestrator::registration::prepare_panel_categorical_colors_over(
+        &mut panel,
+        operation,
+        background,
+        channel_guides_visible,
+    )?;
     let guide = crate::layout::interior::guide::prepare_guide_contribution(
         source,
         &panel.scope,
@@ -1154,6 +1163,17 @@ pub(crate) fn prepare_panel_scientific_overlays(
             continue;
         };
         let appearance = resolve_overlay_appearance(sci, &panel.appearance)?;
+        // Composite and authored drawing hosts do not provide one known
+        // structural panel for the entire overlay.
+        let background = (!is_composite_host
+            && !panel.source.has_element_root()
+            && !sci.from_read_element
+            && !matches!(panel.source.kind(), PlotKind::Drawing | PlotKind::Table))
+        .then(|| panel.appearance.structural_background());
+        let channel_guides_visible = sci.source.kind() == PlotKind::Scatter
+            && crate::orchestrator::registration::channel_guides_visible(panel)
+            && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
+            && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
         let prepared = prepare_overlay_registration(
             entry.slot,
             &panel.scope,
@@ -1163,6 +1183,8 @@ pub(crate) fn prepare_panel_scientific_overlays(
             appearance,
             rows,
             operation,
+            background,
+            channel_guides_visible,
         )?;
         overlays.push(ScientificOverlaySlot::Prepared(Box::new(prepared)));
     }
@@ -1925,6 +1947,8 @@ pub(crate) fn prepare_standalone_scientific_layer<'src>(
         appearance,
         rows,
         operation,
+        None,
+        false,
     )
 }
 
