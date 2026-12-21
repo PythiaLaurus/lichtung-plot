@@ -282,6 +282,28 @@ pub(crate) const MARK_DIVERGING_STOPS: [ColorStop; 3] = [
     ColorStop::builtin(1.0, OpaqueColor::rgb(166, 30, 30)),
 ];
 
+// Native OKLab / ReduceChroma, θ = τi/16, L = .60 + .05 cos(θ - 2.3),
+// a = .115 cos(θ), b = .115 sin(θ). Repeat the first RGB8 stop at 1.
+pub(super) const CYCLIC_DEFAULT_STOPS: [ColorStop; 17] = [
+    ColorStop::builtin(0.0, OpaqueColor::rgb(172, 87, 116)),
+    ColorStop::builtin(1.0 / 16.0, OpaqueColor::rgb(182, 93, 91)),
+    ColorStop::builtin(2.0 / 16.0, OpaqueColor::rgb(185, 105, 67)),
+    ColorStop::builtin(3.0 / 16.0, OpaqueColor::rgb(180, 120, 47)),
+    ColorStop::builtin(4.0 / 16.0, OpaqueColor::rgb(166, 136, 41)),
+    ColorStop::builtin(5.0 / 16.0, OpaqueColor::rgb(144, 149, 58)),
+    ColorStop::builtin(6.0 / 16.0, OpaqueColor::rgb(112, 159, 85)),
+    ColorStop::builtin(7.0 / 16.0, OpaqueColor::rgb(71, 163, 114)),
+    ColorStop::builtin(8.0 / 16.0, OpaqueColor::rgb(0, 160, 141)),
+    ColorStop::builtin(9.0 / 16.0, OpaqueColor::rgb(0, 151, 160)),
+    ColorStop::builtin(10.0 / 16.0, OpaqueColor::rgb(0, 141, 178)),
+    ColorStop::builtin(11.0 / 16.0, OpaqueColor::rgb(58, 127, 186)),
+    ColorStop::builtin(12.0 / 16.0, OpaqueColor::rgb(91, 112, 185)),
+    ColorStop::builtin(13.0 / 16.0, OpaqueColor::rgb(117, 100, 175)),
+    ColorStop::builtin(14.0 / 16.0, OpaqueColor::rgb(139, 91, 159)),
+    ColorStop::builtin(15.0 / 16.0, OpaqueColor::rgb(157, 87, 139)),
+    ColorStop::builtin(1.0, OpaqueColor::rgb(172, 87, 116)),
+];
+
 fn validate_stops(stops: &[ColorStop], diverging: bool) -> Result<()> {
     if stops.len() < if diverging { 3 } else { 2 }
         || stops.first().is_none_or(|s| s.offset.to_bits() != 0)

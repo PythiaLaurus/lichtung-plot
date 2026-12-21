@@ -947,6 +947,11 @@ physical position), `cyclic`, and `binned` kinds, explicit `Normalization`
 are domain errors and never map to `under`. Non-portable `Normalization::Function`
 callbacks are rejected when exporting full or style recipes.
 
+When a cyclic scale omits its gradient and the theme's sequential gradient is
+inherited, point and area consumers use the same closed OKLab color loop.
+A scale-supplied gradient or an explicitly set theme sequential gradient keeps
+its colors and stops, even if its endpoints differ.
+
 For color normalization, `Log` accepts any finite base `b > 0, b != 1`.
 Keep the declared base in the scalar transform `g(x) = log_b(x)` and inverse.
 Even when `0 < b < 1`, the fraction

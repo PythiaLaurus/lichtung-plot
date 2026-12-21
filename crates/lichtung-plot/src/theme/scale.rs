@@ -2,6 +2,7 @@
 
 use super::color_spaces::ColorSpace;
 use super::normalization::{ColorExtremes, Normalization, NormalizedSample};
+use super::scale_values::CYCLIC_DEFAULT_STOPS;
 use super::{
     AccentPalette, CategoricalColorScale, Color, ColorDomain, ColorScales, ColorStop,
     ContinuousColorScale, OpaqueColor, PaletteCapacity, QualitativePalette, SequentialGradient,
@@ -57,9 +58,12 @@ impl ContinuousColorScale {
                 };
                 Self::sequential(Some(gradient), self.get_domain().cloned())?
             }
-            ContinuousScaleKind::Cyclic | ContinuousScaleKind::Binned => {
+            kind @ (ContinuousScaleKind::Cyclic | ContinuousScaleKind::Binned) => {
                 let gradient = if let Some(gradient) = self.get_sequential_gradient() {
                     gradient.clone()
+                } else if kind == ContinuousScaleKind::Cyclic && !owner.sequential_is_explicit() {
+                    resolved_default = Some(role);
+                    SequentialGradient::new(CYCLIC_DEFAULT_STOPS)?
                 } else {
                     if !owner.sequential_is_explicit() {
                         resolved_default = Some(role);
@@ -970,7 +974,7 @@ fn reserve<T>(values: &mut Vec<T>, count: usize) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Theme;
+    use crate::theme::{ContinuousColorRole, Theme};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::data::{
@@ -1135,6 +1139,47 @@ mod tests {
         assert_eq!(colors.color_key(&RawKey::from("one"))?, (7, 8, 9));
         assert_eq!(colors.color_at(2)?, (7, 8, 9));
         assert!(colors.index_of_key(&RawKey::from("missing")).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn only_inherited_cyclic_gradients_use_the_same_closed_point_and_area_mapping(
+    ) -> crate::Result<()> {
+        let theme = Theme::publication();
+        let built_in = theme.color_scales();
+        let original = built_in.get_sequential().clone().with_cyclic(true);
+        let authored = built_in
+            .clone()
+            .sequential(built_in.get_sequential().clone())?;
+        let scale = ContinuousColorScale::cyclic(30., 360., None)?
+            .domain(Some(ColorDomain::exact(0., 400.)?))?
+            .alpha_range(Some((0.25, 0.75)))?;
+        let explicit = scale.clone().sequential_gradient(Some(original.clone()))?;
+        for role in [ContinuousColorRole::Point, ContinuousColorRole::Area] {
+            let resolved = scale.resolved_for(built_in, role)?;
+            assert_eq!(resolved.resolved_default_role(), Some(role));
+            assert_eq!(resolved.get_normalization(), scale.get_normalization());
+            assert_eq!(resolved.get_domain(), scale.get_domain());
+            assert_eq!(resolved.get_alpha_range(), scale.get_alpha_range());
+            let gradient = resolved.get_sequential_gradient().unwrap();
+            assert!(gradient.is_cyclic());
+            assert_eq!(gradient.stops(), CYCLIC_DEFAULT_STOPS);
+            let origin = Color::from(gradient.stops()[0].color()).alpha(0.25)?;
+            assert_eq!(resolved.map_value(Some(30.))?, origin);
+            assert_eq!(resolved.map_value(Some(390.))?, origin);
+            let colors = ContinuousColors::selected((0., 400.), &resolved)?;
+            let stops = colors.guide_stops([])?;
+            assert_eq!(stops[0].color(), origin);
+            assert_eq!(stops.last().unwrap().color(), origin.alpha(0.75)?);
+
+            for authored in [
+                scale.resolved_for(&authored, role)?,
+                explicit.resolved_for(built_in, role)?,
+            ] {
+                assert_eq!(authored.resolved_default_role(), None);
+                assert_eq!(authored.get_sequential_gradient(), Some(&original));
+            }
+        }
         Ok(())
     }
 
