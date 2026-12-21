@@ -629,6 +629,7 @@ pub(crate) struct MatrixPayload {
     grid: crate::data::VariableValues,
     cells: Vec<MatrixCellPayload>,
     frame_style: Option<LineStyle>,
+    endpoint_band: [f64; 4],
     legend: Option<crate::decorations::legend::LegendDrawPlan>,
 }
 
@@ -699,6 +700,10 @@ impl MatrixPayload {
         }
         Ok(())
     }
+    pub(crate) fn endpoint_band(&self) -> [f64; 4] {
+        self.endpoint_band
+    }
+
     pub(crate) fn axis_geometry(&self) -> Result<crate::render::geometry::GeometrySnapshot, Error> {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
 
@@ -1113,7 +1118,14 @@ pub(crate) fn measure(
         y_ticks,
     };
     let mut gutters = [0.0_f64; 4];
+    let mut endpoint_band = [0.0_f64; 4];
     let clearance = theme.panel_edge_lengths()?;
+    let edge_clearance = [
+        &clearance.left,
+        &clearance.right,
+        &clearance.bottom,
+        &clearance.top,
+    ];
 
     let mut cells = Vec::new();
     // Only retained positions own axes, membership, geometry or a path.
@@ -1319,25 +1331,19 @@ pub(crate) fn measure(
                 axes: cell_axes,
             };
             let required = cell.axes.requirements();
-            if col == 0 {
-                gutters[0] = gutters[0].max(crate::theme::composition::hard(
-                    &clearance.left.add_pixels(required.left)?,
-                )?);
-            }
-            if col == nx - 1 {
-                gutters[1] = gutters[1].max(crate::theme::composition::hard(
-                    &clearance.right.add_pixels(required.right)?,
-                )?);
-            }
-            if row == ny - 1 {
-                gutters[2] = gutters[2].max(crate::theme::composition::hard(
-                    &clearance.bottom.add_pixels(required.bottom)?,
-                )?);
-            }
-            if row == 0 {
-                gutters[3] = gutters[3].max(crate::theme::composition::hard(
-                    &clearance.top.add_pixels(required.top)?,
-                )?);
+            let extents = [required.left, required.right, required.bottom, required.top];
+            let endpoint = cell.axes.endpoint_band(extents);
+            let exposed = [col == 0, col == nx - 1, row == ny - 1, row == 0];
+            for (side, exposed) in exposed.into_iter().enumerate() {
+                if exposed {
+                    let extent = crate::theme::composition::hard(
+                        &edge_clearance[side].add_pixels(extents[side])?,
+                    )?;
+                    gutters[side] = gutters[side].max(extent);
+                    if endpoint[side] > 0.0 {
+                        endpoint_band[side] = endpoint_band[side].max(extent);
+                    }
+                }
             }
             if mounted {
                 cells.push(cell);
@@ -1464,6 +1470,14 @@ pub(crate) fn measure(
         grid: grid.clone(),
         cells,
         frame_style,
+        // Only a band set by endpoint ink on an exposed grid edge persists.
+        endpoint_band: std::array::from_fn(|side| {
+            if endpoint_band[side] >= gutters[side] {
+                endpoint_band[side].ceil()
+            } else {
+                0.0
+            }
+        }),
         legend: legend_payload,
     };
     let geometry = payload.geometry()?;

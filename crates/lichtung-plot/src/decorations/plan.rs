@@ -1312,6 +1312,7 @@ fn plan_plot_attempt(
         }
     };
     let panel_axes = &result.axes;
+    let mut matrix_endpoint_band = [0.0; 4];
     let chrome = if let Some(axes) = &panel_axes {
         let mut chrome = axes.geometry_snapshot()?;
         if let Some(plan) = &result.significance {
@@ -1324,6 +1325,7 @@ fn plan_plot_attempt(
     }) = result.marks.as_deref()
     {
         payload.observe_axes(round)?;
+        matrix_endpoint_band = payload.endpoint_band();
         round.begin_owner(address)?;
         Some(payload.axis_geometry()?)
     } else {
@@ -1397,8 +1399,17 @@ fn plan_plot_attempt(
     // admitted horizontal axis envelope across tick reselection.
     let width_driven_height = selected.content_height
         || (kind == PlotKind::Matrix && factory.root.request.automatic_height());
-    let gutter_request =
+    let mut gutter_request =
         round.request_panel_gutters(address, gutters, width_driven_height, panel_axes.as_ref())?;
+    if matrix_endpoint_band.iter().any(|&extent| extent > 0.0) {
+        let endpoint = round.request_insets(
+            address,
+            address,
+            FeedbackKind::AxisEnvelope,
+            matrix_endpoint_band,
+        )?;
+        gutter_request = gutter_request.or(endpoint);
+    }
     if gutter_request.is_some() {
         round.miss(
             address,

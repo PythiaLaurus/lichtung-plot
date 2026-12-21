@@ -562,6 +562,15 @@ fn matrix_joint_ranges_and_fixed_cell_geometry_use_both_directions() -> Result<(
         ),
     ])?;
     let out = frames.clone().render()?;
+    for frame in &out {
+        assert_eq!(
+            (
+                frame.output().width().to_bits(),
+                frame.output().height().to_bits()
+            ),
+            (980.0_f64.to_bits(), 760.0_f64.to_bits())
+        );
+    }
     let cell = |i, x: &str, y: &str| projection(&out[i], PanelPath::root().matrix(x, y));
     let a = cell(0, "one", "two");
     let b = cell(1, "one", "two");
