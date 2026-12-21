@@ -83,8 +83,8 @@ book.pdf("seasons.pdf", text="embedded")
 
 PDF 默认把标签转为轮廓，两种文字模式下书签都可用。需要搜索和复制标签时，按上例
 使用 `text="embedded"` 嵌入文字。如果字体不允许嵌入，或某段字形无法还原为
-Unicode，导出会失败，并指出页码和文字。单张图需要轮廓文字时，可用
-`a.pdf("spring.pdf")`。
+Unicode，导出会失败，并指出页码和文字。字体禁止子集化时，只有允许嵌入的独立
+静态 TrueType 字体面可以整体嵌入。单张图需要轮廓文字时，可用 `a.pdf("spring.pdf")`。
 
 嵌入文字的 PDF 会让连字保持为原词的字母组合；即使大号数学定界符由多个字形拼成，
 也只在文件中记录一次。可变字体会按图中实际用到的每个字重生成静态子集；可变
@@ -395,9 +395,10 @@ lichtung-plot publication-report response.toml --width-mm 89 --json > report.jso
 ```
 
 前两行按 Nature 主图单栏 89 mm 检查，第一行使用默认 450 DPI，第二行显式改为
-300 DPI。`--width-mm 89` 按自定义宽度检查，默认 300 DPI，不引入期刊要求。
-网页上的图若宽 375 CSS 像素，设备像素比为 2，可按 750 像素宽采样。
-加上 `--transparent --matte '#FFFFFF'` 可将原生纸色换成白底。
+300 DPI。`--width-mm 89` 按自定义宽度检查，默认 300 DPI，不应用特定期刊的阈值。
+网页上的图若宽 375 CSS 像素，设备像素比为 2，可按 750 像素宽采样。加上
+`--transparent --matte '#FFFFFF'` 会移除原生纸色，在白底上采样；作者指定的填色和
+扁平素材的内容不变。`--dpi`、`--raster-width-px` 和 `--no-sampling` 只能选其一。
 `--no-sampling` 跳过整页采样，保留静态测量，包括可证实的裁空和完全遮挡。
 
 最后一行由 shell 将 JSON 重定向到 `report.json`。`spec.dpi`、`sample_width_px`

@@ -33,9 +33,9 @@ from source.
 Python lists and tuples need no extra package. Install NumPy, pandas or eager
 Polars separately only when your data uses them. The Polars bridge requires
 `polars==1.41.2` and `polars-runtime-32==1.41.2`; it does not require
-PyArrow. See `bindings/python/README.md` for a first figure and
-`bindings/python/REFERENCE.md` for column selection, missing values and
-supported data providers.
+PyArrow. See the [Python README](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/README.md)
+for a first figure and the [Python reference](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md)
+for column selection, missing values and supported data providers.
 
 A pip install already includes the `lichtung-plot` command. To install the
 command by itself, use `uv tool install lichtung-plot==0.7.0`. In a uv project

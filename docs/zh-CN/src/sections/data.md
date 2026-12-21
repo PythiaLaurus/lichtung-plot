@@ -52,7 +52,8 @@ plot.save_with("rise.svg", "svg")
 和 VOTable 文件请先用 Astropy 读取，再传入得到的 `Table` 或 `QTable`。例如，
 `mJy` 通量列可用 `.y_target_unit("W/m^2/Hz")` 显示。Astropy 表中的 `ct`
 表示计数；自行声明这个单位时请写 `count`，因为科学单位语法中的 `ct` 是克拉。
-支持的数据提供库版本见 `bindings/python/REFERENCE.md`。
+支持的数据提供库版本见
+[Python 参考](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md#bind-measurements-and-arrow-columns)。
 
 ### 配方中的 CSV 与 TSV 列
 

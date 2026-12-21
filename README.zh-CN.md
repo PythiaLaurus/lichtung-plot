@@ -30,9 +30,8 @@
 
 ## 安装
 
-以下安装说明适用于 [0.7.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.7.0)。
-请从 [crates.io](https://crates.io/crates/lichtung-plot/0.7.0) 或
-[PyPI](https://pypi.org/project/lichtung-plot/0.7.0/) 安装对应版本：
+0.7.0 版软件包发布后，可从 [crates.io](https://crates.io/crates/lichtung-plot)
+或 [PyPI](https://pypi.org/project/lichtung-plot/) 安装对应版本：
 
 ```sh
 cargo add lichtung-plot@0.7.0
@@ -55,7 +54,8 @@ cargo install lichtung-plot-cli --version 0.7.0 --locked
 平台验收结果及校验值。若要从本仓库构建命令，在根目录运行
 `cargo install --locked --path crates/lichtung-plot-cli`。
 
-Rust 需要 1.96；兼容的 Python wheel 采用从 CPython 3.10 开始的稳定 ABI。
+Rust 需要 1.96 或更新版本。Python 使用启用 GIL 的标准 CPython 3.10 或更新版本；
+兼容的 wheel 采用稳定 ABI。
 Python list、tuple 无需额外安装数据包；使用 NumPy、pandas 或 eager Polars 时
 再单独安装。Polars 桥要求 `polars==1.41.2` 与 `polars-runtime-32==1.41.2`。
 绘图使用已安装的系统字体，绘图器不会下载字体或数据。
@@ -101,8 +101,9 @@ out.svg("response")
 attachment = out.encode("png", width=1200)
 ```
 
-第一次导出返回冻结的 `Output`。之后可以换尺寸发布、编码成字节或写入流，
-不会重复科学准备、字体发现或布局。已有 SVG／PNG 内容也可依据实测布局放置。
+调用 `render()` 或像 Rust 示例一样直接从图形导出，都会渲染并返回冻结的
+`Output`。用该输出换尺寸发布、编码成字节或写入流时，不会重复科学准备、
+字体发现或布局。可参考布局报告，在图中放置已有 SVG／PNG 素材。
 
 ## 换算光谱的单位
 

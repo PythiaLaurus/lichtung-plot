@@ -64,7 +64,8 @@ pass the resulting `Table` or `QTable`. For example, a flux column in `mJy`
 can be displayed with `.y_target_unit("W/m^2/Hz")`. In an Astropy table,
 `ct` means a count; when declaring this unit yourself, use `count`, because
 the scientific spelling `ct` means carat. Supported producer versions are
-listed in `bindings/python/REFERENCE.md`.
+listed in the
+[Python reference](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md#bind-measurements-and-arrow-columns).
 
 ### CSV and TSV columns in recipes
 

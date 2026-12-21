@@ -33,7 +33,9 @@ out.pdf("trend.pdf")
 或 eager Polars 的 DataFrame／Series。Pint、Astropy、Pint-Pandas 和 PyArrow
 的用法见[从表格读取测量值](#data)；这些都是可选的数据提供库，使用 Polars
 不需要 PyArrow。在构造函数和“来源加变量”调用中，`data` 是唯一的位置参数，
-科学字段都通过关键字传入；同一次调用可以混用直接变量和来源选择器。
+科学字段都通过关键字传入；同一次调用可以混用直接变量和来源选择器。Arrow C Data
+和 C Stream 用于已支持的数据提供库；任意对象仅实现这些协议并不足以成为受支持的来源。
+请先将其他来源转换为上述类型之一。
 
 `col[key]` 选择一个变量，`cols[...]` 选择一个非空且有序的变量集合，即使
 其中只有一列也仍是集合。裸 list／tuple 始终表示数据，不表示选择器集合。

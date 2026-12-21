@@ -1279,8 +1279,10 @@ Omitting the layout destination writes the layout report to stdout; an image
 or layout destination override applies only to that call. CSV, TSV, JSON, NPY,
 NPZ and Parquet are read locally by the core. An explicit in-memory binding
 replaces the default file and its reading options. `check` validates the
-scientific inputs without drawing. The shared recipe grammar is specified in
-`specs/09_DATA_ADAPTERS.md`.
+declaration and required inputs without publishing files. Drawn-object
+selectors and text outlines can require rendering source figures; a successful
+check does not guarantee layout or encoding will succeed. See the
+[recipe and data contract](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md).
 
 #### Use panel text as a path
 

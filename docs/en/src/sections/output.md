@@ -96,8 +96,9 @@ book.pdf("seasons.pdf", text="embedded")
 PDF outlines labels by default, and bookmarks work in either text mode. To make
 labels searchable and copyable, request embedded text as above. If a font does
 not permit embedding or a glyph sequence cannot be mapped back to Unicode,
-export fails and reports the page and text. For a single figure with outlined
-text, use `a.pdf("spring.pdf")`.
+export fails and reports the page and text. If a font forbids subsetting, only
+a permitted standalone, non-variable TrueType face can be embedded in full.
+For a single figure with outlined text, use `a.pdf("spring.pdf")`.
 
 Embedded PDF keeps the letters of a ligature together and records a tall
 mathematical delimiter once even when the font draws it from several pieces.
@@ -461,10 +462,13 @@ lichtung-plot publication-report response.toml --width-mm 89 --json > report.jso
 
 The first two commands check a Nature main figure at the same 89 mm width,
 first at the preset's 450 DPI and then at 300 DPI. `--width-mm 89` selects
-custom sizing with no publisher rules and defaults to 300 DPI. A fixed
-750-pixel grid can model a 375 CSS pixel image on a 2× display. Add
-`--transparent --matte '#FFFFFF'` to replace native paper with white.
-`--no-sampling` skips the grid and retains static measurements, including provable clipping and overpaint.
+custom sizing without publisher-specific thresholds and defaults to 300 DPI.
+A fixed 750-pixel grid can model a 375 CSS pixel image on a 2× display. Add
+`--transparent --matte '#FFFFFF'` to remove native paper and sample against
+white. This leaves authored fills and the contents of flat assets unchanged.
+Choose at most one of `--dpi`, `--raster-width-px` and `--no-sampling`.
+`--no-sampling` skips the grid and retains static measurements, including
+provable clipping and opaque overpaint.
 
 The shell redirects JSON to `report.json`. Read `spec.dpi`, `sample_width_px`
 and `sample_height_px` for the selected grid. `min_raster_dpi` measures

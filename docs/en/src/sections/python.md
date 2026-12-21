@@ -37,7 +37,9 @@ PyArrow are described under [reading measurements from a table](#data); all of
 these providers are optional, and Polars works without PyArrow. In constructors
 and source-plus-variable calls, `data` is the only positional argument and the
 scientific fields are keywords. You can mix direct variables and source
-selectors in one call.
+selectors in one call. Arrow C Data and C Stream are used by supported
+providers; implementing a protocol alone does not make an arbitrary object
+a supported source. Convert other producers to one of the listed types first.
 
 Use `col[key]` for one variable and `cols[...]` for a nonempty ordered
 collection, even if it contains only one column. A bare list or tuple always

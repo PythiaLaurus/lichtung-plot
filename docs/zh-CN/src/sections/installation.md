@@ -28,8 +28,9 @@ MP4 使用由源码构建的 OpenH264。
 Python list、tuple 无需额外安装数据包。使用 NumPy、pandas 或 eager Polars 时，
 再在同一环境中单独安装相应依赖。Polars 桥要求 `polars==1.41.2` 与
 `polars-runtime-32==1.41.2`，不要求 PyArrow。第一张图的示例见
-`bindings/python/README.md`；选列、缺失值及支持的数据提供库见
-`bindings/python/REFERENCE.md`。
+[Python README](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/README.md)；
+选列、缺失值及支持的数据提供库见
+[Python 参考](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md)。
 
 pip 安装已经包含 `lichtung-plot` 命令。只需命令时，用
 `uv tool install lichtung-plot==0.7.0` 隔离安装；在同时导入包的项目中，用

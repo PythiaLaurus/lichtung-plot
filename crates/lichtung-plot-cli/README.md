@@ -97,10 +97,13 @@ lichtung-plot publication-report response.toml --width-mm 89 --json > report.jso
 
 The first two commands check a Nature main figure at the same 89 mm width,
 first at the preset's 450 DPI and then at 300 DPI. `--width-mm 89` selects
-custom sizing with no publisher rules and defaults to 300 DPI. A fixed
-750-pixel grid can model a 375 CSS pixel image on a 2× display. Add
-`--transparent --matte '#FFFFFF'` to replace native paper with white.
-`--no-sampling` skips the grid and retains static measurements, including provable clipping and overpaint.
+custom sizing without publisher-specific thresholds and defaults to 300 DPI.
+A fixed 750-pixel grid can model a 375 CSS pixel image on a 2× display. Add
+`--transparent --matte '#FFFFFF'` to remove native paper and sample against
+white. This leaves authored fills and the contents of flat assets unchanged.
+Choose at most one of `--dpi`, `--raster-width-px` and `--no-sampling`.
+`--no-sampling` skips the grid and retains static measurements, including
+provable clipping and opaque overpaint.
 
 The shell redirects JSON to `report.json`. Read `spec.dpi`, `sample_width_px`
 and `sample_height_px` for the selected grid. `min_raster_dpi` measures
@@ -151,7 +154,9 @@ reports the affected row because it requires finite coordinates.
   writes an editable starting point. Run `lichtung-plot template --help` to see
   other plot types.
 - **Check a font:** `lichtung-plot fonts list` shows installed fonts, and
-  `lichtung-plot fonts check "Noto Sans" --json` checks a named family.
+  `lichtung-plot fonts check "Noto Sans" --json` reports discovery and support
+  for a named family. A report can exit successfully even if the family is
+  missing.
 - **Inspect layout:** `lichtung-plot run response.toml --action layout` prints a
   JSON report with chart element positions; add `-o layout.json` to write it.
 - **Combine existing files:** place an image over the chart using CSS pixels:
@@ -161,11 +166,14 @@ lichtung-plot composite response.svg \
   --overlay photo.png --box 40 20 180 120 --fit cover -o assembled.png
 ```
 
-`check` validates the recipe and selected data without drawing. `run` uses
-the same native renderer as the Rust and Python APIs. Recipes support complete
-figures, style transfer and fillable Canvas layouts; see the
+`check` validates the recipe and required input without publishing files.
+Drawn-object selectors and text outlines can require rendering source
+figures; a successful check does not guarantee layout or encoding will
+succeed. `run` uses the same native renderer as the Rust and Python APIs. Recipes
+support complete figures, style transfer and fillable Canvas layouts; see the
 [recipe schema](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/recipe-0.7.0.schema.json)
-and [guide](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src/sections/composition.md)
+and the [English guide](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/en/src/sections/composition.md)
+or [中文指南](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/zh-CN/src/sections/composition.md)
 for recipe keys, file formats and binding units.
 
 Licensed under MIT OR Apache-2.0.

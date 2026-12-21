@@ -32,9 +32,9 @@ guide; guide build instructions are in [docs/README.md](docs/README.md).
 
 ## Install
 
-These instructions target [0.7.0](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.7.0).
-Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.7.0)
-or [PyPI](https://pypi.org/project/lichtung-plot/0.7.0/):
+For the 0.7.0 release, install the matching package from
+[crates.io](https://crates.io/crates/lichtung-plot) or
+[PyPI](https://pypi.org/project/lichtung-plot/) when available:
 
 ```sh
 cargo add lichtung-plot@0.7.0
@@ -58,10 +58,11 @@ See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for
 published archives, platform verification and checksums. To build the command
 from this checkout, run `cargo install --locked --path crates/lichtung-plot-cli`.
 
-Rust needs version 1.96; compatible Python wheels use CPython's stable ABI
-starting at 3.10. Python lists and tuples need no additional packages; install
-NumPy, pandas or eager Polars separately when your data uses them. The Polars
-bridge requires `polars==1.41.2` and `polars-runtime-32==1.41.2`. Rendering
+Rust needs version 1.96 or newer. Use standard CPython 3.10 or newer with the
+GIL enabled; compatible wheels use the stable ABI. Python lists and tuples need
+no additional packages; install NumPy, pandas or eager Polars separately when
+your data uses them. The Polars bridge requires `polars==1.41.2` and
+`polars-runtime-32==1.41.2`. Rendering
 uses installed system fonts; the renderer never downloads fonts or data.
 
 **Building from source.** Rust packages and Python source distributions need
@@ -107,10 +108,11 @@ out.svg("response")
 attachment = out.encode("png", width=1200)
 ```
 
-The first export returns a frozen `Output`. Publish it at another size,
-encode it to bytes or write it to a stream without repeating statistical
-preparation, font discovery or layout. Fixed SVG or PNG content can also be
-placed using its measured layout.
+Rendering returns a frozen `Output`, whether you call `render()` or export
+directly from a plot as in the Rust example. Use that output to publish at
+another size, encode to bytes or write to a stream without repeating
+statistical preparation, font discovery or layout. Use the layout report to
+position fixed SVG or PNG assets in the figure.
 
 ## Change the units of a spectrum
 

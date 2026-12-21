@@ -895,7 +895,12 @@ lichtung-plot run trend.toml --action layout -o layout.json
 lichtung-plot fonts check "Noto Sans" --json
 ```
 
-用 `template line --input-mode xy` 可以得到带注释的起始配方。省略布局输出位置时，布局报告写到标准输出；图像或布局输出位置覆盖只对本次调用有效。CSV、TSV、JSON、NPY、NPZ 和 Parquet 都由核心在本地读取。显式传入内存绑定时，会跳过默认文件及对应读取选项。`check` 只验证科学输入，不绘图。配方语法见 `specs/09_DATA_ADAPTERS.md`。
+用 `template line --input-mode xy` 可以得到带注释的起始配方。省略布局输出位置时，
+布局报告写到标准输出；图像或布局输出位置覆盖只对本次调用有效。CSV、TSV、JSON、
+NPY、NPZ 和 Parquet 都由核心在本地读取。显式传入内存绑定时，会跳过默认文件及
+对应读取选项。`check` 校验配方与必需输入，不发布文件；已绘元素选择器和文字轮廓
+可能需要渲染源图。校验成功不保证后续布局或编码成功。参见
+[数据与配方约定](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)。
 
 #### 把面板文字用作路径
 
