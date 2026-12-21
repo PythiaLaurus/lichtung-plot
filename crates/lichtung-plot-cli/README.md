@@ -111,10 +111,14 @@ embedded bitmaps at final size. Check `findings` and `coverage` even on exit
 0. Black axes on white can give a whole-page upper bound of 21:1 while the
 points are nearly invisible. Check the counts in `coverage.local_checks`.
 Local findings have `scope="local"` and a `site`, separate from the
-whole-page upper bound. `color_scale` checks periodic source color seams and
-exact equality between adjacent bin colors, even with `--no-sampling`.
-These findings use `scope="static"` and include `scale_scope` when the source
-owner is known. Source values, color separation and guide matching are not performed.
+whole-page upper bound. `color_scale`, `color_separation` and `guide_match`
+are static scope checks that also run with `--no-sampling`: `color_scale`
+checks periodic source color seams and exact equality between adjacent bin
+colors; `color_separation` checks OKLab separation across normal, CVD and
+grayscale views for discrete, binned, diverging and component color scopes;
+`guide_match` checks mark-to-guide composited OKLab consistency for visible
+bound guides. These findings use `scope="static"` and include `scale_scope`
+when the source owner is known. Per-row `source_values` remain `not_performed`.
 For pages or frames, inspect each entry of `reports` in order. Each includes
 an `occurrence` with a zero-based index, optional name and, for frames, exact
 duration. Text output numbers pages and frames from one.

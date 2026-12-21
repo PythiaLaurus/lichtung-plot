@@ -479,8 +479,8 @@ impl PyPublicationReport {
         self.0.max_pixel_contrast()
     }
 
-    /// Coverage for text_contrast, mark_contrast, mark_visibility or color_scale.
-    /// Other check identifiers have no local coverage.
+    /// Coverage for text_contrast, mark_contrast, mark_visibility, color_scale,
+    /// color_separation or guide_match. Other check identifiers have no local coverage.
     fn local_coverage(&self, check: &str) -> Option<PyPublicationCoverage> {
         use native::PublicationCheck;
         let check = match check {
@@ -488,6 +488,8 @@ impl PyPublicationReport {
             "mark_contrast" => PublicationCheck::MarkContrast,
             "mark_visibility" => PublicationCheck::MarkVisibility,
             "color_scale" => PublicationCheck::ColorScale,
+            "color_separation" => PublicationCheck::ColorSeparation,
+            "guide_match" => PublicationCheck::GuideMatch,
             _ => return None,
         };
         self.0.local_coverage(check).map(PyPublicationCoverage)

@@ -3251,7 +3251,8 @@ fn authored_color_scale_declaration(
                 .layer_slot()
         }),
         channel: ScaleChannel::PointColor,
-        evidence,
+        evidence: Some(evidence),
+        summary: None,
     })
 }
 

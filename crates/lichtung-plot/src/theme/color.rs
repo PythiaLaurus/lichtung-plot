@@ -287,14 +287,14 @@ const ENCODED_HALF_LINEAR_BITS: [u64; 255] = [
 /// Cartesian OKLab components. All RGB inputs are opaque and channel-exact;
 /// opacity is selected by the independent mark/typography role after mapping.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Oklab {
-    pub(super) l: f64,
-    pub(super) a: f64,
-    pub(super) b: f64,
+pub(crate) struct Oklab {
+    pub(crate) l: f64,
+    pub(crate) a: f64,
+    pub(crate) b: f64,
 }
 
 impl Oklab {
-    pub(super) fn from_rgb(rgb: (u8, u8, u8)) -> Result<Self, Error> {
+    pub(crate) fn from_rgb(rgb: (u8, u8, u8)) -> Result<Self, Error> {
         let red = super::contrast::linear_channel(rgb.0);
         let green = super::contrast::linear_channel(rgb.1);
         let blue = super::contrast::linear_channel(rgb.2);

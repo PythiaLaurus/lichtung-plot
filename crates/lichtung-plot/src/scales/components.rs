@@ -849,7 +849,153 @@ impl ComponentColorScale {
         }
     }
 
-    /// Prepare a frozen evaluator over resolved per-component `(min, max)` domains.
+    /// Prepare a bounded scope-level summary without touching data rows or callbacks.
+    pub(crate) fn audit_summary_kind(
+        &self,
+        owner: &ColorScales,
+    ) -> Result<crate::output::audit::FrozenColorKind> {
+        match self.kind.as_ref() {
+            ComponentScaleKind::Table { lut, .. } => Self::audit_table_summary(lut),
+            ComponentScaleKind::Combine { scales, mode, .. } => {
+                Self::audit_combine_summary(scales, *mode, owner)
+            }
+        }
+    }
+
+    fn audit_table_summary(lut: &ColorLut) -> Result<crate::output::audit::FrozenColorKind> {
+        const MAX_SAMPLES: usize = 16;
+        const MAX_ADJACENT_PAIRS: usize = 64;
+
+        let ny = lut.rows();
+        let nx = lut.cols();
+        let cell = |j: usize, i: usize| lut.entries[j * nx + i];
+        let mut samples = Vec::new();
+        let total = ny.saturating_mul(nx);
+        let mut capped = false;
+        if total <= MAX_SAMPLES {
+            crate::layout::fit::reserve_growth(
+                &mut samples,
+                total,
+                "frozen component table samples",
+            )?;
+            for j in 0..ny {
+                for i in 0..nx {
+                    crate::operation::check()?;
+                    samples.push(cell(j, i));
+                }
+            }
+        } else {
+            capped = true;
+            let gy = ny.min(4);
+            let gx = nx.min(4);
+            crate::layout::fit::reserve_growth(
+                &mut samples,
+                gy * gx,
+                "frozen component table samples",
+            )?;
+            for sj in 0..gy {
+                let j = if gy == 1 { 0 } else { sj * (ny - 1) / (gy - 1) };
+                for si in 0..gx {
+                    crate::operation::check()?;
+                    let i = if gx == 1 { 0 } else { si * (nx - 1) / (gx - 1) };
+                    samples.push(cell(j, i));
+                }
+            }
+        }
+        let mut adjacent_pairs = Vec::new();
+        let total_pairs = ny
+            .saturating_mul(nx.saturating_sub(1))
+            .saturating_add(nx.saturating_mul(ny.saturating_sub(1)));
+        let pair_cap = total_pairs.min(MAX_ADJACENT_PAIRS);
+        if total_pairs > MAX_ADJACENT_PAIRS {
+            capped = true;
+        }
+        crate::layout::fit::reserve_growth(
+            &mut adjacent_pairs,
+            pair_cap,
+            "frozen component adjacent pairs",
+        )?;
+        'pairs: for j in 0..ny {
+            for i in 0..nx {
+                crate::operation::check()?;
+                if i + 1 < nx {
+                    if adjacent_pairs.len() >= MAX_ADJACENT_PAIRS {
+                        break 'pairs;
+                    }
+                    adjacent_pairs.push((cell(j, i), cell(j, i + 1)));
+                }
+                if j + 1 < ny {
+                    if adjacent_pairs.len() >= MAX_ADJACENT_PAIRS {
+                        break 'pairs;
+                    }
+                    adjacent_pairs.push((cell(j, i), cell(j + 1, i)));
+                }
+            }
+        }
+        Ok(crate::output::audit::FrozenColorKind::Component {
+            samples,
+            adjacent_pairs,
+            capped,
+        })
+    }
+
+    fn audit_combine_summary(
+        scales: &[ContinuousColorScale],
+        mode: ColorCombination,
+        owner: &ColorScales,
+    ) -> Result<crate::output::audit::FrozenColorKind> {
+        const MAX_SAMPLES: usize = 16;
+
+        let mut endpoints: Vec<[Color; 2]> = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut endpoints,
+            scales.len(),
+            "frozen component combine endpoints",
+        )?;
+        for scale in scales {
+            crate::operation::check()?;
+            let resolved = scale.resolved_in(owner)?;
+            let alpha = resolved.get_alpha_range();
+            let pair = if let Some(grad) = resolved.get_sequential_gradient() {
+                [grad.source_stop_color(0.0)?, grad.source_stop_color(1.0)?]
+            } else if let Some(grad) = resolved.get_diverging_gradient() {
+                [grad.at(0.0)?, grad.at(1.0)?]
+            } else {
+                [OpaqueColor::rgb(0, 0, 0), OpaqueColor::rgb(255, 255, 255)]
+            };
+            let low = Color::from(pair[0]).alpha(alpha.map_or(1.0, |(a, _)| a))?;
+            let high = Color::from(pair[1]).alpha(alpha.map_or(1.0, |(_, b)| b))?;
+            endpoints.push([low, high]);
+        }
+        let arity = endpoints.len();
+        let capped = arity > 4;
+        let corner_count = if capped { MAX_SAMPLES } else { 1usize << arity };
+        let mut samples = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut samples,
+            corner_count,
+            "frozen component combine samples",
+        )?;
+        for mask in 0..corner_count {
+            crate::operation::check()?;
+            let paints = endpoints.iter().enumerate().map(|(idx, pair)| {
+                let bit = if idx < usize::BITS as usize {
+                    (mask >> idx) & 1
+                } else {
+                    0
+                };
+                Ok(pair[bit])
+            });
+            let (mixed, _) = mix_component_paints(arity, mode, paints)?;
+            samples.push(mixed);
+        }
+        Ok(crate::output::audit::FrozenColorKind::Component {
+            samples,
+            adjacent_pairs: Vec::new(),
+            capped,
+        })
+    }
+
     pub(crate) fn prepare(
         &self,
         domains: &[(f64, f64)],

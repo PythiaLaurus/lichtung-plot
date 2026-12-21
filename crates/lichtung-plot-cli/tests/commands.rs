@@ -1067,6 +1067,7 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
     ]);
     let r: Value = serde_json::from_str(&transparent).unwrap();
     check_transparent_publication_record(&r);
+    check_static_color_separation_and_guide_match_cli(root);
     assert_eq!(std::fs::read(&svg).unwrap(), before);
     std::fs::remove_file(csv).unwrap();
     failure(
@@ -1081,6 +1082,67 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
     );
 }
 
+fn check_static_color_separation_and_guide_match_cli(root: &Path) {
+    use lichtung_plot::recipe::BindingSource;
+
+    let data = fixture(root, "mismatch.csv", "x,y,z\n1,1,0\n2,2,0.5\n3,1.5,1\n");
+    let recipe_path = root.join("mismatch.toml");
+    let mut recipe = lichtung_plot::Plot::scatter(
+        lichtung_plot::NumericValues::new("x", [1.0, 2.0, 3.0]),
+        lichtung_plot::NumericValues::new("y", [1.0, 2.0, 1.5]),
+    )
+    .point_color(lichtung_plot::scales::ColorChannel::numeric(
+        lichtung_plot::NumericValues::new("z", [0.0, 0.5, 1.0]),
+    ))
+    .point_alpha(lichtung_plot::scales::AlphaEncoding::fixed(209.0 / 255.0).unwrap())
+    .unwrap()
+    .get_recipe()
+    .unwrap();
+    let bindings: Vec<_> = recipe
+        .bindings()
+        .iter()
+        .map(|binding| binding.name().to_owned())
+        .collect();
+    recipe
+        .add_binding("data", BindingSource::file(data))
+        .unwrap();
+    for name in bindings {
+        let column = if matches!(name.as_str(), "x" | "y") {
+            &name
+        } else {
+            "z"
+        };
+        recipe
+            .set_binding_source(&name, BindingSource::binding("data").key(column))
+            .unwrap();
+    }
+    recipe.write(&recipe_path).unwrap();
+    let json_bytes = success(&[
+        "publication-report",
+        path(&recipe_path),
+        "--width-mm",
+        "89",
+        "--no-sampling",
+        "--json",
+    ]);
+    let parsed: Value = serde_json::from_slice(&json_bytes).unwrap();
+    let checks = &parsed["coverage"]["local_checks"];
+    assert_eq!(checks["guide_match"]["measured"], 1);
+    assert_eq!(checks["source_values"], "not_performed");
+    let finding = parsed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["check"] == "guide_match")
+        .expect("guide_match finding");
+    assert_eq!(finding["scope"], "static");
+    assert_eq!(finding["severity"], "warning");
+    assert_eq!(finding["reason"], "mark_guide_appearance_mismatch");
+    assert_eq!(finding["unit"], "oklab");
+    assert!(finding["measured"].as_f64().unwrap() > 0.04);
+    assert_eq!(finding["scale_scope"]["channel"], "point_color");
+}
+
 fn check_transparent_publication_record(r: &Value) {
     assert_eq!(r["coverage"]["max_pixel_contrast"], "unknown_background");
     let coverage = &r["coverage"]["local_checks"];
@@ -1088,6 +1150,13 @@ fn check_transparent_publication_record(r: &Value) {
     assert_eq!(coverage["color_scale"]["measured"], 0);
     assert_eq!(coverage["color_scale"]["unknown"], 0);
     assert_eq!(coverage["color_scale"]["attempted_sites"], 0);
+    assert_eq!(coverage["color_separation"]["measured"], 0);
+    assert_eq!(coverage["color_separation"]["unknown"], 0);
+    assert_eq!(coverage["color_separation"]["attempted_sites"], 0);
+    assert_eq!(coverage["guide_match"]["measured"], 0);
+    assert_eq!(coverage["guide_match"]["unknown"], 0);
+    assert_eq!(coverage["guide_match"]["attempted_sites"], 0);
+    assert_eq!(coverage["source_values"], "not_performed");
     assert!(r["findings"].as_array().unwrap().iter().any(|f| {
         f["check"] == "mark_contrast"
             && f["scope"] == "local"

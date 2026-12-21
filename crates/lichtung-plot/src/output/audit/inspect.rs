@@ -92,7 +92,7 @@ impl PanelTagObservation {
 #[derive(Debug, Default)]
 pub(super) struct Observations {
     pub(super) local: local::Scene,
-    pub(super) color_scales: super::rules::ColorScaleReview,
+    pub(super) color_review: super::color::ColorScopeReview,
     pub(super) source_width_mm: f64,
     pub(super) source_height_mm: f64,
     pub(super) final_height_mm: f64,
@@ -441,7 +441,7 @@ fn geometry_for(page: &PublicationPage, spec: PublicationSpec) -> (f64, f64, f64
     reason = "single pass over frozen publication marks keeps graphics state coherent"
 )]
 pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observations> {
-    let (page, color_scales) = output.audit_device_page()?;
+    let (page, color_review) = output.audit_device_page(spec)?;
     let mut assets_without_source = 0;
     let sampled = spec.get_dpi().is_some() || spec.get_raster_width_px().is_some();
     let (page_w, page_h) = page.size_css_px();
@@ -454,7 +454,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
 
     let mut obs = Observations {
         local: local::Scene::new(page.accessibility().clone(), viewport_box),
-        color_scales,
+        color_review,
         source_width_mm,
         source_height_mm,
         final_height_mm,
@@ -882,7 +882,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
         }
     }
 
-    obs.color_scales
+    obs.color_review
         .assets_without_source(assets_without_source)?;
     Ok(obs)
 }

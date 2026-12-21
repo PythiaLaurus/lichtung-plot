@@ -8707,6 +8707,8 @@ class PublicationFinding:
         "mark_contrast",
         "mark_visibility",
         "color_scale",
+        "color_separation",
+        "guide_match",
         "raster_resolution",
         "font_embedding",
         "transform",
@@ -8718,7 +8720,7 @@ class PublicationFinding:
     @property
     def measured(self) -> float | None: ...
     @property
-    def unit(self) -> Literal["mm", "pt", "ppi", "ratio"] | None: ...
+    def unit(self) -> Literal["mm", "pt", "ppi", "ratio", "oklab"] | None: ...
     @property
     def message(self) -> str: ...
     @property

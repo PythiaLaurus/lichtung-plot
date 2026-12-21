@@ -3894,12 +3894,13 @@ Under `coverage.local_checks`, the `text_contrast`, `mark_contrast` and
 `mark_visibility` objects expose the native `measured`, `partial`, `unknown`,
 `disabled`, `invisible`, `attempted_sites`, `measured_sites` and `weak_sites`
 counts. `--no-sampling` retains static visibility findings and marks
-unmeasured appearance candidates as `disabled`. The `color_scale` object
-uses the same coverage fields for static source checks even without sampling;
-its site counts stay zero. These findings use `scope="static"` and optionally
-`scale_scope` (panel, actual layer, channel, nearest placement, and page-local
-figure owner). Source values, color separation and guide matching remain
-`not_performed`. No
+unmeasured appearance candidates as `disabled`. The `color_scale`,
+`color_separation` and `guide_match` objects use the same coverage fields for
+static scope checks even without sampling; their pixel site counts stay zero.
+These findings use `scope="static"`, optional `measured`/`unit` (such as
+`"oklab"`), `reason`, `affected`, `checked`, and optionally `scale_scope`
+(panel, actual layer, channel, nearest placement, and page-local figure
+owner). Per-row `source_values` remain `not_performed`. No
 local pass can be inferred from the page bound or the absence of findings.
 
 Composition accepts exactly one `--at X Y` or

@@ -1872,21 +1872,29 @@ not imply a panel or layer. Counts cover paint occurrences and measured
 sites, not source rows or full mark areas. Empty findings and incomplete
 coverage are not a pass.
 
-`color_scale` is a source check that also runs without sampling. The
-accepted native panels retain a callback-free summary per numeric mapping
-scope, independent of whether a key is drawn. It checks the one-sided source
-RGBA limits of a periodic mapping and exact source RGBA equality of adjacent
-resolved bins. A measured mapping only establishes those tests; it does not
-assess perceptual separation, monotonicity, diverging wings, composition of
-color channels, guide agreement or original data values. Unsupported or
-custom mappings and eligible declarations or external assets without
-effective source evidence count as unknown. Style-only paint is not a
-numeric mapping. Repeated placements share the summary and count separately.
-Findings identify the actual panel, layer, channel and placement where known,
-without inventing a mark or pixel site. For these findings, affected and
-checked counts refer to the seam or adjacent bin pairs, or to scopes with
-missing evidence; the coverage denominator counts mapping occurrences or
-assets without source information.
+`color_scale`, `color_separation` and `guide_match` are static scope checks
+that also run without sampling. Accepted native panels retain a callback-free,
+scope-level (`O(scopes + categories/bins)`) color summary per active mapping
+scope without retaining raw row data or user callbacks. Repeated placements
+share the frozen summary and count separately with independent placement
+ordinals and figure owners. `color_scale` checks the one-sided source RGBA
+limits of a periodic mapping and exact source RGBA equality of adjacent
+resolved bins. `color_separation` evaluates composited sRGB RGB8 pairs in
+OKLab across normal vision, six Machado CVD observers (`protan`/`deutan`/`tritan`
+at `0.5` and `1.0`) and grayscale for discrete categorical, binned, diverging
+and bounded component scopes; bound distinguishing auxiliary cues suppress
+hard collision warnings, while `transparent` pages without an explicit `matte`
+and external assets without source mappings report explicit limitations
+(`unknown_backdrop`, `external_asset_without_source`) instead of assuming a
+white backdrop. `guide_match` compares composited mark appearance against bound
+visible guide/colorbar keys in OKLab, flagging visible appearance mismatches
+(`mark_guide_appearance_mismatch`) and reporting explicit limitations for
+independent data-mapped opacity (`independent_alpha_ambiguity`), unknown
+backdrops or external assets; per-row original data values (`source_values`)
+are not retained or inferred from pixels. Findings identify the actual panel,
+layer, channel and placement where known via `scale_scope`, with `affected`
+and `checked` counts referring to evaluated pairs/samples or missing scopes
+and zero pixel site counts.
 Native scatter markers retain their identity when emitted as vector paths.
 Each marker, including an outline-only marker, contributes the larger of its
 two unoutlined bounding-box dimensions once. Use the original non-transparent

@@ -260,6 +260,10 @@ impl CategoricalBinding {
             .chain(self.local_values().filter(|_| self.parent.is_none()))
     }
 
+    pub(crate) fn resolved_colors(&self) -> Option<&Arc<CategoryColors>> {
+        self.resolved.as_ref()
+    }
+
     pub(crate) fn resolved_slot_for_token(&self, token: &str) -> Option<usize> {
         self.resolved
             .as_ref()

@@ -47,7 +47,7 @@ pub(super) struct Builder {
     layer: Option<Arc<str>>,
     depth: usize,
     root_clip: Option<PublicationPath>,
-    color_scales: Option<crate::output::audit::rules::ColorScaleReview>,
+    color_review: Option<crate::output::audit::color::ColorScopeReview>,
     placement_ordinal: Option<usize>,
     implicit_clips: usize,
     pub(super) next_text_id: usize,
@@ -70,11 +70,12 @@ impl Builder {
     pub(super) fn finish_audit(
         mut self,
         output: &Output,
+        spec: crate::output::audit::PublicationSpec,
     ) -> Result<(
         PublicationPage,
-        crate::output::audit::rules::ColorScaleReview,
+        crate::output::audit::color::ColorScopeReview,
     )> {
-        self.color_scales = Some(crate::output::audit::rules::ColorScaleReview::default());
+        self.color_review = Some(crate::output::audit::color::ColorScopeReview::new(spec));
         self.build(output)
             .map(|(page, review)| (page, review.expect("audit review enabled")))
     }
@@ -84,7 +85,7 @@ impl Builder {
         output: &Output,
     ) -> Result<(
         PublicationPage,
-        Option<crate::output::audit::rules::ColorScaleReview>,
+        Option<crate::output::audit::color::ColorScopeReview>,
     )> {
         self.root_clip = Some(rect_path(output.scene().viewport()?)?);
         self.base = Some(0);
@@ -102,7 +103,7 @@ impl Builder {
                 images: self.images,
                 description: self.description,
             })),
-            self.color_scales,
+            self.color_review,
         ))
     }
 
@@ -211,7 +212,7 @@ impl Builder {
         inserts: &[(usize, &FrozenPlacement)],
         extent: Option<Rect>,
     ) -> Result<()> {
-        if let Some(review) = &mut self.color_scales {
+        if let Some(review) = &mut self.color_review {
             for mapping in output.scene().color_scales.as_deref().unwrap_or_default() {
                 crate::operation::check()?;
                 review.mapping(mapping, self.placement_ordinal, self.base)?;

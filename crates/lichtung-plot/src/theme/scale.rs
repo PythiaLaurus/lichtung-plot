@@ -213,6 +213,7 @@ pub(crate) struct CategoryColors {
     token_indices: std::collections::HashMap<Arc<str>, usize>,
     opaque_point_fill: bool,
     auxiliary_cue: bool,
+    position_accent: bool,
 }
 
 impl PartialEq for CategoryColors {
@@ -221,6 +222,7 @@ impl PartialEq for CategoryColors {
             && self.colors == other.colors
             && self.opaque_point_fill == other.opaque_point_fill
             && self.auxiliary_cue == other.auxiliary_cue
+            && self.position_accent == other.position_accent
     }
 }
 
@@ -361,6 +363,14 @@ impl CategoryColors {
         super::color::categorical::auxiliary_line_pattern(slot)
     }
 
+    pub(crate) const fn is_position_accent(&self) -> bool {
+        self.position_accent
+    }
+
+    pub(crate) fn resolved_colors(&self) -> impl Iterator<Item = OpaqueColor> + '_ {
+        self.colors.iter().flatten().copied()
+    }
+
     pub(crate) fn position_accent(
         domain: &crate::data::category::CategoryDomain,
         accent: OpaqueColor,
@@ -370,7 +380,9 @@ impl CategoryColors {
         let mut colors = Vec::new();
         reserve(&mut colors, identities.len())?;
         colors.resize(identities.len(), Some(accent));
-        Self::with_colors(identities, colors)
+        let mut resolved = Self::with_colors(identities, colors)?;
+        resolved.position_accent = true;
+        Ok(resolved)
     }
 
     fn with_colors(
@@ -407,6 +419,7 @@ impl CategoryColors {
             token_indices,
             opaque_point_fill: false,
             auxiliary_cue: false,
+            position_accent: false,
         })
     }
 
@@ -572,6 +585,105 @@ impl ContinuousColors {
             }
             _ => Ok(ScaleEvidence::Unsupported),
         }
+    }
+
+    /// Capture bounded scope-level source colors (`O(bins)` or `O(1)`) without
+    /// evaluating normalization callbacks or touching raw row data.
+    pub(crate) fn audit_summary_kind(
+        selection: &ContinuousColorScale,
+        guide: Option<&ColorbarPaint>,
+    ) -> Result<Option<crate::output::audit::FrozenColorKind>, Error> {
+        use super::scale_values::ContinuousScaleKind;
+        use crate::output::audit::FrozenColorKind;
+
+        let alpha = selection.get_alpha_range();
+        let normalization = selection.get_normalization();
+        if let Normalization::Binned { boundaries, .. } = normalization {
+            if boundaries.len() < 2 {
+                return Ok(None);
+            }
+            let bins = boundaries.len() - 1;
+            let blocks = match guide {
+                Some(ColorbarPaint::Bins(blocks)) if blocks.len() == bins => Some(blocks),
+                _ => None,
+            };
+            let mut out = Vec::new();
+            crate::layout::fit::reserve_growth(&mut out, bins, "frozen binned scale colors")?;
+            for bin in 0..bins {
+                crate::operation::check()?;
+                let color = if let Some(blocks) = blocks {
+                    blocks[bin].2
+                } else {
+                    let fraction = super::normalization::bin_fraction(bin, bins);
+                    let rgb = if let Some(gradient) = selection.get_sequential_gradient() {
+                        match gradient.source_stop_color(fraction) {
+                            Ok(rgb) => rgb,
+                            Err(_) => return Ok(None),
+                        }
+                    } else if let Some(gradient) = selection.get_diverging_gradient() {
+                        match gradient.at(fraction) {
+                            Ok(rgb) => rgb,
+                            Err(_) => return Ok(None),
+                        }
+                    } else {
+                        return Ok(None);
+                    };
+                    Self::source_alpha(alpha, rgb, fraction)?
+                };
+                out.push(color);
+            }
+            return Ok(Some(FrozenColorKind::Binned { bins: out }));
+        }
+
+        if selection.kind() == ContinuousScaleKind::Diverging {
+            let Some(gradient) = selection.get_diverging_gradient() else {
+                return Ok(None);
+            };
+            let neg = Self::source_alpha(alpha, gradient.at(0.0)?, 0.0)?;
+            let neutral = Self::source_alpha(alpha, gradient.neutral(), 0.5)?;
+            let pos = Self::source_alpha(alpha, gradient.at(1.0)?, 1.0)?;
+            return Ok(Some(FrozenColorKind::Diverging {
+                poles: [neg, neutral, pos],
+            }));
+        }
+
+        let Some(gradient) = selection.get_sequential_gradient() else {
+            return Ok(None);
+        };
+        let cyclic = matches!(normalization, Normalization::Cyclic { .. }) || gradient.is_cyclic();
+        let knots = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let mut samples = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut samples,
+            knots.len(),
+            "frozen continuous scale samples",
+        )?;
+        for t in knots {
+            crate::operation::check()?;
+            let Ok(rgb) = gradient.source_stop_color(t) else {
+                return Ok(None);
+            };
+            samples.push(Self::source_alpha(alpha, rgb, t)?);
+        }
+        let check_slice = if cyclic { &samples[..4] } else { &samples[..] };
+        let mut non_injective = gradient
+            .stops()
+            .windows(2)
+            .any(|pair| pair[0].color() == pair[1].color());
+        if !non_injective {
+            'outer: for i in 0..check_slice.len() {
+                for j in (i + 1)..check_slice.len() {
+                    if check_slice[i] == check_slice[j] {
+                        non_injective = true;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        Ok(Some(FrozenColorKind::Continuous {
+            samples,
+            non_injective,
+        }))
     }
     pub(crate) fn same(&self, other: &Self) -> bool {
         if self.domain != other.domain

@@ -1674,11 +1674,19 @@ For a local finding, `finding.site` is a `PublicationSite` with `item`,
 (a `PanelPath`), `role`, `layer` and `placement`. `reason` identifies the
 condition; `affected` and `checked` count occurrences in that owner group.
 
-`report.local_coverage("color_scale")` counts numeric mapping occurrences
-with static source evidence or unknown coverage, even if sampling is off.
-It checks periodic seams and exact adjacent bin colors. A `color_scale`
-finding uses `finding.scale_scope` for the panel, layer, channel, nearest
-placement and figure owner where known. The check has no pixel sites.
+`report.local_coverage("color_scale")`, `report.local_coverage("color_separation")`
+and `report.local_coverage("guide_match")` count static color mapping scopes
+with measured evidence (and `partial` when bounded sampling applies) or unknown
+coverage, even if sampling is off. `color_scale` checks periodic seams and exact
+adjacent bin colors. `color_separation` evaluates normal, CVD and grayscale OKLab
+separation for categorical, binned, diverging and component scopes over the
+effective viewing backdrop, honoring bound auxiliary cues and reporting
+`unknown_backdrop` when `transparent=True` has no `matte`. `guide_match`
+compares composited mark and bound guide key colors in OKLab, reporting
+`mark_guide_appearance_mismatch` for visible shifts and
+`independent_alpha_ambiguity` when an independent data-mapped opacity channel is
+bound. Static color findings use `finding.scale_scope` for the panel, layer,
+channel, nearest placement and figure owner where known, and have no pixel sites.
 The representative position may describe clipped or unresolved geometry
 rather than a sampled pixel. Whole-page bounds and unrelated findings have
 no local site.
@@ -1703,8 +1711,8 @@ pattern tiles, unknown text roles or external SVGs. Findings have
 `severity` (`"warning"`, `"advisory"` or `"limitation"`), `check` (covering
 height, text size, panel tags, math, strokes, markers, raster resolution, font
 embedding, transforms, clipping, path classification, unknown roles, whole-page
-and local contrast, visibility and external SVGs), optional `measured` and `unit` (mm, pt, ppi
-or ratio), and `message`;
+and local contrast, visibility, color scale, color separation, guide match and external SVGs), optional `measured` and `unit` (mm, pt, ppi,
+ratio or oklab), and `message`;
 `has_warnings` and `has_limitations` summarize them. Nature and
 Science apply preset heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
 8 pt bold lowercase tags, 0.25–1 pt strokes; Science: 5 pt minimum text, 10 pt

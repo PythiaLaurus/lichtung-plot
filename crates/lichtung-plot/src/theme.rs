@@ -2,7 +2,7 @@
 
 pub(crate) mod annotation;
 pub(crate) mod axis;
-mod color;
+pub(crate) mod color;
 pub(crate) mod color_spaces;
 mod component;
 pub(crate) mod composition;

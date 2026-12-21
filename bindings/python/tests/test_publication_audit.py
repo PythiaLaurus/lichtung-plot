@@ -161,7 +161,17 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     assert local.measured == local.unknown == local.attempted_sites == 0
     assert sci_rep.local_coverage("raster_resolution") is None
     assert disabled.local_coverage("color_scale").unknown == 1
+    assert disabled.local_coverage("color_separation").unknown == 1
+    assert disabled.local_coverage("guide_match").unknown == 1
     assert any(f.reason == "asset_without_source_mapping" for f in disabled.findings)
+    assert any(
+        f.check == "color_separation" and f.reason == "external_asset_without_source"
+        for f in disabled.findings
+    )
+    assert any(
+        f.check == "guide_match" and f.reason == "external_asset_without_source"
+        for f in disabled.findings
+    )
     transparent = science.copy_with(transparent=True, raster_width_px=121)
     unknown = composed.publication_report(transparent)
     assert unknown.non_opaque_pixel_count > 0 and unknown.max_pixel_contrast is None
@@ -272,3 +282,47 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
             assert (weakest[0].affected, weakest[0].checked) == (2, 2)
             assert weakest[0].measured == pytest.approx(expected, abs=1e-8)
     assert coverage_by_ink[0] == coverage_by_ink[1] == coverage_by_ink[2]
+    _check_static_color_separation_and_guide_match()
+
+
+def _check_static_color_separation_and_guide_match() -> None:
+    from lichtung_plot.scales import AlphaEncoding, CategoricalColorScale, QualitativePalette
+
+    spec = PublicationSpec.custom(89).copy_with(dpi=None, raster_width_px=None)
+    same = OpaqueColor(0, 114, 178)
+    cat_report = (
+        lp.scatter(x=[1.0, 2.0, 3.0, 4.0], y=[1.0, 2.0, 1.5, 2.5])
+        .hue(["a", "b", "a", "b"])
+        .categorical_color_scale(
+            CategoricalColorScale.from_palette(QualitativePalette.fixed([same, same]))
+        )
+        .render()
+        .publication_report(spec)
+    )
+    sep_cov = cat_report.local_coverage("color_separation")
+    assert isinstance(sep_cov, PublicationCoverage)
+    assert (sep_cov.measured, sep_cov.unknown) == (1, 0)
+    sep_finding, = (f for f in cat_report.findings if f.check == "color_separation")
+    assert (sep_finding.severity, sep_finding.reason, sep_finding.unit) == (
+        "warning",
+        "color_collision",
+        "oklab",
+    )
+
+    num_report = (
+        lp.scatter(x=[1.0, 2.0, 3.0], y=[1.0, 2.0, 1.5])
+        .point_color(numeric=[0.0, 0.5, 1.0])
+        .point_alpha(AlphaEncoding.fixed(209.0 / 255.0))
+        .render()
+        .publication_report(spec)
+    )
+    gm_cov = num_report.local_coverage("guide_match")
+    assert isinstance(gm_cov, PublicationCoverage)
+    assert (gm_cov.measured, gm_cov.unknown) == (1, 0)
+    gm_finding, = (f for f in num_report.findings if f.check == "guide_match")
+    assert (gm_finding.severity, gm_finding.reason, gm_finding.unit) == (
+        "warning",
+        "mark_guide_appearance_mismatch",
+        "oklab",
+    )
+    assert gm_finding.measured is not None and gm_finding.measured > 0.04

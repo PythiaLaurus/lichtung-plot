@@ -4,6 +4,7 @@
 //! scaled proportionally to a target publication width. Reports assist human
 //! review and never certify publisher, typographic or font-licence compliance.
 
+pub(in crate::output) mod color;
 mod inspect;
 mod local;
 pub(super) mod rules;
@@ -67,6 +68,10 @@ pub enum PublicationCheck {
     MarkVisibility,
     /// Static evidence of numeric color mappings in the frozen figure.
     ColorScale,
+    /// Static perceptual separation of discrete, binned or diverging color mappings.
+    ColorSeparation,
+    /// Static mark-to-guide appearance consistency for bound color guides.
+    GuideMatch,
     /// Embedded raster image effective resolution in PPI.
     RasterResolution,
     /// Native font embedding or external SVG font availability.
@@ -98,6 +103,8 @@ impl PublicationCheck {
             Self::MarkContrast => "mark_contrast",
             Self::MarkVisibility => "mark_visibility",
             Self::ColorScale => "color_scale",
+            Self::ColorSeparation => "color_separation",
+            Self::GuideMatch => "guide_match",
             Self::RasterResolution => "raster_resolution",
             Self::FontEmbedding => "font_embedding",
             Self::Transform => "transform",
@@ -143,12 +150,55 @@ pub struct PublicationScaleScope {
     pub owner: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FrozenSurfaceStack {
+    pub(crate) canvas: crate::Color,
+    pub(crate) panel: crate::Color,
+    pub(crate) legend_frame: Option<crate::Color>,
+    pub(crate) legend_inside: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FrozenColorSummary {
+    pub(crate) surfaces: FrozenSurfaceStack,
+    pub(crate) has_guide: bool,
+    pub(crate) mark_alpha: Option<f64>,
+    pub(crate) guide_alpha: Option<f64>,
+    pub(crate) has_independent_alpha: bool,
+    pub(crate) kind: FrozenColorKind,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum FrozenColorKind {
+    Categorical {
+        colors: Vec<crate::style::OpaqueColor>,
+        has_auxiliary_cue: bool,
+        auxiliary_cue_count: Option<usize>,
+    },
+    Binned {
+        bins: Vec<crate::Color>,
+    },
+    Diverging {
+        poles: [crate::Color; 3],
+    },
+    Continuous {
+        samples: Vec<crate::Color>,
+        non_injective: bool,
+    },
+    Component {
+        samples: Vec<crate::Color>,
+        adjacent_pairs: Vec<(crate::Color, crate::Color)>,
+        capped: bool,
+    },
+}
+
 #[derive(Debug)]
 pub(crate) struct FrozenColorScale {
     pub(crate) panel: crate::layout::PanelPath,
     pub(crate) layer: Option<crate::elements::LayerSlot>,
     pub(crate) channel: crate::scales::ScaleChannel,
-    pub(crate) evidence: ScaleEvidence,
+    pub(crate) evidence: Option<ScaleEvidence>,
+    pub(crate) summary: Option<FrozenColorSummary>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -215,7 +265,7 @@ impl PublicationFinding {
         self.measured
     }
 
-    /// Unit of [`Self::measured`] (`"mm"`, `"pt"`, `"ppi"` or `"ratio"`), when applicable.
+    /// Unit of [`Self::measured`] (`"mm"`, `"pt"`, `"ppi"`, `"ratio"` or `"oklab"`), when applicable.
     #[must_use]
     pub const fn unit(&self) -> Option<&'static str> {
         self.unit
@@ -271,6 +321,8 @@ pub struct PublicationReport {
     sample: Option<sample::Summary>,
     local: [PublicationCoverage; 3],
     color_scales: PublicationCoverage,
+    color_separation: PublicationCoverage,
+    guide_match: PublicationCoverage,
     source_width_mm: f64,
     source_height_mm: f64,
     final_height_mm: f64,
@@ -330,7 +382,7 @@ impl PublicationReport {
         self.sample.and_then(|s| s.max_contrast)
     }
 
-    /// Evidence coverage for local appearance and static numeric color checks.
+    /// Evidence coverage for local appearance and static color checks.
     /// The mark contrast coverage describes local measurements only.
     #[must_use]
     pub fn local_coverage(&self, check: PublicationCheck) -> Option<PublicationCoverage> {
@@ -339,6 +391,8 @@ impl PublicationReport {
             PublicationCheck::MarkContrast => 1,
             PublicationCheck::MarkVisibility => 2,
             PublicationCheck::ColorScale => return Some(self.color_scales),
+            PublicationCheck::ColorSeparation => return Some(self.color_separation),
+            PublicationCheck::GuideMatch => return Some(self.guide_match),
             _ => return None,
         };
         Some(self.local[index])
@@ -569,7 +623,7 @@ impl Output {
         crate::operation::phase(crate::errors::OperationPhase::Check)?;
         let mut obs = inspect::inspect(self, spec)?;
         let mut findings = rules::evaluate(spec, &obs);
-        findings.append(&mut obs.color_scales.findings);
+        findings.append(&mut obs.color_review.findings);
         let (sample, local) = sample::inspect(self, spec, &obs.local, &mut findings)?;
         if let Some(summary) = sample {
             rules::evaluate_sample(summary, &mut findings);
@@ -579,7 +633,9 @@ impl Output {
             spec,
             sample,
             local,
-            color_scales: obs.color_scales.coverage,
+            color_scales: obs.color_review.color_scale,
+            color_separation: obs.color_review.color_separation,
+            guide_match: obs.color_review.guide_match,
             source_width_mm: obs.source_width_mm,
             source_height_mm: obs.source_height_mm,
             final_height_mm: obs.final_height_mm,

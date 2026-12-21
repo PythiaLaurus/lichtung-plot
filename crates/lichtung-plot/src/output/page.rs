@@ -50,8 +50,9 @@ impl Output {
 
     pub(super) fn audit_device_page(
         &self,
-    ) -> Result<(PublicationPage, super::audit::rules::ColorScaleReview)> {
-        build::Builder::default().finish_audit(self)
+        spec: super::audit::PublicationSpec,
+    ) -> Result<(PublicationPage, super::audit::color::ColorScopeReview)> {
+        build::Builder::default().finish_audit(self, spec)
     }
 
     pub(super) fn embedded_device_page(&self, transparent: bool) -> Result<PublicationPage> {

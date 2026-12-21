@@ -641,6 +641,173 @@ pub(crate) struct PlotRegistration<'src> {
 }
 
 impl PlotRegistration<'_> {
+    fn surface_stack(&self, legend_inside: bool) -> crate::output::audit::FrozenSurfaceStack {
+        crate::output::audit::FrozenSurfaceStack {
+            canvas: self
+                .appearance
+                .canvas_surface_override
+                .unwrap_or(self.appearance.surfaces.get_canvas_root()),
+            panel: self.appearance.surfaces.get_plot_panel(),
+            legend_frame: self
+                .appearance
+                .legend
+                .get_frame()
+                .map(crate::theme::LegendFrameTheme::get_fill),
+            legend_inside,
+        }
+    }
+
+    fn discrete_legend_inside(&self) -> bool {
+        let pos = self.source.legend_position_spec();
+        !matches!(pos, crate::guides::LegendPosition::Auto)
+            && !crate::decorations::plan::is_outside(pos)
+    }
+
+    fn numeric_alpha_state(
+        registered: &Self,
+        channel: crate::scales::ScaleChannel,
+        scale: Option<&crate::scales::ContinuousColorScale>,
+    ) -> (Option<f64>, Option<f64>, bool) {
+        use crate::alpha::AlphaTarget;
+        let target = if channel == crate::scales::ScaleChannel::FillColor {
+            AlphaTarget::Fill
+        } else {
+            AlphaTarget::Point
+        };
+        let encoding = registered.source.alpha_inputs().get(target);
+        if !encoding.is_theme() && encoding.get_fixed().is_none() {
+            return (None, None, true);
+        }
+        if let Some(fixed) = encoding.get_fixed() {
+            return (Some(fixed), None, false);
+        }
+        let mark_alpha = if target == AlphaTarget::Point
+            && scale.is_none_or(|s| s.get_alpha_range().is_none())
+        {
+            registered
+                .appearance
+                .marks
+                .get_points()
+                .get_primary()
+                .lookup_rgb_alpha()
+        } else {
+            None
+        };
+        (mark_alpha, None, false)
+    }
+
+    fn categorical_hue_channel(kind: crate::plots::PlotKind) -> crate::scales::ScaleChannel {
+        use crate::plots::PlotKind;
+        use crate::scales::ScaleChannel;
+        match kind {
+            PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => ScaleChannel::PointColor,
+            PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
+                ScaleChannel::LineColor
+            }
+            _ => ScaleChannel::FillColor,
+        }
+    }
+
+    fn categorical_hue_alphas(
+        registered: &Self,
+        cat_colors: &crate::theme::CategoryColors,
+    ) -> (Option<f64>, Option<f64>, bool) {
+        use crate::alpha::AlphaTarget;
+        use crate::plots::PlotKind;
+
+        let marks = &registered.appearance.marks;
+        let (target, theme_mark_alpha, guide_alpha) = match registered.source.kind() {
+            PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => {
+                let mark = if cat_colors.uses_opaque_point_fill() {
+                    1.0
+                } else {
+                    marks.get_points().get_primary().get_fill_alpha()
+                };
+                (AlphaTarget::Point, mark, 1.0)
+            }
+            PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
+                let a = marks.get_data_lines().get_series_line().get_alpha();
+                (AlphaTarget::Line, a, a)
+            }
+            PlotKind::Boxplot => {
+                let a = marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_box_body()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a, a)
+            }
+            PlotKind::Violin | PlotKind::Raincloud => {
+                let a = marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_violin_body()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a, a)
+            }
+            PlotKind::Density => {
+                let a = marks
+                    .get_fills()
+                    .get_densities()
+                    .get_density_area()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a, a)
+            }
+            _ => {
+                let a = marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_bar_body()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a, a)
+            }
+        };
+        let encoding = registered.source.alpha_inputs().get(target);
+        if !encoding.is_theme() && encoding.get_fixed().is_none() {
+            (None, Some(guide_alpha), true)
+        } else {
+            let mark = encoding.get_fixed().unwrap_or(theme_mark_alpha);
+            (Some(mark), Some(guide_alpha), false)
+        }
+    }
+
+    fn categorical_auxiliary_cues(
+        registered: &Self,
+        cat_colors: &crate::theme::CategoryColors,
+    ) -> (bool, Option<usize>) {
+        use crate::plots::PlotKind;
+
+        if let Some(styles) = registered.source.interaction_styles_spec() {
+            let mut distinct = Vec::new();
+            for style in styles {
+                let pair = (style.get_point_shape(), style.get_line_pattern());
+                if !distinct.contains(&pair) {
+                    distinct.push(pair);
+                }
+            }
+            if distinct.len() > 1 {
+                return (true, Some(distinct.len()));
+            }
+        }
+        match registered.source.kind() {
+            PlotKind::Scatter => {
+                let use_aux = cat_colors.uses_auxiliary_cue()
+                    && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
+                (use_aux, use_aux.then_some(5))
+            }
+            PlotKind::Line => {
+                let use_aux = cat_colors.uses_auxiliary_cue()
+                    && line_auxiliary_pattern_allowed(registered.source, &registered.appearance);
+                (use_aux, use_aux.then_some(4))
+            }
+            _ => (cat_colors.uses_auxiliary_cue(), None),
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "captures static scope summaries across primary, scientific overlay and authored layers in one pass"
+    )]
     pub(crate) fn capture_color_scales(
         &self,
         panel: &crate::layout::PanelPath,
@@ -649,18 +816,21 @@ impl PlotRegistration<'_> {
     ) -> Result<(), Error> {
         use crate::{
             builder::AddedLayerContent,
-            elements::LayerSlot,
-            output::audit::{FrozenColorScale, ScaleEvidence},
+            decorations::legend::discrete::GuideSectionBody,
+            elements::{LayerKey, LayerSlot},
+            guides::LegendPolicy,
+            output::audit::{FrozenColorKind, FrozenColorScale, FrozenColorSummary, ScaleEvidence},
             scales::{ColorChannel, ScaleChannel},
         };
 
-        let mut push = |layer, channel, evidence| {
+        let mut push = |layer, channel, evidence, scope_summary| {
             crate::layout::fit::reserve_growth(summary, 1, "frozen color scale summaries")?;
             summary.push(FrozenColorScale {
                 panel: panel.clone(),
                 layer: self.source.layer_mount(layer).layer_slot(),
                 channel,
                 evidence,
+                summary: scope_summary,
             });
             Ok::<_, Error>(())
         };
@@ -673,33 +843,213 @@ impl PlotRegistration<'_> {
                 .then_some(ScaleChannel::PointColor)
             })
         };
-        let legend = legends
+        let panel_legend = legends
             .map(|legends| legends.panel(panel))
             .transpose()?
             .flatten();
-        let evidence = |registered: &Self, layer, channel| {
-            let Some(selected) = registered.scope.scales.continuous_scale(layer, channel) else {
-                return Ok(
-                    if matches!(
-                        registered.source.point_color_spec(),
-                        Some(ColorChannel::Components { .. })
-                    ) {
-                        ScaleEvidence::Unsupported
-                    } else {
-                        ScaleEvidence::Missing
-                    },
-                );
+        let shared_legend = legends.and_then(crate::decorations::legend::CapturedLegends::shared);
+        let has_continuous_legend = |ch: ScaleChannel| -> bool {
+            let check_leg = |leg: &crate::decorations::legend::FrozenLegend| {
+                leg.descriptor.sections.iter().any(|section| {
+                    matches!(
+                        &section.body,
+                        GuideSectionBody::ContinuousColor(g)
+                            if g.channel.is_none() || g.channel == Some(ch)
+                    )
+                })
             };
-            let paint = Self::captured_bin_paint(legend, selected, channel);
-            crate::theme::ContinuousColors::source_evidence(selected, paint)
+            panel_legend.is_some_and(check_leg) || shared_legend.is_some_and(check_leg)
         };
+        let has_discrete_legend = || panel_legend.is_some() || shared_legend.is_some();
+
+        let capture_numeric_scope =
+            |registered: &Self,
+             host: &Self,
+             layer: LayerSlot,
+             channel: ScaleChannel,
+             guide_allowed: bool|
+             -> Result<(ScaleEvidence, Option<FrozenColorSummary>), Error> {
+                let surfaces = host.surface_stack(false);
+                if let Some(ColorChannel::Components { scale, .. }) =
+                    registered.source.point_color_spec()
+                {
+                    let (mark_alpha, guide_alpha, has_independent_alpha) =
+                        Self::numeric_alpha_state(registered, channel, None);
+                    let kind = scale.audit_summary_kind(registered.appearance.color_scales())?;
+                    return Ok((
+                        ScaleEvidence::Unsupported,
+                        Some(FrozenColorSummary {
+                            surfaces,
+                            has_guide: guide_allowed,
+                            mark_alpha,
+                            guide_alpha,
+                            has_independent_alpha,
+                            kind,
+                        }),
+                    ));
+                }
+                let Some(selected) = registered.scope.scales.continuous_scale(layer, channel)
+                else {
+                    return Ok((ScaleEvidence::Missing, None));
+                };
+                let paint = Self::captured_bin_paint(panel_legend, selected, channel);
+                let evidence = crate::theme::ContinuousColors::source_evidence(selected, paint)?;
+                let kind = crate::theme::ContinuousColors::audit_summary_kind(selected, paint)?;
+                let has_guide = if !guide_allowed {
+                    false
+                } else if matches!(
+                    registered.source.kind(),
+                    crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
+                ) {
+                    if legends.is_some() {
+                        has_continuous_legend(channel)
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                };
+                let (mark_alpha, guide_alpha, has_independent_alpha) =
+                    Self::numeric_alpha_state(registered, channel, Some(selected));
+                let scope_summary = kind.map(|kind| FrozenColorSummary {
+                    surfaces,
+                    has_guide,
+                    mark_alpha,
+                    guide_alpha,
+                    has_independent_alpha,
+                    kind,
+                });
+                Ok((evidence, scope_summary))
+            };
+
+        let capture_categorical_scope = |registered: &Self,
+                                         host: &Self,
+                                         guide_allowed: bool|
+         -> Result<
+            Option<(ScaleChannel, FrozenColorSummary)>,
+            Error,
+        > {
+            if let Some(ColorChannel::Categorical(_)) = registered.source.point_color_spec() {
+                let Some(channel) = registered.scope.scales.categorical_channel(
+                    LayerSlot::Primary,
+                    ScaleChannel::PointColor,
+                    None,
+                ) else {
+                    return Ok(None);
+                };
+                let mut colors = Vec::new();
+                crate::layout::fit::reserve_growth(
+                    &mut colors,
+                    channel.entries().len(),
+                    "frozen categorical point colors",
+                )?;
+                for entry in channel.entries() {
+                    crate::operation::check()?;
+                    let (r, g, b) = channel.colors_arc().color_at(entry.slot)?;
+                    colors.push(crate::style::OpaqueColor::rgb(r, g, b));
+                }
+                let encoding = registered
+                    .source
+                    .alpha_inputs()
+                    .get(crate::alpha::AlphaTarget::Point);
+                let (mark_alpha, has_independent_alpha) =
+                    if !encoding.is_theme() && encoding.get_fixed().is_none() {
+                        (None, true)
+                    } else if let Some(fixed) = encoding.get_fixed() {
+                        (Some(fixed), false)
+                    } else {
+                        let role = registered
+                            .appearance
+                            .marks
+                            .get_points()
+                            .get_primary()
+                            .lookup_rgb_alpha()
+                            .unwrap_or(1.0);
+                        (Some(role), false)
+                    };
+                let use_aux = channel.colors_arc().uses_auxiliary_cue()
+                    && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
+                return Ok(Some((
+                    ScaleChannel::PointColor,
+                    FrozenColorSummary {
+                        surfaces: host.surface_stack(false),
+                        has_guide: guide_allowed && !colors.is_empty(),
+                        mark_alpha,
+                        guide_alpha: Some(1.0),
+                        has_independent_alpha,
+                        kind: FrozenColorKind::Categorical {
+                            colors,
+                            has_auxiliary_cue: use_aux,
+                            auxiliary_cue_count: use_aux.then_some(5),
+                        },
+                    },
+                )));
+            }
+            if registered.source.point_color_spec().is_some() || registered.source.colors_by_sign()
+            {
+                return Ok(None);
+            }
+            let Some(cat_colors) = registered
+                .categorical
+                .as_ref()
+                .and_then(CategoricalBinding::resolved_colors)
+            else {
+                return Ok(None);
+            };
+            if cat_colors.is_position_accent() {
+                return Ok(None);
+            }
+            let mut colors = Vec::new();
+            for color in cat_colors.resolved_colors() {
+                crate::operation::check()?;
+                crate::layout::fit::reserve_growth(&mut colors, 1, "frozen categorical colors")?;
+                colors.push(color);
+            }
+            if colors.is_empty() {
+                return Ok(None);
+            }
+            let (mark_alpha, guide_alpha, has_independent_alpha) =
+                Self::categorical_hue_alphas(registered, cat_colors);
+            let (has_auxiliary_cue, auxiliary_cue_count) =
+                Self::categorical_auxiliary_cues(registered, cat_colors);
+            let has_guide = guide_allowed
+                && if legends.is_some() {
+                    has_discrete_legend()
+                } else {
+                    true
+                };
+            Ok(Some((
+                Self::categorical_hue_channel(registered.source.kind()),
+                FrozenColorSummary {
+                    surfaces: host.surface_stack(host.discrete_legend_inside()),
+                    has_guide,
+                    mark_alpha,
+                    guide_alpha,
+                    has_independent_alpha,
+                    kind: FrozenColorKind::Categorical {
+                        colors,
+                        has_auxiliary_cue,
+                        auxiliary_cue_count,
+                    },
+                },
+            )))
+        };
+
+        let host_guides_allowed = legend_policy(self.source, Some(self)) != LegendPolicy::Hidden;
         if self.source.primary_visible_spec() {
             if let Some(channel) = numeric_channel(self.source) {
-                push(
+                let (evidence, scope_summary) = capture_numeric_scope(
+                    self,
+                    self,
                     LayerSlot::Primary,
                     channel,
-                    evidence(self, LayerSlot::Primary, channel)?,
+                    host_guides_allowed,
                 )?;
+                push(LayerSlot::Primary, channel, Some(evidence), scope_summary)?;
+            } else if let Some((channel, scope_summary)) =
+                capture_categorical_scope(self, self, host_guides_allowed)?
+            {
+                push(LayerSlot::Primary, channel, None, Some(scope_summary))?;
             }
         }
         for overlay in self
@@ -713,11 +1063,37 @@ impl PlotRegistration<'_> {
                 && overlay.has_visible_target(self)
                 && registered.source.primary_visible_spec()
             {
+                let overlay_key_hidden = self
+                    .source
+                    .added_layers_spec()
+                    .iter()
+                    .find(|entry| entry.slot == overlay.slot)
+                    .is_some_and(|entry| matches!(entry.content.layer_key(), LayerKey::Hidden));
+                let overlay_guides_allowed = host_guides_allowed
+                    && registered.source.legend_policy_spec() != LegendPolicy::Hidden
+                    && !overlay_key_hidden;
                 if let Some(channel) = numeric_channel(registered.source) {
+                    let (evidence, scope_summary) = capture_numeric_scope(
+                        registered,
+                        self,
+                        LayerSlot::Primary,
+                        channel,
+                        overlay_guides_allowed,
+                    )?;
                     push(
                         LayerSlot::Added(overlay.slot),
                         channel,
-                        evidence(registered, LayerSlot::Primary, channel)?,
+                        Some(evidence),
+                        scope_summary,
+                    )?;
+                } else if let Some((channel, scope_summary)) =
+                    capture_categorical_scope(registered, self, overlay_guides_allowed)?
+                {
+                    push(
+                        LayerSlot::Added(overlay.slot),
+                        channel,
+                        None,
+                        Some(scope_summary),
                     )?;
                 }
             }
@@ -728,18 +1104,111 @@ impl PlotRegistration<'_> {
             crate::operation::check()?;
             if let AddedLayerContent::Authored(layer) = &entry.content {
                 if layer.visible && layer.matches_destination(self.source, facet, &local_panel) {
-                    let evidence = match layer.point_color {
-                        Some(ColorChannel::Numeric { .. }) => {
-                            evidence(self, LayerSlot::Added(entry.slot), ScaleChannel::PointColor)?
-                        }
-                        Some(ColorChannel::Components { .. }) => ScaleEvidence::Unsupported,
-                        _ => continue,
+                    let slot = LayerSlot::Added(entry.slot);
+                    let layer_guides_allowed = host_guides_allowed
+                        && !matches!(entry.content.layer_key(), LayerKey::Hidden);
+                    let surfaces = self.surface_stack(false);
+                    let element_opacity = match layer.elements.as_slice() {
+                        [elem] => elem.get_opacity(),
+                        _ => None,
                     };
-                    push(
-                        LayerSlot::Added(entry.slot),
-                        ScaleChannel::PointColor,
-                        evidence,
-                    )?;
+                    match &layer.point_color {
+                        Some(ColorChannel::Numeric { .. }) => {
+                            let selected = self
+                                .scope
+                                .scales
+                                .continuous_scale(slot, ScaleChannel::PointColor);
+                            let (evidence, scope_summary) = if let Some(selected) = selected {
+                                let paint = Self::captured_bin_paint(
+                                    panel_legend,
+                                    selected,
+                                    ScaleChannel::PointColor,
+                                );
+                                let ev = crate::theme::ContinuousColors::source_evidence(
+                                    selected, paint,
+                                )?;
+                                let kind = crate::theme::ContinuousColors::audit_summary_kind(
+                                    selected, paint,
+                                )?;
+                                let scope = kind.map(|kind| FrozenColorSummary {
+                                    surfaces,
+                                    has_guide: layer_guides_allowed,
+                                    mark_alpha: element_opacity.filter(|&op| op < 1.0),
+                                    guide_alpha: None,
+                                    has_independent_alpha: false,
+                                    kind,
+                                });
+                                (ev, scope)
+                            } else {
+                                (ScaleEvidence::Missing, None)
+                            };
+                            push(
+                                slot,
+                                ScaleChannel::PointColor,
+                                Some(evidence),
+                                scope_summary,
+                            )?;
+                        }
+                        Some(ColorChannel::Components { scale, .. }) => {
+                            let kind = scale.audit_summary_kind(self.appearance.color_scales())?;
+                            push(
+                                slot,
+                                ScaleChannel::PointColor,
+                                Some(ScaleEvidence::Unsupported),
+                                Some(FrozenColorSummary {
+                                    surfaces,
+                                    has_guide: layer_guides_allowed,
+                                    mark_alpha: element_opacity.filter(|&op| op < 1.0),
+                                    guide_alpha: None,
+                                    has_independent_alpha: false,
+                                    kind,
+                                }),
+                            )?;
+                        }
+                        Some(ColorChannel::Categorical(_)) | None
+                            if layer.point_color.is_some() || layer.hue.is_some() =>
+                        {
+                            if let Some(channel) = self.scope.scales.categorical_channel(
+                                slot,
+                                ScaleChannel::PointColor,
+                                None,
+                            ) {
+                                let mut colors = Vec::new();
+                                crate::layout::fit::reserve_growth(
+                                    &mut colors,
+                                    channel.entries().len(),
+                                    "frozen authored categorical colors",
+                                )?;
+                                for item in channel.entries() {
+                                    crate::operation::check()?;
+                                    let (r, g, b) = channel.colors_arc().color_at(item.slot)?;
+                                    colors.push(crate::style::OpaqueColor::rgb(r, g, b));
+                                }
+                                if !colors.is_empty() {
+                                    let use_aux = channel.colors_arc().uses_auxiliary_cue();
+                                    push(
+                                        slot,
+                                        ScaleChannel::PointColor,
+                                        None,
+                                        Some(FrozenColorSummary {
+                                            surfaces,
+                                            has_guide: layer_guides_allowed
+                                                && layer.point_color.is_some(),
+                                            mark_alpha: Some(element_opacity.unwrap_or(1.0)),
+                                            guide_alpha: Some(1.0),
+                                            has_independent_alpha: false,
+                                            kind: FrozenColorKind::Categorical {
+                                                colors,
+                                                has_auxiliary_cue: use_aux,
+                                                auxiliary_cue_count: None,
+                                            },
+                                        }),
+                                    )?;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
         }

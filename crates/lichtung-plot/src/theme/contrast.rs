@@ -366,6 +366,14 @@ impl Background {
         }
     }
 
+    pub(crate) fn solid_color(color: Color) -> Self {
+        Self::solid(color)
+    }
+
+    pub(crate) fn encoded_rgb8(self) -> [u8; 3] {
+        self.encoded.map(super::color_spaces::unit_to_u8)
+    }
+
     pub(crate) fn with_cover(self, color: Color) -> Self {
         if color.get_alpha() >= 1.0 {
             Self::solid(color)
