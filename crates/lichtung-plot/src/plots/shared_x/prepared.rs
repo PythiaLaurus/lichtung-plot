@@ -827,18 +827,24 @@ pub(crate) fn prepare_plot<'src>(
             crate::orchestrator::facets::FacetHost::Standalone,
         )?)
     };
-    prepare_independent(&mut registry.panels, &composition, resources, appearance)?;
+    prepare_independent(
+        source,
+        &mut registry.panels,
+        &composition,
+        resources,
+        appearance,
+    )?;
     Ok((registry, composition))
 }
 
 /// A standalone or inset Plot owns one independent set of scale groups.
 pub(crate) fn prepare_independent(
+    source: &PlotDescription,
     panels: &mut [PlotRegistrationBuild<'_>],
     composition: &PreparedComposition,
     resources: &crate::font::canonical::OperationContext,
     appearance: &crate::theme::ResolvedTheme,
 ) -> Result<(), Error> {
-    let source = panels[0].source;
     crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
         panels,
         composition,
@@ -877,8 +883,8 @@ pub(crate) fn prepare_registered(
     let source = panels[0].source;
     let source_rows = source.configured_source_rows()?;
     for panel in panels.iter_mut() {
-        if !source.payload.facet_scale_views.is_empty() {
-            panel.source = source.scale_view(&panel.scope.local_panel_path());
+        if !panel.source.payload.facet_scale_views.is_empty() {
+            panel.source = panel.source.scale_view(&panel.scope.local_panel_path());
             panel.row_source =
                 crate::data::source::RowSourceContext::new(panel.source, &panel.scope, resources);
         }

@@ -176,7 +176,10 @@ fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
     }
     let mut range: Option<(f64, f64)> = None;
     for m in members {
-        if let Some(d) = m.plot.training_bounds(&m.key, m.values, policy)? {
+        if let Some(d) =
+            m.plot
+                .training_bounds(&m.key, m.values, policy, super::TrainingSlots::Resolve)?
+        {
             let d = m
                 .values
                 .get_unit()

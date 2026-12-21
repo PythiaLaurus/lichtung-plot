@@ -650,12 +650,48 @@ impl PlotDescription {
                         && (edit.get_target_unit().is_some() || edit.patch.target_unit_clear)
                 })
         {
-            return self.measure_owner(shared);
+            // Apply shared/global axes once on the complete owner. Facet scale
+            // views are then cloned from the converted source and share those
+            // coordinate columns instead of repeating full-column conversions.
+            let mut copy = None;
+            if self.owner_axes_active() {
+                let mut plot = Box::new(self.clone());
+                self.apply_owner_axes(&mut plot, shared)?;
+                copy = Some(plot);
+            }
+            let source = copy.as_deref().unwrap_or(self);
+            if let Some(prepared) = source.measured_scales_with(Some(shared))? {
+                copy = Some(prepared);
+            }
+            self.finish_measured_owner(&mut copy)?;
+            return Ok(copy);
         }
-        let mut root = Box::new(self.clone());
-        let fixed = self.facet_scales_spec().shared();
+        // One owner partition supplies both the axis split and sparse local
+        // scale views. Scale groups resolve over the complete root before any
+        // panel sees its own selected slots.
+        let mut facet_rows: Vec<(crate::layout::FacetCell, Arc<[usize]>)> = Vec::new();
         crate::orchestrator::facets::visit_frame_rows(self, |rows, cell| {
-            let mut panel = self.clone();
+            let slots = rows.selected().expect("facet partition").0;
+            let selected = crate::data::source::collect_source(slots.iter().copied().map(Ok))?;
+            crate::data::source::reserve_source(&mut facet_rows, 1)?;
+            facet_rows.push((cell.clone(), selected.into()));
+            Ok(())
+        })?;
+        let mut root = self
+            .measured_scale_copy_with_primary(Some(&facet_rows))?
+            .unwrap_or_else(|| Box::new(self.clone()));
+        let views = std::mem::take(&mut root.payload_mut().facet_scale_views);
+        let mut panels = std::collections::HashMap::new();
+        let fixed = self.facet_scales_spec().shared();
+        for (cell, slots) in &facet_rows {
+            let mut panel = views
+                .iter()
+                .find_map(|(path, view)| {
+                    matches!(path.steps(), [crate::layout::PanelStep::Facet(key)] if key == cell)
+                        .then_some(view)
+                })
+                .unwrap_or(&root)
+                .clone();
             let payload = panel.payload_mut();
             payload.local_axis_overrides.retain_mut(|(target, _, _)| {
                 if !target.matches_plot_panel(Some(cell)) {
@@ -664,9 +700,8 @@ impl PlotDescription {
                 *target = crate::elements::ViewTarget::Each;
                 true
             });
-            let slots: Arc<[usize]> = rows.selected().expect("facet partition").0.into();
             payload.measurement_facet = Some(cell.clone());
-            payload.measurement_rows = fixed.map(|shared| (!shared).then(|| Arc::clone(&slots)));
+            payload.measurement_rows = fixed.map(|shared| (!shared).then(|| Arc::clone(slots)));
             for entry in &mut payload.added_layers {
                 let AddedLayerContent::Scientific(layer) = &mut entry.content else {
                     continue;
@@ -684,54 +719,69 @@ impl PlotDescription {
                 } else {
                     None
                 };
-                let slots: Option<Arc<[usize]>> = match selected {
+                let layer_slots: Option<Arc<[usize]>> = match selected {
                     None => Some(Arc::from([])),
                     Some(rows) => rows.selected().map(|(slots, _)| slots.into()),
                 };
                 layer.source.payload_mut().measurement_rows =
-                    fixed.map(|shared| if shared { None } else { slots.clone() });
+                    fixed.map(|shared| if shared { None } else { layer_slots.clone() });
             }
             let measured = panel
-                .measure_owner(shared)
+                .measure_owner(shared, None)
                 .map_err(|e| e.with_prefix(&format!("facet {cell:?}")))?;
-            root.payload_mut()
-                .measured_facets
-                .insert(cell.clone(), measured.map_or(panel, |plot| *plot));
-            Ok(())
-        })?;
+            if !panels.contains_key(cell) {
+                panels.try_reserve(1).map_err(|error| {
+                    Error::Render(format!("facet preparation map reservation: {error}").into())
+                })?;
+            }
+            panels.insert(cell.clone(), measured.map_or(panel, |plot| *plot));
+        }
+        let payload = root.payload_mut();
+        payload.measured_facets = panels;
+        payload.facet_scale_views = views;
         Ok(Some(root))
     }
 
-    fn measure_owner(&self, shared: [Option<&Unit>; 2]) -> Result<Option<Box<Self>>> {
+    fn owner_axes_active(&self) -> bool {
         let composite = matches!(
             self.input_ref(),
             PlotInput::Matrix { .. } | PlotInput::Marginal { .. }
         );
-        let active = self.has_measured_axes() || !composite && self.payload.added_layers.iter().any(|entry|
-            matches!(&entry.content, AddedLayerContent::Scientific(layer) if layer.source.has_measured_axes())
+        self.has_measured_axes()
+            || !composite
+                && self.payload.added_layers.iter().any(|entry| {
+                    matches!(&entry.content, AddedLayerContent::Scientific(layer) if layer.source.has_measured_axes())
+                })
+    }
+
+    fn apply_owner_axes(&self, plot: &mut Self, shared: [Option<&Unit>; 2]) -> Result<()> {
+        if !self.owner_axes_active() {
+            return Ok(());
+        }
+        let composite = matches!(
+            self.input_ref(),
+            PlotInput::Matrix { .. } | PlotInput::Marginal { .. }
         );
-        let mut copy = self.measured_scales_with(Some(shared))?;
-        if active {
-            crate::operation::checkpoint()?;
-            let targets = self.resolve_targets(shared)?;
-            let plot = copy.get_or_insert_with(|| Box::new(self.clone()));
-            let targets = targets.each_ref().map(Option::as_ref);
-            plot.prepare_secondary_axes(targets)?;
-            plot.apply_targets([None; 2], targets)?;
-            let inherited = [self.source_unit(0), self.source_unit(1)];
-            let payload = plot.payload_mut();
-            for entry in payload.added_layers.iter_mut().filter(|_| !composite) {
-                if let AddedLayerContent::Scientific(layer) = &mut entry.content {
-                    let axes = [layer.x_axis.as_ref(), layer.y_axis.as_ref()];
-                    let mut relations = [0, 1].map(|i| self.axis_equivalency(i));
-                    let mut sources = inherited;
-                    let mut display = targets;
-                    for side in 0..2 {
-                        if let Some(axis @ AxisRef::Secondary { .. }) = axes[side] {
-                            let slot = self.secondary_axis_slot(axis).ok_or_else(|| {
-                                Error::Data(format!("undeclared measurement axis {axis:?}").into())
-                            })?;
-                            let options = payload.secondary_axes[slot]
+        crate::operation::checkpoint()?;
+        let targets = self.resolve_targets(shared)?;
+        let targets = targets.each_ref().map(Option::as_ref);
+        plot.prepare_secondary_axes(targets)?;
+        plot.apply_targets([None; 2], targets)?;
+        let inherited = [self.source_unit(0), self.source_unit(1)];
+        let payload = plot.payload_mut();
+        for entry in payload.added_layers.iter_mut().filter(|_| !composite) {
+            if let AddedLayerContent::Scientific(layer) = &mut entry.content {
+                let axes = [layer.x_axis.as_ref(), layer.y_axis.as_ref()];
+                let mut relations = [0, 1].map(|i| self.axis_equivalency(i));
+                let mut sources = inherited;
+                let mut display = targets;
+                for side in 0..2 {
+                    if let Some(axis @ AxisRef::Secondary { .. }) = axes[side] {
+                        let slot = self.secondary_axis_slot(axis).ok_or_else(|| {
+                            Error::Data(format!("undeclared measurement axis {axis:?}").into())
+                        })?;
+                        let options =
+                            payload.secondary_axes[slot]
                                 .get_independent()
                                 .ok_or_else(|| {
                                     Error::Data(
@@ -739,26 +789,29 @@ impl PlotDescription {
                                             .into(),
                                     )
                                 })?;
-                            sources[side] = options.get_unit();
-                            relations[side] = options.units.as_ref().and_then(|u| u.equivalency);
-                            display[side] = options
-                                .units
-                                .as_ref()
-                                .and_then(|units| units.effective.as_ref());
-                        }
+                        sources[side] = options.get_unit();
+                        relations[side] = options.units.as_ref().and_then(|u| u.equivalency);
+                        display[side] = options
+                            .units
+                            .as_ref()
+                            .and_then(|units| units.effective.as_ref());
                     }
-                    for (side, relation) in relations.into_iter().enumerate() {
-                        if relation.is_some() || layer.source.axis_equivalency(side).is_some() {
-                            layer.source.payload_mut().axes[side]
-                                .units_mut()
-                                .equivalency = relation;
-                        }
-                    }
-                    layer.source.apply_targets(sources, display)?;
                 }
+                for (side, relation) in relations.into_iter().enumerate() {
+                    if relation.is_some() || layer.source.axis_equivalency(side).is_some() {
+                        layer.source.payload_mut().axes[side]
+                            .units_mut()
+                            .equivalency = relation;
+                    }
+                }
+                layer.source.apply_targets(sources, display)?;
             }
         }
-        self.regional_measurements(&mut copy)?;
+        Ok(())
+    }
+
+    fn finish_measured_owner(&self, copy: &mut Option<Box<Self>>) -> Result<()> {
+        self.regional_measurements(copy)?;
         for (i, inset) in self.payload.insets.iter().enumerate() {
             let update = |value: &Self| {
                 stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || value.measured_copy())
@@ -779,6 +832,24 @@ impl PlotDescription {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn measure_owner(
+        &self,
+        shared: [Option<&Unit>; 2],
+        mut copy: Option<Box<Self>>,
+    ) -> Result<Option<Box<Self>>> {
+        if self.owner_axes_active() {
+            if let Some(plot) = copy.as_deref_mut() {
+                self.apply_owner_axes(plot, shared)?;
+            } else {
+                let mut plot = Box::new(self.clone());
+                self.apply_owner_axes(&mut plot, shared)?;
+                copy = Some(plot);
+            }
+        }
+        self.finish_measured_owner(&mut copy)?;
         Ok(copy)
     }
 

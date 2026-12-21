@@ -31,6 +31,15 @@ const ALPHAS: [(Channel, AlphaTarget); 3] = [
     (Channel::FillAlpha, AlphaTarget::Fill),
 ];
 
+pub(in crate::builder) type FacetRowSlots = [(crate::layout::FacetCell, Arc<[usize]>)];
+
+#[derive(Clone, Copy)]
+enum TrainingSlots<'a> {
+    Resolve,
+    All,
+    Selected(&'a [usize]),
+}
+
 impl<K: crate::kind::Marker> Plot<K> {
     /// Set the representation used to train and label a numeric scale.
     /// A bare domain set before a change from mm to cm keeps its mm values;
@@ -227,6 +236,15 @@ impl PlotDescription {
     }
 
     fn effective_unit_for(&self, key: &ScaleRef, values: &NumericValues) -> Result<Option<Unit>> {
+        self.effective_unit_for_with(key, values, TrainingSlots::Resolve)
+    }
+
+    fn effective_unit_for_with(
+        &self,
+        key: &ScaleRef,
+        values: &NumericValues,
+        preselected: TrainingSlots<'_>,
+    ) -> Result<Option<Unit>> {
         let policy = self.inherited_scale_policy(key);
 
         let Some(source) = values.get_unit() else {
@@ -247,7 +265,7 @@ impl PlotDescription {
         policy
             .resolve(
                 source,
-                self.training_bounds(key, values, policy)?
+                self.training_bounds(key, values, policy, preselected)?
                     .unwrap_or((0., 0.)),
             )
             .map(Some)
@@ -298,6 +316,7 @@ impl PlotDescription {
         key: &ScaleRef,
         values: &NumericValues,
         policy: &UnitTarget,
+        preselected: TrainingSlots<'_>,
     ) -> Result<Option<(f64, f64)>> {
         let source = values.get_unit().expect("measured scale");
         if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
@@ -320,15 +339,20 @@ impl PlotDescription {
         let components = key
             .component_index()
             .and_then(|_| self.numeric_color(key.slot()));
-        let selected = self.facet_scale_rows(key, values.len())?;
-        let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
-        for (i, v) in values.iter().enumerate() {
-            crate::operation::check()?;
-            if selected.as_ref().is_some_and(|rows| !rows[i]) {
-                continue;
+        let owned;
+        let selected: Option<&[usize]> = match preselected {
+            TrainingSlots::Resolve => {
+                owned = self.facet_scale_slots(key, values.len())?;
+                owned.as_deref()
             }
+            TrainingSlots::All => None,
+            TrainingSlots::Selected(slots) => Some(slots),
+        };
+        let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
+        let observe = |i: usize, v: Option<f64>, domain: &mut (f64, f64)| -> Result<()> {
+            crate::operation::check()?;
             let Some(v) = v.filter(|v| v.is_finite()) else {
-                continue;
+                return Ok(());
             };
             if !visible.iter().all(|(column, lo, hi)| {
                 column
@@ -336,17 +360,29 @@ impl PlotDescription {
                     .flatten()
                     .is_some_and(|v| v >= *lo && v <= *hi)
             }) {
-                continue;
+                return Ok(());
             }
             if let Some(ColorChannel::Components { values, .. }) = components {
                 if !values
                     .iter()
                     .all(|c| c.get(i).flatten().is_some_and(f64::is_finite))
                 {
-                    continue;
+                    return Ok(());
                 }
             }
-            domain = (domain.0.min(v), domain.1.max(v));
+            domain.0 = domain.0.min(v);
+            domain.1 = domain.1.max(v);
+            Ok(())
+        };
+        if let Some(slots) = selected {
+            for &i in slots {
+                let value = values.get(i).flatten();
+                observe(i, value, &mut domain)?;
+            }
+        } else {
+            for (i, value) in values.iter().enumerate() {
+                observe(i, value, &mut domain)?;
+            }
         }
         Ok((domain.0 <= domain.1).then_some(domain))
     }
@@ -477,7 +513,7 @@ impl PlotDescription {
             ));
         }
         if let Some(policy) = &target {
-            self.facet_scale_rows(&key, values.len())?;
+            self.facet_scale_slots(&key, values.len())?;
             let source = values.get_unit().ok_or_else(|| {
                 Error::Data(
                     format!(
@@ -607,9 +643,24 @@ impl PlotDescription {
         self.measured_scales_with(None)
     }
 
+    pub(crate) fn measured_scale_copy_with_primary(
+        &self,
+        primary_rows: Option<&FacetRowSlots>,
+    ) -> Result<Option<Box<Self>>> {
+        self.measured_scales_with_primary(None, primary_rows)
+    }
+
     pub(crate) fn measured_scales_with(
         &self,
         axes: Option<[Option<&Unit>; 2]>,
+    ) -> Result<Option<Box<Self>>> {
+        self.measured_scales_with_primary(axes, None)
+    }
+
+    fn measured_scales_with_primary(
+        &self,
+        _axes: Option<[Option<&Unit>; 2]>,
+        primary_rows: Option<&FacetRowSlots>,
     ) -> Result<Option<Box<Self>>> {
         let targets = self.shared_scale_targets()?;
         let mut staged;
@@ -623,7 +674,7 @@ impl PlotDescription {
             &staged
         };
         let mut copy = source.prepare_scales()?;
-        source.prepare_facet_scales(&mut copy, axes)?;
+        source.prepare_facet_scales(&mut copy, primary_rows)?;
         if let Some(plot) = copy.as_deref_mut() {
             crate::scales::resolve::refresh_prepared_groups(plot)?;
         }

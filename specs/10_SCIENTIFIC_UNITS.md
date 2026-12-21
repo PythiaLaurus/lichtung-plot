@@ -219,6 +219,12 @@ feedback into a common reference and transform the result back to each
 member. Apply the same physical interpretation to child windows and
 their parent projections.
 
+For faceted plots, resolve shared channel targets and scale domains over
+the complete group before splitting panels. Join each local channel view to
+its axis view by the original facet key, including after display reordering.
+A local axis edit must not repeat other facets’ channel conversions or
+change their selected source rows.
+
 Automatic prefix selection varies the first eligible atom over approved
 decimal engineering prefixes. Reparse and check the atom, prefix, signed
 power and temperature role, then convert the finite domain endpoints.

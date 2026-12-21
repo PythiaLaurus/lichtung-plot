@@ -1,7 +1,11 @@
 //! Facet-local channel declarations use original keys, not display ranks.
 //! A panel borrows its own prepared measurements for both marks and guides.
-use super::{AddedLayerContent, LayerSlot, PanelPath, PlotDescription, ScaleRef, Unit, UnitTarget};
+use super::{
+    AddedLayerContent, FacetRowSlots, LayerSlot, PanelPath, PlotDescription, ScaleRef,
+    TrainingSlots, UnitTarget,
+};
 use crate::{layout::PanelStep, scales::ScaleShare, Error, Result};
+use std::sync::Arc;
 
 impl PlotDescription {
     pub(crate) fn scale_view(&self, panel: &PanelPath) -> &Self {
@@ -47,8 +51,45 @@ impl PlotDescription {
         Ok(key)
     }
 
-    pub(super) fn facet_scale_rows(&self, key: &ScaleRef, len: usize) -> Result<Option<Vec<bool>>> {
-        let [PanelStep::Facet(cell)] = key.panel().steps() else {
+    fn facet_scale_cell(key: &ScaleRef) -> Option<&crate::layout::FacetCell> {
+        match key.panel().steps() {
+            [PanelStep::Facet(cell)] => Some(cell),
+            _ => None,
+        }
+    }
+
+    fn facet_scale_slots_from_mask(
+        len: usize,
+        mask: Vec<bool>,
+        key: &ScaleRef,
+    ) -> Result<Vec<usize>> {
+        if mask.len() != len {
+            return Err(Error::Data(format!("no observations at {key:?}").into()));
+        }
+        let mut slots = Vec::new();
+        for (index, keep) in mask.into_iter().enumerate() {
+            crate::operation::check()?;
+            if keep {
+                if slots.len() == slots.capacity() {
+                    let additional = slots.len().max(1);
+                    crate::data::source::reserve_source(&mut slots, additional)?;
+                }
+                slots.push(index);
+            }
+        }
+        if slots.is_empty() {
+            return Err(Error::Data(format!("no observations at {key:?}").into()));
+        }
+        Ok(slots)
+    }
+
+    fn facet_scale_slots_with_primary(
+        &self,
+        key: &ScaleRef,
+        len: usize,
+        primary: Option<&FacetRowSlots>,
+    ) -> Result<Option<Vec<usize>>> {
+        let Some(cell) = Self::facet_scale_cell(key) else {
             return Ok(None);
         };
         if let Some((_, target)) = super::ALPHAS
@@ -71,7 +112,7 @@ impl PlotDescription {
                 ));
             }
         }
-        let rows = match self.layer_content(key.slot()) {
+        let slots = match self.layer_content(key.slot()) {
             Some(AddedLayerContent::Scientific(layer)) => {
                 let selection = crate::orchestrator::scientific_overlay::build_row_selection(
                     layer,
@@ -82,19 +123,25 @@ impl PlotDescription {
                 let Some((slots, _)) = selection.selected() else {
                     return Ok(None);
                 };
-                let mut rows = vec![false; len];
+                let mut selected = Vec::new();
+                crate::data::source::reserve_source(&mut selected, slots.len())?;
                 for &slot in slots {
-                    *rows
-                        .get_mut(slot)
-                        .ok_or_else(|| Error::Data("facet scale row out of bounds".into()))? = true;
+                    crate::operation::check()?;
+                    if slot >= len {
+                        return Err(Error::Data("facet scale row out of bounds".into()));
+                    }
+                    selected.push(slot);
                 }
-                rows
+                if selected.is_empty() {
+                    return Err(Error::Data(format!("no observations at {key:?}").into()));
+                }
+                selected
             }
             Some(AddedLayerContent::Authored(layer)) => {
                 let Some(mask) = layer.row_mask(Some(cell)) else {
                     return Ok(None);
                 };
-                mask
+                Self::facet_scale_slots_from_mask(len, mask, key)?
             }
             None => {
                 let spec = self
@@ -105,32 +152,60 @@ impl PlotDescription {
                         "local targets require an observation scale in this facet".into(),
                     ));
                 }
-                crate::data::source::collect_source((0..len).map(|i| {
-                    crate::operation::check()?;
-                    Ok(spec.original_cell_at(i).as_ref() == Some(cell))
-                }))?
+                if let Some(rows) = primary {
+                    let Some((_, slots)) = rows.iter().find(|(other, _)| other == cell) else {
+                        return Err(Error::Data(format!("no observations at {key:?}").into()));
+                    };
+                    let selected =
+                        crate::data::source::collect_source(slots.iter().copied().map(Ok))?;
+                    if selected.is_empty() {
+                        return Err(Error::Data(format!("no observations at {key:?}").into()));
+                    }
+                    selected
+                } else {
+                    let mut selected = Vec::new();
+                    for index in 0..len {
+                        crate::operation::check()?;
+                        if spec.original_cell_at(index).as_ref() == Some(cell) {
+                            if selected.len() == selected.capacity() {
+                                let additional = selected.len().max(1);
+                                crate::data::source::reserve_source(&mut selected, additional)?;
+                            }
+                            selected.push(index);
+                        }
+                    }
+                    if selected.is_empty() {
+                        return Err(Error::Data(format!("no observations at {key:?}").into()));
+                    }
+                    selected
+                }
             }
         };
-        if rows.len() != len || !rows.iter().any(|&v| v) {
-            return Err(Error::Data(format!("no observations at {key:?}").into()));
-        }
-        Ok(Some(rows))
+        Ok(Some(slots))
     }
 
-    fn restrict_scale(&mut self, key: &ScaleRef, rows: Vec<bool>) -> Result<()> {
+    pub(super) fn facet_scale_slots(
+        &self,
+        key: &ScaleRef,
+        len: usize,
+    ) -> Result<Option<Vec<usize>>> {
+        self.facet_scale_slots_with_primary(key, len, None)
+    }
+
+    fn restrict_scale(&mut self, key: &ScaleRef, slots: &[usize]) -> Result<()> {
         use super::{Channel, ColorChannel, LineWidthDeclaration, PointSizeDeclaration};
         let payload = self.payload_mut();
         let color = match key.slot() {
             LayerSlot::Primary => match key.channel() {
                 Channel::PointSize => {
                     if let Some(PointSizeDeclaration::Mapped(v, _)) = &mut payload.point_size {
-                        return v.select_scale_rows(rows);
+                        return v.select_scale_rows(slots);
                     }
                     None
                 }
                 Channel::LineWidth => {
                     if let Some(LineWidthDeclaration::Mapped(v, _)) = &mut payload.line_width {
-                        return v.select_scale_rows(rows);
+                        return v.select_scale_rows(slots);
                     }
                     None
                 }
@@ -140,7 +215,7 @@ impl PlotDescription {
                         ..
                     } = std::sync::Arc::make_mut(&mut payload.input)
                     {
-                        return values.select_scale_rows(rows);
+                        return values.select_scale_rows(slots);
                     }
                     None
                 }
@@ -152,7 +227,7 @@ impl PlotDescription {
                         return Ok(());
                     };
                     let mut encoding = payload.alpha.get(target).clone();
-                    encoding.select_scale_rows(rows)?;
+                    encoding.select_scale_rows(slots)?;
                     payload.alpha.set(target, encoding);
                     return Ok(());
                 }
@@ -166,7 +241,7 @@ impl PlotDescription {
                     .content;
                 match layer {
                     AddedLayerContent::Scientific(layer) => {
-                        return layer.source.restrict_scale(&super::primary(key), rows)
+                        return layer.source.restrict_scale(&super::primary(key), slots)
                     }
                     AddedLayerContent::Authored(layer) => match key.channel() {
                         Channel::PointSize => {
@@ -175,7 +250,7 @@ impl PlotDescription {
                                 .as_mut()
                                 .expect("size")
                                 .0
-                                .select_scale_rows(rows)
+                                .select_scale_rows(slots)
                         }
                         Channel::LineWidth => {
                             return layer
@@ -183,7 +258,7 @@ impl PlotDescription {
                                 .as_mut()
                                 .expect("width")
                                 .0
-                                .select_scale_rows(rows)
+                                .select_scale_rows(slots)
                         }
                         _ => layer.point_color.as_mut(),
                     },
@@ -191,9 +266,9 @@ impl PlotDescription {
             }
         };
         match color {
-            Some(ColorChannel::Numeric { values, .. }) => values.select_scale_rows(rows),
+            Some(ColorChannel::Numeric { values, .. }) => values.select_scale_rows(slots),
             Some(ColorChannel::Components { values, .. }) => {
-                values[key.component_index().expect("component")].select_scale_rows(rows)
+                values[key.component_index().expect("component")].select_scale_rows(slots)
             }
             _ => Ok(()),
         }
@@ -202,14 +277,50 @@ impl PlotDescription {
     pub(super) fn prepare_facet_scales(
         &self,
         copy: &mut Option<Box<Self>>,
-        axes: Option<[Option<&Unit>; 2]>,
+        primary_rows: Option<&FacetRowSlots>,
     ) -> Result<()> {
-        let mut panels = Vec::new();
+        let mut panels: Vec<PanelPath> = Vec::new();
         for (key, _) in &self.payload.scale_targets {
-            if !key.panel().steps().is_empty() && !panels.contains(&key.panel()) {
-                panels.push(key.panel());
+            if !key.panel().steps().is_empty() && !panels.contains(key.panel()) {
+                crate::data::source::reserve_source(&mut panels, 1)?;
+                panels.push(key.panel().clone());
             }
         }
+        if panels.is_empty() {
+            return Ok(());
+        }
+        // One owner partition supplies every primary facet row selection. Local
+        // views therefore never scan the complete table once per target.
+        let needs_primary = panels.iter().any(|panel| {
+            matches!(panel.steps(), [PanelStep::Facet(_)])
+                && self.payload.scale_targets.iter().any(|(key, _)| {
+                    key.panel() == panel && self.layer_content(key.slot()).is_none()
+                })
+        });
+        let mut computed_primary: Vec<(crate::layout::FacetCell, Arc<[usize]>)> = Vec::new();
+        let primary = match (needs_primary, primary_rows) {
+            (false, _) => None,
+            (true, Some(rows)) => Some(rows),
+            (true, None) => {
+                crate::orchestrator::facets::visit_frame_rows(self, |rows, cell| {
+                    let needed = panels.iter().any(
+                        |panel| matches!(panel.steps(), [PanelStep::Facet(key)] if key == cell),
+                    );
+                    if !needed {
+                        return Ok(());
+                    }
+                    let Some((slots, _)) = rows.selected() else {
+                        return Ok(());
+                    };
+                    let selected =
+                        crate::data::source::collect_source(slots.iter().copied().map(Ok))?;
+                    crate::data::source::reserve_source(&mut computed_primary, 1)?;
+                    computed_primary.push((cell.clone(), selected.into()));
+                    Ok(())
+                })?;
+                (!computed_primary.is_empty()).then_some(computed_primary.as_slice())
+            }
+        };
         for panel in panels {
             crate::operation::check()?;
             let mut local = self.clone();
@@ -223,15 +334,20 @@ impl PlotDescription {
                 .payload
                 .scale_targets
                 .iter()
-                .filter(|(key, _)| key.panel() == panel)
+                .filter(|(key, _)| key.panel() == &panel)
             {
                 let (_, values) = self.scale_input(key)?;
+                let slots = self.facet_scale_slots_with_primary(key, values.len(), primary)?;
+                let preselected = match slots.as_deref() {
+                    None => TrainingSlots::All,
+                    Some(slots) => TrainingSlots::Selected(slots),
+                };
                 let unit = self
-                    .effective_unit_for(key, values)?
+                    .effective_unit_for_with(key, values, preselected)?
                     .ok_or_else(|| Error::Data("facet scale requires a source unit".into()))?;
                 let root = key.relocated(PanelPath::root(), key.slot());
-                if let Some(rows) = self.facet_scale_rows(key, values.len())? {
-                    local.restrict_scale(&root, rows)?;
+                if let Some(slots) = &slots {
+                    local.restrict_scale(&root, slots)?;
                 }
                 local.edit_scale_relation(
                     &root,
@@ -239,10 +355,7 @@ impl PlotDescription {
                     self.inherited_relation(key),
                 )?;
             }
-            let view = match axes {
-                Some(shared) => local.measured_copy_with(shared)?,
-                None => local.prepare_scales()?,
-            };
+            let view = local.prepare_scales()?;
             copy.get_or_insert_with(|| Box::new(self.clone()))
                 .payload_mut()
                 .facet_scale_views

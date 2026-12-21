@@ -690,6 +690,7 @@ fn prepare_partition<'src>(
     )?));
     let panels = &mut registry.panels[start..];
     crate::plots::shared_x::prepared::prepare_independent(
+        source,
         panels,
         &composition,
         resources,

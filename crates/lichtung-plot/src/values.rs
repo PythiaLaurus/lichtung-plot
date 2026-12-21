@@ -115,10 +115,27 @@ impl Eq for SourceRows {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Validity {
     All,
+    // Numeric working columns only: values are packed in original-slot order
+    // at the same indices as these sorted, unique rows. Present NaN, infinity
+    // and signed zero remain values; only missing slots are omitted.
+    Sparse(Arc<SparseSlots>),
     Bitmap(Arc<[u64]>),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SparseSlots {
+    len: usize,
+    rows: Vec<usize>,
+}
+
 impl Validity {
+    fn original_slot(&self, index: usize) -> Option<usize> {
+        match self {
+            Self::Sparse(slots) => slots.rows.get(index).copied(),
+            Self::All | Self::Bitmap(_) => self.is_valid(index).then_some(index),
+        }
+    }
+
     fn expand_rows(&self, len: usize, copies: usize) -> crate::Result<Self> {
         if matches!(self, Self::All) {
             return Ok(Self::All);
@@ -167,9 +184,170 @@ impl Validity {
     fn is_valid(&self, index: usize) -> bool {
         match self {
             Self::All => true,
+            Self::Sparse(slots) => slots.rows.binary_search(&index).is_ok(),
             Self::Bitmap(words) => words
                 .get(index / 64)
                 .is_some_and(|word| word & (1_u64 << (index % 64)) != 0),
+        }
+    }
+}
+
+/// Original-slot iteration without a sparse branch per dense value.
+enum NumericIter<'a> {
+    All {
+        values: &'a [f64],
+        row: usize,
+    },
+    Bitmap {
+        values: &'a [f64],
+        words: &'a [u64],
+        row: usize,
+        len: usize,
+    },
+    Sparse {
+        slots: &'a SparseSlots,
+        values: &'a [f64],
+        row: usize,
+        next_slot: usize,
+    },
+}
+
+impl NumericIter<'_> {
+    fn exhaust(&mut self) {
+        match self {
+            Self::All { values, row } => *row = values.len(),
+            Self::Bitmap { row, len, .. } => *row = *len,
+            Self::Sparse {
+                slots,
+                row,
+                next_slot,
+                ..
+            } => {
+                *row = slots.len;
+                *next_slot = slots.rows.len();
+            }
+        }
+    }
+}
+
+impl Iterator for NumericIter<'_> {
+    type Item = Option<f64>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::All { values, row } => {
+                let value = *values.get(*row)?;
+                *row += 1;
+                Some(Some(value))
+            }
+            Self::Bitmap {
+                values,
+                words,
+                row,
+                len,
+            } => {
+                if *row >= *len {
+                    return None;
+                }
+                let index = *row;
+                *row += 1;
+                let valid = words
+                    .get(index / 64)
+                    .is_some_and(|word| word & (1_u64 << (index % 64)) != 0);
+                Some(valid.then_some(values[index]))
+            }
+            Self::Sparse {
+                slots,
+                values,
+                row,
+                next_slot,
+            } => {
+                if *row >= slots.len {
+                    return None;
+                }
+                let current = *row;
+                *row += 1;
+                while slots
+                    .rows
+                    .get(*next_slot)
+                    .is_some_and(|&slot| slot < current)
+                {
+                    *next_slot += 1;
+                }
+                if slots.rows.get(*next_slot) == Some(&current) {
+                    let value = values[*next_slot];
+                    *next_slot += 1;
+                    Some(Some(value))
+                } else {
+                    Some(None)
+                }
+            }
+        }
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        if n >= self.len() {
+            self.exhaust();
+            return None;
+        }
+        match self {
+            Self::All { values, row } => {
+                let index = *row + n;
+                *row = index + 1;
+                Some(Some(values[index]))
+            }
+            Self::Bitmap {
+                values, words, row, ..
+            } => {
+                let index = *row + n;
+                *row = index + 1;
+                let valid = words
+                    .get(index / 64)
+                    .is_some_and(|word| word & (1_u64 << (index % 64)) != 0);
+                Some(valid.then_some(values[index]))
+            }
+            Self::Sparse {
+                slots,
+                values,
+                row,
+                next_slot,
+            } => {
+                let target = *row + n;
+                *row = target + 1;
+                let advance = slots.rows[*next_slot..].partition_point(|&slot| slot < target);
+                *next_slot += advance;
+                if slots.rows.get(*next_slot) == Some(&target) {
+                    let value = values[*next_slot];
+                    *next_slot += 1;
+                    Some(Some(value))
+                } else {
+                    Some(None)
+                }
+            }
+        }
+    }
+
+    fn count(self) -> usize {
+        self.len()
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        let len = self.len();
+        (len > 0).then(|| self.nth(len - 1)).flatten()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.len();
+        (len, Some(len))
+    }
+}
+
+impl ExactSizeIterator for NumericIter<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::All { values, row } => values.len() - *row,
+            Self::Bitmap { len, row, .. } => *len - *row,
+            Self::Sparse { slots, row, .. } => slots.len - *row,
         }
     }
 }
@@ -364,13 +542,16 @@ impl NumericValues {
             })?;
             Ok((source, source.converter_in(target, relation)?))
         }))?;
-        if converters.is_empty() && !self.values.is_empty() {
+        if converters.is_empty() && !self.is_empty() {
             return Err(Error::Data(
                 "nonempty measurements require at least one source column".into(),
             ));
         }
-        let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
-            if !self.validity.is_valid(row) || !value.is_finite() {
+        let values = collect_source(self.values.iter().enumerate().map(|(index, &value)| {
+            let Some(row) = self.validity.original_slot(index) else {
+                return Ok(value);
+            };
+            if !value.is_finite() {
                 return Ok(value);
             }
             let i = self.source.slot(row) % converters.len();
@@ -439,25 +620,97 @@ impl NumericValues {
         self.retain_measurements(rows.iter().copied(), |_| true)
     }
 
-    /// Build one bitmap for rows that also satisfy a paired observation
+    /// Retain rows that also satisfy a paired observation
     /// constraint. Selection slots can be repeated or out of order.
+    ///
+    /// Sparse selections keep only present slots and their values in original
+    /// slot order, so later conversions never walk or allocate the full column.
     pub(crate) fn retain_measurements(
         &mut self,
         rows: impl Iterator<Item = usize>,
         include: impl Fn(usize) -> bool,
     ) -> crate::Result<()> {
-        let count = self.len().div_ceil(64);
-        let mut words = Vec::new();
-        reserve_source(&mut words, count)?;
-        words.resize(count, 0_u64);
+        let len = self.len();
+        let mut selected = Vec::new();
         for slot in rows {
             crate::operation::check()?;
-            if slot < self.len() && self.validity.is_valid(slot) && include(slot) {
-                words[slot / 64] |= 1_u64 << (slot % 64);
+            if slot < len && self.validity.is_valid(slot) && include(slot) {
+                if selected.len() == selected.capacity() {
+                    let additional = selected.len().max(1);
+                    reserve_source(&mut selected, additional)?;
+                }
+                selected.push(slot);
             }
         }
-        self.validity = Validity::Bitmap(words.into());
+        if !selected.is_sorted() {
+            crate::data::source::sort_source_by(&mut selected, usize::cmp)?;
+        }
+        selected.dedup();
+        if selected.len() == len {
+            if matches!(self.validity, Validity::Sparse(_)) {
+                let dense = self.dense_values()?;
+                self.values = dense.into();
+            }
+            self.validity = Validity::All;
+        } else if len > 0 && selected.len() <= len / 2 {
+            // A slot and its value together cost at most one dense column.
+            // Keep the logical row space so all other channels stay aligned.
+            let mut compact = Vec::new();
+            reserve_source(&mut compact, selected.len())?;
+            if let Validity::Sparse(slots) = &self.validity {
+                // Both row lists are sorted and unique; merge them once.
+                let mut index = 0;
+                for &slot in &selected {
+                    crate::operation::check()?;
+                    while slots.rows.get(index).is_some_and(|&row| row < slot) {
+                        index += 1;
+                    }
+                    if slots.rows.get(index) != Some(&slot) {
+                        return Err(Error::Render(
+                            "sparse selection lost an original slot".into(),
+                        ));
+                    }
+                    compact.push(self.values[index]);
+                    index += 1;
+                }
+            } else {
+                for &slot in &selected {
+                    crate::operation::check()?;
+                    compact.push(self.values[slot]);
+                }
+            }
+            let slots = crate::data::source::source_arc(SparseSlots {
+                len,
+                rows: selected,
+            })?;
+            self.values = compact.into();
+            self.validity = Validity::Sparse(slots);
+        } else {
+            let previous_sparse = matches!(self.validity, Validity::Sparse(_));
+            let mut words = Vec::new();
+            reserve_source(&mut words, len.div_ceil(64))?;
+            words.resize(len.div_ceil(64), 0_u64);
+            for &slot in &selected {
+                crate::operation::check()?;
+                words[slot / 64] |= 1_u64 << (slot % 64);
+            }
+            if previous_sparse {
+                let dense = self.dense_values()?;
+                self.values = dense.into();
+            }
+            self.validity = Validity::Bitmap(words.into());
+        }
         Ok(())
+    }
+
+    fn dense_values(&self) -> crate::Result<Vec<f64>> {
+        let mut dense = Vec::new();
+        reserve_source(&mut dense, self.len())?;
+        for value in self.iter() {
+            crate::operation::check()?;
+            dense.push(value.unwrap_or_default());
+        }
+        Ok(dense)
     }
 
     pub(crate) fn convert_in(
@@ -485,8 +738,11 @@ impl NumericValues {
         mut map: impl FnMut(f64) -> crate::Result<f64>,
     ) -> crate::Result<Self> {
         let mut result = self.clone();
-        let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
-            if !self.validity.is_valid(row) || !value.is_finite() {
+        let values = collect_source(self.values.iter().enumerate().map(|(index, &value)| {
+            let Some(row) = self.validity.original_slot(index) else {
+                return Ok(value);
+            };
+            if !value.is_finite() {
                 return Ok(value);
             }
             map(value).map_err(|error| error.with_prefix(&format!("{} row {row}", self.name())))
@@ -569,17 +825,17 @@ impl NumericValues {
     }
 
     /// Restrict a working scale column to its facet without renumbering rows.
-    pub(crate) fn select_scale_rows(&mut self, mut rows: Vec<bool>) -> crate::Result<()> {
-        if rows.len() != self.len() {
-            return Err(Error::Data(
-                "scale selection does not match its observations".into(),
-            ));
+    /// Selection slots are original logical indices and may repeat or be
+    /// unordered. Only the selected slots are inspected.
+    pub(crate) fn select_scale_rows(&mut self, slots: &[usize]) -> crate::Result<()> {
+        let len = self.len();
+        for &slot in slots {
+            crate::operation::check()?;
+            if slot >= len {
+                return Err(Error::Data("scale selection slot is out of bounds".into()));
+            }
         }
-        for (i, keep) in rows.iter_mut().enumerate() {
-            *keep &= self.validity.is_valid(i);
-        }
-        self.validity = Validity::try_from_flags(&rows)?;
-        Ok(())
+        self.retain_measurements(slots.iter().copied(), |_| true)
     }
 
     pub(crate) fn retain_column_validity(&mut self, columns: &[Self]) -> crate::Result<()> {
@@ -657,8 +913,44 @@ impl NumericValues {
     }
 
     pub(crate) fn expand_rows(mut self, copies: usize) -> crate::Result<Self> {
+        if copies == 0 {
+            return Err(Error::Data(
+                "row repetition requires at least one copy".into(),
+            ));
+        }
+        if let Validity::Sparse(slots) = &self.validity {
+            let len = slots.len.checked_mul(copies).ok_or_else(|| {
+                Error::Data("repeated value count exceeds supported storage".into())
+            })?;
+            let count = slots.rows.len().checked_mul(copies).ok_or_else(|| {
+                Error::Data("repeated value count exceeds supported storage".into())
+            })?;
+            let mut rows = Vec::new();
+            reserve_source(&mut rows, count)?;
+            for &slot in &slots.rows {
+                let base = slot.checked_mul(copies).ok_or_else(|| {
+                    Error::Data("repeated value count exceeds supported storage".into())
+                })?;
+                for offset in 0..copies {
+                    crate::operation::check()?;
+                    rows.push(base + offset);
+                }
+            }
+            let mut values = Vec::new();
+            reserve_source(&mut values, count)?;
+            for &value in self.values.iter() {
+                for _ in 0..copies {
+                    crate::operation::check()?;
+                    values.push(value);
+                }
+            }
+            let slots = crate::data::source::source_arc(SparseSlots { len, rows })?;
+            self.values = values.into();
+            self.validity = Validity::Sparse(slots);
+            return Ok(self);
+        }
         self.values = repeat_source_values(&self.values, copies)?;
-        self.validity = self.validity.expand_rows(self.len(), copies)?;
+        self.validity = self.validity.expand_rows(self.values.len(), copies)?;
         Ok(self)
     }
 
@@ -685,9 +977,11 @@ impl NumericValues {
     /// cannot carry a unique observation identity.
     pub fn select(&self, indices: &[usize]) -> crate::Result<Self> {
         let values = collect_source(indices.iter().map(|&index| {
-            self.values.get(index).copied().ok_or_else(|| {
-                Error::Data(format!("numeric selection index {index} is out of bounds").into())
-            })
+            self.get(index)
+                .map(Option::unwrap_or_default)
+                .ok_or_else(|| {
+                    Error::Data(format!("numeric selection index {index} is out of bounds").into())
+                })
         }))?;
         let validity = if matches!(self.validity, Validity::All) {
             Validity::All
@@ -713,27 +1007,63 @@ impl NumericValues {
     /// Number of values, including nulls.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.values.len()
+        match &self.validity {
+            Validity::Sparse(slots) => slots.len,
+            _ => self.values.len(),
+        }
     }
 
     /// Whether no values are present.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.len() == 0
     }
 
     /// Read one original numeric slot; outer None is out of bounds, and inner
     /// None is missing. Present NaN, infinity and signed zero are retained.
     #[must_use]
     pub fn get(&self, row: usize) -> Option<Option<f64>> {
-        self.values
-            .get(row)
-            .map(|value| self.validity.is_valid(row).then_some(*value))
+        match &self.validity {
+            Validity::All => self.values.get(row).copied().map(Some),
+            Validity::Bitmap(_) => self
+                .values
+                .get(row)
+                .map(|value| self.validity.is_valid(row).then_some(*value)),
+            Validity::Sparse(slots) => (row < slots.len).then(|| {
+                slots
+                    .rows
+                    .binary_search(&row)
+                    .ok()
+                    .map(|index| self.values[index])
+            }),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stored_measurements(&self) -> usize {
+        self.values.len()
     }
 
     /// Iterate the original slots, including missing entries.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<f64>> + '_ {
-        (0..self.len()).map(|row| self.get(row).expect("in-bounds source slot"))
+        match &self.validity {
+            Validity::All => NumericIter::All {
+                values: &self.values,
+                row: 0,
+            },
+            Validity::Bitmap(words) => NumericIter::Bitmap {
+                values: &self.values,
+                words,
+                row: 0,
+                len: self.values.len(),
+            },
+            Validity::Sparse(slots) => NumericIter::Sparse {
+                slots,
+                values: &self.values,
+                row: 0,
+                next_slot: 0,
+            },
+        }
     }
 
     /// Query the actual validity bit independently of numerical finiteness.
@@ -1504,3 +1834,183 @@ macro_rules! project_selected {
 }
 
 project_selected!(NumericValues, CategoryValues, BooleanValues);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sparse_example() -> NumericValues {
+        let source = DataSourceInfo::direct(vec![8]);
+        NumericValues::nullable(
+            "reading",
+            [
+                Some(1.),
+                None,
+                Some(f64::NAN),
+                Some(-0.),
+                Some(f64::INFINITY),
+                None,
+                Some(7.),
+                None,
+            ],
+        )
+        .with_source(source)
+        .unwrap()
+    }
+
+    #[test]
+    #[expect(
+        clippy::iter_skip_next,
+        reason = "explicitly exercises skip on the sparse iterator"
+    )]
+    fn sparse_selection_preserves_slots_validity_and_iterator_order() {
+        let original = sparse_example();
+        let mut sparse = original.clone();
+        sparse.select_scale_rows(&[6, 2, 4, 2, 3]).unwrap();
+        assert_eq!(sparse.len(), 8);
+        assert_eq!(sparse.stored_measurements(), 4);
+        assert!(sparse.has_nulls());
+        assert_eq!(sparse.get(0), Some(None));
+        assert_eq!(sparse.get(1), Some(None));
+        assert!(sparse.get(2).flatten().unwrap().is_nan());
+        assert_eq!(
+            sparse.get(3).flatten().unwrap().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(sparse.get(4).flatten(), Some(f64::INFINITY));
+        assert_eq!(sparse.get(6), Some(Some(7.)));
+        assert_eq!(sparse.get(7), Some(None));
+        assert_eq!(sparse.get(8), None);
+        assert_eq!(sparse.is_valid(0), Some(false));
+        assert_eq!(sparse.is_valid(2), Some(true));
+        assert_eq!(sparse.is_valid(7), Some(false));
+        assert_eq!(sparse.is_valid(8), None);
+        assert_eq!(sparse.source_slot(6), Some(6));
+        assert_eq!(sparse.source_slot(8), None);
+
+        let values = [
+            None,
+            None,
+            Some(f64::NAN),
+            Some(-0.),
+            Some(f64::INFINITY),
+            None,
+            Some(7.),
+            None,
+        ];
+        for (index, expected) in values.into_iter().enumerate() {
+            let got = sparse.iter().nth(index).unwrap();
+            match (got, expected) {
+                (Some(a), Some(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+                (None, None) => {}
+                other => panic!("slot {index}: {other:?}"),
+            }
+        }
+        assert_eq!(sparse.iter().len(), 8);
+        assert_eq!(sparse.iter().count(), 8);
+        assert!(sparse.iter().skip(2).next().unwrap().unwrap().is_nan());
+        assert_eq!(sparse.iter().skip(6).next(), Some(Some(7.)));
+        assert_eq!(sparse.iter().skip(7).next(), Some(None));
+        assert_eq!(sparse.iter().skip(8).next(), None);
+        assert_eq!(sparse.iter().last(), Some(None));
+        assert_eq!(sparse.iter().nth(7), Some(None));
+        assert_eq!(sparse.iter().nth(8), None);
+        assert!(original.get(2).flatten().unwrap().is_nan());
+
+        assert!(sparse.select_scale_rows(&[8]).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::iter_skip_next,
+        reason = "explicitly exercises skip on a gathered sparse iterator"
+    )]
+    fn sparse_gather_repeat_nested_selection_and_empty_sets_keep_sources() {
+        let mut original = sparse_example();
+        original.select_scale_rows(&[2, 4, 6]).unwrap();
+        let selected = original.select(&[6, 0, 6, 2]).unwrap();
+        assert_eq!(selected.len(), 4);
+        assert_eq!(selected.get(0), Some(Some(7.)));
+        assert_eq!(selected.get(1), Some(None));
+        assert_eq!(selected.get(2), Some(Some(7.)));
+        assert!(selected.get(3).flatten().unwrap().is_nan());
+        assert_eq!(selected.source_slot(0), Some(6));
+        assert_eq!(selected.source_slot(1), Some(0));
+        assert_eq!(selected.iter().skip(2).next(), Some(Some(7.)));
+        assert!(selected.iter().nth(3).unwrap().unwrap().is_nan());
+
+        let mut nested = original.clone();
+        nested.select_scale_rows(&[6, 4, 6]).unwrap();
+        assert_eq!(nested.stored_measurements(), 2);
+        assert!(nested.iter().eq([
+            None,
+            None,
+            None,
+            None,
+            Some(f64::INFINITY),
+            None,
+            Some(7.),
+            None,
+        ]));
+
+        let mut empty = original.clone();
+        empty.select_scale_rows(&[]).unwrap();
+        assert_eq!(empty.len(), 8);
+        assert_eq!(empty.stored_measurements(), 0);
+        assert!(empty.iter().all(|value| value.is_none()));
+        assert_eq!(empty.get(0), Some(None));
+        assert_eq!(empty.iter().nth(7), Some(None));
+        let expanded = empty.expand_rows(2).unwrap();
+        assert_eq!(expanded.len(), 16);
+        assert_eq!(expanded.stored_measurements(), 0);
+        assert!(expanded.iter().all(|value| value.is_none()));
+
+        let repeated = original.clone().expand_rows(2).unwrap();
+        assert_eq!(repeated.len(), 16);
+        assert_eq!(repeated.stored_measurements(), 6);
+        for index in 0..8 {
+            let expected = original.get(index).unwrap();
+            assert_eq!(repeated.is_valid(index * 2), Some(expected.is_some()));
+            assert_eq!(repeated.is_valid(index * 2 + 1), Some(expected.is_some()));
+            if let Some(value) = expected {
+                assert_eq!(
+                    repeated.get(index * 2).flatten().unwrap().to_bits(),
+                    value.to_bits()
+                );
+                assert_eq!(
+                    repeated.get(index * 2 + 1).flatten().unwrap().to_bits(),
+                    value.to_bits()
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::iter_skip_next,
+        reason = "explicitly exercises skip on the dense iterator"
+    )]
+    fn local_conversion_maps_only_present_slots_and_dense_iterators_skip() {
+        let power = NumericValues::new("power", [0., 100., 0., 1.])
+            .unit("mW")
+            .unwrap();
+        let mut local = power;
+        local.select_scale_rows(&[1, 3]).unwrap();
+        let dbm = local.converted("dBm").unwrap();
+        assert_eq!(dbm.len(), 4);
+        assert_eq!(dbm.stored_measurements(), 2);
+        assert_eq!(dbm.get(0), Some(None));
+        assert!((dbm.get(1).flatten().unwrap() - 20.).abs() < 1e-12);
+        assert_eq!(dbm.get(2), Some(None));
+        assert!((dbm.get(3).flatten().unwrap()).abs() < 1e-12);
+        assert_eq!(dbm.get(4), None);
+
+        let dense = NumericValues::nullable("dense", [Some(1.), None, Some(3.), None, Some(5.)]);
+        assert_eq!(dense.iter().len(), 5);
+        assert_eq!(dense.iter().nth(1), Some(None));
+        assert_eq!(dense.iter().skip(4).next(), Some(Some(5.)));
+        assert_eq!(dense.iter().skip(5).next(), None);
+        assert_eq!(dense.iter().last(), Some(Some(5.)));
+        assert_eq!(dense.iter().count(), 5);
+    }
+}

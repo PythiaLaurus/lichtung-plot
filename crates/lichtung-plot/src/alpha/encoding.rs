@@ -173,8 +173,9 @@ impl AlphaEncoding {
     }
 
     /// Only the observations of this facet enter the numeric conversion.
-    /// Keep the original indexing of the already materialized coefficients.
-    pub(crate) fn select_scale_rows(&mut self, rows: Vec<bool>) -> Result<()> {
+    /// Selection slots retain the original indexing of the materialized
+    /// coefficients.
+    pub(crate) fn select_scale_rows(&mut self, slots: &[usize]) -> Result<()> {
         let Binding::Observations(values) = &mut self.binding else {
             return Err(Error::Data(
                 "facet-local alpha requires observation values".into(),
@@ -182,7 +183,7 @@ impl AlphaEncoding {
         };
         match &mut Arc::make_mut(&mut values.data).members {
             super::AlphaMembers::Numeric(source) | super::AlphaMembers::Threshold(source, _) => {
-                source.select_scale_rows(rows)
+                source.select_scale_rows(slots)
             }
             _ => Err(Error::Data("alpha requires a numeric mapping".into())),
         }
