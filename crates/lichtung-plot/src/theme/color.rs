@@ -448,10 +448,52 @@ struct CandidateChoice {
     lab: Oklab,
 }
 
-#[derive(Clone, Copy)]
 struct PaletteCandidate {
     color: OpaqueColor,
-    lab: Option<Oklab>,
+    // After scoring, None means this RGB occurs in the selected prefix.
+    score: Option<CandidateScore>,
+}
+
+struct CandidateScore {
+    lab: Oklab,
+    minimum: f64,
+}
+
+impl CandidateScore {
+    fn include(&mut self, prior: Oklab) {
+        let actual = self.lab;
+        let difference = (actual.l - prior.l) * (actual.l - prior.l)
+            + (actual.a - prior.a) * (actual.a - prior.a)
+            + (actual.b - prior.b) * (actual.b - prior.b);
+        self.minimum = self.minimum.min(difference);
+    }
+}
+
+// Bound work between native cancellation checks without limiting palette size.
+const PALETTE_CHECK_CHUNK: usize = 128;
+
+fn initial_candidate_score(
+    rgb: OpaqueColor,
+    colors: &[OpaqueColor],
+    labs: &[Oklab],
+) -> Result<Option<CandidateScore>, Error> {
+    for chunk in colors.chunks(PALETTE_CHECK_CHUNK) {
+        crate::operation::check()?;
+        if chunk.contains(&rgb) {
+            return Ok(None);
+        }
+    }
+    let mut score = CandidateScore {
+        lab: Oklab::from_rgb(rgb.as_rgb())?,
+        minimum: f64::INFINITY,
+    };
+    for chunk in labs.chunks(PALETTE_CHECK_CHUNK) {
+        crate::operation::check()?;
+        for &prior in chunk {
+            score.include(prior);
+        }
+    }
+    Ok(Some(score))
 }
 
 fn candidate_better(distance: f64, index: usize, best: Option<&CandidateChoice>) -> bool {
@@ -489,47 +531,46 @@ fn select_candidate(
     candidates: usize,
     generated: &mut Vec<PaletteCandidate>,
 ) -> Result<(OpaqueColor, Oklab), Error> {
-    for ordinal in generated.len()..candidates {
+    let previously_generated = generated.len();
+    for ordinal in previously_generated..candidates {
+        if (ordinal - previously_generated).is_multiple_of(PALETTE_CHECK_CHUNK) {
+            crate::operation::check()?;
+        }
         let (rgb, _) = candidate_lab(character, ordinal).reduced_rgb()?;
         generated.push(PaletteCandidate {
             color: OpaqueColor::rgb(rgb.0, rgb.1, rgb.2),
-            lab: None,
+            score: None,
         });
     }
     let mut best: Option<CandidateChoice> = None;
-    for (ordinal, candidate) in generated.iter_mut().enumerate().take(candidates) {
-        let rgb = candidate.color;
-        let mut duplicate = false;
-        for prior in colors {
-            if *prior == rgb {
-                duplicate = true;
-                break;
+    let last = colors.len() - 1;
+    for (block, chunk) in generated.chunks_mut(PALETTE_CHECK_CHUNK).enumerate() {
+        crate::operation::check()?;
+        for (offset, candidate) in chunk.iter_mut().enumerate() {
+            let ordinal = block * PALETTE_CHECK_CHUNK + offset;
+            let rgb = candidate.color;
+            if ordinal >= previously_generated {
+                candidate.score = initial_candidate_score(rgb, colors, labs)?;
+            } else if let Some(score) = &mut candidate.score {
+                // This candidate already accounts for everything except the
+                // most recent pick. Once duplicated it cannot become eligible.
+                if rgb == colors[last] {
+                    candidate.score = None;
+                } else {
+                    score.include(labs[last]);
+                }
             }
-        }
-        if duplicate {
-            continue;
-        }
-        let actual = if let Some(lab) = candidate.lab {
-            lab
-        } else {
-            let lab = Oklab::from_rgb(rgb.as_rgb())?;
-            candidate.lab = Some(lab);
-            lab
-        };
-        let mut minimum = f64::INFINITY;
-        for prior in labs {
-            let difference = (actual.l - prior.l) * (actual.l - prior.l)
-                + (actual.a - prior.a) * (actual.a - prior.a)
-                + (actual.b - prior.b) * (actual.b - prior.b);
-            minimum = minimum.min(difference);
-        }
-        if candidate_better(minimum, ordinal, best.as_ref()) {
-            best = Some(CandidateChoice {
-                distance: minimum,
-                index: ordinal,
-                color: rgb,
-                lab: actual,
-            });
+            let Some(score) = &candidate.score else {
+                continue;
+            };
+            if candidate_better(score.minimum, ordinal, best.as_ref()) {
+                best = Some(CandidateChoice {
+                    distance: score.minimum,
+                    index: ordinal,
+                    color: rgb,
+                    lab: score.lab,
+                });
+            }
         }
     }
     let selected = best.ok_or_else(|| {
@@ -565,7 +606,10 @@ pub(super) fn extend_palette(
         prefix
             .try_reserve_exact(requested)
             .map_err(|_| Error::Render("cannot reserve palette prefix".into()))?;
-        prefix.extend_from_slice(&seeds[..requested]);
+        for chunk in seeds[..requested].chunks(PALETTE_CHECK_CHUNK) {
+            crate::operation::check()?;
+            prefix.extend_from_slice(chunk);
+        }
         return Ok(prefix);
     }
     let records = requested
@@ -581,21 +625,22 @@ pub(super) fn extend_palette(
     crate::operation::check()?;
     lab.try_reserve_exact(records)
         .map_err(|_| Error::Render("cannot reserve resolved OKLab colors".into()))?;
-    for &color in seeds {
-        lab.push(Oklab::from_rgb(color.as_rgb())?);
-        if result.len() < requested {
+    for chunk in seeds.chunks(PALETTE_CHECK_CHUNK) {
+        crate::operation::check()?;
+        for &color in chunk {
+            lab.push(Oklab::from_rgb(color.as_rgb())?);
             result.push(color);
         }
-    }
-    if result.len() == requested {
-        return Ok(result);
     }
     let denominator = u32::try_from(seeds.len())
         .map_err(|_| Error::Render("palette seed count exceeds exact color arithmetic".into()))?;
     let (mut lightness, mut chroma) = (0.0_f64, 0.0_f64);
-    for seed in &lab {
-        lightness += seed.l;
-        chroma += (seed.a * seed.a + seed.b * seed.b).sqrt();
+    for chunk in lab.chunks(PALETTE_CHECK_CHUNK) {
+        crate::operation::check()?;
+        for seed in chunk {
+            lightness += seed.l;
+            chroma += (seed.a * seed.a + seed.b * seed.b).sqrt();
+        }
     }
     let character = PaletteCharacter {
         lightness: lightness / f64::from(denominator),
@@ -726,5 +771,29 @@ fn compare_rational(left: &BigUint, left_exp: i32, right: &BigUint, right_exp: i
             &(right
                 << usize::try_from(right_exp - left_exp).expect("nonnegative exponent difference")),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_preserves_explicit_and_repeated_seeds() -> Result<(), Error> {
+        let red = OpaqueColor::rgb(200, 30, 40);
+        let blue = OpaqueColor::rgb(20, 90, 200);
+        assert_eq!(
+            extend_palette(&[red, blue], 3)?,
+            [red, blue, OpaqueColor::rgb(0, 126, 12)]
+        );
+
+        let seeds = [red, blue, red];
+        let extended = extend_palette(&seeds, 12)?;
+        assert_eq!(&extended[..seeds.len()], &seeds);
+        for (index, color) in extended.iter().enumerate().skip(seeds.len()) {
+            assert!(!extended[..index].contains(color));
+        }
+        assert_eq!(extend_palette(&seeds, 7)?, extended[..7]);
+        Ok(())
     }
 }
