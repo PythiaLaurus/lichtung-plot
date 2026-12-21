@@ -6,6 +6,7 @@
 
 mod inspect;
 mod rules;
+mod sample;
 mod spec;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,8 @@ pub enum PublicationCheck {
     StrokeWidth,
     /// Reliably identified scatter/point marker size.
     MarkerSize,
+    /// Contrast available to marks in the sampled image.
+    MarkContrast,
     /// Embedded raster image effective resolution in DPI.
     RasterResolution,
     /// Native font embedding or external SVG font availability.
@@ -84,6 +87,7 @@ impl PublicationCheck {
             Self::MathText => "math_text",
             Self::StrokeWidth => "stroke_width",
             Self::MarkerSize => "marker_size",
+            Self::MarkContrast => "mark_contrast",
             Self::RasterResolution => "raster_resolution",
             Self::FontEmbedding => "font_embedding",
             Self::Transform => "transform",
@@ -124,7 +128,7 @@ impl PublicationFinding {
         self.measured
     }
 
-    /// Unit of [`Self::measured`] (`"mm"`, `"pt"`, or `"dpi"`), when applicable.
+    /// Unit of [`Self::measured`] (`"mm"`, `"pt"`, `"dpi"` or `"ratio"`), when applicable.
     #[must_use]
     pub const fn unit(&self) -> Option<&'static str> {
         self.unit
@@ -146,6 +150,7 @@ impl PublicationFinding {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PublicationReport {
     spec: PublicationSpec,
+    sample: Option<sample::Summary>,
     source_width_mm: f64,
     source_height_mm: f64,
     final_height_mm: f64,
@@ -180,6 +185,29 @@ impl PublicationReport {
     #[must_use]
     pub const fn spec(&self) -> PublicationSpec {
         self.spec
+    }
+
+    /// Actual full-page sample width in pixels, or `None` if disabled.
+    pub fn sample_width_px(&self) -> Option<u32> {
+        self.sample.map(|s| s.width)
+    }
+
+    /// Actual full-page sample height in pixels, or `None` if disabled.
+    pub fn sample_height_px(&self) -> Option<u32> {
+        self.sample.map(|s| s.height)
+    }
+
+    /// Pixels with residual transparency out of the entire sampled grid.
+    /// Returns `None` if sampling was disabled.
+    pub fn non_opaque_pixel_count(&self) -> Option<usize> {
+        self.sample.map(|s| s.non_opaque)
+    }
+
+    /// Largest sRGB luminance contrast ratio between any two sampled pixels.
+    /// Returns `None` if sampling was disabled or any pixel needs a backdrop.
+    /// This upper bound cannot establish local contrast or mark visibility.
+    pub fn max_pixel_contrast(&self) -> Option<f64> {
+        self.sample.and_then(|s| s.max_contrast)
     }
 
     /// Source page width in millimeters before scaling to the target [`PublicationSpec::width_mm`].
@@ -378,7 +406,9 @@ impl PublicationReport {
 
 impl Output {
     /// Inspect this frozen output at the target publication width without
-    /// repeating layout, shaping, callbacks or serialization.
+    /// repeating layout, shaping or callbacks. By default, this includes one
+    /// whole-page raster conversion subject to the usual pixel device limits.
+    /// Use [`PublicationSpec::without_sampling`] to skip that conversion.
     ///
     /// The returned [`PublicationReport`] provides descriptive final-size
     /// measurements and structured findings for human review. It does not
@@ -396,9 +426,15 @@ impl Output {
     ) -> Result<PublicationReport> {
         crate::operation::run(options, || {
             let obs = inspect::inspect(self, spec)?;
-            let findings = rules::evaluate(spec, &obs);
+            let mut findings = rules::evaluate(spec, &obs);
+            let sample = sample::inspect(self, spec)?;
+            if let Some(summary) = sample {
+                rules::evaluate_sample(summary, &mut findings);
+            }
+            crate::operation::checkpoint()?;
             Ok(PublicationReport {
                 spec,
+                sample,
                 source_width_mm: obs.source_width_mm,
                 source_height_mm: obs.source_height_mm,
                 final_height_mm: obs.final_height_mm,

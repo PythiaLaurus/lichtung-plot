@@ -36,6 +36,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .size_with_unit(spec.width_mm(), height, SizeUnit::Millimeter)?
             .svg(directory.join(format!("{name}.svg")))?;
         let report = page.publication_report(spec)?;
+        if let (Some(w), Some(h)) = (report.sample_width_px(), report.sample_height_px()) {
+            println!(
+                "{name}: {} check sampled {w} × {h} pixels",
+                spec.preset().as_str()
+            );
+        }
         if let Some(size) = report.min_text_pt() {
             println!("{name}: smallest lettering at full width is {size:.2} pt");
         }

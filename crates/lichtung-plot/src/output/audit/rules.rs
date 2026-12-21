@@ -61,6 +61,34 @@ pub(super) fn evaluate(spec: PublicationSpec, obs: &Observations) -> Vec<Publica
     findings
 }
 
+pub(super) fn evaluate_sample(
+    sample: super::sample::Summary,
+    findings: &mut Vec<PublicationFinding>,
+) {
+    match sample.max_contrast {
+        Some(ratio) if ratio < 3.0 => push(
+            findings,
+            PublicationSeverity::Advisory,
+            PublicationCheck::MarkContrast,
+            Some(ratio),
+            Some("ratio"),
+            "No pair of pixels in the sampled page reaches 3:1 luminance contrast. Check fine marks at this size and increase their contrast against the background.".into(),
+        ),
+        None => push(
+            findings,
+            PublicationSeverity::Limitation,
+            PublicationCheck::MarkContrast,
+            None,
+            None,
+            format!(
+                "{} pixel(s) retain transparency. Whole-page contrast depends on the background; specify the intended matte to assess it.",
+                sample.non_opaque
+            ),
+        ),
+        Some(_) => {}
+    }
+}
+
 fn evaluate_nature(obs: &Observations, findings: &mut Vec<PublicationFinding>) {
     if obs.final_height_mm > 170.0 + BOUND_EPS {
         push(

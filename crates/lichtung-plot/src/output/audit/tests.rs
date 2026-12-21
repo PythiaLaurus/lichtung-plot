@@ -4,7 +4,7 @@ use crate::coordinates::{DataClip, Transform2D};
 use crate::elements::Path2D;
 use crate::layout::{Rect, SizeUnit};
 use crate::scales::SizeScale;
-use crate::style::FillRule;
+use crate::style::{FillRule, OpaqueColor};
 use crate::text::{FontFamily, FontStack, GenericFontFamily, TextWeight};
 use crate::theme::TextTheme;
 use crate::{Color, Element, NumericValues, Plot, Result, Text};
@@ -75,6 +75,21 @@ fn publication_spec_presets_and_validation() -> Result<()> {
     assert_eq!(custom.columns(), None);
     assert_eq!(custom.width_mm().to_bits(), 110.5_f64.to_bits());
     assert_eq!(custom.max_height_mm(), None);
+    for spec in [n1, n2, s1, s2, s3, c1, c2, custom] {
+        assert_eq!(spec.get_dpi(), Some(300.0));
+        assert_eq!(spec.get_raster_width_px(), None);
+        assert_eq!(spec.get_matte(), None);
+        assert!(!spec.get_transparent());
+        let fixed = spec.raster_width_px(750)?;
+        assert_eq!(fixed.get_dpi(), None);
+        assert_eq!(fixed.get_raster_width_px(), Some(750));
+        assert_eq!(fixed.dpi(300.0)?, spec);
+        assert_eq!(fixed.without_sampling(), spec.without_sampling());
+    }
+    for dpi in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(matches!(n1.dpi(dpi), Err(crate::Error::Data(_))));
+    }
+    assert!(matches!(n1.raster_width_px(0), Err(crate::Error::Data(_))));
     for invalid in [
         0.0,
         -5.0,
@@ -216,6 +231,8 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
     assert_eq!(uniform_report.marker_count(), 2);
     assert_close(uniform_report.min_marker_pt().unwrap(), 3.0, 0.05);
     assert_close(uniform_report.min_raster_dpi().unwrap(), 400.0, 2.0);
+    let coarse = uniform.publication_report(spec.raster_width_px(80)?)?;
+    assert_eq!(coarse.min_raster_dpi(), uniform_report.min_raster_dpi());
     assert!(!uniform_report
         .findings()
         .iter()
@@ -353,4 +370,134 @@ fn principal_scales_follow_rotation_and_shear() {
     let (shear_max, shear_min) = inspect::singular_values(shear);
     assert_close(shear_max * shear_min, 1.0, 1e-12);
     assert!(shear_max > 1.6 && shear_min < 0.65);
+}
+
+#[test]
+fn samples_use_final_width_and_exact_source_aspect_before_device_rounding() -> Result<()> {
+    use crate::render::svg_backend::PNG_TARGET_PLAN_CALLS;
+    let page = Plot::drawing()
+        .size_with_unit(178., 114., SizeUnit::Millimeter)?
+        .render()?;
+    let spec = PublicationSpec::nature(1)?;
+    for (request, width, height) in [
+        (spec, 1051, 673),
+        (spec.raster_width_px(1051)?, 1051, 674),
+        (spec.dpi(300.5)?, 1053, 674),
+        // Both dimensions land exactly on a half-pixel tie.
+        (spec.dpi(63.5)?, 223, 143),
+        (spec.dpi(63.5_f64.next_down())?, 222, 142),
+    ] {
+        let before = PNG_TARGET_PLAN_CALLS.get();
+        let report = page.publication_report(request)?;
+        assert_eq!(report.spec(), request);
+        assert_eq!(report.sample_width_px(), Some(width));
+        assert_eq!(report.sample_height_px(), Some(height));
+        assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before + 1);
+        assert_close(report.scale(), 0.5, 0.);
+    }
+    // Seven inches give an exact tie; represented 3.42 inches times 25
+    // is just below 85.5, even though binary64 multiplication rounds to 85.5.
+    for (columns, dpi, width) in [(1, 25., 85), (2, 12.5, 88)] {
+        let report = page.publication_report(PublicationSpec::chi(columns)?.dpi(dpi)?)?;
+        assert_eq!(report.sample_width_px(), Some(width));
+    }
+    let before = PNG_TARGET_PLAN_CALLS.get();
+    let report = page.publication_report(spec.without_sampling())?;
+    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before);
+    assert_eq!(report.sample_width_px(), None);
+    assert_eq!(report.sample_height_px(), None);
+    assert_eq!(report.non_opaque_pixel_count(), None);
+    assert_eq!(report.max_pixel_contrast(), None);
+    assert_close(report.final_height_mm(), 57., 0.);
+    Ok(())
+}
+
+#[test]
+fn sample_contrast_depends_on_actual_paper_matte_and_pixel_coverage() -> Result<()> {
+    let page = Plot::drawing()
+        .size(100, 100)
+        .add(
+            Element::path(Path2D::rect(20., 20., 50., 50.)?)
+                .transform(Transform2D::figure_px())
+                .fill_paint(Color::rgb(0, 0, 0))
+                .no_stroke(),
+        )?
+        .render()?;
+    let spec = PublicationSpec::custom(89.)?.raster_width_px(100)?;
+    let transparent = spec.transparent(true);
+    let black = Some(OpaqueColor::rgb(0, 0, 0));
+    let white = Some(OpaqueColor::rgb(255, 255, 255));
+    let unknown = page.publication_report(transparent)?;
+    assert_eq!(unknown.non_opaque_pixel_count(), Some(7500));
+    assert_eq!(unknown.max_pixel_contrast(), None);
+    assert!(unknown
+        .findings()
+        .iter()
+        .any(|f| f.check() == PublicationCheck::MarkContrast
+            && f.severity() == PublicationSeverity::Limitation));
+    let invisible = page.publication_report(transparent.matte(black))?;
+    assert_eq!(invisible.non_opaque_pixel_count(), Some(0));
+    assert_eq!(invisible.max_pixel_contrast(), Some(1.));
+    assert!(invisible
+        .findings()
+        .iter()
+        .any(|f| f.check() == PublicationCheck::MarkContrast
+            && f.severity() == PublicationSeverity::Advisory
+            && f.measured() == Some(1.)
+            && f.unit() == Some("ratio")));
+    let visible = page.publication_report(transparent.matte(white))?;
+    assert_eq!(visible.max_pixel_contrast(), Some(21.));
+    assert!(!visible
+        .findings()
+        .iter()
+        .any(|f| f.check() == PublicationCheck::MarkContrast));
+    assert_eq!(
+        page.publication_report(spec.matte(black))?
+            .max_pixel_contrast(),
+        Some(21.)
+    );
+    Ok(())
+}
+
+#[test]
+fn sample_device_limits_and_cancellation_leave_the_frozen_page_reusable() -> Result<()> {
+    use crate::errors::{BudgetResource, DiagnosticKind, OperationPhase};
+    use crate::operation::CancelToken;
+    use crate::Error;
+    let page = Plot::drawing().size(100, 100).render()?;
+    let spec = PublicationSpec::custom(89.)?;
+    for (width, expected) in [
+        (32769, BudgetResource::RasterDimension),
+        (10001, BudgetResource::Pixels),
+    ] {
+        assert!(matches!(
+            page.publication_report(spec.raster_width_px(width)?),
+            Err(Error::Render(d)) if matches!(d.kind(), DiagnosticKind::BudgetExceeded { resource, .. } if *resource == expected)
+        ));
+    }
+    for dpi in [0.01, f64::MAX] {
+        assert!(matches!(
+            page.publication_report(spec.dpi(dpi)?),
+            Err(Error::Render(_))
+        ));
+    }
+    let token = CancelToken::new();
+    let before = crate::scene::PNG_TARGET_VALIDATION_CALLS.get();
+    let options = OperationOptions::default()
+        .cancellation(token.clone())
+        .with_interrupt_check(move |phase| {
+            if phase == OperationPhase::Write
+                && crate::scene::PNG_TARGET_VALIDATION_CALLS.get() > before
+            {
+                token.cancel();
+            }
+            Ok(())
+        });
+    let small = spec.raster_width_px(50)?;
+    assert!(matches!(
+        page.publication_report_with_operation(small, &options),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(page.publication_report(small)?.sample_width_px(), Some(50));
+    Ok(())
 }

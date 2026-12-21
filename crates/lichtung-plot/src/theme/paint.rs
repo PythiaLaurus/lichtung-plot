@@ -8,7 +8,7 @@ use super::named_colors::lookup_named;
 use crate::{Error, Result};
 
 /// Opaque RGB identity; there is no alpha-discarding conversion from `Color`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OpaqueColor {
     red: u8,
     green: u8,

@@ -394,6 +394,22 @@ at the 89 mm Nature one-column target gives `scale=0.486` and 3.10 pt, below
 Nature's 5-7 pt ordinary-text range. Re-layout the figure at 89 mm instead of
 printing the wider page scaled down.
 
+By default the report samples the frozen page once at its **final width**
+and 300 DPI. In Rust, use `spec.dpi(600.0)?` for a different print density,
+`spec.raster_width_px(750)?` for a fixed device width or `spec.without_sampling()`
+to skip the raster step and its device limits. Read `report.sample_width_px()`
+and `report.sample_height_px()` for the actual grid. A final 89 × 57 mm page
+gives 1051 × 673 at 300 DPI. Specifying 1051 pixels instead gives 1051 × 674:
+the device rounds the proportional height up for a fixed width. Changing
+the grid leaves the effective DPI of embedded images unchanged.
+
+Use `spec.transparent(true)` to remove native paper and `spec.matte(Some(color))`
+to place an opaque color behind the sampled page. If any pixels still need
+a backdrop, the report counts them and leaves `max_pixel_contrast()` unset.
+Otherwise, this ratio compares the lightest and darkest pixels on the page.
+Below 3:1, check the contrast of fine details. Even a high ratio can come from
+unrelated pixels, so inspect labels and individual marks in context.
+
 Check each publisher's guidance after choosing a reading size. For example,
 `Theme.science().for_reading("paper")` gives a 3 pt scatter circle and an
 8 pt panel tag at the original width. The Science checks flag both. For a

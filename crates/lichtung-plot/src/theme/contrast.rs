@@ -273,7 +273,7 @@ const SRGB_LINEAR_BITS: [u64; 256] = [
     0x3ff0000000000000,
 ];
 
-pub(super) fn linear_channel(channel: u8) -> f64 {
+pub(crate) fn linear_channel(channel: u8) -> f64 {
     f64::from_bits(SRGB_LINEAR_BITS[usize::from(channel)])
 }
 
@@ -290,14 +290,14 @@ pub(super) fn source_over(destination: &mut [f64; 3], paint: Color) {
     }
 }
 
-pub(super) fn luminance(channels: [f64; 3]) -> f64 {
+pub(crate) fn luminance(channels: [f64; 3]) -> f64 {
     let red = 0.2126 * channels[0];
     let green = 0.7152 * channels[1];
     let blue = 0.0722 * channels[2];
     (red + green) + blue
 }
 
-pub(super) fn contrast(first: f64, second: f64) -> f64 {
+pub(crate) fn contrast(first: f64, second: f64) -> f64 {
     (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }
 

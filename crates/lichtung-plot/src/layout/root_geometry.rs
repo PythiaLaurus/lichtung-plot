@@ -371,6 +371,30 @@ impl RootSize {
         Ok((convert(width)?, convert(height)?))
     }
 
+    /// Sample this exact aspect ratio at a new physical width. Keep both the
+    /// device width and the proportional height unrounded until the last step.
+    pub(crate) fn raster_dimensions_at_width(
+        self,
+        width: f64,
+        unit: SizeUnit,
+        dpi: f64,
+    ) -> Result<(u32, u32)> {
+        let [x, y] = self.exact_lengths()?;
+        let (num, den) = unit.css_ratio();
+        let mut target = ExactLength::binary64(width)?;
+        target.numerator *= num;
+        target.denominator *= den;
+        let height = ExactLength {
+            numerator: &target.numerator * y.numerator * x.denominator,
+            denominator: &target.denominator * y.denominator * x.numerator,
+        };
+        let density = ExactLength::binary64(dpi)?;
+        Ok((
+            target.raster_dimension(&density, true)?,
+            height.raster_dimension(&density, true)?,
+        ))
+    }
+
     pub(crate) fn raster_dimensions(self, sizing: PngSizing) -> Result<(u32, u32)> {
         let [x, y] = self.exact_lengths()?;
         match sizing {

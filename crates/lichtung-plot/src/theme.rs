@@ -6,7 +6,7 @@ mod color;
 pub(crate) mod color_spaces;
 mod component;
 pub(crate) mod composition;
-mod contrast;
+pub(crate) mod contrast;
 pub(crate) mod cvd;
 pub(crate) mod guide;
 pub(crate) mod mark;

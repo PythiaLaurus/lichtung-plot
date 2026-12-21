@@ -1,6 +1,7 @@
 //! Publication width presets independent of themes and reading context.
 
 use crate::layout::{RootSize, SizeUnit};
+use crate::style::OpaqueColor;
 use crate::{Error, Result};
 
 /// Target publication preset for final-size preflight review.
@@ -31,21 +32,49 @@ impl PublicationPreset {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Sampling {
+    Disabled,
+    DpiBits(u64),
+    Width(u32),
+}
+
 /// Target final-size publication specification, independent of [`crate::Theme`].
 ///
 /// Use [`Self::width_mm`] with `size_with_unit(..., SizeUnit::Millimeter)` when
 /// authoring at final print size, or pass a specification to
 /// [`crate::Output::publication_report`] to inspect a frozen output scaled
-/// proportionally to that target width.
+/// proportionally to that target width. Reports sample the full page at
+/// 300 DPI by default, retaining native paper and adding no matte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicationSpec {
     preset: PublicationPreset,
     columns: Option<u8>,
     width_mm_bits: u64,
     width_in_bits: Option<u64>,
+    sampling: Sampling,
+    transparent: bool,
+    matte: Option<OpaqueColor>,
 }
 
 impl PublicationSpec {
+    fn new(
+        preset: PublicationPreset,
+        columns: Option<u8>,
+        width_mm: f64,
+        width_in: Option<f64>,
+    ) -> Self {
+        Self {
+            preset,
+            columns,
+            width_mm_bits: width_mm.to_bits(),
+            width_in_bits: width_in.map(f64::to_bits),
+            sampling: Sampling::DpiBits(300.0_f64.to_bits()),
+            transparent: false,
+            matte: None,
+        }
+    }
+
     /// Nature column width preset: 1 column (89 mm) or 2 columns (183 mm).
     pub fn nature(columns: u8) -> Result<Self> {
         let width_mm: f64 = match columns {
@@ -60,12 +89,12 @@ impl PublicationSpec {
                 ))
             }
         };
-        Ok(Self {
-            preset: PublicationPreset::Nature,
-            columns: Some(columns),
-            width_mm_bits: width_mm.to_bits(),
-            width_in_bits: None,
-        })
+        Ok(Self::new(
+            PublicationPreset::Nature,
+            Some(columns),
+            width_mm,
+            None,
+        ))
     }
 
     /// Science column width preset: 1 (57 mm), 2 (121 mm), or 3 (184 mm) columns.
@@ -83,12 +112,12 @@ impl PublicationSpec {
                 ))
             }
         };
-        Ok(Self {
-            preset: PublicationPreset::Science,
-            columns: Some(columns),
-            width_mm_bits: width_mm.to_bits(),
-            width_in_bits: None,
-        })
+        Ok(Self::new(
+            PublicationPreset::Science,
+            Some(columns),
+            width_mm,
+            None,
+        ))
     }
 
     /// ACM CHI (`sigconf`) column width preset: 1 column (3.42 in) or 2 columns (7 in).
@@ -105,12 +134,12 @@ impl PublicationSpec {
                 ))
             }
         };
-        Ok(Self {
-            preset: PublicationPreset::Chi,
-            columns: Some(columns),
-            width_mm_bits: width_mm.to_bits(),
-            width_in_bits: Some(width_in.to_bits()),
-        })
+        Ok(Self::new(
+            PublicationPreset::Chi,
+            Some(columns),
+            width_mm,
+            Some(width_in),
+        ))
     }
 
     /// Generic publication target width in millimeters, without preset thresholds.
@@ -129,12 +158,78 @@ impl PublicationSpec {
                 .into(),
             )
         })?;
-        Ok(Self {
-            preset: PublicationPreset::Custom,
-            columns: None,
-            width_mm_bits: width_mm.to_bits(),
-            width_in_bits: None,
-        })
+        Ok(Self::new(PublicationPreset::Custom, None, width_mm, None))
+    }
+
+    /// Sample at a positive finite DPI at the final physical width, replacing
+    /// any previous sampling request. Each dimension rounds independently.
+    pub fn dpi(mut self, dpi: f64) -> Result<Self> {
+        if !dpi.is_finite() || dpi <= 0.0 {
+            return Err(Error::Data(
+                "publication dpi must be positive and finite".into(),
+            ));
+        }
+        self.sampling = Sampling::DpiBits(dpi.to_bits());
+        Ok(self)
+    }
+
+    /// Sample at a fixed positive pixel width, replacing any previous sampling
+    /// request. The proportional height rounds up.
+    pub fn raster_width_px(mut self, width: u32) -> Result<Self> {
+        if width == 0 {
+            return Err(Error::Data(
+                "publication raster_width_px must be positive".into(),
+            ));
+        }
+        self.sampling = Sampling::Width(width);
+        Ok(self)
+    }
+
+    /// Skip rasterization while retaining all frozen-page measurements.
+    #[must_use]
+    pub const fn without_sampling(mut self) -> Self {
+        self.sampling = Sampling::Disabled;
+        self
+    }
+
+    /// Remove native structural paper before sampling.
+    #[must_use]
+    pub const fn transparent(mut self, value: bool) -> Self {
+        self.transparent = value;
+        self
+    }
+
+    /// Composite the sampled page over this opaque sRGB background.
+    #[must_use]
+    pub const fn matte(mut self, value: Option<OpaqueColor>) -> Self {
+        self.matte = value;
+        self
+    }
+
+    /// Requested final-size density, if sampling by DPI.
+    pub const fn get_dpi(self) -> Option<f64> {
+        match self.sampling {
+            Sampling::DpiBits(bits) => Some(f64::from_bits(bits)),
+            _ => None,
+        }
+    }
+
+    /// Requested width, if sampling at a fixed device width.
+    pub const fn get_raster_width_px(self) -> Option<u32> {
+        match self.sampling {
+            Sampling::Width(width) => Some(width),
+            _ => None,
+        }
+    }
+
+    /// Whether sampling removes native structural paper.
+    pub const fn get_transparent(self) -> bool {
+        self.transparent
+    }
+
+    /// Background used for final compositing, if requested.
+    pub const fn get_matte(self) -> Option<OpaqueColor> {
+        self.matte
     }
 
     /// Selected preset.

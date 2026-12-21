@@ -1784,13 +1784,42 @@ width directly for `size_with_unit(..., SizeUnit::Millimeter)`.
 
 `Output::publication_report(spec)` (and `publication_report_with_operation`)
 inspects the frozen `PublicationPage` and its retained resources without
-repeating layout, shaping, callbacks, or parsing serialized output. It returns
+repeating layout, shaping or scientific callbacks. It returns
 a typed `PublicationReport` containing proportional final height, linear scale
 factor, final-size text point bounds (overall, classified ordinary text, and
 panel tags), stroke point bounds, effective DPI of fixed embedded rasters where
 determinable, reliable native scatter marker point bounds, native font
 embedding and subsetting counts, and structured `PublicationFinding` records
 classified as `Warning`, `Advisory`, or `Limitation`.
+
+Reports default to one full-page sample at 300 DPI at the final physical
+width, keeping native paper and applying no matte. `dpi(f64)` accepts a
+positive finite density and `raster_width_px(u32)` accepts a positive device
+width; either replaces the previous request. `without_sampling()` skips
+raster conversion and its device limits. `transparent(bool)` removes native
+structural paper when true; `matte(Option<OpaqueColor>)` composites the
+result over the supplied opaque sRGB color. Read these four options with
+their `get_` methods. The specification retains one sampling mode, with
+equality and hashing based on the represented DPI or fixed width and the
+canonical RGB bytes of the matte. These settings affect inspection only.
+
+DPI sampling uses the exact represented target length (inches for CHI,
+millimeters otherwise), DPI and source aspect ratio before rounding each
+axis to nearest pixel, ties upward. Fixed width rounds the proportional
+height up. Thus a 178 by 114 mm page at 89 mm yields 1051 by 673 at 300 DPI,
+or 1051 by 674 for an explicit width of 1051 pixels. Neither mode changes
+embedded raster DPI measurements. The raster device converts the frozen
+scene once within the report's operation. Cancellation, parser limits,
+invalid device dimensions and other conversion failures propagate normally.
+
+`sample_width_px`, `sample_height_px` and `non_opaque_pixel_count` are absent
+when sampling is disabled. Otherwise inspect the entire straight RGBA8 grid.
+If any alpha is below 255, report a `mark_contrast` limitation and leave
+`max_pixel_contrast` absent because the backdrop is unknown. For an opaque
+grid, report `(max(Y) + 0.05) / (min(Y) + 0.05)` over all pixels using linear
+sRGB relative luminance Y. A result below 3:1 raises a `mark_contrast`
+advisory with unit `ratio`. This page-wide upper bound cannot establish
+local contrast, visibility or which observation produced a pixel.
 
 Native scatter markers retain their identity when emitted as vector paths.
 Each marker, including an outline-only marker, contributes the larger of its
