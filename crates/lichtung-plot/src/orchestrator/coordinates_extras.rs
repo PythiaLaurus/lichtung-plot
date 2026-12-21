@@ -4044,11 +4044,16 @@ fn emit_plot_source_channel_guides(
                 Vec::new(),
             )
         {
+            let use_auxiliary_point_shape = channel.colors_arc().uses_auxiliary_cue()
+                && crate::orchestrator::registration::scatter_auxiliary_shape_allowed(
+                    source, theme,
+                );
             emit_categorical_color_block(
                 binding.owner.layer_slot,
                 channel.entries(),
                 channel.labels(),
                 channel.colors_arc().as_ref(),
+                use_auxiliary_point_shape,
                 &title,
                 layout_cursor,
                 theme,
@@ -4280,6 +4285,7 @@ fn emit_authored_layer_channel_guides(
                         channel.entries(),
                         channel.labels(),
                         channel.colors_arc().as_ref(),
+                        false,
                         &title,
                         layout_cursor,
                         theme,
@@ -4578,6 +4584,7 @@ fn emit_categorical_color_block(
     entries: &[LocalCategoryEntry],
     resolved_cat_labels: &[String],
     colors: &CategoryColors,
+    use_auxiliary_point_shape: bool,
     title: &crate::Text,
     layout_cursor: &mut GuideColumnCursor,
     theme: &ResolvedTheme,
@@ -4634,15 +4641,33 @@ fn emit_categorical_color_block(
         let col = Color::rgb(red, green, blue);
         let cy = cursor_y - offset;
         let half = 0.5 * swatch;
-        snap.unclipped_polygons.push((
-            vec![
-                Point2D::new(base_x, cy - half),
-                Point2D::new(base_x + swatch, cy - half),
-                Point2D::new(base_x + swatch, cy + half),
-                Point2D::new(base_x, cy + half),
-            ],
-            FillStyle::new(col, col, 0.0),
-        ));
+        if use_auxiliary_point_shape {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "positive legend swatch half-size in CSS pixels"
+            )]
+            let radius = half.round().max(1.0) as u32;
+            snap.unclipped_points.push((
+                Point2D::new(base_x + half, cy),
+                PointStyle {
+                    color: col,
+                    radius,
+                    shape: CategoryColors::auxiliary_point_shape(entry.slot),
+                    outline: None,
+                },
+            ));
+        } else {
+            snap.unclipped_polygons.push((
+                vec![
+                    Point2D::new(base_x, cy - half),
+                    Point2D::new(base_x + swatch, cy - half),
+                    Point2D::new(base_x + swatch, cy + half),
+                    Point2D::new(base_x, cy + half),
+                ],
+                FillStyle::new(col, col, 0.0),
+            ));
+        }
         if let Some(placed) = placed {
             snap.push_guide_text(
                 LayoutTextSlot::Scale(

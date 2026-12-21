@@ -555,6 +555,10 @@ impl PreparedLine {
         self.guide_entries_with_colors(chart, binding, theme, order, &map, &accent)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builds collective, trajectory row-hue, and point-layer guide entries"
+    )]
     fn guide_entries_with_colors(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -568,6 +572,8 @@ impl PreparedLine {
         let mut entries = Vec::new();
         let hue_paths = chart.kind() == PlotKind::LinePath
             && chart.line_path_style_spec() == LinePathStyle::Hue;
+        let use_auxiliary_pattern = map.uses_auxiliary_cue()
+            && crate::orchestrator::registration::line_auxiliary_pattern_allowed(chart, theme);
         for &index in order {
             let group = &self.groups[index];
             let color = Self::group_color(chart, group, theme, map, accent)?;
@@ -592,10 +598,21 @@ impl PreparedLine {
                     LineRole::PathLine,
                 )
             };
+            let mut line_style = line.backend_style(color);
+            if use_auxiliary_pattern {
+                if let Some(hue) = identity.hue.as_deref() {
+                    if let Some(slot) = map.index_of_token(hue) {
+                        line_style.pattern = CategoryColors::auxiliary_line_pattern(slot)?;
+                    }
+                }
+            }
             crate::data::source::reserve_source(&mut entries, 1)?;
             let identity = chart.collective_legend_identity(identity)?;
             let mut key = GuideSourceKey::collective(identity, chart, false)?
-                .with_line(line.backend_style(color), line_role);
+                .with_line(line_style, line_role);
+            if use_auxiliary_pattern {
+                key = key.with_hue_auxiliary_line_pattern()?;
+            }
             if chart.markers_visible() {
                 key = key.with_point(
                     chart.legend_point_style(
@@ -1266,6 +1283,8 @@ fn project(
         }
         style
     };
+    let use_auxiliary_pattern = map.uses_auxiliary_cue()
+        && crate::orchestrator::registration::line_auxiliary_pattern_allowed(chart, theme);
     crate::data::source::reserve_source(&mut payload.routes, order.len())?;
     for &index in &order {
         let group = &prepared.groups[index];
@@ -1356,6 +1375,13 @@ fn project(
             }
             .backend_style(color);
             let mut line = line_style(group.line_alpha, line);
+            if use_auxiliary_pattern {
+                if let Some(hue) = group.identity.as_ref().and_then(|id| id.hue.as_deref()) {
+                    if let Some(slot) = map.index_of_token(hue) {
+                        line.pattern = CategoryColors::auxiliary_line_pattern(slot)?;
+                    }
+                }
+            }
             if let Some(w_fixed) = chart.line_width_fixed_spec() {
                 #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
                 {
@@ -1490,6 +1516,13 @@ fn project(
         }
         .backend_style(color);
         let mut line = line_style(group.line_alpha, line);
+        if use_auxiliary_pattern {
+            if let Some(hue) = group.identity.as_ref().and_then(|id| id.hue.as_deref()) {
+                if let Some(slot) = map.index_of_token(hue) {
+                    line.pattern = CategoryColors::auxiliary_line_pattern(slot)?;
+                }
+            }
+        }
         if let Some(w_fixed) = chart.line_width_fixed_spec() {
             #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
             {

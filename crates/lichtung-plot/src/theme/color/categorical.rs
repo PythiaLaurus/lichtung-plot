@@ -16,6 +16,8 @@ use crate::{Error, Result};
 const OBSERVERS: usize = 6;
 const CONDITIONS: usize = 1 + OBSERVERS;
 const TARGET: f64 = 3.0;
+const GRAYSCALE_AUXILIARY_THRESHOLD: f64 = 0.05;
+const CVD_AUXILIARY_THRESHOLD: f64 = 0.07;
 const CHUNK: usize = 64;
 const INITIAL_RING: usize = 8 * HUE_DIRECTIONS;
 const RING_CAPACITY: usize = HUE_DIRECTIONS * LIGHTNESS_BANDS.len() * CHROMA_BANDS.len();
@@ -811,19 +813,114 @@ fn worst_visibility(
     Ok(worst)
 }
 
+fn cvd_observers() -> Result<[Observer; OBSERVERS]> {
+    Ok([
+        CvdSpec::protan(0.5)?,
+        CvdSpec::protan(1.0)?,
+        CvdSpec::deutan(0.5)?,
+        CvdSpec::deutan(1.0)?,
+        CvdSpec::tritan(0.5)?,
+        CvdSpec::tritan(1.0)?,
+    ]
+    .map(CvdSpec::observer))
+}
+
+pub(crate) fn auxiliary_point_shape(slot: usize) -> crate::style::PointShape {
+    use crate::style::PointShape;
+    match slot % 5 {
+        0 => PointShape::Circle,
+        1 => PointShape::Square,
+        2 => PointShape::TriangleUp,
+        3 => PointShape::Diamond,
+        _ => PointShape::TriangleDown,
+    }
+}
+
+pub(crate) fn auxiliary_line_pattern(slot: usize) -> Result<crate::style::LinePattern> {
+    use crate::style::LinePattern;
+    match slot % 4 {
+        0 => Ok(LinePattern::Solid),
+        1 => Ok(LinePattern::Dashed),
+        2 => LinePattern::dashes([1.5, 2.5], 0.0),
+        _ => LinePattern::dashes([6.0, 2.5, 1.5, 2.5], 0.0),
+    }
+}
+
+fn oklab_distance_sq(left: Oklab, right: Oklab) -> f64 {
+    let dl = left.l - right.l;
+    let da = left.a - right.a;
+    let db = left.b - right.b;
+    dl * dl + da * da + db * db
+}
+
+/// Inspect resolved categorical colors across grayscale and the 6 CVD observers
+/// under `conditions`. Returns `true` when at least two colors are present and
+/// any pair under any condition falls below the grayscale (`0.05`) or CVD
+/// (`0.07`) OKLab separation threshold.
+pub(in crate::theme) fn needs_auxiliary_cue(
+    colors: &[Option<OpaqueColor>],
+    conditions: &[CategoricalConditions],
+) -> Result<bool> {
+    let present = colors.iter().filter(|c| c.is_some()).count();
+    if present < 2 || conditions.is_empty() {
+        return Ok(false);
+    }
+    let canonical = canonicalize(conditions)?;
+    let grayscale = CvdSpec::grayscale().observer();
+    let observers = cvd_observers()?;
+    let gray_sq = GRAYSCALE_AUXILIARY_THRESHOLD * GRAYSCALE_AUXILIARY_THRESHOLD;
+    let cvd_sq = CVD_AUXILIARY_THRESHOLD * CVD_AUXILIARY_THRESHOLD;
+
+    // Pre-allocate once per call for the small slot count K.
+    let mut simulated: Vec<[Oklab; 1 + OBSERVERS]> = Vec::new();
+    crate::data::source::reserve_source(&mut simulated, present)?;
+
+    for &condition in &canonical {
+        crate::operation::check()?;
+        simulated.clear();
+        for color in colors.iter().flatten() {
+            crate::operation::check()?;
+            let (_, pixel) = condition.sample(*color)?;
+            let [gr, gg, gb] = grayscale.rgb(pixel)?;
+            let mut row = [Oklab::from_rgb((gr, gg, gb))?; 1 + OBSERVERS];
+            for (slot, observer) in row[1..].iter_mut().zip(&observers) {
+                let [r, g, b] = observer.rgb(pixel)?;
+                *slot = Oklab::from_rgb((r, g, b))?;
+            }
+            simulated.push(row);
+        }
+        for i in 0..simulated.len() {
+            crate::operation::check()?;
+            let left = &simulated[i];
+            for right in &simulated[i + 1..] {
+                if oklab_distance_sq(left[0], right[0]) < gray_sq {
+                    return Ok(true);
+                }
+                for (a, b) in left[1..].iter().zip(&right[1..]) {
+                    if oklab_distance_sq(*a, *b) < cvd_sq {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Select a prefix-stable palette across `conditions`. When `upgradable_point_alpha`
 /// is true and no color satisfies the 3:1 contrast target under translucent automatic
 /// point alpha, check whether opaque point fill (`alpha = 1.0`) achieves strictly
 /// better worst-case visibility on slot 0 (preserving prefix stability for all `n`).
+/// Returns `(colors, opaque_point_fill, auxiliary_cue)`.
 pub(in crate::theme) fn select_adaptive(
     seeds: &[OpaqueColor],
     requested: usize,
     conditions: &[CategoricalConditions],
     upgradable_point_alpha: bool,
     operation: &crate::font::canonical::OperationContext,
-) -> Result<(Vec<Option<OpaqueColor>>, bool)> {
+) -> Result<(Vec<Option<OpaqueColor>>, bool, bool)> {
     if requested == 0 {
-        return Ok((Vec::new(), false));
+        return Ok((Vec::new(), false, false));
     }
     let canonical = canonicalize(conditions)?;
     let has_translucent_point = upgradable_point_alpha
@@ -843,13 +940,15 @@ pub(in crate::theme) fn select_adaptive(
             let first_opaque = select_canonical(seeds, 1, opaque.clone(), operation)?;
             let opaque_vis = worst_visibility(&first_opaque, &opaque)?;
             if opaque_vis > default_vis {
-                let colors = select_canonical(seeds, requested, opaque, operation)?;
-                return Ok((colors, true));
+                let colors = select_canonical(seeds, requested, opaque.clone(), operation)?;
+                let aux = needs_auxiliary_cue(&colors, &opaque)?;
+                return Ok((colors, true, aux));
             }
         }
     }
-    let colors = select_canonical(seeds, requested, canonical, operation)?;
-    Ok((colors, false))
+    let colors = select_canonical(seeds, requested, canonical.clone(), operation)?;
+    let aux = needs_auxiliary_cue(&colors, &canonical)?;
+    Ok((colors, false, aux))
 }
 
 #[cfg(test)]
@@ -982,7 +1081,8 @@ mod tests {
         let dark = point_condition(Color::rgb(20, 32, 51), alpha);
 
         // Automatic translucent dual-background points upgrade to opaque and reach 3:1.
-        let (upgraded, opaque_flag) = select_adaptive(seeds, 12, &[white, dark], true, &operation)?;
+        let (upgraded, opaque_flag, _) =
+            select_adaptive(seeds, 12, &[white, dark], true, &operation)?;
         assert!(opaque_flag);
         let white_opaque = point_condition(Color::rgb(255, 255, 255), 1.0);
         let dark_opaque = point_condition(Color::rgb(20, 32, 51), 1.0);
@@ -991,19 +1091,20 @@ mod tests {
         // Prefix stability holds for adaptive upgrade too.
         for n in [2, 4, 8, 12] {
             let fresh = crate::font::canonical::OperationContext::new();
-            let (prefix, flag) = select_adaptive(seeds, n, &[dark, white], true, &fresh)?;
+            let (prefix, flag, _) = select_adaptive(seeds, n, &[dark, white], true, &fresh)?;
             assert!(flag);
             assert_eq!(prefix, upgraded[..n]);
         }
 
         // Explicit/locked alpha never upgrades to opaque.
-        let (locked, locked_flag) = select_adaptive(seeds, 12, &[white, dark], false, &operation)?;
+        let (locked, locked_flag, _) =
+            select_adaptive(seeds, 12, &[white, dark], false, &operation)?;
         assert!(!locked_flag);
         assert!(worst_visibility(&locked, &[white, dark])? < 1.0);
         assert_ne!(locked, upgraded);
 
         // Single white background already reaches 3:1 under 209/255, so stays translucent.
-        let (_, single_flag) = select_adaptive(seeds, 8, &[white], true, &operation)?;
+        let (_, single_flag, _) = select_adaptive(seeds, 8, &[white], true, &operation)?;
         assert!(!single_flag);
         Ok(())
     }
@@ -1043,5 +1144,51 @@ mod tests {
             .automatic
             .entries
             .is_empty());
+    }
+
+    #[test]
+    fn needs_auxiliary_cue_detects_grayscale_and_cvd_collisions() -> Result<()> {
+        let white = point_condition(Color::rgb(255, 255, 255), 1.0);
+        // Single color never needs auxiliary cues.
+        assert!(!needs_auxiliary_cue(
+            &[Some(OpaqueColor::rgb(0, 114, 178))],
+            &[white]
+        )?);
+        // Black vs medium-light sky blue: large grayscale and CVD separation.
+        assert!(!needs_auxiliary_cue(
+            &[
+                Some(OpaqueColor::rgb(10, 10, 10)),
+                Some(OpaqueColor::rgb(160, 190, 220)),
+            ],
+            &[white]
+        )?);
+        // Isoluminant red & green: grayscale distance < 0.05 and CVD collision.
+        assert!(needs_auxiliary_cue(
+            &[
+                Some(OpaqueColor::rgb(180, 70, 70)),
+                Some(OpaqueColor::rgb(40, 130, 60)),
+            ],
+            &[white]
+        )?);
+        // Slot 0 preserves Circle / Solid defaults; subsequent slots cycle distinct cues.
+        assert_eq!(auxiliary_point_shape(0), crate::style::PointShape::Circle);
+        assert_eq!(auxiliary_point_shape(1), crate::style::PointShape::Square);
+        assert_eq!(
+            auxiliary_point_shape(2),
+            crate::style::PointShape::TriangleUp
+        );
+        assert_eq!(auxiliary_point_shape(3), crate::style::PointShape::Diamond);
+        assert_eq!(
+            auxiliary_point_shape(4),
+            crate::style::PointShape::TriangleDown
+        );
+        assert_eq!(auxiliary_line_pattern(0)?, crate::style::LinePattern::Solid);
+        assert_eq!(
+            auxiliary_line_pattern(1)?,
+            crate::style::LinePattern::Dashed
+        );
+        assert_ne!(auxiliary_line_pattern(2)?, auxiliary_line_pattern(1)?);
+        assert_ne!(auxiliary_line_pattern(3)?, auxiliary_line_pattern(2)?);
+        Ok(())
     }
 }

@@ -70,7 +70,20 @@ preparation checks opaque fill (`alpha = 1.0`) and adopts opaque automatic
 point fill if it strictly improves worst-case visibility, without altering
 authored fill alpha or independent `point_alpha`. `ScaleShare::Domain` shares
 only the raw-key order while allowing each member to select its own local
-automatic palette. These are contrast screens, not substitutes for measured
+automatic palette. When an automatic categorical palette of two or more
+categories has a grayscale or 6-observer CVD separation below its screen
+threshold (OKLab `< 0.05` in grayscale or `< 0.07` under CVD), preparation
+enables deterministic slot-aligned auxiliary encodings bound to the color key:
+built-in filled point shapes (starting at `Circle` for slot 0) for categorical
+`Scatter` hue or categorical `point_color`, and built-in line dash patterns
+(starting at `Solid` for slot 0) for ordinary `Line` hue (including lines with
+uncertainty bands). Auxiliary point shapes are suppressed whenever a `SizeScale`
+(`point_size`), explicit plot or theme `point_shape`, or graphical `group`
+column is present; auxiliary line patterns are suppressed whenever a graphical
+`group` column or explicit theme `line_pattern` is present; explicit color
+scales and authored theme palettes never enable automatic auxiliary cues. Shared
+and faceted scopes propagate the exact same slot-to-auxiliary-cue mapping across
+all member panels. These are contrast screens, not substitutes for measured
 interior coverage or reader tasks.
 
 ## Scope And Precedence

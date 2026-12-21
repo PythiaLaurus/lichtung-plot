@@ -12,9 +12,10 @@ pub(crate) use axes::{
     SharedUnit,
 };
 pub(crate) use colors::{
-    channel_guides_visible, local_category_count, member_categorical_conditions,
-    prepare_panel_categorical_colors, prepare_panel_categorical_colors_over,
-    prepare_scope_categorical_colors, prepare_shared_legend_categorical_colors, CategoricalBinding,
+    channel_guides_visible, line_auxiliary_pattern_allowed, local_category_count,
+    member_categorical_conditions, prepare_panel_categorical_colors,
+    prepare_panel_categorical_colors_over, prepare_scope_categorical_colors,
+    prepare_shared_legend_categorical_colors, scatter_auxiliary_shape_allowed, CategoricalBinding,
     CategoricalDomainSource, CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
 };
 pub(crate) use policy::{
@@ -63,6 +64,8 @@ pub(crate) struct EffectiveScaleOverrides {
         std::sync::Arc<crate::scales::CategoricalColorScale>,
     >,
     pub(crate) categorical_opaque_point_fills:
+        std::collections::HashSet<crate::scales::resolve::SharedScaleKey>,
+    pub(crate) categorical_auxiliary_cues:
         std::collections::HashSet<crate::scales::resolve::SharedScaleKey>,
     pub(crate) continuous_scales: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
@@ -139,6 +142,26 @@ impl EffectiveScaleOverrides {
     #[must_use]
     pub(crate) fn primary_categorical_opaque_point_fill(&self) -> bool {
         self.categorical_opaque_point_fills
+            .iter()
+            .any(|(slot, _, component)| {
+                *slot == crate::elements::LayerSlot::Primary && component.is_none()
+            })
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_auxiliary_cue(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> bool {
+        self.categorical_auxiliary_cues
+            .contains(&(slot, channel, component))
+    }
+
+    #[must_use]
+    pub(crate) fn primary_categorical_auxiliary_cue(&self) -> bool {
+        self.categorical_auxiliary_cues
             .iter()
             .any(|(slot, _, component)| {
                 *slot == crate::elements::LayerSlot::Primary && component.is_none()
@@ -368,6 +391,9 @@ impl EffectiveScaleOverrides {
                             out.categorical_opaque_point_fills
                                 .insert((*slot, *ch, *comp));
                         }
+                        if reconciled.categorical_full_auxiliary_cue(gid) {
+                            out.categorical_auxiliary_cues.insert((*slot, *ch, *comp));
+                        }
                     }
                 }
             }
@@ -419,6 +445,11 @@ impl EffectiveScaleOverrides {
             if slot == target {
                 out.categorical_opaque_point_fills
                     .insert((primary, ch, comp));
+            }
+        }
+        for &(slot, ch, comp) in &self.categorical_auxiliary_cues {
+            if slot == target {
+                out.categorical_auxiliary_cues.insert((primary, ch, comp));
             }
         }
         for ((slot, ch, comp), scale) in &self.continuous_scales {
@@ -1046,6 +1077,7 @@ impl<'src> PlotRegistrationBuild<'src> {
                 self.scope.scales.primary_categorical_scale_arc().cloned(),
                 self.scope.scales.primary_categorical_order().cloned(),
                 self.scope.scales.primary_categorical_opaque_point_fill(),
+                self.scope.scales.primary_categorical_auxiliary_cue(),
             );
         }
         Ok(())

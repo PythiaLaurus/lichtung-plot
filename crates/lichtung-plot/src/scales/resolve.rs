@@ -1298,6 +1298,7 @@ pub(crate) struct CategoricalFullGroup {
     union_len: usize,
     selected: Option<std::sync::Arc<CategoricalColorScale>>,
     opaque_point_fill: bool,
+    auxiliary_cue: bool,
 }
 
 pub(crate) struct CategoricalMount<'a> {
@@ -1362,6 +1363,12 @@ impl ReconciledScales {
         self.categorical_full_groups
             .get(&group)
             .is_some_and(|group| group.opaque_point_fill)
+    }
+
+    pub(crate) fn categorical_full_auxiliary_cue(&self, group: usize) -> bool {
+        self.categorical_full_groups
+            .get(&group)
+            .is_some_and(|group| group.auxiliary_cue)
     }
 
     pub(crate) fn resolve_categorical_defaults<'a, F>(
@@ -1681,6 +1688,7 @@ fn reconcile_groups(
                         union_len: 0,
                         selected: None,
                         opaque_point_fill: false,
+                        auxiliary_cue: false,
                     },
                 );
             }
@@ -2082,6 +2090,7 @@ where
     if let Some(scale) = locked {
         group.selected = Some(std::sync::Arc::new(scale));
         group.opaque_point_fill = false;
+        group.auxiliary_cue = false;
         return Ok(());
     }
 
@@ -2095,15 +2104,17 @@ where
             .as_ref()
             .filter(|p| p.capacity() == crate::theme::PaletteCapacity::Extendable)
         {
-            let (scale, opaque_point_fill) = crate::theme::select_automatic_categorical_scale(
-                palette,
-                group.union_len,
-                &conditions,
-                all_point_upgradable,
-                operation,
-            )?;
+            let (scale, opaque_point_fill, auxiliary_cue) =
+                crate::theme::select_automatic_categorical_scale(
+                    palette,
+                    group.union_len,
+                    &conditions,
+                    all_point_upgradable,
+                    operation,
+                )?;
             group.selected = Some(std::sync::Arc::new(scale));
             group.opaque_point_fill = opaque_point_fill;
+            group.auxiliary_cue = auxiliary_cue;
             return Ok(());
         }
     }
@@ -2114,6 +2125,7 @@ where
         )));
     }
     group.opaque_point_fill = false;
+    group.auxiliary_cue = false;
     Ok(())
 }
 

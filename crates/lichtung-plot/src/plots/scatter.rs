@@ -315,21 +315,29 @@ impl PreparedScatter {
                 .filter(|group| group.label.is_some())
                 .count(),
         )?;
+        let use_auxiliary_shape = map.uses_auxiliary_cue()
+            && crate::orchestrator::registration::scatter_auxiliary_shape_allowed(chart, theme);
         for &group_index in order {
             let Some(label) = &self.groups[group_index].label else {
                 continue;
             };
             let color = map.color(label)?;
-            entries.push(
-                GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?.with_point(
-                    chart.legend_point_style(
-                        theme,
-                        color,
-                        theme.marks.get_points().get_radii().get_scatter(),
-                    ),
-                    PointRole::Primary,
-                ),
+            let mut style = chart.legend_point_style(
+                theme,
+                color,
+                theme.marks.get_points().get_radii().get_scatter(),
             );
+            if use_auxiliary_shape {
+                if let Some(slot) = map.index_of_token(label) {
+                    style.shape = CategoryColors::auxiliary_point_shape(slot);
+                }
+            }
+            let mut key = GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?
+                .with_point(style, PointRole::Primary);
+            if use_auxiliary_shape {
+                key = key.with_hue_auxiliary_point_shape()?;
+            }
+            entries.push(key);
         }
         Ok(entries)
     }
@@ -566,6 +574,12 @@ impl PreparedScatter {
         let mut outline_disks: Vec<(f64, f64, f64)> = Vec::new();
         let mut min_visible_radius: Option<u32> = None;
         let mut outline_omission_blocked = false;
+        let auxiliary_shape_allowed =
+            crate::orchestrator::registration::scatter_auxiliary_shape_allowed(chart, theme);
+        let use_aux_hue = map.uses_auxiliary_cue() && auxiliary_shape_allowed;
+        let use_aux_cat = resolved_categorical_color
+            .is_some_and(CategoryColors::uses_auxiliary_cue)
+            && auxiliary_shape_allowed;
         for group_index in order {
             let group = &self.groups[group_index];
             let color = if let Some(label) = &group.label {
@@ -581,8 +595,15 @@ impl PreparedScatter {
                 color,
                 theme.marks.get_points().get_radii().get_scatter(),
             );
-            if map.uses_opaque_point_fill() && group.label.is_some() {
-                base_style.color = base_style.color.with_alpha(1.0);
+            if let Some(label) = &group.label {
+                if map.uses_opaque_point_fill() {
+                    base_style.color = base_style.color.with_alpha(1.0);
+                }
+                if use_aux_hue {
+                    if let Some(slot) = map.index_of_token(label) {
+                        base_style.shape = CategoryColors::auxiliary_point_shape(slot);
+                    }
+                }
             }
             for point in &group.points {
                 crate::operation::check()?;
@@ -695,6 +716,12 @@ impl PreparedScatter {
                                     color = color.with_alpha(alpha);
                                 }
                                 pt_style.color = color;
+                                if use_aux_cat {
+                                    if let Some(slot) = colors.index_of_key(&key) {
+                                        pt_style.shape =
+                                            CategoryColors::auxiliary_point_shape(slot);
+                                    }
+                                }
                             }
                         }
                         crate::scales::ColorChannel::Components {

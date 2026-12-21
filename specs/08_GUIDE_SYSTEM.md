@@ -1163,16 +1163,21 @@ an inherited source request and an explicit attachment policy. See
 ### Truthful Factorization
 
 GroupStyle projection changes only hue-mapped RGB to the source Plot's complete
-legend-label role RGB, ignoring text alpha. Preserve role/exact alpha, fixed paint,
-presence, outline and geometry. Data-bound context alpha is independently set to 1
-first. A mapped outline receives neutral RGB with its own alpha; a fixed outline
-does not change even if it equals mapped RGB. Do not use Mark neutral roles,
-axis/annotation foreground or Canvas text RGB as this authority.
+legend-label role RGB, ignoring text alpha, and neutralizes `HueAuxiliary`
+style slots back to `Circle`/`Solid` so hue-owned auxiliary cues never leak
+into the group legend. Preserve `InteractionGroup` styles, role/exact alpha,
+fixed paint, presence, outline and geometry. Data-bound context alpha is
+independently set to 1 first. A mapped outline receives neutral RGB with its
+own alpha; a fixed outline does not change even if it equals mapped RGB. Do not
+use Mark neutral roles, axis/annotation foreground or Canvas text RGB as this
+authority.
 
-HueColor keeps RGB and constant geometry. Only mapped InteractionGroup slots
-neutralize shape/pattern to Circle/Solid. Theme/fixed shapes, radius, widths,
-independent outlines and role/exact alpha remain actual. Measure the exact
-projected glyph, whose ink can differ from its source shape.
+HueColor keeps RGB, `HueAuxiliary` styles bound to the hue key, and constant
+geometry. Only mapped InteractionGroup slots neutralize shape/pattern to
+Circle/Solid. Theme/fixed shapes, radius, widths, independent outlines and
+role/exact alpha remain actual. `InteractionGroup` always retains ownership of
+its style slots over `HueAuxiliary`. Measure the exact projected glyph, whose
+ink can differ from its source shape.
 
 All occurrences of one raw group/hue must project to the same corresponding
 key/label/mask; mismatch rejects before fonts. Unsupported independent pairs reject

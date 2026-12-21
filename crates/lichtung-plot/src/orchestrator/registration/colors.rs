@@ -84,6 +84,7 @@ pub(crate) struct CategoricalBinding {
     selection: CategoricalColorSource,
     shared: Option<std::sync::Arc<CategoricalColorScale>>,
     shared_opaque_point_fill: bool,
+    shared_auxiliary_cue: bool,
     shared_order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
     resolved: Option<Arc<CategoryColors>>,
 }
@@ -157,6 +158,7 @@ impl CategoricalBinding {
             selection,
             shared: None,
             shared_opaque_point_fill: false,
+            shared_auxiliary_cue: false,
             shared_order: None,
             resolved: None,
         })
@@ -167,10 +169,12 @@ impl CategoricalBinding {
         scale: Option<std::sync::Arc<CategoricalColorScale>>,
         order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
         opaque_point_fill: bool,
+        auxiliary_cue: bool,
     ) {
         if scale.is_some() {
             self.shared = scale;
             self.shared_opaque_point_fill = opaque_point_fill;
+            self.shared_auxiliary_cue = auxiliary_cue;
         }
         if order.is_some() {
             self.shared_order = order;
@@ -293,7 +297,8 @@ impl CategoricalBinding {
             selection,
             operation,
         )?
-        .with_opaque_point_fill(self.shared.is_some() && self.shared_opaque_point_fill);
+        .with_opaque_point_fill(self.shared.is_some() && self.shared_opaque_point_fill)
+        .with_auxiliary_cue(self.shared.is_some() && self.shared_auxiliary_cue);
         Ok(Arc::new(resolved))
     }
 
@@ -760,8 +765,14 @@ fn prepare_category_channel(
                 ScaleChannel::PointColor,
                 None,
             );
+            let auxiliary =
+                panel
+                    .scope
+                    .scales
+                    .categorical_auxiliary_cue(slot, ScaleChannel::PointColor, None);
             CategoryColors::resolve_domain_active(&projected, active, palette, selected, operation)?
                 .with_opaque_point_fill(opaque)
+                .with_auxiliary_cue(auxiliary)
         }
     };
     let mut entries = Vec::new();
@@ -1457,6 +1468,38 @@ pub(crate) fn prepare_shared_legend_categorical_colors(
     Ok(())
 }
 
+pub(crate) fn scatter_auxiliary_shape_allowed(
+    chart: &PlotDescription,
+    theme: &ResolvedTheme,
+) -> bool {
+    chart.kind() == PlotKind::Scatter
+        && chart.point_size_spec().is_none()
+        && chart.point_shape_override_spec().is_none()
+        && chart.group_col().is_none()
+        && theme
+            .marks
+            .get_points()
+            .get_primary()
+            .origins
+            .shape
+            .is_some()
+}
+
+pub(crate) fn line_auxiliary_pattern_allowed(
+    chart: &PlotDescription,
+    theme: &ResolvedTheme,
+) -> bool {
+    chart.kind() == PlotKind::Line
+        && chart.group_col().is_none()
+        && theme
+            .marks
+            .get_data_lines()
+            .get_series_line()
+            .origins
+            .pattern
+            .is_some()
+}
+
 pub(crate) fn channel_guides_visible(panel: &PlotRegistrationBuild<'_>) -> bool {
     panel.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
         && !matches!(
@@ -1845,7 +1888,7 @@ mod tests {
     fn extract_circle_fills(svg: &str) -> Vec<(String, Option<String>)> {
         let doc = roxmltree::Document::parse(svg).expect("SVG parses");
         doc.descendants()
-            .filter(|node| node.has_tag_name("circle"))
+            .filter(|node| node.has_tag_name("circle") || node.has_tag_name("polygon"))
             .filter_map(|node| {
                 let fill = node.attribute("fill")?.to_owned();
                 if fill == "none" {
@@ -2150,6 +2193,290 @@ mod tests {
         .render()?;
         let solo_fills = extract_circle_fills(&svg_text(&dark_solo)?);
         assert_eq!(&fills[2..], solo_fills.as_slice());
+        Ok(())
+    }
+
+    fn extract_marker_tags(svg: &str) -> Vec<(String, String)> {
+        let doc = roxmltree::Document::parse(svg).expect("SVG parses");
+        doc.descendants()
+            .filter(|node| node.has_tag_name("circle") || node.has_tag_name("polygon"))
+            .filter_map(|node| {
+                let fill = node.attribute("fill")?.to_owned();
+                if fill == "none" {
+                    return None;
+                }
+                Some((node.tag_name().name().to_owned(), fill))
+            })
+            .collect()
+    }
+
+    fn parse_hex_rgb(hex: &str) -> Option<crate::theme::OpaqueColor> {
+        let raw = hex.strip_prefix('#')?;
+        if raw.len() != 6 {
+            return None;
+        }
+        let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+        Some(crate::theme::OpaqueColor::rgb(r, g, b))
+    }
+
+    #[test]
+    fn scatter_auxiliary_shapes_apply_and_respect_size_and_explicit_shape_locks() -> Result<()> {
+        // 4 categories on Publication trigger grayscale/CVD auxiliary shapes on both marks and legend.
+        let base = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4.]),
+            NumericValues::new("y", [1., 2., 3., 4.]),
+        )
+        .hue(CategoryValues::new("cat", ["A", "B", "C", "D"])?)
+        .size(640, 440);
+        let auto_svg = svg_text(&base.clone().render()?)?;
+        let auto_markers = extract_marker_tags(&auto_svg);
+        // 4 scatter marks + 4 legend glyphs = 8 markers; slot 0 is circle, slots 1..3 are polygon.
+        assert_eq!(auto_markers.len(), 8);
+        assert_eq!(auto_markers[0].0, "circle");
+        assert_eq!(auto_markers[1].0, "polygon");
+        assert_eq!(auto_markers[2].0, "polygon");
+        assert_eq!(auto_markers[3].0, "polygon");
+        // Legend glyphs match mark tags & colors in slot order.
+        assert_eq!(&auto_markers[0..4], &auto_markers[4..8]);
+
+        // Adding SizeScale (point_size) suppresses automatic auxiliary shapes completely.
+        let sized_svg = svg_text(
+            &base
+                .clone()
+                .point_size(
+                    NumericValues::new("sz", [1., 2., 3., 4.]),
+                    crate::scales::SizeScale::area(3.0, 9.0)?,
+                )
+                .render()?,
+        )?;
+        let sized_markers = extract_marker_tags(&sized_svg);
+        assert!(
+            sized_markers.iter().all(|(tag, _)| tag == "circle"),
+            "SizeScale must suppress automatic auxiliary shapes: {sized_markers:?}"
+        );
+
+        // Author-explicit theme point_shape suppresses automatic shapes completely.
+        let explicit_primary = crate::Theme::publication()
+            .marks()
+            .get_points()
+            .get_primary()
+            .clone()
+            .shape(crate::style::PointShape::Circle)?;
+        let explicit_points = crate::Theme::publication()
+            .marks()
+            .get_points()
+            .clone()
+            .primary(explicit_primary)?;
+        let explicit_marks = crate::Theme::publication()
+            .marks()
+            .clone()
+            .points(explicit_points)?;
+        let explicit_theme = crate::Theme::publication()
+            .customize()
+            .marks(explicit_marks)
+            .build()?;
+        let explicit_svg = svg_text(&base.theme(explicit_theme).render()?)?;
+        let explicit_markers = extract_marker_tags(&explicit_svg);
+        assert_eq!(explicit_markers.len(), 8);
+        assert!(
+            explicit_markers.iter().all(|(tag, _)| tag == "circle"),
+            "explicit theme point_shape must suppress automatic shapes: {explicit_markers:?}"
+        );
+
+        // Categorical point_color also applies auxiliary shapes to both marks and legend swatches.
+        let point_color_svg = svg_text(
+            &Plot::scatter(
+                NumericValues::new("x", [1., 2., 3., 4.]),
+                NumericValues::new("y", [1., 2., 3., 4.]),
+            )
+            .point_color(crate::scales::ColorChannel::Categorical(
+                CategoryValues::new("cat", ["A", "B", "C", "D"])?,
+            ))
+            .size(640, 440)
+            .render()?,
+        )?;
+        let pc_markers = extract_marker_tags(&point_color_svg);
+        assert_eq!(pc_markers.len(), 8);
+        assert_eq!(pc_markers[0].0, "circle");
+        assert_eq!(pc_markers[1].0, "polygon");
+        assert_eq!(pc_markers[2].0, "polygon");
+        assert_eq!(pc_markers[3].0, "polygon");
+        assert_eq!(&pc_markers[0..4], &pc_markers[4..8]);
+        Ok(())
+    }
+
+    fn contrast_against_white_and_band(hex: &str, band_alpha: f64) -> (f64, f64) {
+        let rgb = parse_hex_rgb(hex).expect("hex color");
+        let fg = [
+            f64::from(rgb.red()) / 255.0,
+            f64::from(rgb.green()) / 255.0,
+            f64::from(rgb.blue()) / 255.0,
+        ];
+        let white = [1.0, 1.0, 1.0];
+        let band = [
+            fg[0] * band_alpha + white[0] * (1.0 - band_alpha),
+            fg[1] * band_alpha + white[1] * (1.0 - band_alpha),
+            fg[2] * band_alpha + white[2] * (1.0 - band_alpha),
+        ];
+        let srgb_lum = |c: [f64; 3]| {
+            let lin = |v: f64| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+        };
+        let ratio = |a: [f64; 3], b: [f64; 3]| {
+            let (la, lb) = (srgb_lum(a), srgb_lum(b));
+            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+        };
+        (ratio(fg, white), ratio(fg, band))
+    }
+
+    #[test]
+    fn line_with_band_assigns_auxiliary_patterns_meets_contrast_and_respects_explicit_pattern(
+    ) -> Result<()> {
+        let make_line = || -> Result<_> {
+            Ok(Plot::line(
+                NumericValues::new("x", [1., 2., 3., 1., 2., 3., 1., 2., 3.]),
+                NumericValues::new("y", [2., 3., 4., 3., 4., 5., 4., 5., 6.]),
+            )
+            .band(crate::spec::Bounds::new(
+                NumericValues::new("lo", [1.5, 2.5, 3.5, 2.5, 3.5, 4.5, 3.5, 4.5, 5.5]),
+                NumericValues::new("hi", [2.5, 3.5, 4.5, 3.5, 4.5, 5.5, 4.5, 5.5, 6.5]),
+            ))
+            .hue(CategoryValues::new(
+                "series",
+                ["S1", "S1", "S1", "S2", "S2", "S2", "S3", "S3", "S3"],
+            )?)
+            .size(700, 440))
+        };
+
+        let auto_svg = svg_text(&make_line()?.render()?)?;
+        let doc = roxmltree::Document::parse(&auto_svg).expect("SVG parses");
+        let polylines: Vec<(String, Option<String>)> = doc
+            .descendants()
+            .filter(|node| node.has_tag_name("polyline") || node.has_tag_name("line"))
+            .filter_map(|node| {
+                let stroke = node.attribute("stroke")?.to_owned();
+                let width: f64 = node.attribute("stroke-width")?.parse().ok()?;
+                (width >= 1.5).then(|| {
+                    (
+                        stroke,
+                        node.attribute("stroke-dasharray").map(str::to_owned),
+                    )
+                })
+            })
+            .collect();
+        // 3 curves + 3 legend line handles = 6 strokes.
+        assert_eq!(polylines.len(), 6, "unexpected strokes: {polylines:?}");
+        assert_eq!(polylines[0].1, None);
+        assert!(polylines[1].1.is_some());
+        assert!(polylines[2].1.is_some());
+        assert_ne!(polylines[1].1, polylines[2].1);
+        assert_eq!(&polylines[0..3], &polylines[3..6]);
+
+        let theme = crate::Theme::publication().resolve()?;
+        let band_alpha = theme
+            .marks
+            .get_fills()
+            .get_bands()
+            .get_line_band()
+            .get_fill_alpha();
+        for (hex, _) in &polylines[0..3] {
+            let (outside, inside) = contrast_against_white_and_band(hex, band_alpha);
+            assert!(
+                outside >= 3.0 && inside >= 3.0,
+                "line color {hex} failed 3:1 contrast: outside={outside:.3}, inside={inside:.3}"
+            );
+        }
+
+        let explicit_series = crate::Theme::publication()
+            .marks()
+            .get_data_lines()
+            .get_series_line()
+            .clone()
+            .pattern(crate::style::LinePattern::Solid)?;
+        let explicit_lines = crate::Theme::publication()
+            .marks()
+            .get_data_lines()
+            .clone()
+            .series_line(explicit_series)?;
+        let explicit_marks = crate::Theme::publication()
+            .marks()
+            .clone()
+            .data_lines(explicit_lines)?;
+        let explicit_theme = crate::Theme::publication()
+            .customize()
+            .marks(explicit_marks)
+            .build()?;
+        let explicit_svg = svg_text(&make_line()?.theme(explicit_theme).render()?)?;
+        let explicit_doc = roxmltree::Document::parse(&explicit_svg).expect("SVG parses");
+        let dashed_series = explicit_doc
+            .descendants()
+            .filter(|node| node.has_tag_name("polyline") || node.has_tag_name("line"))
+            .filter(|node| {
+                node.attribute("stroke-width")
+                    .and_then(|w| w.parse::<f64>().ok())
+                    .is_some_and(|w| w >= 1.5)
+                    && node.attribute("stroke-dasharray").is_some()
+            })
+            .count();
+        assert_eq!(
+            dashed_series, 0,
+            "explicit theme line_pattern must suppress automatic dash patterns"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn faceted_scatter_preserves_identical_slot_color_and_auxiliary_shape_with_empty_facet(
+    ) -> Result<()> {
+        use crate::layout::{FacetEmpty, FacetSpec};
+
+        // 2x2 grid with ("N","b") empty; ("N","a") has A,B,C,D; ("S","a") has only B (slot 1 -> polygon);
+        // ("S","b") has only A (slot 0 -> circle) and C (slot 2 -> polygon).
+        let split = FacetSpec::grid(
+            CategoryValues::new("row", ["N", "N", "N", "N", "S", "S", "S"])?,
+            CategoryValues::new("col", ["a", "a", "a", "a", "a", "b", "b"])?,
+        )?
+        .empty(FacetEmpty::Keep);
+        let svg = svg_text(
+            &Plot::scatter(
+                NumericValues::new("x", [1., 2., 3., 4., 1., 1., 2.]),
+                NumericValues::new("y", [1., 2., 3., 4., 1., 1., 2.]),
+            )
+            .hue(CategoryValues::new(
+                "cat",
+                ["A", "B", "C", "D", "B", "A", "C"],
+            )?)
+            .facet(split)
+            .size(1000, 720)
+            .render()?,
+        )?;
+        let markers = extract_marker_tags(&svg);
+        // 7 scatter marks + 4 single merged legend glyphs = 11 markers (no second legend section!).
+        assert_eq!(markers.len(), 11, "markers: {markers:?}");
+        // First 4 entries are either ("N","a") or the merged legend: slots 0..4 = A, B, C, D.
+        let slot_a = &markers[0];
+        let slot_b = &markers[1];
+        let slot_c = &markers[2];
+        let slot_d = &markers[3];
+        assert_eq!(slot_a.0, "circle");
+        assert_eq!(slot_b.0, "polygon");
+        assert_eq!(slot_c.0, "polygon");
+        assert_eq!(slot_d.0, "polygon");
+        // Every occurrence across all occupied facets ("N","a"), ("S","a"), ("S","b") and the
+        // merged legend preserves the exact slot -> (color, shape) mapping:
+        // A appears 3 times, B 3 times, C 3 times, D 2 times.
+        assert_eq!(markers.iter().filter(|m| *m == slot_a).count(), 3);
+        assert_eq!(markers.iter().filter(|m| *m == slot_b).count(), 3);
+        assert_eq!(markers.iter().filter(|m| *m == slot_c).count(), 3);
+        assert_eq!(markers.iter().filter(|m| *m == slot_d).count(), 2);
         Ok(())
     }
 }

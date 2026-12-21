@@ -141,6 +141,7 @@ impl AlphaBindings {
 pub(crate) enum StyleBinding {
     Role(MarkStyleRole),
     InteractionGroup { field: RawField, value: RawCategory },
+    HueAuxiliary { field: RawField, value: RawCategory },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -177,6 +178,8 @@ pub(crate) enum StyleExplanation {
     Constant,
     ExplainedGroup,
     NeutralizedGroup,
+    ExplainedHueAuxiliary,
+    NeutralizedHueAuxiliary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,6 +469,52 @@ impl GuideSourceKey {
         Ok(self)
     }
 
+    fn hue_identity(&self) -> Result<(&RawField, &RawCategory)> {
+        match &self.identity {
+            GuideEntryIdentity::Category { field, value } => Ok((field, value)),
+            GuideEntryIdentity::Pair {
+                hue_field,
+                hue_value,
+                ..
+            } => Ok((hue_field, hue_value)),
+            _ => Err(invalid(
+                "hue auxiliary style requires a raw categorical hue identity",
+            )),
+        }
+    }
+
+    pub(crate) fn with_hue_auxiliary_point_shape(mut self) -> Result<Self> {
+        let (field, value) = self.hue_identity()?;
+        if self.key.point.is_some()
+            && !matches!(
+                self.mapping.style_bindings.point_shape,
+                Some(StyleBinding::InteractionGroup { .. })
+            )
+        {
+            self.mapping.style_bindings.point_shape = Some(StyleBinding::HueAuxiliary {
+                field: field.clone(),
+                value: value.clone(),
+            });
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn with_hue_auxiliary_line_pattern(mut self) -> Result<Self> {
+        let (field, value) = self.hue_identity()?;
+        if self.key.line.is_some()
+            && !matches!(
+                self.mapping.style_bindings.line_pattern,
+                Some(StyleBinding::InteractionGroup { .. })
+            )
+        {
+            self.mapping.style_bindings.line_pattern = Some(StyleBinding::HueAuxiliary {
+                field: field.clone(),
+                value: value.clone(),
+            });
+        }
+        Ok(self)
+    }
+
     pub(super) fn validate(&self, plot: &PlotDescription) -> Result<()> {
         let paints = &self.mapping.paint_bindings;
         let styles = &self.mapping.style_bindings;
@@ -626,24 +675,46 @@ impl GuideSourceKey {
             ("point shape", &styles.point_shape),
             ("line pattern", &styles.line_pattern),
         ] {
-            if let Some(StyleBinding::InteractionGroup { field, value }) = binding {
-                let valid = match (&self.mapping.encoding, &self.identity) {
-                    (
-                        GuideEncoding::Joint { field: expected },
-                        GuideEntryIdentity::Category { value: raw, .. },
-                    ) => field == expected && value == raw,
-                    (
-                        GuideEncoding::IndependentPair { group, .. },
-                        GuideEntryIdentity::Pair { group_value, .. },
-                    ) => field == group && value == group_value,
-                    _ => false,
-                };
-                if !valid {
-                    return Err(invalid(&format!(
-                        "{slot} maps a different raw group identity"
-                    )));
+            match binding {
+                Some(StyleBinding::InteractionGroup { field, value }) => {
+                    let valid = match (&self.mapping.encoding, &self.identity) {
+                        (
+                            GuideEncoding::Joint { field: expected },
+                            GuideEntryIdentity::Category { value: raw, .. },
+                        ) => field == expected && value == raw,
+                        (
+                            GuideEncoding::IndependentPair { group, .. },
+                            GuideEntryIdentity::Pair { group_value, .. },
+                        ) => field == group && value == group_value,
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(invalid(&format!(
+                            "{slot} maps a different raw group identity"
+                        )));
+                    }
+                    group_style = true;
                 }
-                group_style = true;
+                Some(StyleBinding::HueAuxiliary { field, value }) => {
+                    let valid = match &self.identity {
+                        GuideEntryIdentity::Category {
+                            field: expected,
+                            value: raw,
+                        } => field == expected && value == raw,
+                        GuideEntryIdentity::Pair {
+                            hue_field,
+                            hue_value,
+                            ..
+                        } => field == hue_field && value == hue_value,
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(invalid(&format!(
+                            "{slot} maps a different raw hue identity"
+                        )));
+                    }
+                }
+                _ => {}
             }
         }
         if matches!(self.mapping.encoding, GuideEncoding::IndependentPair { .. }) && !group_style {
