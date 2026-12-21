@@ -3,6 +3,18 @@
 
 use crate::{scales::ContinuousColorScale, theme::ContinuousColorRole, Error, Result};
 
+/// A declaration without a gradient leaves that part of its mapping to the
+/// mounted appearance. Every other constraint is already known.
+pub(super) fn check_declarations(a: &ContinuousColorScale, b: &ContinuousColorScale) -> Result<()> {
+    if !a.compatible_mapping_declarations(b) {
+        return Err(Error::Data(
+            "full scale_group requires identical continuous color scale kind, gradient, normalization, extremes, and alpha_range; use ScaleShare::Domain to share only the numeric domain"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct ContinuousMapping {
     area: Option<ContinuousColorScale>,
@@ -38,6 +50,9 @@ impl ContinuousMapping {
                 if !same_mapping(&inherited, &explicit)? {
                     return Err(incompatible());
                 }
+                // An authored constraint still locks the shared definition
+                // when it happens to match the inherited palette.
+                return Ok(explicit);
             }
             return Ok(inherited);
         }

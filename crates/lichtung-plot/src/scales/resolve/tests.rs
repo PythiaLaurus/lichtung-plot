@@ -102,6 +102,66 @@ impl ColorGraph {
     }
 }
 
+fn check_full_declarations(
+    inherited: &ContinuousColorScale,
+    explicit: &ContinuousColorScale,
+    different: &ContinuousColorScale,
+) -> Result<()> {
+    let key = primary(ScaleChannel::PointColor);
+    let read = |occurrence, selection: &ContinuousColorScale, unit| {
+        member(occurrence, key.clone(), (1., 20.), selection, unit)
+    };
+    let inheriting = read(0, inherited, "°C")?;
+    let authored = read(1, explicit, "°C")?;
+    let other = read(2, different, "°C")?;
+    let pair = |left, right| (ScaleShare::Full, vec![left, right]);
+
+    let declared = reconcile_resolved_groups(vec![pair(inheriting.clone(), authored.clone())])?;
+    assert_eq!(declared.numeric_domain(1, &key), Some((1., 20.)));
+    assert!(declared.continuous_scales.is_empty());
+
+    // Two authored constraints still have to agree when an inheriting
+    // participant connects the declarations.
+    let error = reconcile_resolved_groups(vec![
+        pair(inheriting.clone(), authored.clone()),
+        pair(inheriting.clone(), other),
+    ])
+    .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("requires identical continuous color scale"));
+
+    for conflicting in [
+        explicit.clone().normalization(Normalization::log(10.)?)?,
+        explicit.clone().alpha_range(Some((0.5, 1.)))?,
+        explicit.clone().tick_count(4)?,
+        ContinuousColorScale::diverging(5., None, None)?,
+    ] {
+        let error =
+            reconcile_resolved_groups(vec![pair(inheriting.clone(), read(1, &conflicting, "°C")?)])
+                .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("requires identical continuous color scale"));
+    }
+    let error =
+        reconcile_resolved_groups(vec![pair(inheriting, read(1, explicit, "°F")?)]).unwrap_err();
+    assert!(error.to_string().contains("conflicting units"));
+
+    let a = inherited
+        .clone()
+        .domain(Some(ColorDomain::exact(1., 18.)?))?;
+    let b = explicit
+        .clone()
+        .domain(Some(ColorDomain::exact(3., 18.)?))?;
+    let error =
+        reconcile_resolved_groups(vec![pair(read(0, &a, "°C")?, read(1, &b, "°C")?)]).unwrap_err();
+    assert!(error.to_string().contains("conflicting explicit domains"));
+    let error = reconcile_resolved_groups(vec![pair(authored.clone(), authored)]).unwrap_err();
+    assert!(error.to_string().contains("repeats resolved member"));
+    Ok(())
+}
+
 #[test]
 fn continuous_graph_propagates_domains_and_mappings_by_scoped_identity() -> Result<()> {
     let theme = crate::Theme::publication();
@@ -137,6 +197,16 @@ fn continuous_graph_propagates_domains_and_mappings_by_scoped_identity() -> Resu
             &graph.red
         );
         assert_ne!(full.full_groups[&occurrence][key], full.full_groups[&1][&c]);
+    }
+
+    let explicit =
+        ContinuousColorScale::sequential(graph.point.get_sequential_gradient().cloned(), None)?;
+    check_full_declarations(&default, &explicit, &graph.red)?;
+    let locked = graph.resolve(ScaleShare::Full, &explicit, "°C", (5., 20.))?;
+    for (occurrence, key) in [(0, &a), (1, &b), (1, &c)] {
+        let selected = locked.continuous_scales[&occurrence][key].as_ref();
+        assert_eq!(selected, &explicit);
+        assert_eq!(selected.resolved_default_role(), None);
     }
 
     let domain = graph.resolve(ScaleShare::Domain, &graph.red, "°F", (41., 68.))?;

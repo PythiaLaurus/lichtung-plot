@@ -1095,15 +1095,7 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
         (
             ScaleDescriptor::ContinuousColor { scale: sa, .. },
             ScaleDescriptor::ContinuousColor { scale: sb, .. },
-        ) => {
-            if sa.without_domain() != sb.without_domain() {
-                return Err(Error::Data(
-                    "full scale_group requires identical continuous color scale kind, gradient, normalization, extremes, and alpha_range; use ScaleShare::Domain to share only the numeric domain"
-                        .into(),
-                ));
-            }
-            Ok(())
-        }
+        ) => super::color_plan::check_declarations(sa, sb),
         (
             ScaleDescriptor::CategoricalColor { scale: sa, .. },
             ScaleDescriptor::CategoricalColor { scale: sb, .. },
@@ -1497,8 +1489,8 @@ fn reconcile_groups(
             if guide {
                 guide_keys.insert(gkey.clone());
             }
-            if mounted {
-                if let ScaleDescriptor::ContinuousColor { scale, .. } = &res.descriptor {
+            if let ScaleDescriptor::ContinuousColor { scale, .. } = &res.descriptor {
+                if mounted || (share == ScaleShare::Full && scale.has_gradient()) {
                     continuous
                         .entry(gkey.clone())
                         .or_insert_with(|| scale.clone());
@@ -1506,9 +1498,8 @@ fn reconcile_groups(
             }
             resolved_members.push((gkey, res.descriptor));
         }
-        // Output-definition compatibility is transitive equality; optional unit,
-        // explicit-domain and categorical-mapping constraints are aggregated over
-        // the complete connected classes below instead of pair-wise here.
+        // Fixed definitions agree pair-wise; mapping choices and optional
+        // constraints are also checked over their complete connected classes.
         let (first, canonical) = &resolved_members[0];
         for (key, member) in resolved_members.iter().skip(1) {
             crate::operation::check()?;
@@ -1685,9 +1676,26 @@ fn reconcile_groups(
         }
         out.categorical_full_groups = categorical_groups;
         let mut mappings = HashMap::<usize, super::color_plan::ContinuousMapping>::new();
-        for (i, key) in full_keys.iter().enumerate() {
-            if let Some(scale) = continuous.get(key) {
-                mappings.entry(dsu.find(i)).or_default().include(scale)?;
+        if mounted {
+            for (i, key) in full_keys.iter().enumerate() {
+                if let Some(scale) = continuous.get(key) {
+                    mappings.entry(dsu.find(i)).or_default().include(scale)?;
+                }
+            }
+        } else {
+            let mut declared = HashMap::new();
+            for (i, key) in full_keys.iter().enumerate() {
+                crate::operation::check()?;
+                if let Some(scale) = continuous.remove(key) {
+                    // An inherited member can connect two explicit declarations.
+                    // Validate the known gradients even through that bridge.
+                    let group = dsu.find(i);
+                    if let Some(previous) = declared.get(&group) {
+                        super::color_plan::check_declarations(previous, &scale)?;
+                    } else {
+                        declared.insert(group, scale);
+                    }
+                }
             }
         }
         let selected = mappings

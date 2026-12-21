@@ -148,7 +148,7 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         formatting::{NumericLabels, NumericRangeOrigin},
         guides::LegendPolicy,
         layout::RectRef,
-        scales::ScaleShare,
+        scales::{ContinuousColorScale, ScaleShare},
         NumericFormat,
     };
     use std::sync::{
@@ -184,11 +184,17 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
     let receiver = heat([41., 50.], "°F")?
         .scale_target_unit(ScaleChannel::FillColor, "°C")?
         .legend(LegendPolicy::Hidden);
+    let publication = lichtung_plot::Theme::publication();
+    let authored = ContinuousColorScale::sequential(
+        Some(publication.color_scales().get_sequential().clone()),
+        None,
+    )?;
+    let authored_heat = heat([5., 9.], "degC")?.continuous_color_scale(authored);
     let page = Canvas::grid(1, 3)?
         .size(1500, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, heat([1., 5.], "°C")?)?
-        .panel(0, 1, heat([5., 9.], "degC")?)?
+        .panel(0, 1, authored_heat)?
         .panel(0, 2, receiver)?
         .scale_group_channel_with(ScaleShare::Full, ScaleChannel::FillColor, [(0, 1), (0, 2)])?;
     let valid = LegendRef::group(LegendGroupKind::Colorbar)
