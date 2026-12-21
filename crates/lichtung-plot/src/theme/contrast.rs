@@ -307,7 +307,7 @@ fn channels(paint: Color) -> [u8; 3] {
     [paint.red(), paint.green(), paint.blue()]
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Background {
     linear: [f64; 3],
     encoded: [f64; 3],
@@ -320,6 +320,14 @@ impl Background {
             (1.0, _) => Self::solid(panel),
             (_, 1.0) => Self::solid(canvas).over(panel),
             _ => Self::solid(backdrop.into()).over(canvas).over(panel),
+        }
+    }
+
+    pub(super) fn known_surface(canvas: Color, panel: Color) -> Option<Self> {
+        match (panel.get_alpha(), canvas.get_alpha()) {
+            (1.0, _) => Some(Self::solid(panel)),
+            (_, 1.0) => Some(Self::solid(canvas).over(panel)),
+            _ => None,
         }
     }
 

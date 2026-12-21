@@ -440,7 +440,7 @@ const LIGHTNESS_BANDS: [f64; 16] = [
 ];
 const CHROMA_BANDS: [f64; 8] = [1.0, 0.75, 1.25, 0.5, 1.5, 0.25, 1.75, 0.0];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct PaletteCharacter {
     lightness: f64,
     chroma: f64,

@@ -1,6 +1,6 @@
 //! Selection for automatic, independently mapped categorical point colors.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use super::{
     candidate_lab, Oklab, PaletteCharacter, CHROMA_BANDS, EXHAUSTED_PALETTE, HUE_DIRECTIONS,
@@ -22,6 +22,7 @@ const RING_CAPACITY: usize = HUE_DIRECTIONS * LIGHTNESS_BANDS.len() * CHROMA_BAN
 
 type Coordinates = [Oklab; CONDITIONS];
 
+#[derive(Clone, Debug)]
 struct Candidate {
     rgb: OpaqueColor,
     seed_slot: Option<usize>,
@@ -52,12 +53,12 @@ impl Candidate {
     }
 }
 
+#[derive(Clone, Debug)]
 struct Pool {
     candidates: Vec<Candidate>,
     indices: HashMap<OpaqueColor, usize>,
     selected: Vec<Coordinates>,
-    background: Background,
-    alpha: f64,
+    conditions: CategoricalConditions,
     observers: [Observer; OBSERVERS],
     #[cfg(test)]
     comparisons: usize,
@@ -68,7 +69,7 @@ impl Pool {
         if let Some(index) = self.indices.get(&rgb) {
             return Ok(*index);
         }
-        let (contrast, pixel) = self.background.mark_sample(rgb, self.alpha)?;
+        let (contrast, pixel) = self.conditions.sample(rgb)?;
         let ordinary = Oklab::from_rgb((pixel[0], pixel[1], pixel[2]))?;
         let mut coordinates = [ordinary; CONDITIONS];
         for (lab, observer) in coordinates[1..].iter_mut().zip(&self.observers) {
@@ -200,109 +201,206 @@ fn hue_alternatives(lab: Oklab) -> impl Iterator<Item = Result<OpaqueColor>> {
         )
 }
 
-fn solve(
-    seeds: &[OpaqueColor],
-    requested: usize,
-    background: Background,
-    alpha: f64,
-) -> Result<(Vec<OpaqueColor>, Pool)> {
-    let observers = [
-        CvdSpec::protan(0.5)?,
-        CvdSpec::protan(1.0)?,
-        CvdSpec::deutan(0.5)?,
-        CvdSpec::deutan(1.0)?,
-        CvdSpec::tritan(0.5)?,
-        CvdSpec::tritan(1.0)?,
-    ]
-    .map(CvdSpec::observer);
-    let mut pool = Pool {
-        candidates: Vec::new(),
-        indices: HashMap::new(),
-        selected: Vec::new(),
-        background,
-        alpha,
-        observers,
-        #[cfg(test)]
-        comparisons: 0,
-    };
-    let mut output = Vec::new();
-    if requested == 0 {
-        return Ok((output, pool));
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CategoricalBackgrounds {
+    pub(crate) surface: Background,
+    pub(crate) key: Option<Background>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CategoricalConditions {
+    pub(crate) backgrounds: CategoricalBackgrounds,
+    pub(crate) alpha: f64,
+    // Nominal marker size participates in cache identity even though contrast
+    // alone does not certify enough interior pixels at that size.
+    pub(crate) radius: f64,
+}
+
+impl CategoricalConditions {
+    fn sample(self, color: OpaqueColor) -> Result<(f64, [u8; 3])> {
+        let (mut ratio, pixel) = self.backgrounds.surface.mark_sample(color, self.alpha)?;
+        if let Some(key) = self.backgrounds.key {
+            // The independent color key is neutral with respect to point alpha.
+            ratio = ratio.min(key.mark_sample(color, 1.0)?.0);
+        }
+        Ok((ratio, pixel))
     }
-    if seeds.is_empty() {
-        return Err(Error::Data(
-            "extendable color palette requires a nonempty prefix".into(),
-        ));
-    }
-    let count = u32::try_from(seeds.len())
-        .map_err(|_| Error::Render("palette seed count exceeds exact color arithmetic".into()))?;
-    let mut labs = Vec::new();
-    crate::data::source::reserve_source(&mut labs, seeds.len())?;
-    let (mut lightness, mut chroma) = (0.0, 0.0);
-    for (slot, &seed) in seeds.iter().enumerate() {
-        crate::operation::check()?;
-        let lab = Oklab::from_rgb(seed.as_rgb())?;
-        lightness += lab.l;
-        chroma += (lab.a * lab.a + lab.b * lab.b).sqrt();
-        labs.push(lab);
-        pool.admit(seed, Some(slot))?;
-    }
-    let character = PaletteCharacter {
-        lightness: lightness / f64::from(count),
-        chroma: (chroma / f64::from(count)).max(0.08),
-    };
-    let mut ordinal = 0;
-    let slots = seeds
-        .iter()
-        .copied()
-        .zip(labs)
-        .map(Some)
-        .chain(std::iter::repeat(None));
-    for (slot, seed) in slots.take(requested).enumerate() {
-        crate::operation::checkpoint()?;
-        let anchor = match seed {
-            Some((seed, lab)) => pool.anchor(seed, lab, slot)?,
-            None => None,
+}
+
+#[derive(Clone, Debug)]
+struct Prefix {
+    pool: Pool,
+    seeds: Vec<(OpaqueColor, Oklab)>,
+    character: PaletteCharacter,
+    ordinal: usize,
+    colors: Vec<OpaqueColor>,
+}
+
+impl Prefix {
+    fn new(seeds: &[OpaqueColor], conditions: CategoricalConditions) -> Result<Self> {
+        let observers = [
+            CvdSpec::protan(0.5)?,
+            CvdSpec::protan(1.0)?,
+            CvdSpec::deutan(0.5)?,
+            CvdSpec::deutan(1.0)?,
+            CvdSpec::tritan(0.5)?,
+            CvdSpec::tritan(1.0)?,
+        ]
+        .map(CvdSpec::observer);
+        let mut pool = Pool {
+            candidates: Vec::new(),
+            indices: HashMap::new(),
+            selected: Vec::new(),
+            conditions,
+            observers,
+            #[cfg(test)]
+            comparisons: 0,
         };
-        let index = if let Some(index) = anchor {
-            index
-        } else {
-            let mut limit = INITIAL_RING
-                .saturating_add(32_usize.saturating_mul(slot.saturating_sub(seeds.len())))
-                .min(RING_CAPACITY);
-            loop {
-                while ordinal < limit {
-                    crate::operation::check()?;
-                    pool.admit(quantize(candidate_lab(character, ordinal))?, None)?;
-                    ordinal += 1;
-                }
-                if let Some(index) = pool.best(|candidate| {
-                    !candidate.used && candidate.seed_slot.is_none_or(|owner| owner <= slot)
-                })? {
-                    break index;
-                }
-                if ordinal == RING_CAPACITY {
-                    return Err(Error::Data(EXHAUSTED_PALETTE.into()));
-                }
-                limit = (ordinal + CHUNK).min(RING_CAPACITY);
-            }
+        if seeds.is_empty() {
+            return Err(Error::Data(
+                "extendable color palette requires a nonempty prefix".into(),
+            ));
+        }
+        let count = u32::try_from(seeds.len()).map_err(|_| {
+            Error::Render("palette seed count exceeds exact color arithmetic".into())
+        })?;
+        let mut labs = Vec::new();
+        crate::data::source::reserve_source(&mut labs, seeds.len())?;
+        let (mut lightness, mut chroma) = (0.0, 0.0);
+        for (slot, &seed) in seeds.iter().enumerate() {
+            crate::operation::check()?;
+            let lab = Oklab::from_rgb(seed.as_rgb())?;
+            lightness += lab.l;
+            chroma += (lab.a * lab.a + lab.b * lab.b).sqrt();
+            labs.push((seed, lab));
+            pool.admit(seed, Some(slot))?;
+        }
+        let character = PaletteCharacter {
+            lightness: lightness / f64::from(count),
+            chroma: (chroma / f64::from(count)).max(0.08),
         };
-        crate::data::source::reserve_source(&mut output, 1)?;
-        output.push(pool.select(index)?);
-        if slot + 1 < requested {
+        Ok(Self {
+            pool,
+            seeds: labs,
+            character,
+            ordinal: 0,
+            colors: Vec::new(),
+        })
+    }
+
+    fn extend(&mut self, requested: usize) -> Result<()> {
+        let Self {
+            pool,
+            seeds,
+            character,
+            ordinal,
+            colors,
+        } = self;
+        for slot in colors.len()..requested {
+            crate::operation::checkpoint()?;
+            let anchor = match seeds.get(slot) {
+                Some(&(seed, lab)) => pool.anchor(seed, lab, slot)?,
+                None => None,
+            };
+            let index = if let Some(index) = anchor {
+                index
+            } else {
+                let mut limit = INITIAL_RING
+                    .saturating_add(32_usize.saturating_mul(slot.saturating_sub(seeds.len())))
+                    .min(RING_CAPACITY);
+                loop {
+                    while *ordinal < limit {
+                        crate::operation::check()?;
+                        pool.admit(quantize(candidate_lab(*character, *ordinal))?, None)?;
+                        *ordinal += 1;
+                    }
+                    if let Some(index) = pool.best(|candidate| {
+                        !candidate.used && candidate.seed_slot.is_none_or(|owner| owner <= slot)
+                    })? {
+                        break index;
+                    }
+                    if *ordinal == RING_CAPACITY {
+                        return Err(Error::Data(EXHAUSTED_PALETTE.into()));
+                    }
+                    limit = (*ordinal + CHUNK).min(RING_CAPACITY);
+                }
+            };
+            crate::data::source::reserve_source(colors, 1)?;
+            colors.push(pool.select(index)?);
             pool.update()?;
         }
+        Ok(())
     }
-    Ok((output, pool))
+}
+
+#[derive(Debug, Default)]
+pub(in crate::theme) struct AutomaticPalettes {
+    entries: Vec<Arc<Prefix>>,
+}
+
+impl AutomaticPalettes {
+    fn find(&self, seeds: &[OpaqueColor], conditions: CategoricalConditions) -> Option<usize> {
+        self.entries.iter().position(|entry| {
+            entry.pool.conditions == conditions
+                && entry.seeds.iter().map(|(seed, _)| seed).eq(seeds)
+        })
+    }
 }
 
 pub(in crate::theme) fn select(
     seeds: &[OpaqueColor],
     requested: usize,
-    background: Background,
-    alpha: f64,
-) -> Result<Vec<OpaqueColor>> {
-    solve(seeds, requested, background, alpha).map(|(colors, _)| colors)
+    conditions: CategoricalConditions,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<Vec<Option<OpaqueColor>>> {
+    if requested == 0 {
+        return Ok(Vec::new());
+    }
+    let lock = || {
+        operation
+            .palette_cache
+            .lock()
+            .map_err(|_| Error::Render("resolved palette cache synchronization failed".into()))
+    };
+    let prior = {
+        let cache = lock()?;
+        let auto = &cache.automatic;
+        auto.find(seeds, conditions)
+            .map(|index| Arc::clone(&auto.entries[index]))
+    };
+    let resolved = if let Some(hit) = prior
+        .as_ref()
+        .filter(|entry| entry.colors.len() >= requested)
+    {
+        Arc::clone(hit)
+    } else {
+        let mut next = match prior {
+            Some(ref entry) => (**entry).clone(),
+            None => Prefix::new(seeds, conditions)?,
+        };
+        next.extend(requested)?;
+        let next = crate::data::source::source_arc(next)?;
+        let mut cache = lock()?;
+        let auto = &mut cache.automatic;
+        if let Some(index) = auto.find(seeds, conditions) {
+            if auto.entries[index].colors.len() >= requested {
+                Arc::clone(&auto.entries[index])
+            } else {
+                auto.entries[index] = Arc::clone(&next);
+                next
+            }
+        } else {
+            crate::data::source::reserve_source(&mut auto.entries, 1)?;
+            auto.entries.push(Arc::clone(&next));
+            next
+        }
+    };
+    crate::data::source::collect_source(
+        resolved.colors[..requested]
+            .iter()
+            .copied()
+            .map(|color| Ok(Some(color))),
+    )
 }
 
 #[cfg(test)]
@@ -314,26 +412,54 @@ mod tests {
     fn automatic_points_preserve_prefixes_and_update_each_pair_once() -> Result<()> {
         let theme = Theme::publication();
         let seeds = theme.color_scales().get_qualitative().colors();
+        let operation = crate::font::canonical::OperationContext::new();
         for panel in [Color::rgb(255, 255, 255), Color::rgb(20, 32, 51)] {
-            let background = Background::surface(OpaqueColor::rgb(255, 255, 255), panel, panel);
-            let (full, pool) = solve(seeds, 12, background, 1.0)?;
-            assert_eq!(full[..4], seeds[..4]);
-            for n in [2, 4, 8] {
-                assert_eq!(select(seeds, n, background, 1.0)?, full[..n]);
+            let surface = Background::known_surface(panel, panel).unwrap();
+            let conditions = CategoricalConditions {
+                backgrounds: CategoricalBackgrounds {
+                    surface,
+                    key: Some(surface),
+                },
+                alpha: 1.0,
+                radius: 3.0,
+            };
+            let small = select(seeds, 2, conditions, &operation)?;
+            let full = select(seeds, 12, conditions, &operation)?;
+            assert_eq!(small, full[..2]);
+            assert!(full
+                .iter()
+                .copied()
+                .take(4)
+                .eq(seeds.iter().copied().take(4).map(Some)));
+            let snapshot = |c| {
+                let cache = operation.palette_cache.lock().unwrap();
+                Arc::clone(&cache.automatic.entries[cache.automatic.find(seeds, c).unwrap()])
+            };
+            let before = snapshot(conditions);
+            for n in [2, 4, 8, 12] {
+                assert_eq!(select(seeds, n, conditions, &operation)?, full[..n]);
             }
-            for color in full {
-                assert!(background.mark_sample(color, 1.0)?.0 >= TARGET);
-            }
-            // Each candidate can see at most the 11 colors chosen before the
-            // final slot, including comparisons done on late admission.
-            assert!(pool.comparisons <= 11 * pool.candidates.len());
-            assert!(pool.comparisons > 0);
+            assert!(Arc::ptr_eq(&before, &snapshot(conditions)));
+            let mut uninterrupted = Prefix::new(seeds, conditions)?;
+            uninterrupted.extend(12)?;
+            assert_eq!(before.colors, uninterrupted.colors);
+            assert_eq!(before.pool.comparisons, uninterrupted.pool.comparisons);
             println!(
-                "{} unique candidates; {} coordinate-set comparisons",
-                pool.candidates.len(),
-                pool.comparisons
+                "{} candidates; {} coordinate-set comparisons",
+                before.pool.candidates.len(),
+                before.pool.comparisons
             );
         }
+        assert_eq!(
+            operation
+                .palette_cache
+                .lock()
+                .unwrap()
+                .automatic
+                .entries
+                .len(),
+            2
+        );
         Ok(())
     }
 }

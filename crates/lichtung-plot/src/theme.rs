@@ -79,3 +79,5 @@ pub use value::ThemeBuilder;
 pub(crate) fn color_from_rgb((red, green, blue): (u8, u8, u8)) -> Color {
     OpaqueColor::rgb(red, green, blue).into()
 }
+
+pub(crate) use color::categorical::{CategoricalBackgrounds, CategoricalConditions};

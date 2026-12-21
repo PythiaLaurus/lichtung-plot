@@ -971,7 +971,7 @@ fn prepare_overlay_registration<'src>(
     appearance: ResolvedTheme,
     rows: RowSelection,
     operation: &OperationContext,
-    background: Option<crate::theme::contrast::Background>,
+    background: Option<crate::theme::CategoricalBackgrounds>,
     channel_guides_visible: bool,
 ) -> Result<PreparedScientificOverlay<'src>> {
     #[cfg(test)]
@@ -1169,7 +1169,8 @@ pub(crate) fn prepare_panel_scientific_overlays(
             && !panel.source.has_element_root()
             && !sci.from_read_element
             && !matches!(panel.source.kind(), PlotKind::Drawing | PlotKind::Table))
-        .then(|| panel.appearance.structural_background());
+        .then(|| panel.appearance.categorical_backgrounds())
+        .flatten();
         let channel_guides_visible = sci.source.kind() == PlotKind::Scatter
             && crate::orchestrator::registration::channel_guides_visible(panel)
             && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)

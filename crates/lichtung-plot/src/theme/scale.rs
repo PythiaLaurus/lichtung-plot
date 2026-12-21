@@ -132,6 +132,7 @@ impl ContinuousColorScale {
 #[derive(Debug, Default)]
 pub(crate) struct PaletteCache {
     entries: Vec<CachedPalette>,
+    pub(super) automatic: super::color::categorical::AutomaticPalettes,
 }
 
 #[derive(Debug)]
@@ -278,19 +279,17 @@ impl CategoryColors {
     pub(crate) fn automatic_point_colors(
         domain: &crate::data::category::CategoryDomain,
         palette: &QualitativePalette,
-        background: super::contrast::Background,
-        alpha: f64,
+        conditions: super::CategoricalConditions,
+        operation: &OperationContext,
     ) -> Result<Self, Error> {
         let identities =
             crate::data::source::collect_source(domain.ordered.iter().cloned().map(Ok))?;
         let colors = super::color::categorical::select(
             palette.colors(),
             identities.len(),
-            background,
-            alpha,
+            conditions,
+            operation,
         )?;
-        let colors =
-            crate::data::source::collect_source(colors.into_iter().map(|color| Ok(Some(color))))?;
         Self::with_colors(identities, colors)
     }
 

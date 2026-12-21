@@ -501,6 +501,18 @@ impl ResolvedTheme {
         )
     }
 
+    /// The independent channel key is drawn outside the panel, on the canvas.
+    /// A planning backdrop is not evidence for an externally composited page.
+    pub(crate) fn categorical_backgrounds(&self) -> Option<super::CategoricalBackgrounds> {
+        let canvas = self
+            .canvas_surface_override
+            .unwrap_or(self.surfaces.get_canvas_root());
+        let surface =
+            super::contrast::Background::known_surface(canvas, self.surfaces.get_plot_panel())?;
+        let key = super::contrast::Background::known_surface(canvas, Color::TRANSPARENT);
+        Some(super::CategoricalBackgrounds { surface, key })
+    }
+
     /// Prepare complete text candidates over the owner-local panel and actual canvas.
     pub(crate) fn text_contrast(&self) -> Result<super::contrast::TextContrast<'_>, Error> {
         self.text_contrast_over(self)

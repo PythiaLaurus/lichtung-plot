@@ -612,10 +612,10 @@ fn primary_category_rows<'a>(panel: &'a PlotRegistrationBuild<'_>) -> CategoryRo
 }
 
 /// The opaque RGB lookup default belongs to the native Scatter. Do not train
-/// on row-dependent alpha, exact style edits, or role alpha whose categorical
-/// consumption is not yet guaranteed by the renderer.
+/// on row-dependent alpha, data-sized marks, or exact style edits.
 fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
     if !matches!(panel.family, Some(PreparedFamily::Scatter(_)))
+        || panel.source.point_size_spec().is_some()
         || crate::elements::ops::has_any_primary_overrides(panel.source)
     {
         return None;
@@ -633,7 +633,8 @@ fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
         .get_points()
         .get_primary()
         .lookup_rgb_alpha();
-    (encoding.is_theme() && role.is_none_or(|alpha| alpha >= 1.0)).then_some(1.0)
+    let alpha = role.unwrap_or(1.0);
+    (encoding.is_theme() && alpha > 0.0).then_some(alpha)
 }
 
 #[expect(
@@ -648,7 +649,7 @@ fn prepare_category_channel(
     layer_scale: Option<&CategoricalColorScale>,
     labels_needed: bool,
     operation: &OperationContext,
-    background: Option<crate::theme::contrast::Background>,
+    background: Option<crate::theme::CategoricalBackgrounds>,
 ) -> Result<Arc<PreparedCategoryChannel>> {
     let field = cats.raw_field();
     let members = collect_local_category_members(panel.source, cats, rows)?;
@@ -696,13 +697,33 @@ fn prepare_category_channel(
                 .qualitative
                 .is_some()
             && palette.capacity() == crate::theme::PaletteCapacity::Extendable;
-        let conditions = if automatic {
-            background.zip(automatic_point_alpha(panel))
-        } else {
-            None
-        };
-        if let Some((background, alpha)) = conditions {
-            CategoryColors::automatic_point_colors(&projected, palette, background, alpha)?
+        let conditions = background
+            .filter(|background| automatic && (!labels_needed || background.key.is_some()))
+            .zip(automatic_point_alpha(panel));
+        if let Some((mut backgrounds, alpha)) = conditions {
+            if !labels_needed {
+                backgrounds.key = None;
+            }
+            let radius = panel.source.point_size_fixed_spec().unwrap_or_else(|| {
+                f64::from(
+                    panel
+                        .appearance
+                        .marks
+                        .get_points()
+                        .get_radii()
+                        .get_scatter(),
+                )
+            });
+            CategoryColors::automatic_point_colors(
+                &projected,
+                palette,
+                crate::theme::CategoricalConditions {
+                    backgrounds,
+                    alpha,
+                    radius,
+                },
+                operation,
+            )?
         } else {
             CategoryColors::resolve_domain_active(&projected, active, palette, selected, operation)?
         }
@@ -777,15 +798,15 @@ pub(crate) fn prepare_panel_categorical_colors(
     panel: &mut PlotRegistrationBuild<'_>,
     operation: &OperationContext,
 ) -> Result<()> {
-    let background = panel.appearance.structural_background();
+    let background = panel.appearance.categorical_backgrounds();
     let guides_visible = channel_guides_visible(panel);
-    prepare_panel_categorical_colors_over(panel, operation, Some(background), guides_visible)
+    prepare_panel_categorical_colors_over(panel, operation, background, guides_visible)
 }
 
 pub(crate) fn prepare_panel_categorical_colors_over(
     panel: &mut PlotRegistrationBuild<'_>,
     operation: &OperationContext,
-    background: Option<crate::theme::contrast::Background>,
+    background: Option<crate::theme::CategoricalBackgrounds>,
     primary_key_visible: bool,
 ) -> Result<()> {
     let binding_colors = prepare_binding_colors(panel, operation)?;
