@@ -2117,10 +2117,12 @@ mod tests {
 
     #[test]
     fn triangular_marker_ink_is_asymmetric_about_the_data_point() -> Result<(), Error> {
-        let half_width = 2.0 * 3.0_f64.sqrt();
+        let circumradius = 4.0 * PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE;
+        let half_width = 0.5 * 3.0_f64.sqrt() * circumradius;
+        let base_offset = 0.5 * circumradius;
         for (shape, bottom, top) in [
-            (PointShape::TriangleUp, -2., 4.),
-            (PointShape::TriangleDown, -4., 2.),
+            (PointShape::TriangleUp, -base_offset, circumradius),
+            (PointShape::TriangleDown, -circumradius, base_offset),
         ] {
             let bounds = point_ink_bounds(&PointStyle {
                 color: Color::rgb(20, 30, 40),
@@ -2179,13 +2181,32 @@ mod tests {
                 assert!(point_ink_bounds(&transparent)?.is_none(), "{shape:?}");
             }
         }
-        // HollowCircle and HollowSquare at r=4 match filled Circle/Square outer box [-4, 4].
-        for shape in [PointShape::HollowCircle, PointShape::HollowSquare] {
-            let bounds = point_ink_bounds(&without_outline(shape.clone(), 4))?.unwrap();
-            assert!((bounds.left + 4.0).abs() < 0.002, "{shape:?}");
-            assert!((bounds.right - 4.0).abs() < 0.002, "{shape:?}");
-            assert!((bounds.bottom + 4.0).abs() < 0.002, "{shape:?}");
-            assert!((bounds.top - 4.0).abs() < 0.002, "{shape:?}");
+        // Hollow shapes at r=4 match their filled optical twins:
+        // Circle [-4.0, 4.0], Square [-3.6, 3.6], Diamond [-4.8, 4.8], TriangleUp (rc=5.4).
+        for (hollow, filled) in [
+            (PointShape::HollowCircle, PointShape::Circle),
+            (PointShape::HollowSquare, PointShape::Square),
+            (PointShape::HollowDiamond, PointShape::Diamond),
+            (PointShape::HollowTriangleUp, PointShape::TriangleUp),
+        ] {
+            let hollow_bounds = point_ink_bounds(&without_outline(hollow.clone(), 4))?.unwrap();
+            let filled_bounds = point_ink_bounds(&without_outline(filled.clone(), 4))?.unwrap();
+            assert!(
+                (hollow_bounds.left - filled_bounds.left).abs() < 0.01,
+                "{hollow:?} vs {filled:?}"
+            );
+            assert!(
+                (hollow_bounds.right - filled_bounds.right).abs() < 0.01,
+                "{hollow:?} vs {filled:?}"
+            );
+            assert!(
+                (hollow_bounds.bottom - filled_bounds.bottom).abs() < 0.01,
+                "{hollow:?} vs {filled:?}"
+            );
+            assert!(
+                (hollow_bounds.top - filled_bounds.top).abs() < 0.01,
+                "{hollow:?} vs {filled:?}"
+            );
         }
         // Plus at r=4 (stroke_w=1.5) spans [-4.75, 4.75].
         let plus = point_ink_bounds(&without_outline(PointShape::Plus, 4))?.unwrap();

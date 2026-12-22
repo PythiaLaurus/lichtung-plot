@@ -352,16 +352,22 @@ Built-in variants cover three orthogonal topological families:
 - Hollow closed shapes: `HollowCircle`, `HollowSquare`, `HollowTriangleUp`,
   and `HollowDiamond` (`"hollow_circle"`, `"hollow_square"`,
   `"hollow_triangle_up"`, `"hollow_diamond"`).
-`Path(Path2D)` remains the custom vector alternative. Filled built-in shapes
-fit the nominal radius `r`: a circle of radius `r`, a square of half-side `r`,
-and diamonds or equilateral triangles centered on the marker position with
-axial or circumradius `r`, oriented upward or downward for the two triangles.
+`Path(Path2D)` remains the custom vector alternative. Built-in shapes use
+equal-optical-weight outer extents relative to nominal radius `r`, aligned
+between filled and hollow twins: `Circle`/`HollowCircle` use outer radius
+`1.00 * r`, `Square`/`HollowSquare` use outer half-side `0.90 * r`,
+`Diamond`/`HollowDiamond` use outer axial half-extent `1.20 * r`, and
+`TriangleUp`/`TriangleDown`/`HollowTriangleUp` use outer circumradius
+`1.35 * r` (height `2.025 * r` matching circle diameter `2.0 * r`), oriented
+upward or downward for the two triangles.
 Open stroke and hollow built-in shapes render with `fill="none"`, stroke in the
 marker's category color at width `max(1.5, 0.30 * r)` CSS px (`0` when `r = 0`),
 and omit the backdrop-colored `PointOutline` halo. Open strokes use arm
 half-length `r` with round line caps; hollow contours inset their stroke
-centerlines so outer footprints balance filled shapes while keeping visibly
-hollow interiors even at `r = 3–4` CSS px. Built-in markers share center-indexed
+centerlines from those exact outer extents (`Circle`: `(r - 0.5w).max(0.5r)`,
+`Square`: `(0.90r - 0.5w).max(0.5r)`, `Diamond`: `(1.20r - w/sqrt(2)).max(0.5r)`,
+`TriangleUp`: `(1.35r - w).max(0.55r)`) so outer footprints match their filled
+twins while keeping visibly hollow interiors even at `r = 3–4` CSS px. Built-in markers share center-indexed
 canonical geometry (`16 B/pt`) through plots, legends, picking, ink bounds,
 frozen output and export; custom paths retain their existing normalization.
 Automatic categorical scatter auxiliary shape assignment cycles 11
@@ -461,8 +467,9 @@ waterfall bars and their automatic swatches use no authored outline unless
 selected. When categorical bar, horizontal-bar, stacked-bar or
 stacked-horizontal-bar plots activate automatic auxiliary hatching, slots
 cycle 6 low-frequency anti-Moiré area patterns (`Solid`, `DiagonalUp`
-`45°/8px/1.5px`, `DiagonalDown` `135°/8px/1.5px`, `Horizontal` `0°/7px/1.5px`,
-`Vertical` `90°/7px/1.5px`, and `WideDiagonal` `45°/12px/3.2px`) with an
+`45°/7.5px/1.2px`, `DiagonalDown` `135°/7.5px/1.2px`, `Horizontal`
+`0°/6.5px/1.2px`, `Vertical` `90°/6.5px/1.2px`, and `WideDiagonal`
+`45°/8.5px/2.0px`) with an
 adaptive same-hue hatch line color stepped in OKLab (lighter when `L <= 0.52`,
 darker when `L > 0.52`) until luminance contrast against the base bar RGB
 clears `>= 3.0:1`, rendered natively through `Paint::Hatch` across SVG, PDF,

@@ -405,13 +405,43 @@ fn eleven_orthogonal_shapes_render_svg_pdf_png_pgf_ps_recipe_and_fast_path() -> 
     }
 
     // 4. Picking geometry: hollow markers miss their hollow interior center and hit their stroked rim;
-    //    open stroke markers hit their center/arms and miss open quadrants.
+    //    open stroke markers hit their center/arms and miss open quadrants. Also verify filled vs hollow
+    //    outer extents match for equal optical weight and hollow interiors stay open at r = 3 px.
+    for radius in [3.0_f64, 4.0, 6.0] {
+        assert!(
+            (marker_outer_radius(&PointShape::Circle, radius, 0.0).unwrap()
+                - marker_outer_radius(&PointShape::HollowCircle, radius, 0.0).unwrap())
+            .abs()
+                < 1e-9
+        );
+        assert!(
+            (marker_outer_radius(&PointShape::Square, radius, 0.0).unwrap()
+                - marker_outer_radius(&PointShape::HollowSquare, radius, 0.0).unwrap())
+            .abs()
+                < 1e-9
+        );
+        assert!(
+            (marker_outer_radius(&PointShape::Diamond, radius, 0.0).unwrap()
+                - marker_outer_radius(&PointShape::HollowDiamond, radius, 0.0).unwrap())
+            .abs()
+                < 1e-9
+        );
+        assert!(
+            (marker_outer_radius(&PointShape::TriangleUp, radius, 0.0).unwrap()
+                - marker_outer_radius(&PointShape::HollowTriangleUp, radius, 0.0).unwrap())
+            .abs()
+                < 1e-9
+        );
+        let w = PointShape::builtin_stroke_width(radius);
+        assert!(PointShape::hollow_square_half_side(radius) - 0.5 * w >= 1.0);
+        assert!(PointShape::hollow_triangle_up_circumradius(radius) - w >= 1.0);
+    }
     let center = [Point2D::new(50.0, 50.0)];
     for (shape, rim_pt) in [
         (PointShape::HollowCircle, (50.0, 50.0 - 3.25)),
-        (PointShape::HollowSquare, (50.0, 50.0 - 3.25)),
+        (PointShape::HollowSquare, (50.0, 50.0 - 2.85)),
         (PointShape::HollowDiamond, (50.0, 50.0 - 3.74)),
-        (PointShape::HollowTriangleUp, (50.0, 50.0 - 4.30)),
+        (PointShape::HollowTriangleUp, (50.0, 50.0 - 3.90)),
     ] {
         let style = PointStyle::new((20, 80, 120), 4).with_shape(shape.clone());
         let scatter = CanonicalScatter::new(&center, &style, 100.0, None)?;

@@ -342,7 +342,8 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
         .clone();
     let uniform_report = uniform.publication_report(spec)?;
     assert_eq!(uniform_report.marker_count(), 2);
-    assert_close(uniform_report.min_marker_pt().unwrap(), 3.0, 0.05);
+    // Diamond uses optical axial scale 1.20 * r: r=4 -> 9.6 px extent -> 0.5x -> 3.6 pt.
+    assert_close(uniform_report.min_marker_pt().unwrap(), 3.6, 0.05);
     assert_close(uniform_report.min_raster_dpi().unwrap(), 400.0, 2.0);
     let coarse = uniform.publication_report(spec.raster_width_px(80)?)?;
     for report in [
@@ -1243,7 +1244,8 @@ fn assert_six_hatch_bar_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
     }
 
     // Sampled audit on 12-category stacked bar produces zero PathClassification or MarkContrast
-    // unknown_attribution limitations on the hatched bars.
+    // unknown_attribution limitations on the hatched bars, and clears Nature(2) double-column
+    // stroke_width limits (<= 1.0 pt) with zero StrokeWidth warnings.
     let sampled_spec = PublicationSpec::custom(160.0)?;
     let sampled_report = stacked.publication_report(sampled_spec)?;
     assert!(
@@ -1253,6 +1255,34 @@ fn assert_six_hatch_bar_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
             .any(|f| f.check() == PublicationCheck::PathClassification),
         "sampled stacked bar had PathClassification limitation: {:?}",
         sampled_report.findings()
+    );
+    let mut nature_cats = Vec::new();
+    let mut nature_series = Vec::new();
+    let mut nature_vals = Vec::new();
+    for g in ["G1", "G2"] {
+        for s in 0..12_u32 {
+            nature_cats.push(g.to_owned());
+            nature_series.push(format!("S{s:02}"));
+            nature_vals.push(f64::from((s % 4) + 2));
+        }
+    }
+    let nature_stacked = Plot::stacked_bar(
+        CategoryValues::new("group", nature_cats)?,
+        NumericValues::new("value", nature_vals),
+        CategoryValues::new("series", nature_series)?,
+    )
+    .theme(crate::Theme::nature())
+    .size(1040, 520)
+    .render()?;
+    let nature_report =
+        nature_stacked.publication_report(PublicationSpec::nature(2)?.without_sampling())?;
+    assert!(
+        !nature_report
+            .findings()
+            .iter()
+            .any(|f| f.check() == PublicationCheck::StrokeWidth),
+        "12-category Nature(2) stacked bar triggered StrokeWidth finding: {:?}",
+        nature_report.findings()
     );
     Ok(())
 }

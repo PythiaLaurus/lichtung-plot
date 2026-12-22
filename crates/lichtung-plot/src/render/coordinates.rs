@@ -637,87 +637,39 @@ impl BuiltinPolygonOffsets {
 
     /// Exact vertex offsets in math-style bottom-up canvas coordinates (+Y up).
     pub(crate) fn bottom_up(shape: crate::style::BuiltinPolygonShape, radius: u32) -> Self {
-        let r = i64::from(radius) * 1024;
+        use crate::style::{BuiltinPolygonShape as S, PointShape};
         let rf = f64::from(radius);
-        match shape {
-            crate::style::BuiltinPolygonShape::Square => Self {
-                offsets: [(-r, -r), (r, -r), (r, r), (-r, r)],
+        let quanta = |value: f64| {
+            crate::layout::kernel::nearest_spatial_quanta(value)
+                .expect("u32 radius fits spatial quanta")
+        };
+        let square = |half_side: f64| {
+            let h = quanta(half_side);
+            Self {
+                offsets: [(-h, -h), (h, -h), (h, h), (-h, h)],
                 len: 4,
-                min_x: -r,
-                max_x: r,
-                min_y: -r,
-                max_y: r,
-            },
-            crate::style::BuiltinPolygonShape::Diamond => Self {
-                offsets: [(0, r), (r, 0), (0, -r), (-r, 0)],
+                min_x: -h,
+                max_x: h,
+                min_y: -h,
+                max_y: h,
+            }
+        };
+        let diamond = |axial: f64| {
+            let a = quanta(axial);
+            Self {
+                offsets: [(0, a), (a, 0), (0, -a), (-a, 0)],
                 len: 4,
-                min_x: -r,
-                max_x: r,
-                min_y: -r,
-                max_y: r,
-            },
-            crate::style::BuiltinPolygonShape::TriangleUp => {
-                let half_r = i64::from(radius) * 512;
-                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rf)
-                    .expect("u32 radius fits spatial quanta");
-                Self {
-                    offsets: [(0, r), (-dx, -half_r), (dx, -half_r), (0, 0)],
-                    len: 3,
-                    min_x: -dx,
-                    max_x: dx,
-                    min_y: -half_r,
-                    max_y: r,
-                }
+                min_x: -a,
+                max_x: a,
+                min_y: -a,
+                max_y: a,
             }
-            crate::style::BuiltinPolygonShape::TriangleDown => {
-                let half_r = i64::from(radius) * 512;
-                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rf)
-                    .expect("u32 radius fits spatial quanta");
-                Self {
-                    offsets: [(0, -r), (-dx, half_r), (dx, half_r), (0, 0)],
-                    len: 3,
-                    min_x: -dx,
-                    max_x: dx,
-                    min_y: -r,
-                    max_y: half_r,
-                }
-            }
-            crate::style::BuiltinPolygonShape::HollowSquare => {
-                let h = crate::layout::kernel::nearest_spatial_quanta(
-                    crate::style::PointShape::hollow_square_half_side(rf),
-                )
-                .expect("u32 radius fits spatial quanta");
-                Self {
-                    offsets: [(-h, -h), (h, -h), (h, h), (-h, h)],
-                    len: 4,
-                    min_x: -h,
-                    max_x: h,
-                    min_y: -h,
-                    max_y: h,
-                }
-            }
-            crate::style::BuiltinPolygonShape::HollowDiamond => {
-                let a = crate::layout::kernel::nearest_spatial_quanta(
-                    crate::style::PointShape::hollow_diamond_axial(rf),
-                )
-                .expect("u32 radius fits spatial quanta");
-                Self {
-                    offsets: [(0, a), (a, 0), (0, -a), (-a, 0)],
-                    len: 4,
-                    min_x: -a,
-                    max_x: a,
-                    min_y: -a,
-                    max_y: a,
-                }
-            }
-            crate::style::BuiltinPolygonShape::HollowTriangleUp => {
-                let rc = crate::style::PointShape::hollow_triangle_up_circumradius(rf);
-                let ry = crate::layout::kernel::nearest_spatial_quanta(rc)
-                    .expect("u32 radius fits spatial quanta");
-                let half_ry = crate::layout::kernel::nearest_spatial_quanta(0.5 * rc)
-                    .expect("u32 radius fits spatial quanta");
-                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rc)
-                    .expect("u32 radius fits spatial quanta");
+        };
+        let triangle = |circumradius: f64, upward: bool| {
+            let ry = quanta(circumradius);
+            let half_ry = quanta(0.5 * circumradius);
+            let dx = quanta(Self::HALF_SQRT_3 * circumradius);
+            if upward {
                 Self {
                     offsets: [(0, ry), (-dx, -half_ry), (dx, -half_ry), (0, 0)],
                     len: 3,
@@ -726,7 +678,25 @@ impl BuiltinPolygonOffsets {
                     min_y: -half_ry,
                     max_y: ry,
                 }
+            } else {
+                Self {
+                    offsets: [(0, -ry), (-dx, half_ry), (dx, half_ry), (0, 0)],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -ry,
+                    max_y: half_ry,
+                }
             }
+        };
+        match shape {
+            S::Square => square(PointShape::FILLED_SQUARE_HALF_SIDE_SCALE * rf),
+            S::HollowSquare => square(PointShape::hollow_square_half_side(rf)),
+            S::Diamond => diamond(PointShape::FILLED_DIAMOND_AXIAL_SCALE * rf),
+            S::HollowDiamond => diamond(PointShape::hollow_diamond_axial(rf)),
+            S::TriangleUp => triangle(PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE * rf, true),
+            S::TriangleDown => triangle(PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE * rf, false),
+            S::HollowTriangleUp => triangle(PointShape::hollow_triangle_up_circumradius(rf), true),
         }
     }
 

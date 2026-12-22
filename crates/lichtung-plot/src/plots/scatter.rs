@@ -999,11 +999,17 @@ fn marker_outer_radius(
     let half = 0.5 * stroke_width;
     match shape {
         crate::style::PointShape::Circle => Some(radius + half),
-        crate::style::PointShape::Square => Some((radius + half) * std::f64::consts::SQRT_2),
-        crate::style::PointShape::Diamond => Some(radius + half * std::f64::consts::SQRT_2),
-        crate::style::PointShape::TriangleUp | crate::style::PointShape::TriangleDown => {
-            Some(radius + stroke_width)
-        }
+        crate::style::PointShape::Square => Some(
+            (crate::style::PointShape::FILLED_SQUARE_HALF_SIDE_SCALE * radius + half)
+                * std::f64::consts::SQRT_2,
+        ),
+        crate::style::PointShape::Diamond => Some(
+            crate::style::PointShape::FILLED_DIAMOND_AXIAL_SCALE * radius
+                + half * std::f64::consts::SQRT_2,
+        ),
+        crate::style::PointShape::TriangleUp | crate::style::PointShape::TriangleDown => Some(
+            crate::style::PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE * radius + stroke_width,
+        ),
         crate::style::PointShape::Plus
         | crate::style::PointShape::Cross
         | crate::style::PointShape::Asterisk => {

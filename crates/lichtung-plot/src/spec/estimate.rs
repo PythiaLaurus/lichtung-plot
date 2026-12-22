@@ -275,6 +275,18 @@ impl BuiltinPolygonShape {
         }
     }
 
+    /// Optical outer-radius scale factor for filled built-in polygonal markers
+    /// relative to nominal radius `r`, matching their hollow counterparts.
+    pub(crate) const fn filled_radius_scale(self) -> f64 {
+        match self {
+            Self::Square | Self::HollowSquare => PointShape::FILLED_SQUARE_HALF_SIDE_SCALE,
+            Self::Diamond | Self::HollowDiamond => PointShape::FILLED_DIAMOND_AXIAL_SCALE,
+            Self::TriangleUp | Self::TriangleDown | Self::HollowTriangleUp => {
+                PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE
+            }
+        }
+    }
+
     /// Unit polygon vertices for filled built-in polygonal markers in math-style
     /// canvas coordinates (Y upward).
     pub(crate) const fn unit_vertices(self) -> &'static [(f64, f64)] {
@@ -385,6 +397,19 @@ impl PointShape {
         matches!(self, Self::Plus | Self::Cross | Self::Asterisk)
     }
 
+    /// Optical half-side scale (`0.90 r`) for `Square` and `HollowSquare`
+    /// outer extent, matching `Circle` area (`3.24 r²` vs `3.14 r²`).
+    pub(crate) const FILLED_SQUARE_HALF_SIDE_SCALE: f64 = 0.90;
+
+    /// Optical axial half-extent scale (`1.20 r`) for `Diamond` and
+    /// `HollowDiamond` outer extent (`2.88 r²` filled area).
+    pub(crate) const FILLED_DIAMOND_AXIAL_SCALE: f64 = 1.20;
+
+    /// Optical circumradius scale (`1.35 r`) for `TriangleUp`, `TriangleDown`,
+    /// and `HollowTriangleUp` outer extent (height `2.025 r` matching circle
+    /// diameter `2.0 r`).
+    pub(crate) const FILLED_TRIANGLE_CIRCUMRADIUS_SCALE: f64 = 1.35;
+
     /// Canonical stroke width (CSS px) for built-in open and hollow markers.
     /// Returns `0.0` when `radius <= 0.0` or non-finite.
     pub(crate) fn builtin_stroke_width(radius: f64) -> f64 {
@@ -406,33 +431,35 @@ impl PointShape {
     }
 
     /// Centerline half-side (CSS px) for `HollowSquare`, inset so its mitered
-    /// outer contour matches `Square` at half-side `r`.
+    /// outer contour matches `Square` at half-side `0.90 r`.
     pub(crate) fn hollow_square_half_side(radius: f64) -> f64 {
         if !radius.is_finite() || radius <= 0.0 {
             return 0.0;
         }
         let w = Self::builtin_stroke_width(radius);
-        (radius - 0.5 * w).max(0.5 * radius)
+        (Self::FILLED_SQUARE_HALF_SIDE_SCALE * radius - 0.5 * w).max(0.5 * radius)
     }
 
-    /// Centerline axial half-extent (CSS px) for `HollowDiamond`, sized for
-    /// balanced optical footprint and a clear hollow interior at `r = 3..4 px`.
+    /// Centerline axial half-extent (CSS px) for `HollowDiamond`, inset so its
+    /// mitered outer contour matches `Diamond` at axial extent `1.20 r`.
     pub(crate) fn hollow_diamond_axial(radius: f64) -> f64 {
         if !radius.is_finite() || radius <= 0.0 {
             return 0.0;
         }
         let w = Self::builtin_stroke_width(radius);
-        (1.20 * radius - w * std::f64::consts::FRAC_1_SQRT_2).max(0.5 * radius)
+        (Self::FILLED_DIAMOND_AXIAL_SCALE * radius - w * std::f64::consts::FRAC_1_SQRT_2)
+            .max(0.5 * radius)
     }
 
-    /// Centerline circumradius (CSS px) for `HollowTriangleUp`, sized so its
-    /// mitered outer triangle matches circle height and stays hollow at `r = 3..4 px`.
+    /// Centerline circumradius (CSS px) for `HollowTriangleUp`, inset so its
+    /// mitered outer contour matches `TriangleUp` at circumradius `1.35 r` and
+    /// stays visibly hollow at `r = 3..4 px`.
     pub(crate) fn hollow_triangle_up_circumradius(radius: f64) -> f64 {
         if !radius.is_finite() || radius <= 0.0 {
             return 0.0;
         }
         let w = Self::builtin_stroke_width(radius);
-        (1.45 * radius - w).max(0.55 * radius)
+        (Self::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE * radius - w).max(0.55 * radius)
     }
 
     pub(crate) const fn builtin_polygon_shape(&self) -> Option<BuiltinPolygonShape> {
@@ -509,14 +536,13 @@ impl PointShape {
                 crate::elements::Path2D::circle(cx, cy, rc).map(Some)
             }
             Self::Square | Self::Diamond | Self::TriangleUp | Self::TriangleDown => {
-                let vertices = self
-                    .builtin_polygon_shape()
-                    .expect("filled polygon shape")
-                    .unit_vertices();
+                let shape = self.builtin_polygon_shape().expect("filled polygon shape");
+                let scale = radius * shape.filled_radius_scale();
+                let vertices = shape.unit_vertices();
                 crate::elements::Path2D::from_points(
                     vertices
                         .iter()
-                        .map(|&(x, y)| (cx + x * radius, cy - y * radius)),
+                        .map(|&(x, y)| (cx + x * scale, cy - y * scale)),
                     true,
                 )
                 .map(Some)

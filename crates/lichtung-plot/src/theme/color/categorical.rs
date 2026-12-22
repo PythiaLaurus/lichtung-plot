@@ -957,11 +957,11 @@ pub(crate) fn auxiliary_area_hatch(
 ) -> Result<Option<crate::style::HatchPaint>> {
     let (angle, spacing, width) = match slot % AUXILIARY_AREA_HATCH_COUNT {
         0 => return Ok(None),
-        1 => (45.0, 8.0, 1.5),
-        2 => (135.0, 8.0, 1.5),
-        3 => (0.0, 7.0, 1.5),
-        4 => (90.0, 7.0, 1.5),
-        _ => (45.0, 12.0, 3.2),
+        1 => (45.0, 7.5, 1.2),
+        2 => (135.0, 7.5, 1.2),
+        3 => (0.0, 6.5, 1.2),
+        4 => (90.0, 6.5, 1.2),
+        _ => (45.0, 8.5, 2.0),
     };
     let color = adaptive_hatch_line_color(fill)?;
     Ok(Some(crate::style::HatchPaint {
@@ -1385,11 +1385,11 @@ mod tests {
         assert!(auxiliary_area_hatch(6, fill)?.is_none());
 
         let expected: [(usize, f64, f64, f64); 5] = [
-            (1, 45.0, 8.0, 1.5),
-            (2, 135.0, 8.0, 1.5),
-            (3, 0.0, 7.0, 1.5),
-            (4, 90.0, 7.0, 1.5),
-            (5, 45.0, 12.0, 3.2),
+            (1, 45.0, 7.5, 1.2),
+            (2, 135.0, 7.5, 1.2),
+            (3, 0.0, 6.5, 1.2),
+            (4, 90.0, 6.5, 1.2),
+            (5, 45.0, 8.5, 2.0),
         ];
         let mut specs = Vec::new();
         for &(slot, angle, spacing, width) in &expected {
