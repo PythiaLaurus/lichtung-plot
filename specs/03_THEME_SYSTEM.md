@@ -467,9 +467,9 @@ waterfall bars and their automatic swatches use no authored outline unless
 selected. When categorical bar, horizontal-bar, stacked-bar or
 stacked-horizontal-bar plots activate automatic auxiliary hatching, slots
 cycle 6 low-frequency anti-Moiré area patterns (`Solid`, `DiagonalUp`
-`45°/7.5px/1.2px`, `DiagonalDown` `135°/7.5px/1.2px`, `Horizontal`
-`0°/6.5px/1.2px`, `Vertical` `90°/6.5px/1.2px`, and `WideDiagonal`
-`45°/8.5px/2.0px`) with an
+`45°/8px/1.2px`, `DiagonalDown` `135°/8px/1.2px`, `Horizontal`
+`0°/7px/1.2px`, `Vertical` `90°/7px/1.2px`, and `WideDiagonal`
+`45°/9px/2.0px`) with an
 adaptive same-hue hatch line color stepped in OKLab (lighter when `L <= 0.52`,
 darker when `L > 0.52`) until luminance contrast against the base bar RGB
 clears `>= 3.0:1`, rendered natively through `Paint::Hatch` across SVG, PDF,
