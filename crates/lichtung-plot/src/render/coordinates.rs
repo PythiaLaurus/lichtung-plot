@@ -283,8 +283,124 @@ impl CanonicalCoordinate {
     }
 }
 
+pub(crate) const MAX_QUANTUM_BYTES: usize = 28;
+
+#[derive(Clone, Copy)]
+struct QuantumFraction {
+    bytes: [u8; 11],
+    len: u8,
+}
+
+const QUANTUM_FRACTIONS: [QuantumFraction; 1024] = build_quantum_fractions();
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "fraction digits and lengths are bounded by 11 ASCII bytes"
+)]
+const fn build_quantum_fractions() -> [QuantumFraction; 1024] {
+    let mut table = [QuantumFraction {
+        bytes: [0; 11],
+        len: 0,
+    }; 1024];
+    let mut frac = 1_usize;
+    while frac < 1024 {
+        let mut decimal = (frac as u64) * 9_765_625;
+        let mut width = 10_usize;
+        while decimal.is_multiple_of(10) {
+            decimal /= 10;
+            width -= 1;
+        }
+        let mut bytes = [0_u8; 11];
+        bytes[0] = b'.';
+        let mut i = width;
+        while i > 0 {
+            bytes[i] = b'0' + (decimal % 10) as u8;
+            decimal /= 10;
+            i -= 1;
+        }
+        table[frac] = QuantumFraction {
+            bytes,
+            len: (width + 1) as u8,
+        };
+        frac += 1;
+    }
+    table
+}
+
+#[cold]
+fn decimal_digits_u64(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+/// Exact ASCII byte length of one `CssQuantum` signed integer coordinate.
+#[inline]
+pub(crate) fn quantum_byte_len(units: i64) -> usize {
+    let sign = usize::from(units < 0);
+    let mag = units.unsigned_abs();
+    let whole = mag >> 10;
+    let whole_len = if whole < 10 {
+        1
+    } else if whole < 100 {
+        2
+    } else if whole < 1_000 {
+        3
+    } else if whole < 10_000 {
+        4
+    } else {
+        decimal_digits_u64(whole)
+    };
+    let frac = (mag & 1023) as u32;
+    let frac_len = if frac == 0 {
+        0
+    } else {
+        (11 - frac.trailing_zeros()) as usize
+    };
+    sign + whole_len + frac_len
+}
+
+/// Write one `CssQuantum` signed integer coordinate directly into an ASCII byte buffer.
+/// Caller guarantees `out.len() - *pos >= MAX_QUANTUM_BYTES`.
+#[inline]
+pub(crate) fn write_quantum(units: i64, ibuf: &mut itoa::Buffer, out: &mut [u8], pos: &mut usize) {
+    let mut i = *pos;
+    if units < 0 {
+        out[i] = b'-';
+        i += 1;
+    }
+    let mag = units.unsigned_abs();
+    let whole_bytes = ibuf.format(mag >> 10).as_bytes();
+    out[i..i + whole_bytes.len()].copy_from_slice(whole_bytes);
+    i += whole_bytes.len();
+    let frac = &QUANTUM_FRACTIONS[(mag & 1023) as usize];
+    let flen = usize::from(frac.len);
+    if flen != 0 {
+        out[i..i + flen].copy_from_slice(&frac.bytes[..flen]);
+        i += flen;
+    }
+    *pos = i;
+}
+
 impl fmt::Display for CanonicalCoordinate {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.precision == CoordinatePrecision::CssQuantum {
+            let mut buf = [0_u8; MAX_QUANTUM_BYTES];
+            let mut pos = 0;
+            let mut ibuf = itoa::Buffer::new();
+            if self.units == 0 && self.negative_zero {
+                buf[0] = b'-';
+                buf[1] = b'0';
+                pos = 2;
+            } else {
+                write_quantum(self.units, &mut ibuf, &mut buf, &mut pos);
+            }
+            let text = std::str::from_utf8(&buf[..pos]).expect("ASCII canonical coordinate");
+            return formatter.write_str(text);
+        }
         let negative = self.units < 0 || self.negative_zero;
         let magnitude = self.units.unsigned_abs();
         if negative {
@@ -296,18 +412,6 @@ impl fmt::Display for CanonicalCoordinate {
         let scale = self.precision.unsigned_scale();
         let whole = magnitude / scale;
         let fraction = magnitude % scale;
-        if self.precision == CoordinatePrecision::CssQuantum {
-            if fraction == 0 {
-                return write!(formatter, "{whole}");
-            }
-            let mut decimal = fraction * 9_765_625;
-            let mut width = 10;
-            while decimal.is_multiple_of(10) {
-                decimal /= 10;
-                width -= 1;
-            }
-            return write!(formatter, "{whole}.{decimal:0width$}");
-        }
         write!(
             formatter,
             "{whole}.{fraction:0width$}",
@@ -499,6 +603,7 @@ pub(crate) struct QuantumPoint {
 }
 
 impl QuantumPoint {
+    #[cfg(test)]
     pub(crate) const fn canonical(self) -> CanonicalPoint {
         CanonicalPoint {
             x: CanonicalCoordinate::from_quanta(self.x),
@@ -1171,6 +1276,19 @@ mod tests {
             assert!(
                 CanonicalCoordinate::from_f64(value, CoordinatePrecision::CssQuantum, "test")
                     .is_err()
+            );
+        }
+        // Exhaustively verify fast quantum length & writer across all 1024 fractions and extremes.
+        let mut ibuf = itoa::Buffer::new();
+        let mut buf = [0_u8; MAX_QUANTUM_BYTES];
+        for units in (-1024_i64..=1024).chain([i64::MIN, i64::MAX, -10_240_001, 10_240_001]) {
+            let mut pos = 0;
+            write_quantum(units, &mut ibuf, &mut buf, &mut pos);
+            let formatted = std::str::from_utf8(&buf[..pos]).unwrap();
+            assert_eq!(pos, quantum_byte_len(units), "units={units} ({formatted})");
+            assert_eq!(
+                formatted,
+                CanonicalCoordinate::from_quanta(units).to_string()
             );
         }
     }

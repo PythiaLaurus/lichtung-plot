@@ -108,7 +108,7 @@ impl SvgBackend {
     #[cfg(test)]
     pub(crate) fn into_bytes(self) -> Result<Vec<u8>, Error> {
         self.into_output()
-            .map(|output| output.bytes)
+            .map(|output| output.bytes.to_vec())
             .ok_or_else(|| Error::Render("in-memory SVG backend did not finish rendering".into()))
     }
 }
@@ -526,11 +526,11 @@ impl<S: SvgSink> SvgSerializer<S> {
 
 pub(crate) struct FinalizedSvgOutput {
     size: crate::layout::RootSize,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     outline_plan: SvgOutlinePlan,
 }
 
-type FinalizedSvgParts = (crate::layout::RootSize, Vec<u8>, SvgOutlinePlan);
+type FinalizedSvgParts = (crate::layout::RootSize, Arc<[u8]>, SvgOutlinePlan);
 
 impl FinalizedSvgOutput {
     pub(crate) fn into_parts(self) -> FinalizedSvgParts {
@@ -791,16 +791,19 @@ impl SvgOutlinePlan {
                 return composition::emit_composition(output, size, plan, policy)
             }
         };
+        let doc = source.document_str()?;
         emit_svg_header(output, size)
             .map_err(|_| Error::Render("outlined SVG header emission failed".into()))?;
-        if !source.gradient_defs.is_empty() || !source.clip_defs.is_empty() {
+        let gradient_defs = source.gradient_defs(doc);
+        let clip_defs = source.clip_defs(doc);
+        if !gradient_defs.is_empty() || !clip_defs.is_empty() {
             let _ = output.write_str("<defs>\n");
-            let _ = output.write_str(&source.gradient_defs);
-            let _ = output.write_str(&source.clip_defs);
+            let _ = output.write_str(gradient_defs);
+            let _ = output.write_str(clip_defs);
             let _ = output.write_str("</defs>\n");
         }
-        for (buffer, part) in source.buffers().into_iter().enumerate() {
-            source.emit_original_range(output, buffer, 0..part.len(), None, policy)?;
+        for (buffer, part) in source.buffers(doc).into_iter().enumerate() {
+            source.emit_original_range(output, doc, buffer, 0..part.len(), None, policy)?;
         }
         let _ = output.write_str("</svg>\n");
         output.check()
@@ -814,19 +817,48 @@ impl SvgOutlinePlan {
     }
 }
 
+#[derive(Debug, Clone)]
+struct SvgPartRanges {
+    gradient_defs: Range<usize>,
+    clip_defs: Range<usize>,
+    buffers: [Range<usize>; 4],
+}
+
 pub(crate) struct SvgOutlineSource {
     pub(crate) commands: Box<Commands>,
     fonts: Option<Arc<FrozenFontRegistry>>,
-    root_surfaces: String,
-    panel_surfaces: String,
-    grid: String,
-    body: String,
-    gradient_defs: String,
-    clip_defs: String,
+    svg: Arc<[u8]>,
+    ranges: SvgPartRanges,
     replacements: Vec<SvgReplacement>,
 }
 
 impl SvgOutlineSource {
+    pub(super) fn document_str(&self) -> Result<&str, Error> {
+        std::str::from_utf8(&self.svg)
+            .map_err(|error| Error::Render(format!("frozen SVG UTF-8: {error}").into()))
+    }
+
+    pub(super) fn gradient_defs<'a>(&self, doc: &'a str) -> &'a str {
+        &doc[self.ranges.gradient_defs.clone()]
+    }
+
+    pub(super) fn clip_defs<'a>(&self, doc: &'a str) -> &'a str {
+        &doc[self.ranges.clip_defs.clone()]
+    }
+
+    pub(super) fn buffers<'a>(&self, doc: &'a str) -> [&'a str; 4] {
+        [
+            &doc[self.ranges.buffers[0].clone()],
+            &doc[self.ranges.buffers[1].clone()],
+            &doc[self.ranges.buffers[2].clone()],
+            &doc[self.ranges.buffers[3].clone()],
+        ]
+    }
+
+    #[cfg(test)]
+    pub(crate) fn svg_arc(&self) -> &Arc<[u8]> {
+        &self.svg
+    }
     // Commands and declaration boundaries share the same buffer offsets.
     // Follow paint order, including adjacent declarations at the same cut.
     pub(crate) fn paint_names(&self, index: usize) -> impl FnMut(usize) -> Option<Arc<str>> + '_ {
@@ -1015,6 +1047,295 @@ impl fmt::Display for EscapedAttribute<'_> {
     }
 }
 
+struct StackAscii<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackAscii<N> {
+    const fn new() -> Self {
+        Self {
+            bytes: [0; N],
+            len: 0,
+        }
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
+impl<const N: usize> fmt::Write for StackAscii<N> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end = self.len.checked_add(text.len()).ok_or(fmt::Error)?;
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(fmt::Error)?
+            .copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+#[inline]
+fn push_byte(chunk: &mut [u8], pos: &mut usize, byte: u8) {
+    chunk[*pos] = byte;
+    *pos += 1;
+}
+
+#[inline]
+fn copy_bytes(chunk: &mut [u8], pos: &mut usize, bytes: &[u8]) {
+    let end = *pos + bytes.len();
+    chunk[*pos..end].copy_from_slice(bytes);
+    *pos = end;
+}
+
+#[inline]
+fn write_quantum_range(
+    units: i64,
+    ibuf: &mut itoa::Buffer,
+    chunk: &mut [u8],
+    pos: &mut usize,
+) -> Range<usize> {
+    let start = *pos;
+    coordinates::write_quantum(units, ibuf, chunk, pos);
+    start..*pos
+}
+
+#[inline]
+fn copy_within_range(chunk: &mut [u8], pos: &mut usize, range: Range<usize>) {
+    let len = range.end - range.start;
+    chunk.copy_within(range, *pos);
+    *pos += len;
+}
+
+#[inline]
+fn flush_ascii_chunk<S: SvgSink>(buf: &mut S, chunk: &[u8], pos: &mut usize) {
+    if *pos != 0 {
+        let text = std::str::from_utf8(&chunk[..*pos]).expect("ASCII scatter markup");
+        let _ = buf.write_str(text);
+        *pos = 0;
+    }
+}
+
+fn emit_scatter_circles<S: SvgSink>(
+    buf: &mut S,
+    points: &[coordinates::QuantumPoint],
+    suffix: &[u8],
+) -> Result<(), Error> {
+    const PREFIX: &[u8] = b"<circle cx=\"";
+    const MID: &[u8] = b"\" cy=\"";
+    if S::COUNTING {
+        let fixed_len = PREFIX.len() + MID.len() + suffix.len();
+        for &p in points {
+            crate::operation::check()?;
+            buf.add_counted(
+                fixed_len + coordinates::quantum_byte_len(p.x) + coordinates::quantum_byte_len(p.y),
+            );
+        }
+        return Ok(());
+    }
+    let mut chunk = [0_u8; 4096];
+    let mut pos = 0;
+    let mut ibuf = itoa::Buffer::new();
+    let max_entry = PREFIX.len() + MID.len() + 2 * coordinates::MAX_QUANTUM_BYTES + suffix.len();
+    for &p in points {
+        crate::operation::check()?;
+        if pos + max_entry > chunk.len() {
+            flush_ascii_chunk(buf, &chunk, &mut pos);
+        }
+        copy_bytes(&mut chunk, &mut pos, PREFIX);
+        coordinates::write_quantum(p.x, &mut ibuf, &mut chunk, &mut pos);
+        copy_bytes(&mut chunk, &mut pos, MID);
+        coordinates::write_quantum(p.y, &mut ibuf, &mut chunk, &mut pos);
+        copy_bytes(&mut chunk, &mut pos, suffix);
+    }
+    flush_ascii_chunk(buf, &chunk, &mut pos);
+    Ok(())
+}
+
+fn emit_scatter_squares<S: SvgSink>(
+    buf: &mut S,
+    points: &[coordinates::QuantumPoint],
+    r: i64,
+    suffix: &[u8],
+) -> Result<(), Error> {
+    const PREFIX: &[u8] = b"<polygon points=\"";
+    if S::COUNTING {
+        let fixed_len = PREFIX.len() + 7 + suffix.len();
+        for &p in points {
+            crate::operation::check()?;
+            let coord_len = coordinates::quantum_byte_len(p.x - r)
+                + coordinates::quantum_byte_len(p.x + r)
+                + coordinates::quantum_byte_len(p.y - r)
+                + coordinates::quantum_byte_len(p.y + r);
+            buf.add_counted(fixed_len + 2 * coord_len);
+        }
+        return Ok(());
+    }
+    let mut chunk = [0_u8; 4096];
+    let mut pos = 0;
+    let mut ibuf = itoa::Buffer::new();
+    let max_entry = PREFIX.len() + 7 + 8 * coordinates::MAX_QUANTUM_BYTES + suffix.len();
+    for &p in points {
+        crate::operation::check()?;
+        if pos + max_entry > chunk.len() {
+            flush_ascii_chunk(buf, &chunk, &mut pos);
+        }
+        copy_bytes(&mut chunk, &mut pos, PREFIX);
+        let x0_s = pos;
+        coordinates::write_quantum(p.x - r, &mut ibuf, &mut chunk, &mut pos);
+        let x0_e = pos;
+        push_byte(&mut chunk, &mut pos, b',');
+        let y1_s = pos;
+        coordinates::write_quantum(p.y + r, &mut ibuf, &mut chunk, &mut pos);
+        let y1_e = pos;
+        push_byte(&mut chunk, &mut pos, b' ');
+        let x1_s = pos;
+        coordinates::write_quantum(p.x + r, &mut ibuf, &mut chunk, &mut pos);
+        let x1_e = pos;
+        push_byte(&mut chunk, &mut pos, b',');
+        copy_within_range(&mut chunk, &mut pos, y1_s..y1_e);
+        push_byte(&mut chunk, &mut pos, b' ');
+        copy_within_range(&mut chunk, &mut pos, x1_s..x1_e);
+        push_byte(&mut chunk, &mut pos, b',');
+        let y0_s = pos;
+        coordinates::write_quantum(p.y - r, &mut ibuf, &mut chunk, &mut pos);
+        let y0_e = pos;
+        push_byte(&mut chunk, &mut pos, b' ');
+        copy_within_range(&mut chunk, &mut pos, x0_s..x0_e);
+        push_byte(&mut chunk, &mut pos, b',');
+        copy_within_range(&mut chunk, &mut pos, y0_s..y0_e);
+        copy_bytes(&mut chunk, &mut pos, suffix);
+    }
+    flush_ascii_chunk(buf, &chunk, &mut pos);
+    Ok(())
+}
+
+fn emit_scatter_diamonds<S: SvgSink>(
+    buf: &mut S,
+    points: &[coordinates::QuantumPoint],
+    r: i64,
+    suffix: &[u8],
+) -> Result<(), Error> {
+    const PREFIX: &[u8] = b"<polygon points=\"";
+    if S::COUNTING {
+        let fixed_len = PREFIX.len() + 7 + suffix.len();
+        for &p in points {
+            crate::operation::check()?;
+            let coord_len = 2 * coordinates::quantum_byte_len(p.x)
+                + 2 * coordinates::quantum_byte_len(p.y)
+                + coordinates::quantum_byte_len(p.x - r)
+                + coordinates::quantum_byte_len(p.x + r)
+                + coordinates::quantum_byte_len(p.y - r)
+                + coordinates::quantum_byte_len(p.y + r);
+            buf.add_counted(fixed_len + coord_len);
+        }
+        return Ok(());
+    }
+    let mut chunk = [0_u8; 4096];
+    let mut pos = 0;
+    let mut ibuf = itoa::Buffer::new();
+    let max_entry = PREFIX.len() + 7 + 8 * coordinates::MAX_QUANTUM_BYTES + suffix.len();
+    for &p in points {
+        crate::operation::check()?;
+        if pos + max_entry > chunk.len() {
+            flush_ascii_chunk(buf, &chunk, &mut pos);
+        }
+        copy_bytes(&mut chunk, &mut pos, PREFIX);
+        let horiz = write_quantum_range(p.x, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b',');
+        coordinates::write_quantum(p.y - r, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b' ');
+        coordinates::write_quantum(p.x + r, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b',');
+        let vert = write_quantum_range(p.y, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b' ');
+        copy_within_range(&mut chunk, &mut pos, horiz);
+        push_byte(&mut chunk, &mut pos, b',');
+        coordinates::write_quantum(p.y + r, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b' ');
+        coordinates::write_quantum(p.x - r, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b',');
+        copy_within_range(&mut chunk, &mut pos, vert);
+        copy_bytes(&mut chunk, &mut pos, suffix);
+    }
+    flush_ascii_chunk(buf, &chunk, &mut pos);
+    Ok(())
+}
+
+fn emit_scatter_triangles<S: SvgSink>(
+    buf: &mut S,
+    points: &[coordinates::QuantumPoint],
+    offsets: coordinates::BuiltinPolygonOffsets,
+    suffix: &[u8],
+) -> Result<(), Error> {
+    const PREFIX: &[u8] = b"<polygon points=\"";
+    let [(0, oy_apex), (ox_l, oy_base), (ox_r, _)] = offsets.as_slice() else {
+        unreachable!("triangle offsets have three canonical vertices");
+    };
+    let (oy_apex, ox_l, ox_r, oy_base) = (*oy_apex, *ox_l, *ox_r, *oy_base);
+    if S::COUNTING {
+        let fixed_len = PREFIX.len() + 5 + suffix.len();
+        for &p in points {
+            crate::operation::check()?;
+            let coord_len = coordinates::quantum_byte_len(p.x)
+                + coordinates::quantum_byte_len(p.y + oy_apex)
+                + coordinates::quantum_byte_len(p.x + ox_l)
+                + coordinates::quantum_byte_len(p.x + ox_r)
+                + 2 * coordinates::quantum_byte_len(p.y + oy_base);
+            buf.add_counted(fixed_len + coord_len);
+        }
+        return Ok(());
+    }
+    let mut chunk = [0_u8; 4096];
+    let mut pos = 0;
+    let mut ibuf = itoa::Buffer::new();
+    let max_entry = PREFIX.len() + 5 + 6 * coordinates::MAX_QUANTUM_BYTES + suffix.len();
+    for &p in points {
+        crate::operation::check()?;
+        if pos + max_entry > chunk.len() {
+            flush_ascii_chunk(buf, &chunk, &mut pos);
+        }
+        copy_bytes(&mut chunk, &mut pos, PREFIX);
+        coordinates::write_quantum(p.x, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b',');
+        coordinates::write_quantum(p.y + oy_apex, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b' ');
+        coordinates::write_quantum(p.x + ox_l, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b',');
+        let yb_s = pos;
+        coordinates::write_quantum(p.y + oy_base, &mut ibuf, &mut chunk, &mut pos);
+        let yb_e = pos;
+        push_byte(&mut chunk, &mut pos, b' ');
+        coordinates::write_quantum(p.x + ox_r, &mut ibuf, &mut chunk, &mut pos);
+        push_byte(&mut chunk, &mut pos, b',');
+        copy_within_range(&mut chunk, &mut pos, yb_s..yb_e);
+        copy_bytes(&mut chunk, &mut pos, suffix);
+    }
+    flush_ascii_chunk(buf, &chunk, &mut pos);
+    Ok(())
+}
+
+fn emit_scatter_polygons<S: SvgSink>(
+    buf: &mut S,
+    points: &[coordinates::QuantumPoint],
+    shape: crate::style::BuiltinPolygonShape,
+    radius: u32,
+    suffix: &[u8],
+) -> Result<(), Error> {
+    let r = i64::from(radius) * 1024;
+    match shape {
+        crate::style::BuiltinPolygonShape::Square => emit_scatter_squares(buf, points, r, suffix),
+        crate::style::BuiltinPolygonShape::Diamond => emit_scatter_diamonds(buf, points, r, suffix),
+        crate::style::BuiltinPolygonShape::TriangleUp
+        | crate::style::BuiltinPolygonShape::TriangleDown => {
+            let offsets = coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
+            emit_scatter_triangles(buf, points, offsets, suffix)
+        }
+    }
+}
+
 struct PointTokens<'a>(&'a [CanonicalPoint]);
 
 impl fmt::Display for PointTokens<'_> {
@@ -1066,6 +1387,8 @@ pub trait SvgSink: Default + fmt::Write {
     fn check(&self) -> Result<(), Error>;
     /// Append an already emitted section without changing its tokens.
     fn append(&mut self, source: &Self);
+    /// Advance a counting-only sink by `bytes` without materializing ASCII tokens.
+    fn add_counted(&mut self, bytes: usize);
 }
 
 /// Reserved canonical UTF-8 storage. Fixed writers never grow during replay.
@@ -1161,6 +1484,9 @@ impl SvgSink for WriteBuffer {
     fn append(&mut self, source: &Self) {
         let _ = self.write_str(&source.text);
     }
+    fn add_counted(&mut self, _bytes: usize) {
+        unreachable!("add_counted is only invoked when SvgSink::COUNTING is true")
+    }
 }
 
 #[derive(Default)]
@@ -1229,6 +1555,46 @@ impl SvgSink for CountBuffer {
     fn append(&mut self, source: &Self) {
         let _ = self.add(source.bytes);
     }
+    fn add_counted(&mut self, bytes: usize) {
+        let _ = self.add(bytes);
+    }
+}
+
+fn emit_svg_parts_with_ranges<S: SvgSink>(
+    out: &mut S,
+    size: crate::layout::RootSize,
+    gradients: &S,
+    clips: &S,
+    content: [&S; 4],
+) -> Result<SvgPartRanges, Error> {
+    emit_svg_header(out, size).map_err(|_| Error::Render("SVG header emission failed".into()))?;
+    let (gradient_defs, clip_defs) = if gradients.len() != 0 || clips.len() != 0 {
+        let _ = out.write_str("<defs>\n");
+        let grad_start = out.len();
+        out.append(gradients);
+        let grad_end = out.len();
+        let clip_start = out.len();
+        out.append(clips);
+        let clip_end = out.len();
+        let _ = out.write_str("</defs>\n");
+        (grad_start..grad_end, clip_start..clip_end)
+    } else {
+        (0..0, 0..0)
+    };
+    let mut buffers = [0..0, 0..0, 0..0, 0..0];
+    for (slot, part) in buffers.iter_mut().zip(content) {
+        let start = out.len();
+        out.append(part);
+        let end = out.len();
+        *slot = start..end;
+    }
+    let _ = out.write_str("</svg>\n");
+    out.check()?;
+    Ok(SvgPartRanges {
+        gradient_defs,
+        clip_defs,
+        buffers,
+    })
 }
 
 fn emit_svg_parts<S: SvgSink>(
@@ -1236,20 +1602,10 @@ fn emit_svg_parts<S: SvgSink>(
     size: crate::layout::RootSize,
     gradients: &S,
     clips: &S,
-    content: &[&S],
+    content: [&S; 4],
 ) -> Result<(), Error> {
-    emit_svg_header(out, size).map_err(|_| Error::Render("SVG header emission failed".into()))?;
-    if gradients.len() != 0 || clips.len() != 0 {
-        let _ = out.write_str("<defs>\n");
-        out.append(gradients);
-        out.append(clips);
-        let _ = out.write_str("</defs>\n");
-    }
-    for part in content {
-        out.append(part);
-    }
-    let _ = out.write_str("</svg>\n");
-    out.check()
+    let _ = emit_svg_parts_with_ranges(out, size, gradients, clips, content)?;
+    Ok(())
 }
 
 macro_rules! svg_backend_methods {
@@ -1727,7 +2083,7 @@ impl SvgStorage {
             size,
             &count.gradient_defs,
             &count.clip_defs,
-            &[
+            [
                 &count.root_surfaces,
                 &count.panel_surfaces,
                 &count.grid_buf,
@@ -2557,50 +2913,39 @@ impl<S: SvgSink> SvgSerializer<S> {
         let outline = scatter
             .outline
             .map(|(color, width)| (SvgPaint::from(color).attributes("stroke"), width));
+        let mut suffix = StackAscii::<256>::new();
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
-                let buf = self.buf();
-                for p in points {
-                    crate::operation::check()?;
-                    let p = p.canonical();
-                    if let Some((outline_color, outline_width)) = &outline {
-                        let _ = writeln!(
-                            buf,
-                            "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" {color} {outline_color} stroke-width=\"{outline_width}\"/>",
-                            p.x, p.y, radius
-                        );
-                    } else {
-                        let _ = writeln!(
-                            buf,
-                            "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" {color}/>",
-                            p.x, p.y, radius
-                        );
-                    }
+                if let Some((outline_color, outline_width)) = &outline {
+                    writeln!(
+                        suffix,
+                        "\" r=\"{radius}\" {color} {outline_color} stroke-width=\"{outline_width}\"/>"
+                    )
+                } else {
+                    writeln!(suffix, "\" r=\"{radius}\" {color}/>")
                 }
+                .map_err(|_| Error::Render("scatter circle SVG attribute suffix overflow".into()))?;
+                emit_scatter_circles(self.buf(), points, suffix.as_bytes())
             }
             CanonicalMarkers::Polygons {
                 points,
                 shape,
                 radius,
             } => {
-                let offsets = coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
-                let buf = self.buf();
-                for &p in points {
-                    crate::operation::check()?;
-                    let (verts, len) = offsets.materialize(p);
-                    let vertices = PointTokens(&verts[..len]);
-                    if let Some((outline_color, outline_width)) = &outline {
-                        let _ = writeln!(
-                            buf,
-                            "<polygon points=\"{vertices}\" {color} {outline_color} stroke-width=\"{outline_width}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
-                        );
-                    } else {
-                        let _ = writeln!(buf, "<polygon points=\"{vertices}\" {color}/>");
-                    }
+                if let Some((outline_color, outline_width)) = &outline {
+                    writeln!(
+                        suffix,
+                        "\" {color} {outline_color} stroke-width=\"{outline_width}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>"
+                    )
+                } else {
+                    writeln!(suffix, "\" {color}/>")
                 }
+                .map_err(|_| {
+                    Error::Render("scatter polygon SVG attribute suffix overflow".into())
+                })?;
+                emit_scatter_polygons(self.buf(), points, *shape, *radius, suffix.as_bytes())
             }
         }
-        Ok(())
     }
 
     pub(crate) fn draw_line(&mut self, points: &[Point2D], style: &LineStyle) -> Result<(), Error> {
@@ -3033,12 +3378,12 @@ impl SvgBackend {
             fixed: self.fixed,
             ..WriteBuffer::default()
         };
-        emit_svg_parts(
+        let ranges = emit_svg_parts_with_ranges(
             &mut svg,
             self.size,
             &self.gradient_defs,
             &self.clip_defs,
-            &[
+            [
                 &self.root_surfaces,
                 &self.panel_surfaces,
                 &self.grid_buf,
@@ -3053,20 +3398,24 @@ impl SvgBackend {
                 "canonical SVG differs from counted byte size".into(),
             ));
         }
+        // Release intermediate section buffers before freezing the shared Arc<[u8]>.
+        self.root_surfaces = WriteBuffer::default();
+        self.panel_surfaces = WriteBuffer::default();
+        self.grid_buf = WriteBuffer::default();
+        self.body = WriteBuffer::default();
+        self.gradient_defs = WriteBuffer::default();
+        self.clip_defs = WriteBuffer::default();
+        let bytes: Arc<[u8]> = svg.text.into_bytes().into();
         let outline_plan = SvgOutlinePlan::Ready(SvgOutlineSource {
             commands: Box::new(std::mem::take(&mut self.commands)),
             fonts: self.fonts.clone(),
-            root_surfaces: std::mem::take(&mut self.root_surfaces).text,
-            panel_surfaces: std::mem::take(&mut self.panel_surfaces).text,
-            grid: std::mem::take(&mut self.grid_buf).text,
-            body: std::mem::take(&mut self.body).text,
-            gradient_defs: std::mem::take(&mut self.gradient_defs).text,
-            clip_defs: std::mem::take(&mut self.clip_defs).text,
+            svg: Arc::clone(&bytes),
+            ranges,
             replacements: std::mem::take(&mut self.replacements),
         });
         self.output = Some(FinalizedSvgOutput {
             size: self.size,
-            bytes: svg.text.into_bytes(),
+            bytes,
             outline_plan,
         });
         self.state = SvgCanvasState::Closed;
