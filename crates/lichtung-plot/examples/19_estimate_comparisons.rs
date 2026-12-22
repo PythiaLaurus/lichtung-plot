@@ -98,10 +98,18 @@ fn main() -> lichtung_plot::Result<()> {
     .subtitle("Two supplied endpoints per medium");
 
     // Explicit estimate inputs avoid sample-derived means/bootstrap intervals.
+    // Panels D and E share an explicit medium color map so reversed horizontal
+    // bars in panel E match panel D.
+    let medium_colors = CategoricalColorMap::new([
+        ("Low carbon".into(), OpaqueColor::hex("#005A8F")?),
+        ("Reference".into(), OpaqueColor::hex("#B84A00")?),
+        ("Enriched".into(), OpaqueColor::hex("#007655")?),
+    ])?;
     let absolute = Plot::bar(
         media.clone(),
         BarInput::estimates_with_error_bars(titers, titer_bounds),
     )
+    .categorical_color_scale(CategoricalColorScale::from_map(medium_colors.clone()))
     .labels(Labels::raw())
     .y_limits(0.0, 85.0)
     .y_tick_generation(TickGeneration::target(5)?)
@@ -111,12 +119,7 @@ fn main() -> lichtung_plot::Result<()> {
     .subtitle("Bar heights compare supplied amounts from a zero baseline");
 
     // Horizontal bars place the first category at the bottom. Reverse their
-    // display order while keeping the category colors used by panel D.
-    let medium_colors = CategoricalColorMap::new([
-        ("Low carbon".into(), OpaqueColor::hex("#005A8F")?),
-        ("Reference".into(), OpaqueColor::hex("#B84A00")?),
-        ("Enriched".into(), OpaqueColor::hex("#007655")?),
-    ])?;
+    // display order while sharing the explicit medium colors with panel D.
     let change = Plot::horizontal_bar(
         media,
         BarInput::estimates_with_error_bars(changes, change_bounds),
