@@ -464,7 +464,8 @@ impl CalendarUnit {
         }
     }
 
-    /// Parse canonical lowercase name.
+    /// Parse canonical lowercase name: `"year"`, `"quarter"`, `"month"`, `"week"`,
+    /// `"day"`, `"hour"`, `"minute"`, or `"second"`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "year" => Ok(Self::Year),

@@ -27,8 +27,16 @@ impl OpaqueColor {
         Ok(Self::rgb(red, green, blue))
     }
 
-    /// Look up a vetted static named color with an explicit namespace prefix
-    /// (`"css:..."`, `"xkcd:..."`, or `"crayon:..."`). No cross-catalog fallback.
+    /// Look up a vetted static named color with an explicit namespace prefix.
+    ///
+    /// Accepted namespaces (no cross-catalog fallback; full catalog documented in
+    /// `specs/03_THEME_SYSTEM.md`):
+    /// - `"css:<name>"` — 148 W3C CSS Color 4 named colors, ASCII case-insensitive
+    ///   (e.g. `"css:steelblue"`, `"css:green"` = `#008000`).
+    /// - `"xkcd:<name>"` — 949 exact-spelling CC0 XKCD color survey entries
+    ///   (e.g. `"xkcd:sky blue"`, `"xkcd:green"` = `#15b01a`).
+    /// - `"crayon:<name>"` — 120 exact-spelling Seaborn/Crayola crayon entries
+    ///   (e.g. `"crayon:Green"` = `#1CAC78`).
     pub fn named(spec: &str) -> Result<Self> {
         lookup_named(spec)
     }
@@ -151,8 +159,16 @@ impl Color {
         Self::rgba(red, green, blue, f64::from(alpha) / 255.0)
     }
 
-    /// Look up a vetted static opaque named color with an explicit namespace prefix
-    /// (`"css:..."`, `"xkcd:..."`, or `"crayon:..."`).
+    /// Look up a vetted static opaque named color with an explicit namespace prefix.
+    ///
+    /// Accepted namespaces (no cross-catalog fallback; full catalog documented in
+    /// `specs/03_THEME_SYSTEM.md`):
+    /// - `"css:<name>"` — 148 W3C CSS Color 4 named colors, ASCII case-insensitive
+    ///   (e.g. `"css:steelblue"`, `"css:green"` = `#008000`).
+    /// - `"xkcd:<name>"` — 949 exact-spelling CC0 XKCD color survey entries
+    ///   (e.g. `"xkcd:sky blue"`, `"xkcd:green"` = `#15b01a`).
+    /// - `"crayon:<name>"` — 120 exact-spelling Seaborn/Crayola crayon entries
+    ///   (e.g. `"crayon:Green"` = `#1CAC78`).
     pub fn named(spec: &str) -> Result<Self> {
         Ok(OpaqueColor::named(spec)?.into())
     }

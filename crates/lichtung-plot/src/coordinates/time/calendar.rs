@@ -35,7 +35,7 @@ impl CalendarAmbiguous {
         }
     }
 
-    /// Parse a canonical recipe or Python name.
+    /// Parse a canonical recipe or Python name: `"both"`, `"earlier"`, `"later"`, or `"error"`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "both" => Ok(Self::Both),
@@ -73,7 +73,7 @@ impl CalendarNonexistent {
         }
     }
 
-    /// Parse a canonical recipe or Python name.
+    /// Parse a canonical recipe or Python name: `"skip"`, `"next_valid"`, or `"error"`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "skip" => Ok(Self::Skip),

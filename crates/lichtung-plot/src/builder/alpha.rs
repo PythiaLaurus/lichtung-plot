@@ -82,6 +82,9 @@ impl ScopedAlpha {
 impl<K: crate::kind::Marker> Plot<K> {
     /// Replace point-fill alpha using original observations or explicit Single.
     ///
+    /// Accepts [`AlphaEncoding`], a fixed `f64` opacity coefficient in `[0.0, 1.0]`,
+    /// or [`crate::scales::AlphaValues`] (bound via [`AlphaEncoding::observations`]).
+    ///
     /// Outlines and supplemental layers remain independently owned. Repeated
     /// calls replace the complete target; [`AlphaEncoding::theme`] resets it.
     /// Resolve normal RGB/role/exact paint first, then replace alpha, never multiply.
@@ -130,6 +133,9 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Replace admitted scientific-stroke alpha using explicit actual-unit values.
     ///
+    /// Accepts [`AlphaEncoding`], a fixed `f64` opacity coefficient in `[0.0, 1.0]`,
+    /// or [`crate::scales::AlphaValues`] (bound via [`AlphaEncoding::observations`]).
+    ///
     /// Qq/Regression/optional Histogram curves use Single; estimates and Dumbbell
     /// use original records; paths/Density/Interaction use actual series; categorical
     /// summaries use category/positioned-series aggregates. Unlisted references,
@@ -163,6 +169,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Replace admitted scientific area/body/cell fill alpha, independently of outlines.
+    ///
+    /// Accepts [`AlphaEncoding`], a fixed `f64` opacity coefficient in `[0.0, 1.0]`,
+    /// or [`crate::scales::AlphaValues`] (bound via [`AlphaEncoding::observations`]).
     ///
     /// Histogram uses exact bins; Heatmap/Waterfall use original records; Line and
     /// Density/native densities use actual series; categorical bodies use actual

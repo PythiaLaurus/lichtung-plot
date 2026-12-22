@@ -33,7 +33,7 @@ impl LegendGroupKind {
         }
     }
 
-    /// Parse a canonical group-kind spelling.
+    /// Parse a canonical group-kind spelling: `"entries"`, `"swatches"`, `"colorbar"`, or `"alpha"`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "entries" => Ok(Self::Entries),

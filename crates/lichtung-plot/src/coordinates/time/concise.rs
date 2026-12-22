@@ -67,7 +67,8 @@ impl TimeGranularity {
         }
     }
 
-    /// Parse canonical lowercase granularity name.
+    /// Parse canonical lowercase granularity name: `"year"`, `"month"`, `"day"`,
+    /// `"hour"`, `"minute"`, `"second"`, or `"subsecond"`.
     pub fn parse(name: &str) -> Result<Self> {
         Self::ALL
             .into_iter()
