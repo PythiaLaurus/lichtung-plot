@@ -28,6 +28,7 @@ pub(super) enum MarkOrigin {
     Ordinary,
     Surface,
     ScatterMarker(f64),
+    InnerStroke(f64),
 }
 
 #[derive(Default)]
@@ -147,15 +148,19 @@ impl Builder {
             Op::Fill(..) | Op::Stroke(..) => std::mem::take(&mut self.next_mark),
             _ => MarkOrigin::Ordinary,
         };
-        let (marker_size, surface) = match origin {
-            MarkOrigin::Ordinary => (None, false),
-            MarkOrigin::Surface => (None, matches!(&op, Op::Fill(..))),
-            MarkOrigin::ScatterMarker(size) => (Some(size), false),
+        let (marker_size, inner_stroke_width, surface) = match origin {
+            MarkOrigin::Ordinary => (None, None, false),
+            MarkOrigin::Surface => (None, None, matches!(&op, Op::Fill(..))),
+            MarkOrigin::ScatterMarker(size) => (Some(size), None, false),
+            MarkOrigin::InnerStroke(width) => {
+                (None, matches!(&op, Op::Fill(..)).then_some(width), false)
+            }
         };
         self.items.push(Mark {
             node,
             layer: self.layer.clone(),
             marker_size,
+            inner_stroke_width,
             surface,
             op,
         });

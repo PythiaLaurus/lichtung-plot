@@ -194,6 +194,8 @@ pub(crate) fn measure_marks(
         );
         let width = crate::elements::primary_emit::resolve_bar_width_override(chart)
             .unwrap_or(default_width);
+        let (color, slot) =
+            bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
         let polygon = project_bar(&layout.projection, x_center, width, bar)?;
         payload.bars.push(bar_data::BarShape {
             polygon,
@@ -208,14 +210,14 @@ pub(crate) fn measure_marks(
             ),
             fill: crate::alpha::marks::fill_style(
                 bar.fill_alpha,
-                theme
-                    .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_bar_body()
-                    .backend_style(bar_data::bar_color(
-                        chart, categories, bar, &colors, &accents,
-                    )?),
+                bar_data::bar_fill_style(
+                    chart,
+                    theme,
+                    &colors,
+                    color,
+                    slot,
+                    theme.known_panel_background(),
+                )?,
             ),
             interval: bar
                 .interval

@@ -910,6 +910,7 @@ impl<'a> AlphaGuideBuilder<'a> {
                 fill_paint: None,
                 fill_outline: None,
                 line_pattern: None,
+                area_hatch: None,
             }),
             point: Some(style),
             ..ResolvedGuideKey::default()
@@ -960,6 +961,7 @@ impl<'a> AlphaGuideBuilder<'a> {
                 fill_paint: None,
                 fill_outline: None,
                 point_shape: None,
+                area_hatch: None,
             }),
             line: Some(style),
             ..ResolvedGuideKey::default()
@@ -980,6 +982,7 @@ impl<'a> AlphaGuideBuilder<'a> {
             return Ok(());
         }
         style.color = Color::from(self.neutral);
+        style.hatch = None;
         if mapped_outline {
             style.stroke = Color::from(self.neutral).with_alpha(style.stroke.get_alpha());
         }
@@ -1002,6 +1005,7 @@ impl<'a> AlphaGuideBuilder<'a> {
                 line_stroke: None,
                 point_shape: None,
                 line_pattern: None,
+                area_hatch: Some(StyleExplanation::Constant),
             }),
             fill: Some(style),
             ..ResolvedGuideKey::default()

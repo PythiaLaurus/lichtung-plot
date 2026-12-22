@@ -120,6 +120,10 @@ impl PublicationPage {
         self.0.items.get(index)?.marker_size
     }
 
+    pub(in crate::output) fn item_inner_stroke_width(&self, index: usize) -> Option<f64> {
+        self.0.items.get(index)?.inner_stroke_width
+    }
+
     pub(in crate::output) fn item_is_surface(&self, index: usize) -> bool {
         self.0.items.get(index).is_some_and(|mark| mark.surface)
     }
@@ -263,6 +267,7 @@ struct Mark {
     node: Option<usize>,
     layer: Option<Arc<str>>,
     marker_size: Option<f64>,
+    inner_stroke_width: Option<f64>,
     surface: bool,
     op: Op,
 }

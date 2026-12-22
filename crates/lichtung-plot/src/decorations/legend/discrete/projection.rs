@@ -68,6 +68,7 @@ pub(super) fn project(
     )?;
     let point_shape = style(styles.point_shape.as_ref(), projection);
     let line_pattern = style(styles.line_pattern.as_ref(), projection);
+    let area_hatch = style(styles.area_hatch.as_ref(), projection);
     if matches!(
         point_shape,
         Some(StyleExplanation::NeutralizedGroup | StyleExplanation::NeutralizedHueAuxiliary)
@@ -86,6 +87,15 @@ pub(super) fn project(
             .ok_or_else(|| Error::Render("projected line style has no line".into()))?
             .pattern = crate::style::LinePattern::Solid;
     }
+    if matches!(
+        area_hatch,
+        Some(StyleExplanation::NeutralizedGroup | StyleExplanation::NeutralizedHueAuxiliary)
+    ) {
+        key.fill
+            .as_mut()
+            .ok_or_else(|| Error::Render("projected fill style has no fill".into()))?
+            .hatch = None;
+    }
     key.explanation = GuideExplanation::Projected(GuideExplanationMask {
         alpha: source.alpha_bindings.explanation(),
         point_fill,
@@ -95,6 +105,7 @@ pub(super) fn project(
         fill_outline,
         point_shape,
         line_pattern,
+        area_hatch,
     });
     Ok(key)
 }
@@ -343,6 +354,46 @@ mod tests {
             protected.mapping.style_bindings.point_shape,
             Some(StyleBinding::InteractionGroup { .. })
         ));
-        protected.validate(desc)
+        protected.validate(desc)?;
+
+        // HueAuxiliary area_hatch: preserved in Combined and Separate HueColor,
+        // neutralized to solid (hatch = None) in Separate GroupStyle.
+        let hatch =
+            crate::theme::CategoryColors::auxiliary_area_hatch(1, orange)?.expect("hatched slot");
+        let fill_style =
+            crate::render::backend::FillStyle::new(orange, Color::rgb(255, 255, 255), 0.8)
+                .with_hatch(Some(hatch.clone()))
+                .inner_stroke();
+        let area_key = GuideSourceKey::collective(
+            GuideEntryIdentity::Pair {
+                group_field: RawField::from_shared(Arc::from("g")),
+                group_value: RawCategory::from_shared(Arc::from("g1")),
+                hue_field: RawField::from_shared(Arc::from("h")),
+                hue_value: RawCategory::from_shared(Arc::from("h2")),
+            },
+            desc,
+            true,
+        )?
+        .with_fill_style(
+            fill_style,
+            false,
+            crate::decorations::legend::source::FillRole::BarBody,
+        )
+        .with_hue_auxiliary_area_hatch()?;
+        assert!(matches!(
+            area_key.mapping.style_bindings.area_hatch,
+            Some(StyleBinding::HueAuxiliary { .. })
+        ));
+        let neutral = OpaqueColor::rgb(40, 40, 40);
+        let group_proj = project(
+            &area_key.key,
+            &area_key.mapping,
+            Projection::GroupStyle,
+            Some(neutral),
+        )?;
+        assert!(group_proj.fill.as_ref().unwrap().hatch.is_none());
+        let hue_proj = project(&area_key.key, &area_key.mapping, Projection::HueColor, None)?;
+        assert_eq!(hue_proj.fill.as_ref().unwrap().hatch.as_ref(), Some(&hatch));
+        Ok(())
     }
 }

@@ -266,6 +266,7 @@ pub(crate) fn guide_sources(
     parent_orders: &ParentOrders,
     theme: &crate::theme::ResolvedTheme,
     operation: &crate::font::canonical::OperationContext,
+    legend_inside: bool,
 ) -> Result<Vec<GuideSourceKey>, Error> {
     let kind = chart.kind();
     match kind {
@@ -307,7 +308,15 @@ pub(crate) fn guide_sources(
             let binding = categorical.expect("prepared color binding");
             let (colors, accents) =
                 crate::plots::bar_data::resolved_colors(chart, axes, binding, theme, operation)?;
-            crate::plots::bar_data::guide_sources(marks, chart, binding, theme, &colors, &accents)
+            crate::plots::bar_data::guide_sources(
+                marks,
+                chart,
+                binding,
+                theme,
+                &colors,
+                &accents,
+                legend_inside,
+            )
         }
         PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
             let marks = family_marks(family, scope, kind, |family| match family {
@@ -421,6 +430,10 @@ pub(crate) fn prepare_guide_contribution(
     {
         None
     } else {
+        let legend_inside = !source.has_facets()
+            && policy.discrete_guide_use
+                == crate::decorations::legend::discrete::scoped::GuideUse::Local
+            && source.legend_uses_panel_backdrop();
         let mut keys = if source.kind() == PlotKind::Matrix {
             match family {
                 F::Matrix(marks) => Some(marks),
@@ -443,6 +456,7 @@ pub(crate) fn prepare_guide_contribution(
                 parent_orders,
                 appearance,
                 operation,
+                legend_inside,
             )?
         };
         append_series_key(source, scope, family, appearance, &mut keys)?;
@@ -452,6 +466,7 @@ pub(crate) fn prepare_guide_contribution(
             appearance,
             scientific_overlays,
             operation,
+            legend_inside,
             &mut keys,
         )?;
         let continuous = if let Some(mut descriptor) = shared_continuous.cloned() {
@@ -550,6 +565,7 @@ fn append_added_layer_guide_keys(
     host_appearance: &crate::theme::ResolvedTheme,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     operation: &crate::font::canonical::OperationContext,
+    legend_inside: bool,
     keys: &mut Vec<GuideSourceKey>,
 ) -> Result<(), Error> {
     use crate::builder::AddedLayerContent;
@@ -614,6 +630,7 @@ fn append_added_layer_guide_keys(
                     &reg.parent_orders,
                     &reg.appearance,
                     operation,
+                    legend_inside,
                 )?;
                 if !matches!(directive, LayerKey::Auto) {
                     // Explicit attachment policy replaces automatic primary symbols.

@@ -656,8 +656,28 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                 }
                 let shape = transform * close_for_fill(&path.curves());
                 let clip_status = classify_fill_clip(&shape, rule, viewport, viewport_box, &masks)?;
+                if let Some(inner_width) = page.item_inner_stroke_width(index) {
+                    // A native inset rectangle border sits strictly inside its
+                    // parent fill. Observe its stroke width without flagging it
+                    // as an unclassified compound fill or occluding its bar.
+                    if !surface && clip_status != ClipStatus::ClippedOut {
+                        if clip_status == ClipStatus::PartiallyClipped {
+                            obs.flags.set(InspectionFlags::CLIPPED_STROKE);
+                        }
+                        observe_stroke_width(&mut obs, inner_width, transform, final_pt_per_css_px);
+                    }
+                    last_visible_fill = None;
+                    continue;
+                }
                 let marker = page.item_marker_size(index).is_some();
-                let solid = matches!(paint, PublicationPaint::Solid(_));
+                let filled_area = match paint {
+                    PublicationPaint::Solid(_) => true,
+                    PublicationPaint::Hatch {
+                        background: Some(bg),
+                        ..
+                    } => bg.get_alpha() > 0.0,
+                    _ => false,
+                };
                 // Area fills provide local ground; marker and authored shape ink can also
                 // be a subject of review. Structural paper is never a subject.
                 let role = site
@@ -673,7 +693,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                 .then_some(local::Class::Mark);
                 let bounds = shape.bounding_box();
                 let profile = (sampled
-                    && solid
+                    && filled_area
                     && class.is_some()
                     && !group
                     && site.rect_clip.is_some()

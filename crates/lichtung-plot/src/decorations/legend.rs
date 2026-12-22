@@ -408,8 +408,10 @@ fn optional_fill_style_eq(left: Option<&FillStyle>, right: Option<&FillStyle>) -
     match (left, right) {
         (Some(left), Some(right)) => {
             left.color == right.color
+                && left.hatch == right.hatch
                 && left.stroke == right.stroke
                 && left.stroke_width.to_bits() == right.stroke_width.to_bits()
+                && left.stroke_inside == right.stroke_inside
         }
         (None, None) => true,
         _ => false,

@@ -1024,5 +1024,235 @@ fn assert_eleven_category_scatter_auxiliary_cues(spec: PublicationSpec) -> Resul
         .findings()
         .iter()
         .any(|f| f.check() == PublicationCheck::ColorSeparation));
+    assert_six_hatch_bar_auxiliary_cues(spec)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies 6-hatch per-pair audit rules, 5-backend export, picking, and zero spurious audit warnings"
+)]
+fn assert_six_hatch_bar_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
+    use crate::output::audit::color::ColorScopeReview;
+    use crate::output::audit::{
+        FrozenColorKind, FrozenColorScale, FrozenColorSummary, FrozenSurfaceStack,
+    };
+    use crate::output::page::{PublicationItem, PublicationPaint};
+    use crate::output::Format;
+    use crate::plots::BarInput;
+    use crate::scales::ScaleChannel;
+    use crate::style::OpaqueColor;
+    use crate::{CategoryValues, Color};
+
+    let white = Color::rgb(255, 255, 255);
+    let surfaces = FrozenSurfaceStack {
+        canvas: white,
+        panel: white,
+        legend_frame: None,
+        legend_inside: false,
+    };
+    let check_area = |colors: Vec<OpaqueColor>, cues: Option<usize>| -> Result<ColorScopeReview> {
+        let mut review = ColorScopeReview::new(spec);
+        review.mapping(
+            &FrozenColorScale {
+                panel: crate::layout::PanelPath::root(),
+                layer: None,
+                channel: ScaleChannel::FillColor,
+                evidence: None,
+                summary: Some(FrozenColorSummary {
+                    surfaces,
+                    has_guide: true,
+                    mark_alpha: Some(1.0),
+                    guide_alpha: Some(1.0),
+                    has_independent_alpha: false,
+                    kind: FrozenColorKind::Categorical {
+                        colors,
+                        has_auxiliary_cue: cues.is_some(),
+                        auxiliary_cue_count: cues,
+                    },
+                }),
+            },
+            None,
+            None,
+        )?;
+        Ok(review)
+    };
+
+    let base_6 = vec![
+        OpaqueColor::rgb(0, 70, 140),
+        OpaqueColor::rgb(190, 60, 0),
+        OpaqueColor::rgb(0, 120, 80),
+        OpaqueColor::rgb(130, 50, 140),
+        OpaqueColor::rgb(150, 110, 0),
+        OpaqueColor::rgb(20, 120, 150),
+    ];
+
+    // Distinct hatch pairs (0 vs 1): collision downgraded to Advisory, NOT Warning.
+    let mut colliding_distinct = base_6.clone();
+    colliding_distinct[1] = colliding_distinct[0];
+    let review = check_area(colliding_distinct, Some(6))?;
+    assert_eq!(review.findings.len(), 1);
+    assert_eq!(review.findings[0].severity(), PublicationSeverity::Advisory);
+    assert_eq!(
+        review.findings[0].reason(),
+        Some("assisted_by_auxiliary_cue")
+    );
+
+    // Same-hatch pair (0 vs 6, 0 % 6 == 6 % 6): collision MUST emit Warning.
+    let mut colliding_same = base_6.clone();
+    colliding_same.push(base_6[0]);
+    let review = check_area(colliding_same, Some(6))?;
+    let warning = review
+        .findings
+        .iter()
+        .find(|f| f.severity() == PublicationSeverity::Warning)
+        .expect("slot 0 vs slot 6 same-hatch collision must emit Warning");
+    assert_eq!(warning.reason(), Some("color_collision"));
+    assert_eq!(warning.affected(), Some(1));
+
+    // Equiluminant hues on distinct hatches (0, 1) are exempted when (0, 6) is well separated.
+    let mut weak_distinct = base_6.clone();
+    weak_distinct[0] = OpaqueColor::rgb(0, 100, 180);
+    weak_distinct[1] = OpaqueColor::rgb(190, 42, 42);
+    weak_distinct.push(OpaqueColor::rgb(220, 190, 20));
+    assert!(check_area(weak_distinct, Some(6))?.findings.is_empty());
+
+    // Equiluminant hues on same-hatch pair (0, 6) MUST be flagged.
+    let mut weak_same = base_6;
+    weak_same[0] = OpaqueColor::rgb(0, 100, 180);
+    weak_same.push(OpaqueColor::rgb(190, 42, 42));
+    let review = check_area(weak_same, Some(6))?;
+    assert!(review
+        .findings
+        .iter()
+        .any(|f| f.reason() == Some("weak_grayscale_separation") && f.affected() == Some(1)));
+
+    // 12-category stacked bar and 12-category horizontal bar:
+    // verify Paint::Hatch across PublicationPage, SVG, PDF, PGF, PostScript, PNG + audit.
+    let mut cats = Vec::new();
+    let mut series = Vec::new();
+    let mut vals = Vec::new();
+    for g in ["G1", "G2"] {
+        for s in 0..12_u32 {
+            cats.push(g.to_owned());
+            series.push(format!("S{s:02}"));
+            vals.push(f64::from((s % 4) + 2));
+        }
+    }
+    let stacked = Plot::stacked_bar(
+        CategoryValues::new("group", cats.clone())?,
+        NumericValues::new("value", vals.clone()),
+        CategoryValues::new("series", series.clone())?,
+    )
+    .size(720, 460)
+    .render()?;
+
+    let horiz = Plot::horizontal_bar(
+        CategoryValues::new("group", cats)?,
+        BarInput::estimates(NumericValues::new("value", vals)),
+    )
+    .series(CategoryValues::new("series", series)?)
+    .size(720, 560)
+    .render()?;
+
+    for (label, out) in [("stacked_bar", &stacked), ("horizontal_bar", &horiz)] {
+        let scales = out.scene().color_scales.as_ref().expect("bar color scales");
+        let FrozenColorKind::Categorical {
+            colors,
+            has_auxiliary_cue,
+            auxiliary_cue_count,
+        } = &scales[0].summary.as_ref().unwrap().kind
+        else {
+            panic!("{label}: expected categorical summary");
+        };
+        assert_eq!(colors.len(), 12, "{label}");
+        assert!(*has_auxiliary_cue, "{label}");
+        assert_eq!(*auxiliary_cue_count, Some(6), "{label}");
+
+        // PublicationPage retains PublicationPaint::Hatch for both bars (20 hatched) and legend swatches (10 hatched).
+        let page = out.publication_page()?;
+        let hatch_count = page
+            .items()
+            .filter(|item| {
+                matches!(
+                    item,
+                    PublicationItem::Fill {
+                        paint: PublicationPaint::Hatch { .. },
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(
+            hatch_count, 30,
+            "{label}: 2*10 hatched bars + 10 hatched swatches"
+        );
+
+        // All 5 export formats render cleanly with native hatch pattern definitions.
+        let svg_bytes = out.encode(Format::svg())?;
+        let svg = std::str::from_utf8(&svg_bytes).expect("valid utf-8 svg");
+        assert!(
+            svg.contains("<pattern id=\"paint-"),
+            "{label} SVG missing <pattern>"
+        );
+
+        let pdf = out.encode(Format::pdf())?;
+        assert!(pdf.starts_with(b"%PDF-"), "{label} invalid PDF");
+        assert!(
+            pdf.windows(b"/PatternType 1".len())
+                .any(|w| w == b"/PatternType 1"),
+            "{label} PDF missing tiling pattern"
+        );
+
+        let pgf = out.encode(Format::pgf())?;
+        let pgf_str = std::str::from_utf8(&pgf).expect("valid utf-8 pgf");
+        assert!(
+            pgf_str.contains(r"\pgfusepath{fill}"),
+            "{label} PGF missing fill"
+        );
+
+        let eps = out.encode(Format::eps())?;
+        let eps_str = std::str::from_utf8(&eps).expect("valid utf-8 eps");
+        assert!(eps_str.starts_with("%!PS-Adobe-"), "{label} invalid EPS");
+        assert!(
+            eps_str.contains("makepattern setpattern"),
+            "{label} EPS missing pattern"
+        );
+
+        let png = out.encode(Format::png())?;
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{label} invalid PNG");
+
+        // Audit reports zero spurious PathClassification limitations (from inset separator rings)
+        // and zero hard ColorSeparation warnings.
+        let report = out.publication_report(spec)?;
+        assert!(
+            !report
+                .findings()
+                .iter()
+                .any(|f| f.check() == PublicationCheck::PathClassification),
+            "{label}: unexpected PathClassification limitation: {:?}",
+            report.findings()
+        );
+        assert!(
+            !report.findings().iter().any(|f| {
+                f.check() == PublicationCheck::ColorSeparation
+                    && f.severity() == PublicationSeverity::Warning
+            }),
+            "{label}: unexpected ColorSeparation warning: {:?}",
+            report.findings()
+        );
+    }
+
+    // Sampled audit on 12-category stacked bar produces zero PathClassification or MarkContrast
+    // unknown_attribution limitations on the hatched bars.
+    let sampled_spec = PublicationSpec::custom(160.0)?;
+    let sampled_report = stacked.publication_report(sampled_spec)?;
+    assert!(
+        !sampled_report
+            .findings()
+            .iter()
+            .any(|f| f.check() == PublicationCheck::PathClassification),
+        "sampled stacked bar had PathClassification limitation: {:?}",
+        sampled_report.findings()
+    );
     Ok(())
 }

@@ -590,19 +590,75 @@ pub(crate) fn resolved_colors(
     Ok((colors, accents))
 }
 
-pub(crate) fn bar_color(
+pub(crate) const BAR_INSET_SEPARATOR_WIDTH: f32 = 0.8;
+
+pub(crate) fn bar_uses_auxiliary_hatch(
+    chart: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    colors: &CategoryColors,
+) -> bool {
+    colors.uses_auxiliary_cue()
+        && crate::orchestrator::registration::bar_auxiliary_hatch_allowed(chart, theme)
+}
+
+pub(crate) fn bar_uses_inset_separator(
+    chart: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    colors: &CategoryColors,
+    use_hatch: bool,
+) -> bool {
+    let body = theme.marks.get_fills().get_bodies().get_bar_body();
+    if body.origins.outline.is_none() || body.get_outline().is_some() {
+        return false;
+    }
+    if use_hatch {
+        return true;
+    }
+    mode(chart) == BarMode::Stacked && colors.len() >= 2
+}
+
+pub(crate) fn bar_fill_style(
+    chart: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    colors: &CategoryColors,
+    rgb: (u8, u8, u8),
+    slot: Option<usize>,
+    backdrop: Option<crate::theme::OpaqueColor>,
+) -> Result<FillStyle, Error> {
+    let body = theme.marks.get_fills().get_bodies().get_bar_body();
+    let mut style = body.backend_style(rgb);
+    let use_hatch = bar_uses_auxiliary_hatch(chart, theme, colors);
+    if use_hatch {
+        if let Some(slot) = slot {
+            style.hatch = CategoryColors::auxiliary_area_hatch(slot, style.color)?;
+        }
+    }
+    if bar_uses_inset_separator(chart, theme, colors, use_hatch) {
+        style.stroke =
+            backdrop.map_or_else(|| crate::Color::rgb(255, 255, 255), crate::Color::from);
+        style.stroke_width = BAR_INSET_SEPARATOR_WIDTH;
+        style.stroke_inside = true;
+    }
+    Ok(style)
+}
+
+pub(crate) type BarColorSlot = ((u8, u8, u8), Option<usize>);
+
+pub(crate) fn bar_color_and_slot(
     chart: &PlotDescription,
     categories: &[String],
     bar: &PreparedBar,
     colors: &CategoryColors,
     accents: &AccentColors,
-) -> Result<(u8, u8, u8), Error> {
+) -> Result<BarColorSlot, Error> {
     if chart.colors_by_sign() {
-        accents.color(usize::from(bar.end < bar.start))
+        Ok((accents.color(usize::from(bar.end < bar.start))?, None))
     } else if let Some(hue) = &bar.hue_key {
-        colors.color(hue.as_ref().value)
+        let token = hue.as_ref().value;
+        Ok((colors.color(token)?, colors.index_of_token(token)))
     } else {
-        colors.color(&categories[bar.category_index])
+        let token = &categories[bar.category_index];
+        Ok((colors.color(token)?, colors.index_of_token(token)))
     }
 }
 
@@ -1840,6 +1896,7 @@ pub(crate) fn guide_sources(
 
     colors: &CategoryColors,
     accents: &AccentColors,
+    legend_inside: bool,
 ) -> Result<Vec<GuideSourceKey>, Error> {
     if chart.colors_by_sign() {
         let mut present = [false; 2];
@@ -1866,16 +1923,25 @@ pub(crate) fn guide_sources(
         return Ok(entries);
     }
 
+    let body = theme.marks.get_fills().get_bodies().get_bar_body();
+    let mapped_outline = body
+        .get_outline()
+        .is_some_and(|outline| outline.mapped_width().is_some());
+    let use_hatch = bar_uses_auxiliary_hatch(chart, theme, colors);
+    let legend_backdrop = theme.known_legend_background(legend_inside);
+
     let mut entries = Vec::new();
     crate::data::source::reserve_source(&mut entries, binding.local_len())?;
     for label in prepared.observed_hue_levels(binding.local_values()) {
-        entries.push(
-            GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?.with_fill(
-                theme.marks.get_fills().get_bodies().get_bar_body(),
-                colors.color(label)?,
-                FillRole::BarBody,
-            ),
-        );
+        let rgb = colors.color(label)?;
+        let slot = colors.index_of_token(label);
+        let fill = bar_fill_style(chart, theme, colors, rgb, slot, legend_backdrop)?;
+        let mut key = GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?
+            .with_fill_style(fill, mapped_outline, FillRole::BarBody);
+        if use_hatch {
+            key = key.with_hue_auxiliary_area_hatch()?;
+        }
+        entries.push(key);
     }
     Ok(entries)
 }

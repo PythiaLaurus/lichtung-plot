@@ -300,10 +300,6 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verify original stack membership and complete retained paint in the same prepared operation"
-)]
 fn stacked_body_alpha_preserves_signed_accumulation_zero_segments_and_independent_outlines() {
     for horizontal in [false, true] {
         let category = CategoryValues::new("category", ["B", "A", "B", "A", "B", "A"]).unwrap();
@@ -395,19 +391,14 @@ fn stacked_body_alpha_preserves_signed_accumulation_zero_segments_and_independen
                     ]
                 );
                 assert!(payload.bars.iter().all(|bar| bar.interval.is_none()));
-                assert!(payload
-                    .bars
-                    .iter()
-                    .all(|bar| bar.fill.stroke.get_alpha() == 0.0));
-                assert!(payload.bars.iter().all(|bar| bar.fill.stroke.get_alpha()
-                    == theme
-                        .marks
-                        .get_fills()
-                        .get_bodies()
-                        .get_bar_body()
-                        .backend_style((0, 0, 0))
-                        .stroke
-                        .get_alpha()));
+                // Multi-category stacked bars with inherited bar_body outline receive
+                // an independent 0.8 px panel-backdrop inset separator border unaffected
+                // by data-mapped fill alpha.
+                assert!(payload.bars.iter().all(|bar| {
+                    bar.fill.stroke == crate::Color::rgb(255, 255, 255)
+                        && bar.fill.stroke_width == BAR_INSET_SEPARATOR_WIDTH
+                        && bar.fill.stroke_inside
+                }));
             },
         )
         .unwrap();

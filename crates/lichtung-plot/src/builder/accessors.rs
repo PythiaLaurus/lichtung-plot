@@ -2470,7 +2470,7 @@ impl PlotDescription {
         self.payload.bar_spacing
     }
 
-    fn legend_uses_panel_backdrop(&self) -> bool {
+    pub(crate) fn legend_uses_panel_backdrop(&self) -> bool {
         let position = self.legend_position_spec();
         position != LegendPosition::Auto && !crate::decorations::plan::is_outside(position)
     }

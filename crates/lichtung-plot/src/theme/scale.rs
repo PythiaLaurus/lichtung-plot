@@ -335,12 +335,26 @@ impl CategoryColors {
     pub(crate) const AUXILIARY_POINT_SHAPE_COUNT: usize =
         super::color::categorical::AUXILIARY_POINT_SHAPE_COUNT;
 
+    pub(crate) const AUXILIARY_AREA_HATCH_COUNT: usize =
+        super::color::categorical::AUXILIARY_AREA_HATCH_COUNT;
+
     pub(crate) fn auxiliary_point_shape(slot: usize) -> crate::style::PointShape {
         super::color::categorical::auxiliary_point_shape(slot)
     }
 
     pub(crate) fn auxiliary_line_pattern(slot: usize) -> Result<crate::style::LinePattern, Error> {
         super::color::categorical::auxiliary_line_pattern(slot)
+    }
+
+    pub(crate) fn auxiliary_area_hatch(
+        slot: usize,
+        fill: Color,
+    ) -> Result<Option<crate::style::HatchPaint>, Error> {
+        super::color::categorical::auxiliary_area_hatch(slot, fill)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.identities.len()
     }
 
     pub(crate) const fn is_position_accent(&self) -> bool {

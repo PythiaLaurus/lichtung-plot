@@ -381,7 +381,7 @@ impl GeometrySnapshot {
         let style = super::primitives::CanonicalFillStyle::new(style)?;
         let ring = polygon_ring(&points)?;
         let positive = polygon_has_positive_area(&ring)?;
-        let fill = (style.color.get_alpha() > 0.0 && positive)
+        let fill = (style.fill_is_visible() && positive)
             .then(|| GeometryBox::from_canonical_points(&ring, 0))
             .transpose()?
             .flatten();
@@ -1682,7 +1682,7 @@ impl Backend for GeometryBackend {
         let style = super::primitives::CanonicalFillStyle::new(style)?;
         let ring = polygon_ring(&points)?;
         let positive = polygon_has_positive_area(&ring)?;
-        let fill_bounds = (style.color.get_alpha() > 0.0 && positive)
+        let fill_bounds = (style.fill_is_visible() && positive)
             .then(|| GeometryBox::from_canonical_points(&ring, 0))
             .transpose()?
             .flatten();

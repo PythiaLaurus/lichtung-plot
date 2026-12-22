@@ -71,6 +71,7 @@ pub(crate) enum MarkPaintRole {
 pub(crate) enum MarkStyleRole {
     PointShape(PointRole),
     LinePattern(LineRole),
+    AreaHatch(FillRole),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +158,7 @@ pub(crate) struct PaintBindings {
 pub(crate) struct StyleBindings {
     pub(super) point_shape: Option<StyleBinding>,
     pub(super) line_pattern: Option<StyleBinding>,
+    pub(super) area_hatch: Option<StyleBinding>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +194,7 @@ pub(crate) struct GuideExplanationMask {
     pub(super) fill_outline: Option<RgbExplanation>,
     pub(super) point_shape: Option<StyleExplanation>,
     pub(super) line_pattern: Option<StyleExplanation>,
+    pub(super) area_hatch: Option<StyleExplanation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,25 +425,39 @@ impl GuideSourceKey {
     }
 
     pub(crate) fn with_fill(
-        mut self,
+        self,
         fill: &crate::theme::DataFillTheme,
         color: (u8, u8, u8),
         role: FillRole,
     ) -> Self {
+        let mapped_outline = fill
+            .get_outline()
+            .is_some_and(|outline| outline.mapped_width().is_some());
+        self.with_fill_style(fill.backend_style(color), mapped_outline, role)
+    }
+
+    pub(crate) fn with_fill_style(
+        mut self,
+        style: crate::render::backend::FillStyle,
+        mapped_outline: bool,
+        role: FillRole,
+    ) -> Self {
+        let has_outline = style.stroke_width > 0.0;
         self.mapping.paint_bindings.fill_paint = Some(self.rgb(MarkPaintRole::FillPaint(role)));
-        self.mapping.paint_bindings.fill_outline = fill.get_outline().map(|outline| {
-            if outline.mapped_width().is_some() {
+        self.mapping.paint_bindings.fill_outline = has_outline.then(|| {
+            if mapped_outline {
                 self.rgb(MarkPaintRole::FillOutline(role))
             } else {
                 RgbBinding::Role(MarkPaintRole::FillOutline(role))
             }
         });
-        self.key.fill = Some(fill.backend_style(color));
+        self.mapping.style_bindings.area_hatch =
+            Some(StyleBinding::Role(MarkStyleRole::AreaHatch(role)));
+        self.key.fill = Some(style);
         self.mapping.alpha_bindings.fill_paint =
             Some(AlphaBinding::Role(MarkPaintRole::FillPaint(role)));
-        self.mapping.alpha_bindings.fill_outline = fill
-            .get_outline()
-            .map(|_| AlphaBinding::Role(MarkPaintRole::FillOutline(role)));
+        self.mapping.alpha_bindings.fill_outline =
+            has_outline.then_some(AlphaBinding::Role(MarkPaintRole::FillOutline(role)));
         self.key.explanation =
             GuideExplanation::Complete(self.mapping.alpha_bindings.explanation());
         self
@@ -515,6 +532,22 @@ impl GuideSourceKey {
         Ok(self)
     }
 
+    pub(crate) fn with_hue_auxiliary_area_hatch(mut self) -> Result<Self> {
+        let (field, value) = self.hue_identity()?;
+        if self.key.fill.is_some()
+            && !matches!(
+                self.mapping.style_bindings.area_hatch,
+                Some(StyleBinding::InteractionGroup { .. })
+            )
+        {
+            self.mapping.style_bindings.area_hatch = Some(StyleBinding::HueAuxiliary {
+                field: field.clone(),
+                value: value.clone(),
+            });
+        }
+        Ok(self)
+    }
+
     pub(super) fn validate(&self, plot: &PlotDescription) -> Result<()> {
         let paints = &self.mapping.paint_bindings;
         let styles = &self.mapping.style_bindings;
@@ -532,6 +565,7 @@ impl GuideSourceKey {
             || self.key.line.is_some() != paints.line_stroke.is_some()
             || self.key.line.is_some() != styles.line_pattern.is_some()
             || self.key.fill.is_some() != paints.fill_paint.is_some()
+            || self.key.fill.is_some() != styles.area_hatch.is_some()
             || self
                 .key
                 .fill
@@ -590,6 +624,15 @@ impl GuideSourceKey {
             self.key.fill.as_mut().map(|fill| &mut fill.color),
             plot,
         )?;
+        if let Some(fill) = self.key.fill.as_mut() {
+            let alpha = fill.color.get_alpha();
+            if let Some(hatch) = fill.hatch.as_mut() {
+                hatch.color = hatch.color.with_alpha(alpha);
+                if let Some(bg) = hatch.background.as_mut() {
+                    *bg = bg.with_alpha(alpha);
+                }
+            }
+        }
         self.key.explanation = GuideExplanation::Complete(bindings.explanation());
         Ok(())
     }
@@ -674,6 +717,7 @@ impl GuideSourceKey {
         for (slot, binding) in [
             ("point shape", &styles.point_shape),
             ("line pattern", &styles.line_pattern),
+            ("area hatch", &styles.area_hatch),
         ] {
             match binding {
                 Some(StyleBinding::InteractionGroup { field, value }) => {

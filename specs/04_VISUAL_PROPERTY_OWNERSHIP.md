@@ -72,14 +72,19 @@ automatic palette. When an automatic categorical palette of two or more
 categories has a grayscale or 6-observer CVD separation below its screen
 threshold (OKLab `< 0.05` in grayscale or `< 0.07` under CVD), preparation
 enables deterministic slot-aligned auxiliary encodings bound to the color key:
-built-in filled point shapes (starting at `Circle` for slot 0) for categorical
-`Scatter` hue or categorical `point_color`, and built-in line dash patterns
-(starting at `Solid` for slot 0) for ordinary `Line` hue (including lines with
-uncertainty bands). Auxiliary point shapes are suppressed whenever a `SizeScale`
-(`point_size`), explicit plot or theme `point_shape`, or graphical `group`
-column is present; auxiliary line patterns are suppressed whenever a graphical
-`group` column or explicit theme `line_pattern` is present; explicit color
-scales and authored theme palettes never enable automatic auxiliary cues. Shared
+11 topology-interleaved built-in point shapes (starting at `Circle` for slot 0)
+for categorical `Scatter` hue or categorical `point_color`, 4 built-in line
+dash patterns (starting at `Solid` for slot 0) for ordinary `Line` hue
+(including lines with uncertainty bands), and 6 low-frequency anti-Moiré area
+hatch patterns (starting at solid for slot 0) for categorical `Bar`,
+`HorizontalBar`, `StackedBar` and `StackedHorizontalBar` series/hue. Auxiliary
+point shapes are suppressed whenever a `SizeScale` (`point_size`), explicit
+plot or theme `point_shape`, or graphical `group` column is present; auxiliary
+line patterns are suppressed whenever a graphical `group` column or explicit
+theme `line_pattern` is present; auxiliary area hatches are suppressed when
+coloring by sign, when primary element overrides exist, or when `bar_body`
+fill alpha is explicitly authored; explicit color scales and authored theme
+palettes never enable automatic auxiliary cues. Shared
 and faceted scopes propagate the exact same slot-to-auxiliary-cue mapping across
 all member panels. These are contrast screens, not substitutes for measured
 interior coverage or reader tasks.

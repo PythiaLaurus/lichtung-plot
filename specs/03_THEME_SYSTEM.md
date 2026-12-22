@@ -457,7 +457,22 @@ semantics remain unchanged. Radii in the table's order are
 209/255 for Histogram; band coefficients are 46/255 and 64/255 and density areas
 56/255, 115/255 and 102/255 in their listed order.
 Ordinary, grouped and stacked bars in both orientations, histogram bins,
-waterfall bars and their automatic swatches use no outline unless selected.
+waterfall bars and their automatic swatches use no authored outline unless
+selected. When categorical bar, horizontal-bar, stacked-bar or
+stacked-horizontal-bar plots activate automatic auxiliary hatching, slots
+cycle 6 low-frequency anti-Moiré area patterns (`Solid`, `DiagonalUp`
+`45°/8px/1.5px`, `DiagonalDown` `135°/8px/1.5px`, `Horizontal` `0°/7px/1.5px`,
+`Vertical` `90°/7px/1.5px`, and `WideDiagonal` `45°/12px/3.2px`) with an
+adaptive same-hue hatch line color stepped in OKLab (lighter when `L <= 0.52`,
+darker when `L > 0.52`) until luminance contrast against the base bar RGB
+clears `>= 3.0:1`, rendered natively through `Paint::Hatch` across SVG, PDF,
+PGF, PostScript, PNG, picking and discrete legend swatches. When automatic
+bar hatching is active or a stacked bar encodes two or more categories and
+`bar_body` outline remains inherited `None`, bars automatically receive a
+`0.8 px` inward separator border (`stroke_inside = true`) matching the known
+panel backdrop (white fallback if transparent/unknown), while discrete legend
+swatches adapt their inset border to the known legend backdrop so mixed
+light/dark panels sharing a Canvas or Facet legend merge losslessly.
 Each body role retains its own override. Connectors, reference lines, curves,
 rug marks and uncertainty marks retain their independent strokes.
 Inner summary is opaque white. Present neutral/fixed strokes and cell/missing

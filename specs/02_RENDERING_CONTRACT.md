@@ -1883,7 +1883,10 @@ resolved bins. `color_separation` evaluates composited sRGB RGB8 pairs in
 OKLab across normal vision, six Machado CVD observers (`protan`/`deutan`/`tritan`
 at `0.5` and `1.0`) and grayscale for discrete categorical, binned, diverging
 and bounded component scopes; bound distinguishing auxiliary cues suppress
-hard collision warnings, while `transparent` pages without an explicit `matte`
+hard collision warnings on pairs whose assigned auxiliary cue slots differ
+(`slot_a % cue_count != slot_b % cue_count`, covering 11 scatter shapes, 4
+line patterns, and 6 area hatches), while colliding same-cue pairs remain
+flagged. `transparent` pages without an explicit `matte`
 and external assets without source mappings report explicit limitations
 (`unknown_backdrop`, `external_asset_without_source`) instead of assuming a
 white backdrop. `guide_match` compares composited mark appearance against bound
@@ -1905,7 +1908,9 @@ clipping to that contour. Additional passes and shadows do not add markers.
 Size and resource inspection respects nested transforms and active clipping:
 invisible and completely clipped-out marks are excluded, while non-uniform or sheared
 transforms, partial clipping, mathematical runs and assembled glyph
-constructions, hollow or compound filled paths, stroked-only closed series
+constructions, hollow or compound filled paths (excluding native inset
+rectangle borders emitted via `FillStyle.stroke_inside`, which are observed
+directly by their inset stroke width), stroked-only closed series
 contours, pattern tiles, unknown semantic text roles, deferred pixel fields,
 and embedded external SVG assets surface explicit advisories or limitations
 rather than hard-classifying uncertain geometry. Absent measurements (`None`)

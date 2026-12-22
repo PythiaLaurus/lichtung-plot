@@ -3223,8 +3223,14 @@ impl Backend for PickSceneBuilder {
         let bbox = bez.bounding_box();
         let bez = Arc::new(bez);
         let owner = self.current_owner();
-        let fa = style.color.get_alpha().clamp(0.0, 1.0);
-        if fa > ALPHA_EPS {
+        let fill_paint = if style.hatch.is_some() {
+            let compiled = CompiledPaint::from_canonical(&style.canonical_fill_paint());
+            (compiled.max_possible_alpha() > ALPHA_EPS).then_some(compiled)
+        } else {
+            let fa = style.color.get_alpha().clamp(0.0, 1.0);
+            (fa > ALPHA_EPS).then_some(CompiledPaint::Solid(fa))
+        };
+        if let Some(paint) = fill_paint {
             self.push_leaf(PickLeaf {
                 op_order: 0,
                 owner,
@@ -3233,7 +3239,7 @@ impl Backend for PickSceneBuilder {
                     bez: Arc::clone(&bez),
                     closed: OnceLock::new(),
                     rule: FillRule::NonZero,
-                    paint: Box::new(CompiledPaint::Solid(fa)),
+                    paint: Box::new(paint),
                     object_bbox: bbox,
                 },
             });

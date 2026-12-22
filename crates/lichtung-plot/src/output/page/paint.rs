@@ -374,17 +374,38 @@ impl Builder {
         style: &CanonicalFillStyle,
     ) -> Result<()> {
         let path = poly(points, true)?;
+        let fill_paint = match style.hatch.as_deref() {
+            Some(hatch) => PublicationPaint::Hatch {
+                angle: hatch.angle,
+                spacing: hatch.spacing,
+                width: hatch.width,
+                color: hatch.color,
+                background: hatch.background,
+                origin: hatch.origin,
+                transform: None,
+            },
+            None => PublicationPaint::Solid(style.color),
+        };
         if !style.stroke_inside {
-            return self.shape(
-                path,
-                style.color,
+            self.push(Op::Fill(
+                path.clone(),
+                fill_paint,
+                FillRule::NonZero,
                 style.crisp_edges,
-                Some((style.stroke, style.stroke_width.value())),
-            );
+            ))?;
+            let width = style.stroke_width.value();
+            if width > 0. {
+                self.push(Op::Stroke(
+                    path,
+                    PublicationPaint::Solid(style.stroke),
+                    PublicationStroke::solid(width),
+                ))?;
+            }
+            return Ok(());
         }
         self.push(Op::Fill(
             path,
-            PublicationPaint::Solid(style.color),
+            fill_paint,
             FillRule::NonZero,
             style.crisp_edges,
         ))?;
@@ -399,12 +420,15 @@ impl Builder {
             } else {
                 FillRule::NonZero
             };
-            self.push(Op::Fill(
+            self.next_mark = super::build::MarkOrigin::InnerStroke(style.stroke_width.value());
+            let result = self.push(Op::Fill(
                 PublicationPath(std::sync::Arc::new(geometry.path()?)),
                 PublicationPaint::Solid(style.stroke),
                 rule,
                 style.crisp_edges,
-            ))?;
+            ));
+            self.next_mark = super::build::MarkOrigin::Ordinary;
+            result?;
         }
         Ok(())
     }

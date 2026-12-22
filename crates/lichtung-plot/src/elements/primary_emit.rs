@@ -1669,8 +1669,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if style.stroke_inside {
             let vp = CanonicalVectorPath {
                 contour: path.into(),
-                fill: (style.color.get_alpha() > 0.0)
-                    .then_some(CanonicalSvgPaint::Solid(style.color)),
+                fill: style
+                    .fill_is_visible()
+                    .then(|| style.canonical_fill_paint()),
                 fill_rule: FillRule::NonZero,
                 stroke: None,
             };
@@ -1692,7 +1693,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         let vp = CanonicalVectorPath {
             contour: path.into(),
-            fill: (style.color.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(style.color)),
+            fill: style
+                .fill_is_visible()
+                .then(|| style.canonical_fill_paint()),
             fill_rule: FillRule::NonZero,
             stroke: (style.stroke_width > 0.0).then_some(CanonicalSvgStroke {
                 paint: CanonicalSvgPaint::Solid(style.stroke),
@@ -2578,8 +2581,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         &self.ctx.projection,
                         self.ctx.root_size,
                     )?),
-                    StyleOverride::Inherited => (style.color.get_alpha() > 0.0)
-                        .then_some(CanonicalSvgPaint::Solid(style.color)),
+                    StyleOverride::Inherited => style
+                        .fill_is_visible()
+                        .then(|| style.canonical_fill_paint()),
                 };
                 if let Some(c) = r.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
                     fill_opt = Some(CanonicalSvgPaint::Solid(c));
@@ -2672,6 +2676,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if let Some(c) = r.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
                 color = c;
             }
+            let mut hatch = if matches!(r.fill, StyleOverride::Inherited) && r.fill_color.is_none()
+            {
+                style.hatch.clone()
+            } else {
+                None
+            };
             if let Some(a) = r
                 .fill_alpha
                 .as_ref()
@@ -2679,6 +2689,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
             {
                 if !matches!(r.fill, StyleOverride::Disabled) {
                     color = color.with_alpha(a);
+                    if let Some(h) = hatch.as_mut() {
+                        h.color = h.color.with_alpha(a);
+                        if let Some(bg) = h.background.as_mut() {
+                            *bg = bg.with_alpha(a);
+                        }
+                    }
                 }
             }
             let (mut stroke, mut sw) = match &r.outline {
@@ -2704,7 +2720,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     stroke = stroke.with_alpha(a);
                 }
             }
-            let mut modified = FillStyle::new(color, stroke, sw);
+            let mut modified = FillStyle::new(color, stroke, sw).with_hatch(hatch);
             if style.stroke_inside {
                 modified = modified.inner_stroke();
             }

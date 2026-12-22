@@ -3127,8 +3127,13 @@ impl<S: SvgSink> SvgSerializer<S> {
         style: &CanonicalFillStyle,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_polygon")?;
-        self.record(|| Command::Polygon(points.to_vec(), *style))?;
-        let fill = SvgPaint::from(style.color).attributes("fill");
+        self.record(|| Command::Polygon(points.to_vec(), style.clone()))?;
+        let hatch_fill = if style.hatch.is_some() {
+            Some(self.emit_paint_attr(&style.canonical_fill_paint(), "fill")?)
+        } else {
+            None
+        };
+        let solid_fill = SvgPaint::from(style.color).attributes("fill");
         let sampling = if style.crisp_edges {
             " shape-rendering=\"crispEdges\""
         } else {
@@ -3137,7 +3142,17 @@ impl<S: SvgSink> SvgSerializer<S> {
         let pts_str = PointTokens(points);
         if style.stroke_inside {
             let buf = self.buf();
-            let _ = writeln!(buf, "<polygon points=\"{pts_str}\"{sampling} {fill}/>");
+            match &hatch_fill {
+                Some(fill) => {
+                    let _ = writeln!(buf, "<polygon points=\"{pts_str}\"{sampling} {fill}/>");
+                }
+                None => {
+                    let _ = writeln!(
+                        buf,
+                        "<polygon points=\"{pts_str}\"{sampling} {solid_fill}/>"
+                    );
+                }
+            }
             if style.stroke.get_alpha() > 0.0 && style.stroke_width.units() > 0 {
                 if let Some(geometry) =
                     primitives::inner_stroke_geometry(points, style.stroke_width)?
@@ -3175,11 +3190,22 @@ impl<S: SvgSink> SvgSerializer<S> {
         }
         let stroke = SvgPaint::from(style.stroke).attributes("stroke");
         let buf = self.buf();
-        let _ = writeln!(
-            buf,
-            "<polygon points=\"{pts_str}\"{sampling} {fill} {stroke} stroke-width=\"{}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
-            style.stroke_width,
-        );
+        match &hatch_fill {
+            Some(fill) => {
+                let _ = writeln!(
+                    buf,
+                    "<polygon points=\"{pts_str}\"{sampling} {fill} {stroke} stroke-width=\"{}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
+                    style.stroke_width,
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    buf,
+                    "<polygon points=\"{pts_str}\"{sampling} {solid_fill} {stroke} stroke-width=\"{}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
+                    style.stroke_width,
+                );
+            }
+        }
         Ok(())
     }
 

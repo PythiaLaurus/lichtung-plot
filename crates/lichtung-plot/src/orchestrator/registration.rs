@@ -12,8 +12,8 @@ pub(crate) use axes::{
     SharedUnit,
 };
 pub(crate) use colors::{
-    channel_guides_visible, line_auxiliary_pattern_allowed, local_category_count,
-    member_categorical_conditions, prepare_panel_categorical_colors,
+    bar_auxiliary_hatch_allowed, channel_guides_visible, line_auxiliary_pattern_allowed,
+    local_category_count, member_categorical_conditions, prepare_panel_categorical_colors,
     prepare_panel_categorical_colors_over, prepare_scope_categorical_colors,
     prepare_shared_legend_categorical_colors, scatter_auxiliary_shape_allowed, CategoricalBinding,
     CategoricalDomainSource, CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
@@ -765,6 +765,17 @@ impl PlotRegistration<'_> {
                 let use_aux = cat_colors.uses_auxiliary_cue()
                     && line_auxiliary_pattern_allowed(registered.source, &registered.appearance);
                 (use_aux, use_aux.then_some(4))
+            }
+            PlotKind::Bar
+            | PlotKind::HorizontalBar
+            | PlotKind::StackedBar
+            | PlotKind::StackedHorizontalBar => {
+                let use_aux = cat_colors.uses_auxiliary_cue()
+                    && bar_auxiliary_hatch_allowed(registered.source, &registered.appearance);
+                (
+                    use_aux,
+                    use_aux.then_some(crate::theme::CategoryColors::AUXILIARY_AREA_HATCH_COUNT),
+                )
             }
             _ => (cat_colors.uses_auxiliary_cue(), None),
         }

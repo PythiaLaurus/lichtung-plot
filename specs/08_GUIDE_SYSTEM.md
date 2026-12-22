@@ -1164,8 +1164,9 @@ an inherited source request and an explicit attachment policy. See
 
 GroupStyle projection changes only hue-mapped RGB to the source Plot's complete
 legend-label role RGB, ignoring text alpha, and neutralizes `HueAuxiliary`
-style slots back to `Circle`/`Solid` so hue-owned auxiliary cues never leak
-into the group legend. Preserve `InteractionGroup` styles, role/exact alpha,
+style slots back to `Circle`/`Solid`/unhatched so hue-owned auxiliary cues
+never leak into the group legend. Preserve `InteractionGroup` styles,
+role/exact alpha,
 fixed paint, presence, outline and geometry. Data-bound context alpha is
 independently set to 1 first. A mapped outline receives neutral RGB with its
 own alpha; a fixed outline does not change even if it equals mapped RGB. Do not

@@ -436,12 +436,12 @@ fn extent(
                 0.
             };
             if style.stroke_inside {
-                if !positive || (style.color.get_alpha() == 0.0 && stroke == 0.0) {
+                if !positive || (!style.fill_is_visible() && stroke == 0.0) {
                     InkExtent::Empty
                 } else {
                     bounds(coordinates(points), 0.0)?
                 }
-            } else if stroke == 0.0 && (style.color.get_alpha() == 0.0 || !positive) {
+            } else if stroke == 0.0 && (!style.fill_is_visible() || !positive) {
                 InkExtent::Empty
             } else {
                 bounds(
@@ -722,6 +722,7 @@ mod tests {
             points: vec![point(10, 10), point(90, 90), point(50, 50)],
             style: CanonicalFillStyle {
                 color: black,
+                hatch: None,
                 crisp_edges: false,
                 stroke: black,
                 stroke_width: CanonicalCoordinate::from_quanta(0),

@@ -348,6 +348,12 @@ impl Glyph {
             Self::Fill(style) => {
                 style.color = style.color.with_alpha(1.);
                 style.stroke = style.stroke.with_alpha(1.);
+                if let Some(hatch) = &mut style.hatch {
+                    hatch.color = hatch.color.with_alpha(1.);
+                    if let Some(bg) = &mut hatch.background {
+                        *bg = bg.with_alpha(1.);
+                    }
+                }
             }
             Self::Line(style) => style.color = style.color.with_alpha(1.),
             Self::Point(style) => {
@@ -584,7 +590,9 @@ impl ResolvedGuideKey {
             // A lone, outline-free swatch retains the literal color-sample contract.
             match call {
                 LegendCall::Fill(points, style, Some(KeyAddress { section, index, .. }))
-                    if self.ordered.len() == 1 && style.stroke_width == 0. =>
+                    if self.ordered.len() == 1
+                        && style.stroke_width == 0.
+                        && style.hatch.is_none() =>
                 {
                     emit(LegendCall::Sample {
                         section,

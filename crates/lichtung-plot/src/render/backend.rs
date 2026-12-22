@@ -142,6 +142,7 @@ impl LineStyle {
 #[derive(Debug, Clone)]
 pub(crate) struct FillStyle {
     pub(crate) color: Color,
+    pub(crate) hatch: Option<crate::style::HatchPaint>,
     pub(crate) stroke: Color,
     /// Stroke width in pixels (0.0 for no outline).
     pub(crate) stroke_width: f32,
@@ -162,10 +163,43 @@ impl FillStyle {
         };
         Self {
             color,
+            hatch: None,
             stroke,
             stroke_width,
             crisp_edges: false,
             stroke_inside: false,
+        }
+    }
+
+    /// Attach an optional repeating line hatch fill pattern.
+    #[must_use]
+    pub(crate) fn with_hatch(mut self, hatch: Option<crate::style::HatchPaint>) -> Self {
+        self.hatch = hatch;
+        self
+    }
+
+    /// Whether the fill pass (solid color or hatch paint) has any visible ink.
+    pub(crate) fn fill_is_visible(&self) -> bool {
+        self.color.get_alpha() > 0.0
+            || self.hatch.as_ref().is_some_and(|hatch| {
+                hatch.color.get_alpha() > 0.0
+                    || hatch.background.is_some_and(|bg| bg.get_alpha() > 0.0)
+            })
+    }
+
+    /// Resolve the fill pass to a canonical SVG paint operand.
+    pub(crate) fn canonical_fill_paint(&self) -> crate::render::vector::CanonicalSvgPaint {
+        match &self.hatch {
+            Some(hatch) => crate::render::vector::CanonicalSvgPaint::Hatch {
+                angle: hatch.angle,
+                spacing: hatch.spacing,
+                width: hatch.width,
+                color: hatch.color,
+                background: hatch.background,
+                origin: hatch.origin,
+                transform: None,
+            },
+            None => crate::render::vector::CanonicalSvgPaint::Solid(self.color),
         }
     }
 
@@ -1031,6 +1065,36 @@ pub(crate) fn validate_fill_style(style: &FillStyle) -> Result<(), Error> {
             )
             .into(),
         ));
+    }
+    if let Some(hatch) = &style.hatch {
+        if !hatch.angle.is_finite() {
+            return Err(Error::Render(
+                format!("fill hatch angle must be finite; got {}", hatch.angle).into(),
+            ));
+        }
+        if !hatch.spacing.is_finite() || hatch.spacing <= 0.0 {
+            return Err(Error::Render(
+                format!(
+                    "fill hatch spacing must be finite and positive; got {}",
+                    hatch.spacing
+                )
+                .into(),
+            ));
+        }
+        if !hatch.width.is_finite() || hatch.width <= 0.0 {
+            return Err(Error::Render(
+                format!(
+                    "fill hatch width must be finite and positive; got {}",
+                    hatch.width
+                )
+                .into(),
+            ));
+        }
+        if !hatch.origin.0.is_finite() || !hatch.origin.1.is_finite() {
+            return Err(Error::Render(
+                format!("fill hatch origin must be finite; got {:?}", hatch.origin).into(),
+            ));
+        }
     }
     Ok(())
 }

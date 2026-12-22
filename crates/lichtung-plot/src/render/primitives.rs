@@ -265,9 +265,10 @@ impl CanonicalLineStyle {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct CanonicalFillStyle {
     pub(crate) color: Color,
+    pub(crate) hatch: Option<Box<crate::style::HatchPaint>>,
     pub(crate) crisp_edges: bool,
     pub(crate) stroke: Color,
     pub(crate) stroke_width: CanonicalCoordinate,
@@ -279,6 +280,7 @@ impl CanonicalFillStyle {
         backend::validate_fill_style(style)?;
         Ok(Self {
             color: style.color,
+            hatch: style.hatch.clone().map(Box::new),
             crisp_edges: style.crisp_edges,
             stroke: style.stroke,
             stroke_width: CanonicalCoordinate::nonnegative_length(
@@ -287,6 +289,29 @@ impl CanonicalFillStyle {
             )?,
             stroke_inside: style.stroke_inside,
         })
+    }
+
+    pub(crate) fn fill_is_visible(&self) -> bool {
+        self.color.get_alpha() > 0.0
+            || self.hatch.as_deref().is_some_and(|hatch| {
+                hatch.color.get_alpha() > 0.0
+                    || hatch.background.is_some_and(|bg| bg.get_alpha() > 0.0)
+            })
+    }
+
+    pub(crate) fn canonical_fill_paint(&self) -> crate::render::vector::CanonicalSvgPaint {
+        match self.hatch.as_deref() {
+            Some(hatch) => crate::render::vector::CanonicalSvgPaint::Hatch {
+                angle: hatch.angle,
+                spacing: hatch.spacing,
+                width: hatch.width,
+                color: hatch.color,
+                background: hatch.background,
+                origin: hatch.origin,
+                transform: None,
+            },
+            None => crate::render::vector::CanonicalSvgPaint::Solid(self.color),
+        }
     }
 }
 
@@ -694,6 +719,70 @@ mod tests {
             CanonicalCoordinate::nonnegative_length(1.0, "stroke")?
         )
         .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn canonical_fill_style_validates_and_projects_hatch_paint() -> Result<(), Error> {
+        use crate::render::vector::CanonicalSvgPaint;
+        use crate::style::HatchPaint;
+
+        let base = Color::rgb(0, 114, 178);
+        let solid = CanonicalFillStyle::new(&FillStyle::new(base, Color::TRANSPARENT, 0.0))?;
+        assert!(solid.hatch.is_none());
+        assert!(solid.fill_is_visible());
+        assert_eq!(solid.canonical_fill_paint(), CanonicalSvgPaint::Solid(base));
+
+        let hatch = HatchPaint {
+            angle: 45.0,
+            spacing: 8.0,
+            width: 1.5,
+            color: Color::rgb(160, 210, 240),
+            background: Some(base),
+            origin: (0.0, 0.0),
+        };
+        let hatched_fill = FillStyle::new(Color::TRANSPARENT, Color::rgb(255, 255, 255), 0.8)
+            .with_hatch(Some(hatch.clone()))
+            .inner_stroke();
+        let canonical = CanonicalFillStyle::new(&hatched_fill)?;
+        assert!(canonical.fill_is_visible());
+        assert!(canonical.stroke_inside);
+        assert_eq!(
+            canonical.canonical_fill_paint(),
+            CanonicalSvgPaint::Hatch {
+                angle: 45.0,
+                spacing: 8.0,
+                width: 1.5,
+                color: Color::rgb(160, 210, 240),
+                background: Some(base),
+                origin: (0.0, 0.0),
+                transform: None,
+            }
+        );
+
+        for bad in [
+            HatchPaint {
+                angle: f64::NAN,
+                ..hatch.clone()
+            },
+            HatchPaint {
+                spacing: 0.0,
+                ..hatch.clone()
+            },
+            HatchPaint {
+                width: -1.0,
+                ..hatch.clone()
+            },
+            HatchPaint {
+                origin: (f64::INFINITY, 0.0),
+                ..hatch
+            },
+        ] {
+            assert!(CanonicalFillStyle::new(
+                &FillStyle::new(base, Color::TRANSPARENT, 0.0).with_hatch(Some(bad))
+            )
+            .is_err());
+        }
         Ok(())
     }
 }

@@ -47,6 +47,12 @@ pub(crate) fn line_style(alpha: Option<ResolvedAlpha>, mut style: LineStyle) -> 
 pub(crate) fn fill_style(alpha: Option<ResolvedAlpha>, mut style: FillStyle) -> FillStyle {
     if let Some(value) = alpha {
         style.color = style.color.with_alpha(value.alpha);
+        if let Some(hatch) = &mut style.hatch {
+            hatch.color = hatch.color.with_alpha(value.alpha);
+            if let Some(bg) = &mut hatch.background {
+                *bg = bg.with_alpha(value.alpha);
+            }
+        }
     }
     style
 }

@@ -879,6 +879,101 @@ pub(crate) fn auxiliary_line_pattern(slot: usize) -> Result<crate::style::LinePa
     }
 }
 
+pub(crate) const AUXILIARY_AREA_HATCH_COUNT: usize = 6;
+
+const HATCH_CONTRAST_FLOOR: f64 = 3.0;
+const HATCH_LIGHTNESS_PIVOT: f64 = 0.52;
+
+fn rgb_contrast_ratio(first: (u8, u8, u8), second: (u8, u8, u8)) -> f64 {
+    use crate::theme::contrast::{contrast, linear_channel, luminance};
+    let lum_a = luminance([
+        linear_channel(first.0),
+        linear_channel(first.1),
+        linear_channel(first.2),
+    ]);
+    let lum_b = luminance([
+        linear_channel(second.0),
+        linear_channel(second.1),
+        linear_channel(second.2),
+    ]);
+    contrast(lum_a, lum_b)
+}
+
+fn step_hatch_line_rgb(
+    base_rgb: (u8, u8, u8),
+    base_lab: Oklab,
+    lighter: bool,
+) -> Result<Option<(u8, u8, u8)>> {
+    const STEP: f64 = 0.02;
+    const STEPS: usize = 50;
+    for i in 1..=STEPS {
+        let delta = STEP * f64::from(u32::try_from(i).expect("bounded step"));
+        let l = if lighter {
+            (base_lab.l + delta).min(1.0)
+        } else {
+            (base_lab.l - delta).max(0.0)
+        };
+        let (candidate, _) = Oklab {
+            l,
+            a: base_lab.a,
+            b: base_lab.b,
+        }
+        .reduced_rgb()?;
+        if rgb_contrast_ratio(candidate, base_rgb) >= HATCH_CONTRAST_FLOOR {
+            return Ok(Some(candidate));
+        }
+        if (lighter && l >= 1.0) || (!lighter && l <= 0.0) {
+            break;
+        }
+    }
+    let extreme = if lighter { (255, 255, 255) } else { (0, 0, 0) };
+    if rgb_contrast_ratio(extreme, base_rgb) >= HATCH_CONTRAST_FLOOR {
+        return Ok(Some(extreme));
+    }
+    Ok(None)
+}
+
+fn adaptive_hatch_line_color(fill: crate::Color) -> Result<crate::Color> {
+    let base_rgb = (fill.red(), fill.green(), fill.blue());
+    let base_lab = Oklab::from_rgb(base_rgb)?;
+    let prefer_lighter = base_lab.l <= HATCH_LIGHTNESS_PIVOT;
+    let rgb = if let Some(rgb) = step_hatch_line_rgb(base_rgb, base_lab, prefer_lighter)? {
+        rgb
+    } else if let Some(rgb) = step_hatch_line_rgb(base_rgb, base_lab, !prefer_lighter)? {
+        rgb
+    } else if rgb_contrast_ratio((255, 255, 255), base_rgb)
+        >= rgb_contrast_ratio((0, 0, 0), base_rgb)
+    {
+        (255, 255, 255)
+    } else {
+        (0, 0, 0)
+    };
+    Ok(crate::Color::rgb(rgb.0, rgb.1, rgb.2).with_alpha(fill.get_alpha()))
+}
+
+pub(crate) fn auxiliary_area_hatch(
+    slot: usize,
+    fill: crate::Color,
+) -> Result<Option<crate::style::HatchPaint>> {
+    let (angle, spacing, width) = match slot % AUXILIARY_AREA_HATCH_COUNT {
+        0 => return Ok(None),
+        1 => (45.0, 8.0, 1.5),
+        2 => (135.0, 8.0, 1.5),
+        3 => (0.0, 7.0, 1.5),
+        4 => (90.0, 7.0, 1.5),
+        _ => (45.0, 12.0, 3.2),
+    };
+    let color = adaptive_hatch_line_color(fill)?;
+    Ok(Some(crate::style::HatchPaint {
+        angle,
+        spacing,
+        width,
+        color,
+        background: Some(fill),
+        origin: (0.0, 0.0),
+    }))
+}
+
 fn oklab_distance_sq(left: Oklab, right: Oklab) -> f64 {
     let dl = left.l - right.l;
     let da = left.a - right.a;
@@ -1279,6 +1374,95 @@ mod tests {
         );
         assert_ne!(auxiliary_line_pattern(2)?, auxiliary_line_pattern(1)?);
         assert_ne!(auxiliary_line_pattern(3)?, auxiliary_line_pattern(2)?);
+        Ok(())
+    }
+
+    #[test]
+    fn auxiliary_area_hatch_cycles_six_low_frequency_patterns_and_meets_contrast() -> Result<()> {
+        assert_eq!(AUXILIARY_AREA_HATCH_COUNT, 6);
+        let fill = Color::rgba(0, 114, 178, 0.85)?;
+        assert!(auxiliary_area_hatch(0, fill)?.is_none());
+        assert!(auxiliary_area_hatch(6, fill)?.is_none());
+
+        let expected: [(usize, f64, f64, f64); 5] = [
+            (1, 45.0, 8.0, 1.5),
+            (2, 135.0, 8.0, 1.5),
+            (3, 0.0, 7.0, 1.5),
+            (4, 90.0, 7.0, 1.5),
+            (5, 45.0, 12.0, 3.2),
+        ];
+        let mut specs = Vec::new();
+        for &(slot, angle, spacing, width) in &expected {
+            let hatch = auxiliary_area_hatch(slot, fill)?.expect("hatched slot");
+            assert_eq!(hatch.angle.to_bits(), angle.to_bits());
+            assert_eq!(hatch.spacing.to_bits(), spacing.to_bits());
+            assert_eq!(hatch.width.to_bits(), width.to_bits());
+            assert_eq!(hatch.origin, (0.0, 0.0));
+            assert_eq!(hatch.background, Some(fill));
+            assert_eq!(
+                hatch.color.get_alpha().to_bits(),
+                fill.get_alpha().to_bits()
+            );
+            assert_eq!(
+                auxiliary_area_hatch(slot + AUXILIARY_AREA_HATCH_COUNT, fill)?,
+                Some(hatch.clone())
+            );
+            specs.push(hatch);
+        }
+        // All 5 hatched patterns are pairwise distinct.
+        for i in 0..specs.len() {
+            for j in (i + 1)..specs.len() {
+                assert_ne!(specs[i], specs[j]);
+            }
+        }
+
+        // Verify >= 3.0:1 luminance contrast and lightness polarity across dark, mid, light,
+        // boundary (~L=0.52), achromatic, and high-chroma bar fills.
+        let samples = [
+            (0, 0, 0),
+            (20, 32, 51),
+            (24, 67, 153),
+            (135, 45, 73),
+            (0, 114, 178),
+            (119, 119, 119),
+            (213, 94, 0),
+            (0, 158, 115),
+            (204, 121, 167),
+            (230, 159, 0),
+            (86, 180, 233),
+            (240, 228, 66),
+            (255, 255, 255),
+            (0, 0, 255),
+            (0, 50, 255),
+            (180, 0, 255),
+        ];
+        for rgb in samples {
+            let color = Color::rgb(rgb.0, rgb.1, rgb.2);
+            let hatch = auxiliary_area_hatch(1, color)?.expect("hatched");
+            let line_rgb = (hatch.color.red(), hatch.color.green(), hatch.color.blue());
+            let ratio = rgb_contrast_ratio(line_rgb, rgb);
+            assert!(
+                ratio >= 3.0,
+                "hatch line {line_rgb:?} against {rgb:?} had contrast {ratio:.3} < 3.0"
+            );
+            let base_lab = Oklab::from_rgb(rgb)?;
+            let line_lab = Oklab::from_rgb(line_rgb)?;
+            if base_lab.l <= HATCH_LIGHTNESS_PIVOT {
+                assert!(
+                    line_lab.l > base_lab.l,
+                    "dark base {rgb:?} (L={:.3}) should pick lighter line, got L={:.3}",
+                    base_lab.l,
+                    line_lab.l
+                );
+            } else {
+                assert!(
+                    line_lab.l < base_lab.l,
+                    "light base {rgb:?} (L={:.3}) should pick darker line, got L={:.3}",
+                    base_lab.l,
+                    line_lab.l
+                );
+            }
+        }
         Ok(())
     }
 }

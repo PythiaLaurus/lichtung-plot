@@ -98,8 +98,10 @@ struct PointGlyphState {
 #[derive(Debug, PartialEq, Eq)]
 struct FillGlyphState {
     color: crate::theme::Color,
+    hatch: Option<crate::style::HatchPaint>,
     stroke: crate::theme::Color,
     stroke_width: u64,
+    stroke_inside: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -557,8 +559,10 @@ impl FeedbackRound {
                 crate::render::backend::validate_fill_style(style)?;
                 Ok::<_, Error>(FillGlyphState {
                     color: style.color,
+                    hatch: style.hatch.clone(),
                     stroke: style.stroke,
                     stroke_width: number(f64::from(style.stroke_width))?,
+                    stroke_inside: style.stroke_inside,
                 })
             })
             .transpose()?;
