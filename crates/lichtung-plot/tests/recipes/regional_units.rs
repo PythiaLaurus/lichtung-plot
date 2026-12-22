@@ -369,7 +369,8 @@ fn extracted_pair_overlay_retains_the_original_variable_units() -> Result<()> {
     )
     .x_target_unit("cm")?
     .overlay_with(matrix, Overlay::default().source_panel(pair).name("pair"))?;
-    let layer = plot.read_element(&plot.element_ref("pair")?)?;
+    let pair_ref = plot.element_ref("pair")?;
+    let layer = plot.read_element(&pair_ref)?;
     assert_eq!(
         layer
             .values(DataRole::X)?
@@ -381,7 +382,13 @@ fn extracted_pair_overlay_retains_the_original_variable_units() -> Result<()> {
     );
     let frame = plot.render_for_picking()?;
     let point = frame.project_in(&PanelPath::root(), (2., 2.))?.unwrap();
-    assert!(frame.hit_test(point)?.len() >= 2);
+    // Primary scatter points default to opaque (1.0), so the overlaid matrix
+    // marker occludes the identical primary circle at the aligned coordinate;
+    // hitting LayerSlot::Added(0) proves 20 mm projected onto 2 cm.
+    let hits = frame.hit_test(point)?;
+    assert!(hits
+        .iter()
+        .any(|hit| hit.layer_slot() == Some(lichtung_plot::elements::LayerSlot::Added(0))));
     Ok(())
 }
 
