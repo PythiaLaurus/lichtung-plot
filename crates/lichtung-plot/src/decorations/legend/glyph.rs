@@ -281,15 +281,17 @@ impl Glyph {
                 let shape = shape.clone().unwrap_or_else(|| primary.get_shape());
                 check_shape(&shape)?;
                 let outline = match outline {
-                    StyleOverride::Inherited => primary.get_outline(),
+                    StyleOverride::Inherited => {
+                        primary.resolved_outline(true, theme.known_legend_background(false))
+                    }
                     StyleOverride::Disabled => None,
-                    StyleOverride::Set(paint) => Some(paint),
+                    StyleOverride::Set(paint) => Some(paint.backend_style()),
                 };
                 Self::Point(PointStyle {
                     color: color.unwrap_or_else(|| Color::from(marks.get_accents().seeds()[0])),
                     radius: radius.unwrap_or_else(|| points.get_radii().get_scatter()),
                     shape,
-                    outline: outline.map(crate::theme::PointOutlineTheme::backend_style),
+                    outline,
                 })
             }
             SymbolPart::Line {

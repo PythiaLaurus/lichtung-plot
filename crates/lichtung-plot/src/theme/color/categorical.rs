@@ -542,13 +542,6 @@ impl CategoricalConditions {
             .then_with(|| self.usage.cmp_canonical(other.usage))
     }
 
-    fn with_opaque_point_alpha(mut self) -> Self {
-        if let CategoricalUse::Point { alpha, .. } = &mut self.usage {
-            *alpha = 1.0;
-        }
-        self
-    }
-
     fn sample(self, color: OpaqueColor) -> Result<(f64, [u8; 3])> {
         let surface = self.backgrounds.surface;
         let (mut ratio, pixel) = match self.usage {
@@ -829,6 +822,7 @@ pub(in crate::theme) fn select(
     select_canonical(seeds, requested, canonical, operation)
 }
 
+#[cfg(test)]
 fn worst_visibility(
     colors: &[Option<OpaqueColor>],
     conditions: &[CategoricalConditions],
@@ -948,48 +942,23 @@ pub(in crate::theme) fn needs_auxiliary_cue(
     Ok(false)
 }
 
-/// Select a prefix-stable palette across `conditions`. When `upgradable_point_alpha`
-/// is true and no color satisfies the 3:1 contrast target under translucent automatic
-/// point alpha, check whether opaque point fill (`alpha = 1.0`) achieves strictly
-/// better worst-case visibility on slot 0 (preserving prefix stability for all `n`).
-/// Returns `(colors, opaque_point_fill, auxiliary_cue)`.
+/// Select a prefix-stable palette across `conditions` on a single path
+/// (without altering caller or theme alpha) and report whether auxiliary cues
+/// are needed for CVD or high-cardinality grayscale separation.
+/// Returns `(colors, auxiliary_cue)`.
 pub(in crate::theme) fn select_adaptive(
     seeds: &[OpaqueColor],
     requested: usize,
     conditions: &[CategoricalConditions],
-    upgradable_point_alpha: bool,
     operation: &crate::font::canonical::OperationContext,
-) -> Result<(Vec<Option<OpaqueColor>>, bool, bool)> {
+) -> Result<(Vec<Option<OpaqueColor>>, bool)> {
     if requested == 0 {
-        return Ok((Vec::new(), false, false));
+        return Ok((Vec::new(), false));
     }
     let canonical = canonicalize(conditions)?;
-    let has_translucent_point = upgradable_point_alpha
-        && canonical
-            .iter()
-            .any(|c| matches!(c.usage, CategoricalUse::Point { alpha, .. } if alpha < 1.0));
-    if has_translucent_point {
-        let first_default = select_canonical(seeds, 1, canonical.clone(), operation)?;
-        let default_vis = worst_visibility(&first_default, &canonical)?;
-        if default_vis < 1.0 {
-            let opaque_raw: Vec<CategoricalConditions> = canonical
-                .iter()
-                .copied()
-                .map(CategoricalConditions::with_opaque_point_alpha)
-                .collect();
-            let opaque = canonicalize(&opaque_raw)?;
-            let first_opaque = select_canonical(seeds, 1, opaque.clone(), operation)?;
-            let opaque_vis = worst_visibility(&first_opaque, &opaque)?;
-            if opaque_vis > default_vis {
-                let colors = select_canonical(seeds, requested, opaque.clone(), operation)?;
-                let aux = needs_auxiliary_cue(&colors, &opaque)?;
-                return Ok((colors, true, aux));
-            }
-        }
-    }
     let colors = select_canonical(seeds, requested, canonical.clone(), operation)?;
     let aux = needs_auxiliary_cue(&colors, &canonical)?;
-    Ok((colors, false, aux))
+    Ok((colors, aux))
 }
 
 #[cfg(test)]
@@ -1113,43 +1082,39 @@ mod tests {
     }
 
     #[test]
-    fn dual_background_translucent_points_upgrade_only_when_automatic() -> Result<()> {
+    fn single_path_selection_uses_opaque_default_and_honors_explicit_translucent_alpha(
+    ) -> Result<()> {
         let theme = Theme::publication();
         let seeds = theme.color_scales().get_qualitative().colors();
         let operation = crate::font::canonical::OperationContext::new();
-        let alpha = 0.60;
-        let white = point_condition(Color::rgb(255, 255, 255), alpha);
-        let dark = point_condition(Color::rgb(20, 32, 51), alpha);
-
-        // Automatic translucent dual-background points upgrade to opaque and reach 3:1.
-        let (upgraded, opaque_flag, _) =
-            select_adaptive(seeds, 12, &[white, dark], true, &operation)?;
-        assert!(opaque_flag);
         let white_opaque = point_condition(Color::rgb(255, 255, 255), 1.0);
         let dark_opaque = point_condition(Color::rgb(20, 32, 51), 1.0);
-        assert!(worst_visibility(&upgraded, &[white_opaque, dark_opaque])? >= 1.0);
 
-        // Prefix stability holds for adaptive upgrade too.
+        // Opaque default reaches 3:1 across dual white + dark backgrounds with prefix stability.
+        let (opaque, _) = select_adaptive(seeds, 12, &[white_opaque, dark_opaque], &operation)?;
+        assert!(worst_visibility(&opaque, &[white_opaque, dark_opaque])? >= 1.0);
         for n in [2, 4, 8, 12] {
             let fresh = crate::font::canonical::OperationContext::new();
-            let (prefix, flag, _) = select_adaptive(seeds, n, &[dark, white], true, &fresh)?;
-            assert!(flag);
-            assert_eq!(prefix, upgraded[..n]);
+            let (prefix, _) = select_adaptive(seeds, n, &[dark_opaque, white_opaque], &fresh)?;
+            assert_eq!(prefix, opaque[..n]);
         }
 
-        // Explicit/locked alpha never upgrades to opaque.
-        let (locked, locked_flag, _) =
-            select_adaptive(seeds, 12, &[white, dark], false, &operation)?;
-        assert!(!locked_flag);
-        assert!(worst_visibility(&locked, &[white, dark])? < 1.0);
-        assert_ne!(locked, upgraded);
+        // Explicit translucent alpha is evaluated directly on the single path and never
+        // silently upgraded to opaque, even when dual backgrounds cannot clear 3:1 at 0.60.
+        let white_translucent = point_condition(Color::rgb(255, 255, 255), 0.60);
+        let dark_translucent = point_condition(Color::rgb(20, 32, 51), 0.60);
+        let (translucent, _) = select_adaptive(
+            seeds,
+            12,
+            &[white_translucent, dark_translucent],
+            &operation,
+        )?;
+        assert!(worst_visibility(&translucent, &[white_translucent, dark_translucent])? < 1.0);
+        assert_ne!(translucent, opaque);
 
-        // Single white background already reaches 3:1 under default 209/255, so stays translucent
-        // and keeps bright Publication seeds #0072B2 and #D55E00 verbatim.
-        let white_default = point_condition(Color::rgb(255, 255, 255), 209.0 / 255.0);
-        let (pair, single_flag, pair_aux) =
-            select_adaptive(seeds, 2, &[white_default], true, &operation)?;
-        assert!(!single_flag);
+        // Single white background at opaque 1.0 keeps bright Publication seeds verbatim
+        // without triggering auxiliary cues.
+        let (pair, pair_aux) = select_adaptive(seeds, 2, &[white_opaque], &operation)?;
         assert!(!pair_aux);
         assert_eq!(
             pair,
@@ -1237,7 +1202,7 @@ mod tests {
         let theme = Theme::publication();
         let seeds = theme.color_scales().get_qualitative().colors();
         let operation = crate::font::canonical::OperationContext::new();
-        let (seven, _, seven_aux) = select_adaptive(seeds, 7, &[white], true, &operation)?;
+        let (seven, seven_aux) = select_adaptive(seeds, 7, &[white], &operation)?;
         assert_eq!(seven.len(), 7);
         assert!(seven_aux);
         // Line + band (K=3) keeps bright #0072B2 and #D55E00 verbatim and minimally shifts
@@ -1260,7 +1225,7 @@ mod tests {
                 legend_band_alpha: Some(46.0 / 255.0),
             },
         };
-        let (line3, _, line3_aux) = select_adaptive(seeds, 3, &[line_band], true, &operation)?;
+        let (line3, line3_aux) = select_adaptive(seeds, 3, &[line_band], &operation)?;
         assert!(!line3_aux);
         assert_eq!(
             line3,

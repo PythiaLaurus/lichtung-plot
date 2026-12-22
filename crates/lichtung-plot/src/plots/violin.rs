@@ -92,7 +92,8 @@ impl PreparedViolin {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
         let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
         let fill = theme.marks.get_fills().get_bodies().get_violin_body();
-        let point = chart.distribution_point_style(
+        let point = chart.legend_distribution_point_style(
+            theme,
             if raincloud {
                 theme.marks.get_points().get_mandatory_strip()
             } else {
@@ -234,7 +235,7 @@ pub(crate) fn intrinsic_body_minimum(
     } else {
         theme.marks.get_points().get_raw_overlay()
     };
-    let style = chart.distribution_point_style(role, (0, 0, 0));
+    let style = chart.distribution_point_style(theme, role, (0, 0, 0));
     let mut pitch = 1.0_f64 / 1024.0;
     let mut numeric = inner_y;
     let body_half = if raincloud { 0.4 * width } else { width };
@@ -946,8 +947,11 @@ pub(crate) fn measure_marks(
             let (strip_left, _) = proj.project(center + violin_w_data * 0.24, 0.0);
             let (strip_right, _) = proj.project(center + violin_w_data * 0.46, 0.0);
             let color = group_color(group, &colors)?;
-            let style = chart
-                .distribution_point_style(theme.marks.get_points().get_mandatory_strip(), color);
+            let style = chart.distribution_point_style(
+                theme,
+                theme.marks.get_points().get_mandatory_strip(),
+                color,
+            );
             let point_ink = crate::alpha::marks::point_ink(
                 &style,
                 group
@@ -1042,7 +1046,11 @@ pub(crate) fn measure_marks(
             ) || context.operation.pick_collector.is_some();
             payload.scatter_tagged(
                 points,
-                &chart.distribution_point_style(theme.marks.get_points().get_raw_overlay(), color),
+                &chart.distribution_point_style(
+                    theme,
+                    theme.marks.get_points().get_raw_overlay(),
+                    color,
+                ),
                 group
                     .observations
                     .iter()

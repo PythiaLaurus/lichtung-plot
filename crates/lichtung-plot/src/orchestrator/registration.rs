@@ -63,8 +63,6 @@ pub(crate) struct EffectiveScaleOverrides {
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::scales::CategoricalColorScale>,
     >,
-    pub(crate) categorical_opaque_point_fills:
-        std::collections::HashSet<crate::scales::resolve::SharedScaleKey>,
     pub(crate) categorical_auxiliary_cues:
         std::collections::HashSet<crate::scales::resolve::SharedScaleKey>,
     pub(crate) continuous_scales: std::collections::HashMap<
@@ -126,26 +124,6 @@ impl EffectiveScaleOverrides {
         self.categorical_scales
             .get(&(slot, channel, component))
             .map(std::sync::Arc::as_ref)
-    }
-
-    #[must_use]
-    pub(crate) fn categorical_opaque_point_fill(
-        &self,
-        slot: crate::elements::LayerSlot,
-        channel: crate::scales::ScaleChannel,
-        component: Option<usize>,
-    ) -> bool {
-        self.categorical_opaque_point_fills
-            .contains(&(slot, channel, component))
-    }
-
-    #[must_use]
-    pub(crate) fn primary_categorical_opaque_point_fill(&self) -> bool {
-        self.categorical_opaque_point_fills
-            .iter()
-            .any(|(slot, _, component)| {
-                *slot == crate::elements::LayerSlot::Primary && component.is_none()
-            })
     }
 
     #[must_use]
@@ -387,10 +365,6 @@ impl EffectiveScaleOverrides {
                             out.categorical_scales
                                 .insert((*slot, *ch, *comp), std::sync::Arc::clone(scale));
                         }
-                        if reconciled.categorical_full_opaque_point_fill(gid) {
-                            out.categorical_opaque_point_fills
-                                .insert((*slot, *ch, *comp));
-                        }
                         if reconciled.categorical_full_auxiliary_cue(gid) {
                             out.categorical_auxiliary_cues.insert((*slot, *ch, *comp));
                         }
@@ -439,12 +413,6 @@ impl EffectiveScaleOverrides {
             if *slot == target {
                 out.categorical_scales
                     .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
-            }
-        }
-        for &(slot, ch, comp) in &self.categorical_opaque_point_fills {
-            if slot == target {
-                out.categorical_opaque_point_fills
-                    .insert((primary, ch, comp));
             }
         }
         for &(slot, ch, comp) in &self.categorical_auxiliary_cues {
@@ -708,21 +676,14 @@ impl PlotRegistration<'_> {
         }
     }
 
-    fn categorical_hue_alphas(
-        registered: &Self,
-        cat_colors: &crate::theme::CategoryColors,
-    ) -> (Option<f64>, Option<f64>, bool) {
+    fn categorical_hue_alphas(registered: &Self) -> (Option<f64>, Option<f64>, bool) {
         use crate::alpha::AlphaTarget;
         use crate::plots::PlotKind;
 
         let marks = &registered.appearance.marks;
         let (target, theme_mark_alpha, guide_alpha) = match registered.source.kind() {
             PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => {
-                let mark = if cat_colors.uses_opaque_point_fill() {
-                    1.0
-                } else {
-                    marks.get_points().get_primary().get_fill_alpha()
-                };
+                let mark = marks.get_points().get_primary().get_fill_alpha();
                 (AlphaTarget::Point, mark, 1.0)
             }
             PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
@@ -1011,7 +972,7 @@ impl PlotRegistration<'_> {
                 return Ok(None);
             }
             let (mark_alpha, guide_alpha, has_independent_alpha) =
-                Self::categorical_hue_alphas(registered, cat_colors);
+                Self::categorical_hue_alphas(registered);
             let (has_auxiliary_cue, auxiliary_cue_count) =
                 Self::categorical_auxiliary_cues(registered, cat_colors);
             let has_guide = guide_allowed
@@ -1547,7 +1508,6 @@ impl<'src> PlotRegistrationBuild<'src> {
             binding.install_shared(
                 self.scope.scales.primary_categorical_scale_arc().cloned(),
                 self.scope.scales.primary_categorical_order().cloned(),
-                self.scope.scales.primary_categorical_opaque_point_fill(),
                 self.scope.scales.primary_categorical_auxiliary_cue(),
             );
         }

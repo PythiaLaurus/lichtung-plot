@@ -139,13 +139,13 @@ impl DumbbellData {
             guide.point(
                 AlphaGlyphRole::LeftEndpoint,
                 row.alpha,
-                endpoint_style(chart, theme, endpoints.left_color()),
+                legend_endpoint_style(chart, theme, endpoints.left_color()),
                 false,
             )?;
             guide.point(
                 AlphaGlyphRole::RightEndpoint,
                 row.alpha,
-                endpoint_style(chart, theme, endpoints.right_color()),
+                legend_endpoint_style(chart, theme, endpoints.right_color()),
                 false,
             )?;
             guide.line(
@@ -187,7 +187,10 @@ impl DumbbellData {
                     crate::decorations::legend::GuideEntryIdentity::endpoint(label)?,
                     LiteralDomain::DumbbellEndpoints,
                 )
-                .with_exact_point(endpoint_style(chart, theme, color), PointRole::Primary),
+                .with_exact_point(
+                    legend_endpoint_style(chart, theme, color),
+                    PointRole::Primary,
+                ),
             );
         }
         Ok(entries)
@@ -507,6 +510,20 @@ fn endpoint_style(
     );
     // Exact endpoint paint replaces the entire fill. Theme geometry and the
     // independent outline policy still apply to both marks and literal keys.
+    point.color = color;
+    point
+}
+
+fn legend_endpoint_style(
+    chart: &crate::builder::PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    color: crate::Color,
+) -> crate::render::backend::PointStyle {
+    let mut point = chart.legend_point_style(
+        theme,
+        (color.red(), color.green(), color.blue()),
+        theme.marks.get_points().get_radii().get_dumbbell(),
+    );
     point.color = color;
     point
 }

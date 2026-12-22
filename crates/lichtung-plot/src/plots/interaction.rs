@@ -158,7 +158,7 @@ impl PreparedInteraction {
         for trace in &self.traces {
             let unit = AlphaUnit::series(chart, Some(&trace.identity))?;
             let point = chart
-                .point_style(
+                .legend_point_style(
                     theme,
                     (0, 0, 0),
                     theme.marks.get_points().get_radii().get_interaction(),

@@ -311,20 +311,40 @@ impl PointTheme {
             .then_some(outline)
     }
 
+    /// Resolve the operational outline against an optional known opaque
+    /// backdrop. An inherited preset outline adapts its paint to `backdrop`
+    /// when known (retaining its white fallback when `backdrop` is unknown);
+    /// any authored outline retains the author's exact color.
+    pub(crate) fn resolved_outline(
+        &self,
+        outline_visible: bool,
+        backdrop: Option<super::OpaqueColor>,
+    ) -> Option<PointOutline> {
+        if !outline_visible {
+            return None;
+        }
+        let outline = self.get_outline()?;
+        let mut style = outline.backend_style();
+        if self.inherited_outline().is_some() {
+            if let Some(bg) = backdrop {
+                style.color = Color::from(bg);
+            }
+        }
+        Some(style)
+    }
+
     pub(crate) fn backend_style(
         &self,
         rgb: (u8, u8, u8),
         radius: u32,
         outline_visible: bool,
+        backdrop: Option<super::OpaqueColor>,
     ) -> PointStyle {
         PointStyle {
             color: color_from_rgb(rgb).with_alpha(self.get_fill_alpha()),
             radius,
             shape: self.get_shape(),
-            outline: self
-                .get_outline()
-                .filter(|_| outline_visible)
-                .map(PointOutlineTheme::backend_style),
+            outline: self.resolved_outline(outline_visible, backdrop),
         }
     }
 }

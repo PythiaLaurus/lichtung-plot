@@ -99,7 +99,7 @@ pub(crate) fn intrinsic_body_minimum(
         .backend_style((0, 0, 0));
     let overlay = chart.raw_overlay_spec();
     let point_style = if overlay.is_visible() {
-        chart.distribution_point_style(theme.marks.get_points().get_raw_overlay(), (0, 0, 0))
+        chart.distribution_point_style(theme, theme.marks.get_points().get_raw_overlay(), (0, 0, 0))
     } else {
         chart.point_style(
             theme,
@@ -316,7 +316,7 @@ impl PreparedBoxplot {
                 false,
             )?;
             if overlay == RawOverlay::Hidden {
-                let point = chart.point_style(
+                let point = chart.legend_point_style(
                     theme,
                     (0, 0, 0),
                     theme.marks.get_points().get_radii().get_box_flier(),
@@ -330,7 +330,8 @@ impl PreparedBoxplot {
                     )?;
                 }
             } else {
-                let point = chart.distribution_point_style(
+                let point = chart.legend_distribution_point_style(
+                    theme,
                     theme.marks.get_points().get_raw_overlay(),
                     (0, 0, 0),
                 );
@@ -634,6 +635,7 @@ pub(crate) fn measure_marks(
             payload.scatter_tagged(
                 points,
                 &chart.distribution_point_style(
+                    theme,
                     theme.marks.get_points().get_raw_overlay(),
                     colors.color(group.hue_label.as_deref().unwrap_or(&group.label))?,
                 ),

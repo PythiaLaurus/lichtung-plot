@@ -410,7 +410,14 @@ impl PreparedBeeswarm {
         theme: &crate::theme::ResolvedTheme,
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
-        let point = point_style(chart, theme, (0, 0, 0));
+        let mut point = chart.legend_point_style(
+            theme,
+            (0, 0, 0),
+            theme.marks.get_points().get_radii().get_beeswarm(),
+        );
+        if let Some(color) = chart.beeswarm_fixed_color() {
+            point.color = color;
+        }
         for &(_, _, _, alpha) in &self.rows {
             guide.point(
                 crate::decorations::legend::alpha::AlphaGlyphRole::Primary,

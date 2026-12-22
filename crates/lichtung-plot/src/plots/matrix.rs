@@ -168,7 +168,7 @@ impl PreparedMatrixAxes {
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
-        let point = chart.point_style(
+        let point = chart.legend_point_style(
             theme,
             (0, 0, 0),
             theme.marks.get_points().get_radii().get_matrix(),

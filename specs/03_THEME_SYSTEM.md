@@ -418,12 +418,20 @@ without FMA or replacing b by high-low. Positive ink with zero available room
 misses; zero ink does not evaluate 0/0. All consuming edges/intrinsics/connectors
 use that same prepared breadth.
 
-Publication, Nature and CHI primary points use alpha 209/255, Circle/white outline ratio `new(0.1)`.
-Science uses solid, opaque primary circles without an outline.
+Publication, Nature and CHI primary points use opaque fill (`alpha = 1.0`),
+`Circle` shape, and an inherited outline with width ratio `new(0.1)`. When a
+point role's outline is inherited (presence, paint, and width ratio all
+automatic), its rendered color adapts to the known opaque mounted backdrop
+(panel surface for marks; canvas or panel surface plus any legend frame for
+legend point glyphs), falling back to white only when the backdrop is
+transparent or unknown. Any authored `PointOutlineTheme` (even when set to
+white) retains the author's exact color. Science uses solid, opaque primary
+circles (`alpha = 1.0`) without an outline.
 Nature, Science and CHI apply the reading-size rules with (pen, scatter
 radius, tick length) of (0.8, 3, 4), (1, 6, 4) and (1, 3, 5) respectively.
 For Publication, independent raw/mandatory-strip roles start at radius 2
-with the same appearance as its primary point;
+with translucent fill (`alpha = 209/255`), `Circle` shape, and the same
+adaptive inherited outline policy;
 supplemental is radius 4/alpha 0.8. Ordinary legend point keys use an opaque fill
 instead of those mark fill alphas; explicit Color alpha, fixed alpha and data-alpha
 semantics remain unchanged. Radii in the table's order are

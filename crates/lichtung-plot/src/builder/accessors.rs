@@ -2470,6 +2470,11 @@ impl PlotDescription {
         self.payload.bar_spacing
     }
 
+    fn legend_uses_panel_backdrop(&self) -> bool {
+        let position = self.legend_position_spec();
+        position != LegendPosition::Auto && !crate::decorations::plan::is_outside(position)
+    }
+
     pub(crate) fn point_style(
         &self,
         theme: &crate::theme::ResolvedTheme,
@@ -2480,6 +2485,7 @@ impl PlotDescription {
             color,
             radius,
             self.payload.point_outline_visible,
+            theme.known_panel_background(),
         )
     }
 
@@ -2489,25 +2495,40 @@ impl PlotDescription {
         color: (u8, u8, u8),
         radius: u32,
     ) -> PointStyle {
-        let mut style = self.point_style(theme, color, radius);
+        let mut style = theme.marks.get_points().get_primary().backend_style(
+            color,
+            radius,
+            self.payload.point_outline_visible,
+            theme.known_legend_background(self.legend_uses_panel_backdrop()),
+        );
         style.color = crate::Color::rgb(color.0, color.1, color.2);
         style
     }
 
     pub(crate) fn distribution_point_style(
         &self,
+        theme: &crate::theme::ResolvedTheme,
         role: &crate::theme::mark::SizedPointTheme,
         color: (u8, u8, u8),
     ) -> PointStyle {
-        role.backend_style(color, self.payload.point_outline_visible)
+        role.backend_style(
+            color,
+            self.payload.point_outline_visible,
+            theme.known_panel_background(),
+        )
     }
 
     pub(crate) fn legend_distribution_point_style(
         &self,
+        theme: &crate::theme::ResolvedTheme,
         role: &crate::theme::mark::SizedPointTheme,
         color: (u8, u8, u8),
     ) -> PointStyle {
-        let mut style = self.distribution_point_style(role, color);
+        let mut style = role.backend_style(
+            color,
+            self.payload.point_outline_visible,
+            theme.known_legend_background(self.legend_uses_panel_backdrop()),
+        );
         style.color = crate::Color::rgb(color.0, color.1, color.2);
         style
     }

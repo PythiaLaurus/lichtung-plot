@@ -64,11 +64,9 @@ constraints before deciding colors: conflicting explicit declarations still
 fail atomically, an explicit categorical scale or authored theme qualitative
 palette locks the group without reselection, and fully inherited compatible
 groups jointly select one order-invariant palette over the union of member
-conditions. When a multi-background translucent point group has only automatic
-point fill alphas and no color meets the 3:1 target at that opacity,
-preparation checks opaque fill (`alpha = 1.0`) and adopts opaque automatic
-point fill if it strictly improves worst-case visibility, without altering
-authored fill alpha or independent `point_alpha`. `ScaleShare::Domain` shares
+conditions. Primary points default to opaque fill (`alpha = 1.0`) on a single
+resolution path; authored theme `fill_alpha` and explicit `point_alpha` are
+honored verbatim without silent opacity overrides. `ScaleShare::Domain` shares
 only the raw-key order while allowing each member to select its own local
 automatic palette. When an automatic categorical palette of two or more
 categories has a grayscale or 6-observer CVD separation below its screen

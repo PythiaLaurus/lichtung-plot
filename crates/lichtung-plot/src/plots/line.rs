@@ -418,7 +418,7 @@ impl PreparedLine {
         } else {
             theme.marks.get_points().get_radii().get_trajectory()
         };
-        let point = chart.point_style(theme, (0, 0, 0), radius);
+        let point = chart.legend_point_style(theme, (0, 0, 0), radius);
         let band = theme.marks.get_fills().get_bands().get_line_band();
         for group in &self.groups {
             let unit = AlphaUnit::series(chart, group.identity.as_ref())?;

@@ -91,8 +91,11 @@ pub(crate) fn intrinsic_body_minimum(
         };
     }
     let median = median_ink.map_or(0.0, |ink| ink.top - ink.bottom);
-    let point =
-        chart.distribution_point_style(theme.marks.get_points().get_mandatory_strip(), (0, 0, 0));
+    let point = chart.distribution_point_style(
+        theme,
+        theme.marks.get_points().get_mandatory_strip(),
+        (0, 0, 0),
+    );
     let point = crate::alpha::marks::point_ink(
         &point,
         prepared.groups.iter().flat_map(|group| {
@@ -155,8 +158,11 @@ impl PreparedRaincloud {
             Error::Render("supplied Raincloud alpha guide has no dimensions".into())
         })?;
         let fill = theme.marks.get_fills().get_bodies().get_violin_body();
-        let point = chart
-            .distribution_point_style(theme.marks.get_points().get_mandatory_strip(), (0, 0, 0));
+        let point = chart.legend_distribution_point_style(
+            theme,
+            theme.marks.get_points().get_mandatory_strip(),
+            (0, 0, 0),
+        );
         for group in &self.groups {
             let category = (
                 input.data.category_dimension.as_str(),
@@ -218,6 +224,7 @@ pub(crate) fn guide_entries(
         Ok(GuideSourceKey::hue_only(chart.point_legend_identity(hue)?)?
             .with_point(
                 chart.legend_distribution_point_style(
+                    theme,
                     theme.marks.get_points().get_mandatory_strip(),
                     color,
                 ),
@@ -406,7 +413,11 @@ pub(super) fn measure_marks(
             layout,
             group,
             gk,
-            &chart.distribution_point_style(theme.marks.get_points().get_mandatory_strip(), color),
+            &chart.distribution_point_style(
+                theme,
+                theme.marks.get_points().get_mandatory_strip(),
+                color,
+            ),
             index,
             theme,
             &mut payload,

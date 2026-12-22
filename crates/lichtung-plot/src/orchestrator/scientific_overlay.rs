@@ -1016,10 +1016,9 @@ fn prepare_overlay_registration<'src>(
     };
     let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
     let shared_order = panel.scope.scales.primary_categorical_order().cloned();
-    let shared_opaque = panel.scope.scales.primary_categorical_opaque_point_fill();
     let shared_auxiliary = panel.scope.scales.primary_categorical_auxiliary_cue();
     if let Some(binding) = panel.categorical.as_mut() {
-        binding.install_shared(shared_cat, shared_order, shared_opaque, shared_auxiliary);
+        binding.install_shared(shared_cat, shared_order, shared_auxiliary);
     }
     crate::scales::resolve::install_facet_channels(source, &mut panel.scope)?;
     match source.kind() {

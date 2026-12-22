@@ -157,7 +157,7 @@ impl PreparedScatter {
         theme: &crate::theme::ResolvedTheme,
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
-        let style = chart.point_style(
+        let style = chart.legend_point_style(
             theme,
             (0, 0, 0),
             theme.marks.get_points().get_radii().get_scatter(),
@@ -596,9 +596,6 @@ impl PreparedScatter {
                 theme.marks.get_points().get_radii().get_scatter(),
             );
             if let Some(label) = &group.label {
-                if map.uses_opaque_point_fill() {
-                    base_style.color = base_style.color.with_alpha(1.0);
-                }
                 if use_aux_hue {
                     if let Some(slot) = map.index_of_token(label) {
                         base_style.shape = CategoryColors::auxiliary_point_shape(slot);

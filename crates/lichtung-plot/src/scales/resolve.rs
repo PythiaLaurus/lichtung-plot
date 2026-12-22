@@ -1297,7 +1297,6 @@ pub(crate) struct CategoricalFullGroup {
     members: Vec<CategoricalFullMember>,
     union_len: usize,
     selected: Option<std::sync::Arc<CategoricalColorScale>>,
-    opaque_point_fill: bool,
     auxiliary_cue: bool,
 }
 
@@ -1357,12 +1356,6 @@ impl ReconciledScales {
         group: usize,
     ) -> Option<&std::sync::Arc<CategoricalColorScale>> {
         self.categorical_full_groups.get(&group)?.selected.as_ref()
-    }
-
-    pub(crate) fn categorical_full_opaque_point_fill(&self, group: usize) -> bool {
-        self.categorical_full_groups
-            .get(&group)
-            .is_some_and(|group| group.opaque_point_fill)
     }
 
     pub(crate) fn categorical_full_auxiliary_cue(&self, group: usize) -> bool {
@@ -1687,7 +1680,6 @@ fn reconcile_groups(
                         members: Vec::new(),
                         union_len: 0,
                         selected: None,
-                        opaque_point_fill: false,
                         auxiliary_cue: false,
                     },
                 );
@@ -2007,7 +1999,6 @@ where
     let mut common_palette: Option<crate::theme::QualitativePalette> = None;
     let mut palettes_compatible = true;
     let mut all_conditions_eligible = true;
-    let mut all_point_upgradable = true;
     let mut conditions = Vec::new();
 
     for member in &group.members {
@@ -2073,14 +2064,8 @@ where
                 mount.guide_hidden,
                 false,
             ) {
-                if matches!(
-                    sample.conditions.usage,
-                    crate::theme::CategoricalUse::Point { .. }
-                ) {
-                    all_point_upgradable &= sample.upgradable_point_alpha;
-                }
                 crate::data::source::reserve_source(&mut conditions, 1)?;
-                conditions.push(sample.conditions);
+                conditions.push(sample);
             } else {
                 all_conditions_eligible = false;
             }
@@ -2089,7 +2074,6 @@ where
 
     if let Some(scale) = locked {
         group.selected = Some(std::sync::Arc::new(scale));
-        group.opaque_point_fill = false;
         group.auxiliary_cue = false;
         return Ok(());
     }
@@ -2104,16 +2088,13 @@ where
             .as_ref()
             .filter(|p| p.capacity() == crate::theme::PaletteCapacity::Extendable)
         {
-            let (scale, opaque_point_fill, auxiliary_cue) =
-                crate::theme::select_automatic_categorical_scale(
-                    palette,
-                    group.union_len,
-                    &conditions,
-                    all_point_upgradable,
-                    operation,
-                )?;
+            let (scale, auxiliary_cue) = crate::theme::select_automatic_categorical_scale(
+                palette,
+                group.union_len,
+                &conditions,
+                operation,
+            )?;
             group.selected = Some(std::sync::Arc::new(scale));
-            group.opaque_point_fill = opaque_point_fill;
             group.auxiliary_cue = auxiliary_cue;
             return Ok(());
         }
@@ -2124,7 +2105,6 @@ where
             palette,
         )));
     }
-    group.opaque_point_fill = false;
     group.auxiliary_cue = false;
     Ok(())
 }

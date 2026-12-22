@@ -517,6 +517,35 @@ impl ResolvedTheme {
         }
     }
 
+    /// Exact opaque RGB of the painted structural legend backdrop, or `None`
+    /// when transparency leaves the final legend surface unknown.
+    pub(crate) fn known_legend_background(&self, inside: bool) -> Option<OpaqueColor> {
+        let base = if inside {
+            self.known_panel_background()
+        } else {
+            let canvas = self
+                .canvas_surface_override
+                .unwrap_or(self.surfaces.get_canvas_root());
+            (canvas.get_alpha() >= 1.0)
+                .then(|| OpaqueColor::rgb(canvas.red(), canvas.green(), canvas.blue()))
+        };
+        let Some(frame) = self.legend.get_frame() else {
+            return base;
+        };
+        let fill = frame.get_fill();
+        if fill.get_alpha() >= 1.0 {
+            return Some(OpaqueColor::rgb(fill.red(), fill.green(), fill.blue()));
+        }
+        if fill.get_alpha() <= 0.0 {
+            return base;
+        }
+        let base = base?;
+        let [r, g, b] = super::contrast::Background::solid_color(Color::from(base))
+            .with_cover(fill)
+            .encoded_rgb8();
+        Some(OpaqueColor::rgb(r, g, b))
+    }
+
     /// Whether an inherited primary point outline matches the known opaque
     /// panel surface and resolves to a strictly sub-pixel (< 1 CSS px) stroke
     /// at `min_radius`.
@@ -529,10 +558,14 @@ impl ResolvedTheme {
         if min_radius == 0 {
             return Ok(false);
         }
-        let Some(outline) = self.marks.get_points().get_primary().inherited_outline() else {
+        let primary = self.marks.get_points().get_primary();
+        let Some(outline) = primary.inherited_outline() else {
             return Ok(false);
         };
-        let paint = outline.get_color();
+        let paint = primary
+            .resolved_outline(true, self.known_panel_background())
+            .expect("inherited outline is present")
+            .color;
         if paint.get_alpha() <= 0.0 {
             return Ok(false);
         }
@@ -1975,100 +2008,85 @@ mod tests {
         assert_eq!(theme.text.queries.lock().unwrap().entries.len(), 2);
     }
 
+    fn with_primary_outline(
+        base: &Theme,
+        outline: Option<crate::theme::PointOutlineTheme>,
+    ) -> crate::Result<ResolvedTheme> {
+        let marks = base.marks();
+        let points = marks.get_points();
+        let primary = points.get_primary().clone().outline(outline)?;
+        base.clone()
+            .customize()
+            .marks(marks.clone().points(points.clone().primary(primary)?)?)
+            .build()?
+            .resolve()
+    }
+
+    fn with_surfaces(base: &Theme, surfaces: SurfaceTheme) -> crate::Result<ResolvedTheme> {
+        base.clone()
+            .customize()
+            .surfaces(surfaces)
+            .build()?
+            .resolve()
+    }
+
     #[test]
     fn small_point_outline_omission_checks_provenance_surface_and_stroke_width() -> crate::Result<()>
     {
-        let resolved = Theme::publication().resolve()?;
+        let base = Theme::publication();
+        let resolved = base.resolve()?;
         assert!(resolved.erodes_small_point_on_matching_background(Some(&resolved), 3)?);
         assert!(!resolved.erodes_small_point_on_matching_background(Some(&resolved), 10)?);
-        // Borderless Science stays untouched.
         let science = Theme::science().resolve()?;
         assert!(!science.erodes_small_point_on_matching_background(Some(&science), 3)?);
 
         // Authored same-value outline presence or leaves block omission.
-        let base = Theme::publication();
-        let marks = base.marks();
-        let points = marks.get_points();
-        let primary = points.get_primary();
-        let same_outline = primary.get_outline().unwrap().clone();
-        let authored_presence = base
-            .clone()
-            .customize()
-            .marks(
-                marks.clone().points(
-                    points
-                        .clone()
-                        .primary(primary.clone().outline(Some(same_outline.clone()))?)?,
-                )?,
-            )
-            .build()?
-            .resolve()?;
-        assert!(!authored_presence
-            .erodes_small_point_on_matching_background(Some(&authored_presence), 3)?);
-        let authored_color =
-            base.clone()
-                .customize()
-                .marks(
-                    marks
-                        .clone()
-                        .points(points.clone().primary(primary.clone().outline(Some(
-                            same_outline.clone().color(same_outline.get_color())?,
-                        ))?)?)?,
-                )
-                .build()?
-                .resolve()?;
-        assert!(
-            !authored_color.erodes_small_point_on_matching_background(Some(&authored_color), 3)?
-        );
-        let authored_ratio = base
-            .clone()
-            .customize()
-            .marks(
-                marks.clone().points(
-                    points.clone().primary(
-                        primary.clone().outline(Some(
-                            same_outline
-                                .clone()
-                                .width_ratio(same_outline.get_width_ratio().clone())?,
-                        ))?,
-                    )?,
-                )?,
-            )
-            .build()?
-            .resolve()?;
-        assert!(
-            !authored_ratio.erodes_small_point_on_matching_background(Some(&authored_ratio), 3)?
-        );
+        let same_outline = base
+            .marks()
+            .get_points()
+            .get_primary()
+            .get_outline()
+            .unwrap()
+            .clone();
+        for outline in [
+            same_outline.clone(),
+            same_outline.clone().color(same_outline.get_color())?,
+            same_outline
+                .clone()
+                .width_ratio(same_outline.get_width_ratio().clone())?,
+        ] {
+            let authored = with_primary_outline(&base, Some(outline))?;
+            assert!(!authored.erodes_small_point_on_matching_background(Some(&authored), 3)?);
+        }
 
-        // Non-matching (dark, off-white) and unknown (transparent, even with
-        // default white planning backdrop) surfaces keep the outline.
+        // Known opaque (dark, off-white) surfaces adapt the inherited outline to
+        // match their panel backdrop; unknown (transparent/translucent) surfaces keep
+        // the white fallback and do not omit the outline.
         let dark = Color::rgb(23, 32, 43);
         let off_white = Color::rgb(250, 250, 247);
         for surfaces in [
             SurfaceTheme::new(dark, dark)?,
             SurfaceTheme::new(off_white, off_white)?,
+        ] {
+            let mounted = with_surfaces(&base, surfaces)?;
+            assert!(mounted.erodes_small_point_on_matching_background(Some(&mounted), 3)?);
+            assert!(!mounted.erodes_small_point_on_matching_background(Some(&mounted), 10)?);
+        }
+        for surfaces in [
             SurfaceTheme::new(Color::TRANSPARENT, Color::TRANSPARENT)?,
             SurfaceTheme::new(Color::rgb(255, 255, 255), Color::rgba(23, 32, 43, 0.5)?)?,
         ] {
-            let resolved = base
-                .clone()
-                .customize()
-                .surfaces(surfaces)
-                .build()?
-                .resolve()?;
-            assert!(!resolved.erodes_small_point_on_matching_background(Some(&resolved), 3)?);
+            let mounted = with_surfaces(&base, surfaces)?;
+            assert!(!mounted.erodes_small_point_on_matching_background(Some(&mounted), 3)?);
         }
+        let dark_host = with_surfaces(&base, SurfaceTheme::new(dark, dark)?)?;
+        assert!(!resolved.erodes_small_point_on_matching_background(Some(&dark_host), 3)?);
 
         // Transparent panel inherits opaque canvas surface (including override).
-        let mut transparent_panel = base
-            .clone()
-            .customize()
-            .surfaces(SurfaceTheme::new(
-                Color::rgb(255, 255, 255),
-                Color::TRANSPARENT,
-            )?)
-            .build()?
-            .resolve()?;
+        let mut transparent_panel = with_surfaces(
+            &base,
+            SurfaceTheme::new(Color::rgb(255, 255, 255), Color::TRANSPARENT)?,
+        )?;
         assert!(transparent_panel
             .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
         transparent_panel.panel_underlay = Some(Color::TRANSPARENT);
@@ -2076,8 +2094,98 @@ mod tests {
             .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
         transparent_panel.panel_underlay = None;
         transparent_panel.canvas_surface_override = Some(dark);
-        assert!(!transparent_panel
+        assert!(transparent_panel
             .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
+        assert!(!transparent_panel.erodes_small_point_on_matching_background(Some(&resolved), 3)?);
+        Ok(())
+    }
+
+    #[test]
+    fn inherited_point_outline_adapts_to_backdrop_while_authored_outline_keeps_exact_color(
+    ) -> crate::Result<()> {
+        use crate::theme::{LegendFrameTheme, PointOutlineTheme, RelativeSpacing};
+
+        let white = Color::rgb(255, 255, 255);
+        let dark = Color::rgb(20, 32, 51);
+        let base = Theme::publication();
+        let primary_outline_color = |resolved: &ResolvedTheme| {
+            resolved
+                .marks
+                .get_points()
+                .get_primary()
+                .backend_style((0, 114, 178), 3, true, resolved.known_panel_background())
+                .outline
+                .unwrap()
+                .color
+        };
+
+        assert_eq!(primary_outline_color(&base.resolve()?), white);
+        let dark_theme = base
+            .clone()
+            .customize()
+            .surfaces(SurfaceTheme::new(dark, dark)?)
+            .build()?;
+        let dark_resolved = dark_theme.resolve()?;
+        assert_eq!(primary_outline_color(&dark_resolved), dark);
+
+        // Transparent/unknown panel falls back to white.
+        let transparent_resolved = with_surfaces(
+            &base,
+            SurfaceTheme::new(Color::TRANSPARENT, Color::TRANSPARENT)?,
+        )?;
+        assert_eq!(primary_outline_color(&transparent_resolved), white);
+
+        // Explicitly authored white outline retains white even on a dark panel.
+        let authored_white = PointOutlineTheme::new(white, RelativeSpacing::new(0.1)?)?;
+        let authored_dark_resolved = with_primary_outline(&dark_theme, Some(authored_white))?;
+        assert_eq!(primary_outline_color(&authored_dark_resolved), white);
+
+        // outline_visible = false suppresses the outline completely.
+        assert!(dark_resolved
+            .marks
+            .get_points()
+            .get_primary()
+            .backend_style(
+                (0, 114, 178),
+                3,
+                false,
+                dark_resolved.known_panel_background()
+            )
+            .outline
+            .is_none());
+
+        // Legend backdrop uses canvas surface outside, panel inside, and frame fill when present.
+        let split_resolved = with_surfaces(&base, SurfaceTheme::new(white, dark)?)?;
+        assert_eq!(
+            split_resolved.known_legend_background(false),
+            Some(OpaqueColor::rgb(255, 255, 255))
+        );
+        assert_eq!(
+            split_resolved.known_legend_background(true),
+            Some(OpaqueColor::rgb(20, 32, 51))
+        );
+        let framed = dark_theme
+            .customize()
+            .legend(
+                dark_resolved
+                    .legend
+                    .clone()
+                    .frame(Some(LegendFrameTheme::new(
+                        white,
+                        None,
+                        RelativeSpacing::new(0.2)?,
+                    )?))?,
+            )
+            .build()?
+            .resolve()?;
+        assert_eq!(
+            framed.known_legend_background(false),
+            Some(OpaqueColor::rgb(255, 255, 255))
+        );
+        assert_eq!(
+            framed.known_legend_background(true),
+            Some(OpaqueColor::rgb(255, 255, 255))
+        );
         Ok(())
     }
 }

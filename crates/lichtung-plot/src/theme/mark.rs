@@ -39,9 +39,14 @@ sourced_component!(SizedPointTheme, SizedPointOrigins {
 });
 
 impl SizedPointTheme {
-    pub(crate) fn backend_style(&self, color: (u8, u8, u8), outline_visible: bool) -> PointStyle {
+    pub(crate) fn backend_style(
+        &self,
+        color: (u8, u8, u8),
+        outline_visible: bool,
+        backdrop: Option<OpaqueColor>,
+    ) -> PointStyle {
         self.get_appearance()
-            .backend_style(color, self.get_radius(), outline_visible)
+            .backend_style(color, self.get_radius(), outline_visible, backdrop)
     }
 }
 
@@ -306,7 +311,12 @@ impl MarkTheme {
                 Some(DataOutlineTheme::fixed(OutlineTheme::new(paint, width)?)),
             )
         };
-        let point_appearance = || {
+        let primary_point = PointTheme::new(
+            1.0,
+            PointShape::Circle,
+            Some(PointOutlineTheme::publication()?),
+        )?;
+        let overlay_point = || {
             PointTheme::new(
                 209.0 / 255.0,
                 PointShape::Circle,
@@ -317,9 +327,9 @@ impl MarkTheme {
         Self::new(
             accents,
             PointRoles::new(
-                point_appearance()?,
-                SizedPointTheme::new(point_appearance()?, 2)?,
-                SizedPointTheme::new(point_appearance()?, 2)?,
+                primary_point,
+                SizedPointTheme::new(overlay_point()?, 2)?,
+                SizedPointTheme::new(overlay_point()?, 2)?,
                 PointRadii::new(3, 3, 4, 3, 3, 3, 2, 4, 4, 4, 3, 2)?,
                 SupplementalPointTheme::new(4, 204.0 / 255.0)?,
             )?,
@@ -705,5 +715,56 @@ impl RoleValue for OutlineTheme {
             Role::MissingKeyOutline => theme.marks.cells.get_missing_key_outline(),
             _ => DataOutlineTheme::select(theme, role)?.fixed_stroke(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Theme;
+
+    #[test]
+    fn preset_point_defaults_keep_primary_opaque_and_overlays_translucent() {
+        let overlay_alpha = (209.0_f64 / 255.0).to_bits();
+        let check = |name: &str, theme: Theme, expect_outline: bool| {
+            let points = theme.marks().get_points();
+            let primary = points.get_primary();
+            assert_eq!(
+                primary.get_fill_alpha().to_bits(),
+                1.0_f64.to_bits(),
+                "{name} primary point must default to opaque 1.0"
+            );
+            assert_eq!(
+                primary.get_outline().is_some(),
+                expect_outline,
+                "{name} primary outline presence mismatch"
+            );
+            assert_eq!(
+                primary.inherited_outline().is_some(),
+                expect_outline,
+                "{name} primary inherited outline provenance mismatch"
+            );
+            assert_eq!(
+                points
+                    .get_raw_overlay()
+                    .get_appearance()
+                    .get_fill_alpha()
+                    .to_bits(),
+                overlay_alpha,
+                "{name} raw_overlay must remain 209/255"
+            );
+            assert_eq!(
+                points
+                    .get_mandatory_strip()
+                    .get_appearance()
+                    .get_fill_alpha()
+                    .to_bits(),
+                overlay_alpha,
+                "{name} mandatory_strip must remain 209/255"
+            );
+        };
+        check("publication", Theme::publication(), true);
+        check("nature", Theme::nature(), true);
+        check("science", Theme::science(), false);
+        check("chi", Theme::chi(), true);
     }
 }
