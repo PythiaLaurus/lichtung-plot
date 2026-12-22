@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 — Unreleased
+## 0.7.0 — 2026-12-22
 
 ### Migration from 0.6
 
@@ -96,12 +96,21 @@
   six layouts and shows what happens when a two-column figure is reduced.
 - Set major and minor tick directions independently on each axis. Use
   `outward`, `inward` or `both` in Python and recipes.
-- Distinguish groups with 11 optically balanced built-in point shapes
-  (filled circles, squares, diamonds and triangles, open `plus`/`cross`/
-  `asterisk` strokes, and `hollow_circle`/`hollow_square`/
-  `hollow_triangle_up`/`hollow_diamond` outlines) alongside downward
-  triangles and custom paths. Use `LegendSpacing.section_gap` to separate
-  sets of keys, and style panel identifiers with `panel_tag`.
+- Distinguish groups with 12 built-in point shapes, with 11 optically balanced
+  shapes in the automatic auxiliary cycle (filled circles, squares, diamonds
+  and upward triangles, open `plus`/`cross`/`asterisk` strokes, and
+  `hollow_circle`/`hollow_square`/`hollow_triangle_up`/`hollow_diamond`
+  outlines), alongside downward triangles and custom paths. Use
+  `LegendSpacing.section_gap` to separate sets of keys, and style panel
+  identifiers with `panel_tag`.
+- Accept direct values via Rust `From`/`Into` on wrapper and `Option` setters
+  across the core, ndarray and Polars crates, and ergonomic Python shorthand
+  unions (`Color | OpaqueColor | str`, `NumericFormat | str | None`,
+  `QualitativePalette` or `CategoricalColorMap` directly in
+  `categorical_color_scale`, `SequentialGradient` directly in
+  `continuous_color_scale` and `PixelData.scalar`, `(min, max)` tuple
+  `ColorDomain`, `str` in `Table.column_position_unit`, and
+  `QualitativePalette.named_ids()`).
 
 ### Changed
 
@@ -158,6 +167,11 @@
 - Natural page sizing accounts for wrapped axis titles. WebP and TIFF
   honor an explicit background matte, and JPEG 2000 records resolution
   in both capture and display metadata.
+- Automatic unit and factor exponents now typeset with structured superscript
+  runs (`TextRun::Superscript`) and canonical Unicode `alt_text`, avoiding
+  missing `U+2070`–`U+207B` glyphs on fonts such as Arial and Helvetica.
+  Local tick alignment now quantizes consistently, and post-estimate gutter
+  updates retain monotonic four-side axis endpoint envelopes.
 
 ## 0.6.0 — 2026-12-20
 

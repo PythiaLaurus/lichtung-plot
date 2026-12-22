@@ -30,8 +30,8 @@
 
 ## 安装
 
-0.7.0 版软件包发布后，可从 [crates.io](https://crates.io/crates/lichtung-plot)
-或 [PyPI](https://pypi.org/project/lichtung-plot/) 安装对应版本：
+可从 [crates.io](https://crates.io/crates/lichtung-plot)
+或 [PyPI](https://pypi.org/project/lichtung-plot/) 安装 0.7.0 版软件包：
 
 ```sh
 cargo add lichtung-plot@0.7.0

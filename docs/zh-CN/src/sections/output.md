@@ -408,8 +408,10 @@ lichtung-plot publication-report response.toml --width-mm 89 --json > report.jso
 内嵌位图在成品尺寸下的分辨率。退出码 0 只表示成功生成报告，还要检查
 `findings` 和 `coverage`。例如，白底黑轴即可使整页对比度上界达到 21:1，
 数据点仍可能难以辨认。请查看 `coverage.local_checks` 中的覆盖计数。
-局部发现标记为 `scope="local"` 并带有 `site`，与整页上界分开。
-源值、色距、图例匹配和色标检查尚未执行。
+局部像素发现标记为 `scope="local"` 并带有 `site`，静态色标发现（`color_scale`、
+`color_separation` 和 `guide_match`）标记为 `scope="static"` 并带有 `scale_scope`，
+与整页上界分开。即使使用 `--no-sampling`，这三项静态色标检查仍会执行；仅逐行
+`source_values` 保持 `not_performed`。
 多页和动画的报告按顺序放在 `reports` 数组中，每项的 `occurrence` 给出从零开始的
 索引、可选名称和帧的精确时长。文字版页号和帧号从一开始。
 

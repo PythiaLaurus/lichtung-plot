@@ -34,7 +34,7 @@ guide; guide build instructions are in [docs/README.md](docs/README.md).
 
 For the 0.7.0 release, install the matching package from
 [crates.io](https://crates.io/crates/lichtung-plot) or
-[PyPI](https://pypi.org/project/lichtung-plot/) when available:
+[PyPI](https://pypi.org/project/lichtung-plot/):
 
 ```sh
 cargo add lichtung-plot@0.7.0

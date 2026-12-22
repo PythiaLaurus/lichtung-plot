@@ -586,8 +586,9 @@ For different units in the same table, pass a `Quantity` for each position.
 with the original magnitudes, and `get_column_position_references()` returns
 the units in column order.
 Bare numbers without a reference use the panel's current coordinates.
-`column_position_unit()` declares a literal tick-unit constraint that must
-match major tick labels when present; it never converts positions.
+`column_position_unit()` accepts a `Unit` or unit string `str` and declares
+a literal tick-unit constraint that must match major tick labels when present;
+it never converts positions.
 
 ### Logarithmic levels and densities
 
@@ -933,7 +934,10 @@ neither `side` nor `gap`. Inspect them with `plot.get_grid_lines()`.
 
 `numeric_format(format, target=...)` changes one display role. Major and
 minor tick labels, guide labels, heatmap cells, estimates and totals can use
-different formats. A unit suffix leaves the data unchanged.
+different formats. Plot, axis, secondary/floating axis, `MinorTicks` and
+`LegendGroup` format setters accept `NumericFormat | str | None`, parsing a
+string specifier via `NumericFormat.from_specifier(...)`. A unit suffix leaves
+the data unchanged.
 `NumericFormat.value_function` formats individual values; `.set_function`
 sees the set together. Keep any data you need from a callback before it
 returns, since its context expires then.
@@ -1024,7 +1028,8 @@ no data plot and stays independent of any shared legend.
 ### Colorbars
 
 For a colorbar, give the scale its own domain or pass `domain=` to
-`LegendGroup.colorbar`; an automatic scale without data validates and applies
+`LegendGroup.colorbar` (accepting `ColorDomain` or a `(min, max)` tuple, as do
+`ContinuousColorScale` and `ComponentColorScale`); an automatic scale without data validates and applies
 the supplied domain without changing the original scale. An existing scale
 domain may be omitted or passed equal (checked without re-running callbacks),
 while a conflicting domain raises `DataError` directly. Values increase upwards
@@ -1119,13 +1124,21 @@ end as a standalone heatmap, pass
 `gradient=lp.Theme.publication().color_scales.sequential` to
 `ContinuousColorScale.sequential(...)`. An explicit gradient on the scale
 overrides the theme. All contributors to a shared colorbar must agree on the
-final gradient and tick settings.
+final gradient and tick settings. For shorthand scale configuration,
+`categorical_color_scale(...)` accepts a `QualitativePalette` or
+`CategoricalColorMap` directly, and `continuous_color_scale(...)` and
+`PixelData.scalar(...)` accept a `SequentialGradient` directly
+(`DivergingGradient` still requires an explicit `center`). General color inputs
+accept `Color | OpaqueColor | str` (hex `#RRGGBB`/`#RRGGBBAA` or namespaced
+`css:`, `xkcd:` or `crayon:`), while opaque palette, map, stop and gradient
+roles accept `OpaqueColor | str` and reject translucent alpha.
 
 ### Swatches
 
 To choose three colors, use `QualitativePalette.named("tableau10").sample(3).colors`.
-Other names are `okabe_ito`, `seaborn:deep`, `seaborn:muted`, `seaborn:pastel`
-and `seaborn:colorblind`. Sampling a fixed palette requires enough entries
+Call `QualitativePalette.named_ids()` for the complete tuple of built-in names
+(`okabe_ito`, `tableau10`, `seaborn:deep`, `seaborn:muted`, `seaborn:pastel`
+and `seaborn:colorblind`). Sampling a fixed palette requires enough entries
 for all categories. `hls(n)` and `husl(n)` both default to `hue=0.0`,
 `saturation=0.7` and `lightness=0.55`.
 
@@ -1220,8 +1233,12 @@ shapes are the closed filled shapes `circle`, `square`, `diamond`,
 and `asterisk`, and the closed hollow shapes `hollow_circle`, `hollow_square`,
 `hollow_triangle_up`, and `hollow_diamond`, accepted as strings or via the
 matching `PointShape.<name>()` constructors; `PointShape.path(...)` supplies a
-custom marker. Filled squares have half-side `r`, while filled diamonds and
-equilateral triangles center on the marker with radius `r`. Open stroke and
+custom marker. Built-in shapes share equal-optical-weight outer extents aligned between
+filled and hollow twins: `circle`/`hollow_circle` use outer radius `1.00 * r`,
+`square`/`hollow_square` use outer half-side `0.90 * r`,
+`diamond`/`hollow_diamond` use outer axial half-extent `1.20 * r`, and
+`triangle_up`/`triangle_down`/`hollow_triangle_up` use outer circumradius
+`1.35 * r`. Open stroke and
 hollow markers draw with `fill="none"`, category-colored strokes of width
 `max(1.5, 0.30 * r)` CSS px (round caps for open strokes, inset mitered
 contours for hollow polygons), and omit the backdrop halo outline. The same
@@ -1379,12 +1396,11 @@ theme = base.copy_with(
 )
 ```
 
-Ordinary, grouped and stacked bars in both orientations, and their automatic
-swatches, use no outline by default; add one on
-`theme.marks.fills.bodies.bar_body` with
-`DataOutlineTheme.fixed(OutlineTheme(color=..., width=...))` from
-`lichtung_plot.theme`. Histogram bins, waterfall bars and uncertainty marks
-keep their own strokes.
+Ordinary, grouped and stacked bars in both orientations, histogram bins,
+waterfall bars and their automatic swatches omit outlines by default; add
+outlines via `theme.marks.fills.bodies.bar_body`, `histogram_bin` or
+`waterfall_bar` using `DataOutlineTheme.fixed(OutlineTheme(color=..., width=...))`
+from `lichtung_plot.theme`. Uncertainty marks keep their own strokes.
 
 `typography.annotations.panel_tag` is a separate text role from `panel_text`.
 When constructing `AnnotationTextRoles(...)`, omit `panel_tag` or pass `None`
@@ -1663,15 +1679,17 @@ ratio between the darkest and lightest pixels. A value below 3:1 gives a
 If any pixel needs a backdrop, the ratio is `None` and the report gives a
 limitation. When sampling is disabled, all four properties are `None`.
 
-Use `report.local_coverage(check)` with `"text_contrast"`, `"mark_contrast"`
-or `"mark_visibility"` for occurrence counts (`measured`, `unknown`,
-`disabled`, `invisible`), the `partial` subset of measured occurrences, and
-`attempted_sites`, `measured_sites` and `weak_sites`. Other checks return
-`None`. These are local observations of finished pixels, including outlines
-or interiors where supported; unsampled or unattributed regions remain
-unchecked. Turning off sampling still allows static clipping and overpaint
-findings. The 4.5:1 text and 3:1 mark screens are review thresholds, not
-certification.
+Use `report.local_coverage(check)` with `"text_contrast"`, `"mark_contrast"`,
+`"mark_visibility"`, `"color_scale"`, `"color_separation"` or `"guide_match"`
+for occurrence/scope counts (`measured`, `unknown`, `disabled`, `invisible`),
+the `partial` subset of measured entries, and `attempted_sites`,
+`measured_sites` and `weak_sites`; only `"source_values"` returns `None`.
+For pixel checks (`"text_contrast"`, `"mark_contrast"`, `"mark_visibility"`),
+these are local observations of finished pixels, including outlines or
+interiors where supported; unsampled or unattributed regions remain
+unchecked. Turning off sampling still allows static clipping, overpaint and
+color-scale findings. The 4.5:1 text and 3:1 mark screens are review
+thresholds, not certification.
 
 For a local finding, `finding.site` is a `PublicationSite` with `item`,
 `position_css_px`, and the optional accessibility `owner`, `panel`

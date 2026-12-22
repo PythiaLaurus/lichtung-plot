@@ -478,9 +478,11 @@ and `sample_height_px` for the selected grid. `min_raster_dpi` measures
 embedded bitmaps at final size. Check `findings` and `coverage` even on exit
 0. Black axes on white can give a whole-page upper bound of 21:1 while the
 points are nearly invisible. Check the counts in `coverage.local_checks`.
-Local findings have `scope="local"` and a `site`, separate from the
-whole-page upper bound. Source values, color separation, guide matching
-and color scale checks are not performed.
+Local pixel findings have `scope="local"` and a `site`, while static color
+findings (`color_scale`, `color_separation` and `guide_match`) have
+`scope="static"` and a `scale_scope`, separate from the whole-page upper
+bound. Those three static color checks run even with `--no-sampling`; only
+per-row `source_values` remains `not_performed`.
 For pages or frames, inspect each entry of `reports` in order. Each includes
 an `occurrence` with a zero-based index, optional name and, for frames, exact
 duration. Text output numbers pages and frames from one.

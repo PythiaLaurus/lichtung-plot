@@ -183,19 +183,31 @@ shared scope). Built-in OKLab-interpolated candidates for sequential, diverging
 and cyclic scales are selected for surface contrast, grayscale separation and
 simulated color-vision deficiency (protan, deutan and tritan), while preserving
 the full area gradient on standalone heatmaps and keeping diverging neutral
-stops exact at `0.5`. Default numeric scatter and beeswarm points with RGB-only
-scales paint opaque so marks match their colorbar without translucent blending
-shifts; explicit point alpha overrides and RGBA color mappings keep their
-declared alpha.
+stops exact at `0.5`. Default primary points paint opaque (`alpha = 1.0`) with
+adaptive backdrop-colored outlines on `Publication`, `Nature` and `CHI` (and
+solid opaque circles without an outline on `Science`), so both categorical and
+RGB-only numeric points match their guides without translucent blending shifts;
+explicit point alpha overrides, authored point outlines and RGBA color mappings
+keep their declared appearance.
 
-Categorical scatter points and curves assign unused auxiliary point shapes
-(`circle`, `square`, `triangle_up`, `diamond`, `triangle_down`) or line
-patterns when colors are close under grayscale or CVD simulation, unless the
-channel is already occupied by `point_size`, an explicit shape/pattern or
-`group`. Line-plus-band plots pair curves and bands for visible separation, and
-single-series position-encoded bars use one accent color rather than cycling
-unrelated category hues. Explicit gradients, palettes and overrides take
-precedence and must agree across a shared scale. Nearby values or many
+When colors are close under grayscale or CVD simulation, categorical plots
+assign unused auxiliary encodings unless the channel is already occupied by
+`point_size`, an explicit shape/pattern or `group`: scatter points cycle 11
+interleaved built-in shapes (`circle`, `plus`, `square`, `cross`,
+`triangle_up`, `hollow_circle`, `diamond`, `asterisk`, `hollow_square`,
+`hollow_triangle_up`, `hollow_diamond` — 12 named built-in shapes total
+including `triangle_down`, plus custom paths), curves cycle 4 line patterns,
+and categorical `bar`, `horizontal_bar`, `stacked_bar` and
+`stacked_horizontal_bar` plots cycle 6 low-frequency bar hatches (`Solid`,
+`DiagonalUp`, `DiagonalDown`, `Horizontal`, `Vertical`, `WideDiagonal`) with
+contrast-checked same-hue hatch lines and `0.8 px` inset backdrop-colored
+separator borders (also added between multi-category stacked bars when the
+bar outline is inherited `None`). At high cardinality where an auxiliary slot
+repeats, automatic categorical palettes stratify lightness across categories
+sharing that slot. Line-plus-band plots pair curves and bands for visible
+separation, and single-series position-encoded bars use one accent color rather
+than cycling unrelated category hues. Explicit gradients, palettes and overrides
+take precedence and must agree across a shared scale. Nearby values or many
 categories in grayscale can still look alike; inspect the rendered output with
 `publication_report` and `simulate_cvd` after changing backgrounds, opacity or
 palettes.
