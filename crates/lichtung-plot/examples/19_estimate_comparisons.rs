@@ -83,9 +83,9 @@ fn main() -> lichtung_plot::Result<()> {
         titers.clone(),
         DumbbellEndpoints::new(
             "Before hold",
-            Color::hex("#7A3A8A")?,
+            Color::hex("#7772A5")?,
             "After hold",
-            Color::hex("#005A8F")?,
+            Color::hex("#207F83")?,
         )?,
     )
     .labels(Labels::raw())
@@ -101,9 +101,9 @@ fn main() -> lichtung_plot::Result<()> {
     // Panels D and E share an explicit medium color map so reversed horizontal
     // bars in panel E match panel D.
     let medium_colors = CategoricalColorMap::new([
-        ("Low carbon".into(), OpaqueColor::hex("#005A8F")?),
-        ("Reference".into(), OpaqueColor::hex("#B84A00")?),
-        ("Enriched".into(), OpaqueColor::hex("#007655")?),
+        ("Low carbon".into(), OpaqueColor::hex("#207F83")?),
+        ("Reference".into(), OpaqueColor::hex("#C06546")?),
+        ("Enriched".into(), OpaqueColor::hex("#7772A5")?),
     ])?;
     let absolute = Plot::bar(
         media.clone(),

@@ -1,7 +1,8 @@
 //! Shared public-API appearance for gallery examples.
 
 use lichtung_plot::{
-    style::LinePattern,
+    scales::{AccentPalette, QualitativePalette},
+    style::{LinePattern, OpaqueColor},
     theme::{FrameSides, FrameTheme, StrokeTheme},
     Color, Theme,
 };
@@ -9,6 +10,10 @@ use lichtung_plot::{
 // ANCHOR: gallery-theme
 pub fn theme() -> lichtung_plot::Result<Theme> {
     let base = Theme::publication();
+    let colors = ["#207F83", "#C06546", "#7772A5", "#947723"]
+        .map(OpaqueColor::hex)
+        .into_iter()
+        .collect::<lichtung_plot::Result<Vec<_>>>()?;
     let axes = base.axes().clone().grid(None)?.frame(Some(FrameTheme::new(
         FrameSides::new(false, false, true, true)?,
         StrokeTheme::new(Color::hex("#9CA8AE")?, 0.8, LinePattern::Solid)?,
@@ -52,7 +57,17 @@ pub fn theme() -> lichtung_plot::Result<Theme> {
     base.customize()
         .axes(axes)
         .typography(base.typography().clone().root(root)?)
-        .marks(base.marks().clone().points(points)?)
+        .marks(
+            base.marks()
+                .clone()
+                .points(points)?
+                .accents(AccentPalette::new(colors.clone())?)?,
+        )
+        .color_scales(
+            base.color_scales()
+                .clone()
+                .qualitative(QualitativePalette::extendable(colors)?)?,
+        )
         .build()
 }
 // ANCHOR_END: gallery-theme
