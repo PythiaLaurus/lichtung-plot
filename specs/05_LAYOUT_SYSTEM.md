@@ -6878,7 +6878,7 @@ Only these named consequences transfer:
 | Consequence | Update |
 | --- | --- |
 | Axis gutter | Actual complete thickness replaces estimate |
-| Axis envelope | Retain measured bands on sides controlled by exposed endpoint ink. Automatic-height panels/tracks also retain their measured left/right gutter bands. |
+| Axis envelope | Retain measured bands on sides controlled by exposed endpoint ink, left/right bands on automatic-height panels/tracks, and all four bands once a previously guttered owner's measured axis gutter changes again. |
 | Shared alignment | Coordinatewise maxima of nonnegative member leading/trailing panel-to-cell extents raise corresponding tracks |
 | Owned ink | Nearest containing sequence/Grid gains outward reserves by coordinatewise max with already consumed cumulative reserves, applied once |
 | Automatic domain | Union prepared base, prior cumulative envelope and new source-backed request; exact-domain changes are terminal |
@@ -6897,6 +6897,11 @@ borrow a failed plan, or reselect the root width. With either fixed or automatic
 height, a coarser lattice can move a label inside the frame and remove an
 endpoint reserve that forced that lattice. Retain the measured reserve on
 each exposed side to prevent this cycle, independently of the active gutter.
+Similarly, after an owner has consumed its initial measured axis gutter, a
+subsequent gutter change (for example, orthogonal title/tick wrapping narrowing
+the opposite span and selecting a narrower tick lattice, or an automatic outside
+guide switching edges) retains all four measured bands in `AxisEnvelope` so
+allocated gutters advance monotonically without oscillating.
 
 Requests name source,target,kind and resolvable predicate; conflicting nonaggregating
 identities are internal errors. Shared guide merging is preparation, not feedback.

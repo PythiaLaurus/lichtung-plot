@@ -819,10 +819,23 @@ impl FeedbackRound {
         automatic_height: bool,
         mut envelope: [f64; 4],
     ) -> Result<Option<FeedbackRequestId>, Error> {
+        let had_gutter = self
+            .consumed_value(target, FeedbackKind::AxisGutter)
+            .is_some();
         let measured = self.request_insets(source, target, FeedbackKind::AxisGutter, values)?;
         if automatic_height {
             envelope[0] = envelope[0].max(values[0]);
             envelope[1] = envelope[1].max(values[1]);
+        }
+        // Round 1 measures against an un-guttered frame and may contract once
+        // on Round 2. Once an owner has consumed a real measured gutter and its
+        // gutter changes again, retain all four measured bands in `AxisEnvelope`
+        // so cross-axis wrapping/tick-density coupling and outside-guide edge
+        // transitions converge monotonically without contracting into a cycle.
+        if had_gutter && measured.is_some() {
+            for (bound, value) in envelope.iter_mut().zip(values) {
+                *bound = bound.max(value);
+            }
         }
         if envelope.iter().all(|&extent| extent == 0.0) {
             return Ok(measured);
