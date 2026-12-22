@@ -395,6 +395,20 @@ impl Background {
         Ok((background.contrast_with(ink.luminances()), visible))
     }
 
+    /// Compare encoded sRGB composited mark luminance against the structural
+    /// background, matching rendered SVG/PNG/PDF pixel contrast, and report the
+    /// encoded visible RGB8 pixel.
+    pub(super) fn encoded_mark_sample(
+        self,
+        color: OpaqueColor,
+        alpha: f64,
+    ) -> Result<(f64, [u8; 3]), Error> {
+        let background = self.luminances();
+        let ink = self.mark(color, alpha)?;
+        let visible = ink.encoded.map(super::color_spaces::unit_to_u8);
+        Ok((background.encoded_contrast(ink.luminances()), visible))
+    }
+
     pub(super) fn mark(self, color: OpaqueColor, alpha: f64) -> Result<Self, Error> {
         Ok(self.with_cover(Color::from(color).alpha(alpha)?))
     }
@@ -510,10 +524,14 @@ impl BackgroundLuminance {
     }
 
     fn contrast_with(self, ink: Self) -> f64 {
-        contrast(self.linear, ink.linear).min(contrast(
+        contrast(self.linear, ink.linear).min(self.encoded_contrast(ink))
+    }
+
+    fn encoded_contrast(self, ink: Self) -> f64 {
+        contrast(
             self.encoded.unwrap_or(self.linear),
             ink.encoded.unwrap_or(ink.linear),
-        ))
+        )
     }
 
     fn worst_contrast(self, ink: f64) -> f64 {

@@ -1868,21 +1868,23 @@ mod tests {
         Ok(())
     }
 
-    fn dark_theme() -> Result<crate::Theme> {
-        let dark = crate::Color::rgb(20, 32, 51);
+    fn solid_surface_theme(color: crate::Color) -> Result<crate::Theme> {
         let surfaces = crate::Theme::publication()
             .surfaces()
             .clone()
-            .canvas_root(dark)?
-            .plot_panel(dark)?;
+            .canvas_root(color)?
+            .plot_panel(color)?;
         crate::Theme::publication()
             .customize()
             .surfaces(surfaces)
             .build()
     }
 
-    fn dark_theme_with_explicit_point_alpha(alpha: f64) -> Result<crate::Theme> {
-        let base = dark_theme()?;
+    fn dark_theme() -> Result<crate::Theme> {
+        solid_surface_theme(crate::Color::rgb(20, 32, 51))
+    }
+
+    fn theme_with_explicit_point_alpha(base: &crate::Theme, alpha: f64) -> Result<crate::Theme> {
         let primary = base
             .marks()
             .get_points()
@@ -1962,8 +1964,11 @@ mod tests {
             .legend(crate::guides::LegendPolicy::Hidden)
         };
 
-        let forward = render_full_scatter_pair(make_plot(&white_theme), make_plot(&dark))?;
-        let reversed = render_full_scatter_pair(make_plot(&dark), make_plot(&white_theme))?;
+        // Mid-dark slate + white cannot clear 3:1 at default 209/255 alpha, so automatic
+        // points upgrade to opaque while author-explicit fill_alpha stays translucent.
+        let mid_dark = solid_surface_theme(crate::Color::rgb(40, 56, 78))?;
+        let forward = render_full_scatter_pair(make_plot(&white_theme), make_plot(&mid_dark))?;
+        let reversed = render_full_scatter_pair(make_plot(&mid_dark), make_plot(&white_theme))?;
         assert_eq!(forward.len(), 12);
         assert_eq!(reversed.len(), 12);
         assert_eq!(forward[..6], forward[6..]);
@@ -1972,11 +1977,11 @@ mod tests {
         for (_, opacity) in &forward {
             assert!(
                 opacity.as_deref().is_none_or(|v| v == "1"),
-                "expected opaque automatic fallback on dual white+dark backgrounds, got {opacity:?}"
+                "expected opaque automatic fallback on dual white+mid-dark backgrounds, got {opacity:?}"
             );
         }
 
-        let explicit_alpha_dark = dark_theme_with_explicit_point_alpha(209.0 / 255.0)?;
+        let explicit_alpha_dark = theme_with_explicit_point_alpha(&mid_dark, 209.0 / 255.0)?;
         let locked_alpha =
             render_full_scatter_pair(make_plot(&white_theme), make_plot(&explicit_alpha_dark))?;
         assert!(
@@ -2294,8 +2299,10 @@ mod tests {
             "explicit theme point_shape must suppress automatic shapes: {explicit_markers:?}"
         );
 
-        // Categorical point_color also applies auxiliary shapes to both marks and legend swatches.
-        let point_color_svg = svg_text(
+        // 4-category opaque categorical point_color separates cleanly across normal and CVD
+        // observers, so it stays clean circles; 7 categories activate auxiliary shapes on marks
+        // and legend swatches.
+        let clean_pc_svg = svg_text(
             &Plot::scatter(
                 NumericValues::new("x", [1., 2., 3., 4.]),
                 NumericValues::new("y", [1., 2., 3., 4.]),
@@ -2306,13 +2313,40 @@ mod tests {
             .size(640, 440)
             .render()?,
         )?;
+        let clean_pc_markers = extract_marker_tags(&clean_pc_svg);
+        assert_eq!(clean_pc_markers.len(), 8);
+        assert!(
+            clean_pc_markers[0..4]
+                .iter()
+                .all(|(tag, _)| tag == "circle"),
+            "4 well-separated opaque categories must stay clean circles: {clean_pc_markers:?}"
+        );
+        assert_eq!(
+            clean_pc_markers[0..4]
+                .iter()
+                .map(|(_, fill)| fill.as_str())
+                .collect::<Vec<_>>(),
+            vec!["#0072B2", "#D55E00", "#009E73", "#CC79A7"]
+        );
+
+        let point_color_svg = svg_text(
+            &Plot::scatter(
+                NumericValues::new("x", [1., 2., 3., 4., 5., 6., 7.]),
+                NumericValues::new("y", [1., 2., 3., 4., 5., 6., 7.]),
+            )
+            .point_color(crate::scales::ColorChannel::Categorical(
+                CategoryValues::new("cat", ["A", "B", "C", "D", "E", "F", "G"])?,
+            ))
+            .size(640, 440)
+            .render()?,
+        )?;
         let pc_markers = extract_marker_tags(&point_color_svg);
-        assert_eq!(pc_markers.len(), 8);
+        assert_eq!(pc_markers.len(), 14);
         assert_eq!(pc_markers[0].0, "circle");
         assert_eq!(pc_markers[1].0, "polygon");
         assert_eq!(pc_markers[2].0, "polygon");
         assert_eq!(pc_markers[3].0, "polygon");
-        assert_eq!(&pc_markers[0..4], &pc_markers[4..8]);
+        assert_eq!(&pc_markers[0..7], &pc_markers[7..14]);
         Ok(())
     }
 
@@ -2346,29 +2380,38 @@ mod tests {
         (ratio(fg, white), ratio(fg, band))
     }
 
-    #[test]
-    fn line_with_band_assigns_auxiliary_patterns_meets_contrast_and_respects_explicit_pattern(
-    ) -> Result<()> {
-        let make_line = || -> Result<_> {
-            Ok(Plot::line(
-                NumericValues::new("x", [1., 2., 3., 1., 2., 3., 1., 2., 3.]),
-                NumericValues::new("y", [2., 3., 4., 3., 4., 5., 4., 5., 6.]),
-            )
-            .band(crate::spec::Bounds::new(
-                NumericValues::new("lo", [1.5, 2.5, 3.5, 2.5, 3.5, 4.5, 3.5, 4.5, 5.5]),
-                NumericValues::new("hi", [2.5, 3.5, 4.5, 3.5, 4.5, 5.5, 4.5, 5.5, 6.5]),
-            ))
-            .hue(CategoryValues::new(
-                "series",
-                ["S1", "S1", "S1", "S2", "S2", "S2", "S3", "S3", "S3"],
-            )?)
-            .size(700, 440))
-        };
+    fn make_line_with_band(series_count: u16) -> Result<Plot<crate::kind::Line>> {
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        let mut lo = Vec::new();
+        let mut hi = Vec::new();
+        let mut names = Vec::new();
+        for s in 0..series_count {
+            let offset = f64::from(s);
+            let label = format!("S{}", s + 1);
+            for x in [1.0, 2.0, 3.0] {
+                let y = x + 1.0 + offset;
+                xs.push(x);
+                ys.push(y);
+                lo.push(y - 0.5);
+                hi.push(y + 0.5);
+                names.push(label.clone());
+            }
+        }
+        Ok(
+            Plot::line(NumericValues::new("x", xs), NumericValues::new("y", ys))
+                .band(crate::spec::Bounds::new(
+                    NumericValues::new("lo", lo),
+                    NumericValues::new("hi", hi),
+                ))
+                .hue(CategoryValues::new("series", names)?)
+                .size(700, 440),
+        )
+    }
 
-        let auto_svg = svg_text(&make_line()?.render()?)?;
-        let doc = roxmltree::Document::parse(&auto_svg).expect("SVG parses");
-        let polylines: Vec<(String, Option<String>)> = doc
-            .descendants()
+    fn extract_series_strokes(svg: &str) -> Vec<(String, Option<String>)> {
+        let doc = roxmltree::Document::parse(svg).expect("SVG parses");
+        doc.descendants()
             .filter(|node| node.has_tag_name("polyline") || node.has_tag_name("line"))
             .filter_map(|node| {
                 let stroke = node.attribute("stroke")?.to_owned();
@@ -2380,14 +2423,25 @@ mod tests {
                     )
                 })
             })
-            .collect();
-        // 3 curves + 3 legend line handles = 6 strokes.
-        assert_eq!(polylines.len(), 6, "unexpected strokes: {polylines:?}");
-        assert_eq!(polylines[0].1, None);
-        assert!(polylines[1].1.is_some());
-        assert!(polylines[2].1.is_some());
-        assert_ne!(polylines[1].1, polylines[2].1);
-        assert_eq!(&polylines[0..3], &polylines[3..6]);
+            .collect()
+    }
+
+    #[test]
+    fn line_with_band_assigns_auxiliary_patterns_meets_contrast_and_respects_explicit_pattern(
+    ) -> Result<()> {
+        // 3 well-separated Publication series with bands keep solid lines and >= 3:1 contrast.
+        let clean_svg = svg_text(&make_line_with_band(3)?.render()?)?;
+        let clean_strokes = extract_series_strokes(&clean_svg);
+        assert_eq!(
+            clean_strokes.len(),
+            6,
+            "unexpected strokes: {clean_strokes:?}"
+        );
+        assert!(
+            clean_strokes.iter().all(|(_, dash)| dash.is_none()),
+            "3 well-separated series must stay solid: {clean_strokes:?}"
+        );
+        assert_eq!(&clean_strokes[0..3], &clean_strokes[3..6]);
 
         let theme = crate::Theme::publication().resolve()?;
         let band_alpha = theme
@@ -2396,7 +2450,25 @@ mod tests {
             .get_bands()
             .get_line_band()
             .get_fill_alpha();
-        for (hex, _) in &polylines[0..3] {
+        for (hex, _) in &clean_strokes[0..3] {
+            let (outside, inside) = contrast_against_white_and_band(hex, band_alpha);
+            assert!(
+                outside >= 3.0 && inside >= 3.0,
+                "line color {hex} failed 3:1 contrast: outside={outside:.3}, inside={inside:.3}"
+            );
+        }
+
+        // 7 series activate auxiliary dash patterns on both curves and legend handles.
+        let auto_svg = svg_text(&make_line_with_band(7)?.render()?)?;
+        let polylines = extract_series_strokes(&auto_svg);
+        assert_eq!(polylines.len(), 14, "unexpected strokes: {polylines:?}");
+        assert_eq!(polylines[0].1, None);
+        assert!(polylines[1].1.is_some());
+        assert!(polylines[2].1.is_some());
+        assert_ne!(polylines[1].1, polylines[2].1);
+        assert_eq!(&polylines[0..7], &polylines[7..14]);
+
+        for (hex, _) in &polylines[0..7] {
             let (outside, inside) = contrast_against_white_and_band(hex, band_alpha);
             assert!(
                 outside >= 3.0 && inside >= 3.0,
@@ -2423,17 +2495,10 @@ mod tests {
             .customize()
             .marks(explicit_marks)
             .build()?;
-        let explicit_svg = svg_text(&make_line()?.theme(explicit_theme).render()?)?;
-        let explicit_doc = roxmltree::Document::parse(&explicit_svg).expect("SVG parses");
-        let dashed_series = explicit_doc
-            .descendants()
-            .filter(|node| node.has_tag_name("polyline") || node.has_tag_name("line"))
-            .filter(|node| {
-                node.attribute("stroke-width")
-                    .and_then(|w| w.parse::<f64>().ok())
-                    .is_some_and(|w| w >= 1.5)
-                    && node.attribute("stroke-dasharray").is_some()
-            })
+        let explicit_svg = svg_text(&make_line_with_band(7)?.theme(explicit_theme).render()?)?;
+        let dashed_series = extract_series_strokes(&explicit_svg)
+            .into_iter()
+            .filter(|(_, dash)| dash.is_some())
             .count();
         assert_eq!(
             dashed_series, 0,

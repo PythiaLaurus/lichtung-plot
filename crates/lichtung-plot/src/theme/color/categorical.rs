@@ -18,6 +18,7 @@ const CONDITIONS: usize = 1 + OBSERVERS;
 const TARGET: f64 = 3.0;
 const GRAYSCALE_AUXILIARY_THRESHOLD: f64 = 0.05;
 const CVD_AUXILIARY_THRESHOLD: f64 = 0.07;
+const GRAYSCALE_AUXILIARY_MIN_CATEGORIES: usize = 7;
 const CHUNK: usize = 64;
 const INITIAL_RING: usize = 8 * HUE_DIRECTIONS;
 const RING_CAPACITY: usize = HUE_DIRECTIONS * LIGHTNESS_BANDS.len() * CHROMA_BANDS.len();
@@ -212,27 +213,52 @@ impl Pool {
             return Ok(Some(index));
         }
         // Admit variants only for the current unsatisfied role; reserve future
-        // exact seed slots for their owners.
-        let mut best: Option<(usize, [f64; 3])> = None;
-        for variant in hue_alternatives(lab) {
+        // exact seed slots for their owners. Among admissible variants that
+        // clear the CVD separation floor, prefer the smallest lightness shift
+        // (breaking ties by weakest CVD then normal distance); only fall back
+        // to maximizing weakest CVD when no variant clears the floor.
+        let cvd_floor_sq = CVD_AUXILIARY_THRESHOLD * CVD_AUXILIARY_THRESHOLD;
+        let mut best_clear: Option<(usize, f64, [f64; 3])> = None;
+        let mut best_fallback: Option<(usize, [f64; 3])> = None;
+        for (delta_l, variant) in hue_alternatives(lab) {
             let index = self.admit(variant?, None)?;
             let candidate = &self.candidates[index];
             if candidate.admissible_anchor()
                 && candidate.seed_slot.is_none_or(|owner| owner <= slot)
             {
                 let rank = candidate.rank();
-                if best.is_none_or(
-                    |(best_index, best_rank)| match rank.partial_cmp(&best_rank) {
-                        Some(Ordering::Greater) => true,
-                        Some(Ordering::Equal) => index < best_index,
-                        _ => false,
-                    },
-                ) {
-                    best = Some((index, rank));
+                if self.selected.is_empty() || rank[1] >= cvd_floor_sq {
+                    let better =
+                        best_clear.is_none_or(|(best_index, best_delta, best_rank)| match delta_l
+                            .total_cmp(&best_delta)
+                        {
+                            Ordering::Less => true,
+                            Ordering::Greater => false,
+                            Ordering::Equal => match rank.partial_cmp(&best_rank) {
+                                Some(Ordering::Greater) => true,
+                                Some(Ordering::Equal) => index < best_index,
+                                _ => false,
+                            },
+                        });
+                    if better {
+                        best_clear = Some((index, delta_l, rank));
+                    }
+                } else if best_clear.is_none()
+                    && best_fallback.is_none_or(|(best_index, best_rank)| {
+                        match rank.partial_cmp(&best_rank) {
+                            Some(Ordering::Greater) => true,
+                            Some(Ordering::Equal) => index < best_index,
+                            _ => false,
+                        }
+                    })
+                {
+                    best_fallback = Some((index, rank));
                 }
             }
         }
-        Ok(best.map(|(index, _)| index))
+        Ok(best_clear
+            .map(|(index, _, _)| index)
+            .or_else(|| best_fallback.map(|(index, _)| index)))
     }
 
     fn best(&self, eligible: impl Fn(&Candidate) -> bool) -> Result<Option<usize>> {
@@ -288,21 +314,26 @@ fn quantize(lab: Oklab) -> Result<OpaqueColor> {
     Ok(OpaqueColor::rgb(r, g, b))
 }
 
-fn hue_alternatives(lab: Oklab) -> impl Iterator<Item = Result<OpaqueColor>> {
-    [-0.08, 0.08, -0.16, 0.16, -0.24, 0.24]
-        .into_iter()
-        .map(move |offset| {
+fn hue_alternatives(lab: Oklab) -> impl Iterator<Item = (f64, Result<OpaqueColor>)> {
+    [
+        -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.20, 0.20, -0.24, 0.24,
+    ]
+    .into_iter()
+    .map(move |offset: f64| {
+        (
+            offset.abs(),
             quantize(Oklab {
                 l: (lab.l + offset).clamp(0.05, 0.95),
                 ..lab
-            })
-        })
-        .chain(
-            [0.60, 0.68, 0.76, 0.84]
-                .into_iter()
-                .filter(move |_| lab.a.hypot(lab.b) < 0.002)
-                .map(|l| quantize(Oklab { l, a: 0.0, b: 0.0 })),
+            }),
         )
+    })
+    .chain(
+        [0.60, 0.68, 0.76, 0.84]
+            .into_iter()
+            .filter(move |_| lab.a.hypot(lab.b) < 0.002)
+            .map(move |l| ((l - lab.l).abs(), quantize(Oklab { l, a: 0.0, b: 0.0 }))),
+    )
 }
 
 fn norm_f64(value: f64) -> f64 {
@@ -522,7 +553,7 @@ impl CategoricalConditions {
         let surface = self.backgrounds.surface;
         let (mut ratio, pixel) = match self.usage {
             CategoricalUse::Point { alpha, .. } | CategoricalUse::Area { alpha, .. } => {
-                surface.mark_sample(color, alpha)?
+                surface.encoded_mark_sample(color, alpha)?
             }
             CategoricalUse::Line {
                 alpha,
@@ -536,9 +567,9 @@ impl CategoricalConditions {
             .flatten()
         {
             let key_ratio = match self.usage {
-                CategoricalUse::Point { .. } => key.mark_sample(color, 1.0)?.0,
+                CategoricalUse::Point { .. } => key.encoded_mark_sample(color, 1.0)?.0,
                 CategoricalUse::Area { legend_alpha, .. } => {
-                    key.mark_sample(color, legend_alpha)?.0
+                    key.encoded_mark_sample(color, legend_alpha)?.0
                 }
                 CategoricalUse::Line {
                     legend_alpha,
@@ -568,18 +599,18 @@ impl CategoricalConditions {
         band_alpha: Option<f64>,
         marker_alpha: Option<f64>,
     ) -> Result<(f64, [u8; 3])> {
-        let (outside, _) = background.mark_sample(color, alpha)?;
+        let (outside, _) = background.encoded_mark_sample(color, alpha)?;
         let local = if let Some(band_alpha) = band_alpha {
             background.mark(color, band_alpha)?
         } else {
             background
         };
-        let (inside, visible) = local.mark_sample(color, alpha)?;
+        let (inside, visible) = local.encoded_mark_sample(color, alpha)?;
         let mut minimum = outside.min(inside);
         if let Some(alpha) = marker_alpha {
             minimum = minimum
-                .min(background.mark_sample(color, alpha)?.0)
-                .min(local.mark_sample(color, alpha)?.0);
+                .min(background.encoded_mark_sample(color, alpha)?.0)
+                .min(local.encoded_mark_sample(color, alpha)?.0);
         }
         Ok((minimum, visible))
     }
@@ -853,10 +884,11 @@ fn oklab_distance_sq(left: Oklab, right: Oklab) -> f64 {
     dl * dl + da * da + db * db
 }
 
-/// Inspect resolved categorical colors across grayscale and the 6 CVD observers
-/// under `conditions`. Returns `true` when at least two colors are present and
-/// any pair under any condition falls below the grayscale (`0.05`) or CVD
-/// (`0.07`) OKLab separation threshold.
+/// Inspect resolved categorical colors across normal vision, the 6 CVD
+/// observers, and (at high cardinality, `>= 7` categories) grayscale under
+/// `conditions`. Returns `true` when at least two colors are present and any
+/// pair under any condition falls below `0.07` OKLab in normal vision or any
+/// CVD observer, or falls below `0.05` OKLab in grayscale with 7+ categories.
 pub(in crate::theme) fn needs_auxiliary_cue(
     colors: &[Option<OpaqueColor>],
     conditions: &[CategoricalConditions],
@@ -866,13 +898,14 @@ pub(in crate::theme) fn needs_auxiliary_cue(
         return Ok(false);
     }
     let canonical = canonicalize(conditions)?;
-    let grayscale = CvdSpec::grayscale().observer();
+    let check_grayscale = present >= GRAYSCALE_AUXILIARY_MIN_CATEGORIES;
+    let grayscale = check_grayscale.then(|| CvdSpec::grayscale().observer());
     let observers = cvd_observers()?;
     let gray_sq = GRAYSCALE_AUXILIARY_THRESHOLD * GRAYSCALE_AUXILIARY_THRESHOLD;
     let cvd_sq = CVD_AUXILIARY_THRESHOLD * CVD_AUXILIARY_THRESHOLD;
 
     // Pre-allocate once per call for the small slot count K.
-    let mut simulated: Vec<[Oklab; 1 + OBSERVERS]> = Vec::new();
+    let mut simulated: Vec<(Coordinates, Option<Oklab>)> = Vec::new();
     crate::data::source::reserve_source(&mut simulated, present)?;
 
     for &condition in &canonical {
@@ -881,22 +914,30 @@ pub(in crate::theme) fn needs_auxiliary_cue(
         for color in colors.iter().flatten() {
             crate::operation::check()?;
             let (_, pixel) = condition.sample(*color)?;
-            let [gr, gg, gb] = grayscale.rgb(pixel)?;
-            let mut row = [Oklab::from_rgb((gr, gg, gb))?; 1 + OBSERVERS];
+            let mut row = [Oklab::from_rgb((pixel[0], pixel[1], pixel[2]))?; CONDITIONS];
             for (slot, observer) in row[1..].iter_mut().zip(&observers) {
                 let [r, g, b] = observer.rgb(pixel)?;
                 *slot = Oklab::from_rgb((r, g, b))?;
             }
-            simulated.push(row);
+            let gray = match &grayscale {
+                Some(observer) => {
+                    let [gr, gg, gb] = observer.rgb(pixel)?;
+                    Some(Oklab::from_rgb((gr, gg, gb))?)
+                }
+                None => None,
+            };
+            simulated.push((row, gray));
         }
         for i in 0..simulated.len() {
             crate::operation::check()?;
-            let left = &simulated[i];
-            for right in &simulated[i + 1..] {
-                if oklab_distance_sq(left[0], right[0]) < gray_sq {
-                    return Ok(true);
+            let (left, left_gray) = &simulated[i];
+            for (right, right_gray) in &simulated[i + 1..] {
+                if let (Some(lg), Some(rg)) = (left_gray, right_gray) {
+                    if oklab_distance_sq(*lg, *rg) < gray_sq {
+                        return Ok(true);
+                    }
                 }
-                for (a, b) in left[1..].iter().zip(&right[1..]) {
+                for (a, b) in left.iter().zip(right.iter()) {
                     if oklab_distance_sq(*a, *b) < cvd_sq {
                         return Ok(true);
                     }
@@ -1016,7 +1057,7 @@ mod tests {
                 legend_band_alpha: Some(46.0 / 255.0),
             },
         };
-        assert!(surface.mark_sample(original, 1.0)?.0 > TARGET);
+        assert!(surface.encoded_mark_sample(original, 1.0)?.0 > TARGET);
         assert!(conditions.sample(original)?.0 < TARGET);
         assert!(conditions.sample(OpaqueColor::rgb(192, 101, 70))?.0 > TARGET);
         assert_eq!(
@@ -1076,7 +1117,7 @@ mod tests {
         let theme = Theme::publication();
         let seeds = theme.color_scales().get_qualitative().colors();
         let operation = crate::font::canonical::OperationContext::new();
-        let alpha = 209.0 / 255.0;
+        let alpha = 0.60;
         let white = point_condition(Color::rgb(255, 255, 255), alpha);
         let dark = point_condition(Color::rgb(20, 32, 51), alpha);
 
@@ -1103,9 +1144,20 @@ mod tests {
         assert!(worst_visibility(&locked, &[white, dark])? < 1.0);
         assert_ne!(locked, upgraded);
 
-        // Single white background already reaches 3:1 under 209/255, so stays translucent.
-        let (_, single_flag, _) = select_adaptive(seeds, 8, &[white], true, &operation)?;
+        // Single white background already reaches 3:1 under default 209/255, so stays translucent
+        // and keeps bright Publication seeds #0072B2 and #D55E00 verbatim.
+        let white_default = point_condition(Color::rgb(255, 255, 255), 209.0 / 255.0);
+        let (pair, single_flag, pair_aux) =
+            select_adaptive(seeds, 2, &[white_default], true, &operation)?;
         assert!(!single_flag);
+        assert!(!pair_aux);
+        assert_eq!(
+            pair,
+            vec![
+                Some(OpaqueColor::rgb(0, 114, 178)),
+                Some(OpaqueColor::rgb(213, 94, 0)),
+            ]
+        );
         Ok(())
     }
 
@@ -1162,7 +1214,18 @@ mod tests {
             ],
             &[white]
         )?);
-        // Isoluminant red & green: grayscale distance < 0.05 and CVD collision.
+        // Well-separated 4-color Okabe-Ito opaque prefix stays clean without auxiliary cues
+        // even though pairs may share similar grayscale lightness.
+        assert!(!needs_auxiliary_cue(
+            &[
+                Some(OpaqueColor::rgb(0, 114, 178)),
+                Some(OpaqueColor::rgb(213, 94, 0)),
+                Some(OpaqueColor::rgb(0, 158, 115)),
+                Some(OpaqueColor::rgb(204, 121, 167)),
+            ],
+            &[white]
+        )?);
+        // Isoluminant red & green: genuine CVD collision triggers auxiliary cues even at K=2.
         assert!(needs_auxiliary_cue(
             &[
                 Some(OpaqueColor::rgb(180, 70, 70)),
@@ -1170,6 +1233,43 @@ mod tests {
             ],
             &[white]
         )?);
+        // High cardinality (>= 7 categories) activates auxiliary cues on grayscale compression.
+        let theme = Theme::publication();
+        let seeds = theme.color_scales().get_qualitative().colors();
+        let operation = crate::font::canonical::OperationContext::new();
+        let (seven, _, seven_aux) = select_adaptive(seeds, 7, &[white], true, &operation)?;
+        assert_eq!(seven.len(), 7);
+        assert!(seven_aux);
+        // Line + band (K=3) keeps bright #0072B2 and #D55E00 verbatim and minimally shifts
+        // slot 2 (#009E73 -> #00684B) to clear both 3:1 band contrast and the CVD floor.
+        let white_surface =
+            Background::known_surface(Color::rgb(255, 255, 255), Color::rgb(255, 255, 255))
+                .unwrap();
+        let line_band = CategoricalConditions {
+            backgrounds: CategoricalBackgrounds {
+                surface: white_surface,
+                key: Some(white_surface),
+            },
+            alternate_key: None,
+            usage: CategoricalUse::Line {
+                alpha: 1.0,
+                width: 1.8,
+                band_alpha: Some(46.0 / 255.0),
+                marker: None,
+                legend_alpha: 1.0,
+                legend_band_alpha: Some(46.0 / 255.0),
+            },
+        };
+        let (line3, _, line3_aux) = select_adaptive(seeds, 3, &[line_band], true, &operation)?;
+        assert!(!line3_aux);
+        assert_eq!(
+            line3,
+            vec![
+                Some(OpaqueColor::rgb(0, 114, 178)),
+                Some(OpaqueColor::rgb(213, 94, 0)),
+                Some(OpaqueColor::rgb(0, 104, 75)),
+            ]
+        );
         // Slot 0 preserves Circle / Solid defaults; subsequent slots cycle distinct cues.
         assert_eq!(auxiliary_point_shape(0), crate::style::PointShape::Circle);
         assert_eq!(auxiliary_point_shape(1), crate::style::PointShape::Square);
