@@ -84,7 +84,18 @@ line patterns are suppressed whenever a graphical `group` column or explicit
 theme `line_pattern` is present; auxiliary area hatches are suppressed when
 coloring by sign, when primary element overrides exist, or when `bar_body`
 fill alpha is explicitly authored; explicit color scales and authored theme
-palettes never enable automatic auxiliary cues. Shared
+palettes never enable automatic auxiliary cues. Automatic palette selection
+keys its canonical cache by the active auxiliary cycle period (`Some(11)` for
+eligible Scatter, `Some(6)` for eligible categorical bars, `Some(4)` for
+eligible Line, or `None` when auxiliary cues are locked or disagree across a
+shared `ScaleShare::Full` scope). After securing 3:1 structural visibility and
+the `0.07` OKLab 6-observer CVD separation floor, slots at or beyond an active
+auxiliary cycle period (`slot >= period`) stratify grayscale OKLab lightness by
+at least `0.14` against prior slots sharing the same auxiliary index
+(`j % period == slot % period`), while unassisted scopes (`None`) apply a
+`0.04` grayscale separation floor from slot 6 onward; low-cardinality slots
+below the active cycle period preserve bright seeds verbatim and every prefix
+remains strictly stable (`7 ⊂ 12 ⊂ 13 ⊂ 17`). Shared
 and faceted scopes propagate the exact same slot-to-auxiliary-cue mapping across
 all member panels. These are contrast screens, not substitutes for measured
 interior coverage or reader tasks.

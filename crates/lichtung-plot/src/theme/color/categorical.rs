@@ -2,10 +2,7 @@
 
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
-use super::{
-    candidate_lab, Oklab, PaletteCharacter, CHROMA_BANDS, EXHAUSTED_PALETTE, HUE_DIRECTIONS,
-    LIGHTNESS_BANDS,
-};
+use super::{Oklab, PaletteCharacter, CHROMA_BANDS, EXHAUSTED_PALETTE, HUE_DIRECTIONS};
 use crate::theme::{
     contrast::Background,
     cvd::{CvdSpec, Observer},
@@ -18,32 +15,107 @@ const CONDITIONS: usize = 1 + OBSERVERS;
 const TARGET: f64 = 3.0;
 const GRAYSCALE_AUXILIARY_THRESHOLD: f64 = 0.05;
 const CVD_AUXILIARY_THRESHOLD: f64 = 0.07;
+const CVD_FLOOR_SQ: f64 = CVD_AUXILIARY_THRESHOLD * CVD_AUXILIARY_THRESHOLD;
 const GRAYSCALE_AUXILIARY_MIN_CATEGORIES: usize = 7;
+const SAME_AUX_GRAY_FLOOR: f64 = 0.14;
+const UNASSISTED_GRAY_FLOOR: f64 = 0.04;
+const UNASSISTED_GRAY_START_SLOT: usize = 6;
 const CHUNK: usize = 64;
+const CATEGORICAL_LIGHTNESS_BANDS: [f64; 20] = [
+    0.0, -0.05, 0.05, -0.10, 0.10, -0.15, 0.15, -0.20, 0.20, -0.25, 0.25, -0.30, 0.30, -0.35, 0.35,
+    0.40, -0.40, 0.45, -0.45, 0.50,
+];
 const INITIAL_RING: usize = 8 * HUE_DIRECTIONS;
-const RING_CAPACITY: usize = HUE_DIRECTIONS * LIGHTNESS_BANDS.len() * CHROMA_BANDS.len();
+const FULL_LIGHTNESS_RING: usize = HUE_DIRECTIONS * CATEGORICAL_LIGHTNESS_BANDS.len();
+const RING_EXPAND_STEP: usize = FULL_LIGHTNESS_RING;
+const STRATIFICATION_RING: usize = 5 * FULL_LIGHTNESS_RING;
+const RING_CAPACITY: usize =
+    HUE_DIRECTIONS * CATEGORICAL_LIGHTNESS_BANDS.len() * CHROMA_BANDS.len();
+
+fn categorical_candidate_lab(character: PaletteCharacter, ordinal: usize) -> Oklab {
+    let hue = ordinal % HUE_DIRECTIONS;
+    let side = hue / 16;
+    let step = f64::from(u32::try_from(hue % 16).expect("ring step is below 16")) / 16.0;
+    let (dx, dy) = match side {
+        0 => (1.0, -1.0 + 2.0 * step),
+        1 => (1.0 - 2.0 * step, 1.0),
+        2 => (-1.0, 1.0 - 2.0 * step),
+        _ => (-1.0 + 2.0 * step, -1.0),
+    };
+    let length = (dx * dx + dy * dy).sqrt();
+    let band =
+        CATEGORICAL_LIGHTNESS_BANDS[(ordinal / HUE_DIRECTIONS) % CATEGORICAL_LIGHTNESS_BANDS.len()];
+    let chroma_band = CHROMA_BANDS[ordinal / (HUE_DIRECTIONS * CATEGORICAL_LIGHTNESS_BANDS.len())];
+    let radius = character.chroma * chroma_band;
+    Oklab {
+        l: (character.lightness + band).clamp(0.05, 0.95),
+        a: radius * dx / length,
+        b: radius * dy / length,
+    }
+}
 
 type Coordinates = [Oklab; CONDITIONS];
+
+#[derive(Clone, Copy, Debug)]
+struct PixelSample {
+    labs: Coordinates,
+    gray_l: f64,
+}
 
 #[derive(Clone, Debug)]
 enum CandidateCoordinates {
     /// Every condition produced the same visible RGB8 pixel (for example a single
-    /// condition or multiple opaque backgrounds), so CVD simulation runs once.
-    Uniform(Coordinates),
+    /// condition or multiple opaque backgrounds), so CVD and grayscale simulation run once.
+    Uniform(PixelSample),
     /// Multiple distinct visible RGB8 pixels across conditions; each unique pixel
     /// is simulated once and indexed per condition for exact same-condition comparison.
     Varying {
-        unique: Box<[Coordinates]>,
+        unique: Box<[PixelSample]>,
         by_condition: Box<[usize]>,
     },
 }
 
-fn include_pair(minima: &mut [f64; CONDITIONS], actual: &Coordinates, prior: &Coordinates) {
-    for ((actual, prior), minimum) in actual.iter().zip(prior).zip(minima) {
+fn include_pair(
+    minima: &mut [f64; CONDITIONS],
+    min_all_gray: &mut f64,
+    actual: &PixelSample,
+    prior: &PixelSample,
+) {
+    for ((actual, prior), minimum) in actual.labs.iter().zip(&prior.labs).zip(minima) {
         let dl = actual.l - prior.l;
         let da = actual.a - prior.a;
         let db = actual.b - prior.b;
         *minimum = minimum.min(dl * dl + da * da + db * db);
+    }
+    *min_all_gray = min_all_gray.min((actual.gray_l - prior.gray_l).abs());
+}
+
+fn gray_distance(actual: &CandidateCoordinates, prior: &CandidateCoordinates) -> f64 {
+    match (actual, prior) {
+        (CandidateCoordinates::Uniform(a), CandidateCoordinates::Uniform(b)) => {
+            (a.gray_l - b.gray_l).abs()
+        }
+        (CandidateCoordinates::Uniform(a), CandidateCoordinates::Varying { unique, .. }) => unique
+            .iter()
+            .fold(f64::INFINITY, |min, b| min.min((a.gray_l - b.gray_l).abs())),
+        (CandidateCoordinates::Varying { unique, .. }, CandidateCoordinates::Uniform(b)) => unique
+            .iter()
+            .fold(f64::INFINITY, |min, a| min.min((a.gray_l - b.gray_l).abs())),
+        (
+            CandidateCoordinates::Varying {
+                unique: actual_unique,
+                by_condition: actual_map,
+            },
+            CandidateCoordinates::Varying {
+                unique: prior_unique,
+                by_condition: prior_map,
+            },
+        ) => actual_map.iter().zip(prior_map.iter()).fold(
+            f64::INFINITY,
+            |min, (&actual_idx, &prior_idx)| {
+                min.min((actual_unique[actual_idx].gray_l - prior_unique[prior_idx].gray_l).abs())
+            },
+        ),
     }
 }
 
@@ -53,6 +125,7 @@ struct Candidate {
     seed_slot: Option<usize>,
     coordinates: CandidateCoordinates,
     minima: [f64; CONDITIONS],
+    min_all_gray: f64,
     visibility: f64,
     used: bool,
 }
@@ -61,7 +134,7 @@ impl Candidate {
     fn include(&mut self, prior: &CandidateCoordinates) -> usize {
         match (&self.coordinates, prior) {
             (CandidateCoordinates::Uniform(actual), CandidateCoordinates::Uniform(prior)) => {
-                include_pair(&mut self.minima, actual, prior);
+                include_pair(&mut self.minima, &mut self.min_all_gray, actual, prior);
                 1
             }
             (
@@ -69,7 +142,7 @@ impl Candidate {
                 CandidateCoordinates::Varying { unique, .. },
             ) => {
                 for prior in unique {
-                    include_pair(&mut self.minima, actual, prior);
+                    include_pair(&mut self.minima, &mut self.min_all_gray, actual, prior);
                 }
                 unique.len()
             }
@@ -78,7 +151,7 @@ impl Candidate {
                 CandidateCoordinates::Uniform(prior),
             ) => {
                 for actual in unique {
-                    include_pair(&mut self.minima, actual, prior);
+                    include_pair(&mut self.minima, &mut self.min_all_gray, actual, prior);
                 }
                 unique.len()
             }
@@ -95,6 +168,7 @@ impl Candidate {
                 for (&actual_idx, &prior_idx) in actual_map.iter().zip(prior_map.iter()) {
                     include_pair(
                         &mut self.minima,
+                        &mut self.min_all_gray,
                         &actual_unique[actual_idx],
                         &prior_unique[prior_idx],
                     );
@@ -104,10 +178,11 @@ impl Candidate {
         }
     }
 
-    fn rank(&self) -> [f64; 3] {
+    fn rank(&self, gray_tier: f64) -> [f64; 5] {
         let (normal, cvd) = self.minima.split_first().expect("normal observation");
         let weakest = cvd.iter().copied().fold(f64::INFINITY, f64::min);
-        [self.visibility, weakest, *normal]
+        let cvd_floor = (weakest / CVD_FLOOR_SQ).min(1.0);
+        [self.visibility, cvd_floor, gray_tier, weakest, *normal]
     }
 
     fn admissible_anchor(&self) -> bool {
@@ -121,7 +196,9 @@ struct Pool {
     indices: HashMap<OpaqueColor, usize>,
     selected: Vec<CandidateCoordinates>,
     conditions: Vec<CategoricalConditions>,
+    aux_period: Option<usize>,
     observers: [Observer; OBSERVERS],
+    grayscale: Observer,
     #[cfg(test)]
     comparisons: usize,
     #[cfg(test)]
@@ -129,18 +206,42 @@ struct Pool {
 }
 
 impl Pool {
-    fn simulate_pixel(&mut self, pixel: [u8; 3]) -> Result<Coordinates> {
+    fn simulate_pixel(&mut self, pixel: [u8; 3]) -> Result<PixelSample> {
         let ordinary = Oklab::from_rgb((pixel[0], pixel[1], pixel[2]))?;
-        let mut coordinates = [ordinary; CONDITIONS];
-        for (lab, observer) in coordinates[1..].iter_mut().zip(&self.observers) {
+        let mut labs = [ordinary; CONDITIONS];
+        for (lab, observer) in labs[1..].iter_mut().zip(&self.observers) {
             let [r, g, b] = observer.rgb(pixel)?;
             *lab = Oklab::from_rgb((r, g, b))?;
         }
+        let [gr, gg, gb] = self.grayscale.rgb(pixel)?;
+        let gray_l = Oklab::from_rgb((gr, gg, gb))?.l;
         #[cfg(test)]
         {
             self.cvd_simulations += 1;
         }
-        Ok(coordinates)
+        Ok(PixelSample { labs, gray_l })
+    }
+
+    fn same_aux_gray_min(&self, candidate: &Candidate, slot: usize, period: usize) -> f64 {
+        let mut minimum = f64::INFINITY;
+        let mut prior = slot % period;
+        while prior < slot {
+            minimum = minimum.min(gray_distance(&candidate.coordinates, &self.selected[prior]));
+            prior += period;
+        }
+        minimum
+    }
+
+    fn gray_tier(&self, candidate: &Candidate, slot: usize) -> f64 {
+        match self.aux_period {
+            Some(period) if slot >= period => {
+                (self.same_aux_gray_min(candidate, slot, period) / SAME_AUX_GRAY_FLOOR).min(1.0)
+            }
+            None if slot >= UNASSISTED_GRAY_START_SLOT => {
+                (candidate.min_all_gray / UNASSISTED_GRAY_FLOOR).min(1.0)
+            }
+            Some(_) | None => 1.0,
+        }
     }
 
     fn admit(&mut self, rgb: OpaqueColor, seed_slot: Option<usize>) -> Result<usize> {
@@ -182,6 +283,7 @@ impl Pool {
             seed_slot,
             coordinates,
             minima: [f64::INFINITY; CONDITIONS],
+            min_all_gray: f64::INFINITY,
             visibility: (min_ratio / TARGET).min(1.0),
             used: false,
         };
@@ -208,26 +310,31 @@ impl Pool {
     }
 
     fn anchor(&mut self, seed: OpaqueColor, lab: Oklab, slot: usize) -> Result<Option<usize>> {
+        let same_aux_active = self.aux_period.is_some_and(|period| slot >= period);
         let index = self.indices[&seed];
-        if self.candidates[index].admissible_anchor() {
+        let seed_candidate = &self.candidates[index];
+        let seed_gray_tier = self.gray_tier(seed_candidate, slot);
+        let seed_cvd_ok = self.selected.is_empty() || seed_candidate.rank(seed_gray_tier)[1] >= 1.0;
+        if seed_candidate.admissible_anchor() && seed_cvd_ok && seed_gray_tier >= 1.0 {
             return Ok(Some(index));
         }
         // Admit variants only for the current unsatisfied role; reserve future
         // exact seed slots for their owners. Among admissible variants that
-        // clear the CVD separation floor, prefer the smallest lightness shift
-        // (breaking ties by weakest CVD then normal distance); only fall back
-        // to maximizing weakest CVD when no variant clears the floor.
-        let cvd_floor_sq = CVD_AUXILIARY_THRESHOLD * CVD_AUXILIARY_THRESHOLD;
-        let mut best_clear: Option<(usize, f64, [f64; 3])> = None;
-        let mut best_fallback: Option<(usize, [f64; 3])> = None;
+        // clear the CVD and active grayscale separation floors, prefer the
+        // smallest lightness shift (breaking ties by rank then ordinal); when
+        // no same-hue variant clears all floors under an active same-auxiliary
+        // period, yield to Pool::best so opposite-band candidates are eligible.
+        let mut best_clear: Option<(usize, f64, [f64; 5])> = None;
+        let mut best_fallback: Option<(usize, [f64; 5])> = None;
         for (delta_l, variant) in hue_alternatives(lab) {
             let index = self.admit(variant?, None)?;
             let candidate = &self.candidates[index];
             if candidate.admissible_anchor()
                 && candidate.seed_slot.is_none_or(|owner| owner <= slot)
             {
-                let rank = candidate.rank();
-                if self.selected.is_empty() || rank[1] >= cvd_floor_sq {
+                let gray_tier = self.gray_tier(candidate, slot);
+                let rank = candidate.rank(gray_tier);
+                if (self.selected.is_empty() || rank[1] >= 1.0) && rank[2] >= 1.0 {
                     let better =
                         best_clear.is_none_or(|(best_index, best_delta, best_rank)| match delta_l
                             .total_cmp(&best_delta)
@@ -243,7 +350,8 @@ impl Pool {
                     if better {
                         best_clear = Some((index, delta_l, rank));
                     }
-                } else if best_clear.is_none()
+                } else if !same_aux_active
+                    && best_clear.is_none()
                     && best_fallback.is_none_or(|(best_index, best_rank)| {
                         match rank.partial_cmp(&best_rank) {
                             Some(Ordering::Greater) => true,
@@ -261,13 +369,18 @@ impl Pool {
             .or_else(|| best_fallback.map(|(index, _)| index)))
     }
 
-    fn best(&self, eligible: impl Fn(&Candidate) -> bool) -> Result<Option<usize>> {
-        let mut winner: Option<(usize, [f64; 3])> = None;
+    fn best(
+        &self,
+        slot: usize,
+        eligible: impl Fn(&Candidate) -> bool,
+    ) -> Result<Option<(usize, [f64; 5])>> {
+        let mut winner: Option<(usize, [f64; 5])> = None;
         for (block, chunk) in self.candidates.chunks(CHUNK).enumerate() {
             crate::operation::check()?;
             for (offset, candidate) in chunk.iter().enumerate() {
                 if eligible(candidate) {
-                    let rank = candidate.rank();
+                    let gray_tier = self.gray_tier(candidate, slot);
+                    let rank = candidate.rank(gray_tier);
                     // All operands are finite or positive infinity. Keep the
                     // earliest ordinal on exact ties.
                     if winner.is_none_or(|(_, best)| rank > best) {
@@ -276,7 +389,7 @@ impl Pool {
                 }
             }
         }
-        Ok(winner.map(|(i, _)| i))
+        Ok(winner)
     }
 
     fn select(&mut self, index: usize) -> Result<OpaqueColor> {
@@ -316,7 +429,8 @@ fn quantize(lab: Oklab) -> Result<OpaqueColor> {
 
 fn hue_alternatives(lab: Oklab) -> impl Iterator<Item = (f64, Result<OpaqueColor>)> {
     [
-        -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.20, 0.20, -0.24, 0.24,
+        -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.20, 0.20, -0.24, 0.24, -0.28, 0.28,
+        -0.32, 0.32, -0.36, 0.36, -0.40, 0.40, -0.44, 0.44, -0.48, 0.48, -0.52, 0.52, -0.56, 0.56,
     ]
     .into_iter()
     .map(move |offset: f64| {
@@ -329,11 +443,15 @@ fn hue_alternatives(lab: Oklab) -> impl Iterator<Item = (f64, Result<OpaqueColor
         )
     })
     .chain(
-        [0.60, 0.68, 0.76, 0.84]
+        [0.60, 0.68, 0.76, 0.84, 0.92]
             .into_iter()
             .filter(move |_| lab.a.hypot(lab.b) < 0.002)
             .map(move |l| ((l - lab.l).abs(), quantize(Oklab { l, a: 0.0, b: 0.0 }))),
     )
+}
+
+fn norm_aux_period(period: Option<usize>) -> Option<usize> {
+    period.filter(|&p| p > 1)
 }
 
 fn norm_f64(value: f64) -> f64 {
@@ -401,11 +519,13 @@ pub(crate) enum CategoricalUse {
     Point {
         alpha: f64,
         radius: f64,
+        aux_period: Option<usize>,
     },
     Area {
         alpha: f64,
         legend_alpha: f64,
         breadth: f64,
+        aux_period: Option<usize>,
     },
     Line {
         alpha: f64,
@@ -414,24 +534,40 @@ pub(crate) enum CategoricalUse {
         marker: Option<(f64, f64)>,
         legend_alpha: f64,
         legend_band_alpha: Option<f64>,
+        aux_period: Option<usize>,
     },
 }
 
 impl CategoricalUse {
+    const fn aux_period(self) -> Option<usize> {
+        match self {
+            Self::Point { aux_period, .. }
+            | Self::Area { aux_period, .. }
+            | Self::Line { aux_period, .. } => aux_period,
+        }
+    }
+
     fn normalize(self) -> Self {
         match self {
-            Self::Point { alpha, radius } => Self::Point {
+            Self::Point {
+                alpha,
+                radius,
+                aux_period,
+            } => Self::Point {
                 alpha: norm_f64(alpha),
                 radius: norm_f64(radius),
+                aux_period: norm_aux_period(aux_period),
             },
             Self::Area {
                 alpha,
                 legend_alpha,
                 breadth,
+                aux_period,
             } => Self::Area {
                 alpha: norm_f64(alpha),
                 legend_alpha: norm_f64(legend_alpha),
                 breadth: norm_f64(breadth),
+                aux_period: norm_aux_period(aux_period),
             },
             Self::Line {
                 alpha,
@@ -440,6 +576,7 @@ impl CategoricalUse {
                 marker,
                 legend_alpha,
                 legend_band_alpha,
+                aux_period,
             } => Self::Line {
                 alpha: norm_f64(alpha),
                 width: norm_f64(width),
@@ -447,6 +584,7 @@ impl CategoricalUse {
                 marker: marker.map(|(a, r)| (norm_f64(a), norm_f64(r))),
                 legend_alpha: norm_f64(legend_alpha),
                 legend_band_alpha: legend_band_alpha.map(norm_f64),
+                aux_period: norm_aux_period(aux_period),
             },
         }
     }
@@ -467,29 +605,35 @@ impl CategoricalUse {
                     Self::Point {
                         alpha: a0,
                         radius: r0,
+                        aux_period: p0,
                     },
                     Self::Point {
                         alpha: a1,
                         radius: r1,
+                        aux_period: p1,
                     },
                 ) => norm_f64(a0)
                     .total_cmp(&norm_f64(a1))
-                    .then_with(|| norm_f64(r0).total_cmp(&norm_f64(r1))),
+                    .then_with(|| norm_f64(r0).total_cmp(&norm_f64(r1)))
+                    .then_with(|| norm_aux_period(p0).cmp(&norm_aux_period(p1))),
                 (
                     Self::Area {
                         alpha: a0,
                         legend_alpha: la0,
                         breadth: b0,
+                        aux_period: p0,
                     },
                     Self::Area {
                         alpha: a1,
                         legend_alpha: la1,
                         breadth: b1,
+                        aux_period: p1,
                     },
                 ) => norm_f64(a0)
                     .total_cmp(&norm_f64(a1))
                     .then_with(|| norm_f64(la0).total_cmp(&norm_f64(la1)))
-                    .then_with(|| norm_f64(b0).total_cmp(&norm_f64(b1))),
+                    .then_with(|| norm_f64(b0).total_cmp(&norm_f64(b1)))
+                    .then_with(|| norm_aux_period(p0).cmp(&norm_aux_period(p1))),
                 (
                     Self::Line {
                         alpha: a0,
@@ -498,6 +642,7 @@ impl CategoricalUse {
                         marker: m0,
                         legend_alpha: key0,
                         legend_band_alpha: band_key0,
+                        aux_period: p0,
                     },
                     Self::Line {
                         alpha: a1,
@@ -506,6 +651,7 @@ impl CategoricalUse {
                         marker: m1,
                         legend_alpha: key1,
                         legend_band_alpha: band_key1,
+                        aux_period: p1,
                     },
                 ) => norm_f64(a0)
                     .total_cmp(&norm_f64(a1))
@@ -513,7 +659,8 @@ impl CategoricalUse {
                     .then_with(|| cmp_opt_f64(ba0, ba1))
                     .then_with(|| cmp_opt_pair(m0, m1))
                     .then_with(|| norm_f64(key0).total_cmp(&norm_f64(key1)))
-                    .then_with(|| cmp_opt_f64(band_key0, band_key1)),
+                    .then_with(|| cmp_opt_f64(band_key0, band_key1))
+                    .then_with(|| norm_aux_period(p0).cmp(&norm_aux_period(p1))),
                 _ => Ordering::Equal,
             })
     }
@@ -626,6 +773,14 @@ fn canonicalize(conditions: &[CategoricalConditions]) -> Result<Vec<CategoricalC
     Ok(canonical)
 }
 
+fn effective_aux_period(conditions: &[CategoricalConditions]) -> Option<usize> {
+    let first = norm_aux_period(conditions.first()?.usage.aux_period())?;
+    conditions
+        .iter()
+        .all(|condition| norm_aux_period(condition.usage.aux_period()) == Some(first))
+        .then_some(first)
+}
+
 #[derive(Clone, Debug)]
 struct Prefix {
     pool: Pool,
@@ -642,6 +797,7 @@ impl Prefix {
                 "automatic categorical palette requires at least one condition".into(),
             ));
         }
+        let aux_period = effective_aux_period(&conditions);
         let observers = [
             CvdSpec::protan(0.5)?,
             CvdSpec::protan(1.0)?,
@@ -651,12 +807,15 @@ impl Prefix {
             CvdSpec::tritan(1.0)?,
         ]
         .map(CvdSpec::observer);
+        let grayscale = CvdSpec::grayscale().observer();
         let mut pool = Pool {
             candidates: Vec::new(),
             indices: HashMap::new(),
             selected: Vec::new(),
             conditions,
+            aux_period,
             observers,
+            grayscale,
             #[cfg(test)]
             comparisons: 0,
             #[cfg(test)]
@@ -717,18 +876,26 @@ impl Prefix {
                 loop {
                     while *ordinal < limit {
                         crate::operation::check()?;
-                        pool.admit(quantize(candidate_lab(*character, *ordinal))?, None)?;
+                        pool.admit(
+                            quantize(categorical_candidate_lab(*character, *ordinal))?,
+                            None,
+                        )?;
                         *ordinal += 1;
                     }
-                    if let Some(index) = pool.best(|candidate| {
+                    if let Some((index, rank)) = pool.best(slot, |candidate| {
                         !candidate.used && candidate.seed_slot.is_none_or(|owner| owner <= slot)
                     })? {
-                        break index;
-                    }
-                    if *ordinal == RING_CAPACITY {
+                        let visibility_ok = rank[0] >= 1.0;
+                        let tiers_ok = rank[1] >= 1.0 && rank[2] >= 1.0;
+                        if (visibility_ok && (tiers_ok || *ordinal >= STRATIFICATION_RING))
+                            || *ordinal == RING_CAPACITY
+                        {
+                            break index;
+                        }
+                    } else if *ordinal == RING_CAPACITY {
                         return Err(Error::Data(EXHAUSTED_PALETTE.into()));
                     }
-                    limit = (*ordinal + CHUNK).min(RING_CAPACITY);
+                    limit = (*ordinal + RING_EXPAND_STEP).min(RING_CAPACITY);
                 }
             };
             crate::data::source::reserve_source(colors, 1)?;
@@ -869,9 +1036,11 @@ pub(crate) fn auxiliary_point_shape(slot: usize) -> crate::style::PointShape {
     }
 }
 
+pub(crate) const AUXILIARY_LINE_PATTERN_COUNT: usize = 4;
+
 pub(crate) fn auxiliary_line_pattern(slot: usize) -> Result<crate::style::LinePattern> {
     use crate::style::LinePattern;
-    match slot % 4 {
+    match slot % AUXILIARY_LINE_PATTERN_COUNT {
         0 => Ok(LinePattern::Solid),
         1 => Ok(LinePattern::Dashed),
         2 => LinePattern::dashes([1.5, 2.5], 0.0),
@@ -1071,6 +1240,14 @@ mod tests {
     use crate::{Color, Theme};
 
     fn point_condition(panel: Color, alpha: f64) -> CategoricalConditions {
+        point_condition_with_period(panel, alpha, Some(AUXILIARY_POINT_SHAPE_COUNT))
+    }
+
+    fn point_condition_with_period(
+        panel: Color,
+        alpha: f64,
+        aux_period: Option<usize>,
+    ) -> CategoricalConditions {
         let surface = Background::known_surface(panel, panel).unwrap();
         CategoricalConditions {
             backgrounds: CategoricalBackgrounds {
@@ -1078,7 +1255,11 @@ mod tests {
                 key: Some(surface),
             },
             alternate_key: None,
-            usage: CategoricalUse::Point { alpha, radius: 3.0 },
+            usage: CategoricalUse::Point {
+                alpha,
+                radius: 3.0,
+                aux_period,
+            },
         }
     }
 
@@ -1127,6 +1308,7 @@ mod tests {
                 marker: None,
                 legend_alpha: 1.0,
                 legend_band_alpha: Some(46.0 / 255.0),
+                aux_period: Some(AUXILIARY_LINE_PATTERN_COUNT),
             },
         };
         assert!(surface.encoded_mark_sample(original, 1.0)?.0 > TARGET);
@@ -1326,6 +1508,7 @@ mod tests {
                 marker: None,
                 legend_alpha: 1.0,
                 legend_band_alpha: Some(46.0 / 255.0),
+                aux_period: Some(AUXILIARY_LINE_PATTERN_COUNT),
             },
         };
         let (line3, line3_aux) = select_adaptive(seeds, 3, &[line_band], &operation)?;
@@ -1463,6 +1646,328 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    fn area_condition(panel: Color, aux_period: Option<usize>) -> CategoricalConditions {
+        let surface = Background::known_surface(panel, panel).unwrap();
+        CategoricalConditions {
+            backgrounds: CategoricalBackgrounds {
+                surface,
+                key: Some(surface),
+            },
+            alternate_key: None,
+            usage: CategoricalUse::Area {
+                alpha: 1.0,
+                legend_alpha: 1.0,
+                breadth: 0.8,
+                aux_period,
+            },
+        }
+    }
+
+    struct PaletteMetrics {
+        min_contrast: f64,
+        min_same_aux_gray_dl: f64,
+        worst_same_aux_pair: (usize, usize),
+        min_all_gray_dl: f64,
+        min_cvd_oklab: f64,
+        worst_cvd_pair: (usize, usize),
+        min_normal_oklab: f64,
+    }
+
+    fn measure_palette(
+        colors: &[Option<OpaqueColor>],
+        condition: &CategoricalConditions,
+        period: Option<usize>,
+    ) -> Result<PaletteMetrics> {
+        let observers = cvd_observers()?;
+        let grayscale = CvdSpec::grayscale().observer();
+        let mut min_contrast = f64::INFINITY;
+        let mut samples: Vec<(Coordinates, f64)> = Vec::new();
+        for color in colors.iter().flatten() {
+            let (ratio, pixel) = condition.sample(*color)?;
+            min_contrast = min_contrast.min(ratio);
+            let ordinary = Oklab::from_rgb((pixel[0], pixel[1], pixel[2]))?;
+            let mut row = [ordinary; CONDITIONS];
+            for (slot, observer) in row[1..].iter_mut().zip(&observers) {
+                let [r, g, b] = observer.rgb(pixel)?;
+                *slot = Oklab::from_rgb((r, g, b))?;
+            }
+            let [gr, gg, gb] = grayscale.rgb(pixel)?;
+            let gray_l = Oklab::from_rgb((gr, gg, gb))?.l;
+            samples.push((row, gray_l));
+        }
+        let mut min_same_aux_gray_dl = f64::INFINITY;
+        let mut worst_same_aux_pair = (0, 0);
+        let mut min_all_gray_dl = f64::INFINITY;
+        let mut min_cvd_oklab = f64::INFINITY;
+        let mut worst_cvd_pair = (0, 0);
+        let mut min_normal_oklab = f64::INFINITY;
+        for i in 0..samples.len() {
+            for j in (i + 1)..samples.len() {
+                let gray_dl = (samples[i].1 - samples[j].1).abs();
+                min_all_gray_dl = min_all_gray_dl.min(gray_dl);
+                if let Some(p) = period {
+                    if i % p == j % p && gray_dl < min_same_aux_gray_dl {
+                        min_same_aux_gray_dl = gray_dl;
+                        worst_same_aux_pair = (i, j);
+                    }
+                }
+                let normal = oklab_distance_sq(samples[i].0[0], samples[j].0[0]).sqrt();
+                min_normal_oklab = min_normal_oklab.min(normal);
+                for obs in 1..CONDITIONS {
+                    let cvd = oklab_distance_sq(samples[i].0[obs], samples[j].0[obs]).sqrt();
+                    if cvd < min_cvd_oklab {
+                        min_cvd_oklab = cvd;
+                        worst_cvd_pair = (i, j);
+                    }
+                }
+            }
+        }
+        Ok(PaletteMetrics {
+            min_contrast,
+            min_same_aux_gray_dl,
+            worst_same_aux_pair,
+            min_all_gray_dl,
+            min_cvd_oklab,
+            worst_cvd_pair,
+            min_normal_oklab,
+        })
+    }
+
+    type PresetEntry = (&'static str, fn() -> Theme);
+
+    fn built_in_presets() -> [PresetEntry; 4] {
+        [
+            ("Publication", Theme::publication),
+            ("Nature", Theme::nature),
+            ("Science", Theme::science),
+            ("CHI", Theme::chi),
+        ]
+    }
+
+    fn test_backdrops() -> [(&'static str, Color); 4] {
+        [
+            ("#FAFAF7", Color::rgb(250, 250, 247)),
+            ("#FFFFFF", Color::rgb(255, 255, 255)),
+            ("#17202B", Color::rgb(23, 32, 43)),
+            ("#142033", Color::rgb(20, 32, 51)),
+        ]
+    }
+
+    #[test]
+    fn same_aux_stratification_for_bars_meets_contrast_gray_cvd_and_prefix_stability() -> Result<()>
+    {
+        let mut failures = Vec::new();
+        for (preset_name, make_theme) in built_in_presets() {
+            let theme = make_theme();
+            let seeds = theme.color_scales().get_qualitative().colors();
+            for (bg_name, bg) in test_backdrops() {
+                let cond = area_condition(bg, Some(AUXILIARY_AREA_HATCH_COUNT));
+                let op = crate::font::canonical::OperationContext::new();
+                let c7 = select(seeds, 7, &[cond], &op)?;
+                let c12 = select(seeds, 12, &[cond], &op)?;
+                let c13 = select(seeds, 13, &[cond], &op)?;
+                let c17 = select(seeds, 17, &[cond], &op)?;
+                assert_eq!(c7, c12[..7], "{preset_name} {bg_name} bar prefix 7⊂12");
+                assert_eq!(c12, c13[..12], "{preset_name} {bg_name} bar prefix 12⊂13");
+                assert_eq!(c13, c17[..13], "{preset_name} {bg_name} bar prefix 13⊂17");
+
+                // Independent cold contexts agree identically.
+                let fresh_op = crate::font::canonical::OperationContext::new();
+                assert_eq!(select(seeds, 12, &[cond], &fresh_op)?, c12);
+
+                let m = measure_palette(&c12, &cond, Some(AUXILIARY_AREA_HATCH_COUNT))?;
+                if m.min_contrast < TARGET {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} bar12 min_contrast={:.3} < 3.0",
+                        m.min_contrast
+                    ));
+                }
+                if m.min_same_aux_gray_dl < SAME_AUX_GRAY_FLOOR {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} bar12 min_same_aux_gray_dl={:.4} at {:?} < {SAME_AUX_GRAY_FLOOR}",
+                        m.min_same_aux_gray_dl, m.worst_same_aux_pair
+                    ));
+                }
+                if m.min_cvd_oklab < CVD_AUXILIARY_THRESHOLD {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} bar12 min_cvd_oklab={:.4} at {:?} < {CVD_AUXILIARY_THRESHOLD}",
+                        m.min_cvd_oklab, m.worst_cvd_pair
+                    ));
+                }
+                if m.min_normal_oklab < CVD_AUXILIARY_THRESHOLD {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} bar12 min_normal_oklab={:.4} < {CVD_AUXILIARY_THRESHOLD}",
+                        m.min_normal_oklab
+                    ));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "BAR12 failures:\n{}",
+            failures.join("\n")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn same_aux_stratification_for_scatter_meets_contrast_gray_cvd_and_prefix_stability(
+    ) -> Result<()> {
+        let mut failures = Vec::new();
+        for (preset_name, make_theme) in built_in_presets() {
+            let theme = make_theme();
+            let seeds = theme.color_scales().get_qualitative().colors();
+            for (bg_name, bg) in test_backdrops() {
+                let cond = point_condition_with_period(bg, 1.0, Some(AUXILIARY_POINT_SHAPE_COUNT));
+                let op = crate::font::canonical::OperationContext::new();
+                let c7 = select(seeds, 7, &[cond], &op)?;
+                let c12 = select(seeds, 12, &[cond], &op)?;
+                let c13 = select(seeds, 13, &[cond], &op)?;
+                let c17 = select(seeds, 17, &[cond], &op)?;
+                assert_eq!(c7, c12[..7], "{preset_name} {bg_name} scatter prefix 7⊂12");
+                assert_eq!(
+                    c12,
+                    c13[..12],
+                    "{preset_name} {bg_name} scatter prefix 12⊂13"
+                );
+                assert_eq!(
+                    c13,
+                    c17[..13],
+                    "{preset_name} {bg_name} scatter prefix 13⊂17"
+                );
+
+                let fresh_op = crate::font::canonical::OperationContext::new();
+                assert_eq!(select(seeds, 12, &[cond], &fresh_op)?, c12);
+
+                let m = measure_palette(&c12, &cond, Some(AUXILIARY_POINT_SHAPE_COUNT))?;
+                if m.min_contrast < TARGET {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} scatter12 min_contrast={:.3} < 3.0",
+                        m.min_contrast
+                    ));
+                }
+                if m.min_same_aux_gray_dl < SAME_AUX_GRAY_FLOOR {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} scatter12 min_same_aux_gray_dl={:.4} at {:?} < {SAME_AUX_GRAY_FLOOR}",
+                        m.min_same_aux_gray_dl, m.worst_same_aux_pair
+                    ));
+                }
+                if m.min_cvd_oklab < CVD_AUXILIARY_THRESHOLD {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} scatter12 min_cvd_oklab={:.4} at {:?} < {CVD_AUXILIARY_THRESHOLD}",
+                        m.min_cvd_oklab, m.worst_cvd_pair
+                    ));
+                }
+                if m.min_normal_oklab < CVD_AUXILIARY_THRESHOLD {
+                    failures.push(format!(
+                        "{preset_name} {bg_name} scatter12 min_normal_oklab={:.4} < {CVD_AUXILIARY_THRESHOLD}",
+                        m.min_normal_oklab
+                    ));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "SCATTER12 failures:\n{}",
+            failures.join("\n")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unassisted_period_none_eliminates_exact_grayscale_collision_at_thirteen_categories(
+    ) -> Result<()> {
+        let theme = Theme::nature();
+        let seeds = theme.color_scales().get_qualitative().colors();
+        for bg in [Color::rgb(255, 255, 255), Color::rgb(250, 250, 247)] {
+            let cond = point_condition_with_period(bg, 1.0, None);
+            let op = crate::font::canonical::OperationContext::new();
+            let c7 = select(seeds, 7, &[cond], &op)?;
+            let c12 = select(seeds, 12, &[cond], &op)?;
+            let c13 = select(seeds, 13, &[cond], &op)?;
+            let c17 = select(seeds, 17, &[cond], &op)?;
+            assert_eq!(c7, c12[..7]);
+            assert_eq!(c12, c13[..12]);
+            assert_eq!(c13, c17[..13]);
+
+            let m = measure_palette(&c13, &cond, None)?;
+            assert!(m.min_contrast >= TARGET);
+            assert!(
+                m.min_all_gray_dl > 0.01,
+                "expected non-colliding grayscale separation at 13 categories, got {:.4}",
+                m.min_all_gray_dl
+            );
+            assert!(m.min_cvd_oklab >= CVD_AUXILIARY_THRESHOLD);
+            assert!(m.min_normal_oklab >= CVD_AUXILIARY_THRESHOLD);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn low_cardinality_preserves_bright_seeds_and_cache_isolates_aux_periods() -> Result<()> {
+        let white = Color::rgb(255, 255, 255);
+        let pub_theme = Theme::publication();
+        let pub_seeds = pub_theme.color_scales().get_qualitative().colors();
+        let nat_theme = Theme::nature();
+        let nat_seeds = nat_theme.color_scales().get_qualitative().colors();
+        let op = crate::font::canonical::OperationContext::new();
+
+        // Low-cardinality K <= 6 bars and K <= 11 scatter preserve bright seeds verbatim.
+        let bar6 = area_condition(white, Some(AUXILIARY_AREA_HATCH_COUNT));
+        let bar_none = area_condition(white, None);
+        let pub_bar4 = select(pub_seeds, 4, &[bar6], &op)?;
+        assert!(pub_bar4
+            .iter()
+            .copied()
+            .eq(pub_seeds.iter().copied().take(4).map(Some)));
+        assert_eq!(
+            select(pub_seeds, 6, &[bar6], &op)?,
+            select(pub_seeds, 6, &[bar_none], &op)?
+        );
+        let nat_bar5 = select(nat_seeds, 5, &[bar6], &op)?;
+        assert!(nat_bar5
+            .iter()
+            .copied()
+            .eq(nat_seeds.iter().copied().take(5).map(Some)));
+
+        let scat11 = point_condition_with_period(white, 1.0, Some(AUXILIARY_POINT_SHAPE_COUNT));
+        let pub_scat4 = select(pub_seeds, 4, &[scat11], &op)?;
+        assert!(pub_scat4
+            .iter()
+            .copied()
+            .eq(pub_seeds.iter().copied().take(4).map(Some)));
+        let nat_scat5 = select(nat_seeds, 5, &[scat11], &op)?;
+        assert!(nat_scat5
+            .iter()
+            .copied()
+            .eq(nat_seeds.iter().copied().take(5).map(Some)));
+
+        // Palette cache strictly isolates Some(6), Some(11), Some(4), and None on identical backdrop/alpha.
+        let iso_op = crate::font::canonical::OperationContext::new();
+        let p_none = point_condition_with_period(white, 1.0, None);
+        let p_4 = point_condition_with_period(white, 1.0, Some(AUXILIARY_LINE_PATTERN_COUNT));
+        let p_6 = point_condition_with_period(white, 1.0, Some(AUXILIARY_AREA_HATCH_COUNT));
+        let p_11 = point_condition_with_period(white, 1.0, Some(AUXILIARY_POINT_SHAPE_COUNT));
+        let _ = select(pub_seeds, 12, &[p_none], &iso_op)?;
+        let _ = select(pub_seeds, 12, &[p_4], &iso_op)?;
+        let _ = select(pub_seeds, 12, &[p_6], &iso_op)?;
+        let _ = select(pub_seeds, 12, &[p_11], &iso_op)?;
+        assert_eq!(
+            iso_op.palette_cache.lock().unwrap().automatic.entries.len(),
+            4
+        );
+
+        // Conservative effective_aux_period across multi-condition Full scopes.
+        assert_eq!(
+            effective_aux_period(&[p_6, area_condition(Color::rgb(23, 32, 43), Some(6))]),
+            Some(6)
+        );
+        assert_eq!(effective_aux_period(&[p_6, p_11]), None);
+        assert_eq!(effective_aux_period(&[p_6, p_none]), None);
+        assert_eq!(effective_aux_period(&[p_none]), None);
         Ok(())
     }
 }

@@ -764,7 +764,10 @@ impl PlotRegistration<'_> {
             PlotKind::Line => {
                 let use_aux = cat_colors.uses_auxiliary_cue()
                     && line_auxiliary_pattern_allowed(registered.source, &registered.appearance);
-                (use_aux, use_aux.then_some(4))
+                (
+                    use_aux,
+                    use_aux.then_some(crate::theme::CategoryColors::AUXILIARY_LINE_PATTERN_COUNT),
+                )
             }
             PlotKind::Bar
             | PlotKind::HorizontalBar

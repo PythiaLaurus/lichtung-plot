@@ -335,6 +335,9 @@ impl CategoryColors {
     pub(crate) const AUXILIARY_POINT_SHAPE_COUNT: usize =
         super::color::categorical::AUXILIARY_POINT_SHAPE_COUNT;
 
+    pub(crate) const AUXILIARY_LINE_PATTERN_COUNT: usize =
+        super::color::categorical::AUXILIARY_LINE_PATTERN_COUNT;
+
     pub(crate) const AUXILIARY_AREA_HATCH_COUNT: usize =
         super::color::categorical::AUXILIARY_AREA_HATCH_COUNT;
 

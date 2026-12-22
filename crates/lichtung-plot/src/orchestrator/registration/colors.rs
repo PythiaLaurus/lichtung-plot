@@ -654,7 +654,7 @@ fn channel_automatic_conditions(
     background: Option<CategoricalBackgrounds>,
 ) -> Option<CategoricalConditions> {
     let mut backgrounds = background.filter(|bg| !labels_needed || bg.key.is_some())?;
-    let (alpha, radius) = match slot {
+    let (alpha, radius, aux_period) = match slot {
         LayerSlot::Primary => {
             let alpha = automatic_point_alpha(panel)?;
             let radius = panel.source.point_size_fixed_spec().unwrap_or_else(|| {
@@ -667,7 +667,9 @@ fn channel_automatic_conditions(
                         .get_scatter(),
                 )
             });
-            (alpha, radius)
+            let aux_period = scatter_auxiliary_shape_allowed(panel.source, &panel.appearance)
+                .then_some(CategoryColors::AUXILIARY_POINT_SHAPE_COUNT);
+            (alpha, radius, aux_period)
         }
         LayerSlot::Added(slot_id) => {
             let entry = panel
@@ -687,7 +689,7 @@ fn channel_automatic_conditions(
                     .get_radii()
                     .get_scatter(),
             );
-            (alpha, radius)
+            (alpha, radius, None)
         }
     };
     if !labels_needed {
@@ -696,7 +698,11 @@ fn channel_automatic_conditions(
     Some(CategoricalConditions {
         backgrounds,
         alternate_key: None,
-        usage: CategoricalUse::Point { alpha, radius },
+        usage: CategoricalUse::Point {
+            alpha,
+            radius,
+            aux_period,
+        },
     })
 }
 
@@ -883,7 +889,13 @@ fn desc_hue_usage(
             let radius = chart
                 .point_size_fixed_spec()
                 .unwrap_or_else(|| f64::from(points.get_radii().get_scatter()));
-            Some(CategoricalUse::Point { alpha, radius })
+            let aux_period = scatter_auxiliary_shape_allowed(chart, theme)
+                .then_some(CategoryColors::AUXILIARY_POINT_SHAPE_COUNT);
+            Some(CategoricalUse::Point {
+                alpha,
+                radius,
+                aux_period,
+            })
         }
         PlotKind::Line => {
             if chart.group_col().is_some() || chart.line_width_spec().is_some() {
@@ -915,6 +927,8 @@ fn desc_hue_usage(
             } else {
                 None
             };
+            let aux_period = line_auxiliary_pattern_allowed(chart, theme)
+                .then_some(CategoryColors::AUXILIARY_LINE_PATTERN_COUNT);
             Some(CategoricalUse::Line {
                 alpha,
                 width: chart
@@ -924,6 +938,7 @@ fn desc_hue_usage(
                 marker,
                 legend_alpha: line.get_alpha(),
                 legend_band_alpha: band_alpha.map(|_| band.get_fill_alpha()),
+                aux_period,
             })
         }
         kind @ (PlotKind::Bar
@@ -946,10 +961,13 @@ fn desc_hue_usage(
                         .get_categories()
                         .group_span(horizontal)
                 });
+            let aux_period = bar_auxiliary_hatch_allowed(chart, theme)
+                .then_some(CategoryColors::AUXILIARY_AREA_HATCH_COUNT);
             Some(CategoricalUse::Area {
                 alpha,
                 legend_alpha: body.get_fill_alpha(),
                 breadth,
+                aux_period,
             })
         }
         _ => None,
@@ -1004,10 +1022,16 @@ fn primary_member_conditions(
         } else {
             backgrounds.key = None;
         }
+        let aux_period = scatter_auxiliary_shape_allowed(host_plot, layer_theme)
+            .then_some(CategoryColors::AUXILIARY_POINT_SHAPE_COUNT);
         return Some(CategoricalConditions {
             backgrounds,
             alternate_key: None,
-            usage: CategoricalUse::Point { alpha, radius },
+            usage: CategoricalUse::Point {
+                alpha,
+                radius,
+                aux_period,
+            },
         });
     }
     if host_plot.point_color_spec().is_some() || host_plot.hue_col().is_none() {
@@ -1115,7 +1139,11 @@ pub(crate) fn member_categorical_conditions(
                     Some(CategoricalConditions {
                         backgrounds,
                         alternate_key: None,
-                        usage: CategoricalUse::Point { alpha, radius },
+                        usage: CategoricalUse::Point {
+                            alpha,
+                            radius,
+                            aux_period: None,
+                        },
                     })
                 }
             }
