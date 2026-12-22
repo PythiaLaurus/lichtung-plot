@@ -39,10 +39,9 @@ use crate::values::object_model::PyDrawnElement;
 use crate::values::text_owners::PyTextPanel;
 use crate::values::units::{extract_target, extract_unit, PyEquivalency, PyUnit, PyUnitTarget};
 use crate::values::{
-    self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
-    PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend, PyLegendEntry, PyLegendGroup,
-    PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle, PyText, PyTextLayout, PyTheme,
-    TextIntent,
+    self, PyAlphaEncoding, PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend,
+    PyLegendEntry, PyLegendGroup, PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle,
+    PyText, PyTextLayout, PyTheme, TextIntent,
 };
 
 type PhysicalLimits = ((f64, Option<PyUnit>), (f64, Option<PyUnit>));
@@ -2803,20 +2802,14 @@ owner_api! {
     #[pyo3(signature = (format, *, target, variable=None, owner=None))]
     fn numeric_format(
         slf: &Bound<'_, Self>,
-        format: Option<PyRef<'_, PyNumericFormat>>,
+        format: Option<&Bound<'_, PyAny>>,
         target: &str,
         variable: Option<&Bound<'_, PyAny>>,
         owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let (format, roots) = values::numeric::extract_optional_numeric_format(slf.py(), format)?;
         Self::update_callback(slf, move |native| {
             let (target, slot) = numeric_target(target, variable, owner)?;
-            let (format, roots) = match format {
-                Some(format) => {
-                    let (native, roots) = format.snapshot(slf.py())?;
-                    (Some(native), roots)
-                }
-                None => (None, Vec::new()),
-            };
             let edited = all_families!(map_configs, native.clone(), config => {
                 let mut config = config;
                 config.native = config.native.numeric_format(format.as_ref(), target)
@@ -3356,16 +3349,14 @@ owner_api! {
         left: &Bound<'_, PyAny>,
         right: &Bound<'_, PyAny>,
         left_label: String,
-        left_color: PyRef<'_, PyColor>,
+        left_color: &Bound<'_, PyAny>,
         right_label: String,
-        right_color: PyRef<'_, PyColor>,
+        right_color: &Bound<'_, PyAny>,
         group: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(category.py())?;
-        let native_left_color = left_color.native;
-        let native_right_color = right_color.native;
-        drop(left_color);
-        drop(right_color);
+        let native_left_color = values::color_scales::extract_color_any(left_color)?;
+        let native_right_color = values::color_scales::extract_color_any(right_color)?;
         let endpoints = core::plots::DumbbellEndpoints::new(
             left_label, native_left_color, right_label, native_right_color,
         ).map_err(crate::native_error)?;
@@ -4222,20 +4213,18 @@ owner_api! {
     }
 
     fn categorical_color_scale(
-        slf: &Bound<'_, Self>, scale: PyRef<'_, PyCategoricalColorScale>,
+        slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let scale_native = scale.native.clone();
-        drop(scale);
+        let scale_native = values::extract_categorical_color_scale(scale)?;
         Self::update(slf, |native| {
             map_capability!(CategoricalScale, native, plot => plot.categorical_color_scale(scale_native))
         })
     }
 
     fn continuous_color_scale(
-        slf: &Bound<'_, Self>, scale: PyRef<'_, PyContinuousColorScale>,
+        slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let (scale_native, scale_roots) = scale.snapshot(slf.py())?;
-        drop(scale);
+        let (scale_native, scale_roots) = values::extract_continuous_color_scale(slf.py(), scale)?;
         Self::update_callback(slf, move |native| {
             let edited = map_capability!(ContinuousColor, native.clone(),
                 plot => plot.continuous_color_scale(scale_native))?;
@@ -4632,7 +4621,7 @@ owner_api! {
         frame: Option<&str>,
         u_count: usize,
         v_count: usize,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<f32>,
         visible: bool,
     ) -> PyResult<()> {
@@ -4683,7 +4672,7 @@ owner_api! {
         grid: Option<String>,
         extent: Option<(f64, f64)>,
         label: Option<&Bound<'_, PyAny>>,
-        format: Option<&PyNumericFormat>,
+        format: Option<&Bound<'_, PyAny>>,
         visible: bool,
         scale: Option<&Bound<'_, PyAny>>,
         reversed: Option<bool>,
@@ -4966,10 +4955,10 @@ owner_api! {
     #[pyo3(signature = (fixed=None, numeric=None, categories=None, colors=None, components=None, scale=None, unit=None, units=None, name=""))]
     fn point_color(
         slf: &Bound<'_, Self>,
-        fixed: Option<PyRef<'_, PyColor>>,
+        fixed: Option<&Bound<'_, PyAny>>,
         numeric: Option<&Bound<'_, PyAny>>,
         categories: Option<&Bound<'_, PyAny>>,
-        colors: Option<Vec<PyRef<'_, PyColor>>>,
+        colors: Option<&Bound<'_, PyAny>>,
         components: Option<&Bound<'_, PyAny>>,
         scale: Option<PyRef<'_, crate::values::color_scales::PyComponentColorScale>>,
         unit: Option<&Bound<'_,PyAny>>,
@@ -4993,8 +4982,7 @@ owner_api! {
         }
         let py = slf.py();
         if let Some(c) = fixed {
-            let channel = core::scales::ColorChannel::fixed(c.native);
-            drop(c);
+            let channel = core::scales::ColorChannel::fixed(values::color_scales::extract_color_any(c)?);
             return Self::update_callback(slf, move |native| match native {
                 NativePlot::Scatter(config) => Ok((
                     CallbackSlot::PointColor,
@@ -5007,9 +4995,16 @@ owner_api! {
             });
         }
         if let Some(cols) = colors {
-            let channel =
-                core::scales::ColorChannel::literal(cols.iter().map(|c| c.native).collect());
-            drop(cols);
+            if cols.is_instance_of::<PyString>() || cols.is_instance_of::<pyo3::types::PyBytes>() {
+                return Err(PyTypeError::new_err(
+                    "point_color colors= expects a sequence of colors, not str or bytes",
+                ));
+            }
+            let parsed: Vec<core::Color> = cols
+                .try_iter()?
+                .map(|item| values::color_scales::extract_color_any(&item?))
+                .collect::<PyResult<_>>()?;
+            let channel = core::scales::ColorChannel::literal(parsed);
             return Self::update_callback(slf, move |native| match native {
                 NativePlot::Scatter(config) => Ok((
                     CallbackSlot::PointColor,
@@ -5182,7 +5177,7 @@ owner_api! {
     fn guide_horizontal(
         slf: &Bound<'_, Self>,
         y: &Bound<'_, PyAny>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -5206,7 +5201,7 @@ owner_api! {
     fn guide_vertical(
         slf: &Bound<'_, Self>,
         x: &Bound<'_, PyAny>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -5233,7 +5228,7 @@ owner_api! {
         y_start: &Bound<'_, PyAny>,
         x_end: &Bound<'_, PyAny>,
         y_end: &Bound<'_, PyAny>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -5262,7 +5257,7 @@ owner_api! {
         slope: Option<&Bound<'_, PyAny>>,
         direction: Option<&Bound<'_, PyAny>>,
         space: Option<&Bound<'_, PyAny>>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -5288,8 +5283,8 @@ owner_api! {
         slf: &Bound<'_, Self>,
         lower: &Bound<'_, PyAny>,
         upper: &Bound<'_, PyAny>,
-        fill: Option<PyRef<'_, PyColor>>,
-        color: Option<PyRef<'_, PyColor>>,
+        fill: Option<&Bound<'_, PyAny>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -5314,8 +5309,8 @@ owner_api! {
         slf: &Bound<'_, Self>,
         lower: &Bound<'_, PyAny>,
         upper: &Bound<'_, PyAny>,
-        fill: Option<PyRef<'_, PyColor>>,
-        color: Option<PyRef<'_, PyColor>>,
+        fill: Option<&Bound<'_, PyAny>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -6040,8 +6035,16 @@ owner_api! {
         }
     }
 
-    fn column_position_unit(slf: &Bound<'_, Self>, unit: &str) -> PyResult<()> {
-        let unit = unit.to_owned();
+    fn column_position_unit(slf: &Bound<'_, Self>, unit: &Bound<'_, PyAny>) -> PyResult<()> {
+        let unit = if let Ok(py_unit) = unit.cast::<PyUnit>() {
+            py_unit.get().0.expression().to_owned()
+        } else if let Ok(text) = unit.extract::<String>() {
+            text
+        } else {
+            return Err(PyTypeError::new_err(
+                "column_position_unit expects Unit or str",
+            ));
+        };
         Self::update(slf, move |native| match native {
             NativePlot::Table(mut config) => {
                 config.native = config

@@ -9,10 +9,9 @@ use pyo3::{
     prelude::*,
 };
 
+use crate::values::color_scales::extract_color_any;
 use crate::values::units::{coordinate, coordinate_pair};
-use crate::values::{
-    self, object_model::extract_view_target_with_selection, PyColor, PyTextPosition,
-};
+use crate::values::{self, object_model::extract_view_target_with_selection, PyTextPosition};
 
 pub(super) fn require_no_extra_text(
     text: &Bound<'_, PyAny>,
@@ -36,8 +35,8 @@ fn extract_f64(value: &Bound<'_, PyAny>) -> PyResult<f64> {
 #[expect(clippy::too_many_arguments, reason = "guide style and target keywords")]
 fn guide_style<F>(
     mut guide: GuideSpec,
-    color: Option<PyRef<'_, PyColor>>,
-    fill: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
+    fill: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -50,10 +49,10 @@ where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
     if let Some(color) = color {
-        guide = guide.color(color.native);
+        guide = guide.color(extract_color_any(color)?);
     }
     if let Some(fill) = fill {
-        guide = guide.fill(fill.native);
+        guide = guide.fill(extract_color_any(fill)?);
     }
     if let Some(width) = width {
         let width = crate::input::numeric_argument::<f32>(width)?;
@@ -91,7 +90,7 @@ where
 )]
 pub(super) fn horizontal<F>(
     y: &Bound<'_, PyAny>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -124,7 +123,7 @@ where
 )]
 pub(super) fn vertical<F>(
     x: &Bound<'_, PyAny>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -160,7 +159,7 @@ pub(super) fn segment<F>(
     y_start: &Bound<'_, PyAny>,
     x_end: &Bound<'_, PyAny>,
     y_end: &Bound<'_, PyAny>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -200,7 +199,7 @@ pub(super) fn line<F>(
     slope: Option<&Bound<'_, PyAny>>,
     direction: Option<&Bound<'_, PyAny>>,
     space: Option<&Bound<'_, PyAny>>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -260,8 +259,8 @@ where
 pub(super) fn x_band<F>(
     lower: &Bound<'_, PyAny>,
     upper: &Bound<'_, PyAny>,
-    fill: Option<PyRef<'_, PyColor>>,
-    color: Option<PyRef<'_, PyColor>>,
+    fill: Option<&Bound<'_, PyAny>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -297,8 +296,8 @@ where
 pub(super) fn y_band<F>(
     lower: &Bound<'_, PyAny>,
     upper: &Bound<'_, PyAny>,
-    fill: Option<PyRef<'_, PyColor>>,
-    color: Option<PyRef<'_, PyColor>>,
+    fill: Option<&Bound<'_, PyAny>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,

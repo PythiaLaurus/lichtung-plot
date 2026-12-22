@@ -19,6 +19,12 @@ macro_rules! record_input {
     (value $child:ident, $value:expr) => {
         $value.native
     };
+    (color, $value:expr) => {
+        crate::values::color_scales::extract_color_any($value)?
+    };
+    (opaque_color, $value:expr) => {
+        crate::values::color_scales::extract_opaque_color_any($value)?
+    };
     (alpha, $value:expr) => {
         crate::input::alpha_number($value)?
     };
@@ -49,6 +55,12 @@ macro_rules! record_read {
     };
     (value $child:ident, $value:expr) => {
         $child { native: $value }
+    };
+    (color, $value:expr) => {
+        PyColor { native: $value }
+    };
+    (opaque_color, $value:expr) => {
+        PyOpaqueColor { native: $value }
     };
     (alpha, $value:expr) => {
         $value
@@ -91,6 +103,12 @@ macro_rules! record_extract {
     };
     (value $child:ident, $value:expr) => {
         $value.extract::<PyRef<'_, $child>>()?.native
+    };
+    (color, $value:expr) => {
+        crate::values::color_scales::extract_color_any($value)?
+    };
+    (opaque_color, $value:expr) => {
+        crate::values::color_scales::extract_opaque_color_any($value)?
     };
     (alpha, $value:expr) => {
         crate::input::alpha_number($value)?
@@ -257,6 +275,12 @@ impl PyColor {
         })
     }
 
+    /// Look up a vetted static opaque named color with an explicit namespace prefix.
+    ///
+    /// Accepted namespaces (no cross-catalog fallback):
+    /// - `"css:<name>"`: 148 W3C CSS Color 4 named colors, ASCII case-insensitive (e.g. `"css:steelblue"`).
+    /// - `"xkcd:<name>"`: 949 exact-spelling XKCD survey names (e.g. `"xkcd:sky blue"`).
+    /// - `"crayon:<name>"`: 120 exact-spelling Seaborn/Crayola crayon names (e.g. `"crayon:Green"`).
     #[staticmethod]
     fn named(spec: &str) -> PyResult<Self> {
         Ok(Self {
@@ -405,6 +429,12 @@ impl PyOpaqueColor {
         })
     }
 
+    /// Look up a vetted static opaque named color with an explicit namespace prefix.
+    ///
+    /// Accepted namespaces (no cross-catalog fallback):
+    /// - `"css:<name>"`: 148 W3C CSS Color 4 named colors, ASCII case-insensitive (e.g. `"css:steelblue"`).
+    /// - `"xkcd:<name>"`: 949 exact-spelling XKCD survey names (e.g. `"xkcd:sky blue"`).
+    /// - `"crayon:<name>"`: 120 exact-spelling Seaborn/Crayola crayon names (e.g. `"crayon:Green"`).
     #[staticmethod]
     fn named(spec: &str) -> PyResult<Self> {
         Ok(Self {
@@ -595,14 +625,13 @@ impl PyTextTheme {
     #[pyo3(signature = (*, family, color, font_size, weight, line_height))]
     fn new(
         family: &Bound<'_, PyAny>,
-        color: PyRef<'_, PyColor>,
+        color: &Bound<'_, PyAny>,
         font_size: f64,
         weight: &str,
         line_height: f64,
     ) -> PyResult<Self> {
         let native_stack = super::font::font_stack(family)?;
-        let native_color = color.native;
-        drop(color);
+        let native_color = super::color_scales::extract_color_any(color)?;
         Ok(Self {
             native: core::theme::TextTheme::new(
                 native_stack,
@@ -671,7 +700,7 @@ impl PyTextTheme {
         let color = if is_omitted(color) {
             self.native.get_color()
         } else {
-            color.extract::<PyRef<'_, PyColor>>()?.native
+            super::color_scales::extract_color_any(color)?
         };
         let font_size = if is_omitted(font_size) {
             self.native.get_font_size()
@@ -760,11 +789,9 @@ pub(crate) struct PySurfaceTheme {
 impl PySurfaceTheme {
     #[new]
     #[pyo3(signature = (*, canvas_root, plot_panel))]
-    fn new(canvas_root: PyRef<'_, PyColor>, plot_panel: PyRef<'_, PyColor>) -> PyResult<Self> {
-        let native_canvas_root = canvas_root.native;
-        let native_plot_panel = plot_panel.native;
-        drop(canvas_root);
-        drop(plot_panel);
+    fn new(canvas_root: &Bound<'_, PyAny>, plot_panel: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let native_canvas_root = super::color_scales::extract_color_any(canvas_root)?;
+        let native_plot_panel = super::color_scales::extract_color_any(plot_panel)?;
         Ok(Self {
             native: core::theme::SurfaceTheme::new(native_canvas_root, native_plot_panel)
                 .map_err(native_error)?,
@@ -798,12 +825,12 @@ impl PySurfaceTheme {
         let canvas_root = if is_omitted(canvas_root) {
             self.native.get_canvas_root()
         } else {
-            canvas_root.extract::<PyRef<'_, PyColor>>()?.native
+            super::color_scales::extract_color_any(canvas_root)?
         };
         let plot_panel = if is_omitted(plot_panel) {
             self.native.get_plot_panel()
         } else {
-            plot_panel.extract::<PyRef<'_, PyColor>>()?.native
+            super::color_scales::extract_color_any(plot_panel)?
         };
         Ok(Self {
             native: core::theme::SurfaceTheme::new(canvas_root, plot_panel)

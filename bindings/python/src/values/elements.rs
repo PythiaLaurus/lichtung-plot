@@ -35,9 +35,8 @@ use super::data::{
 use super::layout_report::{PyInkExtent, PyRect};
 use super::numeric::coords::extract_axis_ref;
 use super::placement::{parse_anchor, PyPlacePoint};
-use super::policy::PyContinuousColorScale;
 use super::text::{PyDataCoordinate, PyDataPosition};
-use super::theme::{PyColor, PyOpaqueColor};
+use super::theme::PyColor;
 use super::units::{coordinate, coordinate_pair, PyQuantity};
 use super::{PyText, PyTextPosition};
 use crate::callbacks::{self, CallbackRoots};
@@ -91,24 +90,21 @@ fn extract_arc_end(stop: Option<f64>, sweep: Option<f64>) -> PyResult<ArcEnd> {
 }
 
 fn extract_color(value: &Bound<'_, PyAny>) -> PyResult<core::Color> {
-    if let Ok(c) = value.extract::<PyRef<'_, PyColor>>() {
-        return Ok(c.native);
-    }
-    if let Ok(c) = value.extract::<PyRef<'_, PyOpaqueColor>>() {
-        return Ok(c.native.into());
-    }
-    Err(PyTypeError::new_err("expected Color or OpaqueColor"))
+    super::color_scales::extract_color_any(value)
 }
 
 pub(crate) fn extract_paint(value: &Bound<'_, PyAny>) -> PyResult<Paint> {
     if let Ok(p) = value.extract::<PyRef<'_, PyPaint>>() {
         return Ok(p.native.clone());
     }
+    if value.is_instance_of::<PyString>() {
+        return extract_color(value).map(Paint::Solid);
+    }
     if let Ok(c) = extract_color(value) {
         return Ok(Paint::Solid(c));
     }
     Err(PyTypeError::new_err(
-        "expected Paint, Color, or OpaqueColor",
+        "expected Paint, Color, OpaqueColor, or hex/namespaced color string",
     ))
 }
 
@@ -211,7 +207,7 @@ pub(crate) fn extract_fill_override(value: &Bound<'_, PyAny>) -> PyResult<StyleO
     if let Ok(b) = value.cast::<PyBool>() {
         return if b.is_true() {
             Err(PyValueError::new_err(
-                "fill accepts Paint, Color, False (disable), or None (inherit)",
+                "fill accepts Paint, Color, OpaqueColor, color string, False (disable), or None (inherit)",
             ))
         } else {
             Ok(StyleOverride::Disabled)
@@ -227,14 +223,19 @@ pub(crate) fn extract_stroke_override(value: &Bound<'_, PyAny>) -> PyResult<Styl
     if let Ok(b) = value.cast::<PyBool>() {
         return if b.is_true() {
             Err(PyValueError::new_err(
-                "stroke accepts Stroke, False (disable), or None (inherit)",
+                "stroke accepts Stroke, Paint, Color, OpaqueColor, color string, False (disable), or None (inherit)",
             ))
         } else {
             Ok(StyleOverride::Disabled)
         };
     }
-    let st = value.extract::<PyRef<'_, PyStroke>>()?;
-    Ok(StyleOverride::Set(st.native.clone()))
+    if let Ok(st) = value.extract::<PyRef<'_, PyStroke>>() {
+        return Ok(StyleOverride::Set(st.native.clone()));
+    }
+    let paint = extract_paint(value)?;
+    Ok(StyleOverride::Set(
+        Stroke::new(paint, 1.0).map_err(native_error)?,
+    ))
 }
 
 fn parse_line_space(value: &str) -> PyResult<LineSpace> {
@@ -2164,7 +2165,7 @@ impl PyPixelData {
         origin: &str,
         sampling: &str,
         stage: &str,
-        color_scale: Option<&PyContinuousColorScale>,
+        color_scale: Option<&Bound<'_, PyAny>>,
         missing_color: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let (width, height, flat) =
@@ -2221,7 +2222,7 @@ impl PyPixelData {
             .map_err(native_error)?;
         let mut roots = Vec::new();
         if let Some(cs) = color_scale {
-            let (cn, cr) = cs.snapshot(py)?;
+            let (cn, cr) = super::policy::extract_continuous_color_scale(py, cs)?;
             pd = pd.color_scale(cn).map_err(native_error)?;
             roots = cr;
         }

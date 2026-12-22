@@ -242,7 +242,7 @@ theme_record!(PyGradientLengths, "GradientLengths", core::theme::GradientLengths
 } using gradient_lengths);
 
 theme_record!(PyLegendFrameTheme, "LegendFrameTheme", core::theme::LegendFrameTheme, "lichtung_plot.theme", {
-    fill: PyRef<'_, PyColor> => get_fill (PyColor) [value PyColor],
+    fill: &Bound<'_, PyAny> => get_fill (PyColor) [color],
     outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
     radius: PyRef<'_, PyRelativeSpacing> => get_radius (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });

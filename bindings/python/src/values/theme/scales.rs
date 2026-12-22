@@ -1,16 +1,27 @@
 //! Native ordered palettes and gradients, without Python-side repair or maps.
 
 use lichtung_plot as core;
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyBytes, PyString, PyTuple};
 
 use super::{is_omitted, omitted, PyOpaqueColor};
 use crate::native_error;
+use crate::values::color_scales::extract_opaque_color_any;
 
 fn colors(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::style::OpaqueColor>> {
-    let values: Vec<PyRef<'_, PyOpaqueColor>> = value.extract()?;
-    Ok(values.iter().map(|value| value.native).collect())
+    if value.is_instance_of::<PyString>() || value.is_instance_of::<PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "expected a sequence of OpaqueColor or opaque color strings, not str or bytes",
+        ));
+    }
+    value
+        .try_iter()
+        .map_err(|_| {
+            PyTypeError::new_err("expected a sequence of OpaqueColor or opaque color strings")
+        })?
+        .map(|item| extract_opaque_color_any(&item?))
+        .collect()
 }
 
 fn color_tuple<'py>(
@@ -129,11 +140,22 @@ impl PyQualitativePalette {
         })
     }
 
+    /// Load a vetted built-in named qualitative palette.
+    ///
+    /// Accepted names (exact match; see `QualitativePalette.named_ids()`):
+    /// `"seaborn:deep"`, `"seaborn:muted"`, `"seaborn:pastel"`, `"seaborn:colorblind"`,
+    /// `"okabe_ito"`, and `"tableau10"`.
     #[staticmethod]
     fn named(name: &str) -> PyResult<Self> {
         Ok(Self {
             native: core::scales::QualitativePalette::named(name).map_err(native_error)?,
         })
+    }
+
+    /// Return the complete catalog of built-in qualitative palette names accepted by `named(...)`.
+    #[staticmethod]
+    fn named_ids(py: Python<'_>) -> PyResult<Bound<'_, PyTuple>> {
+        PyTuple::new(py, core::scales::QualitativePalette::named_ids())
     }
 
     #[pyo3(signature=(mode, *, severity=omitted()), text_signature="($self, mode, *, severity=...)")]
@@ -211,9 +233,8 @@ pub(crate) struct PyColorStop {
 #[pymethods]
 impl PyColorStop {
     #[new]
-    fn new(offset: f64, color: PyRef<'_, PyOpaqueColor>) -> PyResult<Self> {
-        let paint = color.native;
-        drop(color);
+    fn new(offset: f64, color: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let paint = extract_opaque_color_any(color)?;
         Ok(Self {
             native: core::scales::ColorStop::new(offset, paint).map_err(native_error)?,
         })
@@ -244,7 +265,7 @@ impl PyColorStop {
         let color = if is_omitted(color) {
             self.native.color()
         } else {
-            color.extract::<PyRef<'_, PyOpaqueColor>>()?.native
+            extract_opaque_color_any(color)?
         };
         Ok(Self {
             native: core::scales::ColorStop::new(offset, color).map_err(native_error)?,
@@ -253,8 +274,36 @@ impl PyColorStop {
 }
 
 fn stops(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::scales::ColorStop>> {
-    let values: Vec<PyRef<'_, PyColorStop>> = value.extract()?;
-    Ok(values.iter().map(|value| value.native).collect())
+    if value.is_instance_of::<PyString>() || value.is_instance_of::<PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "stops must be a sequence of ColorStop or (offset, OpaqueColor | str) tuples",
+        ));
+    }
+    let mut out = Vec::new();
+    for item in value.try_iter().map_err(|_| {
+        PyTypeError::new_err(
+            "stops must be a sequence of ColorStop or (offset, OpaqueColor | str) tuples",
+        )
+    })? {
+        let item = item?;
+        if let Ok(stop) = item.extract::<PyRef<'_, PyColorStop>>() {
+            out.push(stop.native);
+        } else if let Ok(pair) = item.cast::<PyTuple>() {
+            if pair.len() != 2 {
+                return Err(PyValueError::new_err(
+                    "gradient stop tuple must be (offset, color)",
+                ));
+            }
+            let offset: f64 = crate::input::numeric_argument(&pair.get_item(0)?)?;
+            let color = extract_opaque_color_any(&pair.get_item(1)?)?;
+            out.push(core::scales::ColorStop::new(offset, color).map_err(native_error)?);
+        } else {
+            return Err(PyTypeError::new_err(
+                "gradient stops must be ColorStop or (offset, OpaqueColor | str) tuples",
+            ));
+        }
+    }
+    Ok(out)
 }
 
 fn stop_tuple<'py>(
@@ -307,16 +356,18 @@ impl PySequentialGradient {
     }
 
     #[staticmethod]
-    fn light(color: &PyOpaqueColor) -> PyResult<Self> {
+    fn light(color: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: core::scales::SequentialGradient::light(color.native).map_err(native_error)?,
+            native: core::scales::SequentialGradient::light(extract_opaque_color_any(color)?)
+                .map_err(native_error)?,
         })
     }
 
     #[staticmethod]
-    fn dark(color: &PyOpaqueColor) -> PyResult<Self> {
+    fn dark(color: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: core::scales::SequentialGradient::dark(color.native).map_err(native_error)?,
+            native: core::scales::SequentialGradient::dark(extract_opaque_color_any(color)?)
+                .map_err(native_error)?,
         })
     }
 

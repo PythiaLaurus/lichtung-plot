@@ -599,6 +599,9 @@ def test_table_column_alignment_preserves_exact_positions_units_and_reentry() ->
     )
     assert t.column_position_unit("seconds") is t
     assert t.get_column_position_unit() == "seconds"
+    assert t.column_position_unit(lp.units.Unit("s")) is t
+    assert t.get_column_position_unit() == "s"
+    assert t.column_position_unit("seconds") is t
 
     stamps = (
         Timestamp(10, 7),

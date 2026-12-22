@@ -81,6 +81,7 @@ from ._native import (
     AxisInterval,
     AxisRef,
     AxisScale,
+    CategoricalColorMap,
     CategoricalColorScale,
     Color,
     ColumnSelector,
@@ -108,8 +109,10 @@ from ._native import (
     NumericFormat,
     Output,
     PercentileInterval,
+    QualitativePalette,
     ScaleRef,
     SecondaryAxis,
+    SequentialGradient,
     SignificanceMarkStyle,
     SizeScale,
     StandardDeviation,
@@ -139,9 +142,11 @@ _TargetRefs: TypeAlias = _native.ElementRef | Iterable[_native.ElementRef]
 _FacetLevel: TypeAlias = RawKey | FacetKey
 _FacetAddress: TypeAlias = _FacetLevel | FacetCell | tuple[_FacetLevel] | tuple[_FacetLevel, _FacetLevel]
 _PanelTarget: TypeAlias = Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None
+_ColorInput: TypeAlias = Color | OpaqueColor | str
+_NumericFormatInput: TypeAlias = NumericFormat | str
 _ColorEdit: TypeAlias = ColorChannel | Color | OpaqueColor | str | None
 _AlphaEdit: TypeAlias = Alpha | _native._AlphaEncoding | float | None
-_StrokeEdit: TypeAlias = Stroke | Literal[False] | None
+_StrokeEdit: TypeAlias = Stroke | Paint | Color | OpaqueColor | str | Literal[False] | None
 _PaintEdit: TypeAlias = Paint | Color | OpaqueColor | str | Literal[False] | None
 _PatternEdit: TypeAlias = LinePattern | Literal["solid", "short_dash", "medium_dash", "dashed"] | None
 _ShapeEdit: TypeAlias = PointShape | Literal["circle", "square", "diamond", "triangle_up", "triangle_down"] | None
@@ -397,8 +402,8 @@ class _LocalAxes:
         minor: MinorTicks | None = None,
         minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None | object = _UNSET,
-        minor_format: NumericFormat | None | object = _UNSET,
+        format: _NumericFormatInput | None | object = _UNSET,
+        minor_format: _NumericFormatInput | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
         unit: Unit | str | None | object = _UNSET,
@@ -406,14 +411,19 @@ class _LocalAxes:
         equivalency: Equivalency | None = None,
         result_unit: Unit | str | None | object = _UNSET,
     ) -> _AxisOwner:
-        """Apply local axis overrides to selected panel(s)."""
+        """Apply local axis overrides to selected panel(s).
+
+        ``format`` and ``minor_format`` accept a ``NumericFormat``, a format
+        specifier ``str`` (parsed via ``NumericFormat.from_specifier(...)``),
+        or ``None`` to clear the override.
+        """
         clear_format = format is None
-        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        fmt_val = None if (format is _UNSET or format is None) else cast(_NumericFormatInput, format)
         clear_minor_format = minor_format is None
         mfmt_val = (
             None
             if (minor_format is _UNSET or minor_format is None)
-            else cast(NumericFormat, minor_format)
+            else cast(_NumericFormatInput, minor_format)
         )
         clear_result_unit = result_unit is None
         ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)
@@ -742,49 +752,53 @@ class Plot(_Handle):
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *, target: _FixedNumericTarget,
+        self: _P, format: _NumericFormatInput | None, *, target: _FixedNumericTarget,
         variable: None = None, owner: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *, target: Literal["matrix_tick"],
+        self: _P, format: _NumericFormatInput | None, *, target: Literal["matrix_tick"],
         variable: RawKey, owner: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["secondary_tick", "secondary_minor_tick"],
         owner: AxisRef, variable: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["floating_tick", "floating_minor_tick"],
         owner: str | AxisRef, variable: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["table_value"],
         owner: RawKey, variable: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["color_label"],
         owner: ScaleRef, variable: None = None,
     ) -> _P: ...
 
     def numeric_format(
-        self: _P, format: NumericFormat | None, *, target: NumericTarget,
+        self: _P, format: _NumericFormatInput | None, *, target: NumericTarget,
         variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | RawKey | None = None,
     ) -> _P:
-        """Replace one actual numeric presentation policy; None restores its default."""
+        """Replace one actual numeric presentation policy; ``None`` restores its default.
+
+        ``format`` accepts a ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target=target, variable=variable, owner=owner)
         return self
 
@@ -1011,11 +1025,21 @@ class Plot(_Handle):
     ) -> SecondaryAxis:
         return self._owner.get_secondary_axis(axis, panel)
 
-    def secondary_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
+    def secondary_tick_format(self: _P, axis: AxisRef, format: _NumericFormatInput | None) -> _P:
+        """Set or clear numeric formatting on one secondary axis's major ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="secondary_tick", owner=axis)
         return self
 
-    def secondary_minor_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
+    def secondary_minor_tick_format(self: _P, axis: AxisRef, format: _NumericFormatInput | None) -> _P:
+        """Set or clear numeric formatting on one secondary axis's minor ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="secondary_minor_tick", owner=axis)
         return self
 
@@ -1177,10 +1201,16 @@ class Plot(_Handle):
         frame: Literal["panel", "domain"] | None = None,
         u_count: int = 5,
         v_count: int = 5,
-        color: Color | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         visible: bool = True,
     ) -> _P:
+        """Attach a coordinate grid overlay.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         self._owner.coordinate_grid(coords, name, frame, u_count, v_count, color, width, visible)
         return self
 
@@ -1193,7 +1223,7 @@ class Plot(_Handle):
         grid: str | None = None,
         extent: tuple[float, float] | None = None,
         label: TextInput | None = None,
-        format: NumericFormat | None = None,
+        format: _NumericFormatInput | None = None,
         visible: bool = True,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
@@ -1204,6 +1234,11 @@ class Plot(_Handle):
         tick_side: Literal["positive", "negative"] | None = None,
         label_side: Literal["positive", "negative"] | None = None,
     ) -> _P:
+        """Attach a floating axis.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.floating_axis(
             fixed,
             at,
@@ -1224,13 +1259,23 @@ class Plot(_Handle):
         )
         return self
 
-    def floating_tick_format(self: _P, name: str | AxisRef, format: NumericFormat | None) -> _P:
+    def floating_tick_format(self: _P, name: str | AxisRef, format: _NumericFormatInput | None) -> _P:
+        """Set or clear numeric formatting on a floating axis's major ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="floating_tick", owner=name)
         return self
 
     def floating_minor_tick_format(
-        self: _P, name: str | AxisRef, format: NumericFormat | None,
+        self: _P, name: str | AxisRef, format: _NumericFormatInput | None,
     ) -> _P:
+        """Set or clear numeric formatting on a floating axis's minor ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="floating_minor_tick", owner=name)
         return self
 
@@ -1757,7 +1802,12 @@ class _NumericX(_Handle, _ScaleBar):
         self._owner.x_ticks(ticks)
         return self
 
-    def x_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def x_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on major X ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.x_tick_format(format)
         return self
 
@@ -1784,7 +1834,12 @@ class _NumericX(_Handle, _ScaleBar):
         self._owner.x_minor_ticks(minor)
         return self
 
-    def x_minor_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def x_minor_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on minor X ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.x_minor_tick_format(format)
         return self
 
@@ -1840,7 +1895,12 @@ class _NumericY(_Handle):
         self._owner.y_ticks(ticks)
         return self
 
-    def y_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def y_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on major Y ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.y_tick_format(format)
         return self
 
@@ -1867,7 +1927,12 @@ class _NumericY(_Handle):
         self._owner.y_minor_ticks(minor)
         return self
 
-    def y_minor_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def y_minor_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on minor Y ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.y_minor_tick_format(format)
         return self
 
@@ -2063,36 +2128,54 @@ class _Guides:
     __slots__ = ()
 
     def guide_horizontal(
-        self: _GuideSelf, y: float | Quantity, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, y: float | Quantity, *, color: _ColorInput | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a horizontal reference line at ``y``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_horizontal(y, color, width, pattern, alpha, range_effect, facet, target)
         return self
 
     def guide_vertical(
-        self: _GuideSelf, x: float | Quantity, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, x: float | Quantity, *, color: _ColorInput | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a vertical reference line at ``x``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_vertical(x, color, width, pattern, alpha, range_effect, facet, target)
         return self
 
     def guide_segment(
         self: _GuideSelf, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
-        *, color: Color | None = None, width: float | None = None,
+        *, color: _ColorInput | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a finite reference segment from ``(x_start, y_start)`` to ``(x_end, y_end)``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_segment(
             x_start, y_start, x_end, y_end, color, width, pattern, alpha, range_effect, facet, target
         )
@@ -2106,7 +2189,7 @@ class _Guides:
         slope: float | None = None,
         direction: tuple[float | Quantity, float | Quantity] | None = None,
         space: Literal["data", "projected"] | None = None,
-        color: Color | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -2114,6 +2197,12 @@ class _Guides:
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add an infinite reference line through ``anchor``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_line(
             anchor, second, slope, direction, space, color, width, pattern,
             alpha, range_effect, facet, target,
@@ -2125,8 +2214,8 @@ class _Guides:
         lower: float | Quantity,
         upper: float | Quantity,
         *,
-        fill: Color | None = None,
-        color: Color | None = None,
+        fill: _ColorInput | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -2134,6 +2223,12 @@ class _Guides:
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a vertical shaded reference band spanning ``[lower, upper]`` on X.
+
+        ``fill`` and ``color`` accept ``Color``, ``OpaqueColor``, ASCII hex
+        ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
         cast(Any, self)._owner.guide_x_band(
             lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
         )
@@ -2144,8 +2239,8 @@ class _Guides:
         lower: float | Quantity,
         upper: float | Quantity,
         *,
-        fill: Color | None = None,
-        color: Color | None = None,
+        fill: _ColorInput | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -2153,6 +2248,12 @@ class _Guides:
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a horizontal shaded reference band spanning ``[lower, upper]`` on Y.
+
+        ``fill`` and ``color`` accept ``Color``, ``OpaqueColor``, ASCII hex
+        ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
         cast(Any, self)._owner.guide_y_band(
             lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
         )
@@ -2233,7 +2334,16 @@ class _Markers(_Handle):
 class _CategoricalScale(_Handle):
     __slots__ = ()
 
-    def categorical_color_scale(self: _H, scale: CategoricalColorScale) -> _H:
+    def categorical_color_scale(
+        self: _H,
+        scale: CategoricalColorScale | QualitativePalette | CategoricalColorMap,
+    ) -> _H:
+        """Set the categorical color scale.
+
+        Accepts ``CategoricalColorScale``, ``QualitativePalette`` (wrapped via
+        ``CategoricalColorScale.from_palette(...)``), or ``CategoricalColorMap``
+        (wrapped via ``CategoricalColorScale.from_map(...)``).
+        """
         self._owner.categorical_color_scale(scale)
         return self
 
@@ -2241,11 +2351,26 @@ class _CategoricalScale(_Handle):
 class _ContinuousColor(_Handle):
     __slots__ = ()
 
-    def continuous_color_scale(self: _H, scale: ContinuousColorScale) -> _H:
+    def continuous_color_scale(
+        self: _H,
+        scale: ContinuousColorScale | SequentialGradient,
+    ) -> _H:
+        """Set the continuous color scale.
+
+        Accepts ``ContinuousColorScale`` or ``SequentialGradient`` (wrapped via
+        ``ContinuousColorScale.sequential(gradient=...)``). For a
+        ``DivergingGradient``, construct ``ContinuousColorScale.diverging(center,
+        gradient=...)`` explicitly.
+        """
         self._owner.continuous_color_scale(scale)
         return self
 
-    def color_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def color_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on colorbar tick labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.color_label_format(format)
         return self
 
@@ -2426,7 +2551,12 @@ def _apply_alpha(
 class _PointAlpha(_Handle):
     __slots__ = ()
 
-    def point_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def point_alpha_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on point-alpha legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.point_alpha_label_format(format)
         return self
 
@@ -2495,7 +2625,12 @@ class _PointAlpha(_Handle):
 class _LineAlpha(_Handle):
     __slots__ = ()
 
-    def line_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def line_alpha_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on line-alpha legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.line_alpha_label_format(format)
         return self
 
@@ -2564,7 +2699,12 @@ class _LineAlpha(_Handle):
 class _FillAlpha(_Handle):
     __slots__ = ()
 
-    def fill_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def fill_alpha_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on fill-alpha legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.fill_alpha_label_format(format)
         return self
 
@@ -2636,7 +2776,7 @@ class _BarPointLayer(_Handle):
     def point_layer(
         self: _H, data: _DataSource | None = None, *,
         category: _CategoryInput, value: _NumericInput,
-        color: Color | None = None, radius: int | None = None,
+        color: _ColorInput | None = None, radius: int | None = None,
         series: _CategoryInput | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
@@ -2644,6 +2784,12 @@ class _BarPointLayer(_Handle):
         split_row: _ResultKeys | None = None,
         split_column: _ResultKeys | None = None,
     ) -> _H:
+        """Append an independent point overlay layer on this bar plot.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         self._owner.bar_point_layer(
             data, category, value, color, radius, series,
             facet, target, split, split_row, split_column,
@@ -2870,10 +3016,15 @@ class Scatter(
 
     def labels_at(
         self, values: _LabelInput, *, layout: TextLayout | None = None,
-        color: Color | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
+        color: _ColorInput | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
         repel: LabelRepel | None = None,
     ) -> Scatter:
-        """Bind one label per original point. Only strings use the explicit syntax."""
+        """Bind one label per original point. Only strings use the explicit syntax.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         self._owner.labels_at(values, layout, color, alpha, syntax, repel)
         return self
 
@@ -2898,23 +3049,36 @@ class Scatter(
         self._owner.point_size_label(label)
         return self
 
-    def point_size_label_format(self, format: NumericFormat | None) -> Scatter:
+    def point_size_label_format(self, format: _NumericFormatInput | None) -> Scatter:
+        """Set or clear numeric formatting on point-size legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="point_size_label")
         return self
 
     def point_color(
         self,
-        fixed: Color | None = None,
+        fixed: _ColorInput | None = None,
         *,
         numeric: _NumericColumnInput | None = None,
         categories: _CategoryInput | None = None,
-        colors: Sequence[Color] | None = None,
+        colors: Sequence[_ColorInput] | None = None,
         components: Sequence[_NumericColumnInput] | None = None,
         scale: _native.ComponentColorScale | None = None,
         unit: Unit | str | None = None,
         units: Sequence[Unit | str | None] | None = None,
         name: str = "",
     ) -> Scatter:
+        """Configure point color as a fixed color, literal sequence, or mapped channel.
+
+        ``fixed`` and each element of ``colors`` accept ``Color``,
+        ``OpaqueColor``, ASCII hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced
+        named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        if isinstance(colors, (str, bytes)):
+            raise TypeError("point_color colors= expects a sequence of colors, not str or bytes")
         self._owner.point_color(
             fixed=fixed,
             numeric=numeric,
@@ -3057,14 +3221,19 @@ class Line(
         self._owner.line_width_label(label)
         return self
 
-    def line_width_label_format(self, format: NumericFormat | None) -> Line:
+    def line_width_label_format(self, format: _NumericFormatInput | None) -> Line:
+        """Set or clear numeric formatting on line-width legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="line_width_label")
         return self
 
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels: _CategoryInput | None = None, color: Color | None = None,
+        labels: _CategoryInput | None = None, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: None = None, label_text_layout: TextLayout | None = None,
         facet: _FacetAddress | None = None,
@@ -3076,7 +3245,7 @@ class Line(
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels: _CategoryInput | None = None, color: Color | None = None,
+        labels: _CategoryInput | None = None, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput,
         legend_label_style: TextTheme | None = ...,
@@ -3091,10 +3260,10 @@ class Line(
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels_at: _LabelInput, color: Color | None = None,
+        labels_at: _LabelInput, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: None = None, label_text_layout: TextLayout | None = None,
-        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_layout: TextLayout | None = None, label_color: _ColorInput | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
         label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
@@ -3106,13 +3275,13 @@ class Line(
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels_at: _LabelInput, color: Color | None = None,
+        labels_at: _LabelInput, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput,
         legend_label_style: TextTheme | None = ...,
         legend_label_layout: TextLayout | None = ...,
         label_text_layout: TextLayout | None = None,
-        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_layout: TextLayout | None = None, label_color: _ColorInput | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
         label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
@@ -3123,14 +3292,14 @@ class Line(
 
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels: _CategoryInput | None = None, color: Color | None = None,
+        labels: _CategoryInput | None = None, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput | None = None,
         legend_label_style: TextTheme | None = cast(TextTheme | None, _UNSET),
         legend_label_layout: TextLayout | None = cast(TextLayout | None, _UNSET),
         label_text_layout: TextLayout | None = None,
         labels_at: _LabelInput | None = None,
-        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_layout: TextLayout | None = None, label_color: _ColorInput | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
         label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
@@ -3139,6 +3308,12 @@ class Line(
         split_row: _ResultKeys | None = None,
         split_column: _ResultKeys | None = None,
     ) -> Line:
+        """Append an independent point overlay layer on this line plot.
+
+        ``color`` and ``label_color`` accept ``Color``, ``OpaqueColor``, ASCII
+        hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
         self._owner.line_point_layer(
             data, x, y, labels, color, radius, alpha, legend_label,
             legend_label_style, legend_label_layout, label_text_layout, _UNSET,
@@ -3202,7 +3377,12 @@ class Coefficient(
         self._owner.estimate_labels(visible)
         return self
 
-    def estimate_label_format(self, format: NumericFormat | None) -> Coefficient:
+    def estimate_label_format(self, format: _NumericFormatInput | None) -> Coefficient:
+        """Set or clear numeric formatting on estimate detail labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.estimate_label_format(format)
         return self
 
@@ -3249,7 +3429,12 @@ class Heatmap(
         self._owner.annotations(visible)
         return self
 
-    def cell_value_format(self, format: NumericFormat | None) -> Heatmap:
+    def cell_value_format(self, format: _NumericFormatInput | None) -> Heatmap:
+        """Set or clear numeric formatting on heatmap cell annotations.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.cell_value_format(format)
         return self
 
@@ -3567,8 +3752,12 @@ class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _Point
     def get_matrix_equivalency(self, variable: RawKey) -> Equivalency | None:
         return self._owner.get_matrix_equivalency(variable)
 
-    def matrix_tick_format(self, variable: RawKey, format: NumericFormat | None) -> Matrix:
-        """Set or clear numeric ticks of both axes for the original variable key."""
+    def matrix_tick_format(self, variable: RawKey, format: _NumericFormatInput | None) -> Matrix:
+        """Set or clear numeric ticks of both axes for the original variable key.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         return self.numeric_format(format, target="matrix_tick", variable=variable)
 
     def matrix_row_text_layout(self, layout: TextLayout) -> Matrix:
@@ -3607,7 +3796,12 @@ class Waterfall(
         self._owner.total_labels(base, terminal, _UNSET)
         return self
 
-    def total_format(self, format: NumericFormat | None) -> Waterfall:
+    def total_format(self, format: _NumericFormatInput | None) -> Waterfall:
+        """Set or clear numeric formatting on waterfall total labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.total_format(format)
         return self
 
@@ -3786,8 +3980,11 @@ class Table(Plot):
         """Return each original physical unit in body column order, if declared."""
         return self._owner.get_column_position_references()
 
-    def column_position_unit(self, unit: str) -> Table:
-        """Declare the literal unit of numeric column alignment positions."""
+    def column_position_unit(self, unit: Unit | str) -> Table:
+        """Declare the literal unit of numeric column alignment positions.
+
+        Accepts a ``Unit`` (uses its expression string) or a literal unit ``str``.
+        """
         self._owner.column_position_unit(unit)
         return self
 
@@ -3795,8 +3992,12 @@ class Table(Plot):
         """Return the literal unit supplied for numeric column positions."""
         return self._owner.get_column_position_unit()
 
-    def table_value_format(self, column_key: RawKey, format: NumericFormat | None) -> Table:
-        """Set or clear the numeric presentation policy of one original column."""
+    def table_value_format(self, column_key: RawKey, format: _NumericFormatInput | None) -> Table:
+        """Set or clear the numeric presentation policy of one original column.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         return self.numeric_format(format, target="table_value", owner=column_key)
 
 
@@ -4074,9 +4275,15 @@ def forest(
 def dumbbell(
     data: _DataSource | None = None, *, category: _CategoryInput,
     left: _NumericInput, right: _NumericInput,
-    left_label: str, left_color: Color, right_label: str, right_color: Color,
+    left_label: str, left_color: _ColorInput, right_label: str, right_color: _ColorInput,
     group: _CategoryInput | None = None,
 ) -> Dumbbell:
+    """Create a horizontal dumbbell comparison plot.
+
+    ``left_color`` and ``right_color`` accept ``Color``, ``OpaqueColor``, ASCII
+    hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+    ``xkcd:``, ``crayon:``).
+    """
     return Dumbbell._from_owner(_native._PlotOwner.dumbbell(
         data, category=category, left=left, right=right,
         left_label=left_label, left_color=left_color,
@@ -4575,8 +4782,8 @@ class Canvas(_Elements):
         minor: MinorTicks | None = None,
         minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None | object = _UNSET,
-        minor_format: NumericFormat | None | object = _UNSET,
+        format: _NumericFormatInput | None | object = _UNSET,
+        minor_format: _NumericFormatInput | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
         unit: Unit | str | None | object = _UNSET,
@@ -4584,14 +4791,19 @@ class Canvas(_Elements):
         equivalency: Equivalency | None = None,
         result_unit: Unit | str | None | object = _UNSET,
     ) -> Canvas:
-        """Edit a mounted plot. Setting a window ends inheritance on this axis."""
+        """Edit a mounted plot. Setting a window ends inheritance on this axis.
+
+        ``format`` and ``minor_format`` accept a ``NumericFormat``, a format
+        specifier ``str`` (via ``NumericFormat.from_specifier(...)``), or
+        ``None`` to clear.
+        """
         clear_format = format is None
-        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        fmt_val = None if (format is _UNSET or format is None) else cast(_NumericFormatInput, format)
         clear_minor_format = minor_format is None
         mfmt_val = (
             None
             if (minor_format is _UNSET or minor_format is None)
-            else cast(NumericFormat, minor_format)
+            else cast(_NumericFormatInput, minor_format)
         )
         clear_result_unit = result_unit is None
         ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)

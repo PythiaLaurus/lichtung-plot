@@ -37,8 +37,9 @@ pub(crate) use histogram::{PyHistogramGeometry, PyRaincloudGeometry};
 pub(crate) use labels::PyLabels;
 pub(crate) use layout_values::PyPanelTagSequence;
 pub(crate) use policy::{
-    PyCategoricalColorMap, PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale,
-    PyInteractionStyle, PySignificanceMarkStyle,
+    extract_categorical_color_scale, extract_continuous_color_scale, PyCategoricalColorMap,
+    PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale, PyInteractionStyle,
+    PySignificanceMarkStyle,
 };
 pub(crate) use position::{PyTextCoordinate, PyTextPosition};
 pub(crate) use scientific::{

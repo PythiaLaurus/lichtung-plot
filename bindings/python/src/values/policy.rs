@@ -12,15 +12,111 @@ use super::{is_omitted, omitted};
 use crate::native_error;
 
 fn map_entries(value: &Bound<'_, PyAny>) -> PyResult<Vec<(String, core::style::OpaqueColor)>> {
-    let entries: Vec<(String, PyRef<'_, PyOpaqueColor>)> = value.extract()?;
-    Ok(entries
-        .into_iter()
-        .map(|(raw, color)| {
-            let native = color.native;
-            drop(color);
-            (raw, native)
-        })
-        .collect())
+    if value.is_instance_of::<pyo3::types::PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+    {
+        return Err(PyTypeError::new_err(
+            "CategoricalColorMap entries must be a sequence of (key, OpaqueColor | str) pairs",
+        ));
+    }
+    let mut out = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        let pair = item.cast::<PyTuple>().map_err(|_| {
+            PyTypeError::new_err(
+                "CategoricalColorMap entries must be (key, OpaqueColor | str) 2-tuples",
+            )
+        })?;
+        if pair.len() != 2 {
+            return Err(PyValueError::new_err(
+                "CategoricalColorMap entry tuple must have exactly 2 elements (key, color)",
+            ));
+        }
+        let raw: String = pair.get_item(0)?.extract()?;
+        let color = super::color_scales::extract_opaque_color_any(&pair.get_item(1)?)?;
+        out.push((raw, color));
+    }
+    Ok(out)
+}
+
+/// Parse a `ColorDomain` or `(minimum, maximum)` 2-tuple of `float | Quantity`.
+pub(crate) fn extract_color_domain(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::scales::ColorDomain> {
+    if let Ok(domain) = value.extract::<PyRef<'_, PyColorDomain>>() {
+        return Ok(domain.native.clone());
+    }
+    if let Ok(pair) = value.cast::<PyTuple>() {
+        if pair.len() != 2 {
+            return Err(PyTypeError::new_err(format!(
+                "domain tuple must have exactly 2 elements (minimum, maximum); got {}",
+                pair.len()
+            )));
+        }
+        let minimum = super::data::capture_axis_bound(&pair.get_item(0)?)?;
+        let maximum = super::data::capture_axis_bound(&pair.get_item(1)?)?;
+        return core::scales::ColorDomain::exact(minimum, maximum).map_err(native_error);
+    }
+    Err(PyTypeError::new_err(
+        "domain must be ColorDomain or a (minimum, maximum) 2-tuple of float or Quantity",
+    ))
+}
+
+/// Parse `None`, a `ColorDomain`, or a `(minimum, maximum)` 2-tuple of `float | Quantity`.
+pub(crate) fn extract_optional_color_domain(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<core::scales::ColorDomain>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    extract_color_domain(value).map(Some)
+}
+
+/// Parse a `CategoricalColorScale`, auto-wrapping `QualitativePalette` via
+/// `from_palette(...)` or `CategoricalColorMap` via `from_map(...)`.
+pub(crate) fn extract_categorical_color_scale(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::scales::CategoricalColorScale> {
+    if let Ok(scale) = value.extract::<PyRef<'_, PyCategoricalColorScale>>() {
+        return Ok(scale.native.clone());
+    }
+    if let Ok(palette) = value.extract::<PyRef<'_, PyQualitativePalette>>() {
+        return Ok(core::scales::CategoricalColorScale::from_palette(
+            palette.native.clone(),
+        ));
+    }
+    if let Ok(map) = value.extract::<PyRef<'_, PyCategoricalColorMap>>() {
+        return Ok(core::scales::CategoricalColorScale::from_map(
+            map.native.clone(),
+        ));
+    }
+    Err(PyTypeError::new_err(
+        "categorical_color_scale expects CategoricalColorScale, QualitativePalette, or CategoricalColorMap",
+    ))
+}
+
+/// Parse a `ContinuousColorScale` or auto-wrap a `SequentialGradient` as
+/// `ContinuousColorScale.sequential(gradient=...)`. Rejects `DivergingGradient`
+/// because diverging scales require an explicit `center`.
+pub(crate) fn extract_continuous_color_scale(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(
+    core::scales::ContinuousColorScale,
+    crate::callbacks::CallbackRoots,
+)> {
+    if let Ok(scale) = value.extract::<PyRef<'_, PyContinuousColorScale>>() {
+        return scale.snapshot(py);
+    }
+    if let Ok(gradient) = value.extract::<PyRef<'_, PySequentialGradient>>() {
+        let native =
+            core::scales::ContinuousColorScale::sequential(Some(gradient.native.clone()), None)
+                .map_err(native_error)?;
+        return Ok((native, Vec::new()));
+    }
+    Err(PyTypeError::new_err(
+        "expected ContinuousColorScale or SequentialGradient (DivergingGradient requires ContinuousColorScale.diverging(center, gradient=...))",
+    ))
 }
 
 #[pyclass(
@@ -294,19 +390,23 @@ impl PyContinuousColorScale {
 
 #[pymethods]
 impl PyContinuousColorScale {
+    /// Construct a sequential continuous color scale.
+    ///
+    /// `domain` accepts `ColorDomain`, a `(minimum, maximum)` 2-tuple of `float | Quantity`, or `None`.
     #[staticmethod]
     #[pyo3(signature = (*, gradient = None, domain = None, normalization = None, extremes = None, alpha_range = None))]
     fn sequential(
         py: Python<'_>,
         gradient: Option<PyRef<'_, PySequentialGradient>>,
-        domain: Option<PyRef<'_, PyColorDomain>>,
+        domain: Option<&Bound<'_, PyAny>>,
         normalization: Option<PyRef<'_, super::color_scales::PyNormalization>>,
         extremes: Option<PyRef<'_, super::color_scales::PyColorExtremes>>,
         alpha_range: Option<(f64, f64)>,
     ) -> PyResult<Self> {
+        let domain = domain.map(extract_color_domain).transpose()?;
         let mut native = core::scales::ContinuousColorScale::sequential(
             gradient.map(|v| v.native.clone()),
-            domain.map(|v| v.native.clone()),
+            domain,
         )
         .map_err(native_error)?;
         let mut roots = Vec::new();
@@ -331,21 +431,25 @@ impl PyContinuousColorScale {
         Ok(Self::from_parts(native, roots))
     }
 
+    /// Construct a diverging continuous color scale anchored at `center`.
+    ///
+    /// `domain` accepts `ColorDomain`, a `(minimum, maximum)` 2-tuple of `float | Quantity`, or `None`.
     #[staticmethod]
     #[pyo3(signature = (center, *, gradient = None, domain = None, normalization = None, extremes = None, alpha_range = None))]
     fn diverging(
         py: Python<'_>,
         center: f64,
         gradient: Option<PyRef<'_, PyDivergingGradient>>,
-        domain: Option<PyRef<'_, PyColorDomain>>,
+        domain: Option<&Bound<'_, PyAny>>,
         normalization: Option<PyRef<'_, super::color_scales::PyNormalization>>,
         extremes: Option<PyRef<'_, super::color_scales::PyColorExtremes>>,
         alpha_range: Option<(f64, f64)>,
     ) -> PyResult<Self> {
+        let domain = domain.map(extract_color_domain).transpose()?;
         let mut native = core::scales::ContinuousColorScale::diverging(
             center,
             gradient.map(|v| v.native.clone()),
-            domain.map(|v| v.native.clone()),
+            domain,
         )
         .map_err(native_error)?;
         let mut roots = Vec::new();
@@ -649,9 +753,7 @@ impl PyContinuousColorScale {
                 let domain = if is_omitted(domain) {
                     cur_native.get_domain().cloned()
                 } else {
-                    domain
-                        .extract::<Option<PyRef<'_, PyColorDomain>>>()?
-                        .map(|value| value.native.clone())
+                    extract_optional_color_domain(domain)?
                 };
                 let gradient = if is_omitted(sequential_gradient) {
                     cur_native.get_sequential_gradient().cloned()
@@ -672,9 +774,7 @@ impl PyContinuousColorScale {
                 let domain = if is_omitted(domain) {
                     cur_native.get_domain().cloned()
                 } else {
-                    domain
-                        .extract::<Option<PyRef<'_, PyColorDomain>>>()?
-                        .map(|value| value.native.clone())
+                    extract_optional_color_domain(domain)?
                 };
                 let center = if is_omitted(center) {
                     cur_native.get_center().expect("native diverging branch")
@@ -706,9 +806,7 @@ impl PyContinuousColorScale {
                     cur = cur.sequential_gradient(g).map_err(native_error)?;
                 }
                 if !is_omitted(domain) {
-                    let d = domain
-                        .extract::<Option<PyRef<'_, PyColorDomain>>>()?
-                        .map(|v| v.native.clone());
+                    let d = extract_optional_color_domain(domain)?;
                     cur = cur.domain(d).map_err(native_error)?;
                 }
                 cur

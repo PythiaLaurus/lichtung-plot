@@ -7,11 +7,11 @@ use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::axis::{AxisRoots, PyAxisOptions};
-use super::{cleared, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks};
+use super::{cleared, PyMinorTicks, PyTickGeneration, PyTimeTicks};
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
 use crate::values::units::{extract_unit, PyEquivalency, PyUnit};
-use crate::values::{text_value, PyColor, PyText};
+use crate::values::{text_value, PyText};
 
 /// Reference to a primary, secondary, or named floating coordinate axis.
 #[pyclass(name = "AxisRef", module = "lichtung_plot.coordinates", frozen)]
@@ -432,17 +432,11 @@ impl PySecondaryAxis {
         }))
     }
 
-    fn format(&self, py: Python<'_>, format: Option<&PyNumericFormat>) -> PyResult<Self> {
+    fn format(&self, py: Python<'_>, format: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let (native, mut roots) = self.snapshot(py)?;
-        let updated = match format {
-            Some(fmt) => {
-                let (fnative, froots) = fmt.snapshot(py)?;
-                roots.extend(froots);
-                native.format(Some(fnative))
-            }
-            None => native.format(None),
-        };
-        Ok(Self::from_parts(updated, roots))
+        let (fnative, froots) = super::extract_optional_numeric_format(py, format)?;
+        roots.extend(froots);
+        Ok(Self::from_parts(native.format(fnative), roots))
     }
 
     fn minor_ticks(&self, py: Python<'_>, minor: &PyMinorTicks) -> PyResult<Self> {
@@ -1186,7 +1180,7 @@ pub(crate) fn build_coordinate_grid(
     frame: Option<&str>,
     u_count: usize,
     v_count: usize,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<f32>,
     visible: bool,
 ) -> PyResult<(core::coordinates::CoordinateGrid, CallbackRoots)> {
@@ -1201,7 +1195,7 @@ pub(crate) fn build_coordinate_grid(
         grid = grid.frame(core::coordinates::CoordinateFrame::parse(f).map_err(native_error)?);
     }
     if let Some(c) = color {
-        grid = grid.color(c.native);
+        grid = grid.color(crate::values::color_scales::extract_color_any(c)?);
     }
     if let Some(w) = width {
         grid = grid.width(w).map_err(native_error)?;
@@ -1218,7 +1212,7 @@ pub(crate) fn build_floating_axis(
     grid: Option<String>,
     extent: Option<(f64, f64)>,
     label: Option<&Bound<'_, PyAny>>,
-    format: Option<&PyNumericFormat>,
+    format: Option<&Bound<'_, PyAny>>,
     visible: bool,
     scale: Option<&Bound<'_, PyAny>>,
     reversed: Option<bool>,
@@ -1253,11 +1247,9 @@ pub(crate) fn build_floating_axis(
     if let Some(lbl) = label {
         axis = axis.label(text_value(lbl)?);
     }
-    let mut roots = Vec::new();
-    if let Some(fmt) = format {
-        let (fnative, froots) = fmt.snapshot(py)?;
+    let (fnative, mut roots) = super::extract_optional_numeric_format(py, format)?;
+    if let Some(fnative) = fnative {
         axis = axis.format(Some(fnative));
-        roots.extend(froots);
     }
     if let Some(sc) = scale {
         let (snative, sroots) = super::scale::extract_axis_scale(py, sc)?;

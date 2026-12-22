@@ -9,23 +9,23 @@ use crate::native_error;
 use crate::values::policy::{line_pattern, line_pattern_name, point_shape, point_shape_name};
 
 theme_record!(PyStrokeTheme, "StrokeTheme", core::theme::StrokeTheme, "lichtung_plot.theme", {
-    color: PyRef<'_, PyColor> => get_color (PyColor) [value PyColor],
+    color: &Bound<'_, PyAny> => get_color (PyColor) [color],
     width: f32 => get_width (f32) [scalar],
     pattern: &str => get_pattern (PyResult<&'static str>) [choice line_pattern line_pattern_name],
 } edit batch);
 
 theme_record!(PySolidStrokeTheme, "SolidStrokeTheme", core::theme::SolidStrokeTheme, "lichtung_plot.theme", {
-    color: PyRef<'_, PyColor> => get_color (PyColor) [value PyColor],
+    color: &Bound<'_, PyAny> => get_color (PyColor) [color],
     width: f32 => get_width (f32) [scalar],
 });
 
 theme_record!(PyOutlineTheme, "OutlineTheme", core::theme::OutlineTheme, "lichtung_plot.theme", {
-    color: PyRef<'_, PyColor> => get_color (PyColor) [value PyColor],
+    color: &Bound<'_, PyAny> => get_color (PyColor) [color],
     width: f32 => get_width (f32) [scalar],
 } edit batch);
 
 theme_record!(PyPointOutlineTheme, "PointOutlineTheme", core::theme::PointOutlineTheme, "lichtung_plot.theme", {
-    color: PyRef<'_, PyColor> => get_color (PyColor) [value PyColor],
+    color: &Bound<'_, PyAny> => get_color (PyColor) [color],
     width_ratio: PyRef<'_, PyRelativeSpacing> => get_width_ratio (PyRelativeSpacing) [borrow PyRelativeSpacing],
 } edit batch);
 
@@ -147,7 +147,7 @@ theme_record!(PyDataFillTheme, "DataFillTheme", core::theme::DataFillTheme, "lic
 } edit batch);
 
 theme_record!(PyFixedFillTheme, "FixedFillTheme", core::theme::FixedFillTheme, "lichtung_plot.theme", {
-    color: PyRef<'_, PyColor> => get_color (PyColor) [value PyColor],
+    color: &Bound<'_, PyAny> => get_color (PyColor) [color],
     outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
 } edit batch);
 

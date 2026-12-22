@@ -48,10 +48,13 @@ def color_observation_contract(out: Output) -> None:
     spec = CvdSpec.tritan(0.37)
     assert_type(spec.mode, Literal["protan", "deutan", "tritan", "grayscale"])
     assert_type(spec.severity, float | None)
+    assert_type(QualitativePalette.named_ids(), tuple[str, ...])
+    assert_type(QualitativePalette.named("okabe_ito"), QualitativePalette)
     sample = QualitativePalette.hls(3)
     assert_type(sample.simulate_cvd(spec), QualitativePalette)
     assert_type(sample.min_perceptual_distance(cvd="deutan"), tuple[float, int, int] | None)
     white = OpaqueColor(255, 255, 255)
+    assert_type(QualitativePalette.fixed(["#1f77b4", "css:crimson", white]), QualitativePalette)
     assert_type(contrast_ratio(Color(0, 0, 0), white), float)
     assert_type(out.simulate_cvd("protan", severity=0.5, matte=white), PixelBuffer)
     assert_type(out.simulate_cvd(CvdSpec.grayscale()), PixelBuffer)
@@ -702,7 +705,10 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(guide.numeric_operand, NumericOperand | None)
     assert_type(guide.category_key, RawKey | None)
     guide.axis = AxisRef.x()  # type: ignore[misc]
-    LegendSymbol.fill("blue")  # type: ignore[arg-type]
+    assert_type(LegendSymbol.fill("#3B6FB6"), LegendSymbol)
+    assert_type(LegendSymbol.point("css:steelblue"), LegendSymbol)
+    assert_type(LegendSymbol.line("#11223380"), LegendSymbol)
+    LegendSymbol.fill(123)  # type: ignore[arg-type]
     LegendGroup.entries([symbol])  # type: ignore[list-item]
     assert_type(page.panel(0, 0, entry), Canvas)
     assert_type(page.panel("key", symbol), Canvas)
@@ -1706,5 +1712,52 @@ def secondary_measurements(plot: Scatter) -> None:
     assert_type(sec.transform, UnitTransform | None)
     assert_type(sec.result_unit, Unit | None)
     assert_type(sec.equivalency, Equivalency | None)
-    ruler = Axis.left(window=(Quantity(1., "mm"), Quantity(1., "cm")), target_unit="m")
+    ruler = Axis.left(window=(Quantity(1., "mm"), Quantity(1., "cm")), target_unit="m", format=".1f")
     assert_type(ruler.get_options().unit, Unit | None)
+    # Ergonomic shorthand typing contracts across Tiers 1-3.
+    from lichtung_plot.elements import PixelData
+    from lichtung_plot.scales import (
+        AccentPalette, CategoricalColorMap, ColorStop, ComponentColorScale,
+        DivergingGradient, QualitativePalette, SequentialGradient,
+    )
+    from lichtung_plot.style import OpaqueColor, PaintStop, PathEffect
+    from lichtung_plot.theme import (
+        OutlineTheme, PointOutlineTheme, SolidStrokeTheme, StrokeTheme, SurfaceTheme,
+    )
+    from lichtung_plot.layout import RelativeSpacing
+
+    pal = QualitativePalette.named("okabe_ito")
+    cmap = CategoricalColorMap([("A", "#1f77b4"), ("B", OpaqueColor(1, 2, 3))])
+    grad = SequentialGradient([(0.0, "#112233"), (1.0, "css:white")])
+    dgrad = DivergingGradient([(0.0, "#2166ac"), (0.5, "#f7f7f7"), (1.0, "#b2182b")])
+    assert_type(plot.categorical_color_scale(pal).categorical_color_scale(cmap), Scatter)
+    assert_type(plot.continuous_color_scale(grad), Scatter)
+    plot.continuous_color_scale(dgrad)  # type: ignore[arg-type]
+    assert_type(PixelData.scalar([[0.0, 1.0]], color_scale=grad, missing_color="#cccccc"), PixelData)
+    PixelData.scalar([[0.0, 1.0]], color_scale=dgrad)  # type: ignore[arg-type]
+    assert_type(ContinuousColorScale.sequential(gradient=grad, domain=(0.0, 1.0)), ContinuousColorScale)
+    assert_type(ContinuousColorScale.diverging(0.0, gradient=dgrad, domain=(-1.0, 1.0)), ContinuousColorScale)
+    assert_type(ComponentColorScale.table([["#000000", "#ffffff"]], domains=((0.0, 1.0), None)), ComponentColorScale)
+    assert_type(LegendGroup.colorbar(ContinuousColorScale.sequential(), domain=(0.0, 1.0), format=".1f"), LegendGroup)
+    assert_type(plot.point_color("#1f77b4").point_color(colors=["#112233", "css:crimson"]), Scatter)
+    assert_type(plot.guide_horizontal(1.0, color="#112233").guide_x_band(0.0, 1.0, fill="css:gray", color="#222222"), Scatter)
+    assert_type(plot.labels_at(["a"], color="css:navy"), Scatter)
+    assert_type(plot.x_tick_format(".1f").y_tick_format(".2f").color_label_format(".1f"), Scatter)
+    assert_type(AccentPalette(["#112233", "css:crimson"]), AccentPalette)
+    assert_type(ColorStop(0.5, "#112233").copy_with(color="css:gold"), ColorStop)
+    assert_type(SequentialGradient.light("css:steelblue"), SequentialGradient)
+    assert_type(SequentialGradient.dark("#112233"), SequentialGradient)
+    assert_type(SequentialGradient.blend(["#112233", "css:white"]), SequentialGradient)
+    assert_type(SurfaceTheme(canvas_root="#ffffff", plot_panel="css:whitesmoke"), SurfaceTheme)
+    assert_type(StrokeTheme(color="#112233", width=1.0, pattern="solid"), StrokeTheme)
+    assert_type(SolidStrokeTheme(color="css:black", width=1.0), SolidStrokeTheme)
+    assert_type(OutlineTheme(color="#112233", width=1.0), OutlineTheme)
+    assert_type(PointOutlineTheme(color="#ffffff", width_ratio=RelativeSpacing(0.1)), PointOutlineTheme)
+    assert_type(PaintStop(0.5, "css:red"), PaintStop)
+    assert_type(Paint.solid("#112233"), Paint)
+    assert_type(Stroke("#112233", 1.5), Stroke)
+    assert_type(PathEffect.shadow("#00000040"), PathEffect)
+    assert_type(Element.rect(0.0, 0.0, 1.0, 1.0).fill("#112233").stroke("css:black").point_outline("#ffffff"), Element)
+    assert_type(Table.empty(1, 1).column_position_unit(Unit("s")).table_value_format(0, ".1f"), Table)
+    PlacePoint.on(RectRef.viewport(), "top_left")
+    PlacePoint.on(RectRef.viewport(), "nowhere")  # type: ignore[arg-type]

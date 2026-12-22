@@ -39,6 +39,30 @@ pub(crate) fn extract_color_any(value: &Bound<'_, PyAny>) -> PyResult<core::Colo
     ))
 }
 
+/// Parse an `OpaqueColor`, opaque hex `#RRGGBB`, or namespaced named string into `OpaqueColor`.
+/// Rejects `Color` values (which may carry alpha) and 8-digit `#RRGGBBAA` hex strings.
+pub(crate) fn extract_opaque_color_any(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::style::OpaqueColor> {
+    if let Ok(c) = value.extract::<PyRef<'_, PyOpaqueColor>>() {
+        return Ok(c.native);
+    }
+    if let Ok(s) = value.extract::<&str>() {
+        if s.starts_with('#') {
+            return core::style::OpaqueColor::hex(s).map_err(native_error);
+        }
+        if s.contains(':') {
+            return core::style::OpaqueColor::named(s).map_err(native_error);
+        }
+        return Err(crate::data_error(format!(
+            "opaque color string {s:?} must be ASCII hex (#RRGGBB) or namespaced ('css:...', 'xkcd:...', 'crayon:...')"
+        )));
+    }
+    Err(PyTypeError::new_err(
+        "expected OpaqueColor or opaque hex (#RRGGBB)/namespaced color string",
+    ))
+}
+
 #[pyclass(name = "Normalization", module = "lichtung_plot.scales", weakref)]
 pub(crate) struct PyNormalization {
     native: Option<Normalization>,
@@ -553,10 +577,18 @@ impl PyComponentColorScale {
     }
 }
 
-type DomainPair<'py> = (
-    Option<PyRef<'py, PyColorDomain>>,
-    Option<PyRef<'py, PyColorDomain>>,
-);
+fn extract_domain_pair(pair: &Bound<'_, PyTuple>) -> PyResult<[Option<ColorDomain>; 2]> {
+    if pair.len() != 2 {
+        return Err(PyTypeError::new_err(format!(
+            "domains must be a 2-tuple of (ColorDomain | (min, max) | None, ...); got {} elements",
+            pair.len()
+        )));
+    }
+    let d0 = super::policy::extract_optional_color_domain(&pair.get_item(0)?)?;
+    let d1 = super::policy::extract_optional_color_domain(&pair.get_item(1)?)?;
+    Ok([d0, d1])
+}
+
 type NormPair<'py> = (
     Option<PyRef<'py, PyNormalization>>,
     Option<PyRef<'py, PyNormalization>>,
@@ -593,7 +625,7 @@ impl PyComponentColorScale {
         shape: &str,
         outside: Option<&Bound<'_, PyAny>>,
         missing: Option<&Bound<'_, PyAny>>,
-        domains: Option<DomainPair<'_>>,
+        domains: Option<&Bound<'_, PyTuple>>,
         normalizations: Option<NormPair<'_>>,
         labels: Option<(Option<String>, Option<String>)>,
     ) -> PyResult<Self> {
@@ -648,9 +680,8 @@ impl PyComponentColorScale {
                 move |_| native.table_normalizations([norm0, norm1]),
             )?;
         }
-        if let Some((d0, d1)) = domains {
-            let pair: [Option<ColorDomain>; 2] =
-                [d0.map(|v| v.native.clone()), d1.map(|v| v.native.clone())];
+        if let Some(domains) = domains {
+            let pair = extract_domain_pair(domains)?;
             let pins = callbacks::clone_roots(py, &roots)?;
             native = callbacks::with_operation(
                 py,
@@ -873,7 +904,7 @@ impl PyComponentColorScale {
         shape: Option<&str>,
         outside: Option<&Bound<'_, PyAny>>,
         missing: Option<&Bound<'_, PyAny>>,
-        domains: Option<DomainPair<'_>>,
+        domains: Option<&Bound<'_, PyTuple>>,
         normalizations: Option<NormPair<'_>>,
         labels: Option<Vec<Option<String>>>,
     ) -> PyResult<Self> {
@@ -919,8 +950,8 @@ impl PyComponentColorScale {
         if let Some(obj) = missing {
             native = native.missing(Some(extract_color_any(obj)?));
         }
-        if let Some((d0, d1)) = domains {
-            let pair = [d0.map(|v| v.native.clone()), d1.map(|v| v.native.clone())];
+        if let Some(domains) = domains {
+            let pair = extract_domain_pair(domains)?;
             let pins = callbacks::clone_roots(py, &roots)?;
             native = callbacks::with_operation(
                 py,

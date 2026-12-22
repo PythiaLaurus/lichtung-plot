@@ -342,15 +342,10 @@ impl PyMinorTicks {
         Ok(Self::from_parts(native.show_labels(visible), roots))
     }
 
-    fn format(&self, py: Python<'_>, format: Option<&PyNumericFormat>) -> PyResult<Self> {
+    fn format(&self, py: Python<'_>, format: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let native = self.live_native(py)?.clone();
-        match format {
-            Some(fmt) => {
-                let (fmt_native, roots) = fmt.snapshot(py)?;
-                Ok(Self::from_parts(native.format(Some(fmt_native)), roots))
-            }
-            None => Ok(Self::plain(native.format(None))),
-        }
+        let (fmt_native, roots) = super::extract_optional_numeric_format(py, format)?;
+        Ok(Self::from_parts(native.format(fmt_native), roots))
     }
 
     #[getter]

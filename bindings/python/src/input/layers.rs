@@ -11,7 +11,7 @@ use super::array::Role;
 use super::columns::{self, Scalar};
 use super::families;
 use super::{binding::Source, Config, InputRoots, Prepared};
-use crate::values::{text_intent, PyColor, PyTextLayout, TextIntent};
+use crate::values::{color_scales::extract_color_any, text_intent, PyTextLayout, TextIntent};
 
 type Input<'a, 'py> = &'a Bound<'py, PyAny>;
 
@@ -235,11 +235,7 @@ impl LineOptions {
         }
         Ok(Self {
             color: (!args.color.is_none())
-                .then(|| {
-                    args.color
-                        .extract::<PyRef<'_, PyColor>>()
-                        .map(|color| color.native)
-                })
+                .then(|| extract_color_any(args.color))
                 .transpose()?,
             radius: (!args.radius.is_none())
                 .then(|| radius(args.radius))
@@ -443,11 +439,7 @@ fn append_bar<'py, K: kind::Marker>(
 ) -> PyResult<Prepared<K>> {
     families::required(&[("category", args.category), ("value", args.value)])?;
     let color = (!args.color.is_none())
-        .then(|| {
-            args.color
-                .extract::<PyRef<'_, PyColor>>()
-                .map(|color| color.native)
-        })
+        .then(|| extract_color_any(args.color))
         .transpose()?;
     let radius = (!args.radius.is_none())
         .then(|| radius(args.radius))

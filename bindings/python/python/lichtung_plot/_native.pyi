@@ -33,7 +33,7 @@ from .errors import DiagnosticKind, DiagnosticDetails, DiagnosticReference, Oper
 from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatus, BindingSelectorKind, BindingGeneration, RawKey,
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
 from .layout import AxisCollectionKind, CollectAxes, ComponentLayout, GridCellState, LabelHideReason, LayoutRole, MarginalRegion, PaintRole, ReadingDirection, TagNesting
-from .composition import ObjectFit, ImageRendering, PositionInput
+from .composition import AnchorName, ObjectFit, ImageRendering, PositionInput
 from .output import _OtherFormatName, PathVerb, PublicationItem, PublicationPaint, BinaryWriter, FormatName, Graphics, PublicationDevice, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .elements import (
     CellRole,
@@ -1551,9 +1551,18 @@ class RectRef:
 
 @final
 class Anchor:
+    """Placement anchor point on a layout box.
+
+    Methods accepting an anchor also accept any of the 13 ``AnchorName`` strings:
+    ``"top_left"``, ``"top"``, ``"top_center"``, ``"top_right"``, ``"left"``,
+    ``"center_left"``, ``"center"``, ``"right"``, ``"center_right"``,
+    ``"bottom_left"``, ``"bottom"``, ``"bottom_center"``, ``"bottom_right"``.
+    """
     def __new__(cls, _unavailable: NoReturn, /) -> Anchor: ...
     @staticmethod
     def local(x: float, y: float) -> Anchor: ...
+
+_AnchorInput: TypeAlias = Anchor | AnchorName
 
 @final
 class RectAxisPosition:
@@ -1569,7 +1578,9 @@ class PlacePoint:
     @staticmethod
     def xy(x: float, y: float) -> PlacePoint: ...
     @staticmethod
-    def on(reference: RectRef, anchor: Anchor | str, dx: float = 0., dy: float = 0.) -> PlacePoint: ...
+    def on(reference: RectRef, anchor: _AnchorInput, dx: float = 0., dy: float = 0.) -> PlacePoint:
+        """Place a point on ``reference`` at ``anchor`` (``Anchor`` or ``AnchorName`` literal)."""
+        ...
     @staticmethod
     def axes(x: RectAxisPosition | float, y: RectAxisPosition | float) -> PlacePoint: ...
     @staticmethod
@@ -2435,7 +2446,20 @@ class Affine2D:
 
 _TransformInput: TypeAlias = Transform2D | Literal["data", "panel", "figure", "panel_px", "figure_px", "local"]
 _ClipInput: TypeAlias = DataClip | Literal["panel", "visible"]
-_PaintInput: TypeAlias = Paint | Color | OpaqueColor
+_ColorInput: TypeAlias = Color | OpaqueColor | str
+_OpaqueColorInput: TypeAlias = OpaqueColor | str
+_PaintInput: TypeAlias = Paint | Color | OpaqueColor | str
+_StrokeInput: TypeAlias = Stroke | _PaintInput
+_NumericFormatInput: TypeAlias = NumericFormat | str
+_ColorDomainInput: TypeAlias = ColorDomain | tuple[float | Quantity, float | Quantity]
+_QualitativePaletteName: TypeAlias = Literal[
+    "seaborn:deep",
+    "seaborn:muted",
+    "seaborn:pastel",
+    "seaborn:colorblind",
+    "okabe_ito",
+    "tableau10",
+]
 _BlendLiteral: TypeAlias = Literal[
     "normal", "multiply", "screen", "overlay", "darken", "lighten",
     "color_dodge", "color_burn", "hard_light", "soft_light",
@@ -2512,7 +2536,13 @@ class PointShape:
 
 @final
 class PaintStop:
-    def __new__(cls, offset: float, color: Color | OpaqueColor) -> PaintStop: ...
+    def __new__(cls, offset: float, color: _ColorInput) -> PaintStop:
+        """Create one paint gradient stop.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def offset(self) -> float: ...
     @property
@@ -2521,24 +2551,91 @@ class PaintStop:
 @final
 class Paint:
     @staticmethod
-    def solid(color: Color | OpaqueColor) -> Paint: ...
+    def solid(color: _ColorInput) -> Paint:
+        """Create a solid paint from ``Color``, ``OpaqueColor``, hex ``#RRGGBB[AA]``, or namespaced color string."""
+        ...
     @staticmethod
-    def linear(start: tuple[float, float], end: tuple[float, float], stops: Sequence[PaintStop | tuple[float, Color | OpaqueColor]], *, spread: Literal["pad", "reflect", "repeat"] = "pad", space: Literal["object", "object_bounding_box"] | _TransformInput | None = None, transform: Affine2D | None = None) -> Paint: ...
+    def linear(
+        start: tuple[float, float],
+        end: tuple[float, float],
+        stops: Sequence[PaintStop | tuple[float, _ColorInput]],
+        *,
+        spread: Literal["pad", "reflect", "repeat"] = "pad",
+        space: Literal["object", "object_bounding_box"] | _TransformInput | None = None,
+        transform: Affine2D | None = None,
+    ) -> Paint:
+        """Create a linear gradient paint.
+
+        ``stops`` accepts ``PaintStop`` or ``(offset, color)`` tuples where
+        ``color`` is ``Color``, ``OpaqueColor``, hex ``#RRGGBB[AA]``, or a
+        namespaced color string (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
-    def radial(center: tuple[float, float], radius: float, stops: Sequence[PaintStop | tuple[float, Color | OpaqueColor]], *, focal: tuple[float, float] | None = None, spread: Literal["pad", "reflect", "repeat"] = "pad", space: Literal["object", "object_bounding_box"] | _TransformInput | None = None, transform: Affine2D | None = None) -> Paint: ...
+    def radial(
+        center: tuple[float, float],
+        radius: float,
+        stops: Sequence[PaintStop | tuple[float, _ColorInput]],
+        *,
+        focal: tuple[float, float] | None = None,
+        spread: Literal["pad", "reflect", "repeat"] = "pad",
+        space: Literal["object", "object_bounding_box"] | _TransformInput | None = None,
+        transform: Affine2D | None = None,
+    ) -> Paint:
+        """Create a radial gradient paint.
+
+        ``stops`` accepts ``PaintStop`` or ``(offset, color)`` tuples where
+        ``color`` is ``Color``, ``OpaqueColor``, hex ``#RRGGBB[AA]``, or a
+        namespaced color string (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
-    def hatch(angle: float, spacing: float, width: float, color: Color | OpaqueColor, *, background: Color | OpaqueColor | None = None, origin: tuple[float, float] | None = None) -> Paint: ...
+    def hatch(
+        angle: float,
+        spacing: float,
+        width: float,
+        color: _ColorInput,
+        *,
+        background: _ColorInput | None = None,
+        origin: tuple[float, float] | None = None,
+    ) -> Paint:
+        """Create a hatch pattern paint.
+
+        ``color`` and ``background`` accept ``Color``, ``OpaqueColor``, hex
+        ``#RRGGBB[AA]``, or a namespaced color string (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
+        ...
     @staticmethod
     def tile(source: ImageAsset | Element, size: tuple[float, float], *, origin: tuple[float, float] | None = None, transform: Affine2D | None = None) -> Paint: ...
     def spread(self, spread: Literal["pad", "reflect", "repeat"]) -> Paint: ...
     def space(self, space: Literal["object", "object_bounding_box"] | _TransformInput) -> Paint: ...
     def transform(self, affine: Affine2D) -> Paint: ...
-    def background(self, color: Color | OpaqueColor) -> Paint: ...
+    def background(self, color: _ColorInput) -> Paint:
+        """Set hatch background color (``Color``, ``OpaqueColor``, hex ``#RRGGBB[AA]``, or namespaced color string)."""
+        ...
     def origin(self, origin: tuple[float, float]) -> Paint: ...
 
 @final
 class Stroke:
-    def __new__(cls, paint: _PaintInput, width: float = 1.0, *, pattern: LinePattern | Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None, cap: Literal["butt", "round", "square"] = "butt", join: Literal["miter", "round", "bevel"] = "miter", miter_limit: float = 4.0, space: Literal["screen", "local"] = "screen") -> Stroke: ...
+    def __new__(
+        cls,
+        paint: _PaintInput,
+        width: float = 1.0,
+        *,
+        pattern: LinePattern | Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
+        cap: Literal["butt", "round", "square"] = "butt",
+        join: Literal["miter", "round", "bevel"] = "miter",
+        miter_limit: float = 4.0,
+        space: Literal["screen", "local"] = "screen",
+    ) -> Stroke:
+        """Create a stroke specification.
+
+        ``paint`` accepts ``Paint``, ``Color``, ``OpaqueColor``, hex
+        ``#RRGGBB[AA]``, or a namespaced color string (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
+        ...
     @property
     def width(self) -> float: ...
     @property
@@ -2559,7 +2656,13 @@ class PathEffect:
     @staticmethod
     def normal() -> PathEffect: ...
     @staticmethod
-    def shadow(color: Color | OpaqueColor, offset: tuple[float, float] = (0.0, 0.0)) -> PathEffect: ...
+    def shadow(color: _ColorInput, offset: tuple[float, float] = (0.0, 0.0)) -> PathEffect:
+        """Create a drop-shadow effect.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, hex ``#RRGGBB[AA]``, or a
+        namespaced color string (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
     def stroke(stroke: Stroke, *, offset: tuple[float, float] = (0.0, 0.0)) -> PathEffect: ...
     @staticmethod
@@ -2578,7 +2681,27 @@ class ArrowStyle:
 @final
 class PixelData:
     @staticmethod
-    def scalar(values: object, *, extent: tuple[float, float, float, float] | None = None, origin: Literal["upper", "lower"] = "upper", sampling: Literal["nearest", "bilinear"] = "nearest", stage: Literal["rgba", "values"] = "rgba", color_scale: ContinuousColorScale | None = None, missing_color: Color | OpaqueColor | None = None) -> PixelData: ...
+    def scalar(
+        values: object,
+        *,
+        extent: tuple[float, float, float, float] | None = None,
+        origin: Literal["upper", "lower"] = "upper",
+        sampling: Literal["nearest", "bilinear"] = "nearest",
+        stage: Literal["rgba", "values"] = "rgba",
+        color_scale: ContinuousColorScale | SequentialGradient | None = None,
+        missing_color: _ColorInput | None = None,
+    ) -> PixelData:
+        """Create scalar raster pixel data.
+
+        ``color_scale`` accepts ``ContinuousColorScale``, ``SequentialGradient``
+        (wrapped via ``ContinuousColorScale.sequential(gradient=...)``), or
+        ``None``. For a ``DivergingGradient``, wrap explicitly with
+        ``ContinuousColorScale.diverging(center, gradient=...)``.
+        ``missing_color`` accepts ``Color``, ``OpaqueColor``, hex
+        ``#RRGGBB[AA]``, a namespaced color string (``css:``, ``xkcd:``,
+        ``crayon:``), or ``None``.
+        """
+        ...
     @staticmethod
     def rgba8(pixels: object, *, extent: tuple[float, float, float, float] | None = None, origin: Literal["upper", "lower"] = "upper", sampling: Literal["nearest", "bilinear"] = "nearest") -> PixelData: ...
     @staticmethod
@@ -2706,7 +2829,7 @@ class Element:
         start: PlacePoint, end: PlacePoint, *,
         shrink_start_px: float = 0.0, shrink_end_px: float = 0.0,
         curve: CurveShape | None = None, arrow: ArrowStyle | None = None,
-        stroke: Stroke | Literal[False] | None = None, name: str | None = None,
+        stroke: _StrokeInput | Literal[False] | None = None, name: str | None = None,
     ) -> Element: ...
     @staticmethod
     def rect(x: float | Quantity, y: float | Quantity, width: float | Quantity, height: float | Quantity) -> Element: ...
@@ -2740,7 +2863,9 @@ class Element:
     def visible(self, visible: bool) -> Element: ...
     def transform(self, transform: _TransformInput) -> Element: ...
     def at(self, point: tuple[float | Quantity, float | Quantity], *, transform: _TransformInput | None = None) -> Element: ...
-    def anchor(self, anchor: Anchor | Literal["top_left", "top", "top_center", "top_right", "left", "center_left", "center", "right", "center_right", "bottom_left", "bottom", "bottom_center", "bottom_right"]) -> Element: ...
+    def anchor(self, anchor: _AnchorInput) -> Element:
+        """Set placement anchor (``Anchor`` or one of the 13 ``AnchorName`` literals)."""
+        ...
     def offset(self, dx: float, dy: float) -> Element: ...
     def clip(self, clip: _ClipInput) -> Element: ...
     def composite(self, *, opacity: float = 1.0, blend: _BlendLiteral = "normal") -> Element: ...
@@ -2748,12 +2873,33 @@ class Element:
     def blend(self, blend: _BlendLiteral) -> Element: ...
     def isolation(self, isolation: Literal["auto", "isolate"]) -> Element: ...
     def path_effects(self, effects: Sequence[PathEffect]) -> Element: ...
-    def fill(self, fill: _PaintInput | Literal[False] | None) -> Element: ...
+    def fill(self, fill: _PaintInput | Literal[False] | None) -> Element:
+        """Set, disable (``False``), or inherit (``None``) element fill.
+
+        Accepts ``Paint``, ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, a namespaced color string (``css:``, ``xkcd:``,
+        ``crayon:``), ``False``, or ``None``.
+        """
+        ...
     def fill_rule(self, rule: Literal["nonzero", "evenodd"]) -> Element: ...
-    def stroke(self, stroke: Stroke | Literal[False] | None) -> Element: ...
+    def stroke(self, stroke: _StrokeInput | Literal[False] | None) -> Element:
+        """Set, disable (``False``), or inherit (``None``) element stroke.
+
+        Accepts ``Stroke``, or a 1 px shorthand via ``Paint``, ``Color``,
+        ``OpaqueColor``, ASCII hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced
+        color string (``css:``, ``xkcd:``, ``crayon:``), plus ``False`` or ``None``.
+        """
+        ...
     def point_shape(self, shape: PointShape | Literal["circle", "square", "diamond", "triangle_up", "triangle_down"]) -> Element: ...
     def point_radius(self, radius: float) -> Element: ...
-    def point_outline(self, stroke: Stroke | Literal[False] | None) -> Element: ...
+    def point_outline(self, stroke: _StrokeInput | Literal[False] | None) -> Element:
+        """Set, disable (``False``), or inherit (``None``) point outline stroke.
+
+        Accepts ``Stroke``, or a 1 px shorthand via ``Paint``, ``Color``,
+        ``OpaqueColor``, ASCII hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced
+        color string (``css:``, ``xkcd:``, ``crayon:``), plus ``False`` or ``None``.
+        """
+        ...
     def arrow(self, arrow: ArrowStyle) -> Element: ...
     def bracket_text(self, text: str | Text) -> Element: ...
     def bracket_shape(self, shape: Literal["curly", "square"]) -> Element: ...
@@ -3220,9 +3366,22 @@ _GamutLiteral = Literal["reduce_chroma", "clip_rgb", "error"]
 class Color:
     def __new__(cls, red: int, green: int, blue: int, *, alpha: float = 1.0) -> Color: ...
     @staticmethod
-    def hex(value: str) -> Color: ...
+    def hex(value: str) -> Color:
+        """Parse ASCII ``#RRGGBB`` (opaque) or ``#RRGGBBAA`` hex color."""
+        ...
     @staticmethod
-    def named(spec: str) -> Color: ...
+    def named(spec: str) -> Color:
+        """Look up a vetted static opaque named color with an explicit namespace prefix.
+
+        Accepted namespaces (no cross-catalog fallback):
+        - ``"css:<name>"`` — 148 W3C CSS Color 4 named colors, ASCII case-insensitive
+          (e.g. ``"css:steelblue"``, ``"css:green"`` = ``#008000``).
+        - ``"xkcd:<name>"`` — 949 exact-spelling XKCD color survey entries
+          (e.g. ``"xkcd:sky blue"``, ``"xkcd:green"`` = ``#15b01a``).
+        - ``"crayon:<name>"`` — 120 exact-spelling Seaborn/Crayola crayon entries
+          (e.g. ``"crayon:Green"`` = ``#1CAC78``).
+        """
+        ...
     @staticmethod
     def from_components(space: _ColorSpaceLiteral, components: tuple[float, float, float], *, alpha: float = 1.0, gamut: _GamutLiteral = "reduce_chroma") -> Color: ...
     def components(self, space: _ColorSpaceLiteral) -> tuple[float, float, float]: ...
@@ -3245,9 +3404,22 @@ class Color:
 class OpaqueColor:
     def __new__(cls, red: int, green: int, blue: int) -> OpaqueColor: ...
     @staticmethod
-    def hex(value: str) -> OpaqueColor: ...
+    def hex(value: str) -> OpaqueColor:
+        """Parse strictly opaque ASCII ``#RRGGBB`` hex color (rejects 8-digit alpha hex)."""
+        ...
     @staticmethod
-    def named(spec: str) -> OpaqueColor: ...
+    def named(spec: str) -> OpaqueColor:
+        """Look up a vetted static opaque named color with an explicit namespace prefix.
+
+        Accepted namespaces (no cross-catalog fallback):
+        - ``"css:<name>"`` — 148 W3C CSS Color 4 named colors, ASCII case-insensitive
+          (e.g. ``"css:steelblue"``, ``"css:green"`` = ``#008000``).
+        - ``"xkcd:<name>"`` — 949 exact-spelling XKCD color survey entries
+          (e.g. ``"xkcd:sky blue"``, ``"xkcd:green"`` = ``#15b01a``).
+        - ``"crayon:<name>"`` — 120 exact-spelling Seaborn/Crayola crayon entries
+          (e.g. ``"crayon:Green"`` = ``#1CAC78``).
+        """
+        ...
     @staticmethod
     def from_components(space: _ColorSpaceLiteral, components: tuple[float, float, float], *, gamut: _GamutLiteral = "reduce_chroma") -> OpaqueColor: ...
     def components(self, space: _ColorSpaceLiteral) -> tuple[float, float, float]: ...
@@ -3329,11 +3501,17 @@ class TextTheme:
         cls,
         *,
         family: str | list[str],
-        color: Color,
+        color: _ColorInput,
         font_size: float,
         weight: _Weight,
         line_height: float,
-    ) -> TextTheme: ...
+    ) -> TextTheme:
+        """Create a complete text theme role.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def family(self) -> list[str]: ...
     @property
@@ -3348,11 +3526,13 @@ class TextTheme:
         self,
         *,
         family: str | list[str] = ...,
-        color: Color = ...,
+        color: _ColorInput = ...,
         font_size: float = ...,
         weight: _Weight = ...,
         line_height: float = ...,
-    ) -> TextTheme: ...
+    ) -> TextTheme:
+        """Return a derived text theme. ``color`` accepts ``Color | OpaqueColor | str``."""
+        ...
 
 @final
 class RootTextRoles:
@@ -3501,14 +3681,23 @@ class TypographyTheme:
 
 @final
 class SurfaceTheme:
-    def __new__(cls, *, canvas_root: Color, plot_panel: Color) -> SurfaceTheme: ...
+    def __new__(cls, *, canvas_root: _ColorInput, plot_panel: _ColorInput) -> SurfaceTheme:
+        """Create a surface color theme.
+
+        ``canvas_root`` and ``plot_panel`` accept ``Color``, ``OpaqueColor``,
+        ASCII hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color
+        (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def canvas_root(self) -> Color: ...
     @property
     def plot_panel(self) -> Color: ...
     def copy_with(
-        self, *, canvas_root: Color = ..., plot_panel: Color = ...
-    ) -> SurfaceTheme: ...
+        self, *, canvas_root: _ColorInput = ..., plot_panel: _ColorInput = ...
+    ) -> SurfaceTheme:
+        """Return a derived surface theme. Color arguments accept ``Color | OpaqueColor | str``."""
+        ...
 
 @final
 class Theme:
@@ -4516,10 +4705,12 @@ class LegendFrameTheme:
     def __new__(
         cls,
         *,
-        fill: Color,
+        fill: _ColorInput,
         outline: OutlineTheme | None = None,
         radius: RelativeSpacing,
-    ) -> LegendFrameTheme: ...
+    ) -> LegendFrameTheme:
+        """Create a legend frame theme. ``fill`` accepts ``Color | OpaqueColor | str``."""
+        ...
     @property
     def fill(self) -> Color: ...
     @property
@@ -4529,10 +4720,12 @@ class LegendFrameTheme:
     def copy_with(
         self,
         *,
-        fill: Color = ...,
+        fill: _ColorInput = ...,
         outline: OutlineTheme | None = ...,
         radius: RelativeSpacing = ...,
-    ) -> LegendFrameTheme: ...
+    ) -> LegendFrameTheme:
+        """Return a derived legend frame theme. ``fill`` accepts ``Color | OpaqueColor | str``."""
+        ...
 
 @final
 class CompositionTheme:
@@ -4734,8 +4927,14 @@ class FacetStripSpacing:
 @final
 class StrokeTheme:
     def __new__(
-        cls, *, color: Color, width: float, pattern: _LinePattern
-    ) -> StrokeTheme: ...
+        cls, *, color: _ColorInput, width: float, pattern: _LinePattern
+    ) -> StrokeTheme:
+        """Create a themed stroke.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def color(self) -> Color: ...
     @property
@@ -4743,41 +4942,67 @@ class StrokeTheme:
     @property
     def pattern(self) -> _LinePattern: ...
     def copy_with(
-        self, *, color: Color = ..., width: float = ..., pattern: _LinePattern = ...
-    ) -> StrokeTheme: ...
+        self, *, color: _ColorInput = ..., width: float = ..., pattern: _LinePattern = ...
+    ) -> StrokeTheme:
+        """Return a derived stroke theme. ``color`` accepts ``Color | OpaqueColor | str``."""
+        ...
 
 @final
 class SolidStrokeTheme:
-    def __new__(cls, *, color: Color, width: float) -> SolidStrokeTheme: ...
+    def __new__(cls, *, color: _ColorInput, width: float) -> SolidStrokeTheme:
+        """Create a solid themed stroke.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def color(self) -> Color: ...
     @property
     def width(self) -> float: ...
     def copy_with(
-        self, *, color: Color = ..., width: float = ...
-    ) -> SolidStrokeTheme: ...
+        self, *, color: _ColorInput = ..., width: float = ...
+    ) -> SolidStrokeTheme:
+        """Return a derived solid stroke theme. ``color`` accepts ``Color | OpaqueColor | str``."""
+        ...
 
 @final
 class OutlineTheme:
-    def __new__(cls, *, color: Color, width: float) -> OutlineTheme: ...
+    def __new__(cls, *, color: _ColorInput, width: float) -> OutlineTheme:
+        """Create an outline stroke theme.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def color(self) -> Color: ...
     @property
     def width(self) -> float: ...
-    def copy_with(self, *, color: Color = ..., width: float = ...) -> OutlineTheme: ...
+    def copy_with(self, *, color: _ColorInput = ..., width: float = ...) -> OutlineTheme:
+        """Return a derived outline theme. ``color`` accepts ``Color | OpaqueColor | str``."""
+        ...
 
 @final
 class PointOutlineTheme:
     def __new__(
-        cls, *, color: Color, width_ratio: RelativeSpacing
-    ) -> PointOutlineTheme: ...
+        cls, *, color: _ColorInput, width_ratio: RelativeSpacing
+    ) -> PointOutlineTheme:
+        """Create a point-outline theme.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def color(self) -> Color: ...
     @property
     def width_ratio(self) -> RelativeSpacing: ...
     def copy_with(
-        self, *, color: Color = ..., width_ratio: RelativeSpacing = ...
-    ) -> PointOutlineTheme: ...
+        self, *, color: _ColorInput = ..., width_ratio: RelativeSpacing = ...
+    ) -> PointOutlineTheme:
+        """Return a derived point-outline theme. ``color`` accepts ``Color | OpaqueColor | str``."""
+        ...
 
 @final
 class DataOutlineTheme:
@@ -4818,14 +5043,16 @@ class DataFillTheme:
 @final
 class FixedFillTheme:
     def __new__(
-        cls, *, color: Color, outline: OutlineTheme | None = None
-    ) -> FixedFillTheme: ...
+        cls, *, color: _ColorInput, outline: OutlineTheme | None = None
+    ) -> FixedFillTheme:
+        """Create a fixed fill theme. ``color`` accepts ``Color | OpaqueColor | str``."""
+        ...
     @property
     def color(self) -> Color: ...
     @property
     def outline(self) -> OutlineTheme | None: ...
     def copy_with(
-        self, *, color: Color = ..., outline: OutlineTheme | None = ...
+        self, *, color: _ColorInput = ..., outline: OutlineTheme | None = ...
     ) -> FixedFillTheme: ...
 
 @final
@@ -5145,14 +5372,20 @@ class DataLineRoles:
 @final
 class NeutralPaintRoles:
     def __new__(
-        cls, *, path: OpaqueColor, box_flier: OpaqueColor
-    ) -> NeutralPaintRoles: ...
+        cls, *, path: _OpaqueColorInput, box_flier: _OpaqueColorInput
+    ) -> NeutralPaintRoles:
+        """Create neutral opaque paint roles.
+
+        ``path`` and ``box_flier`` accept ``OpaqueColor``, opaque hex
+        ``#RRGGBB``, or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def path(self) -> OpaqueColor: ...
     @property
     def box_flier(self) -> OpaqueColor: ...
     def copy_with(
-        self, *, path: OpaqueColor = ..., box_flier: OpaqueColor = ...
+        self, *, path: _OpaqueColorInput = ..., box_flier: _OpaqueColorInput = ...
     ) -> NeutralPaintRoles: ...
 
 @final
@@ -5290,12 +5523,14 @@ class CellMarkRoles:
         *,
         fill_alpha: float,
         cell_outline: OutlineTheme | None = None,
-        missing_fill: Color,
+        missing_fill: _ColorInput,
         missing_row_outline: OutlineTheme | None = None,
         missing_key_outline: OutlineTheme | None = None,
         missing_cross: StrokeTheme,
         missing_cross_inset: RelativeSpacing,
-    ) -> CellMarkRoles: ...
+    ) -> CellMarkRoles:
+        """Create cell mark roles. ``missing_fill`` accepts ``Color | OpaqueColor | str``."""
+        ...
     @property
     def fill_alpha(self) -> float: ...
     @property
@@ -5315,7 +5550,7 @@ class CellMarkRoles:
         *,
         fill_alpha: float = ...,
         cell_outline: OutlineTheme | None = ...,
-        missing_fill: Color = ...,
+        missing_fill: _ColorInput = ...,
         missing_row_outline: OutlineTheme | None = ...,
         missing_key_outline: OutlineTheme | None = ...,
         missing_cross: StrokeTheme = ...,
@@ -5422,10 +5657,12 @@ class AnnotationTheme:
         point_label_gap: RelativeSpacing,
         panel_text_padding: Insets | _LengthInput,
         waterfall_shelf: ValueShelfSpacing,
-        planning_backdrop: OpaqueColor,
+        planning_backdrop: _OpaqueColorInput,
         text_frame: TextFrameTheme,
         label_leader: Stroke,
-    ) -> AnnotationTheme: ...
+    ) -> AnnotationTheme:
+        """Create annotation theme. ``planning_backdrop`` accepts ``OpaqueColor`` or opaque hex/namespaced ``str``."""
+        ...
     @property
     def significance(self) -> SignificanceGeometry: ...
     @property
@@ -5453,7 +5690,7 @@ class AnnotationTheme:
         point_label_gap: RelativeSpacing = ...,
         panel_text_padding: Insets | _LengthInput = ...,
         waterfall_shelf: ValueShelfSpacing = ...,
-        planning_backdrop: OpaqueColor = ...,
+        planning_backdrop: _OpaqueColorInput = ...,
         text_frame: TextFrameTheme = ...,
         label_leader: Stroke = ...,
     ) -> AnnotationTheme: ...
@@ -5564,10 +5801,14 @@ class ValueShelfSpacing:
 
 @final
 class AccentPalette:
-    def __new__(cls, seeds: Sequence[OpaqueColor]) -> AccentPalette: ...
+    def __new__(cls, seeds: Sequence[_OpaqueColorInput]) -> AccentPalette:
+        """Create mark-accent seeds from ``OpaqueColor`` or opaque hex ``#RRGGBB`` / namespaced (``css:``, ``xkcd:``, ``crayon:``) strings."""
+        ...
     @property
     def seeds(self) -> tuple[OpaqueColor, ...]: ...
-    def copy_with(self, *, seeds: Sequence[OpaqueColor] = ...) -> AccentPalette: ...
+    def copy_with(self, *, seeds: Sequence[_OpaqueColorInput] = ...) -> AccentPalette:
+        """Return a derived accent palette. ``seeds`` accepts ``Sequence[OpaqueColor | str]``."""
+        ...
 
 _CvdModel: TypeAlias = Literal["protan", "deutan", "tritan"]
 _CvdMode: TypeAlias = Literal["protan", "deutan", "tritan", "grayscale"]
@@ -5597,15 +5838,44 @@ def contrast_ratio(
 class QualitativePalette:
     def __new__(cls, _unavailable: NoReturn, /) -> QualitativePalette: ...
     @staticmethod
-    def fixed(colors: Sequence[OpaqueColor]) -> QualitativePalette: ...
+    def fixed(colors: Sequence[_OpaqueColorInput]) -> QualitativePalette:
+        """Create a fixed qualitative palette.
+
+        Each color accepts ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``
+        (rejecting translucent alpha), or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
-    def extendable(colors: Sequence[OpaqueColor]) -> QualitativePalette: ...
+    def extendable(colors: Sequence[_OpaqueColorInput]) -> QualitativePalette:
+        """Create an extendable qualitative palette.
+
+        Each color accepts ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``
+        (rejecting translucent alpha), or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
     def hls(n: int, *, hue: float = 0.0, saturation: float = 0.7, lightness: float = 0.55) -> QualitativePalette: ...
     @staticmethod
     def husl(n: int, *, hue: float = 0.0, saturation: float = 0.7, lightness: float = 0.55) -> QualitativePalette: ...
     @staticmethod
-    def named(name: str) -> QualitativePalette: ...
+    def named(name: _QualitativePaletteName | str) -> QualitativePalette:
+        """Load a vetted built-in named qualitative palette by exact identifier.
+
+        Accepted names (see ``QualitativePalette.named_ids()``):
+        - ``"seaborn:deep"`` (10 colors)
+        - ``"seaborn:muted"`` (10 colors)
+        - ``"seaborn:pastel"`` (10 colors)
+        - ``"seaborn:colorblind"`` (10 colors)
+        - ``"okabe_ito"`` (8 colors, Okabe & Ito 2008 colorblind-safe palette)
+        - ``"tableau10"`` (10 colors)
+        """
+        ...
+    @staticmethod
+    def named_ids() -> tuple[str, ...]:
+        """Return the complete tuple of built-in qualitative palette names accepted by ``named(...)``."""
+        ...
     def sample(self, n: int) -> QualitativePalette: ...
     @overload
     def simulate_cvd(self, mode: _CvdModel, *, severity: float = 1.0) -> QualitativePalette: ...
@@ -5617,29 +5887,75 @@ class QualitativePalette:
     @property
     def capacity(self) -> _PaletteCapacity: ...
     def copy_with(
-        self, *, colors: Sequence[OpaqueColor] = ..., capacity: _PaletteCapacity = ...
-    ) -> QualitativePalette: ...
+        self, *, colors: Sequence[_OpaqueColorInput] = ..., capacity: _PaletteCapacity = ...
+    ) -> QualitativePalette:
+        """Return a derived palette. ``colors`` accepts ``Sequence[OpaqueColor | str]`` (opaque hex ``#RRGGBB`` or namespaced)."""
+        ...
 
 @final
 class ColorStop:
-    def __new__(cls, offset: float, color: OpaqueColor) -> ColorStop: ...
+    def __new__(cls, offset: float, color: _OpaqueColorInput) -> ColorStop:
+        """Create an opaque gradient stop.
+
+        ``color`` accepts ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``
+        (rejecting translucent alpha), or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def offset(self) -> float: ...
     @property
     def color(self) -> OpaqueColor: ...
     def copy_with(
-        self, *, offset: float = ..., color: OpaqueColor = ...
-    ) -> ColorStop: ...
+        self, *, offset: float = ..., color: _OpaqueColorInput = ...
+    ) -> ColorStop:
+        """Return a derived stop. ``color`` accepts ``OpaqueColor | str`` (opaque hex ``#RRGGBB`` or namespaced)."""
+        ...
+
+_ColorStopInput: TypeAlias = ColorStop | tuple[float, _OpaqueColorInput]
 
 @final
 class SequentialGradient:
-    def __new__(cls, stops: Sequence[ColorStop], *, space: _ColorSpaceLiteral = "oklab", hue_direction: _HueDirLiteral = "shorter", gamut: _GamutLiteral = "reduce_chroma", cyclic: bool = False) -> SequentialGradient: ...
+    def __new__(
+        cls,
+        stops: Sequence[_ColorStopInput],
+        *,
+        space: _ColorSpaceLiteral = "oklab",
+        hue_direction: _HueDirLiteral = "shorter",
+        gamut: _GamutLiteral = "reduce_chroma",
+        cyclic: bool = False,
+    ) -> SequentialGradient:
+        """Create a sequential gradient from ordered opaque stops.
+
+        Each item in ``stops`` accepts a ``ColorStop`` or an ``(offset, color)``
+        tuple where ``color`` is ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``,
+        or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
-    def light(color: OpaqueColor) -> SequentialGradient: ...
+    def light(color: _OpaqueColorInput) -> SequentialGradient:
+        """Create a light-to-``color`` sequential gradient.
+
+        ``color`` accepts ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``, or a
+        namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
-    def dark(color: OpaqueColor) -> SequentialGradient: ...
+    def dark(color: _OpaqueColorInput) -> SequentialGradient:
+        """Create a dark-to-``color`` sequential gradient.
+
+        ``color`` accepts ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``, or a
+        namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
-    def blend(colors: Sequence[OpaqueColor], *, space: _ColorSpaceLiteral = "oklab") -> SequentialGradient: ...
+    def blend(colors: Sequence[_OpaqueColorInput], *, space: _ColorSpaceLiteral = "oklab") -> SequentialGradient:
+        """Create an evenly spaced sequential gradient through ``colors``.
+
+        Each color accepts ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``, or a
+        namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
     def cubehelix(*, start: float = 0.0, rot: float = 0.4, gamma: float = 1.0, hue: float = 0.8, light: float = 0.85, dark: float = 0.15, reverse: bool = False, stops: int = 16) -> SequentialGradient: ...
     @staticmethod
@@ -5659,12 +5975,34 @@ class SequentialGradient:
     def reversed(self) -> SequentialGradient: ...
     def truncated(self, lo: float, hi: float) -> SequentialGradient: ...
     def copy_with(
-        self, *, stops: Sequence[ColorStop] = ..., space: _ColorSpaceLiteral = ..., hue_direction: _HueDirLiteral = ..., gamut: _GamutLiteral = ..., cyclic: bool = ...,
-    ) -> SequentialGradient: ...
+        self,
+        *,
+        stops: Sequence[_ColorStopInput] = ...,
+        space: _ColorSpaceLiteral = ...,
+        hue_direction: _HueDirLiteral = ...,
+        gamut: _GamutLiteral = ...,
+        cyclic: bool = ...,
+    ) -> SequentialGradient:
+        """Return a derived sequential gradient. ``stops`` accepts ``Sequence[ColorStop | tuple[float, OpaqueColor | str]]``."""
+        ...
 
 @final
 class DivergingGradient:
-    def __new__(cls, stops: Sequence[ColorStop], *, space: _ColorSpaceLiteral = "oklab", hue_direction: _HueDirLiteral = "shorter", gamut: _GamutLiteral = "reduce_chroma") -> DivergingGradient: ...
+    def __new__(
+        cls,
+        stops: Sequence[_ColorStopInput],
+        *,
+        space: _ColorSpaceLiteral = "oklab",
+        hue_direction: _HueDirLiteral = "shorter",
+        gamut: _GamutLiteral = "reduce_chroma",
+    ) -> DivergingGradient:
+        """Create a diverging gradient from ordered opaque stops (must include a neutral stop at 0.5).
+
+        Each item in ``stops`` accepts a ``ColorStop`` or an ``(offset, color)``
+        tuple where ``color`` is ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``,
+        or a namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @staticmethod
     def from_hues(neg: float, pos: float, *, saturation: float = 0.75, lightness: float = 0.50, center_light: bool = True, space: _ColorSpaceLiteral = "oklab") -> DivergingGradient: ...
     @property
@@ -5683,8 +6021,15 @@ class DivergingGradient:
     def to_sequential(self) -> SequentialGradient: ...
     def truncated(self, lo: float, hi: float) -> DivergingGradient | SequentialGradient: ...
     def copy_with(
-        self, *, stops: Sequence[ColorStop] = ..., space: _ColorSpaceLiteral = ..., hue_direction: _HueDirLiteral = ..., gamut: _GamutLiteral = ...,
-    ) -> DivergingGradient: ...
+        self,
+        *,
+        stops: Sequence[_ColorStopInput] = ...,
+        space: _ColorSpaceLiteral = ...,
+        hue_direction: _HueDirLiteral = ...,
+        gamut: _GamutLiteral = ...,
+    ) -> DivergingGradient:
+        """Return a derived diverging gradient. ``stops`` accepts ``Sequence[ColorStop | tuple[float, OpaqueColor | str]]``."""
+        ...
 
 @final
 class ColorScales:
@@ -6263,16 +6608,37 @@ class LegendSymbol:
     def __new__(cls, _unavailable: NoReturn, /) -> LegendSymbol: ...
     @staticmethod
     def point(
-        color: Color | None = None, *, shape: PointShape | _PointShape | None = None,
+        color: _ColorInput | None = None, *, shape: PointShape | _PointShape | None = None,
         radius: int | None = None, outline: PointOutlineTheme | None = ...,
-    ) -> LegendSymbol: ...
+    ) -> LegendSymbol:
+        """Create a point legend symbol.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``), or ``None`` to inherit from the theme.
+        """
+        ...
     @staticmethod
     def line(
-        color: Color | None = None, *, width: float | None = None,
+        color: _ColorInput | None = None, *, width: float | None = None,
         pattern: LinePattern | _LinePattern | None = None,
-    ) -> LegendSymbol: ...
+    ) -> LegendSymbol:
+        """Create a line legend symbol.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``), or ``None`` to inherit from the theme.
+        """
+        ...
     @staticmethod
-    def fill(color: Color | None = None, *, outline: OutlineTheme | None = ...) -> LegendSymbol: ...
+    def fill(color: _ColorInput | None = None, *, outline: OutlineTheme | None = ...) -> LegendSymbol:
+        """Create a swatch/fill legend symbol.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``), or ``None`` to inherit from the theme.
+        """
+        ...
     @staticmethod
     def image(
         asset: ImageAsset, *, fit: ObjectFit = "contain",
@@ -6297,7 +6663,7 @@ class LegendGroup:
     def entries(entries: Sequence[LegendEntry | LegendRef], *, title: _Text | None = None) -> LegendGroup: ...
     @staticmethod
     def swatches(
-        palette: QualitativePalette | Sequence[Color | OpaqueColor | str], *,
+        palette: QualitativePalette | Sequence[_ColorInput], *,
         labels: Sequence[_Text] | None = None,
         title: _Text | None = None,
         orientation: Literal["horizontal", "vertical"] = "horizontal",
@@ -6305,16 +6671,30 @@ class LegendGroup:
     ) -> LegendGroup: ...
     @staticmethod
     def colorbar(
-        scale: ContinuousColorScale, *, domain: ColorDomain | None = None,
-        title: _Text | None = None, format: NumericFormat | None = None,
+        scale: ContinuousColorScale, *, domain: _ColorDomainInput | None = None,
+        title: _Text | None = None, format: _NumericFormatInput | None = None,
         orientation: Literal["vertical", "horizontal"] = "vertical",
-    ) -> LegendGroup: ...
+    ) -> LegendGroup:
+        """Explain a continuous color scale as a standalone colorbar group.
+
+        ``domain`` accepts ``ColorDomain``, a ``(minimum, maximum)`` 2-tuple of
+        ``float | Quantity``, or ``None``.
+        ``format`` accepts ``NumericFormat``, a format specifier ``str`` (via
+        ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
+        ...
     @staticmethod
     def alpha(
         mapping: AlphaMapping, symbol: LegendSymbol, *, component: int | None = None,
         title: _Text | None = None, examples: Sequence[float] | None = None,
-        format: NumericFormat | None = None,
-    ) -> LegendGroup: ...
+        format: _NumericFormatInput | None = None,
+    ) -> LegendGroup:
+        """Explain an opacity mapping as a standalone legend group.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str`` (via
+        ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
+        ...
 
 @final
 class LegendContent:
@@ -6892,9 +7272,16 @@ class NumericLocale:
     @staticmethod
     def invariant() -> NumericLocale: ...
     @staticmethod
-    def named(id: str) -> NumericLocale: ...
+    def named(id: str) -> NumericLocale:
+        """Look up a built-in named numeric locale by exact identifier.
+
+        Call ``NumericLocale.named_ids()`` to inspect all supported locale IDs.
+        """
+        ...
     @staticmethod
-    def named_ids() -> tuple[str, ...]: ...
+    def named_ids() -> tuple[str, ...]:
+        """Return the complete tuple of built-in numeric locale IDs accepted by ``named(...)``."""
+        ...
     @staticmethod
     def custom(
         decimal: str,
@@ -7841,12 +8228,18 @@ class ConfidenceInterval:
 
 @final
 class CategoricalColorMap:
-    def __new__(cls, entries: Sequence[tuple[str, OpaqueColor]]) -> CategoricalColorMap: ...
+    def __new__(cls, entries: Sequence[tuple[str, _OpaqueColorInput]]) -> CategoricalColorMap:
+        """Create an exact raw-key-to-color mapping.
+
+        Each color accepts ``OpaqueColor``, opaque ASCII hex ``#RRGGBB``, or a
+        namespaced named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        ...
     @property
     def entries(self) -> tuple[tuple[str, OpaqueColor], ...]: ...
     def color(self, raw: str) -> OpaqueColor | None: ...
     def copy_with(
-        self, *, entries: Sequence[tuple[str, OpaqueColor]] = ...,
+        self, *, entries: Sequence[tuple[str, _OpaqueColorInput]] = ...,
     ) -> CategoricalColorMap: ...
 
 @final
@@ -7955,12 +8348,18 @@ class ComponentColorScale:
         hue_direction: _HueDirLiteral = "shorter",
         gamut: _GamutLiteral = "reduce_chroma",
         shape: Literal["square", "circle"] = "square",
-        outside: Literal["clamp"] | Color | OpaqueColor | str | None = None,
-        missing: Color | OpaqueColor | str | None = None,
-        domains: tuple[ColorDomain | None, ColorDomain | None] | None = None,
+        outside: Literal["clamp"] | _ColorInput | None = None,
+        missing: _ColorInput | None = None,
+        domains: tuple[_ColorDomainInput | None, _ColorDomainInput | None] | None = None,
         normalizations: tuple[Normalization | None, Normalization | None] | None = None,
         labels: tuple[str | None, str | None] | None = None,
-    ) -> ComponentColorScale: ...
+    ) -> ComponentColorScale:
+        """Create a 2D bivariate table color scale.
+
+        Each element of ``domains`` accepts ``ColorDomain``, a ``(minimum,
+        maximum)`` 2-tuple of ``float | Quantity``, or ``None``.
+        """
+        ...
     @staticmethod
     def combine(
         scales: Sequence[ContinuousColorScale],
@@ -8009,12 +8408,14 @@ class ComponentColorScale:
         hue_direction: _HueDirLiteral | None = None,
         gamut: _GamutLiteral | None = None,
         shape: Literal["square", "circle"] | None = None,
-        outside: Literal["clamp"] | Color | OpaqueColor | str | None = None,
-        missing: Color | OpaqueColor | str | None = None,
-        domains: tuple[ColorDomain | None, ColorDomain | None] | None = None,
+        outside: Literal["clamp"] | _ColorInput | None = None,
+        missing: _ColorInput | None = None,
+        domains: tuple[_ColorDomainInput | None, _ColorDomainInput | None] | None = None,
         normalizations: tuple[Normalization | None, Normalization | None] | None = None,
         labels: Sequence[str | None] | None = None,
-    ) -> ComponentColorScale: ...
+    ) -> ComponentColorScale:
+        """Return a derived component color scale. Each domain accepts ``ColorDomain | tuple[float | Quantity, float | Quantity] | None``."""
+        ...
     @property
     def is_portable(self) -> bool: ...
     @property
@@ -8039,17 +8440,29 @@ class ContinuousColorScale:
     def __new__(cls, _unavailable: NoReturn, /) -> ContinuousColorScale: ...
     @staticmethod
     def sequential(
-        *, gradient: SequentialGradient | None = None, domain: ColorDomain | None = None,
+        *, gradient: SequentialGradient | None = None, domain: _ColorDomainInput | None = None,
         normalization: Normalization | None = None, extremes: ColorExtremes | None = None,
         alpha_range: tuple[float, float] | None = None,
-    ) -> ContinuousColorScale: ...
+    ) -> ContinuousColorScale:
+        """Create a sequential continuous color scale.
+
+        ``domain`` accepts ``ColorDomain``, a ``(minimum, maximum)`` 2-tuple of
+        ``float | Quantity``, or ``None``.
+        """
+        ...
     @staticmethod
     def diverging(
         center: float, *, gradient: DivergingGradient | None = None,
-        domain: ColorDomain | None = None,
+        domain: _ColorDomainInput | None = None,
         normalization: Normalization | None = None, extremes: ColorExtremes | None = None,
         alpha_range: tuple[float, float] | None = None,
-    ) -> ContinuousColorScale: ...
+    ) -> ContinuousColorScale:
+        """Create a diverging continuous color scale anchored at ``center``.
+
+        ``domain`` accepts ``ColorDomain``, a ``(minimum, maximum)`` 2-tuple of
+        ``float | Quantity``, or ``None``.
+        """
+        ...
     @staticmethod
     def cyclic(
         start: float, period: float, *, gradient: SequentialGradient | None = None,
@@ -8082,13 +8495,15 @@ class ContinuousColorScale:
     def with_extremes(self, *, under: Color | OpaqueColor | str | None = None, over: Color | OpaqueColor | str | None = None, missing: Color | OpaqueColor | str | None = None) -> ContinuousColorScale: ...
     def map_value(self, value: float | None) -> Color: ...
     def copy_with(
-        self, *, domain: ColorDomain | None = ..., center: float = ...,
+        self, *, domain: _ColorDomainInput | None = ..., center: float = ...,
         sequential_gradient: SequentialGradient | None = ...,
         diverging_gradient: DivergingGradient | None = ...,
         normalization: Normalization = ...,
         extremes: ColorExtremes | None = ...,
         alpha_range: tuple[float, float] | None = ...,
-    ) -> ContinuousColorScale: ...
+    ) -> ContinuousColorScale:
+        """Return a derived continuous color scale. ``domain`` accepts ``ColorDomain | tuple[float | Quantity, float | Quantity] | None``."""
+        ...
 
 @final
 class RaincloudGeometry:
@@ -8536,14 +8951,22 @@ class Placement:
         cls, asset: _ComposeSource, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
-        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        position: PositionInput | None = None, anchor: _AnchorInput | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         x_axis: Literal["x", "y"] | AxisRef | None = None,
         y_axis: Literal["x", "y"] | AxisRef | None = None,
         image_rendering: ImageRendering | None = None,
         cancel: CancelToken | None = None,
-    ) -> Placement: ...
+    ) -> Placement:
+        """Create a fixed placement.
+
+        ``anchor`` accepts ``Anchor`` or any ``AnchorName`` literal;
+        ``position`` accepts ``ObjectPosition``, ``(x, y)`` of
+        ``PositionComponent | float``, anchor keywords, or CSS percentage/px
+        strings (e.g. ``"25% 75%"``).
+        """
+        ...
     @staticmethod
     def connector(link: Element, *, boundary: BoundaryRef | None = None) -> Placement: ...
     def get_connector(self) -> Element | None: ...
@@ -11923,7 +12346,7 @@ class Composite(_SinglePublication):
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
-        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        position: PositionInput | None = None, anchor: _AnchorInput | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         x_axis: Literal["x", "y"] | AxisRef | None = None,
@@ -11941,7 +12364,7 @@ class ImageAsset:
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
-        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        position: PositionInput | None = None, anchor: _AnchorInput | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None,
         projection_from: _ComposeProjectionFrom | None = None,
@@ -12048,7 +12471,7 @@ class Output(_SinglePublication):
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
-        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        position: PositionInput | None = None, anchor: _AnchorInput | None = None,
         width: float | None = None, height: float | None = None,
         boundary: BoundaryRef | None = None, projection_from: _ComposeProjectionFrom | None = None,
         x_axis: Literal["x", "y"] | AxisRef | None = None,
@@ -12165,7 +12588,7 @@ class _PlotOwner:
     ) -> tuple[PanelPath, AxisRef, tuple[_AxisValueInput, ...]] | None: ...
     def column_position_reference(self, unit: Unit | str) -> None: ...
     def get_column_position_references(self) -> tuple[Unit, ...] | None: ...
-    def column_position_unit(self, unit: str) -> None: ...
+    def column_position_unit(self, unit: Unit | str) -> None: ...
     def get_column_position_unit(self) -> str | None: ...
     def set_drawing_axes(self, axes: Sequence[Literal["x", "y"] | AxisRef]) -> None: ...
     def get_drawing_axes(self) -> list[AxisRef]: ...
@@ -12226,9 +12649,9 @@ class _PlotOwner:
         minor: MinorTicks | None = None,
         minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None,
+        format: _NumericFormatInput | None = None,
         clear_format: bool = False,
-        minor_format: NumericFormat | None = None,
+        minor_format: _NumericFormatInput | None = None,
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
@@ -12240,7 +12663,7 @@ class _PlotOwner:
         clear_result_unit: bool = False,
     ) -> None: ...
     def set_point_shape(self, shape: PointShape | Literal["circle", "square", "diamond", "triangle_up", "triangle_down"] | None) -> None: ...
-    def set_point_outline_stroke(self, stroke: Stroke | Literal[False] | None) -> None: ...
+    def set_point_outline_stroke(self, stroke: _StrokeInput | Literal[False] | None) -> None: ...
     def set_primary_path_effects(self, effects: Sequence[PathEffect]) -> None: ...
     @staticmethod
     def scatter(
@@ -12308,7 +12731,7 @@ class _PlotOwner:
     @staticmethod
     def dumbbell(
         data: object = None, *, category: object, left: object, right: object,
-        left_label: str, left_color: Color, right_label: str, right_color: Color,
+        left_label: str, left_color: _ColorInput, right_label: str, right_color: _ColorInput,
         group: object = None,
     ) -> _PlotOwner: ...
     @staticmethod
@@ -12522,29 +12945,29 @@ class _PlotOwner:
     @overload
     def y_ticks(self, ticks: list[_Tick]) -> None: ...
     def numeric_format(
-        self, format: NumericFormat | None, *, target: NumericTarget,
+        self, format: _NumericFormatInput | None, *, target: NumericTarget,
         variable: _RawKey | None = None, owner: AxisRef | ScaleRef | str | _RawKey | None = None,
     ) -> None: ...
     def get_numeric_format(
         self, *, target: NumericTarget,
         variable: _RawKey | None = None, owner: AxisRef | ScaleRef | str | _RawKey | None = None,
     ) -> NumericFormat | None: ...
-    def x_tick_format(self, format: NumericFormat | None) -> None: ...
-    def y_tick_format(self, format: NumericFormat | None) -> None: ...
-    def color_label_format(self, format: NumericFormat | None) -> None: ...
+    def x_tick_format(self, format: _NumericFormatInput | None) -> None: ...
+    def y_tick_format(self, format: _NumericFormatInput | None) -> None: ...
+    def color_label_format(self, format: _NumericFormatInput | None) -> None: ...
     def estimate_labels(self, visible: bool) -> None: ...
-    def estimate_label_format(self, format: NumericFormat | None) -> None: ...
-    def cell_value_format(self, format: NumericFormat | None) -> None: ...
-    def total_format(self, format: NumericFormat | None) -> None: ...
-    def point_alpha_label_format(self, format: NumericFormat | None) -> None: ...
-    def line_alpha_label_format(self, format: NumericFormat | None) -> None: ...
-    def fill_alpha_label_format(self, format: NumericFormat | None) -> None: ...
+    def estimate_label_format(self, format: _NumericFormatInput | None) -> None: ...
+    def cell_value_format(self, format: _NumericFormatInput | None) -> None: ...
+    def total_format(self, format: _NumericFormatInput | None) -> None: ...
+    def point_alpha_label_format(self, format: _NumericFormatInput | None) -> None: ...
+    def line_alpha_label_format(self, format: _NumericFormatInput | None) -> None: ...
+    def fill_alpha_label_format(self, format: _NumericFormatInput | None) -> None: ...
     def get_x_tick_generation(self) -> TickGeneration | TimeTicks: ...
     def x_tick_generation(self, generation: TickGeneration | TimeTicks) -> None: ...
     def get_y_tick_generation(self) -> TickGeneration | TimeTicks: ...
     def y_tick_generation(self, generation: TickGeneration | TimeTicks) -> None: ...
-    def x_minor_tick_format(self, format: NumericFormat | None) -> None: ...
-    def y_minor_tick_format(self, format: NumericFormat | None) -> None: ...
+    def x_minor_tick_format(self, format: _NumericFormatInput | None) -> None: ...
+    def y_minor_tick_format(self, format: _NumericFormatInput | None) -> None: ...
     def x_scale(self, scale: Literal["linear", "log10", "logit"] | AxisScale) -> None: ...
     def y_scale(self, scale: Literal["linear", "log10", "logit"] | AxisScale) -> None: ...
     def x_reversed(self, reversed: bool) -> None: ...
@@ -12589,7 +13012,7 @@ class _PlotOwner:
     def coordinate_grid(
         self, coordinates: Coordinates, name: str | None,
         frame: Literal["panel", "domain"] | None, u_count: int, v_count: int,
-        color: Color | None, width: float | None, visible: bool,
+        color: _ColorInput | None, width: float | None, visible: bool,
     ) -> None: ...
     def floating_axis(
         self,
@@ -12599,7 +13022,7 @@ class _PlotOwner:
         grid: str | None = None,
         extent: tuple[float, float] | None = None,
         label: str | Text | None = None,
-        format: NumericFormat | None = None,
+        format: _NumericFormatInput | None = None,
         visible: bool = True,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
@@ -12628,10 +13051,10 @@ class _PlotOwner:
     def point_color(
         self,
         *,
-        fixed: Color | None = None,
+        fixed: _ColorInput | None = None,
         numeric: _NumericColumnInput | None = None,
         categories: _CategoryInput | None = None,
-        colors: list[Color] | None = None,
+        colors: list[_ColorInput] | None = None,
         components: Sequence[_NumericColumnInput] | None = None,
         scale: ComponentColorScale | None = None,
         unit: Unit | str | None = None,
@@ -12670,8 +13093,8 @@ class _PlotOwner:
     def y_category_labels(
         self, *, every: int = 1, offset: int = 0, endpoints: _Endpoints = "none",
     ) -> None: ...
-    def categorical_color_scale(self, scale: CategoricalColorScale) -> None: ...
-    def continuous_color_scale(self, scale: ContinuousColorScale) -> None: ...
+    def categorical_color_scale(self, scale: CategoricalColorScale | QualitativePalette | CategoricalColorMap) -> None: ...
+    def continuous_color_scale(self, scale: ContinuousColorScale | SequentialGradient) -> None: ...
     def significance_mark_style(self, style: SignificanceMarkStyle) -> None: ...
     def significance_layout(self, layout: SignificanceLayout | None) -> None: ...
     def styles(self, entries: Sequence[InteractionStyle]) -> None: ...
@@ -12714,14 +13137,14 @@ class _PlotOwner:
         axis: Literal["x"] = ..., facet: object | None = ..., target: object | None = ...,
     ) -> None: ...
     def guide_horizontal(
-        self, y: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, y: float | Quantity, color: _ColorInput | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_vertical(
-        self, x: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, x: float | Quantity, color: _ColorInput | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
@@ -12729,7 +13152,7 @@ class _PlotOwner:
     ) -> None: ...
     def guide_segment(
         self, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
-        color: Color | None, width: float | None, pattern: _LinePattern | None,
+        color: _ColorInput | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
@@ -12742,7 +13165,7 @@ class _PlotOwner:
         slope: float | None,
         direction: tuple[float | Quantity, float | Quantity] | None,
         space: Literal["data", "projected"] | None,
-        color: Color | None,
+        color: _ColorInput | None,
         width: float | None,
         pattern: _LinePattern | None,
         alpha: float | None = None,
@@ -12754,8 +13177,8 @@ class _PlotOwner:
         self,
         lower: float | Quantity,
         upper: float | Quantity,
-        fill: Color | None,
-        color: Color | None,
+        fill: _ColorInput | None,
+        color: _ColorInput | None,
         width: float | None,
         pattern: _LinePattern | None,
         alpha: float | None = None,
@@ -12767,8 +13190,8 @@ class _PlotOwner:
         self,
         lower: float | Quantity,
         upper: float | Quantity,
-        fill: Color | None,
-        color: Color | None,
+        fill: _ColorInput | None,
+        color: _ColorInput | None,
         width: float | None,
         pattern: _LinePattern | None,
         alpha: float | None = None,
@@ -12781,7 +13204,7 @@ class _PlotOwner:
         facet: object, target: object,
     ) -> None: ...
     def labels_at(
-        self, values: object, layout: TextLayout | None, color: Color | None,
+        self, values: object, layout: TextLayout | None, color: _ColorInput | None,
         alpha: float | None, syntax: TextSyntax | None, repel: LabelRepel | None,
     ) -> None: ...
     def line_point_layer(
@@ -13113,14 +13536,14 @@ class _FacetedOwner:
         axis: Literal["x"] = ..., facet: object | None = ..., target: object | None = ...,
     ) -> None: ...
     def guide_horizontal(
-        self, y: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, y: float | Quantity, color: _ColorInput | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_vertical(
-        self, x: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, x: float | Quantity, color: _ColorInput | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
@@ -13128,7 +13551,7 @@ class _FacetedOwner:
     ) -> None: ...
     def guide_segment(
         self, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
-        color: Color | None, width: float | None, pattern: _LinePattern | None,
+        color: _ColorInput | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
@@ -13141,7 +13564,7 @@ class _FacetedOwner:
         slope: float | None,
         direction: tuple[float | Quantity, float | Quantity] | None,
         space: Literal["data", "projected"] | None,
-        color: Color | None,
+        color: _ColorInput | None,
         width: float | None,
         pattern: _LinePattern | None,
         alpha: float | None = None,
@@ -13153,8 +13576,8 @@ class _FacetedOwner:
         self,
         lower: float | Quantity,
         upper: float | Quantity,
-        fill: Color | None,
-        color: Color | None,
+        fill: _ColorInput | None,
+        color: _ColorInput | None,
         width: float | None,
         pattern: _LinePattern | None,
         alpha: float | None = None,
@@ -13166,8 +13589,8 @@ class _FacetedOwner:
         self,
         lower: float | Quantity,
         upper: float | Quantity,
-        fill: Color | None,
-        color: Color | None,
+        fill: _ColorInput | None,
+        color: _ColorInput | None,
         width: float | None,
         pattern: _LinePattern | None,
         alpha: float | None = None,
@@ -13207,9 +13630,9 @@ class _FacetedOwner:
         minor: MinorTicks | None = None,
         minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None,
+        format: _NumericFormatInput | None = None,
         clear_format: bool = False,
-        minor_format: NumericFormat | None = None,
+        minor_format: _NumericFormatInput | None = None,
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
@@ -13292,9 +13715,9 @@ class _CanvasOwner:
         minor: MinorTicks | None = None,
         minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None,
+        format: _NumericFormatInput | None = None,
         clear_format: bool = False,
-        minor_format: NumericFormat | None = None,
+        minor_format: _NumericFormatInput | None = None,
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
@@ -13626,11 +14049,17 @@ class AxisOptions(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
         ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None, minor_format: NumericFormat | None = None,
+        format: _NumericFormatInput | None = None, minor_format: _NumericFormatInput | None = None,
         title: str | Text | None = None, visible: bool | None = None,
         unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
         equivalency: Equivalency | None = None, result_unit: Unit | str | None = None,
-    ) -> AxisOptions: ...
+    ) -> AxisOptions:
+        """Create immutable axis options.
+
+        ``format`` and ``minor_format`` accept ``NumericFormat``, a format
+        specifier ``str`` (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
+        ...
     @property
     def unit(self) -> Unit | None: ...
     @property
@@ -13676,7 +14105,7 @@ class _AxisFactory(Protocol):
         ticks: _AxisTicks | None = None,
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        format: _NumericFormatInput | None = None, minor_format: _NumericFormatInput | None = ...,
         title: str | Text | None = None, visible: bool | None = None,
         unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
         equivalency: Equivalency | None = None,
@@ -13690,7 +14119,7 @@ class _AxisFactory(Protocol):
         ticks: list[_AxisTick] | None = None,
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        format: _NumericFormatInput | None = None, minor_format: _NumericFormatInput | None = ...,
         title: str | Text | None = None, visible: bool | None = None,
         unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
         equivalency: Equivalency | None = None,
@@ -13724,7 +14153,7 @@ class _AxisFactory(Protocol):
         ticks: _AxisTicks | None = None,
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        format: _NumericFormatInput | None = None, minor_format: _NumericFormatInput | None = ...,
         title: str | Text | None = None, visible: bool | None = None,
         unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
         equivalency: Equivalency | None = None,
@@ -13738,7 +14167,7 @@ class _AxisFactory(Protocol):
         ticks: list[_AxisTick] | None = None,
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
+        format: _NumericFormatInput | None = None, minor_format: _NumericFormatInput | None = ...,
         title: str | Text | None = None, visible: bool | None = None,
         unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
         equivalency: Equivalency | None = None,
@@ -13960,7 +14389,9 @@ class MinorTicks:
     @staticmethod
     def positions(values: Sequence[float]) -> MinorTicks: ...
     def show_labels(self, visible: bool) -> MinorTicks: ...
-    def format(self, format: NumericFormat | None) -> MinorTicks: ...
+    def format(self, format: _NumericFormatInput | None) -> MinorTicks:
+        """Set or clear minor tick formatting (``NumericFormat``, format specifier ``str``, or ``None``)."""
+        ...
     @property
     def is_enabled(self) -> bool: ...
     @property
@@ -14043,7 +14474,9 @@ class SecondaryAxis:
     def equivalency(self) -> Equivalency | None: ...
     @property
     def transform(self) -> UnitTransform | None: ...
-    def format(self, format: NumericFormat | None) -> SecondaryAxis: ...
+    def format(self, format: _NumericFormatInput | None) -> SecondaryAxis:
+        """Set or clear secondary axis tick formatting (``NumericFormat``, format specifier ``str``, or ``None``)."""
+        ...
     def minor_ticks(self, minor: MinorTicks) -> SecondaryAxis: ...
     def breaks(self, breaks: Sequence[AxisInterval | tuple[float, float]]) -> SecondaryAxis: ...
     @overload

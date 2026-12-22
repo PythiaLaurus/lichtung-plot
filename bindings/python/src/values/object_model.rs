@@ -47,7 +47,7 @@ use super::{
     policy::PySignificanceMarkStyle,
     table::PyCellHit,
     text::{PyText, PyTextLayout},
-    theme::{PyColor, PyOpaqueColor, PyTextTheme},
+    theme::{PyColor, PyTextTheme},
 };
 use crate::{callbacks, input::numeric_argument, native_error, output::PyOutput};
 
@@ -55,18 +55,7 @@ const DATA: &str = "lichtung_plot.data";
 const ELEMENTS: &str = "lichtung_plot.elements";
 
 fn parse_color_or_hex(value: &Bound<'_, PyAny>) -> PyResult<core::Color> {
-    if let Ok(c) = value.extract::<PyRef<'_, PyColor>>() {
-        return Ok(c.native);
-    }
-    if let Ok(c) = value.extract::<PyRef<'_, PyOpaqueColor>>() {
-        return Ok(c.native.into());
-    }
-    if let Ok(s) = value.extract::<&str>() {
-        return core::Color::hex(s).map_err(native_error);
-    }
-    Err(PyTypeError::new_err(
-        "expected Color, OpaqueColor, or hex color string '#RRGGBB'",
-    ))
+    super::color_scales::extract_color_any(value)
 }
 
 fn parse_paint_or_hex(value: &Bound<'_, PyAny>) -> PyResult<Paint> {
@@ -2104,8 +2093,8 @@ pub(crate) fn extract_axis_options(
     if clear_format {
         opts = opts.format(None);
     } else if let Some(fmt_obj) = format {
-        let py_fmt = fmt_obj.extract::<PyRef<'_, crate::values::numeric::PyNumericFormat>>()?;
-        let (fnative, froots) = py_fmt.snapshot(fmt_obj.py())?;
+        let (fnative, froots) =
+            crate::values::numeric::extract_numeric_format(fmt_obj.py(), fmt_obj)?;
         opts = opts.format(Some(fnative));
         roots.format = froots;
     }
@@ -2113,8 +2102,8 @@ pub(crate) fn extract_axis_options(
         opts = opts.minor_format(None);
         roots.minor.clear();
     } else if let Some(mfmt_obj) = minor_format {
-        let py_fmt = mfmt_obj.extract::<PyRef<'_, crate::values::numeric::PyNumericFormat>>()?;
-        let (fnative, froots) = py_fmt.snapshot(mfmt_obj.py())?;
+        let (fnative, froots) =
+            crate::values::numeric::extract_numeric_format(mfmt_obj.py(), mfmt_obj)?;
         opts = opts.minor_format(Some(fnative));
         roots.minor = froots;
     }
