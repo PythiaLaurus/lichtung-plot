@@ -96,18 +96,24 @@
   six layouts and shows what happens when a two-column figure is reduced.
 - Set major and minor tick directions independently on each axis. Use
   `outward`, `inward` or `both` in Python and recipes.
-- Distinguish groups with squares, diamonds and upward or downward triangles
-  alongside circles and custom paths. Use `LegendSpacing.section_gap` to
-  separate sets of keys, and style panel identifiers with `panel_tag`.
+- Distinguish groups with 11 optically balanced built-in point shapes
+  (filled circles, squares, diamonds and triangles, open `plus`/`cross`/
+  `asterisk` strokes, and `hollow_circle`/`hollow_square`/
+  `hollow_triangle_up`/`hollow_diamond` outlines) alongside downward
+  triangles and custom paths. Use `LegendSpacing.section_gap` to separate
+  sets of keys, and style panel identifiers with `panel_tag`.
 
 ### Changed
 
 - Automatic sequential, diverging, cyclic and categorical color scales are
   selected for their mounted role and resolved panel surface, with opaque
-  default RGB numeric lookup points, paired line-and-band colors, automatic
-  unused auxiliary point shapes and line patterns when grayscale or CVD
-  separation is close, and single-accent default colors for position-encoded
-  bars. Explicitly supplied gradients, palettes and overrides are preserved.
+  default primary points (`alpha = 1.0`) and adaptive backdrop-colored point
+  outlines, paired line-and-band colors, automatic unused auxiliary point
+  shapes (11 interleaved topologies), line patterns (4) and low-frequency
+  bar hatches (6) with inset separator borders when grayscale or CVD
+  separation is close, same-auxiliary-slot lightness stratification at high
+  cardinality, and single-accent default colors for position-encoded bars.
+  Explicitly supplied gradients, palettes, alphas and overrides are preserved.
 - Automatic heatmap sizing accounts for each visible column label and
   for rotated row labels. Fixed widths still require distinguishable labels.
 - Rotated legend titles use their projected width. Combined color keys
