@@ -229,6 +229,53 @@ pub enum LinePathStyle {
     Hue,
 }
 
+/// Built-in polygonal marker shapes with compact center-indexed canonical geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuiltinPolygonShape {
+    Square,
+    Diamond,
+    TriangleUp,
+    TriangleDown,
+}
+
+impl BuiltinPolygonShape {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Square => "square",
+            Self::Diamond => "diamond",
+            Self::TriangleUp => "triangle_up",
+            Self::TriangleDown => "triangle_down",
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn into_point_shape(self) -> PointShape {
+        match self {
+            Self::Square => PointShape::Square,
+            Self::Diamond => PointShape::Diamond,
+            Self::TriangleUp => PointShape::TriangleUp,
+            Self::TriangleDown => PointShape::TriangleDown,
+        }
+    }
+
+    /// Unit polygon vertices in math-style canvas coordinates (Y upward).
+    pub(crate) const fn unit_vertices(self) -> &'static [(f64, f64)] {
+        const HALF_SQRT_3: f64 = 0.866_025_403_784_438_6;
+        const SQUARE: [(f64, f64); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        const DIAMOND: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+        const TRIANGLE_UP: [(f64, f64); 3] =
+            [(0.0, 1.0), (-HALF_SQRT_3, -0.5), (HALF_SQRT_3, -0.5)];
+        const TRIANGLE_DOWN: [(f64, f64); 3] =
+            [(0.0, -1.0), (-HALF_SQRT_3, 0.5), (HALF_SQRT_3, 0.5)];
+        match self {
+            Self::Square => &SQUARE,
+            Self::Diamond => &DIAMOND,
+            Self::TriangleUp => &TRIANGLE_UP,
+            Self::TriangleDown => &TRIANGLE_DOWN,
+        }
+    }
+}
+
 /// Closed or open point marker shapes (`03`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -259,23 +306,21 @@ impl PointShape {
         Ok(Self::Path(Box::new(path)))
     }
 
+    pub(crate) const fn builtin_polygon_shape(&self) -> Option<BuiltinPolygonShape> {
+        match self {
+            Self::Square => Some(BuiltinPolygonShape::Square),
+            Self::Diamond => Some(BuiltinPolygonShape::Diamond),
+            Self::TriangleUp => Some(BuiltinPolygonShape::TriangleUp),
+            Self::TriangleDown => Some(BuiltinPolygonShape::TriangleDown),
+            Self::Circle | Self::Path(_) => None,
+        }
+    }
+
     /// Unit polygon vertices for built-in polygonal markers in math-style
     /// canvas coordinates (Y upward), or `None` for circles and paths.
     pub(crate) fn builtin_polygon(&self) -> Option<&'static [(f64, f64)]> {
-        const HALF_SQRT_3: f64 = 0.866_025_403_784_438_6;
-        const SQUARE: [(f64, f64); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-        const DIAMOND: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
-        const TRIANGLE_UP: [(f64, f64); 3] =
-            [(0.0, 1.0), (-HALF_SQRT_3, -0.5), (HALF_SQRT_3, -0.5)];
-        const TRIANGLE_DOWN: [(f64, f64); 3] =
-            [(0.0, -1.0), (-HALF_SQRT_3, 0.5), (HALF_SQRT_3, 0.5)];
-        match self {
-            Self::Square => Some(&SQUARE),
-            Self::Diamond => Some(&DIAMOND),
-            Self::TriangleUp => Some(&TRIANGLE_UP),
-            Self::TriangleDown => Some(&TRIANGLE_DOWN),
-            Self::Circle | Self::Path(_) => None,
-        }
+        self.builtin_polygon_shape()
+            .map(BuiltinPolygonShape::unit_vertices)
     }
 
     /// Complete CSS-space path for a built-in marker, or `None` for a custom path.

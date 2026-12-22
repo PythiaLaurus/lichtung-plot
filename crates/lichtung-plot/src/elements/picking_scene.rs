@@ -301,6 +301,19 @@ enum PickLeafGeom {
         half_w: f64,
         alpha: f64,
     },
+    BuiltinPolygonFill {
+        center: crate::render::coordinates::QuantumPoint,
+        shape: crate::style::BuiltinPolygonShape,
+        radius: u32,
+        alpha: f64,
+    },
+    BuiltinPolygonStroke {
+        center: crate::render::coordinates::QuantumPoint,
+        shape: crate::style::BuiltinPolygonShape,
+        radius: u32,
+        width: f64,
+        alpha: f64,
+    },
     RectFill {
         rect: KRect,
         paint: Box<CompiledPaint>,
@@ -1201,11 +1214,62 @@ fn sample_svg_tree_alpha(tree: &resvg::usvg::Tree, lx: f64, ly: f64, w: f64, h: 
     f64::from(pixmap.data()[3]) / 255.0
 }
 
+fn builtin_polygon_bbox(
+    center: crate::render::coordinates::QuantumPoint,
+    offsets: crate::render::coordinates::BuiltinPolygonOffsets,
+) -> KRect {
+    use crate::render::coordinates::CanonicalCoordinate;
+    KRect::new(
+        CanonicalCoordinate::from_quanta(center.x + offsets.min_x()).value(),
+        CanonicalCoordinate::from_quanta(center.y + offsets.min_y()).value(),
+        CanonicalCoordinate::from_quanta(center.x + offsets.max_x()).value(),
+        CanonicalCoordinate::from_quanta(center.y + offsets.max_y()).value(),
+    )
+}
+
+fn builtin_polygon_bez(
+    center: crate::render::coordinates::QuantumPoint,
+    shape: crate::style::BuiltinPolygonShape,
+    radius: u32,
+) -> BezPath {
+    use crate::render::coordinates::CanonicalCoordinate;
+    let offsets = crate::render::coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
+    let slice = offsets.as_slice();
+    let mut bez = BezPath::new();
+    let first = slice[0];
+    bez.move_to(Point::new(
+        CanonicalCoordinate::from_quanta(center.x + first.0).value(),
+        CanonicalCoordinate::from_quanta(center.y + first.1).value(),
+    ));
+    for &(ox, oy) in &slice[1..] {
+        bez.line_to(Point::new(
+            CanonicalCoordinate::from_quanta(center.x + ox).value(),
+            CanonicalCoordinate::from_quanta(center.y + oy).value(),
+        ));
+    }
+    bez.close_path();
+    bez
+}
+
+fn builtin_polygon_stroke(width: f64) -> CompiledStroke {
+    CompiledStroke {
+        width,
+        dashes: Vec::new(),
+        dashoffset: 0.0,
+        cap: LineCap::Butt,
+        join: LineJoin::Miter,
+        miter_limit: POLYGON_MITER_LIMIT,
+    }
+}
+
 impl PickLeafGeom {
     fn max_possible_alpha(&self) -> f64 {
         match self {
             Self::Placed { local, .. } => local.geom.max_possible_alpha(),
-            Self::Circle { alpha, .. } | Self::CircleStroke { alpha, .. } => *alpha,
+            Self::Circle { alpha, .. }
+            | Self::CircleStroke { alpha, .. }
+            | Self::BuiltinPolygonFill { alpha, .. }
+            | Self::BuiltinPolygonStroke { alpha, .. } => *alpha,
             Self::RectFill { paint, .. }
             | Self::PathFill { paint, .. }
             | Self::PathStroke { paint, .. } => paint.max_possible_alpha(),
@@ -1278,6 +1342,35 @@ impl PickLeafGeom {
                     Ok(Some(true))
                 )
             }
+            Self::BuiltinPolygonFill {
+                center,
+                shape,
+                radius,
+                alpha,
+            } => {
+                *alpha >= 1.0 - ALPHA_EPS
+                    && krect_to_rect(query).is_some_and(|rect| {
+                        let bez = builtin_polygon_bez(*center, *shape, *radius);
+                        matches!(covers_rect(&bez, FillRule::NonZero, rect), Ok(Some(true)))
+                    })
+            }
+            Self::BuiltinPolygonStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                *alpha >= 1.0 - ALPHA_EPS
+                    && krect_to_rect(query).is_some_and(|rect| {
+                        let bez = builtin_polygon_bez(*center, *shape, *radius);
+                        let exp = ExpandedStroke::build(&bez, &builtin_polygon_stroke(*width));
+                        matches!(
+                            covers_rect(&exp.outline, FillRule::NonZero, rect),
+                            Ok(Some(true))
+                        )
+                    })
+            }
             Self::CircleStroke { .. } | Self::Image { .. } | Self::ForeignFixed { .. } => false,
         }
     }
@@ -1301,6 +1394,41 @@ impl PickLeafGeom {
                 (*r - *half_w).max(0.),
                 *r + *half_w,
             )),
+            Self::BuiltinPolygonFill {
+                center,
+                shape,
+                radius,
+                ..
+            } => {
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                if geometry::contains(&bez, FillRule::NonZero, to_page.inverse() * pt) {
+                    return Some((0., pt));
+                }
+                nearest_point_on_filled(&bez, FillRule::NonZero, pt, to_page)
+            }
+            Self::BuiltinPolygonStroke {
+                center,
+                shape,
+                radius,
+                width,
+                ..
+            } => {
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                let stroke = builtin_polygon_stroke(*width);
+                let exp = ExpandedStroke::build(&bez, &stroke);
+                if exp.contains(to_page.inverse() * pt) {
+                    return Some((0., pt));
+                }
+                let mut best =
+                    nearest_point_on_filled(&exp.outline, FillRule::NonZero, pt, to_page);
+                for &cap in &exp.zero_caps {
+                    let cand = cap.distance(pt, to_page);
+                    if best.is_none_or(|b| cand.0 < b.0) {
+                        best = Some(cand);
+                    }
+                }
+                best
+            }
             Self::RectFill { rect, .. } => Some(nearest_box(pt, *rect, to_page)),
             Self::PathFill {
                 bez, closed, rule, ..
@@ -1506,6 +1634,41 @@ impl PickLeaf {
                 }
                 let d = (pt.x - cx).hypot(pt.y - cy);
                 if (d - *r).abs() <= *half_w + 1e-12 {
+                    *alpha
+                } else {
+                    0.0
+                }
+            }
+            PickLeafGeom::BuiltinPolygonFill {
+                center,
+                shape,
+                radius,
+                alpha,
+            } => {
+                if *alpha <= ALPHA_EPS {
+                    return 0.0;
+                }
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                if geometry::contains(&bez, FillRule::NonZero, pt) {
+                    *alpha
+                } else {
+                    0.0
+                }
+            }
+            PickLeafGeom::BuiltinPolygonStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                if *alpha <= ALPHA_EPS || *width <= 0.0 {
+                    return 0.0;
+                }
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                let stroke = builtin_polygon_stroke(*width);
+                let exp = ExpandedStroke::build(&bez, &stroke);
+                if exp.contains(pt) {
                     *alpha
                 } else {
                     0.0
@@ -2116,10 +2279,10 @@ impl PickSceneBuilder {
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
                 let r = radius.value();
-                for (i, p) in points.iter().enumerate() {
+                for (i, &p) in points.iter().enumerate() {
                     let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
-                    let cx = p.x.value();
-                    let cy = p.y.value();
+                    let pt = p.value();
+                    let (cx, cy) = (pt.x, pt.y);
                     if fill_a > 0.0 && r > 0.0 {
                         self.push_leaf(PickLeaf {
                             op_order: 0,
@@ -2151,51 +2314,42 @@ impl PickSceneBuilder {
                     }
                 }
             }
-            CanonicalMarkers::Polygons(polygons) => {
-                for (i, polygon) in polygons.iter().enumerate() {
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            } => {
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                let stroke_pad =
+                    outline.map(|(sa, sw)| (sa, sw, sw * POLYGON_MITER_LIMIT * 0.5 + 1.0));
+                for (i, &center) in points.iter().enumerate() {
                     let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
-                    let vertices = polygon.as_slice();
-                    let mut bez = BezPath::new();
-                    bez.move_to(Point::new(vertices[0].x.value(), vertices[0].y.value()));
-                    for vertex in &vertices[1..] {
-                        bez.line_to(Point::new(vertex.x.value(), vertex.y.value()));
-                    }
-                    bez.close_path();
-                    let bbox = bez.bounding_box();
-                    let bez = Arc::new(bez);
+                    let bbox = builtin_polygon_bbox(center, offsets);
                     if fill_a > 0.0 {
                         self.push_leaf(PickLeaf {
                             op_order: 0,
                             owner,
                             bounds: bbox,
-                            geom: PickLeafGeom::PathFill {
-                                bez: Arc::clone(&bez),
-                                closed: OnceLock::new(),
-                                rule: FillRule::NonZero,
-                                paint: Box::new(CompiledPaint::Solid(fill_a)),
-                                object_bbox: bbox,
+                            geom: PickLeafGeom::BuiltinPolygonFill {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                alpha: fill_a,
                             },
                         });
                     }
-                    if let Some((sa, sw)) = outline {
-                        let pad = sw * POLYGON_MITER_LIMIT * 0.5 + 1.0;
+                    if let Some((sa, sw, pad)) = stroke_pad {
                         self.push_leaf(PickLeaf {
                             op_order: 0,
                             owner,
                             bounds: bbox.inflate(pad, pad),
-                            geom: PickLeafGeom::PathStroke {
-                                bez,
-                                stroke: Box::new(CompiledStroke {
-                                    width: sw,
-                                    dashes: Vec::new(),
-                                    dashoffset: 0.0,
-                                    cap: LineCap::Butt,
-                                    join: LineJoin::Miter,
-                                    miter_limit: POLYGON_MITER_LIMIT,
-                                }),
-                                paint: Box::new(CompiledPaint::Solid(sa)),
-                                object_bbox: bbox,
-                                expanded: OnceLock::new(),
+                            geom: PickLeafGeom::BuiltinPolygonStroke {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                width: sw,
+                                alpha: sa,
                             },
                         });
                     }

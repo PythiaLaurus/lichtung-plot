@@ -436,8 +436,8 @@ impl Native<'_> {
             Command::Text(text) => Ok(Some(self.text(parent, panel, batch, text))),
             Command::Scatter(scatter) => {
                 let n = match &scatter.markers {
-                    CanonicalMarkers::Circles { points, .. } => points.len(),
-                    CanonicalMarkers::Polygons(polygons) => polygons.len(),
+                    CanonicalMarkers::Circles { points, .. }
+                    | CanonicalMarkers::Polygons { points, .. } => points.len(),
                 };
                 self.tree.nodes[parent].markers += n;
                 Ok(Some(parent))

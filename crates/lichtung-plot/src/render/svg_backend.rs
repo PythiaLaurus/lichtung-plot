@@ -2562,6 +2562,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                 let buf = self.buf();
                 for p in points {
                     crate::operation::check()?;
+                    let p = p.canonical();
                     if let Some((outline_color, outline_width)) = &outline {
                         let _ = writeln!(
                             buf,
@@ -2577,17 +2578,24 @@ impl<S: SvgSink> SvgSerializer<S> {
                     }
                 }
             }
-            CanonicalMarkers::Polygons(polygons) => {
-                for polygon in polygons {
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            } => {
+                let offsets = coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                let buf = self.buf();
+                for &p in points {
                     crate::operation::check()?;
-                    let vertices = PointTokens(polygon.as_slice());
+                    let (verts, len) = offsets.materialize(p);
+                    let vertices = PointTokens(&verts[..len]);
                     if let Some((outline_color, outline_width)) = &outline {
                         let _ = writeln!(
-                            self.buf(),
+                            buf,
                             "<polygon points=\"{vertices}\" {color} {outline_color} stroke-width=\"{outline_width}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>",
                         );
                     } else {
-                        let _ = writeln!(self.buf(), "<polygon points=\"{vertices}\" {color}/>");
+                        let _ = writeln!(buf, "<polygon points=\"{vertices}\" {color}/>");
                     }
                 }
             }

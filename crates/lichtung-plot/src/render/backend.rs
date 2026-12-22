@@ -982,13 +982,6 @@ pub(crate) fn validate_surface_bounds(bounds: PixelRect) -> Result<CanonicalRect
     coordinates::canonical_clip(bounds)
 }
 
-pub(crate) fn validate_points(
-    points: &[Point2D],
-    context: &str,
-) -> Result<Vec<CanonicalPoint>, Error> {
-    coordinates::canonical_points(points, context)
-}
-
 pub(crate) fn points_share_canonical_position(
     first: Point2D,
     second: Point2D,
@@ -1004,14 +997,6 @@ pub(crate) fn validate_line_points(points: &[Point2D]) -> Result<Vec<CanonicalPo
 
 pub(crate) fn validate_polygon_points(points: &[Point2D]) -> Result<Vec<CanonicalPoint>, Error> {
     coordinates::canonical_polygon_points(points)
-}
-
-pub(crate) fn validate_polygon_markers(
-    shape: &PointShape,
-    points: &[Point2D],
-    radius: u32,
-) -> Result<Vec<coordinates::CanonicalPolygon>, Error> {
-    coordinates::canonical_polygons(shape, points, radius)
 }
 
 pub(crate) fn validate_point_style(style: &PointStyle) -> Result<(), Error> {

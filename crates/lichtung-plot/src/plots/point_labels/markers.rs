@@ -58,22 +58,29 @@ impl Markers {
                     if !visible(slot) {
                         continue;
                     }
-                    let (x, y) = (p.x.value(), p.y.value());
+                    let pt = p.value();
                     self.0.push(Marker {
                         slot,
-                        bounds: Rect::new(x - r, y - r, x + r, y + r),
+                        bounds: Rect::new(pt.x - r, pt.y - r, pt.x + r, pt.y + r),
                         edge: Edge::Circle(r),
                     });
                 }
             }
-            CanonicalMarkers::Polygons(polygons) => {
-                for (polygon, m) in polygons.into_iter().zip(meta) {
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            } => {
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
+                for (p, m) in points.into_iter().zip(meta) {
                     crate::operation::check()?;
                     let slot = m.row_slot.expect("point row");
                     if !visible(slot) {
                         continue;
                     }
-                    let vertices = polygon.as_slice();
+                    let (verts, len) = offsets.materialize(p);
+                    let vertices = &verts[..len];
                     let mut path = BezPath::new();
                     path.move_to(Point::new(vertices[0].x.value(), vertices[0].y.value()));
                     for vertex in &vertices[1..] {

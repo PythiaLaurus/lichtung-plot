@@ -1,7 +1,7 @@
 //! Ink of a picked owner, distinct from the padded boxes used for hit searches.
 use super::{
-    close_for_fill, geometry, krect_intersect, krect_to_rect, rect_to_krect, ExpandedStroke,
-    PickLeaf, PickLeafGeom, ZeroCap,
+    builtin_polygon_bez, builtin_polygon_stroke, close_for_fill, geometry, krect_intersect,
+    krect_to_rect, rect_to_krect, ExpandedStroke, PickLeaf, PickLeafGeom, ZeroCap,
 };
 use crate::layout::{InkExtent, Rect};
 use crate::render::ink::Precision;
@@ -10,10 +10,50 @@ use crate::style::{FillRule, LineCap, LineJoin};
 use crate::Result;
 use kurbo::{Affine, ParamCurveArclen, PathEl, Point, Rect as KRect};
 
+fn expanded_stroke_ink(pen: &ExpandedStroke, clip: Rect) -> Result<InkExtent> {
+    let mut ink = if pen.outline.is_empty() {
+        InkExtent::Empty
+    } else {
+        geometry::filled_path(&pen.outline, FillRule::NonZero, clip, Precision::Continuous)?
+    };
+    for &cap in &pen.zero_caps {
+        crate::operation::check()?;
+        ink = ink.union(match cap {
+            ZeroCap::Disk { cx, cy, r } => {
+                geometry::ellipse_band(Point::new(cx, cy), (r, r), None, Affine::IDENTITY, clip)?
+            }
+            ZeroCap::OrientedSquare {
+                cx,
+                cy,
+                tx,
+                ty,
+                half,
+            } => geometry::rectangle(
+                Rect::new(-half, -half, 2. * half, 2. * half)?,
+                Affine::new([tx, ty, -ty, tx, cx, cy]),
+                clip,
+            )?,
+        });
+    }
+    Ok(ink)
+}
+
 impl PickLeaf {
     // A placement scales the pen with the object. Clip in the same coordinates
     // as the frozen outline, then map the surviving ink to page space.
     fn ink_bounds(&self) -> Result<Option<KRect>> {
+        if let PickLeafGeom::BuiltinPolygonStroke {
+            center,
+            shape,
+            radius,
+            width,
+            ..
+        } = &self.geom
+        {
+            let bez = builtin_polygon_bez(*center, *shape, *radius);
+            let stroke = builtin_polygon_stroke(*width);
+            return Ok(ExpandedStroke::build(&bez, &stroke).bounds);
+        }
         let PickLeafGeom::PathStroke {
             bez,
             stroke,
@@ -94,34 +134,7 @@ impl PickLeaf {
                     return Ok(InkExtent::Unknown);
                 }
                 let pen = expanded.get_or_init(|| ExpandedStroke::build(bez, stroke));
-                let mut ink = if pen.outline.is_empty() {
-                    InkExtent::Empty
-                } else {
-                    geometry::filled_path(
-                        &pen.outline,
-                        FillRule::NonZero,
-                        clip,
-                        Precision::Continuous,
-                    )?
-                };
-                for &cap in &pen.zero_caps {
-                    crate::operation::check()?;
-                    ink = ink.union(match cap {
-                        ZeroCap::Disk { cx, cy, r } => disk(cx, cy, r)?,
-                        ZeroCap::OrientedSquare {
-                            cx,
-                            cy,
-                            tx,
-                            ty,
-                            half,
-                        } => geometry::rectangle(
-                            Rect::new(-half, -half, 2. * half, 2. * half)?,
-                            Affine::new([tx, ty, -ty, tx, cx, cy]),
-                            clip,
-                        )?,
-                    });
-                }
-                Ok(ink)
+                expanded_stroke_ink(pen, clip)
             }
             PickLeafGeom::Circle { cx, cy, r, .. } => disk(*cx, *cy, *r),
             PickLeafGeom::CircleStroke {
@@ -135,6 +148,27 @@ impl PickLeaf {
                     Affine::IDENTITY,
                     clip,
                 )
+            }
+            PickLeafGeom::BuiltinPolygonFill {
+                center,
+                shape,
+                radius,
+                ..
+            } => {
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                geometry::filled_path(&bez, FillRule::NonZero, clip, Precision::Continuous)
+            }
+            PickLeafGeom::BuiltinPolygonStroke {
+                center,
+                shape,
+                radius,
+                width,
+                ..
+            } => {
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                let stroke = builtin_polygon_stroke(*width);
+                let pen = ExpandedStroke::build(&bez, &stroke);
+                expanded_stroke_ink(&pen, clip)
             }
             _ => Ok(InkExtent::Unknown),
         }

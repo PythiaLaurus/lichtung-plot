@@ -105,5 +105,6 @@ impl LinePattern {
     }
 }
 
+pub(crate) use crate::spec::BuiltinPolygonShape;
 pub use crate::spec::PointShape;
 pub use crate::theme::paint::OpaqueColor;

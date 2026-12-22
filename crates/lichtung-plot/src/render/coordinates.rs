@@ -491,112 +491,173 @@ fn distinct_up_to_three<T: Copy + PartialEq>(values: impl Iterator<Item = T>) ->
     count
 }
 
+/// Compact 16-byte canonical `CssQuantum` point used by center-indexed marker batches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CanonicalPolygon {
-    Triangle([CanonicalPoint; 3]),
-    Quadrilateral([CanonicalPoint; 4]),
+pub(crate) struct QuantumPoint {
+    pub(crate) x: i64,
+    pub(crate) y: i64,
 }
 
-impl CanonicalPolygon {
-    pub(crate) fn as_slice(&self) -> &[CanonicalPoint] {
-        match self {
-            Self::Triangle(points) => points,
-            Self::Quadrilateral(points) => points,
+impl QuantumPoint {
+    pub(crate) const fn canonical(self) -> CanonicalPoint {
+        CanonicalPoint {
+            x: CanonicalCoordinate::from_quanta(self.x),
+            y: CanonicalCoordinate::from_quanta(self.y),
         }
     }
-}
 
-pub(crate) fn canonical_polygons(
-    shape: &crate::style::PointShape,
-    points: &[Point2D],
-    radius: u32,
-) -> Result<Vec<CanonicalPolygon>, Error> {
-    let name = builtin_polygon_name(shape)?;
-    let mut converted = Vec::new();
-    crate::operation::check()?;
-    converted
-        .try_reserve_exact(points.len())
-        .map_err(|error| Error::Render(format!("{name} reservation: {error}").into()))?;
-    for (index, point) in points.iter().copied().enumerate() {
-        converted.push(canonical_polygon(shape, point, radius, index)?);
-    }
-    Ok(converted)
-}
-
-fn builtin_polygon_name(shape: &crate::style::PointShape) -> Result<&'static str, Error> {
-    match shape {
-        crate::style::PointShape::Square => Ok("square"),
-        crate::style::PointShape::Diamond => Ok("diamond"),
-        crate::style::PointShape::TriangleUp => Ok("triangle_up"),
-        crate::style::PointShape::TriangleDown => Ok("triangle_down"),
-        crate::style::PointShape::Circle | crate::style::PointShape::Path(_) => Err(Error::Render(
-            "canonical polygon requires a built-in polygonal point shape".into(),
-        )),
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "geometry queries approximate signed quanta in binary64 CSS pixels"
+    )]
+    pub(crate) fn value(self) -> Point2D {
+        Point2D::new(self.x as f64 / 1024.0, self.y as f64 / 1024.0)
     }
 }
 
-pub(crate) fn canonical_polygon(
-    shape: &crate::style::PointShape,
-    point: Point2D,
-    radius: u32,
-    index: usize,
-) -> Result<CanonicalPolygon, Error> {
-    let name = builtin_polygon_name(shape)?;
-    let vertices = shape
-        .builtin_polygon()
-        .ok_or_else(|| Error::Render("built-in polygon shape has no vertices".into()))?;
-    Ok(match vertices {
-        [a, b, c] => CanonicalPolygon::Triangle(canonical_polygon_vertices(
-            &[*a, *b, *c],
-            point,
-            radius,
-            index,
-            name,
-        )?),
-        [a, b, c, d] => CanonicalPolygon::Quadrilateral(canonical_polygon_vertices(
-            &[*a, *b, *c, *d],
-            point,
-            radius,
-            index,
-            name,
-        )?),
-        _ => {
-            return Err(Error::Render(
-                format!("{name} has unsupported vertex count {}", vertices.len()).into(),
-            ))
-        }
-    })
+/// Translation-invariant canonical vertex offsets (in `CssQuantum` units) for a built-in
+/// polygonal marker shape at a fixed integer radius.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BuiltinPolygonOffsets {
+    offsets: [(i64, i64); 4],
+    len: u8,
+    min_x: i64,
+    max_x: i64,
+    min_y: i64,
+    max_y: i64,
 }
 
-fn canonical_polygon_vertices<const N: usize>(
-    vertices: &[(f64, f64); N],
-    point: Point2D,
-    radius: u32,
-    index: usize,
-    name: &str,
-) -> Result<[CanonicalPoint; N], Error> {
-    let radius = f64::from(radius);
-    let raw = vertices.map(|(x, y)| Point2D::new(point.x + x * radius, point.y + y * radius));
-    let placeholder = CanonicalPoint {
-        x: CanonicalCoordinate::from_quanta(0),
-        y: CanonicalCoordinate::from_quanta(0),
-    };
-    let mut result = [placeholder; N];
-    for i in 0..N {
-        result[i] = CanonicalPoint::from_raw(
-            raw[i],
-            CoordinatePrecision::CssQuantum,
-            format_args!("{name} {index} point {i}"),
-        )?;
-        for j in 0..i {
-            if !same_finite_point(raw[i], raw[j]) && result[i].same_position(result[j]) {
-                return Err(Error::Render(format!(
-                    "{name} {index} distinct points collapse at 1/1024 CSS-pixel coordinate precision"
-                ).into()));
+impl BuiltinPolygonOffsets {
+    const HALF_SQRT_3: f64 = 0.866_025_403_784_438_6;
+
+    /// Exact vertex offsets in math-style bottom-up canvas coordinates (+Y up).
+    pub(crate) fn bottom_up(shape: crate::style::BuiltinPolygonShape, radius: u32) -> Self {
+        let r = i64::from(radius) * 1024;
+        match shape {
+            crate::style::BuiltinPolygonShape::Square => Self {
+                offsets: [(-r, -r), (r, -r), (r, r), (-r, r)],
+                len: 4,
+                min_x: -r,
+                max_x: r,
+                min_y: -r,
+                max_y: r,
+            },
+            crate::style::BuiltinPolygonShape::Diamond => Self {
+                offsets: [(0, r), (r, 0), (0, -r), (-r, 0)],
+                len: 4,
+                min_x: -r,
+                max_x: r,
+                min_y: -r,
+                max_y: r,
+            },
+            crate::style::BuiltinPolygonShape::TriangleUp => {
+                let half_r = i64::from(radius) * 512;
+                let dx = crate::layout::kernel::nearest_spatial_quanta(
+                    Self::HALF_SQRT_3 * f64::from(radius),
+                )
+                .expect("u32 radius fits spatial quanta");
+                Self {
+                    offsets: [(0, r), (-dx, -half_r), (dx, -half_r), (0, 0)],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -half_r,
+                    max_y: r,
+                }
+            }
+            crate::style::BuiltinPolygonShape::TriangleDown => {
+                let half_r = i64::from(radius) * 512;
+                let dx = crate::layout::kernel::nearest_spatial_quanta(
+                    Self::HALF_SQRT_3 * f64::from(radius),
+                )
+                .expect("u32 radius fits spatial quanta");
+                Self {
+                    offsets: [(0, -r), (-dx, half_r), (dx, half_r), (0, 0)],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -r,
+                    max_y: half_r,
+                }
             }
         }
     }
-    Ok(result)
+
+    /// Exact vertex offsets in top-down SVG/page coordinates (+Y down).
+    pub(crate) fn top_down(shape: crate::style::BuiltinPolygonShape, radius: u32) -> Self {
+        Self::bottom_up(shape, radius).inverted_y()
+    }
+
+    pub(crate) const fn inverted_y(self) -> Self {
+        let [a, b, c, d] = self.offsets;
+        Self {
+            offsets: [(a.0, -a.1), (b.0, -b.1), (c.0, -c.1), (d.0, -d.1)],
+            len: self.len,
+            min_x: self.min_x,
+            max_x: self.max_x,
+            min_y: -self.max_y,
+            max_y: -self.min_y,
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[(i64, i64)] {
+        &self.offsets[..usize::from(self.len)]
+    }
+
+    pub(crate) const fn min_x(&self) -> i64 {
+        self.min_x
+    }
+
+    pub(crate) const fn max_x(&self) -> i64 {
+        self.max_x
+    }
+
+    pub(crate) const fn min_y(&self) -> i64 {
+        self.min_y
+    }
+
+    pub(crate) const fn max_y(&self) -> i64 {
+        self.max_y
+    }
+
+    pub(crate) fn check_center(
+        &self,
+        x: i64,
+        y: i64,
+        name: &str,
+        index: usize,
+    ) -> Result<(), Error> {
+        if x.checked_add(self.min_x).is_none()
+            || x.checked_add(self.max_x).is_none()
+            || y.checked_add(self.min_y).is_none()
+            || y.checked_add(self.max_y).is_none()
+        {
+            return Err(Error::Render(
+                format!("{name} {index} exceeds the signed coordinate range").into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn origin_points(&self) -> ([CanonicalPoint; 4], usize) {
+        self.materialize(QuantumPoint { x: 0, y: 0 })
+    }
+
+    pub(crate) fn materialize(&self, center: QuantumPoint) -> ([CanonicalPoint; 4], usize) {
+        let placeholder = CanonicalPoint {
+            x: CanonicalCoordinate::from_quanta(0),
+            y: CanonicalCoordinate::from_quanta(0),
+        };
+        let mut out = [placeholder; 4];
+        let len = usize::from(self.len);
+        for (dst, &(ox, oy)) in out[..len].iter_mut().zip(&self.offsets[..len]) {
+            *dst = CanonicalPoint {
+                x: CanonicalCoordinate::from_quanta(center.x + ox),
+                y: CanonicalCoordinate::from_quanta(center.y + oy),
+            };
+        }
+        (out, len)
+    }
 }
 
 fn normalized_bits(value: f64) -> u64 {

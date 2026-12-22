@@ -17,6 +17,7 @@ pub use bar::{
 };
 pub(crate) use bar::{BarSource, ConfidenceIntervalAlgorithm, ErrorBarKind};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
+pub(crate) use estimate::BuiltinPolygonShape;
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
     PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,

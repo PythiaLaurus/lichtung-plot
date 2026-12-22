@@ -449,10 +449,14 @@ pub(crate) fn path(
 #[derive(Debug, Clone)]
 pub(crate) enum CanonicalMarkers {
     Circles {
-        points: Vec<CanonicalPoint>,
+        points: Vec<coordinates::QuantumPoint>,
         radius: CanonicalCoordinate,
     },
-    Polygons(Vec<coordinates::CanonicalPolygon>),
+    Polygons {
+        points: Vec<coordinates::QuantumPoint>,
+        shape: crate::style::BuiltinPolygonShape,
+        radius: u32,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -467,35 +471,40 @@ impl CanonicalScatter {
         raw: &[Point2D],
         style: &PointStyle,
         height: f64,
-
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
-        let markers = if style.shape.builtin_polygon().is_some() {
-            let mut polygons = storage(raw.len(), stage, "prepared scatter polygons")?;
-            for (index, point) in raw.iter().copied().enumerate() {
-                let polygon =
-                    coordinates::canonical_polygon(&style.shape, point, style.radius, index)?;
-                let inverted = match polygon {
-                    coordinates::CanonicalPolygon::Triangle(mut vertices) => {
-                        for vertex in &mut vertices {
-                            *vertex = vertex.inverted(height)?;
-                        }
-                        coordinates::CanonicalPolygon::Triangle(vertices)
-                    }
-                    coordinates::CanonicalPolygon::Quadrilateral(mut vertices) => {
-                        for vertex in &mut vertices {
-                            *vertex = vertex.inverted(height)?;
-                        }
-                        coordinates::CanonicalPolygon::Quadrilateral(vertices)
-                    }
-                };
-                polygons.push(inverted);
+        let height_quanta = i128::from(crate::layout::kernel::nearest_spatial_quanta(height)?);
+        let invert_y = |y: i64| -> Result<i64, Error> {
+            i64::try_from(height_quanta - i128::from(y))
+                .map_err(|_| Error::Render("inverted coordinate exceeds signed range".into()))
+        };
+        let markers = if let Some(shape) = style.shape.builtin_polygon_shape() {
+            let bottom_up = coordinates::BuiltinPolygonOffsets::bottom_up(shape, style.radius);
+            let top_down = bottom_up.inverted_y();
+            let name = shape.name();
+            let mut points = storage(raw.len(), stage, "prepared scatter polygons")?;
+            for (index, point) in coordinates::canonical_points_iter(raw, name).enumerate() {
+                let point = point?;
+                let (cx, cy) = (point.x.units(), point.y.units());
+                bottom_up.check_center(cx, cy, name, index)?;
+                let cy_top = invert_y(cy)?;
+                top_down.check_center(cx, cy_top, name, index)?;
+                points.push(coordinates::QuantumPoint { x: cx, y: cy_top });
             }
-            CanonicalMarkers::Polygons(polygons)
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius: style.radius,
+            }
         } else {
             let mut points = storage(raw.len(), stage, "prepared scatter points")?;
             for point in coordinates::canonical_points_iter(raw, "scatter") {
-                points.push(point?.inverted(height)?);
+                let point = point?;
+                let (cx, cy) = (point.x.units(), point.y.units());
+                points.push(coordinates::QuantumPoint {
+                    x: cx,
+                    y: invert_y(cy)?,
+                });
             }
             CanonicalMarkers::Circles {
                 points,

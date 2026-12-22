@@ -432,19 +432,27 @@ impl Builder {
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
                 let diameter = 2.0 * radius.value();
-                for point in points {
-                    let path = Path2D::circle(point.x.value(), point.y.value(), radius.value())?;
+                for &point in points {
+                    let pt = point.value();
+                    let path = Path2D::circle(pt.x, pt.y, radius.value())?;
                     emit(path.into(), diameter)?;
                 }
             }
-            CanonicalMarkers::Polygons(polygons) => {
-                for polygon in polygons {
-                    let points = polygon.as_slice();
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            } => {
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                for &point in points {
+                    let (verts, len) = offsets.materialize(point);
+                    let slice = &verts[..len];
                     let mut min_x = f64::INFINITY;
                     let mut max_x = f64::NEG_INFINITY;
                     let mut min_y = f64::INFINITY;
                     let mut max_y = f64::NEG_INFINITY;
-                    for pt in points {
+                    for pt in slice {
                         let x = pt.x.value();
                         let y = pt.y.value();
                         min_x = min_x.min(x);
@@ -453,7 +461,7 @@ impl Builder {
                         max_y = max_y.max(y);
                     }
                     let extent = (max_x - min_x).max(max_y - min_y);
-                    emit(poly(points, true)?, extent)?;
+                    emit(poly(slice, true)?, extent)?;
                 }
             }
         }

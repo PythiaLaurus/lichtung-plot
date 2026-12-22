@@ -922,11 +922,14 @@ fn physical_alignment(anchor: TextAnchor) -> PhysicalTextAlignment {
 pub(crate) fn scatter_bounds(
     points: &[Point2D],
     style: &PointStyle,
-
     mut record: impl FnMut(Option<GeometryBox>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let canonical_points = backend::validate_points(points, "scatter")?;
-    backend::validate_point_style(style)?;
+    if let Err(style_err) = backend::validate_point_style(style) {
+        for point in super::coordinates::canonical_points_iter(points, "scatter") {
+            point?;
+        }
+        return Err(style_err);
+    }
     let outline_width = style
         .outline
         .as_ref()
@@ -938,18 +941,30 @@ pub(crate) fn scatter_bounds(
         })
         .transpose()?
         .unwrap_or(0);
-    if style.shape.builtin_polygon().is_some() {
-        for polygon in backend::validate_polygon_markers(&style.shape, points, style.radius)? {
-            let vertices = polygon.as_slice();
-            let fill = (style.color.get_alpha() > 0.0)
-                .then(|| GeometryBox::from_canonical_points(vertices, 0))
-                .transpose()?
-                .flatten();
-            let stroke = polygon_stroke_bounds(vertices, outline_width)?;
-            record(match (fill, stroke) {
-                (Some(fill), Some(stroke)) => Some(fill.union(stroke)),
-                (fill, stroke) => fill.or(stroke),
-            })?;
+    if let Some(shape) = style.shape.builtin_polygon_shape() {
+        let offsets = super::coordinates::BuiltinPolygonOffsets::bottom_up(shape, style.radius);
+        let batch_half_extents = builtin_polygon_batch_half_extents(
+            offsets,
+            style.color.get_alpha() > 0.0,
+            outline_width,
+        )?;
+        let name = shape.name();
+        for (index, point) in
+            super::coordinates::canonical_points_iter(points, "scatter").enumerate()
+        {
+            let point = point?;
+            let (cx, cy) = (point.x.units(), point.y.units());
+            offsets.check_center(cx, cy, name, index)?;
+            if let Some([min_dx, max_dx, min_dy, max_dy]) = batch_half_extents {
+                let cx2 = 2 * i128::from(cx);
+                let cy2 = 2 * i128::from(cy);
+                record(Some(GeometryBox::from_half_quanta([
+                    cx2 + min_dx,
+                    cx2 + max_dx,
+                    cy2 + min_dy,
+                    cy2 + max_dy,
+                ])?))?;
+            }
         }
     } else {
         let radius = super::coordinates::CanonicalCoordinate::nonnegative_length(
@@ -957,17 +972,55 @@ pub(crate) fn scatter_bounds(
             "scatter radius",
         )?
         .units();
-        for point in canonical_points {
-            if style.color.get_alpha() == 0.0 && outline_width == 0 {
+        let has_ink = style.color.get_alpha() > 0.0 || outline_width > 0;
+        let padding = 2 * i128::from(radius) + i128::from(outline_width);
+        for point in super::coordinates::canonical_points_iter(points, "scatter") {
+            let point = point?;
+            if !has_ink {
                 continue;
             }
-            record(GeometryBox::from_canonical_points(
-                std::slice::from_ref(&point),
-                2 * i128::from(radius) + i128::from(outline_width),
-            )?)?;
+            let cx2 = 2 * i128::from(point.x.units());
+            let cy2 = 2 * i128::from(point.y.units());
+            record(Some(GeometryBox::from_half_quanta([
+                cx2 - padding,
+                cx2 + padding,
+                cy2 - padding,
+                cy2 + padding,
+            ])?))?;
         }
     }
     Ok(())
+}
+
+/// Exact origin-relative half-quanta bounds `[min_dx, max_dx, min_dy, max_dy]`
+/// for one built-in polygonal marker shape at fixed `(radius, outline_width)`.
+fn builtin_polygon_batch_half_extents(
+    offsets: super::coordinates::BuiltinPolygonOffsets,
+    has_fill: bool,
+    outline_width: i64,
+) -> Result<Option<[i128; 4]>, Error> {
+    let fill = has_fill.then_some([
+        2 * i128::from(offsets.min_x()),
+        2 * i128::from(offsets.max_x()),
+        2 * i128::from(offsets.min_y()),
+        2 * i128::from(offsets.max_y()),
+    ]);
+    let stroke = if outline_width > 0 {
+        let (origin, len) = offsets.origin_points();
+        let mut directions = [None; 4];
+        polygon_stroke_half_quanta_edges(&origin[..len], outline_width, &mut directions[..len])?
+    } else {
+        None
+    };
+    Ok(match (fill, stroke) {
+        (Some(f), Some(s)) => Some([
+            f[0].min(s[0]),
+            f[1].max(s[1]),
+            f[2].min(s[2]),
+            f[3].max(s[3]),
+        ]),
+        (fill, stroke) => fill.or(stroke),
+    })
 }
 
 fn line_bounds(
@@ -1341,26 +1394,47 @@ fn polygon_stroke_bounds(
     if stroke_width == 0 || points.len() < 2 {
         return Ok(None);
     }
-    let mut bounds: Option<GeometryBox> = None;
+    let edges = if points.len() <= 4 {
+        let mut stack = [None; 4];
+        polygon_stroke_half_quanta_edges(points, stroke_width, &mut stack[..points.len()])?
+    } else {
+        let mut directions = Vec::new();
+        crate::data::source::reserve_source(&mut directions, points.len())?;
+        directions.resize(points.len(), None);
+        polygon_stroke_half_quanta_edges(points, stroke_width, &mut directions)?
+    };
+    edges.map(GeometryBox::from_half_quanta).transpose()
+}
+
+fn polygon_stroke_half_quanta_edges(
+    points: &[CanonicalPoint],
+    stroke_width: i64,
+    directions: &mut [Option<[StrokeInterval; 2]>],
+) -> Result<Option<[i128; 4]>, Error> {
+    if stroke_width == 0 || points.len() < 2 {
+        return Ok(None);
+    }
+    let mut edges: Option<[i128; 4]> = None;
     let mut include = |point: CanonicalPoint, offset: [StrokeInterval; 2]| -> Result<(), Error> {
         let [left, right] = offset[0].translated(point.x.units(), stroke_width)?;
         let [bottom, top] = offset[1].translated(point.y.units(), stroke_width)?;
-        let next = GeometryBox::from_half_quanta([left, right, bottom, top])?;
-        bounds = Some(bounds.map_or(next, |bounds| bounds.union(next)));
+        edges = Some(match edges {
+            Some([l, r, b, t]) => [l.min(left), r.max(right), b.min(bottom), t.max(top)],
+            None => [left, right, bottom, top],
+        });
         Ok(())
     };
-    let mut directions = Vec::new();
-    crate::data::source::reserve_source(&mut directions, points.len())?;
-    for (start, end) in points
+    for (edge_index, (start, end)) in points
         .iter()
         .copied()
         .zip(points.iter().copied().cycle().skip(1))
         .take(points.len())
+        .enumerate()
     {
         let dx = i128::from(end.x.units()) - i128::from(start.x.units());
         let dy = i128::from(end.y.units()) - i128::from(start.y.units());
         if dx == 0 && dy == 0 {
-            directions.push(None);
+            directions[edge_index] = None;
             continue;
         }
         let direction = if dx == 0 || dy == 0 {
@@ -1379,7 +1453,7 @@ fn polygon_stroke_bounds(
             include(point, normal)?;
             include(point, normal.map(StrokeInterval::neg))?;
         }
-        directions.push(Some(direction));
+        directions[edge_index] = Some(direction);
     }
 
     for index in 0..points.len() {
@@ -1421,7 +1495,7 @@ fn polygon_stroke_bounds(
         }
     }
 
-    Ok(bounds)
+    Ok(edges)
 }
 
 #[cfg(test)]
@@ -1857,6 +1931,110 @@ mod tests {
             Color::rgb(0, 0, 0),
             stroke_width,
         )
+    }
+
+    #[test]
+    fn batch_builtin_polygon_scatter_bounds_match_per_polygon_miter_exact_bits() -> Result<(), Error>
+    {
+        let test_points = [
+            Point2D::new(0.0, 0.0),
+            Point2D::new(13.333_333_333_333_334, -27.875_488_281_25),
+            Point2D::new(2.0_f64.powi(43), -2.0_f64.powi(43)),
+            Point2D::new(-1_024.000_976_562_5, 512.002_929_687_5),
+        ];
+        for shape in [
+            PointShape::Square,
+            PointShape::Diamond,
+            PointShape::TriangleUp,
+            PointShape::TriangleDown,
+        ] {
+            let builtin = shape.builtin_polygon_shape().unwrap();
+            for radius in [1_u32, 3, 4, 9] {
+                let offsets =
+                    super::super::coordinates::BuiltinPolygonOffsets::bottom_up(builtin, radius);
+                for (alpha, width_ratio) in [
+                    (1.0, None),
+                    (1.0, Some(1.0 / (1024.0 * f64::from(radius)))),
+                    (1.0, Some(0.25)),
+                    (0.0, Some(0.375)),
+                    (0.0, None),
+                ] {
+                    let style = PointStyle {
+                        color: Color::rgb(10, 20, 30).with_alpha(alpha),
+                        radius,
+                        outline: width_ratio.map(|ratio| backend::PointOutline {
+                            color: Color::rgb(0, 0, 0),
+                            width_ratio: crate::theme::RelativeSpacing::new(ratio).unwrap(),
+                        }),
+                        shape: shape.clone(),
+                    };
+                    let outline_width = style
+                        .outline
+                        .as_ref()
+                        .map(|outline| {
+                            outline
+                                .width_for_radius(radius)
+                                .map(super::super::coordinates::CanonicalCoordinate::units)
+                        })
+                        .transpose()?
+                        .unwrap_or(0);
+                    let mut batch = Vec::new();
+                    scatter_bounds(&test_points, &style, |bounds| {
+                        if let Some(bounds) = bounds {
+                            batch.push(bounds);
+                        }
+                        Ok(())
+                    })?;
+                    let mut expected = Vec::new();
+                    for point in
+                        super::super::coordinates::canonical_points_iter(&test_points, "scatter")
+                    {
+                        let point = point?;
+                        let center = super::super::coordinates::QuantumPoint {
+                            x: point.x.units(),
+                            y: point.y.units(),
+                        };
+                        let (verts, len) = offsets.materialize(center);
+                        let slice = &verts[..len];
+                        let fill = (alpha > 0.0)
+                            .then(|| GeometryBox::from_canonical_points(slice, 0))
+                            .transpose()?
+                            .flatten();
+                        let stroke = polygon_stroke_bounds(slice, outline_width)?;
+                        if let Some(bounds) = match (fill, stroke) {
+                            (Some(f), Some(s)) => Some(f.union(s)),
+                            (f, s) => f.or(s),
+                        } {
+                            expected.push(bounds);
+                        }
+                    }
+                    assert_eq!(batch.len(), expected.len(), "{shape:?} r={radius}");
+                    for (got, want) in batch.iter().zip(&expected) {
+                        assert_eq!(
+                            got.left.to_bits(),
+                            want.left.to_bits(),
+                            "{shape:?} r={radius}"
+                        );
+                        assert_eq!(
+                            got.right.to_bits(),
+                            want.right.to_bits(),
+                            "{shape:?} r={radius}"
+                        );
+                        assert_eq!(
+                            got.bottom.to_bits(),
+                            want.bottom.to_bits(),
+                            "{shape:?} r={radius}"
+                        );
+                        assert_eq!(
+                            got.top.to_bits(),
+                            want.top.to_bits(),
+                            "{shape:?} r={radius}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]
