@@ -5,8 +5,8 @@
 mod output;
 
 use lichtung_plot::{
-    coordinates::CategoryLabelSelection, formatting::Labels, plots::BarInput, Canvas,
-    CategoryValues, NumericValues, Plot,
+    coordinates::CategoryLabelSelection, formatting::Labels, Canvas, CategoryValues, NumericValues,
+    Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {
@@ -25,9 +25,11 @@ fn main() -> lichtung_plot::Result<()> {
         "November",
         "December",
     ];
-    let bars = Plot::bar(
-        CategoryValues::new("month", months)?,
-        BarInput::estimates(NumericValues::new("value", [1.0; 12])),
+    let month_categories = CategoryValues::new("month", months)?;
+    let bars = Plot::stacked_bar(
+        month_categories.clone(),
+        NumericValues::new("value", [1.0; 12]),
+        month_categories,
     )
     .labels(Labels::raw())
     .x_category_labels(CategoryLabelSelection::every(2)?)
