@@ -301,20 +301,55 @@ pub(crate) fn at(
     if instructions.is_some_and(|request| {
         request.rotation_mode == Some(crate::text::TextRotationMode::AlignAfterRotation)
     }) {
-        let bounds = logical_bounds(placement, plan)?;
-        let x = bounds.x0 + anchor.horizontal.get() * bounds.width();
-        let y = match anchor.vertical {
-            VerticalAnchor::Fraction(fraction) => bounds.y1 - fraction.get() * bounds.height(),
-            _ => reference.y - screen.1,
-        };
-        placement.position.x += reference.x + screen.0 - x;
-        placement.position.y += reference.y - screen.1 - y;
+        placement.position = align_after_rotation(placement, plan, reference, anchor, screen)?;
     }
     Ok(placement)
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "local rotated-alignment offsets are bounded canonical CSS quanta"
+)]
+fn align_after_rotation(
+    placement: PlannedTextPlacement,
+    plan: &ResolvedTextPlan,
+    reference: Point2D,
+    anchor: TextAnchor,
+    screen: (f64, f64),
+) -> Result<Point2D, Error> {
+    let local = PlannedTextPlacement {
+        position: Point2D::new(0.0, 0.0),
+        ..placement
+    };
+    let bounds = logical_bounds(local, plan)?;
+    let dx = crate::layout::kernel::nearest_spatial_quanta(
+        screen.0 - (bounds.x0 + anchor.horizontal.get() * bounds.width()),
+    )? as f64
+        / 1024.0;
+    let y = if let VerticalAnchor::Fraction(fraction) = anchor.vertical {
+        let dy = crate::layout::kernel::nearest_spatial_quanta(
+            -screen.1 - (bounds.y1 - fraction.get() * bounds.height()),
+        )? as f64
+            / 1024.0;
+        reference.y + dy
+    } else {
+        placement.position.y
+    };
+    Ok(crate::render::coordinates::canonical_text(
+        Point2D::new(reference.x + dx, y),
+        placement.rotation,
+        crate::render::coordinates::CoordinatePrecision::CssQuantum,
+    )?
+    .position
+    .value())
+}
+
 /// Keep visible glyphs centered along the spine. The perpendicular
 /// placement, including the shared baseline across a row, stays unchanged.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "local tick-centering offsets are bounded canonical CSS quanta"
+)]
 pub(crate) fn center_tick_ink(
     placement: &mut PlannedTextPlacement,
     plan: &ResolvedTextPlan,
@@ -327,29 +362,53 @@ pub(crate) fn center_tick_ink(
     }) {
         return;
     }
-    if placement.rotation != 0. {
-        if let Ok(bounds) = footprint(*placement, plan) {
-            if horizontal {
-                placement.position.x += coordinate - f64::midpoint(bounds.x0, bounds.x1);
-            } else {
-                placement.position.y += coordinate - f64::midpoint(bounds.y0, bounds.y1);
-            }
-        }
-        return;
-    }
-    if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
-        plan,
-        placement.position,
-        placement.anchor,
-        placement.rotation,
-        placement.origin,
-        placement.reverse_lines,
-    ) {
+    // Center in local coordinates around `coordinate` so odd-quantum extents
+    // round independently of page-coordinate parity.
+    let local_coord = if horizontal {
+        placement.position.x - coordinate
+    } else {
+        placement.position.y - coordinate
+    };
+    let mut local = *placement;
+    local.position = if horizontal {
+        Point2D::new(local_coord, 0.0)
+    } else {
+        Point2D::new(0.0, local_coord)
+    };
+    let delta = if placement.rotation == 0. {
+        let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
+            plan,
+            local.position,
+            local.anchor,
+            local.rotation,
+            local.origin,
+            local.reverse_lines,
+        ) else {
+            return;
+        };
         if horizontal {
-            placement.position.x += coordinate - f64::midpoint(ink.left, ink.right);
+            -f64::midpoint(ink.left, ink.right)
         } else {
-            placement.position.y += coordinate - f64::midpoint(ink.bottom, ink.top);
+            -f64::midpoint(ink.bottom, ink.top)
         }
+    } else {
+        let Ok(bounds) = footprint(local, plan) else {
+            return;
+        };
+        if horizontal {
+            -f64::midpoint(bounds.x0, bounds.x1)
+        } else {
+            -f64::midpoint(bounds.y0, bounds.y1)
+        }
+    };
+    let Ok(quanta) = crate::layout::kernel::nearest_spatial_quanta(local_coord + delta) else {
+        return;
+    };
+    let centered = quanta as f64 / 1024.0;
+    if horizontal {
+        placement.position.x = coordinate + centered;
+    } else {
+        placement.position.y = coordinate + centered;
     }
 }
 
@@ -519,5 +578,107 @@ fn corner_anchors_keep_odd_sized_blocks_on_the_requested_edges() -> crate::Resul
     assert_eq!(Point2D::new(top.x0, top.y1), point);
     assert_eq!(Point2D::new(bottom.x1, bottom.y0), point);
     assert_eq!(place(TextAnchor::center())?.position, point);
+    Ok(())
+}
+
+#[test]
+fn center_tick_ink_and_align_after_rotation_ignore_page_coordinate_parity() -> crate::Result<()> {
+    let mut plan = super::tests::plan("A", i64::MAX, super::PhysicalTextAlignment::Center);
+    {
+        let content = plan.payload_mut_for_test();
+        content.width_quanta |= 1;
+        content.height_quanta |= 1;
+        let ink = content.lines[0].ink_quanta.as_mut().expect("ink bounds");
+        ink.right += i64::from((ink.right - ink.left) & 1 == 0);
+        ink.top += i64::from((ink.top - ink.bottom) & 1 == 0);
+    }
+    let (even, odd) = (40.0, 40.0 + 1.0 / 1024.0);
+    let snap = |mut p: PlannedTextPlacement| -> crate::Result<PlannedTextPlacement> {
+        p.position = crate::render::coordinates::canonical_text(
+            p.position,
+            p.rotation,
+            crate::render::coordinates::CoordinatePrecision::CssQuantum,
+        )?
+        .position
+        .value();
+        Ok(p)
+    };
+    let overhang = |p: PlannedTextPlacement, horizontal: bool, coord: f64| -> (f64, f64) {
+        let b = if p.rotation == 0.0 {
+            let r = crate::render::geometry::planned_text_ink_bounds(
+                &plan,
+                p.position,
+                p.anchor,
+                p.rotation,
+                p.origin,
+                p.reverse_lines,
+            )
+            .expect("unrotated ink");
+            (r.left, r.right, r.bottom, r.top)
+        } else {
+            let r = footprint(p, &plan).expect("rotated footprint");
+            (r.x0, r.x1, r.y0, r.y1)
+        };
+        if horizontal {
+            (coord - b.0, b.1 - coord)
+        } else {
+            (coord - b.2, b.3 - coord)
+        }
+    };
+
+    for rotation in [0.0, 90.0] {
+        for horizontal in [false, true] {
+            let anchor = if horizontal {
+                TextAnchor::center()
+            } else {
+                TextAnchor::center_right()
+            };
+            let mut local = at(&plan, Point2D::new(0.0, 0.0), anchor, rotation, false, None)?;
+            center_tick_ink(&mut local, &plan, horizontal, 0.0);
+            let shifted = |coord: f64| -> crate::Result<(f64, f64)> {
+                let mut p = local;
+                if horizontal {
+                    p.position.x += coord;
+                } else {
+                    p.position.y += coord;
+                }
+                Ok(overhang(snap(p)?, horizontal, coord))
+            };
+            assert_eq!(shifted(even)?, shifted(odd)?);
+
+            let direct = |coord: f64| -> crate::Result<(f64, f64)> {
+                let pos = if horizontal {
+                    Point2D::new(coord, 12.0)
+                } else {
+                    Point2D::new(12.0, coord)
+                };
+                let mut p = at(&plan, pos, anchor, rotation, false, None)?;
+                center_tick_ink(&mut p, &plan, horizontal, coord);
+                Ok(overhang(snap(p)?, horizontal, coord))
+            };
+            assert_eq!(direct(even)?, direct(odd)?);
+        }
+    }
+
+    let layout = crate::text::TextLayout::default()
+        .rotation(crate::text::TextRotation::degrees(90.0)?)
+        .anchor(TextAnchor::center())
+        .rotation_mode(crate::text::TextRotationMode::AlignAfterRotation);
+    let aligned_plan = plan.with_request(Some(&layout));
+    let local = at(
+        &aligned_plan,
+        Point2D::new(0.0, 0.0),
+        TextAnchor::center(),
+        0.0,
+        false,
+        None,
+    )?;
+    let aligned = |coord: f64| -> crate::Result<(f64, f64)> {
+        let mut p = local;
+        p.position.y += coord;
+        let b = logical_bounds(snap(p)?, &aligned_plan)?;
+        Ok((coord - b.y0, b.y1 - coord))
+    };
+    assert_eq!(aligned(even)?, aligned(odd)?);
     Ok(())
 }

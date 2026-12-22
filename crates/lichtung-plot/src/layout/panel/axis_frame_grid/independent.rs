@@ -1527,6 +1527,16 @@ impl AxisPanelPlan {
         Ok(bands)
     }
 
+    /// Retain measured reserves on both exposed parallel ends so an automatic
+    /// locator cannot oscillate between overhanging and interior tick lattices.
+    pub(crate) fn endpoint_band(&self, bands: [f64; 4]) -> [f64; 4] {
+        if self.edge.is_horizontal() {
+            [bands[0], bands[1], 0.0, 0.0]
+        } else {
+            [0.0, 0.0, bands[2], bands[3]]
+        }
+    }
+
     /// Reject a frozen borrowed axis whose visible major/minor labels overlap
     /// along the axis direction in the assigned span.
     pub(super) fn validate_borrowed_label_spacing(

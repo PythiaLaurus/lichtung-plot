@@ -811,6 +811,26 @@ impl FeedbackRound {
         Self::axis_allocation(&self.state.next, target).map(|value| value as f64 / 1024.0)
     }
 
+    fn request_axis_gutters_with_envelope(
+        &mut self,
+        source: &ComponentAddress,
+        target: &ComponentAddress,
+        values: [f64; 4],
+        automatic_height: bool,
+        mut envelope: [f64; 4],
+    ) -> Result<Option<FeedbackRequestId>, Error> {
+        let measured = self.request_insets(source, target, FeedbackKind::AxisGutter, values)?;
+        if automatic_height {
+            envelope[0] = envelope[0].max(values[0]);
+            envelope[1] = envelope[1].max(values[1]);
+        }
+        if envelope.iter().all(|&extent| extent == 0.0) {
+            return Ok(measured);
+        }
+        let envelope = self.request_insets(source, target, FeedbackKind::AxisEnvelope, envelope)?;
+        Ok(measured.or(envelope))
+    }
+
     /// A different span can select a different numeric or time lattice.
     /// Retain only the exposed sides of that measured band. The actual axis
     /// gutter is still replaced, and the next locator gets the allocated span.
@@ -821,13 +841,26 @@ impl FeedbackRound {
         automatic_height: bool,
         axes: Option<&crate::layout::AxisSystemPlan>,
     ) -> Result<Option<FeedbackRequestId>, Error> {
-        let measured = self.request_axis_gutters(target, target, values, automatic_height)?;
         let band = axes.map_or([0.0; 4], |axes| axes.endpoint_band(values));
-        if band.iter().all(|&extent| extent == 0.0) {
-            return Ok(measured);
-        }
-        let envelope = self.request_insets(target, target, FeedbackKind::AxisEnvelope, band)?;
-        Ok(measured.or(envelope))
+        self.request_axis_gutters_with_envelope(target, target, values, automatic_height, band)
+    }
+
+    /// Independent axis panels own their parallel endpoint overhangs just like
+    /// coordinate plot frames; retain those exposed sides in `AxisEnvelope`.
+    pub(crate) fn request_axis_panel_gutters(
+        &mut self,
+        target: &ComponentAddress,
+        values: [f64; 4],
+        automatic_height: bool,
+        axis: &crate::layout::panel::AxisPanelPlan,
+    ) -> Result<Option<FeedbackRequestId>, Error> {
+        self.request_axis_gutters_with_envelope(
+            target,
+            target,
+            values,
+            automatic_height,
+            axis.endpoint_band(values),
+        )
     }
 
     /// Publish the current measured gutter separately from the horizontal band
@@ -842,18 +875,7 @@ impl FeedbackRound {
         values: [f64; 4],
         automatic_height: bool,
     ) -> Result<Option<FeedbackRequestId>, Error> {
-        let measured = self.request_insets(source, target, FeedbackKind::AxisGutter, values)?;
-        if automatic_height {
-            let envelope = self.request_insets(
-                source,
-                target,
-                FeedbackKind::AxisEnvelope,
-                [values[0], values[1], 0.0, 0.0],
-            )?;
-            Ok(measured.or(envelope))
-        } else {
-            Ok(measured)
-        }
+        self.request_axis_gutters_with_envelope(source, target, values, automatic_height, [0.0; 4])
     }
 
     pub(crate) fn request_insets(
