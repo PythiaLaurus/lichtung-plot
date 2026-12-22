@@ -208,13 +208,22 @@ impl GradientLengths {
         self.heatmap_fraction
     }
     /// Set an independent positive colorbar thickness in label em.
-    pub fn thickness(self, value: Option<RelativeSpacing>) -> Result<Self> {
-        Self::from_parts(self.minimum, self.preferred, value, self.heatmap_fraction)
+    ///
+    /// Accepts [`RelativeSpacing`], `Some(RelativeSpacing)`, or `None` (default 1 em).
+    pub fn thickness(self, value: impl Into<Option<RelativeSpacing>>) -> Result<Self> {
+        Self::from_parts(
+            self.minimum,
+            self.preferred,
+            value.into(),
+            self.heatmap_fraction,
+        )
     }
     /// Match a single heatmap's height (1), center a shorter bar (0 < f < 1),
     /// or use the compact preferred length (None). Label minima still apply.
-    pub fn heatmap_fraction(self, value: Option<f64>) -> Result<Self> {
-        Self::from_parts(self.minimum, self.preferred, self.thickness, value)
+    ///
+    /// Accepts `f64`, `Some(f64)`, or `None`.
+    pub fn heatmap_fraction(self, value: impl Into<Option<f64>>) -> Result<Self> {
+        Self::from_parts(self.minimum, self.preferred, self.thickness, value.into())
     }
     /// Replace minimum, preserving the positive ordered length invariant.
     pub fn minimum(self, minimum: RelativeSpacing) -> Result<Self> {
@@ -282,8 +291,10 @@ impl LegendFrameTheme {
         Self::new(fill, self.outline, self.radius)
     }
     /// Replace only the optional independent outline.
-    pub fn outline(self, outline: Option<OutlineTheme>) -> Result<Self> {
-        Self::new(self.fill, outline, self.radius)
+    ///
+    /// Accepts [`OutlineTheme`], `Some(OutlineTheme)`, or `None` to omit the outline.
+    pub fn outline(self, outline: impl Into<Option<OutlineTheme>>) -> Result<Self> {
+        Self::new(self.fill, outline.into(), self.radius)
     }
     /// Replace only the nonnegative local corner-radius relationship.
     pub fn radius(self, radius: RelativeSpacing) -> Result<Self> {
@@ -374,9 +385,14 @@ impl LegendTheme {
     pub fn get_colorbar_tick_direction(&self) -> Option<super::TickDirection> {
         self.colorbar_tick_direction
     }
-    /// Set colorbar tick direction or omit just the strokes with None.
-    pub fn colorbar_tick_direction(mut self, value: Option<super::TickDirection>) -> Result<Self> {
-        self.colorbar_tick_direction = value;
+    /// Set colorbar tick direction or omit just the strokes with `None`.
+    ///
+    /// Accepts [`super::TickDirection`], `Some(TickDirection)`, or `None`.
+    pub fn colorbar_tick_direction(
+        mut self,
+        value: impl Into<Option<super::TickDirection>>,
+    ) -> Result<Self> {
+        self.colorbar_tick_direction = value.into();
         Ok(self)
     }
     /// Borrow the Canvas-owned shared-guide gap relationship.
@@ -402,11 +418,13 @@ impl LegendTheme {
         )
     }
     /// Replace only the optional guide-container appearance.
-    pub fn frame(self, frame: Option<LegendFrameTheme>) -> Result<Self> {
+    ///
+    /// Accepts [`LegendFrameTheme`], `Some(LegendFrameTheme)`, or `None` to omit the frame.
+    pub fn frame(self, frame: impl Into<Option<LegendFrameTheme>>) -> Result<Self> {
         Self::from_parts(
             self.spacing,
             self.gradient_lengths,
-            frame,
+            frame.into(),
             self.colorbar_tick_direction,
         )
     }

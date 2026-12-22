@@ -139,6 +139,12 @@ impl TryFrom<f64> for AlphaEncoding {
     }
 }
 
+impl From<AlphaValues> for AlphaEncoding {
+    fn from(values: AlphaValues) -> Self {
+        Self::observations(values)
+    }
+}
+
 impl AlphaEncoding {
     /// Reset a target to its independently owned normal role/exact paint alpha.
     #[must_use]

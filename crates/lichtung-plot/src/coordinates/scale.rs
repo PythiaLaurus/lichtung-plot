@@ -1373,9 +1373,11 @@ impl MinorTicks {
     }
 
     /// Attach or clear an explicit [`NumericFormat`] (shares the same slot as `*_minor_tick_format`).
+    ///
+    /// Accepts [`NumericFormat`], `Some(NumericFormat)`, or `None` to clear.
     #[must_use]
-    pub fn format(mut self, format: Option<NumericFormat>) -> Self {
-        self.format = format.map(Arc::new);
+    pub fn format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.format = format.into().map(Arc::new);
         self
     }
 

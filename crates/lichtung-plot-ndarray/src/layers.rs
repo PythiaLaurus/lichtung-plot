@@ -606,27 +606,34 @@ impl<'source> LayerAdapter<'source> {
     }
 
     /// Bind horizontal target axis reference.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] or [`crate::coordinates::AxisSide`].
     pub fn x_axis(
         mut self,
-        axis: crate::coordinates::AxisRef,
+        axis: impl Into<crate::coordinates::AxisRef>,
     ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.x_axis(axis)?;
         Ok(self)
     }
 
     /// Bind vertical target axis reference.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] or [`crate::coordinates::AxisSide`].
     pub fn y_axis(
         mut self,
-        axis: crate::coordinates::AxisRef,
+        axis: impl Into<crate::coordinates::AxisRef>,
     ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.y_axis(axis)?;
         Ok(self)
     }
 
     /// Set layer-level point color channel.
+    ///
+    /// Accepts [`crate::scales::ColorChannel`], [`crate::Color`], `Vec<Color>`,
+    /// [`crate::NumericValues`], or [`crate::CategoryValues`].
     pub fn point_color(
         mut self,
-        channel: crate::scales::ColorChannel,
+        channel: impl Into<crate::scales::ColorChannel>,
     ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.point_color(channel)?;
         Ok(self)

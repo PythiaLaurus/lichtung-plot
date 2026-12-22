@@ -725,8 +725,11 @@ impl ComponentColorScale {
     }
 
     /// Set missing-tuple color (always takes priority over `outside`).
+    ///
+    /// Accepts [`Color`], `Some(Color)`, or `None` to clear.
     #[must_use]
-    pub fn missing(mut self, value: Option<Color>) -> Self {
+    pub fn missing(mut self, value: impl Into<Option<Color>>) -> Self {
+        let value = value.into();
         match self.kind.as_mut() {
             ComponentScaleKind::Table { missing, .. }
             | ComponentScaleKind::Combine { missing, .. } => *missing = value,

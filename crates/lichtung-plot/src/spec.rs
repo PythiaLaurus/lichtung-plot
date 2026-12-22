@@ -755,6 +755,12 @@ impl LegendPolicy {
     }
 }
 
+impl From<LegendPosition> for LegendPolicy {
+    fn from(position: LegendPosition) -> Self {
+        Self::Visible(position)
+    }
+}
+
 macro_rules! define_plot_kinds {
     ($($variant:ident => $documentation:literal),+ $(,)?) => {
         /// Which plot type a [`crate::Plot`] will produce.

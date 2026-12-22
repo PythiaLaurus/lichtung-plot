@@ -1103,20 +1103,31 @@ impl Layer {
         Ok(self)
     }
 
-    /// Target a specific horizontal axis (`AxisRef::X` or secondary).
-    pub fn x_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
-        self.authored_mut()?.x_axis = Some(axis);
+    /// Target a specific horizontal axis.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] (e.g. `AxisRef::X`, `AxisRef::secondary(...)`)
+    /// or [`crate::coordinates::AxisSide`] (shorthand for `AxisRef::secondary(side, 0)`).
+    pub fn x_axis(mut self, axis: impl Into<crate::coordinates::AxisRef>) -> Result<Self> {
+        self.authored_mut()?.x_axis = Some(axis.into());
         Ok(self)
     }
 
-    /// Target a specific vertical axis (`AxisRef::Y` or secondary).
-    pub fn y_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
-        self.authored_mut()?.y_axis = Some(axis);
+    /// Target a specific vertical axis.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] (e.g. `AxisRef::Y`, `AxisRef::secondary(...)`)
+    /// or [`crate::coordinates::AxisSide`] (shorthand for `AxisRef::secondary(side, 0)`).
+    pub fn y_axis(mut self, axis: impl Into<crate::coordinates::AxisRef>) -> Result<Self> {
+        self.authored_mut()?.y_axis = Some(axis.into());
         Ok(self)
     }
 
     /// Set layer-level point color channel.
-    pub fn point_color(mut self, channel: crate::scales::ColorChannel) -> Result<Self> {
+    ///
+    /// Accepts [`crate::scales::ColorChannel`], [`crate::Color`] (fixed paint),
+    /// `Vec<Color>` (per-row literal paints), [`crate::NumericValues`] (continuous numeric mapping),
+    /// or [`crate::CategoryValues`] (categorical mapping).
+    pub fn point_color(mut self, channel: impl Into<crate::scales::ColorChannel>) -> Result<Self> {
+        let channel = channel.into();
         let layer = self.authored_mut()?;
         match &channel {
             crate::scales::ColorChannel::Fixed(_) => {}

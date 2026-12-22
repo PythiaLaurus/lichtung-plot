@@ -285,7 +285,11 @@ impl Axis {
 
     /// Borrow one placed panel's effective axis in a [`Canvas`](crate::Canvas).
     ///
-    /// Pass an anchor name, a zero-based `(row, column)`, or an actual [`PanelPath`].
+    /// `path` accepts [`PanelPath`], `&PanelPath`, `(row, column)` (`(usize, usize)`),
+    /// `&str`, or `String` panel name.
+    /// `axis` accepts [`AxisRef`] (e.g. `AxisRef::X`, `AxisRef::Y`, `AxisRef::secondary(...)`)
+    /// or [`AxisSide`] (shorthand for `AxisRef::secondary(side, 0)`).
+    ///
     /// Resolution runs on each Canvas layout, so the source panel may be placed later
     /// or replaced. Borrowing reuses the source's selected domain, scale, direction,
     /// breaks, units, title, and major/minor ticks without removing or altering the
@@ -293,7 +297,8 @@ impl Axis {
     /// the empty path borrows from that Plot itself. Other paths start at
     /// the Canvas level containing the Plot.
     #[must_use]
-    pub fn from_panel(path: impl Into<PanelPath>, axis: AxisRef) -> Self {
+    pub fn from_panel(path: impl Into<PanelPath>, axis: impl Into<AxisRef>) -> Self {
+        let axis = axis.into();
         let side = match &axis {
             AxisRef::X | AxisRef::Floating(_) => AxisSide::Bottom,
             AxisRef::Y => AxisSide::Left,

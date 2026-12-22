@@ -88,6 +88,30 @@ pub enum LayerKey {
     Label(Text),
 }
 
+impl From<Text> for LayerKey {
+    fn from(text: Text) -> Self {
+        Self::Label(text)
+    }
+}
+
+impl From<&str> for LayerKey {
+    fn from(text: &str) -> Self {
+        Self::Label(Text::from(text))
+    }
+}
+
+impl From<String> for LayerKey {
+    fn from(text: String) -> Self {
+        Self::Label(Text::from(text))
+    }
+}
+
+impl From<&String> for LayerKey {
+    fn from(text: &String) -> Self {
+        Self::Label(Text::from(text.as_str()))
+    }
+}
+
 /// Explicit target panel selection for overlays, added layers, guides, and `axis_in` (`B04`).
 ///
 /// Crucially, [`ViewTarget::Each`] (`target="all"` in Python) explicitly broadcasts
@@ -118,12 +142,17 @@ impl ViewTarget {
     }
 
     /// Target one explicit panel path.
+    ///
+    /// Accepts [`PanelPath`], `&PanelPath`, `(row, column)` (`(usize, usize)`),
+    /// `&str`, or `String` panel name.
     #[must_use]
-    pub fn panel(path: PanelPath) -> Self {
-        Self::Members(vec![path])
+    pub fn panel(path: impl Into<PanelPath>) -> Self {
+        Self::Members(vec![path.into()])
     }
 
     /// Target a non-empty list of explicit panel paths.
+    ///
+    /// Accepts any iterator yielding [`PanelPath`] values (e.g. a `Vec<PanelPath>` or array).
     pub fn members(paths: impl IntoIterator<Item = PanelPath>) -> Result<Self> {
         let list = crate::data::source::collect_source(paths.into_iter().map(Ok))?;
         if list.is_empty() {
@@ -242,7 +271,11 @@ impl Overlay {
 
     /// Select one explicit sub-panel from a faceted or composite overlaid source plot
     /// (facet cell, `Marginal` region, `Matrix` variable pair, or faceted composite path).
-    pub fn source_panel(mut self, path: PanelPath) -> Self {
+    ///
+    /// Accepts [`PanelPath`], `&PanelPath`, `(row, column)` (`(usize, usize)`),
+    /// `&str`, or `String` panel name.
+    pub fn source_panel(mut self, path: impl Into<PanelPath>) -> Self {
+        let path = path.into();
         match path.steps() {
             [PanelStep::Facet(cell)] => {
                 self.source_view = Some(cell.clone());
@@ -299,8 +332,11 @@ impl Overlay {
 
     /// Override the source key on attachment. Omitting this option inherits the
     /// source series request; explicit `Auto` resets it to automatic mappings.
-    pub fn key(mut self, key: LayerKey) -> Self {
-        self.key = Some(key);
+    ///
+    /// Accepts [`LayerKey`] (`Auto`, `Hidden`, `Label(...)`), [`Text`], `&str`,
+    /// `String`, or `&String` (converted to `LayerKey::Label(...)`).
+    pub fn key(mut self, key: impl Into<LayerKey>) -> Self {
+        self.key = Some(key.into());
         self
     }
 

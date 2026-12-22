@@ -836,8 +836,11 @@ impl AxisOptions {
     }
 
     /// Set or clear major tick formatter.
+    ///
+    /// Accepts [`NumericFormat`], `Some(NumericFormat)`, or `None` to clear.
     #[must_use]
-    pub fn format(mut self, format: Option<NumericFormat>) -> Self {
+    pub fn format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        let format = format.into();
         self.patch.format_clear = format.is_none();
         self.format = format.map(Arc::new);
         self
@@ -859,8 +862,11 @@ impl AxisOptions {
     }
 
     /// Set or clear minor tick formatter.
+    ///
+    /// Accepts [`NumericFormat`], `Some(NumericFormat)`, or `None` to clear.
     #[must_use]
-    pub fn minor_format(mut self, format: Option<NumericFormat>) -> Self {
+    pub fn minor_format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        let format = format.into();
         self.patch.minor_format_clear = format.is_none();
         self.minor_ticks.format = format.map(Arc::new);
         self
@@ -1368,9 +1374,11 @@ impl SecondaryAxis {
     }
 
     /// Set or clear major tick numeric format.
+    ///
+    /// Accepts [`NumericFormat`], `Some(NumericFormat)`, or `None` to clear.
     #[must_use]
-    pub fn format(mut self, format: Option<NumericFormat>) -> Self {
-        self.options.format = format.map(Arc::new);
+    pub fn format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.options.format = format.into().map(Arc::new);
         self
     }
 

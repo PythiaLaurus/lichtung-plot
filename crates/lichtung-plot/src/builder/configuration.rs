@@ -912,6 +912,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Replace the complete categorical palette/map selection for active raw identities.
+    ///
+    /// Accepts [`crate::scales::CategoricalColorScale`], [`crate::scales::QualitativePalette`],
+    /// or [`crate::scales::CategoricalColorMap`].
     #[must_use]
     ///
     /// The retired map-only setter is unavailable:
@@ -934,15 +937,21 @@ impl<K: crate::kind::Marker> Plot<K> {
     ///     let _ = plot.categorical_color_scale(scale);
     /// }
     /// ```
-    pub fn categorical_color_scale(mut self, scale: crate::scales::CategoricalColorScale) -> Self
+    pub fn categorical_color_scale(
+        mut self,
+        scale: impl Into<crate::scales::CategoricalColorScale>,
+    ) -> Self
     where
         K: crate::kind::CategoricalScale,
     {
-        self.description.payload_mut().categorical_color_scale = Some(scale);
+        self.description.payload_mut().categorical_color_scale = Some(scale.into());
         self
     }
 
     /// Replace the complete continuous kind, optional gradient and optional exact domain.
+    ///
+    /// Accepts [`crate::scales::ContinuousColorScale`] or [`crate::scales::SequentialGradient`]
+    /// (equivalent to `ContinuousColorScale::sequential(gradient, None)`).
     #[must_use]
     ///
     /// Exact limits belong to the complete typed selection:
@@ -964,11 +973,14 @@ impl<K: crate::kind::Marker> Plot<K> {
     ///     let _ = plot.x_scale(scale);
     /// }
     /// ```
-    pub fn continuous_color_scale(mut self, scale: crate::scales::ContinuousColorScale) -> Self
+    pub fn continuous_color_scale(
+        mut self,
+        scale: impl Into<crate::scales::ContinuousColorScale>,
+    ) -> Self
     where
         K: crate::kind::ContinuousColor,
     {
-        self.description.payload_mut().continuous_color_scale = Some(scale);
+        self.description.payload_mut().continuous_color_scale = Some(scale.into());
         self.description.capture_color_reference();
         self
     }
@@ -1159,15 +1171,19 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Replace the whole-series legend entry for a Scatter or an ordinary Line.
+    ///
+    /// Accepts [`crate::elements::LayerKey`] (`Auto`, `Hidden`, `Label(...)`),
+    /// [`crate::Text`], `&str`, `String`, or `&String` (converted to `LayerKey::Label(...)`).
+    ///
     /// `Label` adds one key alongside mapped guides and independent point layers.
     /// `Hidden` suppresses that entry; `Auto` restores automatic guides.
     /// An explicit [`crate::elements::Overlay::key`] replaces this request on attachment.
     #[must_use]
-    pub fn series_key(mut self, key: crate::elements::LayerKey) -> Self
+    pub fn series_key(mut self, key: impl Into<crate::elements::LayerKey>) -> Self
     where
         K: crate::kind::SeriesKey,
     {
-        self.description.payload_mut().series_key = key;
+        self.description.payload_mut().series_key = key.into();
         self
     }
 
@@ -1181,15 +1197,18 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Set the legend visibility and placement policy.
     ///
+    /// Accepts [`LegendPolicy`] (`Automatic`, `Hidden`, `Visible(...)`) or
+    /// [`crate::guides::LegendPosition`] directly (equivalent to `LegendPolicy::Visible(position)`).
+    ///
     /// Native Heatmap/Beeswarm keep their right guide track and Matrix its trailing
     /// grid track; Hidden suppresses their guide. Standard panels use the selected
     /// inside/outside edge. All exact families can explain declared data alpha.
     #[must_use]
-    pub fn legend(mut self, policy: LegendPolicy) -> Self
+    pub fn legend(mut self, policy: impl Into<LegendPolicy>) -> Self
     where
         K: crate::kind::Legend,
     {
-        self.description.payload_mut().legend_policy = policy;
+        self.description.payload_mut().legend_policy = policy.into();
         self
     }
 
@@ -2438,9 +2457,13 @@ impl Plot<crate::kind::Scatter> {
     }
 
     /// Encode scatter point colors (`Fixed`, per-row `Literal`, `Numeric`, or `Categorical`).
+    ///
+    /// Accepts [`crate::scales::ColorChannel`], [`crate::Color`] (fixed paint),
+    /// `Vec<Color>` (per-row literal paints), [`NumericValues`] (continuous numeric mapping),
+    /// or [`CategoryValues`] (categorical mapping).
     #[must_use]
-    pub fn point_color(mut self, channel: crate::scales::ColorChannel) -> Self {
-        self.description.set_point_color(Some(channel));
+    pub fn point_color(mut self, channel: impl Into<crate::scales::ColorChannel>) -> Self {
+        self.description.set_point_color(Some(channel.into()));
         self
     }
 }

@@ -183,6 +183,12 @@ impl Insets {
     }
 }
 
+impl From<Length> for Insets {
+    fn from(value: Length) -> Self {
+        Self::all(value)
+    }
+}
+
 /// Authored sizing policy for one grid track.
 ///
 /// Construct values with [Self::natural], [Self::fixed], [Self::weight],

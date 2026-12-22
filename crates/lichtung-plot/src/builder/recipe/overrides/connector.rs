@@ -172,12 +172,14 @@ impl Connector {
                 .chain(PROPERTIES)
                 .any(|field| field.name == name)
         })?;
-        let mut link =
-            Element::connector(field(fields, "start", None)?, field(fields, "end", None)?)?
-                .shrink_px(
-                    field(fields, "shrink_start_px", Some(0.))?,
-                    field(fields, "shrink_end_px", Some(0.))?,
-                )?;
+        let mut link = Element::connector(
+            field::<crate::layout::PlacePoint>(fields, "start", None)?,
+            field::<crate::layout::PlacePoint>(fields, "end", None)?,
+        )?
+        .shrink_px(
+            field(fields, "shrink_start_px", Some(0.))?,
+            field(fields, "shrink_end_px", Some(0.))?,
+        )?;
         if let Some(name) = fields.get("name") {
             link = link.name(String::decode(name, None)?)?;
         }

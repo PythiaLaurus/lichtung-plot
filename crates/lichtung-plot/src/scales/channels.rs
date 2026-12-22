@@ -94,7 +94,10 @@ impl ScaleChannel {
         }
     }
 
-    /// Parse canonical snake_case name.
+    /// Parse canonical `snake_case` name (`"color"`, `"point_color"`, `"line_color"`,
+    /// `"fill_color"`, `"edge_color"`, `"text_color"`, `"size"`, `"point_size"`,
+    /// `"width"`, `"line_width"`, `"point_alpha"`, `"line_alpha"`, `"fill_alpha"`;
+    /// see [`Self::as_str`]).
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "color" => Ok(Self::Color),
@@ -561,6 +564,30 @@ pub enum ColorChannel {
     },
 }
 
+impl From<Color> for ColorChannel {
+    fn from(color: Color) -> Self {
+        Self::fixed(color)
+    }
+}
+
+impl From<Vec<Color>> for ColorChannel {
+    fn from(colors: Vec<Color>) -> Self {
+        Self::literal(colors)
+    }
+}
+
+impl From<NumericValues> for ColorChannel {
+    fn from(values: NumericValues) -> Self {
+        Self::numeric(values)
+    }
+}
+
+impl From<CategoryValues> for ColorChannel {
+    fn from(values: CategoryValues) -> Self {
+        Self::categorical(values)
+    }
+}
+
 impl ColorChannel {
     /// Fixed complete RGBA paint (no scale or guide).
     #[must_use]
@@ -731,7 +758,18 @@ pub(crate) fn representative_values(domain: (f64, f64)) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScaleChannel, SizeScale, WidthScale};
+    use super::{ColorChannel, ScaleChannel, SizeScale, WidthScale};
+    use crate::coordinates::{Axis, AxisOptions, AxisRef, AxisSide, MinorTicks, SecondaryAxis};
+    use crate::elements::{ElementEdit, LayerKey, Overlay, ViewTarget};
+    use crate::layout::{Insets, Length, PanelPath};
+    use crate::output::{ExportRegion, FrameFormat, PngOptions};
+    use crate::scales::{
+        AlphaEncoding, AlphaValues, CategoricalColorMap, CategoricalColorScale, ColorDomain,
+        ColorStop, ContinuousColorScale, QualitativePalette, SequentialGradient,
+    };
+    use crate::spec::{LegendPolicy, LegendPosition};
+    use crate::style::{LinePattern, OpaqueColor, PointShape};
+    use crate::{CategoryValues, Color, Element, NumericFormat, NumericValues, Plot};
 
     #[test]
     fn size_and_width_scales_map_area_and_radius_correctly() {
@@ -747,5 +785,93 @@ mod tests {
 
         assert!(ScaleChannel::PointColor.same_family(ScaleChannel::FillColor));
         assert!(!ScaleChannel::PointColor.same_family(ScaleChannel::PointSize));
+    }
+
+    #[test]
+    fn ergonomic_from_and_into_conversions_match_explicit_constructors() -> crate::Result<()> {
+        assert_eq!(
+            LegendPolicy::from(LegendPosition::OutsideRight),
+            LegendPolicy::Visible(LegendPosition::OutsideRight)
+        );
+        assert_eq!(QualitativePalette::named_ids().len(), 6);
+        for &id in QualitativePalette::named_ids() {
+            assert!(QualitativePalette::named(id).is_ok(), "named palette {id}");
+        }
+        let pal = QualitativePalette::named("okabe_ito")?;
+        let map = CategoricalColorMap::new([("a".into(), OpaqueColor::rgb(1, 2, 3))])?;
+        assert_eq!(
+            CategoricalColorScale::from(pal.clone()),
+            CategoricalColorScale::from_palette(pal.clone())
+        );
+        assert_eq!(
+            CategoricalColorScale::from(map.clone()),
+            CategoricalColorScale::from_map(map)
+        );
+        let grad = SequentialGradient::new([
+            ColorStop::new(0.0, OpaqueColor::rgb(0, 0, 0))?,
+            ColorStop::new(1.0, OpaqueColor::rgb(255, 255, 255))?,
+        ])?;
+        let dom = ColorDomain::exact(0.0, 10.0)?;
+        assert_eq!(
+            ContinuousColorScale::from(grad.clone()),
+            ContinuousColorScale::sequential(grad.clone(), None)?
+        );
+        assert_eq!(
+            ContinuousColorScale::sequential(grad.clone(), dom.clone())?.alpha_range((0.2, 0.9))?,
+            ContinuousColorScale::sequential(Some(grad.clone()), Some(dom))?
+                .alpha_range(Some((0.2, 0.9)))?
+        );
+        let xs = NumericValues::new("x", [0.0, 1.0]);
+        let alphas = AlphaValues::new("a", [0.4, 0.8])?;
+        assert_eq!(
+            AlphaEncoding::from(alphas.clone()),
+            AlphaEncoding::observations(alphas.clone())
+        );
+        let _plot = Plot::scatter(xs.clone(), NumericValues::new("y", [1.0, 2.0]))
+            .legend(LegendPosition::OutsideRight)
+            .categorical_color_scale(pal)
+            .continuous_color_scale(grad)
+            .point_color(Color::rgb(10, 20, 30))
+            .point_color(vec![Color::rgb(1, 2, 3), Color::rgb(4, 5, 6)])
+            .point_color(xs)
+            .point_color(CategoryValues::new("g", ["a", "b"])?)
+            .point_alpha(alphas)?
+            .series_key("primary");
+        let _edits = [
+            ElementEdit::line_color(ColorChannel::fixed(Color::rgb(1, 2, 3))),
+            ElementEdit::point_shape(PointShape::Square),
+            ElementEdit::line_pattern(LinePattern::Dashed),
+            ElementEdit::fill_alpha(AlphaEncoding::theme()),
+            ElementEdit::text_alpha(None),
+        ];
+        let fmt = NumericFormat::from_specifier(".1f")?;
+        let _ = (
+            AxisOptions::new()
+                .format(fmt.clone())
+                .minor_format(fmt.clone()),
+            SecondaryAxis::independent(AxisSide::Top).format(fmt.clone()),
+            MinorTicks::automatic().format(fmt),
+        );
+        assert_eq!(LayerKey::from("fit"), LayerKey::Label("fit".into()));
+        let _ = Overlay::target(ViewTarget::panel("main"))
+            .source_panel((0, 1))
+            .key("series");
+        assert_eq!(
+            Axis::from_panel("main", AxisSide::Top).get_source(),
+            Some((
+                &PanelPath::from("main"),
+                &AxisRef::secondary(AxisSide::Top, 0)
+            ))
+        );
+        let _ = FrameFormat::animated(PngOptions::default(), 1)?;
+        let _ =
+            Element::connector((0.0, 0.0), (10.0, 20.0))?.with_endpoints((1.0, 2.0), (3.0, 4.0))?;
+        let pad_len = Length::px(4.0)?;
+        assert_eq!(Insets::from(pad_len.clone()), Insets::all(pad_len.clone()));
+        assert_eq!(
+            ExportRegion::tight().pad(pad_len.clone()),
+            ExportRegion::tight().pad(Insets::all(pad_len))
+        );
+        Ok(())
     }
 }

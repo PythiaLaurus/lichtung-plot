@@ -783,8 +783,11 @@ impl PlotAdapter<'_, kind::Scatter> {
     }
 
     /// Forward native `point_color` configuration.
+    ///
+    /// Accepts [`lichtung_plot::scales::ColorChannel`], [`lichtung_plot::Color`],
+    /// `Vec<Color>`, [`lichtung_plot::NumericValues`], or [`lichtung_plot::CategoryValues`].
     #[must_use]
-    pub fn point_color(mut self, channel: lichtung_plot::scales::ColorChannel) -> Self {
+    pub fn point_color(mut self, channel: impl Into<lichtung_plot::scales::ColorChannel>) -> Self {
         self.plot = self.plot.point_color(channel);
         self
     }
@@ -953,13 +956,13 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
     }
 }
 forward!(guide(guide:GuideSpec)=>Guides);
-forward!(categorical_color_scale(scale:CategoricalColorScale)=>CategoricalScale);
-forward!(continuous_color_scale(scale:ContinuousColorScale)=>ContinuousColor);
+forward!(categorical_color_scale(scale:impl Into<CategoricalColorScale>)=>CategoricalScale);
+forward!(continuous_color_scale(scale:impl Into<ContinuousColorScale>)=>ContinuousColor);
 forward!(color_by_sign()=>SignedBars);
 forward!(zero_line()=>ZeroLine);
 forward!(hide_point_outline()=>PointOutline);
 forward!(show_markers(visible:bool)=>Markers);
-forward!(series_key(key: LayerKey) => SeriesKey);
+forward!(series_key(key: impl Into<LayerKey>) => SeriesKey);
 
 impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
     /// Borrow the whole-series request before guide composition.
@@ -968,7 +971,7 @@ impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
     }
 }
 
-forward!(legend(policy:LegendPolicy)=>Legend);
+forward!(legend(policy:impl Into<LegendPolicy>)=>Legend);
 forward!(legend_composition(composition:LegendComposition)=>Legend);
 forward!(legend_content(content:LegendContent)=>Legend);
 

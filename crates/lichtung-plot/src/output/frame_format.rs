@@ -151,7 +151,12 @@ impl From<FrameHtmlOptions> for FrameFormat {
 impl FrameFormat {
     /// Use the encoder settings of a still PNG, GIF, WebP or AVIF for an
     /// animation. The duration of each occurrence comes from the sequence.
-    pub fn animated(format: Format, loop_count: u32) -> Result<Self> {
+    ///
+    /// `format` accepts [`Format`] or any still-image options type convertible
+    /// into [`Format`] (such as [`PngOptions`], [`GifOptions`], [`WebpOptions`],
+    /// or [`AvifOptions`]).
+    pub fn animated(format: impl Into<Format>, loop_count: u32) -> Result<Self> {
+        let format = format.into();
         Self::validate_image(&format, loop_count)?;
         Ok(Self(Device::Image { format, loop_count }))
     }

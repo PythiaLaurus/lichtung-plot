@@ -554,20 +554,52 @@ impl AxisTheme {
         }
     }
     /// Replace only the optional coordinate frame.
-    pub fn frame(self, frame: Option<FrameTheme>) -> Result<Self> {
-        Self::new(frame, self.cell_frame, self.ticks, self.grid, self.spacing)
+    ///
+    /// Accepts [`FrameTheme`], `Some(FrameTheme)`, or `None` to omit the frame.
+    pub fn frame(self, frame: impl Into<Option<FrameTheme>>) -> Result<Self> {
+        Self::new(
+            frame.into(),
+            self.cell_frame,
+            self.ticks,
+            self.grid,
+            self.spacing,
+        )
     }
     /// Replace only the optional variable-grid cell frame.
-    pub fn cell_frame(self, cell_frame: Option<FrameTheme>) -> Result<Self> {
-        Self::new(self.frame, cell_frame, self.ticks, self.grid, self.spacing)
+    ///
+    /// Accepts [`FrameTheme`], `Some(FrameTheme)`, or `None` to omit the cell frame.
+    pub fn cell_frame(self, cell_frame: impl Into<Option<FrameTheme>>) -> Result<Self> {
+        Self::new(
+            self.frame,
+            cell_frame.into(),
+            self.ticks,
+            self.grid,
+            self.spacing,
+        )
     }
     /// Replace only the optional tick appearance.
-    pub fn ticks(self, ticks: Option<TickTheme>) -> Result<Self> {
-        Self::new(self.frame, self.cell_frame, ticks, self.grid, self.spacing)
+    ///
+    /// Accepts [`TickTheme`], `Some(TickTheme)`, or `None` to omit ticks.
+    pub fn ticks(self, ticks: impl Into<Option<TickTheme>>) -> Result<Self> {
+        Self::new(
+            self.frame,
+            self.cell_frame,
+            ticks.into(),
+            self.grid,
+            self.spacing,
+        )
     }
     /// Replace only the optional grid stroke.
-    pub fn grid(self, grid: Option<StrokeTheme>) -> Result<Self> {
-        Self::new(self.frame, self.cell_frame, self.ticks, grid, self.spacing)
+    ///
+    /// Accepts [`StrokeTheme`], `Some(StrokeTheme)`, or `None` to omit grid lines.
+    pub fn grid(self, grid: impl Into<Option<StrokeTheme>>) -> Result<Self> {
+        Self::new(
+            self.frame,
+            self.cell_frame,
+            self.ticks,
+            grid.into(),
+            self.spacing,
+        )
     }
     /// Replace only the complete local axis relationships.
     pub fn spacing(self, spacing: AxisSpacing) -> Result<Self> {

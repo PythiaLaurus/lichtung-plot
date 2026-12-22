@@ -165,7 +165,9 @@ impl ElementRole {
         }
     }
 
-    /// Parse canonical snake_case name.
+    /// Parse canonical lowercase `snake_case` name for any of the 44 [`ElementRole`] variants
+    /// (see [`Self::as_str`] for the exact spelling of every variant, e.g. `"layer"`, `"point"`,
+    /// `"line"`, `"bar"`, `"box_body"`, `"cell"`, `"frozen"`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -242,7 +244,7 @@ impl ElementSide {
         }
     }
 
-    /// Parse canonical lowercase spelling.
+    /// Parse canonical lowercase spelling: `"lower"`, `"upper"`, `"left"`, or `"right"`.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -952,7 +954,9 @@ impl ElementEdit {
         }
     }
 
-    /// Set or clear `point_color` using a [`ColorChannel`] (`None` clears).
+    /// Set or clear `point_color` using a [`ColorChannel`].
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
     pub fn point_color(value: impl Into<Option<ColorChannel>>) -> Self {
         match value.into() {
@@ -988,9 +992,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `point_shape`.
+    ///
+    /// Accepts [`PointShape`], `Some(PointShape)`, or `None` (clears the local override).
     #[must_use]
-    pub fn point_shape(shape: Option<PointShape>) -> Self {
-        match shape {
+    pub fn point_shape(shape: impl Into<Option<PointShape>>) -> Self {
+        match shape.into() {
             Some(s) => Self {
                 field: ElementEditField::PointShape,
                 value: ElementEditValue::PointShape(s),
@@ -1000,9 +1006,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `point_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn point_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn point_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::PointAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1012,6 +1020,8 @@ impl ElementEdit {
     }
 
     /// Set, disable (`StyleOverride::Disabled`), or clear (`StyleOverride::Inherited`) `point_outline`.
+    ///
+    /// Accepts [`Stroke`] or [`StyleOverride<Stroke>`].
     #[must_use]
     pub fn point_outline(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
         Self {
@@ -1021,6 +1031,8 @@ impl ElementEdit {
     }
 
     /// Set, disable, or clear complete `stroke`.
+    ///
+    /// Accepts [`Stroke`] or [`StyleOverride<Stroke>`].
     #[must_use]
     pub fn stroke(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
         Self {
@@ -1030,9 +1042,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `line_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn line_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn line_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::LineColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1059,9 +1073,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `line_pattern`.
+    ///
+    /// Accepts [`LinePattern`], `Some(LinePattern)`, or `None` (clears the local override).
     #[must_use]
-    pub fn line_pattern(pattern: Option<LinePattern>) -> Self {
-        match pattern {
+    pub fn line_pattern(pattern: impl Into<Option<LinePattern>>) -> Self {
+        match pattern.into() {
             Some(p) => Self {
                 field: ElementEditField::LinePattern,
                 value: ElementEditValue::LinePattern(p),
@@ -1071,9 +1087,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `line_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn line_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn line_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::LineAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1083,6 +1101,8 @@ impl ElementEdit {
     }
 
     /// Set, disable, or clear complete `fill`.
+    ///
+    /// Accepts [`Paint`] or [`StyleOverride<Paint>`].
     #[must_use]
     pub fn fill(paint: impl Into<StyleOverride<Paint>>) -> Self {
         Self {
@@ -1092,9 +1112,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `fill_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn fill_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn fill_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::FillColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1104,9 +1126,11 @@ impl ElementEdit {
     }
 
     /// Set or clear hatch/tile `fill_pattern`.
+    ///
+    /// Accepts [`Paint`], `Some(Paint)`, or `None` (clears the local override).
     #[must_use]
-    pub fn fill_pattern(pattern: Option<Paint>) -> Self {
-        match pattern {
+    pub fn fill_pattern(pattern: impl Into<Option<Paint>>) -> Self {
+        match pattern.into() {
             Some(p) => Self {
                 field: ElementEditField::FillPattern,
                 value: ElementEditValue::Paint(p),
@@ -1116,9 +1140,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `fill_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn fill_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn fill_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::FillAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1128,6 +1154,8 @@ impl ElementEdit {
     }
 
     /// Set, disable, or clear complete `outline`.
+    ///
+    /// Accepts [`Stroke`] or [`StyleOverride<Stroke>`].
     #[must_use]
     pub fn outline(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
         Self {
@@ -1137,9 +1165,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `edge_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn edge_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn edge_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::EdgeColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1157,9 +1187,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `edge_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn edge_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn edge_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::EdgeAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1169,9 +1201,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `text_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn text_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn text_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::TextColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1181,9 +1215,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `text_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn text_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn text_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::TextAlpha,
                 value: ElementEditValue::Alpha(a),
