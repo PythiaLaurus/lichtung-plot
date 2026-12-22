@@ -638,6 +638,7 @@ impl BuiltinPolygonOffsets {
     /// Exact vertex offsets in math-style bottom-up canvas coordinates (+Y up).
     pub(crate) fn bottom_up(shape: crate::style::BuiltinPolygonShape, radius: u32) -> Self {
         let r = i64::from(radius) * 1024;
+        let rf = f64::from(radius);
         match shape {
             crate::style::BuiltinPolygonShape::Square => Self {
                 offsets: [(-r, -r), (r, -r), (r, r), (-r, r)],
@@ -657,10 +658,8 @@ impl BuiltinPolygonOffsets {
             },
             crate::style::BuiltinPolygonShape::TriangleUp => {
                 let half_r = i64::from(radius) * 512;
-                let dx = crate::layout::kernel::nearest_spatial_quanta(
-                    Self::HALF_SQRT_3 * f64::from(radius),
-                )
-                .expect("u32 radius fits spatial quanta");
+                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rf)
+                    .expect("u32 radius fits spatial quanta");
                 Self {
                     offsets: [(0, r), (-dx, -half_r), (dx, -half_r), (0, 0)],
                     len: 3,
@@ -672,10 +671,8 @@ impl BuiltinPolygonOffsets {
             }
             crate::style::BuiltinPolygonShape::TriangleDown => {
                 let half_r = i64::from(radius) * 512;
-                let dx = crate::layout::kernel::nearest_spatial_quanta(
-                    Self::HALF_SQRT_3 * f64::from(radius),
-                )
-                .expect("u32 radius fits spatial quanta");
+                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rf)
+                    .expect("u32 radius fits spatial quanta");
                 Self {
                     offsets: [(0, -r), (-dx, half_r), (dx, half_r), (0, 0)],
                     len: 3,
@@ -683,6 +680,51 @@ impl BuiltinPolygonOffsets {
                     max_x: dx,
                     min_y: -r,
                     max_y: half_r,
+                }
+            }
+            crate::style::BuiltinPolygonShape::HollowSquare => {
+                let h = crate::layout::kernel::nearest_spatial_quanta(
+                    crate::style::PointShape::hollow_square_half_side(rf),
+                )
+                .expect("u32 radius fits spatial quanta");
+                Self {
+                    offsets: [(-h, -h), (h, -h), (h, h), (-h, h)],
+                    len: 4,
+                    min_x: -h,
+                    max_x: h,
+                    min_y: -h,
+                    max_y: h,
+                }
+            }
+            crate::style::BuiltinPolygonShape::HollowDiamond => {
+                let a = crate::layout::kernel::nearest_spatial_quanta(
+                    crate::style::PointShape::hollow_diamond_axial(rf),
+                )
+                .expect("u32 radius fits spatial quanta");
+                Self {
+                    offsets: [(0, a), (a, 0), (0, -a), (-a, 0)],
+                    len: 4,
+                    min_x: -a,
+                    max_x: a,
+                    min_y: -a,
+                    max_y: a,
+                }
+            }
+            crate::style::BuiltinPolygonShape::HollowTriangleUp => {
+                let rc = crate::style::PointShape::hollow_triangle_up_circumradius(rf);
+                let ry = crate::layout::kernel::nearest_spatial_quanta(rc)
+                    .expect("u32 radius fits spatial quanta");
+                let half_ry = crate::layout::kernel::nearest_spatial_quanta(0.5 * rc)
+                    .expect("u32 radius fits spatial quanta");
+                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rc)
+                    .expect("u32 radius fits spatial quanta");
+                Self {
+                    offsets: [(0, ry), (-dx, -half_ry), (dx, -half_ry), (0, 0)],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -half_ry,
+                    max_y: ry,
                 }
             }
         }
@@ -762,6 +804,132 @@ impl BuiltinPolygonOffsets {
             };
         }
         (out, len)
+    }
+}
+
+/// Origin-relative endpoints of one canonical line segment in `CssQuantum` units.
+pub(crate) type QuantumSegment = ((i64, i64), (i64, i64));
+
+/// Translation-invariant canonical line-segment offsets (in `CssQuantum` units)
+/// for a built-in open-stroke marker shape at a fixed integer radius.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BuiltinOpenStrokeOffsets {
+    segments: [QuantumSegment; 3],
+    len: u8,
+    min_x: i64,
+    max_x: i64,
+    min_y: i64,
+    max_y: i64,
+}
+
+impl BuiltinOpenStrokeOffsets {
+    const HALF_SQRT_3: f64 = 0.866_025_403_784_438_6;
+
+    /// Exact segment endpoints in math-style bottom-up canvas coordinates (+Y up).
+    pub(crate) fn bottom_up(shape: crate::style::BuiltinOpenStrokeShape, radius: u32) -> Self {
+        let r = i64::from(radius) * 1024;
+        let rf = f64::from(radius);
+        match shape {
+            crate::style::BuiltinOpenStrokeShape::Plus => Self {
+                segments: [((-r, 0), (r, 0)), ((0, -r), (0, r)), ((0, 0), (0, 0))],
+                len: 2,
+                min_x: -r,
+                max_x: r,
+                min_y: -r,
+                max_y: r,
+            },
+            crate::style::BuiltinOpenStrokeShape::Cross => {
+                let d = crate::layout::kernel::nearest_spatial_quanta(
+                    rf * std::f64::consts::FRAC_1_SQRT_2,
+                )
+                .expect("u32 radius fits spatial quanta");
+                Self {
+                    segments: [((-d, -d), (d, d)), ((-d, d), (d, -d)), ((0, 0), (0, 0))],
+                    len: 2,
+                    min_x: -d,
+                    max_x: d,
+                    min_y: -d,
+                    max_y: d,
+                }
+            }
+            crate::style::BuiltinOpenStrokeShape::Asterisk => {
+                let half_r = i64::from(radius) * 512;
+                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rf)
+                    .expect("u32 radius fits spatial quanta");
+                Self {
+                    segments: [
+                        ((0, -r), (0, r)),
+                        ((-dx, -half_r), (dx, half_r)),
+                        ((-dx, half_r), (dx, -half_r)),
+                    ],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -r,
+                    max_y: r,
+                }
+            }
+        }
+    }
+
+    /// Exact segment endpoints in top-down SVG/page coordinates (+Y down).
+    pub(crate) fn top_down(shape: crate::style::BuiltinOpenStrokeShape, radius: u32) -> Self {
+        Self::bottom_up(shape, radius).inverted_y()
+    }
+
+    pub(crate) const fn inverted_y(self) -> Self {
+        let [s0, s1, s2] = self.segments;
+        Self {
+            segments: [
+                ((s0.0 .0, -s0.0 .1), (s0.1 .0, -s0.1 .1)),
+                ((s1.0 .0, -s1.0 .1), (s1.1 .0, -s1.1 .1)),
+                ((s2.0 .0, -s2.0 .1), (s2.1 .0, -s2.1 .1)),
+            ],
+            len: self.len,
+            min_x: self.min_x,
+            max_x: self.max_x,
+            min_y: -self.max_y,
+            max_y: -self.min_y,
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[QuantumSegment] {
+        &self.segments[..usize::from(self.len)]
+    }
+
+    pub(crate) const fn min_x(&self) -> i64 {
+        self.min_x
+    }
+
+    pub(crate) const fn max_x(&self) -> i64 {
+        self.max_x
+    }
+
+    pub(crate) const fn min_y(&self) -> i64 {
+        self.min_y
+    }
+
+    pub(crate) const fn max_y(&self) -> i64 {
+        self.max_y
+    }
+
+    pub(crate) fn check_center(
+        &self,
+        x: i64,
+        y: i64,
+        name: &str,
+        index: usize,
+    ) -> Result<(), Error> {
+        if x.checked_add(self.min_x).is_none()
+            || x.checked_add(self.max_x).is_none()
+            || y.checked_add(self.min_y).is_none()
+            || y.checked_add(self.max_y).is_none()
+        {
+            return Err(Error::Render(
+                format!("{name} {index} exceeds the signed coordinate range").into(),
+            ));
+        }
+        Ok(())
     }
 }
 

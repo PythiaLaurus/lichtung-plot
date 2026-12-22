@@ -342,16 +342,34 @@ solid/`3 2`/`4 3`/`5 3`, respectively; Python uses
 `"solid"`, `"short_dash"`, `"medium_dash"`, and `"dashed"`.
 
 `style::PointShape` is the shared built-in and custom marker representation.
-Built-in variants `Circle`, `Square`, `Diamond`, `TriangleUp` and
-`TriangleDown` encode as `"circle"`, `"square"`, `"diamond"`,
-`"triangle_up"` and `"triangle_down"` in recipes and Python; `Path(Path2D)`
-remains the custom vector alternative. Built-in shapes fit the nominal radius
-`r`: a circle of radius `r`, a square of half-side `r`, and diamonds or
-equilateral triangles centered on the marker position with axial or
-circumradius `r`, oriented upward or downward for the two triangles. Built-in
-polygonal markers share one canonical polygon geometry through plots, legends,
-picking, ink bounds, frozen output and export; custom paths retain their
-existing normalization.
+Built-in variants cover three orthogonal topological families:
+- Filled closed shapes: `Circle`, `Square`, `Diamond`, `TriangleUp`, and
+  `TriangleDown` (`"circle"`, `"square"`, `"diamond"`, `"triangle_up"`,
+  `"triangle_down"`).
+- Open stroke shapes: `Plus` (vertical + horizontal arms), `Cross`
+  (45°/135° diagonals), and `Asterisk` (6-spoke 90°/30°/150°) (`"plus"`,
+  `"cross"`, `"asterisk"`).
+- Hollow closed shapes: `HollowCircle`, `HollowSquare`, `HollowTriangleUp`,
+  and `HollowDiamond` (`"hollow_circle"`, `"hollow_square"`,
+  `"hollow_triangle_up"`, `"hollow_diamond"`).
+`Path(Path2D)` remains the custom vector alternative. Filled built-in shapes
+fit the nominal radius `r`: a circle of radius `r`, a square of half-side `r`,
+and diamonds or equilateral triangles centered on the marker position with
+axial or circumradius `r`, oriented upward or downward for the two triangles.
+Open stroke and hollow built-in shapes render with `fill="none"`, stroke in the
+marker's category color at width `max(1.5, 0.30 * r)` CSS px (`0` when `r = 0`),
+and omit the backdrop-colored `PointOutline` halo. Open strokes use arm
+half-length `r` with round line caps; hollow contours inset their stroke
+centerlines so outer footprints balance filled shapes while keeping visibly
+hollow interiors even at `r = 3–4` CSS px. Built-in markers share center-indexed
+canonical geometry (`16 B/pt`) through plots, legends, picking, ink bounds,
+frozen output and export; custom paths retain their existing normalization.
+Automatic categorical scatter auxiliary shape assignment cycles 11
+topology-interleaved shapes (`Circle`, `Plus`, `Square`, `Cross`, `TriangleUp`,
+`HollowCircle`, `Diamond`, `Asterisk`, `HollowSquare`, `HollowTriangleUp`,
+`HollowDiamond`) before repeating at slot `11`, and publication
+`color_separation` exempts pairs only when their assigned auxiliary shape
+indices differ (`slot_a % cue_count != slot_b % cue_count`).
 
 | Value | Retained fields / construction |
 | --- | --- |

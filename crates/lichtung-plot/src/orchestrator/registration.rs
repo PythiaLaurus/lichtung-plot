@@ -756,7 +756,10 @@ impl PlotRegistration<'_> {
             PlotKind::Scatter => {
                 let use_aux = cat_colors.uses_auxiliary_cue()
                     && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
-                (use_aux, use_aux.then_some(5))
+                (
+                    use_aux,
+                    use_aux.then_some(crate::theme::CategoryColors::AUXILIARY_POINT_SHAPE_COUNT),
+                )
             }
             PlotKind::Line => {
                 let use_aux = cat_colors.uses_auxiliary_cue()
@@ -943,7 +946,9 @@ impl PlotRegistration<'_> {
                         kind: FrozenColorKind::Categorical {
                             colors,
                             has_auxiliary_cue: use_aux,
-                            auxiliary_cue_count: use_aux.then_some(5),
+                            auxiliary_cue_count: use_aux.then_some(
+                                crate::theme::CategoryColors::AUXILIARY_POINT_SHAPE_COUNT,
+                            ),
                         },
                     },
                 )));

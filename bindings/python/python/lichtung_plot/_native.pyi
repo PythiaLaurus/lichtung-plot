@@ -510,7 +510,20 @@ _RotationMode = Literal["rotate_about_anchor", "align_after_rotation"]
 _Wrapping = Literal["legal", "no_soft_wrap"]
 _Overlap = Literal["require_non_overlap", "allow"]
 _LinePattern = Literal["solid", "short_dash", "medium_dash", "dashed"]
-_PointShape = Literal["circle", "square", "diamond", "triangle_up", "triangle_down"]
+_PointShape = Literal[
+    "circle",
+    "square",
+    "diamond",
+    "triangle_up",
+    "triangle_down",
+    "plus",
+    "cross",
+    "asterisk",
+    "hollow_circle",
+    "hollow_square",
+    "hollow_triangle_up",
+    "hollow_diamond",
+]
 _KeySize = Literal["native", "intrinsic"] | tuple[float, float]
 _PaletteCapacity = Literal["fixed", "extendable"]
 _FitGrouping = Literal["independent", "uniform"]
@@ -2530,9 +2543,37 @@ class PointShape:
     @staticmethod
     def triangle_down() -> PointShape: ...
     @staticmethod
+    def plus() -> PointShape: ...
+    @staticmethod
+    def cross() -> PointShape: ...
+    @staticmethod
+    def asterisk() -> PointShape: ...
+    @staticmethod
+    def hollow_circle() -> PointShape: ...
+    @staticmethod
+    def hollow_square() -> PointShape: ...
+    @staticmethod
+    def hollow_triangle_up() -> PointShape: ...
+    @staticmethod
+    def hollow_diamond() -> PointShape: ...
+    @staticmethod
     def path(path: Path2D) -> PointShape: ...
     @property
-    def kind(self) -> Literal["circle", "square", "diamond", "triangle_up", "triangle_down", "path"]: ...
+    def kind(self) -> Literal[
+        "circle",
+        "square",
+        "diamond",
+        "triangle_up",
+        "triangle_down",
+        "plus",
+        "cross",
+        "asterisk",
+        "hollow_circle",
+        "hollow_square",
+        "hollow_triangle_up",
+        "hollow_diamond",
+        "path",
+    ]: ...
 
 @final
 class PaintStop:
@@ -2890,7 +2931,7 @@ class Element:
         color string (``css:``, ``xkcd:``, ``crayon:``), plus ``False`` or ``None``.
         """
         ...
-    def point_shape(self, shape: PointShape | Literal["circle", "square", "diamond", "triangle_up", "triangle_down"]) -> Element: ...
+    def point_shape(self, shape: PointShape | _PointShape) -> Element: ...
     def point_radius(self, radius: float) -> Element: ...
     def point_outline(self, stroke: _StrokeInput | Literal[False] | None) -> Element:
         """Set, disable (``False``), or inherit (``None``) point outline stroke.
@@ -12662,7 +12703,7 @@ class _PlotOwner:
         result_unit: Unit | str | None = None,
         clear_result_unit: bool = False,
     ) -> None: ...
-    def set_point_shape(self, shape: PointShape | Literal["circle", "square", "diamond", "triangle_up", "triangle_down"] | None) -> None: ...
+    def set_point_shape(self, shape: PointShape | _PointShape | None) -> None: ...
     def set_point_outline_stroke(self, stroke: _StrokeInput | Literal[False] | None) -> None: ...
     def set_primary_path_effects(self, effects: Sequence[PathEffect]) -> None: ...
     @staticmethod

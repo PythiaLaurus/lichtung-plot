@@ -695,7 +695,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
         source: &'a PlotDescription,
         ctx: &'a PrimaryRenderContext,
     ) -> Self {
-        let has_native_style_overrides = source.point_shape_override_spec().is_some()
+        let scatter_builtin_shape_only = source.kind() == crate::plots::PlotKind::Scatter
+            && source
+                .point_shape_override_spec()
+                .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
+        let has_native_style_overrides = (source.point_shape_override_spec().is_some()
+            && !scatter_builtin_shape_only)
             || matches!(source.point_outline_stroke_spec(), StyleOverride::Set(_))
             || !source.primary_path_effects_spec().is_empty();
         let has_overrides = crate::elements::ops::has_any_primary_overrides(source)
@@ -2748,11 +2753,21 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 || r.rotation.is_some()
                 || (radius_f - radius_f.round()).abs() > 1e-6;
             if use_vector {
+                let stroke_only = shape.is_stroke_only();
                 let mut stroke_opt = match &r.point_outline {
                     StyleOverride::Disabled => None,
                     StyleOverride::Set(st) => (!st.is_invisible())
                         .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size))
                         .transpose()?,
+                    StyleOverride::Inherited if stroke_only => {
+                        let sw = PointShape::builtin_stroke_width(radius_f);
+                        (fill_col.get_alpha() > 0.0 && sw > 0.0)
+                            .then(|| -> Result<CanonicalSvgStroke> {
+                                let st = shape.builtin_vector_stroke(fill_col, radius_f)?;
+                                stroke_to_canonical(&st, &self.ctx.projection, self.ctx.root_size)
+                            })
+                            .transpose()?
+                    }
                     StyleOverride::Inherited => style.outline.as_ref().and_then(|o| {
                         let w = o
                             .width_for_radius(radius_f.round().max(1.0) as u32)
@@ -2792,7 +2807,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     self.emit_vector_with_wrappers(
                         VectorEmission {
                             path: marker,
-                            fill: (fill_col.get_alpha() > 0.0)
+                            fill: (!stroke_only && fill_col.get_alpha() > 0.0)
                                 .then_some(CanonicalSvgPaint::Solid(fill_col)),
                             fill_rule: FillRule::NonZero,
                             stroke: stroke_opt.clone(),

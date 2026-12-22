@@ -327,7 +327,6 @@ impl ColorScopeReview {
             mark_bg.with_cover(paint).encoded_rgb8()
         };
 
-        let mut assisted = false;
         let mut partial = false;
         let mut stats = PairStats::default();
 
@@ -341,8 +340,10 @@ impl ColorScopeReview {
                 has_auxiliary_cue,
                 auxiliary_cue_count,
             } => {
-                assisted = *has_auxiliary_cue
-                    && auxiliary_cue_count.is_some_and(|cues| colors.len() <= cues);
+                let cue_cycle = (*has_auxiliary_cue)
+                    .then_some(*auxiliary_cue_count)
+                    .flatten()
+                    .filter(|&cues| cues > 1);
                 let mut observed = Vec::new();
                 crate::layout::fit::reserve_growth(
                     &mut observed,
@@ -358,12 +359,13 @@ impl ColorScopeReview {
                     for i in 0..observed.len() {
                         crate::operation::check()?;
                         for j in (i + 1)..observed.len() {
-                            stats.observe(observed[i], observed[j]);
+                            let pair_assisted = cue_cycle.is_some_and(|cues| i % cues != j % cues);
+                            stats.observe(observed[i], observed[j], pair_assisted);
                         }
                     }
                 } else {
                     partial = true;
-                    evaluate_capped_pairs(&observed, &mut stats)?;
+                    evaluate_capped_pairs(&observed, cue_cycle, &mut stats)?;
                 }
             }
             FrozenColorKind::Binned { bins } => {
@@ -379,16 +381,16 @@ impl ColorScopeReview {
                 }
                 for pair in observed.windows(2) {
                     crate::operation::check()?;
-                    stats.observe(pair[0], pair[1]);
+                    stats.observe(pair[0], pair[1], false);
                 }
             }
             FrozenColorKind::Diverging { poles } => {
                 let neg = ObservedSample::from_rgb(composite_color(poles[0]), observers)?;
                 let neutral = ObservedSample::from_rgb(composite_color(poles[1]), observers)?;
                 let pos = ObservedSample::from_rgb(composite_color(poles[2]), observers)?;
-                stats.observe(neg, pos);
-                stats.observe(neg, neutral);
-                stats.observe(pos, neutral);
+                stats.observe(neg, pos, false);
+                stats.observe(neg, neutral, false);
+                stats.observe(pos, neutral, false);
             }
             FrozenColorKind::Component {
                 adjacent_pairs,
@@ -400,7 +402,7 @@ impl ColorScopeReview {
                     crate::operation::check()?;
                     let a = ObservedSample::from_rgb(composite_color(left), observers)?;
                     let b = ObservedSample::from_rgb(composite_color(right), observers)?;
-                    stats.observe(a, b);
+                    stats.observe(a, b, false);
                 }
             }
             FrozenColorKind::Continuous { .. } => unreachable!("filtered above"),
@@ -414,57 +416,59 @@ impl ColorScopeReview {
             return Ok(());
         }
 
-        if stats.normal_exact > 0 {
-            if assisted {
-                self.push_scoped(ScopedFinding {
-                    severity: PublicationSeverity::Advisory,
-                    check: PublicationCheck::ColorSeparation,
-                    measurement: Some((0.0, "oklab")),
-                    message: "Rendered category colors collide in normal vision, but a distinguishing auxiliary cue is bound for every category.".into(),
-                    scope,
-                    local_counts: Some((stats.normal_exact, stats.checked)),
-                    reason: "assisted_by_auxiliary_cue",
-                })?;
-            } else {
-                self.push_scoped(ScopedFinding {
-                    severity: PublicationSeverity::Warning,
-                    check: PublicationCheck::ColorSeparation,
-                    measurement: Some((0.0, "oklab")),
-                    message: "Distinct categories or bins resolve to identical visible RGB8 colors without a distinguishing auxiliary cue.".into(),
-                    scope,
-                    local_counts: Some((stats.normal_exact, stats.checked)),
-                    reason: "color_collision",
-                })?;
-            }
+        if stats.unassisted_normal_exact > 0 {
+            self.push_scoped(ScopedFinding {
+                severity: PublicationSeverity::Warning,
+                check: PublicationCheck::ColorSeparation,
+                measurement: Some((0.0, "oklab")),
+                message: "Distinct categories or bins resolve to identical visible RGB8 colors without a distinguishing auxiliary cue.".into(),
+                scope,
+                local_counts: Some((stats.unassisted_normal_exact, stats.checked)),
+                reason: "color_collision",
+            })?;
             return Ok(());
         }
 
-        if stats.cvd_exact > 0 {
-            if assisted {
-                self.push_scoped(ScopedFinding {
-                    severity: PublicationSeverity::Advisory,
-                    check: PublicationCheck::ColorSeparation,
-                    measurement: Some((0.0, "oklab")),
-                    message: "Colors collide under simulated color-vision deficiency, but a distinguishing auxiliary cue is bound for every category.".into(),
-                    scope,
-                    local_counts: Some((stats.cvd_exact, stats.checked)),
-                    reason: "assisted_by_auxiliary_cue",
-                })?;
-            } else {
-                self.push_scoped(ScopedFinding {
-                    severity: PublicationSeverity::Warning,
-                    check: PublicationCheck::ColorSeparation,
-                    measurement: Some((0.0, "oklab")),
-                    message: "Distinct categories or bins collapse to identical colors under simulated color-vision deficiency without a distinguishing auxiliary cue.".into(),
-                    scope,
-                    local_counts: Some((stats.cvd_exact, stats.checked)),
-                    reason: "cvd_color_collision",
-                })?;
-            }
+        if stats.unassisted_cvd_exact > 0 {
+            self.push_scoped(ScopedFinding {
+                severity: PublicationSeverity::Warning,
+                check: PublicationCheck::ColorSeparation,
+                measurement: Some((0.0, "oklab")),
+                message: "Distinct categories or bins collapse to identical colors under simulated color-vision deficiency without a distinguishing auxiliary cue.".into(),
+                scope,
+                local_counts: Some((stats.unassisted_cvd_exact, stats.checked)),
+                reason: "cvd_color_collision",
+            })?;
             return Ok(());
         }
 
-        if !assisted && stats.weak_normal_cvd > 0 {
+        if stats.assisted_normal_exact > 0 {
+            self.push_scoped(ScopedFinding {
+                severity: PublicationSeverity::Advisory,
+                check: PublicationCheck::ColorSeparation,
+                measurement: Some((0.0, "oklab")),
+                message: "Rendered category colors collide in normal vision, but a distinguishing auxiliary cue separates every colliding pair.".into(),
+                scope,
+                local_counts: Some((stats.assisted_normal_exact, stats.checked)),
+                reason: "assisted_by_auxiliary_cue",
+            })?;
+            return Ok(());
+        }
+
+        if stats.assisted_cvd_exact > 0 {
+            self.push_scoped(ScopedFinding {
+                severity: PublicationSeverity::Advisory,
+                check: PublicationCheck::ColorSeparation,
+                measurement: Some((0.0, "oklab")),
+                message: "Colors collide under simulated color-vision deficiency, but a distinguishing auxiliary cue separates every colliding pair.".into(),
+                scope,
+                local_counts: Some((stats.assisted_cvd_exact, stats.checked)),
+                reason: "assisted_by_auxiliary_cue",
+            })?;
+            return Ok(());
+        }
+
+        if stats.weak_normal_cvd > 0 {
             self.push_scoped(ScopedFinding {
                 severity: PublicationSeverity::Advisory,
                 check: PublicationCheck::ColorSeparation,
@@ -479,7 +483,7 @@ impl ColorScopeReview {
             })?;
         }
 
-        if !assisted && stats.weak_grayscale > 0 {
+        if stats.weak_grayscale > 0 {
             self.push_scoped(ScopedFinding {
                 severity: PublicationSeverity::Advisory,
                 check: PublicationCheck::ColorSeparation,
@@ -801,23 +805,36 @@ fn compare_categorical_guide_same_backdrop(
     Ok(())
 }
 
-#[derive(Default)]
 struct PairStats {
     checked: usize,
-    normal_exact: usize,
-    cvd_exact: usize,
+    unassisted_normal_exact: usize,
+    unassisted_cvd_exact: usize,
+    assisted_normal_exact: usize,
+    assisted_cvd_exact: usize,
     weak_normal_cvd: usize,
     min_normal_cvd: f64,
     weak_grayscale: usize,
     min_grayscale: f64,
 }
 
-impl PairStats {
-    fn observe(&mut self, left: ObservedSample, right: ObservedSample) {
-        if self.checked == 0 {
-            self.min_normal_cvd = f64::INFINITY;
-            self.min_grayscale = f64::INFINITY;
+impl Default for PairStats {
+    fn default() -> Self {
+        Self {
+            checked: 0,
+            unassisted_normal_exact: 0,
+            unassisted_cvd_exact: 0,
+            assisted_normal_exact: 0,
+            assisted_cvd_exact: 0,
+            weak_normal_cvd: 0,
+            min_normal_cvd: f64::INFINITY,
+            weak_grayscale: 0,
+            min_grayscale: f64::INFINITY,
         }
+    }
+}
+
+impl PairStats {
+    fn observe(&mut self, left: ObservedSample, right: ObservedSample, assisted: bool) {
         self.checked += 1;
         let normal_dist = if left.normal_rgb == right.normal_rgb {
             0.0
@@ -838,31 +855,45 @@ impl PairStats {
             }
         }
         if left.normal_rgb == right.normal_rgb {
-            self.normal_exact += 1;
+            if assisted {
+                self.assisted_normal_exact += 1;
+            } else {
+                self.unassisted_normal_exact += 1;
+            }
         } else if cvd_zero {
-            self.cvd_exact += 1;
+            if assisted {
+                self.assisted_cvd_exact += 1;
+            } else {
+                self.unassisted_cvd_exact += 1;
+            }
         }
-        if worst < self.min_normal_cvd {
-            self.min_normal_cvd = worst;
-        }
-        if worst < WEAK_NORMAL_CVD_OKLAB {
-            self.weak_normal_cvd += 1;
-        }
-        let gray_dist = oklab_distance(left.gray_lab, right.gray_lab);
-        if gray_dist < self.min_grayscale {
-            self.min_grayscale = gray_dist;
-        }
-        if gray_dist < WEAK_GRAYSCALE_OKLAB {
-            self.weak_grayscale += 1;
+        if !assisted {
+            if worst < self.min_normal_cvd {
+                self.min_normal_cvd = worst;
+            }
+            if worst < WEAK_NORMAL_CVD_OKLAB {
+                self.weak_normal_cvd += 1;
+            }
+            let gray_dist = oklab_distance(left.gray_lab, right.gray_lab);
+            if gray_dist < self.min_grayscale {
+                self.min_grayscale = gray_dist;
+            }
+            if gray_dist < WEAK_GRAYSCALE_OKLAB {
+                self.weak_grayscale += 1;
+            }
         }
     }
 }
 
-fn evaluate_capped_pairs(observed: &[ObservedSample], stats: &mut PairStats) -> Result<()> {
+fn evaluate_capped_pairs(
+    observed: &[ObservedSample],
+    cue_cycle: Option<usize>,
+    stats: &mut PairStats,
+) -> Result<()> {
     let n = observed.len();
     let head = n.min(32);
     let mut seen: HashSet<(usize, usize)> = HashSet::new();
-    let cap = (head * head / 2) + 2 * n;
+    let cap = (head * head / 2) + 3 * n;
     seen.try_reserve(cap)
         .map_err(|_| crate::Error::Render("cannot reserve color separation pair set".into()))?;
 
@@ -872,7 +903,8 @@ fn evaluate_capped_pairs(observed: &[ObservedSample], stats: &mut PairStats) -> 
         }
         let pair = if a < b { (a, b) } else { (b, a) };
         if seen.insert(pair) {
-            stats.observe(observed[pair.0], observed[pair.1]);
+            let assisted = cue_cycle.is_some_and(|cues| pair.0 % cues != pair.1 % cues);
+            stats.observe(observed[pair.0], observed[pair.1], assisted);
         }
     };
 
@@ -880,6 +912,13 @@ fn evaluate_capped_pairs(observed: &[ObservedSample], stats: &mut PairStats) -> 
         crate::operation::check()?;
         for j in (i + 1)..head {
             check_pair(i, j);
+        }
+    }
+
+    if let Some(cues) = cue_cycle {
+        for i in 0..n.saturating_sub(cues) {
+            crate::operation::check()?;
+            check_pair(i, i + cues);
         }
     }
 

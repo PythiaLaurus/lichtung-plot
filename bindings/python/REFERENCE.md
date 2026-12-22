@@ -1215,14 +1215,18 @@ treatment = out.text_metrics(TextTarget.guide_entry(0, 1), panel=anchor)
 ```
 
 Omit the first color or pass `None` to use the Canvas theme. Built-in point
-shapes are `circle`, `square`, `diamond`, `triangle_up` and `triangle_down`,
-accepted as strings or via `PointShape.circle()`, `PointShape.square()`,
-`PointShape.diamond()`, `PointShape.triangle_up()` and
-`PointShape.triangle_down()`; `PointShape.path(...)` supplies a custom
-marker. A square has half-side `r`, while diamonds and equilateral triangles
-center on the marker with radius `r`. The same names work for
-`plot.point_shape(...)`, `Element.point_shape(...)`, `LegendSymbol.point(...)`
-and `InteractionStyle`. A point inherits its marker outline; ordinary point
+shapes are the closed filled shapes `circle`, `square`, `diamond`,
+`triangle_up`, and `triangle_down`, the open stroke shapes `plus`, `cross`,
+and `asterisk`, and the closed hollow shapes `hollow_circle`, `hollow_square`,
+`hollow_triangle_up`, and `hollow_diamond`, accepted as strings or via the
+matching `PointShape.<name>()` constructors; `PointShape.path(...)` supplies a
+custom marker. Filled squares have half-side `r`, while filled diamonds and
+equilateral triangles center on the marker with radius `r`. Open stroke and
+hollow markers draw with `fill="none"`, category-colored strokes of width
+`max(1.5, 0.30 * r)` CSS px (round caps for open strokes, inset mitered
+contours for hollow polygons), and omit the backdrop halo outline. The same
+names work for `plot.point_shape(...)`, `Element.point_shape(...)`,
+`LegendSymbol.point(...)` and `InteractionStyle`. A point inherits its marker outline; ordinary point
 keys use opaque paint rather than the theme's mark alpha, while an explicit
 `Color` alpha or fixed alpha is preserved and mapped alpha appears in alpha
 guide sections instead of the symbol key. `fill()` uses the theme bar body,

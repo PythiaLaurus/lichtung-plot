@@ -131,10 +131,37 @@ impl Backend for RecordingBackend {
                 u32::try_from(radius.units() / 1024).unwrap(),
                 crate::style::PointShape::Circle,
             ),
+            CanonicalMarkers::HollowCircles { points, radius, .. } => (
+                points
+                    .iter()
+                    .map(|&point| self.observed_point(point.canonical()))
+                    .collect::<Vec<_>>(),
+                *radius,
+                crate::style::PointShape::HollowCircle,
+            ),
             CanonicalMarkers::Polygons {
                 points,
                 shape,
                 radius,
+            }
+            | CanonicalMarkers::HollowPolygons {
+                points,
+                shape,
+                radius,
+                ..
+            } => (
+                points
+                    .iter()
+                    .map(|&point| self.observed_point(point.canonical()))
+                    .collect::<Vec<_>>(),
+                *radius,
+                shape.into_point_shape(),
+            ),
+            CanonicalMarkers::OpenStrokes {
+                points,
+                shape,
+                radius,
+                ..
             } => (
                 points
                     .iter()

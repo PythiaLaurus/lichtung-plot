@@ -891,3 +891,138 @@ fn frozen_color_summary_shares_across_placements_and_stays_constant_with_row_cou
     );
     Ok(())
 }
+
+#[test]
+fn color_separation_exempts_distinct_auxiliary_shapes_and_flags_same_shape_collisions() -> Result<()>
+{
+    use crate::output::audit::color::ColorScopeReview;
+    use crate::output::audit::{
+        FrozenColorKind, FrozenColorScale, FrozenColorSummary, FrozenSurfaceStack,
+    };
+    use crate::scales::ScaleChannel;
+    use crate::style::OpaqueColor;
+    use crate::Color;
+
+    let spec = PublicationSpec::custom(89.0)?.without_sampling();
+    let white = Color::rgb(255, 255, 255);
+    let surfaces = FrozenSurfaceStack {
+        canvas: white,
+        panel: white,
+        legend_frame: None,
+        legend_inside: false,
+    };
+    let check_colors =
+        |colors: Vec<OpaqueColor>, cues: Option<usize>| -> Result<ColorScopeReview> {
+            let mut review = ColorScopeReview::new(spec);
+            review.mapping(
+                &FrozenColorScale {
+                    panel: crate::layout::PanelPath::root(),
+                    layer: None,
+                    channel: ScaleChannel::PointColor,
+                    evidence: None,
+                    summary: Some(FrozenColorSummary {
+                        surfaces,
+                        has_guide: true,
+                        mark_alpha: Some(1.0),
+                        guide_alpha: Some(1.0),
+                        has_independent_alpha: false,
+                        kind: FrozenColorKind::Categorical {
+                            colors,
+                            has_auxiliary_cue: cues.is_some(),
+                            auxiliary_cue_count: cues,
+                        },
+                    }),
+                },
+                None,
+                None,
+            )?;
+            Ok(review)
+        };
+
+    let base_11 = vec![
+        OpaqueColor::rgb(0, 70, 140),
+        OpaqueColor::rgb(190, 60, 0),
+        OpaqueColor::rgb(0, 120, 80),
+        OpaqueColor::rgb(130, 50, 140),
+        OpaqueColor::rgb(150, 110, 0),
+        OpaqueColor::rgb(20, 120, 150),
+        OpaqueColor::rgb(180, 30, 90),
+        OpaqueColor::rgb(70, 100, 20),
+        OpaqueColor::rgb(90, 70, 180),
+        OpaqueColor::rgb(140, 80, 40),
+        OpaqueColor::rgb(40, 40, 40),
+    ];
+
+    // 1. Slots 0 & 1 have distinct shapes (Circle vs Plus): collision -> Advisory, NOT Warning.
+    let mut colliding_distinct = base_11.clone();
+    colliding_distinct[1] = colliding_distinct[0];
+    let review = check_colors(colliding_distinct, Some(11))?;
+    assert_eq!(review.findings.len(), 1);
+    assert_eq!(review.findings[0].severity(), PublicationSeverity::Advisory);
+    assert_eq!(
+        review.findings[0].reason(),
+        Some("assisted_by_auxiliary_cue")
+    );
+
+    // 2. Slot 11 shares Circle with slot 0 (0 % 11 == 11 % 11): collision -> Warning.
+    let mut colliding_same = base_11.clone();
+    colliding_same.push(base_11[0]);
+    let review = check_colors(colliding_same, Some(11))?;
+    let warning = review
+        .findings
+        .iter()
+        .find(|f| f.severity() == PublicationSeverity::Warning)
+        .expect("slot 0 vs slot 11 collision must emit Warning");
+    assert_eq!(warning.reason(), Some("color_collision"));
+    assert_eq!(warning.affected(), Some(1));
+
+    // 3. Equiluminant hues on distinct shapes (0, 1) are exempted when (0, 11) is well separated.
+    let mut weak_distinct = base_11.clone();
+    weak_distinct[0] = OpaqueColor::rgb(0, 100, 180);
+    weak_distinct[1] = OpaqueColor::rgb(190, 42, 42);
+    weak_distinct.push(OpaqueColor::rgb(220, 190, 20));
+    assert!(check_colors(weak_distinct, Some(11))?.findings.is_empty());
+
+    // 4. Equiluminant hues on same-shape pair (0, 11) MUST be flagged.
+    let mut weak_same = base_11;
+    weak_same[0] = OpaqueColor::rgb(0, 100, 180);
+    weak_same.push(OpaqueColor::rgb(190, 42, 42));
+    let review = check_colors(weak_same, Some(11))?;
+    assert!(review
+        .findings
+        .iter()
+        .any(|f| f.reason() == Some("weak_grayscale_separation") && f.affected() == Some(1)));
+
+    assert_eleven_category_scatter_auxiliary_cues(spec)
+}
+
+fn assert_eleven_category_scatter_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
+    use crate::output::audit::FrozenColorKind;
+    use crate::CategoryValues;
+
+    let xs: Vec<f64> = (0..11).map(|i| f64::from(i + 1)).collect();
+    let ys: Vec<f64> = (0..11).map(|i| f64::from((i * 3) % 11 + 1)).collect();
+    let gs: Vec<String> = (0..11).map(|i| format!("cat_{i:02}")).collect();
+    let eleven = Plot::scatter(NumericValues::new("x", xs), NumericValues::new("y", ys))
+        .hue(CategoryValues::new("cat", gs)?)
+        .render()?;
+    let scales = eleven.scene().color_scales.as_ref().expect("color scales");
+    let FrozenColorKind::Categorical {
+        colors,
+        has_auxiliary_cue,
+        auxiliary_cue_count,
+    } = &scales[0].summary.as_ref().unwrap().kind
+    else {
+        panic!("expected categorical summary");
+    };
+    assert_eq!(colors.len(), 11);
+    assert!(*has_auxiliary_cue);
+    assert_eq!(*auxiliary_cue_count, Some(11));
+
+    let report = eleven.publication_report(spec)?;
+    assert!(!report
+        .findings()
+        .iter()
+        .any(|f| f.check() == PublicationCheck::ColorSeparation));
+    Ok(())
+}

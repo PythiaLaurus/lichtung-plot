@@ -850,14 +850,22 @@ fn cvd_observers() -> Result<[Observer; OBSERVERS]> {
     .map(CvdSpec::observer))
 }
 
+pub(crate) const AUXILIARY_POINT_SHAPE_COUNT: usize = 11;
+
 pub(crate) fn auxiliary_point_shape(slot: usize) -> crate::style::PointShape {
     use crate::style::PointShape;
-    match slot % 5 {
+    match slot % AUXILIARY_POINT_SHAPE_COUNT {
         0 => PointShape::Circle,
-        1 => PointShape::Square,
-        2 => PointShape::TriangleUp,
-        3 => PointShape::Diamond,
-        _ => PointShape::TriangleDown,
+        1 => PointShape::Plus,
+        2 => PointShape::Square,
+        3 => PointShape::Cross,
+        4 => PointShape::TriangleUp,
+        5 => PointShape::HollowCircle,
+        6 => PointShape::Diamond,
+        7 => PointShape::Asterisk,
+        8 => PointShape::HollowSquare,
+        9 => PointShape::HollowTriangleUp,
+        _ => PointShape::HollowDiamond,
     }
 }
 
@@ -1235,18 +1243,35 @@ mod tests {
                 Some(OpaqueColor::rgb(0, 104, 75)),
             ]
         );
-        // Slot 0 preserves Circle / Solid defaults; subsequent slots cycle distinct cues.
-        assert_eq!(auxiliary_point_shape(0), crate::style::PointShape::Circle);
-        assert_eq!(auxiliary_point_shape(1), crate::style::PointShape::Square);
-        assert_eq!(
-            auxiliary_point_shape(2),
-            crate::style::PointShape::TriangleUp
-        );
-        assert_eq!(auxiliary_point_shape(3), crate::style::PointShape::Diamond);
-        assert_eq!(
-            auxiliary_point_shape(4),
-            crate::style::PointShape::TriangleDown
-        );
+        // Slot 0 preserves Circle / Solid defaults; subsequent slots interleave
+        // filled, open-stroke and hollow topologies across 11 distinct shapes before cycling.
+        let expected_shapes = [
+            crate::style::PointShape::Circle,
+            crate::style::PointShape::Plus,
+            crate::style::PointShape::Square,
+            crate::style::PointShape::Cross,
+            crate::style::PointShape::TriangleUp,
+            crate::style::PointShape::HollowCircle,
+            crate::style::PointShape::Diamond,
+            crate::style::PointShape::Asterisk,
+            crate::style::PointShape::HollowSquare,
+            crate::style::PointShape::HollowTriangleUp,
+            crate::style::PointShape::HollowDiamond,
+        ];
+        assert_eq!(expected_shapes.len(), AUXILIARY_POINT_SHAPE_COUNT);
+        for (slot, expected) in expected_shapes.iter().enumerate() {
+            assert_eq!(auxiliary_point_shape(slot), *expected);
+            assert_eq!(
+                auxiliary_point_shape(slot + AUXILIARY_POINT_SHAPE_COUNT),
+                *expected
+            );
+        }
+        // All 11 slots are pairwise distinct.
+        for i in 0..expected_shapes.len() {
+            for j in (i + 1)..expected_shapes.len() {
+                assert_ne!(expected_shapes[i], expected_shapes[j]);
+            }
+        }
         assert_eq!(auxiliary_line_pattern(0)?, crate::style::LinePattern::Solid);
         assert_eq!(
             auxiliary_line_pattern(1)?,

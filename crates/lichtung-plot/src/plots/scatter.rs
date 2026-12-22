@@ -595,6 +595,12 @@ impl PreparedScatter {
                 color,
                 theme.marks.get_points().get_radii().get_scatter(),
             );
+            if let Some(sh) = chart
+                .point_shape_override_spec()
+                .filter(|sh| !matches!(sh, crate::style::PointShape::Path(_)))
+            {
+                base_style.shape = sh.clone();
+            }
             if let Some(label) = &group.label {
                 if use_aux_hue {
                     if let Some(slot) = map.index_of_token(label) {
@@ -794,16 +800,20 @@ impl PreparedScatter {
                         let base_stroke = match &outline_override {
                             crate::style::StyleOverride::Set(s) => s.clone(),
                             crate::style::StyleOverride::Inherited => {
-                                let (c, w) = resolved_style
-                                    .outline
-                                    .as_ref()
-                                    .and_then(|o| {
-                                        o.width_for_radius(resolved_style.radius)
-                                            .ok()
-                                            .map(|w| (o.color, w.value()))
-                                    })
-                                    .unwrap_or((crate::Color::rgb(255, 255, 255), 1.0));
-                                crate::style::Stroke::new(c, w)?
+                                if shape.is_stroke_only() {
+                                    shape.builtin_vector_stroke(resolved_style.color, radius_f)?
+                                } else {
+                                    let (c, w) = resolved_style
+                                        .outline
+                                        .as_ref()
+                                        .and_then(|o| {
+                                            o.width_for_radius(resolved_style.radius)
+                                                .ok()
+                                                .map(|w| (o.color, w.value()))
+                                        })
+                                        .unwrap_or((crate::Color::rgb(255, 255, 255), 1.0));
+                                    crate::style::Stroke::new(c, w)?
+                                }
                             }
                             crate::style::StyleOverride::Disabled => unreachable!(),
                         };
@@ -994,6 +1004,32 @@ fn marker_outer_radius(
         crate::style::PointShape::TriangleUp | crate::style::PointShape::TriangleDown => {
             Some(radius + stroke_width)
         }
+        crate::style::PointShape::Plus
+        | crate::style::PointShape::Cross
+        | crate::style::PointShape::Asterisk => {
+            let w = crate::style::PointShape::builtin_stroke_width(radius);
+            Some(radius + 0.5 * w)
+        }
+        crate::style::PointShape::HollowCircle => {
+            let w = crate::style::PointShape::builtin_stroke_width(radius);
+            let rc = crate::style::PointShape::hollow_circle_centerline_radius(radius);
+            Some(rc + 0.5 * w)
+        }
+        crate::style::PointShape::HollowSquare => {
+            let w = crate::style::PointShape::builtin_stroke_width(radius);
+            let h = crate::style::PointShape::hollow_square_half_side(radius);
+            Some((h + 0.5 * w) * std::f64::consts::SQRT_2)
+        }
+        crate::style::PointShape::HollowDiamond => {
+            let w = crate::style::PointShape::builtin_stroke_width(radius);
+            let a = crate::style::PointShape::hollow_diamond_axial(radius);
+            Some(a + w * std::f64::consts::FRAC_1_SQRT_2)
+        }
+        crate::style::PointShape::HollowTriangleUp => {
+            let w = crate::style::PointShape::builtin_stroke_width(radius);
+            let rc = crate::style::PointShape::hollow_triangle_up_circumradius(radius);
+            Some(rc + w)
+        }
         crate::style::PointShape::Path(_) => None,
     }
 }
@@ -1169,7 +1205,8 @@ pub(crate) fn measure_overlay_marks(
     let fractional_fixed_size = chart
         .point_size_fixed_spec()
         .is_some_and(|r| r > 0.0 && (r - r.round()).abs() > 1e-9);
-    let need_vector = shape_ov.is_some()
+    let need_vector = matches!(shape_ov, Some(crate::style::PointShape::Path(_)))
+        || (shape_ov.is_some() && chart.point_size_spec().is_some())
         || matches!(outline_ov, crate::style::StyleOverride::Set(_))
         || !effects_ov.is_empty()
         || fractional_fixed_size

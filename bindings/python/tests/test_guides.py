@@ -29,7 +29,20 @@ def test_builtin_point_shape_names_round_trip_as_style_values():
     from lichtung_plot.plots import InteractionStyle
     from lichtung_plot.style import PointShape
 
-    for name in ("circle", "square", "diamond", "triangle_up", "triangle_down"):
+    for name in (
+        "circle",
+        "square",
+        "diamond",
+        "triangle_up",
+        "triangle_down",
+        "plus",
+        "cross",
+        "asterisk",
+        "hollow_circle",
+        "hollow_square",
+        "hollow_triangle_up",
+        "hollow_diamond",
+    ):
         assert getattr(PointShape, name)().kind == name
         style = InteractionStyle("G1", point_shape=name)
         assert style.point_shape == name

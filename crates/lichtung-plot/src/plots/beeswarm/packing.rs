@@ -190,6 +190,13 @@ mod tests {
             crate::style::PointShape::Diamond,
             crate::style::PointShape::TriangleUp,
             crate::style::PointShape::TriangleDown,
+            crate::style::PointShape::Plus,
+            crate::style::PointShape::Cross,
+            crate::style::PointShape::Asterisk,
+            crate::style::PointShape::HollowCircle,
+            crate::style::PointShape::HollowSquare,
+            crate::style::PointShape::HollowTriangleUp,
+            crate::style::PointShape::HollowDiamond,
         ] {
             let mut style = crate::render::backend::PointStyle::new((0, 0, 0), 3).with_shape(shape);
             style.outline.as_mut().unwrap().width_ratio =

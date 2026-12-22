@@ -1,7 +1,8 @@
 //! Ink of a picked owner, distinct from the padded boxes used for hit searches.
 use super::{
-    builtin_polygon_bez, builtin_polygon_stroke, close_for_fill, geometry, krect_intersect,
-    krect_to_rect, rect_to_krect, ExpandedStroke, PickLeaf, PickLeafGeom, ZeroCap,
+    builtin_open_stroke, builtin_open_stroke_bez, builtin_polygon_bez, builtin_polygon_stroke,
+    close_for_fill, geometry, krect_intersect, krect_to_rect, rect_to_krect, ExpandedStroke,
+    PickLeaf, PickLeafGeom, ZeroCap,
 };
 use crate::layout::{InkExtent, Rect};
 use crate::render::ink::Precision;
@@ -167,6 +168,18 @@ impl PickLeaf {
             } => {
                 let bez = builtin_polygon_bez(*center, *shape, *radius);
                 let stroke = builtin_polygon_stroke(*width);
+                let pen = ExpandedStroke::build(&bez, &stroke);
+                expanded_stroke_ink(&pen, clip)
+            }
+            PickLeafGeom::BuiltinOpenStroke {
+                center,
+                shape,
+                radius,
+                width,
+                ..
+            } => {
+                let bez = builtin_open_stroke_bez(*center, *shape, *radius);
+                let stroke = builtin_open_stroke(*width);
                 let pen = ExpandedStroke::build(&bez, &stroke);
                 expanded_stroke_ink(&pen, clip)
             }

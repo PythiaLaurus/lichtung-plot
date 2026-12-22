@@ -1324,16 +1324,77 @@ fn emit_scatter_polygons<S: SvgSink>(
     radius: u32,
     suffix: &[u8],
 ) -> Result<(), Error> {
-    let r = i64::from(radius) * 1024;
+    let offsets = coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
     match shape {
-        crate::style::BuiltinPolygonShape::Square => emit_scatter_squares(buf, points, r, suffix),
-        crate::style::BuiltinPolygonShape::Diamond => emit_scatter_diamonds(buf, points, r, suffix),
+        crate::style::BuiltinPolygonShape::Square
+        | crate::style::BuiltinPolygonShape::HollowSquare => {
+            emit_scatter_squares(buf, points, offsets.max_x(), suffix)
+        }
+        crate::style::BuiltinPolygonShape::Diamond
+        | crate::style::BuiltinPolygonShape::HollowDiamond => {
+            emit_scatter_diamonds(buf, points, offsets.max_x(), suffix)
+        }
         crate::style::BuiltinPolygonShape::TriangleUp
-        | crate::style::BuiltinPolygonShape::TriangleDown => {
-            let offsets = coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
+        | crate::style::BuiltinPolygonShape::TriangleDown
+        | crate::style::BuiltinPolygonShape::HollowTriangleUp => {
             emit_scatter_triangles(buf, points, offsets, suffix)
         }
     }
+}
+
+fn emit_scatter_open_strokes<S: SvgSink>(
+    buf: &mut S,
+    points: &[coordinates::QuantumPoint],
+    offsets: coordinates::BuiltinOpenStrokeOffsets,
+    suffix: &[u8],
+) -> Result<(), Error> {
+    const PREFIX: &[u8] = b"<path d=\"";
+    let segments = offsets.as_slice();
+    debug_assert!(!segments.is_empty());
+    let seg_count = segments.len();
+    let fixed_len = PREFIX.len() + 5 + 6 * (seg_count - 1) + suffix.len();
+    if S::COUNTING {
+        for &p in points {
+            crate::operation::check()?;
+            let mut coord_len = 0;
+            for &((ox0, oy0), (ox1, oy1)) in segments {
+                coord_len += coordinates::quantum_byte_len(p.x + ox0)
+                    + coordinates::quantum_byte_len(p.y + oy0)
+                    + coordinates::quantum_byte_len(p.x + ox1)
+                    + coordinates::quantum_byte_len(p.y + oy1);
+            }
+            buf.add_counted(fixed_len + coord_len);
+        }
+        return Ok(());
+    }
+    let mut chunk = [0_u8; 4096];
+    let mut pos = 0;
+    let mut ibuf = itoa::Buffer::new();
+    let max_entry = fixed_len + 4 * seg_count * coordinates::MAX_QUANTUM_BYTES;
+    for &p in points {
+        crate::operation::check()?;
+        if pos + max_entry > chunk.len() {
+            flush_ascii_chunk(buf, &chunk, &mut pos);
+        }
+        copy_bytes(&mut chunk, &mut pos, PREFIX);
+        for (idx, &((ox0, oy0), (ox1, oy1))) in segments.iter().enumerate() {
+            if idx == 0 {
+                push_byte(&mut chunk, &mut pos, b'M');
+            } else {
+                copy_bytes(&mut chunk, &mut pos, b" M");
+            }
+            coordinates::write_quantum(p.x + ox0, &mut ibuf, &mut chunk, &mut pos);
+            push_byte(&mut chunk, &mut pos, b',');
+            coordinates::write_quantum(p.y + oy0, &mut ibuf, &mut chunk, &mut pos);
+            copy_bytes(&mut chunk, &mut pos, b" L");
+            coordinates::write_quantum(p.x + ox1, &mut ibuf, &mut chunk, &mut pos);
+            push_byte(&mut chunk, &mut pos, b',');
+            coordinates::write_quantum(p.y + oy1, &mut ibuf, &mut chunk, &mut pos);
+        }
+        copy_bytes(&mut chunk, &mut pos, suffix);
+    }
+    flush_ascii_chunk(buf, &chunk, &mut pos);
+    Ok(())
 }
 
 struct PointTokens<'a>(&'a [CanonicalPoint]);
@@ -2927,6 +2988,25 @@ impl<S: SvgSink> SvgSerializer<S> {
                 .map_err(|_| Error::Render("scatter circle SVG attribute suffix overflow".into()))?;
                 emit_scatter_circles(self.buf(), points, suffix.as_bytes())
             }
+            CanonicalMarkers::HollowCircles {
+                points,
+                centerline_radius,
+                stroke_width,
+                ..
+            } => {
+                if stroke_width.units() == 0 {
+                    return Ok(());
+                }
+                let stroke = SvgPaint::from(scatter.color).attributes("stroke");
+                writeln!(
+                    suffix,
+                    "\" r=\"{centerline_radius}\" fill=\"none\" {stroke} stroke-width=\"{stroke_width}\"/>"
+                )
+                .map_err(|_| {
+                    Error::Render("scatter hollow circle SVG attribute suffix overflow".into())
+                })?;
+                emit_scatter_circles(self.buf(), points, suffix.as_bytes())
+            }
             CanonicalMarkers::Polygons {
                 points,
                 shape,
@@ -2944,6 +3024,45 @@ impl<S: SvgSink> SvgSerializer<S> {
                     Error::Render("scatter polygon SVG attribute suffix overflow".into())
                 })?;
                 emit_scatter_polygons(self.buf(), points, *shape, *radius, suffix.as_bytes())
+            }
+            CanonicalMarkers::HollowPolygons {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                if stroke_width.units() == 0 {
+                    return Ok(());
+                }
+                let stroke = SvgPaint::from(scatter.color).attributes("stroke");
+                writeln!(
+                    suffix,
+                    "\" fill=\"none\" {stroke} stroke-width=\"{stroke_width}\" stroke-linejoin=\"miter\" stroke-miterlimit=\"{POLYGON_MITER_LIMIT:.1}\"/>"
+                )
+                .map_err(|_| {
+                    Error::Render("scatter hollow polygon SVG attribute suffix overflow".into())
+                })?;
+                emit_scatter_polygons(self.buf(), points, *shape, *radius, suffix.as_bytes())
+            }
+            CanonicalMarkers::OpenStrokes {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                if stroke_width.units() == 0 {
+                    return Ok(());
+                }
+                let stroke = SvgPaint::from(scatter.color).attributes("stroke");
+                writeln!(
+                    suffix,
+                    "\" fill=\"none\" {stroke} stroke-width=\"{stroke_width}\" stroke-linecap=\"round\"/>"
+                )
+                .map_err(|_| {
+                    Error::Render("scatter open stroke SVG attribute suffix overflow".into())
+                })?;
+                let offsets = coordinates::BuiltinOpenStrokeOffsets::top_down(*shape, *radius);
+                emit_scatter_open_strokes(self.buf(), points, offsets, suffix.as_bytes())
             }
         }
     }

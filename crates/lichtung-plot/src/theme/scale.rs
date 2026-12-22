@@ -332,6 +332,9 @@ impl CategoryColors {
         self
     }
 
+    pub(crate) const AUXILIARY_POINT_SHAPE_COUNT: usize =
+        super::color::categorical::AUXILIARY_POINT_SHAPE_COUNT;
+
     pub(crate) fn auxiliary_point_shape(slot: usize) -> crate::style::PointShape {
         super::color::categorical::auxiliary_point_shape(slot)
     }

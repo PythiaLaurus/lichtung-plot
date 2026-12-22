@@ -5061,20 +5061,36 @@ pub(crate) fn build_scatter_vector_ops(
             rec.area_scaled,
             rec.rotation,
         )?;
-        let closed = marker_path.has_closed_contour();
-        let base_fill =
-            (closed && rec.color.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(rec.color));
-        let default_stroke = rec
-            .default_outline
-            .map(|(c, w)| Stroke::new(c, w))
-            .transpose()?;
-        let base_stroke = resolve_style_stroke(
-            &rec.outline_override,
-            default_stroke.as_ref(),
-            &tf,
-            &frame,
-            theme,
-        )?;
+        let (base_fill, base_stroke) = if rec.shape.is_stroke_only() {
+            let sw = PointShape::builtin_stroke_width(rec.radius);
+            let default_stroke = (rec.color.get_alpha() > 0.0 && sw > 0.0)
+                .then(|| rec.shape.builtin_vector_stroke(rec.color, rec.radius))
+                .transpose()?;
+            let stroke = resolve_style_stroke(
+                &rec.outline_override,
+                default_stroke.as_ref(),
+                &tf,
+                &frame,
+                theme,
+            )?;
+            (None, stroke)
+        } else {
+            let closed = marker_path.has_closed_contour();
+            let base_fill = (closed && rec.color.get_alpha() > 0.0)
+                .then_some(CanonicalSvgPaint::Solid(rec.color));
+            let default_stroke = rec
+                .default_outline
+                .map(|(c, w)| Stroke::new(c, w))
+                .transpose()?;
+            let base_stroke = resolve_style_stroke(
+                &rec.outline_override,
+                default_stroke.as_ref(),
+                &tf,
+                &frame,
+                theme,
+            )?;
+            (base_fill, base_stroke)
+        };
         let fill_rule = rec.fill_rule.unwrap_or_else(|| marker_path.get_fill_rule());
         prepared_all.push(PreparedShape {
             path_css: ShapePath::Marker(
@@ -5828,7 +5844,8 @@ fn emit_leaf_element(
                     .or(el.fill_rule)
                     .unwrap_or_else(|| marker_path.get_fill_rule());
                 let row_color = prepared_colors.color_at(idx);
-                let closed = marker_path.has_closed_contour();
+                let stroke_only = row_shape.is_stroke_only();
+                let closed = !stroke_only && marker_path.has_closed_contour();
                 let mut base_fill = match &el.fill {
                     StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
                     StyleOverride::Inherited if closed => Some(CanonicalSvgPaint::Solid(
@@ -5837,7 +5854,31 @@ fn emit_leaf_element(
                     StyleOverride::Disabled | StyleOverride::Inherited => None,
                 };
                 replace_solid_alpha(&mut base_fill, point_alpha);
-                let mut row_stroke = outline.clone();
+                let mut row_stroke = if stroke_only
+                    && outline.is_none()
+                    && matches!(el.point_outline, StyleOverride::Inherited)
+                    && matches!(el.stroke, StyleOverride::Inherited)
+                {
+                    let sw = PointShape::builtin_stroke_width(r);
+                    if sw > 0.0 {
+                        let mut c = row_color.unwrap_or(default_fill_color);
+                        if let Some(a) = point_alpha {
+                            c = c.with_alpha(a.clamp(0.0, 1.0));
+                        }
+                        let st = row_shape.builtin_vector_stroke(c, r)?;
+                        resolve_style_stroke(
+                            &StyleOverride::Inherited,
+                            Some(&st),
+                            &eff_tf,
+                            frame,
+                            theme,
+                        )?
+                    } else {
+                        None
+                    }
+                } else {
+                    outline.clone()
+                };
                 if let Some(mov) = &member_ov {
                     if let Some(c) = mov
                         .point_color
@@ -5845,9 +5886,25 @@ fn emit_leaf_element(
                         .or(mov.fill_color.as_ref())
                         .and_then(ColorChannel::fixed_color)
                     {
-                        base_fill = Some(CanonicalSvgPaint::Solid(c));
+                        if stroke_only {
+                            if let Some(ref mut st) = row_stroke {
+                                st.paint = CanonicalSvgPaint::Solid(c);
+                            }
+                        } else {
+                            base_fill = Some(CanonicalSvgPaint::Solid(c));
+                        }
                     }
-                    replace_solid_alpha(&mut base_fill, member_point_alpha(mov));
+                    if stroke_only {
+                        if let (Some(a), Some(ref mut st)) =
+                            (member_point_alpha(mov), &mut row_stroke)
+                        {
+                            if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
+                                *c = c.with_alpha(a.clamp(0.0, 1.0));
+                            }
+                        }
+                    } else {
+                        replace_solid_alpha(&mut base_fill, member_point_alpha(mov));
+                    }
                     if !matches!(mov.point_outline, StyleOverride::Inherited) {
                         row_stroke =
                             resolve_style_stroke(&mov.point_outline, None, &eff_tf, frame, theme)?;
@@ -5886,6 +5943,13 @@ fn emit_leaf_element(
                     }
                 }
                 replace_solid_alpha(&mut base_fill, stamp_alpha);
+                if stroke_only {
+                    if let (Some(a), Some(ref mut st)) = (stamp_alpha, &mut row_stroke) {
+                        if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
+                            *c = c.with_alpha(a.clamp(0.0, 1.0));
+                        }
+                    }
+                }
                 if let Some(opacity) = member_ov.as_ref().and_then(|edit| edit.opacity) {
                     let factor = opacity.clamp(0.0, 1.0);
                     if let Some(CanonicalSvgPaint::Solid(ref mut color)) = base_fill {
@@ -7511,9 +7575,10 @@ fn collect_tile_leaf(
             for (&px, &py) in xv.iter().zip(yv) {
                 if let Some((cx, cy)) = eff_tf.resolve_css((px, py), tile_frame) {
                     let marker = build_marker_path_css(&shape, cx, cy, r, false, el.rotation)?;
-                    let closed = marker.has_closed_contour();
+                    let stroke_only = shape.is_stroke_only();
+                    let closed = !stroke_only && marker.has_closed_contour();
                     let rule = el.fill_rule.unwrap_or_else(|| marker.get_fill_rule());
-                    push_mapped(marker, closed, false, rule, out)?;
+                    push_mapped(marker, closed, stroke_only, rule, out)?;
                 }
             }
         }

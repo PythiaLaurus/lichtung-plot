@@ -17,11 +17,11 @@ pub use bar::{
 };
 pub(crate) use bar::{BarSource, ConfidenceIntervalAlgorithm, ErrorBarKind};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
-pub(crate) use estimate::BuiltinPolygonShape;
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
     PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
 };
+pub(crate) use estimate::{BuiltinOpenStrokeShape, BuiltinPolygonShape};
 pub(crate) use facet::{Dimensions as FacetDimensions, Members as FacetMembers};
 pub use facet::{
     FacetAxes, FacetDimension, FacetEmpty, FacetMarginMode, FacetScales, FacetSpace, FacetSpec,

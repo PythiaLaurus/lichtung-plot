@@ -919,6 +919,10 @@ fn physical_alignment(anchor: TextAnchor) -> PhysicalTextAlignment {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "computes exact batch bounds across all built-in filled, hollow and open marker families"
+)]
 pub(crate) fn scatter_bounds(
     points: &[Point2D],
     style: &PointStyle,
@@ -930,24 +934,44 @@ pub(crate) fn scatter_bounds(
         }
         return Err(style_err);
     }
-    let outline_width = style
-        .outline
-        .as_ref()
-        .filter(|outline| outline.color.get_alpha() > 0.0)
-        .map(|outline| {
-            outline
-                .width_for_radius(style.radius)
-                .map(super::coordinates::CanonicalCoordinate::units)
-        })
-        .transpose()?
-        .unwrap_or(0);
+    let outline_width = if style.shape.is_stroke_only() {
+        0
+    } else {
+        style
+            .outline
+            .as_ref()
+            .filter(|outline| outline.color.get_alpha() > 0.0)
+            .map(|outline| {
+                outline
+                    .width_for_radius(style.radius)
+                    .map(super::coordinates::CanonicalCoordinate::units)
+            })
+            .transpose()?
+            .unwrap_or(0)
+    };
+    let builtin_stroke_quanta = || -> Result<i64, Error> {
+        Ok(super::coordinates::CanonicalCoordinate::nonnegative_length(
+            crate::style::PointShape::builtin_stroke_width(f64::from(style.radius)),
+            "scatter stroke width",
+        )?
+        .units())
+    };
     if let Some(shape) = style.shape.builtin_polygon_shape() {
         let offsets = super::coordinates::BuiltinPolygonOffsets::bottom_up(shape, style.radius);
-        let batch_half_extents = builtin_polygon_batch_half_extents(
-            offsets,
-            style.color.get_alpha() > 0.0,
-            outline_width,
-        )?;
+        let batch_half_extents = if shape.is_hollow() {
+            let sw = if style.color.get_alpha() > 0.0 {
+                builtin_stroke_quanta()?
+            } else {
+                0
+            };
+            builtin_polygon_batch_half_extents(offsets, false, sw)?
+        } else {
+            builtin_polygon_batch_half_extents(
+                offsets,
+                style.color.get_alpha() > 0.0,
+                outline_width,
+            )?
+        };
         let name = shape.name();
         for (index, point) in
             super::coordinates::canonical_points_iter(points, "scatter").enumerate()
@@ -965,6 +989,60 @@ pub(crate) fn scatter_bounds(
                     cy2 + max_dy,
                 ])?))?;
             }
+        }
+    } else if let Some(shape) = style.shape.builtin_open_stroke_shape() {
+        let offsets = super::coordinates::BuiltinOpenStrokeOffsets::bottom_up(shape, style.radius);
+        let sw = if style.color.get_alpha() > 0.0 {
+            builtin_stroke_quanta()?
+        } else {
+            0
+        };
+        let batch_half_extents = (sw > 0).then_some([
+            2 * i128::from(offsets.min_x()) - i128::from(sw),
+            2 * i128::from(offsets.max_x()) + i128::from(sw),
+            2 * i128::from(offsets.min_y()) - i128::from(sw),
+            2 * i128::from(offsets.max_y()) + i128::from(sw),
+        ]);
+        let name = shape.name();
+        for (index, point) in
+            super::coordinates::canonical_points_iter(points, "scatter").enumerate()
+        {
+            let point = point?;
+            let (cx, cy) = (point.x.units(), point.y.units());
+            offsets.check_center(cx, cy, name, index)?;
+            if let Some([min_dx, max_dx, min_dy, max_dy]) = batch_half_extents {
+                let cx2 = 2 * i128::from(cx);
+                let cy2 = 2 * i128::from(cy);
+                record(Some(GeometryBox::from_half_quanta([
+                    cx2 + min_dx,
+                    cx2 + max_dx,
+                    cy2 + min_dy,
+                    cy2 + max_dy,
+                ])?))?;
+            }
+        }
+    } else if matches!(style.shape, crate::style::PointShape::HollowCircle) {
+        let rc = super::coordinates::CanonicalCoordinate::nonnegative_length(
+            crate::style::PointShape::hollow_circle_centerline_radius(f64::from(style.radius)),
+            "scatter hollow circle radius",
+        )?
+        .units();
+        let sw = builtin_stroke_quanta()?;
+        let has_ink = style.color.get_alpha() > 0.0 && sw > 0;
+        let padding = 2 * i128::from(rc) + i128::from(sw);
+        for point in super::coordinates::canonical_points_iter(points, "scatter") {
+            let point = point?;
+            if !has_ink {
+                continue;
+            }
+            let cx2 = 2 * i128::from(point.x.units());
+            let cy2 = 2 * i128::from(point.y.units());
+            record(Some(GeometryBox::from_half_quanta([
+                cx2 - padding,
+                cx2 + padding,
+                cy2 - padding,
+                cy2 + padding,
+            ])?))?;
         }
     } else {
         let radius = super::coordinates::CanonicalCoordinate::nonnegative_length(
@@ -994,7 +1072,7 @@ pub(crate) fn scatter_bounds(
 
 /// Exact origin-relative half-quanta bounds `[min_dx, max_dx, min_dy, max_dy]`
 /// for one built-in polygonal marker shape at fixed `(radius, outline_width)`.
-fn builtin_polygon_batch_half_extents(
+pub(crate) fn builtin_polygon_batch_half_extents(
     offsets: super::coordinates::BuiltinPolygonOffsets,
     has_fill: bool,
     outline_width: i64,
@@ -2056,6 +2134,65 @@ mod tests {
             assert!((bounds.bottom - bottom).abs() < 0.002);
             assert!((bounds.top - top).abs() < 0.002);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn stroke_only_builtin_markers_compute_exact_bounds_and_ignore_backdrop_outline(
+    ) -> Result<(), Error> {
+        let with_outline = |shape: PointShape, radius: u32| PointStyle {
+            color: Color::rgb(10, 20, 30),
+            radius,
+            outline: Some(backend::PointOutline {
+                color: Color::rgb(255, 255, 255),
+                width_ratio: crate::theme::RelativeSpacing::new(0.5).unwrap(),
+            }),
+            shape,
+        };
+        let without_outline = |shape: PointShape, radius: u32| PointStyle {
+            outline: None,
+            ..with_outline(shape, radius)
+        };
+        for shape in [
+            PointShape::Plus,
+            PointShape::Cross,
+            PointShape::Asterisk,
+            PointShape::HollowCircle,
+            PointShape::HollowSquare,
+            PointShape::HollowTriangleUp,
+            PointShape::HollowDiamond,
+        ] {
+            for radius in [3_u32, 4, 8] {
+                let a = point_ink_bounds(&with_outline(shape.clone(), radius))?.unwrap();
+                let b = point_ink_bounds(&without_outline(shape.clone(), radius))?.unwrap();
+                assert_eq!(a.left.to_bits(), b.left.to_bits(), "{shape:?} r={radius}");
+                assert_eq!(a.right.to_bits(), b.right.to_bits(), "{shape:?} r={radius}");
+                assert_eq!(
+                    a.bottom.to_bits(),
+                    b.bottom.to_bits(),
+                    "{shape:?} r={radius}"
+                );
+                assert_eq!(a.top.to_bits(), b.top.to_bits(), "{shape:?} r={radius}");
+                // Transparent color produces no ink even when outline is set.
+                let mut transparent = with_outline(shape.clone(), radius);
+                transparent.color = transparent.color.with_alpha(0.0);
+                assert!(point_ink_bounds(&transparent)?.is_none(), "{shape:?}");
+            }
+        }
+        // HollowCircle and HollowSquare at r=4 match filled Circle/Square outer box [-4, 4].
+        for shape in [PointShape::HollowCircle, PointShape::HollowSquare] {
+            let bounds = point_ink_bounds(&without_outline(shape.clone(), 4))?.unwrap();
+            assert!((bounds.left + 4.0).abs() < 0.002, "{shape:?}");
+            assert!((bounds.right - 4.0).abs() < 0.002, "{shape:?}");
+            assert!((bounds.bottom + 4.0).abs() < 0.002, "{shape:?}");
+            assert!((bounds.top - 4.0).abs() < 0.002, "{shape:?}");
+        }
+        // Plus at r=4 (stroke_w=1.5) spans [-4.75, 4.75].
+        let plus = point_ink_bounds(&without_outline(PointShape::Plus, 4))?.unwrap();
+        assert!((plus.left + 4.75).abs() < 0.002);
+        assert!((plus.right - 4.75).abs() < 0.002);
+        assert!((plus.bottom + 4.75).abs() < 0.002);
+        assert!((plus.top - 4.75).abs() < 0.002);
         Ok(())
     }
 

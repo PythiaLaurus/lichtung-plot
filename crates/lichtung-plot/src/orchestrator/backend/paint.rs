@@ -277,6 +277,28 @@ fn extent(
                         }
                         ink
                     }
+                    CanonicalMarkers::HollowCircles {
+                        points,
+                        centerline_radius,
+                        stroke_width,
+                        ..
+                    } => {
+                        let sw = stroke_width.value();
+                        if scatter.color.get_alpha() == 0.0 || sw <= 0.0 {
+                            InkExtent::Empty
+                        } else {
+                            let outset = centerline_radius.value() + sw / 2.;
+                            let mut ink = InkExtent::Empty;
+                            for (index, &p) in points.iter().enumerate() {
+                                if index.is_multiple_of(1024) {
+                                    crate::operation::check()?;
+                                }
+                                let pt = p.value();
+                                ink = ink.union(bounds([(pt.x, pt.y)], outset)?.clipped(clip));
+                            }
+                            ink
+                        }
+                    }
                     CanonicalMarkers::Polygons {
                         points,
                         shape,
@@ -308,6 +330,86 @@ fn extent(
                             ink = ink.union(bounds([(x0, y0), (x1, y1)], outset)?.clipped(clip));
                         }
                         ink
+                    }
+                    CanonicalMarkers::HollowPolygons {
+                        points,
+                        shape,
+                        radius,
+                        stroke_width,
+                    } => {
+                        let sw = stroke_width.value();
+                        if scatter.color.get_alpha() == 0.0 || sw <= 0.0 {
+                            InkExtent::Empty
+                        } else {
+                            let offsets =
+                                coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                            let outset = sw * crate::render::backend::POLYGON_MITER_LIMIT / 2.;
+                            let mut ink = InkExtent::Empty;
+                            for (index, &p) in points.iter().enumerate() {
+                                if index.is_multiple_of(1024) {
+                                    crate::operation::check()?;
+                                }
+                                let x0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.min_x(),
+                                )
+                                .value();
+                                let x1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.max_x(),
+                                )
+                                .value();
+                                let y0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.min_y(),
+                                )
+                                .value();
+                                let y1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.max_y(),
+                                )
+                                .value();
+                                ink =
+                                    ink.union(bounds([(x0, y0), (x1, y1)], outset)?.clipped(clip));
+                            }
+                            ink
+                        }
+                    }
+                    CanonicalMarkers::OpenStrokes {
+                        points,
+                        shape,
+                        radius,
+                        stroke_width,
+                    } => {
+                        let sw = stroke_width.value();
+                        if scatter.color.get_alpha() == 0.0 || sw <= 0.0 {
+                            InkExtent::Empty
+                        } else {
+                            let offsets =
+                                coordinates::BuiltinOpenStrokeOffsets::top_down(*shape, *radius);
+                            let outset = sw / 2.;
+                            let mut ink = InkExtent::Empty;
+                            for (index, &p) in points.iter().enumerate() {
+                                if index.is_multiple_of(1024) {
+                                    crate::operation::check()?;
+                                }
+                                let x0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.min_x(),
+                                )
+                                .value();
+                                let x1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.max_x(),
+                                )
+                                .value();
+                                let y0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.min_y(),
+                                )
+                                .value();
+                                let y1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.max_y(),
+                                )
+                                .value();
+                                ink =
+                                    ink.union(bounds([(x0, y0), (x1, y1)], outset)?.clipped(clip));
+                            }
+                            ink
+                        }
                     }
                 }
             }

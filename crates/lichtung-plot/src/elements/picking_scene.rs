@@ -314,6 +314,13 @@ enum PickLeafGeom {
         width: f64,
         alpha: f64,
     },
+    BuiltinOpenStroke {
+        center: crate::render::coordinates::QuantumPoint,
+        shape: crate::style::BuiltinOpenStrokeShape,
+        radius: u32,
+        width: f64,
+        alpha: f64,
+    },
     RectFill {
         rect: KRect,
         paint: Box<CompiledPaint>,
@@ -1262,6 +1269,67 @@ fn builtin_polygon_stroke(width: f64) -> CompiledStroke {
     }
 }
 
+fn builtin_open_stroke_bbox(
+    center: crate::render::coordinates::QuantumPoint,
+    offsets: crate::render::coordinates::BuiltinOpenStrokeOffsets,
+    half_w: f64,
+) -> KRect {
+    use crate::render::coordinates::CanonicalCoordinate;
+    KRect::new(
+        CanonicalCoordinate::from_quanta(center.x + offsets.min_x()).value() - half_w,
+        CanonicalCoordinate::from_quanta(center.y + offsets.min_y()).value() - half_w,
+        CanonicalCoordinate::from_quanta(center.x + offsets.max_x()).value() + half_w,
+        CanonicalCoordinate::from_quanta(center.y + offsets.max_y()).value() + half_w,
+    )
+}
+
+fn builtin_open_stroke_bez(
+    center: crate::render::coordinates::QuantumPoint,
+    shape: crate::style::BuiltinOpenStrokeShape,
+    radius: u32,
+) -> BezPath {
+    use crate::render::coordinates::CanonicalCoordinate;
+    let offsets = crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(shape, radius);
+    let mut bez = BezPath::new();
+    for &((ox0, oy0), (ox1, oy1)) in offsets.as_slice() {
+        bez.move_to(Point::new(
+            CanonicalCoordinate::from_quanta(center.x + ox0).value(),
+            CanonicalCoordinate::from_quanta(center.y + oy0).value(),
+        ));
+        bez.line_to(Point::new(
+            CanonicalCoordinate::from_quanta(center.x + ox1).value(),
+            CanonicalCoordinate::from_quanta(center.y + oy1).value(),
+        ));
+    }
+    bez
+}
+
+fn builtin_open_stroke(width: f64) -> CompiledStroke {
+    CompiledStroke {
+        width,
+        dashes: Vec::new(),
+        dashoffset: 0.0,
+        cap: LineCap::Round,
+        join: LineJoin::Round,
+        miter_limit: POLYGON_MITER_LIMIT,
+    }
+}
+
+fn point_to_segment_dist_sq(p: Point, a: Point, b: Point) -> f64 {
+    let abx = b.x - a.x;
+    let aby = b.y - a.y;
+    let apx = p.x - a.x;
+    let apy = p.y - a.y;
+    let len_sq = abx * abx + aby * aby;
+    if len_sq <= 0.0 {
+        return apx * apx + apy * apy;
+    }
+    let t = ((apx * abx + apy * aby) / len_sq).clamp(0.0, 1.0);
+    let dx = apx - t * abx;
+    let dy = apy - t * aby;
+    dx * dx + dy * dy
+}
+
 impl PickLeafGeom {
     fn max_possible_alpha(&self) -> f64 {
         match self {
@@ -1269,7 +1337,8 @@ impl PickLeafGeom {
             Self::Circle { alpha, .. }
             | Self::CircleStroke { alpha, .. }
             | Self::BuiltinPolygonFill { alpha, .. }
-            | Self::BuiltinPolygonStroke { alpha, .. } => *alpha,
+            | Self::BuiltinPolygonStroke { alpha, .. }
+            | Self::BuiltinOpenStroke { alpha, .. } => *alpha,
             Self::RectFill { paint, .. }
             | Self::PathFill { paint, .. }
             | Self::PathStroke { paint, .. } => paint.max_possible_alpha(),
@@ -1277,6 +1346,10 @@ impl PickLeafGeom {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive opaque coverage test across all PickLeafGeom primitives"
+    )]
     fn covers_rect_opaque(&self, query: KRect) -> bool {
         match self {
             Self::Placed { local, transform } => local
@@ -1371,12 +1444,33 @@ impl PickLeafGeom {
                         )
                     })
             }
+            Self::BuiltinOpenStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                *alpha >= 1.0 - ALPHA_EPS
+                    && krect_to_rect(query).is_some_and(|rect| {
+                        let bez = builtin_open_stroke_bez(*center, *shape, *radius);
+                        let exp = ExpandedStroke::build(&bez, &builtin_open_stroke(*width));
+                        matches!(
+                            covers_rect(&exp.outline, FillRule::NonZero, rect),
+                            Ok(Some(true))
+                        )
+                    })
+            }
             Self::CircleStroke { .. } | Self::Image { .. } | Self::ForeignFixed { .. } => false,
         }
     }
 
     // The disk is circular only in page space. Keep coverage and stroke
     // expansion local, but minimize distances on the transformed boundaries.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive nearest-witness distance across all PickLeafGeom primitives"
+    )]
     fn nearest_witness(&self, pt: Point, to_page: Affine) -> Option<(f64, Point)> {
         match self {
             Self::Placed { local, transform } => {
@@ -1415,6 +1509,29 @@ impl PickLeafGeom {
             } => {
                 let bez = builtin_polygon_bez(*center, *shape, *radius);
                 let stroke = builtin_polygon_stroke(*width);
+                let exp = ExpandedStroke::build(&bez, &stroke);
+                if exp.contains(to_page.inverse() * pt) {
+                    return Some((0., pt));
+                }
+                let mut best =
+                    nearest_point_on_filled(&exp.outline, FillRule::NonZero, pt, to_page);
+                for &cap in &exp.zero_caps {
+                    let cand = cap.distance(pt, to_page);
+                    if best.is_none_or(|b| cand.0 < b.0) {
+                        best = Some(cand);
+                    }
+                }
+                best
+            }
+            Self::BuiltinOpenStroke {
+                center,
+                shape,
+                radius,
+                width,
+                ..
+            } => {
+                let bez = builtin_open_stroke_bez(*center, *shape, *radius);
+                let stroke = builtin_open_stroke(*width);
                 let exp = ExpandedStroke::build(&bez, &stroke);
                 if exp.contains(to_page.inverse() * pt) {
                     return Some((0., pt));
@@ -1669,6 +1786,38 @@ impl PickLeaf {
                 let stroke = builtin_polygon_stroke(*width);
                 let exp = ExpandedStroke::build(&bez, &stroke);
                 if exp.contains(pt) {
+                    *alpha
+                } else {
+                    0.0
+                }
+            }
+            PickLeafGeom::BuiltinOpenStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                use crate::render::coordinates::CanonicalCoordinate;
+                if *alpha <= ALPHA_EPS || *width <= 0.0 {
+                    return 0.0;
+                }
+                let hw = *width * 0.5;
+                let thresh_sq = (hw + 1e-12) * (hw + 1e-12);
+                let offsets =
+                    crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(*shape, *radius);
+                let hit = offsets.as_slice().iter().any(|&((ox0, oy0), (ox1, oy1))| {
+                    let a = Point::new(
+                        CanonicalCoordinate::from_quanta(center.x + ox0).value(),
+                        CanonicalCoordinate::from_quanta(center.y + oy0).value(),
+                    );
+                    let b = Point::new(
+                        CanonicalCoordinate::from_quanta(center.x + ox1).value(),
+                        CanonicalCoordinate::from_quanta(center.y + oy1).value(),
+                    );
+                    point_to_segment_dist_sq(pt, a, b) <= thresh_sq
+                });
+                if hit {
                     *alpha
                 } else {
                     0.0
@@ -2268,6 +2417,10 @@ impl PickSceneBuilder {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits compact PickLeaf records across all CanonicalMarkers geometry families"
+    )]
     fn emit_scatter(&mut self, scatter: &CanonicalScatter, owners: Option<&[u32]>) {
         let fallback_owner = self.current_owner();
         let fill_a = scatter.color.get_alpha().clamp(0.0, 1.0);
@@ -2314,6 +2467,36 @@ impl PickSceneBuilder {
                     }
                 }
             }
+            CanonicalMarkers::HollowCircles {
+                points,
+                centerline_radius,
+                stroke_width,
+                ..
+            } => {
+                let sw = stroke_width.value();
+                if fill_a > 0.0 && sw > 0.0 {
+                    let rc = centerline_radius.value();
+                    let hw = sw * 0.5;
+                    let out_r = rc + hw;
+                    for (i, &p) in points.iter().enumerate() {
+                        let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
+                        let pt = p.value();
+                        let (cx, cy) = (pt.x, pt.y);
+                        self.push_leaf(PickLeaf {
+                            op_order: 0,
+                            owner,
+                            bounds: KRect::new(cx - out_r, cy - out_r, cx + out_r, cy + out_r),
+                            geom: PickLeafGeom::CircleStroke {
+                                cx,
+                                cy,
+                                r: rc,
+                                half_w: hw,
+                                alpha: fill_a,
+                            },
+                        });
+                    }
+                }
+            }
             CanonicalMarkers::Polygons {
                 points,
                 shape,
@@ -2350,6 +2533,66 @@ impl PickSceneBuilder {
                                 radius: *radius,
                                 width: sw,
                                 alpha: sa,
+                            },
+                        });
+                    }
+                }
+            }
+            CanonicalMarkers::HollowPolygons {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if fill_a > 0.0 && sw > 0.0 {
+                    let offsets = crate::render::coordinates::BuiltinPolygonOffsets::top_down(
+                        *shape, *radius,
+                    );
+                    let pad = sw * POLYGON_MITER_LIMIT * 0.5 + 1.0;
+                    for (i, &center) in points.iter().enumerate() {
+                        let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
+                        let bbox = builtin_polygon_bbox(center, offsets);
+                        self.push_leaf(PickLeaf {
+                            op_order: 0,
+                            owner,
+                            bounds: bbox.inflate(pad, pad),
+                            geom: PickLeafGeom::BuiltinPolygonStroke {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                width: sw,
+                                alpha: fill_a,
+                            },
+                        });
+                    }
+                }
+            }
+            CanonicalMarkers::OpenStrokes {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if fill_a > 0.0 && sw > 0.0 {
+                    let offsets = crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(
+                        *shape, *radius,
+                    );
+                    let hw = sw * 0.5;
+                    for (i, &center) in points.iter().enumerate() {
+                        let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
+                        let bbox = builtin_open_stroke_bbox(center, offsets, hw);
+                        self.push_leaf(PickLeaf {
+                            op_order: 0,
+                            owner,
+                            bounds: bbox,
+                            geom: PickLeafGeom::BuiltinOpenStroke {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                width: sw,
+                                alpha: fill_a,
                             },
                         });
                     }

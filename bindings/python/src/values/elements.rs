@@ -128,7 +128,7 @@ pub(crate) fn extract_point_shape(value: &Bound<'_, PyAny>) -> PyResult<PointSha
         return super::policy::point_shape(name);
     }
     Err(PyTypeError::new_err(
-        "point shape must be a PointShape or one of 'circle', 'square', 'diamond', 'triangle_up', 'triangle_down'",
+        "point shape must be a PointShape or one of 'circle', 'square', 'diamond', 'triangle_up', 'triangle_down', 'plus', 'cross', 'asterisk', 'hollow_circle', 'hollow_square', 'hollow_triangle_up', 'hollow_diamond'",
     ))
 }
 
@@ -1583,6 +1583,55 @@ impl PyPointShape {
     }
 
     #[staticmethod]
+    fn plus() -> Self {
+        Self {
+            native: PointShape::Plus,
+        }
+    }
+
+    #[staticmethod]
+    fn cross() -> Self {
+        Self {
+            native: PointShape::Cross,
+        }
+    }
+
+    #[staticmethod]
+    fn asterisk() -> Self {
+        Self {
+            native: PointShape::Asterisk,
+        }
+    }
+
+    #[staticmethod]
+    fn hollow_circle() -> Self {
+        Self {
+            native: PointShape::HollowCircle,
+        }
+    }
+
+    #[staticmethod]
+    fn hollow_square() -> Self {
+        Self {
+            native: PointShape::HollowSquare,
+        }
+    }
+
+    #[staticmethod]
+    fn hollow_triangle_up() -> Self {
+        Self {
+            native: PointShape::HollowTriangleUp,
+        }
+    }
+
+    #[staticmethod]
+    fn hollow_diamond() -> Self {
+        Self {
+            native: PointShape::HollowDiamond,
+        }
+    }
+
+    #[staticmethod]
     fn path(path: &PyPath2D) -> PyResult<Self> {
         PointShape::path(path.native.clone())
             .map(|native| Self { native })
@@ -1597,6 +1646,13 @@ impl PyPointShape {
             PointShape::Diamond => "diamond",
             PointShape::TriangleUp => "triangle_up",
             PointShape::TriangleDown => "triangle_down",
+            PointShape::Plus => "plus",
+            PointShape::Cross => "cross",
+            PointShape::Asterisk => "asterisk",
+            PointShape::HollowCircle => "hollow_circle",
+            PointShape::HollowSquare => "hollow_square",
+            PointShape::HollowTriangleUp => "hollow_triangle_up",
+            PointShape::HollowDiamond => "hollow_diamond",
             PointShape::Path(_) => "path",
             _ => "other",
         }

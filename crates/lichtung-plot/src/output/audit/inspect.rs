@@ -12,7 +12,7 @@ use crate::output::page::{
 };
 use crate::output::AccessibilityRole;
 use crate::render::ink::geometry::{close_for_fill, intersect_fill, masked_rectangle, ClipPath};
-use crate::style::{FillRule, LineCap};
+use crate::style::{FillRule, LineCap, LineJoin};
 use crate::{Output, Result};
 
 use super::{local, spec::PublicationSpec};
@@ -311,7 +311,9 @@ fn classify_bbox_clip(
 }
 
 fn stroke_padding(path: &BezPath, style: &PublicationStroke, sigma_max: f64) -> f64 {
-    let corner = if matches!(path.elements(), [PathEl::MoveTo(_), PathEl::LineTo(_)]) {
+    let corner = if style.join == LineJoin::Round && style.cap != LineCap::Square {
+        1.0
+    } else if matches!(path.elements(), [PathEl::MoveTo(_), PathEl::LineTo(_)]) {
         if style.cap == LineCap::Square {
             std::f64::consts::SQRT_2
         } else {

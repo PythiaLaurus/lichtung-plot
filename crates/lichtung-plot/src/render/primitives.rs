@@ -452,10 +452,29 @@ pub(crate) enum CanonicalMarkers {
         points: Vec<coordinates::QuantumPoint>,
         radius: CanonicalCoordinate,
     },
+    HollowCircles {
+        points: Vec<coordinates::QuantumPoint>,
+        #[cfg(test)]
+        radius: u32,
+        centerline_radius: CanonicalCoordinate,
+        stroke_width: CanonicalCoordinate,
+    },
     Polygons {
         points: Vec<coordinates::QuantumPoint>,
         shape: crate::style::BuiltinPolygonShape,
         radius: u32,
+    },
+    HollowPolygons {
+        points: Vec<coordinates::QuantumPoint>,
+        shape: crate::style::BuiltinPolygonShape,
+        radius: u32,
+        stroke_width: CanonicalCoordinate,
+    },
+    OpenStrokes {
+        points: Vec<coordinates::QuantumPoint>,
+        shape: crate::style::BuiltinOpenStrokeShape,
+        radius: u32,
+        stroke_width: CanonicalCoordinate,
     },
 }
 
@@ -467,6 +486,10 @@ pub(crate) struct CanonicalScatter {
 }
 
 impl CanonicalScatter {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches every built-in center-indexed marker family into CanonicalMarkers"
+    )]
     pub(crate) fn new(
         raw: &[Point2D],
         style: &PointStyle,
@@ -477,6 +500,13 @@ impl CanonicalScatter {
         let invert_y = |y: i64| -> Result<i64, Error> {
             i64::try_from(height_quanta - i128::from(y))
                 .map_err(|_| Error::Render("inverted coordinate exceeds signed range".into()))
+        };
+        let stroke_width = || -> Result<CanonicalCoordinate, Error> {
+            CanonicalCoordinate::from_f64(
+                crate::style::PointShape::builtin_stroke_width(f64::from(style.radius)),
+                CoordinatePrecision::CssQuantum,
+                "scatter stroke width",
+            )
         };
         let markers = if let Some(shape) = style.shape.builtin_polygon_shape() {
             let bottom_up = coordinates::BuiltinPolygonOffsets::bottom_up(shape, style.radius);
@@ -491,10 +521,61 @@ impl CanonicalScatter {
                 top_down.check_center(cx, cy_top, name, index)?;
                 points.push(coordinates::QuantumPoint { x: cx, y: cy_top });
             }
-            CanonicalMarkers::Polygons {
+            if shape.is_hollow() {
+                CanonicalMarkers::HollowPolygons {
+                    points,
+                    shape,
+                    radius: style.radius,
+                    stroke_width: stroke_width()?,
+                }
+            } else {
+                CanonicalMarkers::Polygons {
+                    points,
+                    shape,
+                    radius: style.radius,
+                }
+            }
+        } else if let Some(shape) = style.shape.builtin_open_stroke_shape() {
+            let bottom_up = coordinates::BuiltinOpenStrokeOffsets::bottom_up(shape, style.radius);
+            let top_down = bottom_up.inverted_y();
+            let name = shape.name();
+            let mut points = storage(raw.len(), stage, "prepared scatter open markers")?;
+            for (index, point) in coordinates::canonical_points_iter(raw, name).enumerate() {
+                let point = point?;
+                let (cx, cy) = (point.x.units(), point.y.units());
+                bottom_up.check_center(cx, cy, name, index)?;
+                let cy_top = invert_y(cy)?;
+                top_down.check_center(cx, cy_top, name, index)?;
+                points.push(coordinates::QuantumPoint { x: cx, y: cy_top });
+            }
+            CanonicalMarkers::OpenStrokes {
                 points,
                 shape,
                 radius: style.radius,
+                stroke_width: stroke_width()?,
+            }
+        } else if matches!(style.shape, crate::style::PointShape::HollowCircle) {
+            let mut points = storage(raw.len(), stage, "prepared scatter hollow circles")?;
+            for point in coordinates::canonical_points_iter(raw, "hollow_circle") {
+                let point = point?;
+                let (cx, cy) = (point.x.units(), point.y.units());
+                points.push(coordinates::QuantumPoint {
+                    x: cx,
+                    y: invert_y(cy)?,
+                });
+            }
+            CanonicalMarkers::HollowCircles {
+                points,
+                #[cfg(test)]
+                radius: style.radius,
+                centerline_radius: CanonicalCoordinate::from_f64(
+                    crate::style::PointShape::hollow_circle_centerline_radius(f64::from(
+                        style.radius,
+                    )),
+                    CoordinatePrecision::CssQuantum,
+                    "scatter hollow circle radius",
+                )?,
+                stroke_width: stroke_width()?,
             }
         } else {
             let mut points = storage(raw.len(), stage, "prepared scatter points")?;
@@ -516,11 +597,17 @@ impl CanonicalScatter {
             }
         };
         backend::validate_point_style(style)?;
-        let outline = style
-            .outline
-            .as_ref()
-            .map(|outline| Ok::<_, Error>((outline.color, outline.width_for_radius(style.radius)?)))
-            .transpose()?;
+        let outline = if style.shape.is_stroke_only() {
+            None
+        } else {
+            style
+                .outline
+                .as_ref()
+                .map(|outline| {
+                    Ok::<_, Error>((outline.color, outline.width_for_radius(style.radius)?))
+                })
+                .transpose()?
+        };
         Ok(Self {
             markers,
             color: style.color,

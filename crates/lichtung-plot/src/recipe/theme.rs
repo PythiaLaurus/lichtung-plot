@@ -470,12 +470,19 @@ impl Codec for LinePattern {
     }
 }
 
-pub(crate) const BUILTIN_POINT_SHAPES: [&str; 5] = [
+pub(crate) const BUILTIN_POINT_SHAPES: [&str; 12] = [
     "circle",
     "square",
     "diamond",
     "triangle_up",
     "triangle_down",
+    "plus",
+    "cross",
+    "asterisk",
+    "hollow_circle",
+    "hollow_square",
+    "hollow_triangle_up",
+    "hollow_diamond",
 ];
 
 pub(crate) fn point_shape_schema(path: serde_json::Value) -> serde_json::Value {
@@ -493,6 +500,13 @@ impl Encode for PointShape {
             Self::Diamond => Value::from("diamond"),
             Self::TriangleUp => Value::from("triangle_up"),
             Self::TriangleDown => Value::from("triangle_down"),
+            Self::Plus => Value::from("plus"),
+            Self::Cross => Value::from("cross"),
+            Self::Asterisk => Value::from("asterisk"),
+            Self::HollowCircle => Value::from("hollow_circle"),
+            Self::HollowSquare => Value::from("hollow_square"),
+            Self::HollowTriangleUp => Value::from("hollow_triangle_up"),
+            Self::HollowDiamond => Value::from("hollow_diamond"),
             Self::Path(p) => {
                 let mut t = InlineTable::new();
                 t.insert("path", crate::builder::recipe::overrides::encode_path2d(p));
@@ -514,6 +528,13 @@ impl Codec for PointShape {
             Some("diamond") => Ok(Self::Diamond),
             Some("triangle_up") => Ok(Self::TriangleUp),
             Some("triangle_down") => Ok(Self::TriangleDown),
+            Some("plus") => Ok(Self::Plus),
+            Some("cross") => Ok(Self::Cross),
+            Some("asterisk") => Ok(Self::Asterisk),
+            Some("hollow_circle") => Ok(Self::HollowCircle),
+            Some("hollow_square") => Ok(Self::HollowSquare),
+            Some("hollow_triangle_up") => Ok(Self::HollowTriangleUp),
+            Some("hollow_diamond") => Ok(Self::HollowDiamond),
             None if item.as_table_like().is_some() => {
                 let t = crate::recipe::codec::table(item, &["path"])?;
                 let p = crate::builder::recipe::overrides::decode_path2d(
@@ -523,7 +544,7 @@ impl Codec for PointShape {
                 Self::path(p)
             }
             _ => Err(invalid(
-                "expected one of: circle, square, diamond, triangle_up, triangle_down, or { path = ... }",
+                "expected one of: circle, square, diamond, triangle_up, triangle_down, plus, cross, asterisk, hollow_circle, hollow_square, hollow_triangle_up, hollow_diamond, or { path = ... }",
             )),
         }
     }
@@ -1302,6 +1323,13 @@ mod tests {
             (PointShape::Diamond, "diamond"),
             (PointShape::TriangleUp, "triangle_up"),
             (PointShape::TriangleDown, "triangle_down"),
+            (PointShape::Plus, "plus"),
+            (PointShape::Cross, "cross"),
+            (PointShape::Asterisk, "asterisk"),
+            (PointShape::HollowCircle, "hollow_circle"),
+            (PointShape::HollowSquare, "hollow_square"),
+            (PointShape::HollowTriangleUp, "hollow_triangle_up"),
+            (PointShape::HollowDiamond, "hollow_diamond"),
         ] {
             let encoded = shape.encode();
             assert_eq!(encoded.as_str(), Some(name));

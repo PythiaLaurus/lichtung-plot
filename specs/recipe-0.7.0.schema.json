@@ -72439,7 +72439,14 @@
             "square",
             "diamond",
             "triangle_up",
-            "triangle_down"
+            "triangle_down",
+            "plus",
+            "cross",
+            "asterisk",
+            "hollow_circle",
+            "hollow_square",
+            "hollow_triangle_up",
+            "hollow_diamond"
           ]
         },
         {
@@ -72464,7 +72471,14 @@
             "square",
             "diamond",
             "triangle_up",
-            "triangle_down"
+            "triangle_down",
+            "plus",
+            "cross",
+            "asterisk",
+            "hollow_circle",
+            "hollow_square",
+            "hollow_triangle_up",
+            "hollow_diamond"
           ]
         },
         {

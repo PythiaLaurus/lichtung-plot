@@ -909,8 +909,15 @@ pub(crate) fn point_shape(value: &str) -> PyResult<core::style::PointShape> {
         "diamond" => Ok(core::style::PointShape::Diamond),
         "triangle_up" => Ok(core::style::PointShape::TriangleUp),
         "triangle_down" => Ok(core::style::PointShape::TriangleDown),
+        "plus" => Ok(core::style::PointShape::Plus),
+        "cross" => Ok(core::style::PointShape::Cross),
+        "asterisk" => Ok(core::style::PointShape::Asterisk),
+        "hollow_circle" => Ok(core::style::PointShape::HollowCircle),
+        "hollow_square" => Ok(core::style::PointShape::HollowSquare),
+        "hollow_triangle_up" => Ok(core::style::PointShape::HollowTriangleUp),
+        "hollow_diamond" => Ok(core::style::PointShape::HollowDiamond),
         _ => Err(PyValueError::new_err(
-            "shape must be 'circle', 'square', 'diamond', 'triangle_up', or 'triangle_down'",
+            "shape must be 'circle', 'square', 'diamond', 'triangle_up', 'triangle_down', 'plus', 'cross', 'asterisk', 'hollow_circle', 'hollow_square', 'hollow_triangle_up', or 'hollow_diamond'",
         )),
     }
 }
@@ -926,6 +933,13 @@ pub(crate) fn point_shape_name(value: core::style::PointShape) -> PyResult<&'sta
         core::style::PointShape::Diamond => "diamond",
         core::style::PointShape::TriangleUp => "triangle_up",
         core::style::PointShape::TriangleDown => "triangle_down",
+        core::style::PointShape::Plus => "plus",
+        core::style::PointShape::Cross => "cross",
+        core::style::PointShape::Asterisk => "asterisk",
+        core::style::PointShape::HollowCircle => "hollow_circle",
+        core::style::PointShape::HollowSquare => "hollow_square",
+        core::style::PointShape::HollowTriangleUp => "hollow_triangle_up",
+        core::style::PointShape::HollowDiamond => "hollow_diamond",
         _ => return Err(PyValueError::new_err("unsupported native point shape")),
     })
 }
