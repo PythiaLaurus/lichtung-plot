@@ -50,15 +50,11 @@ pub(super) fn numeric_title(text: &Text, values: &NumericValues) -> Result<Text>
     if text.is_provided() {
         return text.try_copy();
     }
-    text.resolve_source(
-        match values.get_unit().map(crate::units::Unit::expression) {
-            Some(unit) if values.name().is_empty() => {
-                crate::data::source::copy_source_string(unit)?
-            }
-            Some(unit) => format!("{} ({unit})", values.name()),
-            None => crate::data::source::copy_source_string(values.name())?,
-        },
-    )
+    let generated = match values.get_unit() {
+        Some(unit) => unit.display_title(values.name())?,
+        None => Text::new(crate::data::source::copy_source_string(values.name())?),
+    };
+    text.resolve_generated(generated)
 }
 
 // Preserve the small tick-derived face for default literal columns.

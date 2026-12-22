@@ -380,10 +380,11 @@ impl PlotDescription {
                             })
                             .transpose()?
                     };
-                    let symbol = unit.format(crate::units::UnitFormat::Unicode)?;
-                    let title =
-                        name.map_or_else(|| symbol.clone(), |name| format!("{name} ({symbol})"));
-                    axis.options_mut().label = Some(crate::Text::new(title));
+                    let title = match name.as_deref() {
+                        Some(name) => unit.display_title(name)?,
+                        None => unit.display_text("", "")?,
+                    };
+                    axis.options_mut().label = Some(title);
                 }
             }
             self.payload_mut().secondary_axes[slot] = axis;

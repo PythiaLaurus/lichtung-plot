@@ -1347,3 +1347,173 @@ fn log_coordinate_replay_rebuilds_the_scale_and_validates_the_role() -> Result<(
     assert!(Unit::log_level("dB", Quantity::new(1., &density)?, LogKind::Power).is_err());
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+fn assert_exponent_output(output: &crate::Output, expected_labels: &[&str]) {
+    use crate::output::Format;
+    let preserve = output.encode(Format::svg().preserve_text(true)).unwrap();
+    let svg = std::str::from_utf8(&preserve).unwrap();
+    let parsed = roxmltree::Document::parse(svg).unwrap();
+    for node in parsed.descendants().filter(|n| n.has_tag_name("text")) {
+        if let Some(text) = node.text() {
+            assert!(
+                !text.chars().any(|c| ('\u{2070}'..='\u{207B}').contains(&c)),
+                "rendered <text> contains Unicode superscript: {text:?}"
+            );
+        }
+    }
+    assert!(!output
+        .encode(Format::svg().preserve_text(false))
+        .unwrap()
+        .is_empty());
+    assert!(output
+        .encode(Format::png())
+        .unwrap()
+        .starts_with(b"\x89PNG"));
+    assert!(output.encode(Format::pdf()).unwrap().starts_with(b"%PDF-"));
+    let labels: Vec<&str> = output
+        .accessibility()
+        .nodes()
+        .iter()
+        .filter_map(|node| node.label())
+        .collect();
+    for expected in expected_labels {
+        assert!(
+            labels.iter().any(|label| label.contains(expected)),
+            "missing {expected:?} in accessibility labels: {labels:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn verify_automatic_exponent_outputs() {
+    use crate::coordinates::{AxisSide, SecondaryAxis, UnitTransform};
+    use crate::formatting::{
+        NumericFactor, NumericNotation, NumericPrecision, NumericPrefixes, NumericUnit,
+        NumericUnitPlacement,
+    };
+    use crate::{NumericFormat, NumericValues, Plot};
+
+    // Confirm the isolated Arial-like font genuinely lacks U+207B and U+2074.
+    for bad in ["cm⁻¹", "m⁴"] {
+        let err = Plot::line(
+            NumericValues::new("x", [0., 1.]),
+            NumericValues::new("y", [0., 1.]),
+        )
+        .y_label(bad)
+        .preflight()
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("U+207B") || err.contains("U+2074"),
+            "expected missing superscript glyph for {bad:?}, got: {err}"
+        );
+    }
+
+    let density = Plot::density(
+        NumericValues::new("length", [1., 2., 3.])
+            .unit("cm")
+            .unwrap(),
+    )
+    .render()
+    .unwrap();
+    assert_exponent_output(&density, &["Density (cm⁻¹)"]);
+
+    let compound = Plot::line(
+        NumericValues::new("speed", [0., 10.]).unit("m/s").unwrap(),
+        NumericValues::new("flow", [1., 2.]).unit("m/s").unwrap(),
+    )
+    .scale_bar(2.)
+    .unwrap()
+    .secondary_axis(
+        SecondaryAxis::converted(AxisSide::Right, UnitTransform::affine(1., 0.).unwrap())
+            .unwrap()
+            .result_unit("1/s")
+            .unwrap(),
+    )
+    .unwrap()
+    .size(900, 600)
+    .render()
+    .unwrap();
+    assert_exponent_output(
+        &compound,
+        &["Speed (m·s⁻¹)", "Flow (m·s⁻¹)", "2 m·s⁻¹", "s⁻¹"],
+    );
+
+    let power = Plot::line(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("moment", [1., 2.]).unit("m^4").unwrap(),
+    )
+    .render()
+    .unwrap();
+    assert_exponent_output(&power, &["Moment (m⁴)"]);
+
+    let matrix = Plot::matrix(vec![
+        NumericValues::new("rate", [1., 2., 3.])
+            .unit("s^-1")
+            .unwrap(),
+        NumericValues::new("moment", [2., 4., 6.])
+            .unit("m^4")
+            .unwrap(),
+    ])
+    .size(800, 800)
+    .render()
+    .unwrap();
+    assert_exponent_output(&matrix, &["Rate (s⁻¹)", "Moment (m⁴)"]);
+
+    for (exp, values, expected) in [("-6", [1e-6, 2e-6], "×10⁻⁶"), ("6", [1e6, 2e6], "×10⁶")]
+    {
+        let fmt = NumericFormat::new(NumericNotation::Decimal, NumericPrecision::Fractional(1))
+            .unwrap()
+            .prefixes(NumericPrefixes::factor(NumericFactor::PowerOfTen(exp.into())).unwrap())
+            .unwrap()
+            .unit(Some(NumericUnit::new("", NumericUnitPlacement::Shared)))
+            .unwrap();
+        let explained = Plot::line(
+            NumericValues::new("x", [0., 1.]),
+            NumericValues::new("signal", values),
+        )
+        .y_tick_format(fmt)
+        .render()
+        .unwrap();
+        assert_exponent_output(&explained, &[expected]);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn automatic_exponents_render_without_unicode_superscript_glyphs() {
+    const CHILD: &str = "LICHTUNG_UNIT_SUPERSCRIPT_TEST_FONT";
+    if std::env::var_os(CHILD).is_some() {
+        verify_automatic_exponent_outputs();
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    // Match Arial's WGL4 subset: ASCII + standard scientific symbols + Latin-1 ¹²³,
+    // deliberately omitting U+2070 and U+2074..=U+207B.
+    let mut coverage: Vec<char> = (' '..='~').chain("·×°µΔΩ−¹²³".chars()).collect();
+    coverage.sort_unstable();
+    let family = "Arial-Like Sans";
+    let font = crate::font::canonical::tests::build_test_font_with_coverage(family, &coverage);
+    std::fs::write(dir.path().join("arial_like.ttf"), font).unwrap();
+    let conf = dir.path().join("fonts.conf");
+    std::fs::write(
+        &conf,
+        format!(
+            "<fontconfig><dir>{}</dir><alias><family>sans-serif</family><prefer><family>{family}</family></prefer></alias></fontconfig>",
+            dir.path().display()
+        ),
+    )
+    .unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "units::tests::automatic_exponents_render_without_unicode_superscript_glyphs",
+        ])
+        .env(CHILD, "1")
+        .env("FONTCONFIG_FILE", conf)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

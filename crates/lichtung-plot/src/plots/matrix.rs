@@ -264,8 +264,8 @@ impl PreparedMatrixAxes {
     }
 }
 
-fn variable_label(axis: &PreparedAxisSource) -> &str {
-    axis.label.get().expect("prepared variable label").as_str()
+fn variable_label(axis: &PreparedAxisSource) -> &crate::Text {
+    axis.label.get().expect("prepared variable label")
 }
 
 #[expect(
@@ -277,7 +277,7 @@ fn matrix_track_minimum(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     index: usize,
     numeric: crate::numeric::source::NumericBinding<'_>,
-    label: &str,
+    label: &crate::Text,
     theme: &crate::text::TextRequestContext<'_, '_>,
     point: (f64, f64),
     ink: (f64, f64),
@@ -295,7 +295,7 @@ fn matrix_track_minimum(
             continue;
         }
         let extent = &mut extents[axis];
-        *extent = layout::fit::intrinsic_widths(
+        *extent = layout::fit::authored_widths(
             theme,
             label,
             crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
@@ -419,7 +419,7 @@ pub(crate) fn natural_body_preference(
         };
         let label = variable_label(source);
         let [x, y] = grid.directions(index);
-        let width = layout::fit::intrinsic_widths(
+        let width = layout::fit::authored_widths(
             theme,
             label,
             crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
@@ -868,9 +868,9 @@ pub(crate) fn prepare_axes(
                     .source_explicit_display(column.raw_name(), &variable.key)
                     .is_none() =>
             {
-                format!("{label} ({})", unit.expression())
+                unit.display_title(&label)?
             }
-            _ => label,
+            _ => crate::Text::from(label),
         };
         let column = column.name();
         let range = if chart.matrix_density(index) {
@@ -922,7 +922,7 @@ pub(crate) fn prepare_axes(
         axes.push(Some(axis_source(
             AxisSlot::MatrixVariable(index),
             range,
-            crate::Text::from(label),
+            label,
         )));
     }
     Ok((
@@ -1174,7 +1174,9 @@ pub(crate) fn measure(
                 assigned.axes[1].domain.extent.pair(),
                 mark_panel.as_tuple(),
             );
-            let axis = |ticks: &layout::NumericTickPlan, label: Option<&str>, role: usize| {
+            let axis = |ticks: &layout::NumericTickPlan,
+                        label: Option<&crate::Text>,
+                        role: usize| {
                 Ok::<_, Error>(layout::Axis {
                     source: ticks.source,
                     minor_ticks: Vec::new(),
@@ -1191,16 +1193,15 @@ pub(crate) fn measure(
                         ticks.ticks.iter().map(layout::DisplayTick::try_copy),
                     )?,
                     label: label
-                        .map(crate::data::source::copy_source_string)
-                        .transpose()?
                         .map(|source| {
-                            let text = crate::Text::from(source);
-                            if let Some(layout) = &theme.text_layouts.matrix[role] {
+                            let text = source.try_copy()?;
+                            Ok::<_, Error>(if let Some(layout) = &theme.text_layouts.matrix[role] {
                                 text.layout(layout.clone())
                             } else {
                                 text
-                            }
-                        }),
+                            })
+                        })
+                        .transpose()?,
                     tick_labels_visible: label.is_some(),
                     category_labels: crate::coordinates::CategoryLabelSelection::all(),
                     explicit_ticks: false,

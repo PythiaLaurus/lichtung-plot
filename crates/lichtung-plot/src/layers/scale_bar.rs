@@ -4,7 +4,7 @@ use super::{GuideGeometry, GuideSpec};
 use crate::{
     coordinates::{AxisBound, AxisValue, DataAreaCorner},
     elements::ViewTarget,
-    units::{IntoUnit, Unit, UnitFormat},
+    units::{IntoUnit, Unit},
     Error, Result, Text,
 };
 
@@ -126,7 +126,6 @@ impl GuideSpec {
                     .into(),
             )
         })?;
-        let symbol = unit.difference()?.format(UnitFormat::Unicode)?;
-        Ok(Text::new(format!("{length} {symbol}")))
+        unit.difference()?.display_text(&format!("{length} "), "")
     }
 }

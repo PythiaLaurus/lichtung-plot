@@ -264,6 +264,67 @@ impl Unit {
         }
         Ok(text)
     }
+    pub(crate) fn has_display_superscript(&self) -> bool {
+        if self.0.log.is_some() {
+            self.has_log_display_superscript()
+        } else {
+            parser::has_display_superscript(&self.0.terms)
+        }
+    }
+    pub(crate) fn push_display_runs(
+        &self,
+        runs: &mut Vec<crate::TextRun>,
+        plain: &mut String,
+    ) -> Result<()> {
+        if self.0.log.is_some() {
+            self.push_log_display_runs(runs, plain)
+        } else {
+            parser::push_display_runs(&self.0.terms, runs, plain)
+        }
+    }
+    /// Build rendered display text for this unit with optional surrounding literal text.
+    /// Integer powers != 1 use structured `TextRun::Superscript` runs (`−` U+2212 and
+    /// ASCII digits) with the canonical Unicode spelling retained as `alt_text`.
+    /// Exponent-free units remain plain literal `Text`.
+    pub(crate) fn display_text(&self, prefix: &str, suffix: &str) -> Result<crate::Text> {
+        let canonical = self.canonical_expression();
+        let len = prefix
+            .len()
+            .checked_add(canonical.len())
+            .and_then(|n| n.checked_add(suffix.len()))
+            .ok_or_else(|| error("unit display text length overflow"))?;
+        let mut alt = String::new();
+        crate::data::source::reserve_source_string(&mut alt, len)?;
+        alt.push_str(prefix);
+        alt.push_str(canonical);
+        alt.push_str(suffix);
+        if !self.has_display_superscript() {
+            return Ok(crate::Text::new(alt));
+        }
+        let mut runs = Vec::new();
+        let mut plain = crate::data::source::copy_source_string(prefix)?;
+        self.push_display_runs(&mut runs, &mut plain)?;
+        if !suffix.is_empty() {
+            crate::data::source::reserve_source_string(&mut plain, suffix.len())?;
+            plain.push_str(suffix);
+        }
+        if !plain.is_empty() {
+            crate::data::source::reserve_source(&mut runs, 1)?;
+            runs.push(crate::TextRun::from(plain));
+        }
+        Ok(crate::Text::runs(runs).alt_text(alt))
+    }
+    /// Format an automatic `name (unit)` or bare `unit` display title.
+    pub(crate) fn display_title(&self, name: &str) -> Result<crate::Text> {
+        if name.is_empty() {
+            self.display_text("", "")
+        } else {
+            let mut prefix = crate::data::source::copy_source_string(name)?;
+            crate::data::source::reserve_source_string(&mut prefix, 2)?;
+            prefix.push_str(" (");
+            self.display_text(&prefix, ")")
+        }
+    }
     /// Whether dimensions and quantity roles agree without an equivalency.
     /// Compile [`Self::converter_to`] to also check symbolic scale cancellation.
     pub fn is_compatible(&self, other: &Self) -> bool {

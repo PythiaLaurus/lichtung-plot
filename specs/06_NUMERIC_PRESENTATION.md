@@ -255,12 +255,16 @@ and retains one required explanation. Literal outer prefix/suffix and automatic
 rate/currency presentation remain independent.
 
 For a measured axis, append the effective unit's canonical Unicode text
-to an inferred title, including a level's required reference. Preserve
-authored titles verbatim. Omit the automatic unit when every visible
-major tick owner declares a nonempty PerLabel or Shared unit. Exact tick
-text bypasses that policy. Hidden labels, hidden explanations and
-factor-only units cannot supply a missing unit. Decide this from the
-effective tick policies without evaluating numeric functions.
+to an inferred title, including a level's required reference. Integer unit
+exponents other than one render as structured `TextRun::Superscript` runs
+(using U+2212 minus and ASCII digits) with the canonical Unicode spelling
+retained as `alt_text`, so rendered labels do not depend on precomposed
+Unicode superscript glyphs (`U+2070`–`U+207B`); exponent-free units remain
+plain literal `Text`. Preserve authored titles verbatim. Omit the automatic
+unit when every visible major tick owner declares a nonempty PerLabel or
+Shared unit. Exact tick text bypasses that policy. Hidden labels, hidden
+explanations and factor-only units cannot supply a missing unit. Decide this
+from the effective tick policies without evaluating numeric functions.
 
 Keep automatically inferred unit text separate from display factors.
 For 1000 m², SI and compact labels can read `1.0k` and `1.0K` under
@@ -274,13 +278,15 @@ the default formatter displays `12.5` under a title such as `Share (%)`.
 An explicitly selected `.1%` still applies its factor of 100 to that
 effective operand and displays `1250.0%`.
 
-A common decimal power uses deterministic superscript exponent text (`×10⁶`,
-`×10⁻⁶`), retaining its arbitrary-size mathematical exponent in metadata. Shared
-SI with a supplied unit uses the combined prefixed unit, e.g. `km`; other factors
-use the selected compact affixes or explicit divisor text followed by the unit.
-An empty unit requests factor-only content. Separators are not prepended to an
-otherwise empty explanation. Configured authored Text replaces generated source
-in the same slot; style/layout edits retain that one content slot.
+A common decimal power renders deterministic superscript runs (`TextRun::Superscript`
+with U+2212 minus and ASCII digits) and retains the canonical Unicode spelling
+(`×10⁶`, `×10⁻⁶`) as its `alt_text` alongside its arbitrary-size mathematical
+exponent in metadata. Shared SI with a supplied unit uses the combined prefixed
+unit, e.g. `km`; other factors use the selected compact affixes or explicit
+divisor text followed by the unit. An empty unit requests factor-only content.
+Separators are not prepended to an otherwise empty explanation. Configured
+authored Text replaces generated source in the same slot; style/layout edits
+retain that one content slot.
 
 An explanation can contain runs, scripts and native formulas. For a reached
 callback result, apply its replacement to the common block before admitting

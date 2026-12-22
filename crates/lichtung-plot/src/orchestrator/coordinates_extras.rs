@@ -539,10 +539,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                 if let Some(ch) = layer.point_color.as_ref() {
                     match ch {
                         ColorChannel::Numeric { values, unit } => {
-                            let unit = unit
-                                .as_ref()
-                                .or_else(|| values.get_unit())
-                                .map(crate::units::Unit::expression);
+                            let unit = unit.as_ref().or_else(|| values.get_unit());
                             let title = PlotDescription::automatic_color_title(
                                 source.get_labels(),
                                 Some(values.raw_name()),
@@ -4221,10 +4218,7 @@ fn emit_authored_layer_channel_guides(
                     values,
                     &selection,
                 )?;
-                let unit = unit
-                    .as_ref()
-                    .or_else(|| values.get_unit())
-                    .map(crate::units::Unit::expression);
+                let unit = unit.as_ref().or_else(|| values.get_unit());
                 let title = PlotDescription::automatic_color_title(
                     host.get_labels(),
                     Some(values.raw_name()),

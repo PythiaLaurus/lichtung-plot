@@ -243,8 +243,13 @@ a private working view. Preserve the producer's calculation space and the
 meaning of supplied estimates. Transform positions, intervals, differences,
 areas and probability densities according to their actual roles. A change
 of density variable must preserve mass. Formatting and layout consume the
-resolved values. Frozen output keeps its effective units and projections
-even when a later operation makes a different selection.
+resolved values. `Unit::canonical_expression()` and `UnitFormat::Unicode`
+retain plain Unicode strings, whereas automatic rendered unit labels (axes,
+secondary axes, matrix variables, guides and scale bars) typeset integer
+powers other than one via structured `TextRun::Superscript` runs (`−` U+2212
+and ASCII digits) while keeping the canonical Unicode reading as `alt_text`.
+Frozen output keeps its effective units and projections even when a later
+operation makes a different selection.
 
 ### Author coordinates and frozen projections
 

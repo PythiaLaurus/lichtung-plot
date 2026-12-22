@@ -242,6 +242,61 @@ impl<'a> Parser<'a> {
     }
 }
 
+pub(super) fn has_display_superscript(terms: &[Term]) -> bool {
+    terms
+        .iter()
+        .any(|term| term.power.is_integer() && !term.power.is_one())
+}
+
+pub(super) fn push_display_runs(
+    terms: &[Term],
+    runs: &mut Vec<crate::TextRun>,
+    plain: &mut String,
+) -> Result<()> {
+    for (index, term) in terms.iter().enumerate() {
+        crate::operation::check()?;
+        let name = term.atom.scientific();
+        let extra = name
+            .len()
+            .checked_add(if index > 0 { "·".len() } else { 0 })
+            .ok_or_else(|| error("unit spelling length overflow"))?;
+        crate::data::source::reserve_source_string(plain, extra)?;
+        if index > 0 {
+            plain.push('·');
+        }
+        plain.push_str(&name);
+        let p = term.power;
+        if p.is_one() {
+            continue;
+        }
+        if p.is_integer() {
+            if !plain.is_empty() {
+                crate::data::source::reserve_source(runs, 1)?;
+                runs.push(crate::TextRun::from(std::mem::take(plain)));
+            }
+            let n = *p.numer();
+            let digits = n.unsigned_abs().to_string();
+            let mut exponent = String::new();
+            let len = digits
+                .len()
+                .checked_add(if n < 0 { '−'.len_utf8() } else { 0 })
+                .ok_or_else(|| error("unit exponent length overflow"))?;
+            crate::data::source::reserve_source_string(&mut exponent, len)?;
+            if n < 0 {
+                exponent.push('−');
+            }
+            exponent.push_str(&digits);
+            crate::data::source::reserve_source(runs, 1)?;
+            runs.push(crate::TextRun::Superscript(exponent.into()));
+        } else {
+            let frac = format!("^({p})");
+            crate::data::source::reserve_source_string(plain, frac.len())?;
+            plain.push_str(&frac);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn format_terms(terms: &[Term], format: UnitFormat) -> Result<String> {
     let mut output = String::new();
     let separator = match format {

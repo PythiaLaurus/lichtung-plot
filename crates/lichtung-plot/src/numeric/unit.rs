@@ -8,7 +8,7 @@ use super::emission::append;
 use super::format::NumericFormat;
 use super::locale::validate_token;
 use super::prefixes::{selection::SelectedScale, NumericFactor};
-use crate::{text::TextLayout, theme::TextTheme, Error, Result, Text};
+use crate::{text::TextLayout, theme::TextTheme, Error, Result, Text, TextRun};
 
 /// Whether unit/factor text repeats or occupies one required owner slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,11 +128,12 @@ impl NumericExplanation {
         Arc::make_mut(&mut self.0).edit_clear_layout();
         self
     }
-    fn resolve(&self, generated: String) -> Result<Option<Text>> {
-        let text = self.0.resolve_source(generated)?;
-        if !self.0.is_provided() && text.as_str().is_empty() {
-            return Ok(None);
-        }
+    fn resolve(&self, generated: Option<Text>) -> Result<Option<Text>> {
+        let text = match generated {
+            Some(generated) => self.0.resolve_generated(generated)?,
+            None if self.0.is_provided() => self.0.try_copy()?,
+            None => return Ok(None),
+        };
         text.validate_content("numeric explanation")?;
         Ok(Some(text))
     }
@@ -199,9 +200,9 @@ impl NumericFormat {
             }
             scales
                 .first()
-                .map_or_else(|| Ok(String::new()), |scale| common_text(scale, unit))?
+                .map_or_else(|| Ok(None), |scale| common_text(scale, unit))?
         } else {
-            String::new()
+            None
         };
         self.units.explanation.resolve(generated)
     }
@@ -228,7 +229,7 @@ impl NumericFormat {
         let Some(unit) = &self.units.unit else {
             return Ok((
                 crate::data::source::collect_source(scales.iter().map(SelectedScale::try_copy))?,
-                self.units.explanation.resolve(String::new())?,
+                self.units.explanation.resolve(None)?,
             ));
         };
         if unit.placement == NumericUnitPlacement::Shared {
@@ -239,7 +240,7 @@ impl NumericFormat {
             }
             let generated = scales
                 .first()
-                .map_or_else(|| Ok(String::new()), |scale| common_text(scale, unit))?;
+                .map_or_else(|| Ok(None), |scale| common_text(scale, unit))?;
             let bare = crate::data::source::collect_source(scales.iter().map(|scale| {
                 Ok(SelectedScale {
                     divisor: scale.divisor.try_copy()?,
@@ -265,17 +266,17 @@ impl NumericFormat {
             }
             Ok(selected)
         }))?;
-        Ok((decorated, self.units.explanation.resolve(String::new())?))
+        Ok((decorated, self.units.explanation.resolve(None)?))
     }
 }
 
-fn common_text(scale: &SelectedScale, unit: &NumericUnit) -> Result<String> {
+fn common_text(scale: &SelectedScale, unit: &NumericUnit) -> Result<Option<Text>> {
     let mut text = String::new();
     if let Some(si) = scale.si {
         if !unit.text.is_empty() {
             append(&mut text, si.symbol())?;
             append(&mut text, &unit.text)?;
-            return Ok(text);
+            return Ok(Some(Text::new(text)));
         }
     }
     if !scale.prefix.is_empty() || (!scale.suffix.is_empty() && scale.si.is_none()) {
@@ -284,26 +285,43 @@ fn common_text(scale: &SelectedScale, unit: &NumericUnit) -> Result<String> {
     } else {
         match &scale.divisor {
             NumericFactor::PowerOfTen(exponent) if exponent != "0" => {
-                append(&mut text, "×10")?;
+                let mut alt = String::new();
+                append(&mut alt, "×10")?;
+                let mut sup = String::new();
                 for scalar in exponent.chars() {
-                    append(
-                        &mut text,
-                        match scalar {
-                            '-' => "⁻",
-                            '0' => "⁰",
-                            '1' => "¹",
-                            '2' => "²",
-                            '3' => "³",
-                            '4' => "⁴",
-                            '5' => "⁵",
-                            '6' => "⁶",
-                            '7' => "⁷",
-                            '8' => "⁸",
-                            '9' => "⁹",
-                            _ => unreachable!("normalized factor exponent"),
-                        },
-                    )?;
+                    let (unicode, display) = match scalar {
+                        '-' => ("⁻", "−"),
+                        '0' => ("⁰", "0"),
+                        '1' => ("¹", "1"),
+                        '2' => ("²", "2"),
+                        '3' => ("³", "3"),
+                        '4' => ("⁴", "4"),
+                        '5' => ("⁵", "5"),
+                        '6' => ("⁶", "6"),
+                        '7' => ("⁷", "7"),
+                        '8' => ("⁸", "8"),
+                        '9' => ("⁹", "9"),
+                        _ => unreachable!("normalized factor exponent"),
+                    };
+                    append(&mut alt, unicode)?;
+                    append(&mut sup, display)?;
                 }
+                let mut runs = Vec::new();
+                crate::data::source::reserve_source(
+                    &mut runs,
+                    2 + usize::from(!unit.text.is_empty()),
+                )?;
+                runs.push(TextRun::from("×10"));
+                runs.push(TextRun::Superscript(sup.into()));
+                if !unit.text.is_empty() {
+                    append(&mut alt, &unit.separator)?;
+                    append(&mut alt, &unit.text)?;
+                    let mut tail = String::new();
+                    append(&mut tail, &unit.separator)?;
+                    append(&mut tail, &unit.text)?;
+                    runs.push(TextRun::from(tail));
+                }
+                return Ok(Some(Text::runs(runs).alt_text(alt)));
             }
             NumericFactor::Value(value) if value.to_bits() != 1.0_f64.to_bits() => {
                 append(&mut text, "×")?;
@@ -327,7 +345,7 @@ fn common_text(scale: &SelectedScale, unit: &NumericUnit) -> Result<String> {
         }
         append(&mut text, &unit.text)?;
     }
-    Ok(text)
+    Ok((!text.is_empty()).then(|| Text::new(text)))
 }
 
 impl UnitPolicy {
@@ -363,7 +381,17 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(set.labels, ["1", "2", "3", "1"]);
-        assert_eq!(set.explanation.unwrap().as_str(), "×10⁶");
+        let explanation = set.explanation.unwrap();
+        assert_eq!(explanation.semantic_text().unwrap(), "×10⁶");
+        assert_eq!(
+            explanation.parts(),
+            [TextRun::from("×10"), TextRun::Superscript("6".into())]
+        );
+        assert!(explanation
+            .parts()
+            .iter()
+            .filter_map(TextRun::get_source)
+            .all(|s| !s.chars().any(|c| ('\u{2070}'..='\u{207B}').contains(&c))));
         assert_eq!(set.scales.len(), set.members.len());
         let whole = NumericFormat::new(NumericNotation::Decimal, NumericPrecision::Fractional(1))
             .unwrap()
@@ -407,14 +435,21 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
+        let tiny_explanation = tiny
+            .format_set(&[0.0], false, true)
+            .unwrap()
+            .unwrap()
+            .explanation
+            .unwrap();
+        assert_eq!(tiny_explanation.semantic_text().unwrap(), "×10⁻⁶");
         assert_eq!(
-            tiny.format_set(&[0.0], false, true)
-                .unwrap()
-                .unwrap()
-                .explanation
-                .unwrap()
-                .as_str(),
-            "×10⁻⁶"
+            tiny_explanation.parts(),
+            [TextRun::from("×10"), TextRun::Superscript("−6".into())]
         );
+        assert!(tiny_explanation
+            .parts()
+            .iter()
+            .filter_map(TextRun::get_source)
+            .all(|s| !s.chars().any(|c| ('\u{2070}'..='\u{207B}').contains(&c))));
     }
 }

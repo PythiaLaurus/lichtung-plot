@@ -26,6 +26,25 @@ fn has_text(doc: &str, text: &str) -> bool {
     doc.contains(&format!(">{text}</text>"))
 }
 
+fn has_prose_text(doc: &str, alt: &str, fragments: &[&str]) -> bool {
+    let parsed = roxmltree::Document::parse(doc).unwrap();
+    let has_forbidden_superscript = parsed
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .filter_map(|n| n.text())
+        .any(|s| s.chars().any(|c| ('\u{2070}'..='\u{207B}').contains(&c)));
+    if has_forbidden_superscript {
+        return false;
+    }
+    parsed.descendants().any(|n| {
+        n.attribute("aria-label") == Some(alt)
+            && n.descendants()
+                .filter(|child| child.has_tag_name("text"))
+                .filter_map(|child| child.text())
+                .eq(fragments.iter().copied())
+    })
+}
+
 #[test]
 fn percent_rate_and_percent_coordinates_have_distinct_geometry() -> Result<()> {
     let rate = NumericFormat::from_specifier(".1%")?;
@@ -66,29 +85,37 @@ fn numeric_prefixes_never_change_a_scientific_power_or_compound() -> Result<()> 
             NumericSelection::WholeSet,
             NumericPromotion::KeepThreshold,
         )?)?;
-    for (source, title) in [
-        ("m^2", "Amount (m²)"),
-        ("m/s", "Amount (m·s⁻¹)"),
-        ("cm", "Amount (cm)"),
+    for (source, title, fragments) in [
+        ("m^2", "Amount (m²)", Some(&["Amount (m", "2", ")"][..])),
+        (
+            "m/s",
+            "Amount (m·s⁻¹)",
+            Some(&["Amount (m·s", "−1", ")"][..]),
+        ),
+        ("cm", "Amount (cm)", None),
     ] {
         for (format, label) in [(&si, "1.0k"), (&compact, "1.0K")] {
             let plot = line([0., 2000.])
                 .y_unit(source)?
                 .y_tick_format(format.clone());
             let svg = render_svg(plot, "numeric-prefix")?;
-            assert!(
-                has_text(&svg, title) && has_text(&svg, label),
-                "{title} {label}"
-            );
+            let title_present = match fragments {
+                Some(parts) => has_prose_text(&svg, title, parts),
+                None => has_text(&svg, title),
+            };
+            assert!(title_present && has_text(&svg, label), "{title} {label}");
         }
     }
-    for (max, title, label) in [(2000., "Amount (m²)", "1.0k"), (2e6, "Amount (km²)", "1.0")] {
+    for (max, title, fragments, label) in [
+        (2000., "Amount (m²)", &["Amount (m", "2", ")"][..], "1.0k"),
+        (2e6, "Amount (km²)", &["Amount (km", "2", ")"][..], "1.0"),
+    ] {
         let plot = line([0., max])
             .y_unit("m²")?
             .y_target_unit(UnitTarget::automatic())?
             .y_tick_format(si.clone());
         let svg = render_svg(plot, "area-auto")?;
-        assert!(has_text(&svg, title) && has_text(&svg, label));
+        assert!(has_prose_text(&svg, title, fragments) && has_text(&svg, label));
     }
     Ok(())
 }
@@ -113,7 +140,10 @@ fn effective_tick_units_replace_only_automatic_unit_text() -> Result<()> {
         NumericPromotion::KeepThreshold,
     )?)?;
     let svg = render_svg(base.clone().y_tick_format(factor), "factor-only")?;
-    assert!(has_text(&svg, "Amount (m²)") && has_text(&svg, "×10³"));
+    assert!(
+        has_prose_text(&svg, "Amount (m²)", &["Amount (m", "2", ")"])
+            && has_prose_text(&svg, "×10³", &["×10", "3"])
+    );
     let hidden = TextLayout::default().visibility(TextVisibility::hidden());
     let formatted = base.clone().y_tick_format(literal("m²", PerLabel)?);
     for plot in [
@@ -125,7 +155,11 @@ fn effective_tick_units_replace_only_automatic_unit_text() -> Result<()> {
             literal("m²", Shared)?.explanation(NumericExplanation::automatic().layout(hidden)),
         ),
     ] {
-        assert!(has_text(&render_svg(plot, "unused-unit")?, "Amount (m²)"));
+        assert!(has_prose_text(
+            &render_svg(plot, "unused-unit")?,
+            "Amount (m²)",
+            &["Amount (m", "2", ")"]
+        ));
     }
     let svg = render_svg(
         base.y_label("Area as supplied")

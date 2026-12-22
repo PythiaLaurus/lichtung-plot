@@ -413,6 +413,31 @@ impl Unit {
                 unit: unit.clone(),
             })
     }
+    pub(super) fn has_log_display_superscript(&self) -> bool {
+        self.0.declaration.logarithm.is_some()
+            && self
+                .reference()
+                .is_some_and(|q| q.unit().has_display_superscript())
+    }
+    pub(super) fn push_log_display_runs(
+        &self,
+        runs: &mut Vec<crate::TextRun>,
+        plain: &mut String,
+    ) -> Result<()> {
+        if let Some(q) = self
+            .reference()
+            .filter(|_| self.0.declaration.logarithm.is_some())
+        {
+            let prefix = format!("dB re {} ", q.value());
+            crate::data::source::reserve_source_string(plain, prefix.len())?;
+            plain.push_str(&prefix);
+            return q.unit().push_display_runs(runs, plain);
+        }
+        let name = self.canonical_expression();
+        crate::data::source::reserve_source_string(plain, name.len())?;
+        plain.push_str(name);
+        Ok(())
+    }
     pub(super) fn log_format(&self, format: UnitFormat) -> Result<String> {
         let name = self.canonical_expression();
         let show_reference = self.0.declaration.logarithm.is_some()

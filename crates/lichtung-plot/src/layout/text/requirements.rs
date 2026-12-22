@@ -1272,28 +1272,54 @@ fn push_deferred_plot_requirements(
     }
     if kind == PlotKind::Matrix {
         let grid = plot.matrix_variables().expect("Matrix variables");
+        let prepared = plots
+            .and_then(|plots| plots.first())
+            .and_then(|registered| registered.axes.matrix());
         let labels = plots
             .and_then(|plots| plots.first())
             .map_or(plot.get_labels(), |registered| &registered.policy.labels);
         for (index, variable) in grid.columns().enumerate() {
             let [x, y] = grid.directions(index);
+            let resolved = prepared
+                .and_then(|axes| axes.get(index))
+                .and_then(Option::as_ref)
+                .and_then(|axis| axis.label.get());
             for (role, active) in [y, x].into_iter().enumerate() {
                 if !active {
                     continue;
                 }
-                let variable = variable.raw_name();
-                let address = body_address.clone();
-                push_owned(
-                    requirements,
-                    address,
-                    PreparedTextRole::AxisTitle,
-                    body_index,
-                    labels.resolve(variable)?,
-                    &[],
+                let appearance =
                     crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
-                        .layout(theme.text_layouts.matrix[role].as_ref()),
-                    prepared_stage.as_deref_mut(),
-                )?;
+                        .layout(theme.text_layouts.matrix[role].as_ref());
+                if let Some(label) = resolved {
+                    let axis_role = if role == 0 {
+                        AddressRole::AxisLeft
+                    } else {
+                        AddressRole::AxisBottom
+                    };
+                    PreparedTextRequirement::push_authored(
+                        requirements,
+                        body_address.child(axis_role, body_index)?,
+                        PreparedTextRole::AxisTitle,
+                        Some(label),
+                        appearance,
+                        false,
+                        prepared_stage.as_deref_mut(),
+                    )?;
+                } else {
+                    let variable = variable.raw_name();
+                    let address = body_address.clone();
+                    push_owned(
+                        requirements,
+                        address,
+                        PreparedTextRole::AxisTitle,
+                        body_index,
+                        labels.resolve(variable)?,
+                        &[],
+                        appearance,
+                        prepared_stage.as_deref_mut(),
+                    )?;
+                }
                 body_index = body_index
                     .checked_add(1)
                     .ok_or_else(|| Error::Render("deferred text census index overflowed".into()))?;

@@ -783,6 +783,18 @@ impl Text {
             self.try_copy_with_source(source)
         }
     }
+    pub(crate) fn resolve_generated(&self, mut generated: Text) -> crate::Result<Text> {
+        if self.is_provided() {
+            return self.try_copy();
+        }
+        generated.style = self
+            .style
+            .as_ref()
+            .map(crate::theme::TextTheme::try_copy)
+            .transpose()?;
+        generated.layout.clone_from(&self.layout);
+        Ok(generated)
+    }
     pub(crate) fn observe_feedback(
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,
