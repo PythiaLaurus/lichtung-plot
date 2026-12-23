@@ -456,8 +456,10 @@ Nature, Science and CHI apply the reading-size rules with (pen, scatter
 radius, tick length) of (0.8, 3, 4), (1, 6, 4) and (1, 3, 5) respectively.
 For Publication, independent raw/mandatory-strip roles start at radius 2
 with translucent fill (`alpha = 0.65`), `Circle` shape and the same
-adaptive inherited outline. Reading presets keep raw and mandatory-strip
-radii at least 2 CSS px so the paper rim is at least 0.25 pt.
+adaptive inherited outline. Reading presets size matrix points, box fliers,
+raw observations and mandatory strips one CSS pixel below the scatter
+radius, with a minimum radius of 2 CSS px. The inherited outline at this
+minimum is 0.30 pt.
 Supplemental points use radius 4 and alpha 0.8. Discrete point keys use
 the corresponding role alpha unless exact or independent paint applies.
 Radii in the table's order are

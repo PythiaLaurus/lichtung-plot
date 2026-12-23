@@ -423,7 +423,9 @@ impl MarkTheme {
         reading: Option<super::ReadingContext>,
     ) -> Result<()> {
         let radius = sizes.radius;
-        let dot = radius.saturating_sub(1).max(1);
+        // With the inherited 20% outline, one CSS pixel of radius would
+        // leave a 0.15 pt rim on matrix points, fliers and raw observations.
+        let dot = radius.saturating_sub(1).max(2);
         let large = radius + 1;
         self.points.radii = PointRadii::new(
             radius, radius, large, radius, radius, radius, dot, large, large, large, radius, dot,
@@ -441,10 +443,8 @@ impl MarkTheme {
             Role::Supplemental,
             self.points.supplemental.origins.fill_alpha,
         );
-        // At paper size the inherited 20% rim needs a two-pixel radius
-        // to stay above 0.25 pt. Keep smaller box fliers independent.
-        self.points.raw_overlay.radius = dot.max(2);
-        self.points.mandatory_strip.radius = dot.max(2);
+        self.points.raw_overlay.radius = dot;
+        self.points.mandatory_strip.radius = dot;
         self.points.supplemental.radius = large;
         self.extents.point_interval_cap_half_height = large;
         let pen = sizes.pen;
