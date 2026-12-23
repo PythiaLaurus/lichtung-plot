@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "lichtung-plot"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1323,7 +1323,7 @@ version = "0.0.0"
 
 [[package]]
 name = "lichtung-plot-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "lichtung-plot",
  "png",
@@ -1335,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "lichtung-plot-ndarray"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "lichtung-plot",
  "ndarray",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "lichtung-plot-polars"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "lichtung-plot",
  "polars-core",
@@ -1354,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "lichtung-plot-python"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "lichtung-plot",
  "lichtung-plot-cli",
