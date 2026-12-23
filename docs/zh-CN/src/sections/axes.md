@@ -199,6 +199,11 @@ fn main() -> lichtung_plot::Result<()> {
 求值。坐标须严格递增。若另给的评估域比首末节点更宽，条件密度按整个
 评估域归一。`.get_grid()` 返回原始 `EvaluationGrid`，`.clear_grid()` 恢复自动布点。
 
+分面样本的 `.grid_scope(DistributionScope::Plot)` 让各组使用同一组坐标，
+每组仍独立拟合带宽。加上 `.normalization(DistributionNormalization::Pooled)`
+时，十个观测中有两个属于某组，该组贡献总概率的五分之一。仅共享坐标时，
+每组完整曲线的积分仍为一。只在同一站内共享网格可用 `DistributionScope::by(["site"])?`。
+
 箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。递减变换会
 交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、`density` 和
 `bandwidth` 列读出单位；归一化宽度和散点横向位置无量纲。给定箱、核密度曲线

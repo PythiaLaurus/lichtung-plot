@@ -16,6 +16,7 @@ pub(crate) struct Evaluation {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Distribution<'a> {
     pub(crate) weights: Option<&'a [f64]>,
+    pub(crate) share: Option<(f64, f64)>,
     pub(crate) support: Option<(f64, f64)>,
     pub(crate) boundary: DensityBoundary,
     pub(crate) norm: SupportNorm,
@@ -157,13 +158,32 @@ struct MixtureMass {
 }
 
 impl MixtureMass {
-    fn ratio(self, total: &Self, normalizer: f64, h: f64) -> Result<f64> {
+    fn ratio(
+        self,
+        total: &Self,
+        normalizer: f64,
+        h: f64,
+        share: Option<(f64, f64)>,
+    ) -> Result<f64> {
         if let (Some(numerator), Some(denominator)) = (self.exact, &total.exact) {
+            let mut numerator = numerator << 2148_usize;
+            let mut denominator =
+                denominator * units(normalizer)?.magnitude() * units(h)?.magnitude();
+            if let Some((mass, pool)) = share {
+                numerator *= units(mass)?.magnitude();
+                denominator *= units(pool)?.magnitude();
+            }
+            return signed_ratio(numerator.into(), denominator)
+                .map_err(|_| Error::Data("weighted density exceeds finite binary64".into()));
+        }
+        if let Some((mass, pool)) = share {
             return signed_ratio(
-                (numerator << 2148_usize).into(),
-                denominator * units(normalizer)?.magnitude() * units(h)?.magnitude(),
-            )
-            .map_err(|_| Error::Data("weighted density exceeds finite binary64".into()));
+                (units(self.raw)? * units(mass)?) << 2148_usize,
+                units(total.raw)?.magnitude()
+                    * units(pool)?.magnitude()
+                    * units(normalizer)?.magnitude()
+                    * units(h)?.magnitude(),
+            );
         }
         let ratio = self.raw / total.raw;
         Ok(if ratio.is_finite() {
@@ -242,6 +262,7 @@ impl Distribution<'_> {
     ) -> Result<Evaluation> {
         use crate::data::source::reserve_source;
         if self.weights.is_none()
+            && self.share.is_none()
             && !self.cumulative
             && self.boundary == DensityBoundary::Truncate
             && self.norm == SupportNorm::WholeDensity
@@ -293,7 +314,7 @@ impl Distribution<'_> {
                     }
                 }
             }
-            let y = sum.finish().ratio(&mass, normalizer, h)?;
+            let y = sum.finish().ratio(&mass, normalizer, h, self.share)?;
             if !y.is_finite() || y < 0. || !integral.raw.is_finite() {
                 return Err(Error::Data(
                     format!("density: invalid estimate at {x}").into(),
@@ -301,7 +322,13 @@ impl Distribution<'_> {
             }
             density.push(y);
             if let Some(values) = &mut cumulative {
-                values.push(integral.finish().ratio(&mass, 1., 1.)?.clamp(0., 1.));
+                let share = self.share.map_or(1., |(weight, pool)| weight / pool);
+                values.push(
+                    integral
+                        .finish()
+                        .ratio(&mass, 1., 1., self.share)?
+                        .clamp(0., share),
+                );
             }
         }
         Ok(Evaluation {
@@ -329,6 +356,11 @@ mod tests {
         let curve = policy.evaluate(&[0.], &grid, 2., Kernel::Triangular)?;
         assert!((curve.density[1] - 2. / 3.).abs() < 1e-15);
         assert_eq!(curve.cumulative.unwrap(), [0., 0.5, 1.]);
+        policy.share = Some((1., 4.));
+        let contribution = policy.evaluate(&[0.], &grid, 2., Kernel::Triangular)?;
+        assert!((contribution.density[1] - 1. / 6.).abs() < 1e-15);
+        assert_eq!(contribution.cumulative.unwrap(), [0., 0.125, 0.25]);
+        policy.share = None;
         // Interior evaluation nodes must not truncate the conditioning interval.
         policy.support = Some((-2., 2.));
         let interior = policy.evaluate(&[0.], &grid, 2., Kernel::Triangular)?;

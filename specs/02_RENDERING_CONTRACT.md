@@ -2788,7 +2788,9 @@ supplied to another histogram without re-binning.
 
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
-An explicit group selection computes only that group. Standalone sample Density
+An explicit group selection evaluates only that curve. It includes other
+groups in the selected denominator and fits neighbors only where their
+bandwidths are needed for automatic coordinates. Standalone sample Density
 defaults to the Gaussian kernel and strict Scott bandwidth per group. Selecting
 Epanechnikov, Triangular or Uniform uses its normalized compact shape; selecting
 Silverman uses `sd * (3 n / 4)^(-1/5)`; `Absolute(h)` uses `h` in the original
@@ -2834,6 +2836,24 @@ first or last evaluation point is interior. Without explicit support, condition
 on the interval between the first and last points. Reflection still requires
 explicit physical limits. `DensityResult.support()` reports the actual first
 and last nodes in the displayed measure.
+
+Standalone Density has independent grid and denominator scopes. The defaults
+are `group` and `within_group`. For a shared grid, fit each observed
+group on its own samples, take the union of their natural support intervals
+and resolve all their bandwidths on common nodes. Explicit support replaces
+the natural interval and explicit coordinates replace automatic nodes.
+No display limit, label, panel order or shared axis changes the population.
+
+For group mass W and population mass D, multiply the density and its integral
+by W/D **after** boundary correction and any conditioning on support. The
+result's denominator is D; original members remain local to the group. On a
+decreasing coordinate integrate the upper tail before scaling. D must be
+positive. An automatic statistical axis title identifies any non-default
+denominator; authored titles take precedence. An observed zero-mass group in a positive population contributes
+zero without a fitted bandwidth. If its entire grid class has no positive
+members and no coordinates were given, use the outer endpoints of the
+participating denominator populations. Empty combinations produce no curves.
+Matrix and Marginal keep their respective display scaling policies.
 
 Standalone sample Density accepts one optional row-aligned numeric mass
 column. Validate all weights as finite, nonnegative and free of physical units.

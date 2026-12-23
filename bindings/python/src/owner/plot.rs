@@ -3448,6 +3448,76 @@ owner_api! {
         })
     }
 
+    fn get_density_grid_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use core::stats::DistributionScope as Scope;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("grid scope requires a Density"));
+        };
+        let name = match config.native.get_grid_scope() {
+            Scope::Group => "group",
+            Scope::Panel => "panel",
+            Scope::Plot => "plot",
+            Scope::By(by) => return Ok(values::data::access::dimension_tuple(py, by.dimensions())?.into_any().unbind()),
+            _ => return Err(PyValueError::new_err("unsupported grid scope")),
+        };
+        Ok(PyString::new(py, name).into_any().unbind())
+    }
+
+    fn get_density_normalization(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use core::stats::DistributionNormalization as Norm;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("normalization requires a Density"));
+        };
+        let name = match config.native.get_normalization() {
+            Norm::WithinGroup => "within_group",
+            Norm::WithinPanel => "within_panel",
+            Norm::Pooled => "pooled",
+            Norm::By(by) => return Ok(values::data::access::dimension_tuple(py, by.dimensions())?.into_any().unbind()),
+            _ => return Err(PyValueError::new_err("unsupported normalization")),
+        };
+        Ok(PyString::new(py, name).into_any().unbind())
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn density_grid_scope(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        use core::stats::DistributionScope as Scope;
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("grid scope requires a Density"));
+            };
+            let policy = match (scope, by) {
+                (Some("group"), None) => Scope::Group,
+                (Some("panel"), None) => Scope::Panel,
+                (Some("plot"), None) => Scope::Plot,
+                (None, Some(by)) => Scope::by(values::data::access::group_dimensions(by)?).map_err(crate::native_error)?,
+                _ => return Err(PyValueError::new_err("grid_scope requires group, panel, plot, or by alone")),
+            };
+            config.native = config.native.grid_scope(policy);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn density_normalization(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        use core::stats::DistributionNormalization as Norm;
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("normalization requires a Density"));
+            };
+            let policy = match (scope, by) {
+                (Some("within_group"), None) => Norm::WithinGroup,
+                (Some("within_panel"), None) => Norm::WithinPanel,
+                (Some("pooled"), None) => Norm::Pooled,
+                (None, Some(by)) => Norm::by(values::data::access::group_dimensions(by)?).map_err(crate::native_error)?,
+                _ => return Err(PyValueError::new_err("normalization requires within_group, within_panel, pooled, or by alone")),
+            };
+            config.native = config.native.normalization(policy);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
     fn get_density_support(&self) -> PyResult<Option<(f64, f64)>> {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Density(config) = native.as_ref() else {

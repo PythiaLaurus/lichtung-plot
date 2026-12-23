@@ -208,7 +208,7 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
 def distribution_measurements() -> None:
     from lichtung_plot import density, histogram, raincloud
     from lichtung_plot.plots import Density
-    from lichtung_plot.data import AxisValues, EvaluationGrid, NumericValues
+    from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, NumericValues
     from lichtung_plot.stats import Bandwidth, Kernel
     from lichtung_plot.units import Equivalency
 
@@ -231,6 +231,8 @@ def distribution_measurements() -> None:
     nodes = EvaluationGrid.points([9., 11., 12., 14.])
     assert_type(configured.grid(None).grid(nodes), Density)
     assert_type(configured.get_grid(), EvaluationGrid | None)
+    assert_type(configured.grid_scope(by=["station"]).normalization(by=[GroupDimension.HUE]), Density)
+    assert_type(configured.grid_scope("panel").normalization("pooled"), Density)
     assert_type(nodes.get_points(), AxisValues | None)
     assert_type(configured.get_weights(), NumericValues | None)
     assert_type(configured.weights(None).weights([0., 0.5, 1.]), Density)

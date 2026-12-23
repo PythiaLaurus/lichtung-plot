@@ -4,7 +4,10 @@ use lichtung_plot::{
     layout::{FacetCell, FacetSpec, PanelPath},
     plots::{HistogramComposite, HistogramInput, HistogramKde},
     recipe::{Recipe, RecipeFigure},
-    stats::{Bandwidth, BinField, HistogramBins, HistogramStat, Kernel, ScientificResult},
+    stats::{
+        Bandwidth, BinField, DensityField, DistributionMass, DistributionNormalization,
+        DistributionScope, HistogramBins, HistogramStat, Kernel, ScientificResult,
+    },
     text::{FontFamily, FontStack},
     Canvas, CategoryValues, NumericValues, Plot, Theme,
 };
@@ -209,6 +212,21 @@ fn density_groups_and_probability_pairs_use_actual_member_slots() {
         [Some(12), Some(14)]
     );
 
+    // The singleton contributes mass but cannot fit an automatic bandwidth.
+    let pooled = Plot::density(NumericValues::new("reading", [1., 10., 2.]))
+        .group(CategoryValues::new("arm", ["a", "b", "a"]).unwrap())
+        .normalization(DistributionNormalization::Pooled);
+    let a = pooled.stat_result_group(&PanelPath::root(), &key).unwrap();
+    assert_eq!(a.bandwidth(), selected.bandwidth());
+    assert_eq!(
+        a.denominator(),
+        Some(&DistributionMass::Count(3usize.into()))
+    );
+    assert!(pooled
+        .grid_scope(DistributionScope::Plot)
+        .stat_result_group(&PanelPath::root(), &key)
+        .is_err());
+
     let qq = Plot::qq(NumericValues::new("reading", [5., 1., 5., 3.]))
         .source_rows(SourceRows::new([90, 4, 20, 6]).unwrap());
     let result = qq.stat_result().unwrap();
@@ -241,11 +259,11 @@ fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_resul
 ) -> lichtung_plot::Result<()> {
     let values = NumericValues::new("value", [0., 1., 10., 14.]);
     let panel = CategoryValues::new("panel", ["a", "a", "b", "b"])?;
-    let plot = Plot::density(values.clone())
-        .facet(FacetSpec::column(panel))
+    let recipe_plot = Plot::density(values.clone())
         .kernel(Kernel::Epanechnikov)
         .bandwidth(Bandwidth::Silverman)
         .adjust(2.);
+    let plot = recipe_plot.clone().facet(FacetSpec::column(panel));
     assert_eq!(plot.get_kernel(), Kernel::Epanechnikov);
     assert_eq!(plot.get_bandwidth(), Bandwidth::Silverman);
     assert_eq!(plot.get_adjust().to_bits(), 2_f64.to_bits());
@@ -261,22 +279,41 @@ fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_resul
     };
     close(first.bandwidth().unwrap(), factor * 0.5_f64.sqrt());
     close(second.bandwidth().unwrap(), factor * 8_f64.sqrt());
-    assert!(first.bandwidth() != second.bandwidth());
-    let rendered = plot.render_with_results()?;
-    assert_eq!(rendered.results().len(), 2);
-    for (entry, expected) in rendered.results().iter().zip([&first, &second]) {
-        let ScientificResult::Density(result) = entry.value() else {
-            panic!("density result")
-        };
-        assert_eq!(result.kernel(), Kernel::Epanechnikov);
-        assert_eq!(result.bandwidth(), expected.bandwidth());
-        assert_eq!(result.support(), expected.support());
+    // The fit is local even when coordinates and denominator are shared.
+    let shared = plot
+        .clone()
+        .grid_scope(DistributionScope::Plot)
+        .normalization(DistributionNormalization::Pooled)
+        .cumulative(true);
+    let extent = (
+        first.support().0.min(second.support().0),
+        first.support().1.max(second.support().1),
+    );
+    for settings in [plot, shared] {
+        let pooled = settings.get_normalization() == &DistributionNormalization::Pooled;
+        let rendered = settings.render_with_results()?;
+        assert_eq!(rendered.results().len(), 2);
+        for (entry, expected) in rendered.results().iter().zip([&first, &second]) {
+            let ScientificResult::Density(result) = entry.value() else {
+                panic!("density result")
+            };
+            assert_eq!(result.kernel(), Kernel::Epanechnikov);
+            assert_eq!(result.bandwidth(), expected.bandwidth());
+            if pooled {
+                assert_eq!(result.support(), extent);
+                let total = DistributionMass::Count(4usize.into());
+                assert_eq!(result.denominator(), Some(&total));
+                let cdf = result.fields().values(DensityField::Cumulative)?;
+                let DataPayload::Numeric(cdf) = cdf else {
+                    panic!("integral")
+                };
+                close(cdf.get(cdf.len() - 1).flatten().unwrap(), 0.5);
+            } else {
+                assert_eq!(result.support(), expected.support());
+            }
+        }
     }
 
-    let recipe_plot = Plot::density(values.clone())
-        .kernel(Kernel::Epanechnikov)
-        .bandwidth(Bandwidth::Silverman)
-        .adjust(2.);
     let RecipeFigure::Density(restored) = recipe_plot
         .get_recipe()?
         .build_with([("values", &values)])?

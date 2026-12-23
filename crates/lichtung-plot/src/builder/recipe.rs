@@ -33,6 +33,8 @@ use self::overrides::connector;
 use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
+mod population;
+use crate::stats::{DistributionNormalization, DistributionScope};
 mod anchor_units;
 mod cells;
 mod components;
@@ -420,6 +422,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     }),
     grammar::optional::<DensityBoundary>("density_boundary"),
     grammar::optional::<SupportNorm>("density_support_norm"),
+    grammar::optional::<DistributionScope>("density_grid_scope"),
+    grammar::optional::<DistributionNormalization>("density_normalization"),
     grammar::optional::<bool>("density_cumulative"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
@@ -737,6 +741,13 @@ impl Blueprint {
         let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
         let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
         let density_adjust = field(fields, "density_adjust", Some(1.0))?;
+        let density_grid_scope =
+            field(fields, "density_grid_scope", Some(DistributionScope::Group))?;
+        let density_normalization = field(
+            fields,
+            "density_normalization",
+            Some(DistributionNormalization::WithinGroup),
+        )?;
         let density_domain = DensityDomain {
             support: fields
                 .get("density_support")
@@ -936,6 +947,8 @@ impl Blueprint {
                 payload.density_kernel = density_kernel;
                 payload.density_bandwidth = density_bandwidth;
                 payload.density_adjust = density_adjust;
+                payload.density_grid_scope = density_grid_scope;
+                payload.density_normalization = density_normalization;
                 payload.density_domain = density_domain;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
@@ -2041,6 +2054,18 @@ impl PlotDescription {
             &Bandwidth::default(),
         );
         authored(&mut fields, "density_adjust", &payload.density_adjust, &1.0);
+        authored(
+            &mut fields,
+            "density_grid_scope",
+            &payload.density_grid_scope,
+            &DistributionScope::Group,
+        );
+        authored(
+            &mut fields,
+            "density_normalization",
+            &payload.density_normalization,
+            &DistributionNormalization::WithinGroup,
+        );
         let domain = payload.density_domain;
         if let Some((lo, hi)) = domain.support {
             fields.insert("density_support", array(&[lo, hi]));

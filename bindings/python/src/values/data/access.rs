@@ -179,30 +179,59 @@ record!(
     data::GroupKeys
 );
 
+pub(crate) fn group_dimensions(
+    dimensions: &Bound<'_, PyAny>,
+) -> PyResult<Vec<data::GroupDimensionRef>> {
+    if dimensions.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "expected a sequence of group dimensions",
+        ));
+    }
+    let role_class = PyModule::import(dimensions.py(), DATA)?.getattr("GroupDimension")?;
+    dimensions
+        .try_iter()?
+        .map(|value| {
+            let value = value?;
+            if value.is_instance(&role_class)? {
+                let role = match enum_value(&value, DATA, "GroupDimension")?.as_str() {
+                    "facet_row" => data::GroupDimension::FacetRow,
+                    "facet_column" => data::GroupDimension::FacetColumn,
+                    "group" => data::GroupDimension::Group,
+                    "hue" => data::GroupDimension::Hue,
+                    "series" => data::GroupDimension::Series,
+                    _ => return Err(PyTypeError::new_err("unknown group dimension")),
+                };
+                Ok(data::GroupDimensionRef::Role(role))
+            } else {
+                Ok(data::GroupDimensionRef::Named(capture_key(&value)?))
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn dimension_tuple<'py>(
+    py: Python<'py>,
+    dimensions: &[data::GroupDimensionRef],
+) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(
+        py,
+        dimensions
+            .iter()
+            .map(|dimension| match dimension {
+                data::GroupDimensionRef::Role(role) => {
+                    enum_member(py, DATA, "GroupDimension", role.name())
+                }
+                data::GroupDimensionRef::Named(key) => key_object(py, key),
+            })
+            .collect::<PyResult<Vec<_>>>()?,
+    )
+}
+
 #[pymethods]
 impl PyGroupKeys {
     #[new]
     fn new(dimensions: &Bound<'_, PyAny>, columns: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let role_class = PyModule::import(dimensions.py(), DATA)?.getattr("GroupDimension")?;
-        let dimensions = dimensions
-            .try_iter()?
-            .map(|value| {
-                let value = value?;
-                if value.is_instance(&role_class)? {
-                    let role = match enum_value(&value, DATA, "GroupDimension")?.as_str() {
-                        "facet_row" => data::GroupDimension::FacetRow,
-                        "facet_column" => data::GroupDimension::FacetColumn,
-                        "group" => data::GroupDimension::Group,
-                        "hue" => data::GroupDimension::Hue,
-                        "series" => data::GroupDimension::Series,
-                        _ => return Err(PyTypeError::new_err("unknown group dimension")),
-                    };
-                    Ok(data::GroupDimensionRef::Role(role))
-                } else {
-                    Ok(data::GroupDimensionRef::Named(capture_key(&value)?))
-                }
-            })
-            .collect::<PyResult<Vec<_>>>()?;
+        let dimensions = group_dimensions(dimensions)?;
         let columns = columns
             .try_iter()?
             .map(|value| {
@@ -235,19 +264,7 @@ impl PyGroupKeys {
 
     #[getter]
     fn dimensions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.native
-                .dimensions()
-                .iter()
-                .map(|dimension| match dimension {
-                    data::GroupDimensionRef::Role(role) => {
-                        enum_member(py, DATA, "GroupDimension", role.name())
-                    }
-                    data::GroupDimensionRef::Named(key) => key_object(py, key),
-                })
-                .collect::<PyResult<Vec<_>>>()?,
-        )
+        dimension_tuple(py, self.native.dimensions())
     }
 
     #[getter]

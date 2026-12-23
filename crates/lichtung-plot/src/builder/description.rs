@@ -1447,6 +1447,20 @@ impl PlotGuideDeclaration {
 }
 
 impl SharedPayload {
+    fn inherit_distribution_settings(&mut self, src: &Self) {
+        self.histogram_bins.clone_from(&src.histogram_bins);
+        self.histogram_stat = src.histogram_stat;
+        self.histogram_composite
+            .clone_from(&src.histogram_composite);
+        self.density_kernel = src.density_kernel;
+        self.density_bandwidth = src.density_bandwidth;
+        self.density_adjust = src.density_adjust;
+        self.density_grid_scope.clone_from(&src.density_grid_scope);
+        self.density_normalization
+            .clone_from(&src.density_normalization);
+        self.density_domain = src.density_domain;
+    }
+
     // Dense slots are the common case. Imports, point additions and deletions
     // can leave holes or assign a slot unrelated to its declaration index.
     fn added_at(&self, slot: &crate::elements::LayerSlot) -> Option<&AddedLayerEntry> {
@@ -1769,6 +1783,8 @@ pub(crate) struct SharedPayload {
     pub(super) density_kernel: Kernel,
     pub(super) density_bandwidth: Bandwidth,
     pub(super) density_adjust: f64,
+    pub(crate) density_grid_scope: crate::stats::DistributionScope,
+    pub(crate) density_normalization: crate::stats::DistributionNormalization,
     pub(crate) density_domain: crate::stats::DensityDomain,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
@@ -1978,13 +1994,7 @@ impl PlotDescription {
         dst.significance_layout = src.significance_layout;
         dst.significance.clone_from(&src.significance);
         dst.bar_spacing = src.bar_spacing;
-        dst.histogram_bins.clone_from(&src.histogram_bins);
-        dst.histogram_stat = src.histogram_stat;
-        dst.histogram_composite.clone_from(&src.histogram_composite);
-        dst.density_kernel = src.density_kernel;
-        dst.density_bandwidth = src.density_bandwidth;
-        dst.density_adjust = src.density_adjust;
-        dst.density_domain = src.density_domain;
+        dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
         dst.color_label.clone_from(&src.color_label);
@@ -2205,6 +2215,8 @@ impl PlotDescription {
                 density_kernel: Kernel::Gaussian,
                 density_bandwidth: Bandwidth::default(),
                 density_adjust: 1.0,
+                density_grid_scope: crate::stats::DistributionScope::Group,
+                density_normalization: crate::stats::DistributionNormalization::WithinGroup,
                 density_domain: crate::stats::DensityDomain::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,

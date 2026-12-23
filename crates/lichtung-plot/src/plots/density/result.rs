@@ -44,7 +44,7 @@ impl DensityResult {
     pub fn fields(&self) -> &StatResult {
         &self.0.fields
     }
-    /// Bandwidth used to evaluate the curve, absent for supplied values.
+    /// Bandwidth used for a fit, absent for supplied curves and zero-mass contributions.
     pub fn bandwidth(&self) -> Option<f64> {
         self.0.bandwidth
     }
@@ -189,9 +189,12 @@ impl DensityResult {
             crate::data::source::source_arc(DensityData {
                 fields,
                 display,
-                bandwidth: Some(values.bandwidth),
-                bandwidth_unit: values.measure.map(|m| m.bandwidth.target().clone()),
-                bandwidth_reference: values.measure.map(|m| {
+                bandwidth: values.bandwidth,
+                bandwidth_unit: values
+                    .bandwidth
+                    .and(values.measure)
+                    .map(|m| m.bandwidth.target().clone()),
+                bandwidth_reference: values.bandwidth.and(values.measure).map(|m| {
                     if m.position.is_affine() {
                         m.position.target()
                     } else {
@@ -258,7 +261,7 @@ pub(crate) struct DensityValues<'a> {
     pub(crate) grid: &'a [f64],
     pub(crate) densities: &'a [f64],
     pub(crate) cumulative: Option<(&'a [f64], &'a crate::units::Unit)>,
-    pub(crate) bandwidth: f64,
+    pub(crate) bandwidth: Option<f64>,
     pub(crate) kernel: Kernel,
     pub(crate) denominator: usize,
     pub(crate) weight_sum: Option<f64>,
@@ -313,8 +316,8 @@ impl super::PreparedDensity {
                         .zip(self.probability_unit.as_ref()),
                     bandwidth: capture.bandwidth,
                     kernel: capture.kernel,
-                    denominator: capture.slots.len(),
-                    weight_sum: capture.weight_sum,
+                    denominator: capture.denominator.count,
+                    weight_sum: capture.denominator.weight,
                     display: None,
                 },
                 chart,
@@ -393,6 +396,7 @@ impl crate::Plot<crate::kind::Density> {
                     data,
                     parent.as_ref().map(|parent| parent.identities.as_slice()),
                     group,
+                    None,
                 )?;
                 DensityResult::select(prepared.scientific_results(chart, layer)?, group)
             },

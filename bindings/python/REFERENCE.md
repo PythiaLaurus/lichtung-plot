@@ -139,6 +139,15 @@ increasing points. With explicit `support`, all nodes must lie inside it.
 `.grid(None)` restores automatic placement. The grid has its own length and
 stays intact when observations are divided into panels.
 
+`density` accepts `grid_scope="group" | "panel" | "plot"` and
+`normalization="within_group" | "within_panel" | "pooled"`. Choose original
+keys with `.grid_scope(by=["site"])` and
+`.normalization(by=["site", GroupDimension.HUE])`. A getter returns the
+policy string or a tuple of the selected dimensions. Each curve retains
+its own bandwidth and members. The result's `denominator` reports the
+population mass. Both density and cumulative probability include the
+group's share of that mass.
+
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the

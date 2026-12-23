@@ -552,15 +552,7 @@ pub(crate) fn prepare_plot_registration(
             Ok(PreparedFamily::Histogram(marks))
         }
         PlotKind::Density => Ok(PreparedFamily::Density(
-            crate::plots::density::PreparedDensity::new(
-                source,
-                data,
-                panel
-                    .parent_orders
-                    .collectives
-                    .as_deref()
-                    .map(Vec::as_slice),
-            )?,
+            crate::plots::density::PreparedDensity::new(source, data, &panel.parent_orders)?,
         )),
         PlotKind::Qq => Ok(PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(
             source, data,
@@ -1112,11 +1104,7 @@ pub(crate) fn prepare_registered(
                     PreparedFamily::Density(crate::plots::density::PreparedDensity::new(
                         source,
                         data,
-                        panel
-                            .parent_orders
-                            .collectives
-                            .as_deref()
-                            .map(Vec::as_slice),
+                        &panel.parent_orders,
                     )?)
                 }
                 PlotKind::Qq => {

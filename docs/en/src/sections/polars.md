@@ -122,6 +122,10 @@ and `get_cumulative()` to inspect the configuration before fitting.
 Use `.grid(&nodes)?` for direct evaluation points, or `.grid_from_data(&g, "position")?`
 for a column in a separate table. The points stay fixed across sample panels.
 
+For a row facet by site, `.grid_scope(DistributionScope::by(["site"])?)`
+shares coordinates within sites. `.normalization(DistributionNormalization::WithinPanel)`
+keeps the denominator local to each panel.
+
 Use `.weights("mass")?` to bind nonnegative probability masses aligned
 with the samples, `.get_weights()` to inspect them, and `.clear_weights()`
 to restore equal mass.

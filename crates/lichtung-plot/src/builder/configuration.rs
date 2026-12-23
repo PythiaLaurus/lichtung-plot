@@ -2926,6 +2926,32 @@ impl Plot<crate::kind::Raincloud> {
 }
 
 impl Plot<crate::kind::Density> {
+    /// Choose which groups share evaluation coordinates. Each keeps its own fit.
+    #[must_use]
+    pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().density_grid_scope = scope;
+        self
+    }
+
+    /// Read the coordinate sharing policy, including any authored dimensions.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> &crate::stats::DistributionScope {
+        &self.description.payload.density_grid_scope
+    }
+
+    /// Choose the population whose mass normalizes each curve and integral.
+    #[must_use]
+    pub fn normalization(mut self, policy: crate::stats::DistributionNormalization) -> Self {
+        self.description.payload_mut().density_normalization = policy;
+        self
+    }
+
+    /// Read the denominator policy before fitting.
+    #[must_use]
+    pub fn get_normalization(&self) -> &crate::stats::DistributionNormalization {
+        &self.description.payload.density_normalization
+    }
+
     /// Evaluate at these exact numeric points, independent of observation rows.
     pub fn grid(mut self, points: impl Into<crate::data::EvaluationGrid>) -> crate::Result<Self> {
         let grid = points.into();

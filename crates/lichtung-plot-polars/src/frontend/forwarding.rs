@@ -1089,6 +1089,8 @@ family_forward!(Density, clear_support());
 family_forward!(Density, boundary(boundary: lichtung_plot::stats::DensityBoundary));
 family_forward!(Density, support_norm(norm: lichtung_plot::stats::SupportNorm));
 family_forward!(Density, cumulative(enabled: bool));
+family_forward!(Density, grid_scope(scope: lichtung_plot::stats::DistributionScope));
+family_forward!(Density, normalization(policy: lichtung_plot::stats::DistributionNormalization));
 family_forward!(Qq, reference_line(line: QqLine));
 family_forward!(Regression, band(band: RegressionBand));
 family_forward!(LinePath, style(style: LinePathStyle));
@@ -1102,6 +1104,16 @@ family_forward!(Waterfall, total_format(format: impl Into<Option<NumericFormat>>
 family_forward!(Waterfall, total_labels(labels: WaterfallLabels));
 family_forward!(Waterfall, total_text_layout(layout: TextLayout));
 impl PlotAdapter<'_, kind::Density> {
+    /// Read the grid sharing policy.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> &lichtung_plot::stats::DistributionScope {
+        self.plot.get_grid_scope()
+    }
+    /// Read the population used to normalize each group.
+    #[must_use]
+    pub fn get_normalization(&self) -> &lichtung_plot::stats::DistributionNormalization {
+        self.plot.get_normalization()
+    }
     /// Read the explicit evaluation interval, if any.
     #[must_use]
     pub fn get_support(&self) -> Option<(f64, f64)> {

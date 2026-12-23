@@ -203,6 +203,17 @@ pub enum GroupDimensionRef {
     Named(RawKey),
 }
 
+impl From<&str> for GroupDimensionRef {
+    fn from(value: &str) -> Self {
+        Self::Named(value.into())
+    }
+}
+impl From<String> for GroupDimensionRef {
+    fn from(value: String) -> Self {
+        Self::Named(value.into())
+    }
+}
+
 impl From<GroupDimension> for GroupDimensionRef {
     fn from(value: GroupDimension) -> Self {
         Self::Role(value)

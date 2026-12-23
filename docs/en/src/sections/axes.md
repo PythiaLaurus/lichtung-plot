@@ -226,6 +226,13 @@ conditional density uses the entire support in that case. `.get_grid()`
 returns the authored `EvaluationGrid`; `.clear_grid()` restores automatic
 node placement.
 
+In a faceted sample, `.grid_scope(DistributionScope::Plot)` fits every
+group at the same coordinates, each with its own bandwidth. With
+`.normalization(DistributionNormalization::Pooled)`, a group of two among
+ten observations contributes one fifth of the total probability. Sharing
+coordinates alone leaves the integral of each full curve at one. Use
+`DistributionScope::by(["site"])?` to share nodes only within each site.
+
 For box plots, violins and rainclouds, set the value axis with `y_unit` and
 `y_target_unit`. A decreasing conversion exchanges the lower and upper
 quartiles. Violin and sample raincloud profiles expose units on `coordinate`,

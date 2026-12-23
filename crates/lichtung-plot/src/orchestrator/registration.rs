@@ -1207,6 +1207,7 @@ pub(crate) struct GuideContribution {
 
 #[derive(Debug, Default)]
 pub(crate) struct ParentOrders {
+    pub(crate) density: Option<std::sync::Arc<crate::plots::density::Plan>>,
     pub(crate) groups: Option<std::sync::Arc<Vec<String>>>,
     pub(crate) hues: Option<std::sync::Arc<crate::data::category::CategoryDomain>>,
     pub(crate) collectives: Option<std::sync::Arc<Vec<crate::data::CollectivePair>>>,

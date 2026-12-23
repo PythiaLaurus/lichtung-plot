@@ -9312,6 +9312,106 @@
         "reflect"
       ]
     },
+    "DistributionNormalization": {
+      "oneOf": [
+        {
+          "enum": [
+            "within_group",
+            "within_panel",
+            "pooled"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "by": {
+              "items": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "role": {
+                        "enum": [
+                          "facet_row",
+                          "facet_column",
+                          "hue",
+                          "group",
+                          "series"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DistributionScope": {
+      "oneOf": [
+        {
+          "enum": [
+            "group",
+            "panel",
+            "plot"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "by": {
+              "items": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "role": {
+                        "enum": [
+                          "facet_row",
+                          "facet_column",
+                          "hue",
+                          "group",
+                          "series"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "DivergingGradient": {
       "additionalProperties": false,
       "allOf": [
@@ -32774,6 +32874,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -34118,6 +34220,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -36542,6 +36646,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "raw_overlay",
                         "regression_band",
@@ -37703,6 +37809,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -38393,6 +38501,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -39734,6 +39844,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -40988,6 +41100,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -42235,6 +42349,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -42936,6 +43052,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -43652,6 +43770,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -44349,6 +44469,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -45044,6 +45166,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -45357,6 +45481,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -46150,6 +46276,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -46943,6 +47071,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -47625,6 +47755,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -48305,6 +48437,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "regression_band",
@@ -49035,6 +49169,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "regression_band",
@@ -49764,6 +49900,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -50676,6 +50814,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -51838,6 +51978,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -53013,6 +53155,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -53234,6 +53378,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -53938,6 +54084,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -54616,6 +54764,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -55776,6 +55926,8 @@
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
+                        "density_grid_scope",
+                        "density_normalization",
                         "density_cumulative",
                         "qq_line",
                         "raw_overlay",
@@ -59432,8 +59584,14 @@
         "density_cumulative": {
           "$ref": "#/$defs/bool"
         },
+        "density_grid_scope": {
+          "$ref": "#/$defs/DistributionScope"
+        },
         "density_kernel": {
           "$ref": "#/$defs/Kernel"
+        },
+        "density_normalization": {
+          "$ref": "#/$defs/DistributionNormalization"
         },
         "density_support": {
           "items": {

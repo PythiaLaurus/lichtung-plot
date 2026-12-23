@@ -519,6 +519,19 @@ a separate source. Python accepts direct coordinates or `EvaluationGrid.points`
 via a keyword or the chained method. Rectangular and paired coordinates are
 distinct two-axis inputs and are invalid for a one-dimensional density.
 
+`DistributionScope::{Group,Panel,Plot}` chooses which curves share a grid.
+`DistributionNormalization::{WithinGroup,WithinPanel,Pooled}` independently
+chooses the denominator. Plot and pooled refer to one input declaration
+across its row facets. Both policies also accept `by` with a nonempty
+sequence of distinct variable names or `GroupDimension` roles. Matching
+uses the tuple of original keys on those dimensions. Wrap uses the column
+role. A name must identify exactly one active variable. An aligned group
+and hue referring to the same field count once, including when selected by
+either role. Full recipes distinguish literal names from role selectors:
+`density_grid_scope = { by = ["site"] }` and
+`density_normalization = { by = ["site", { role = "hue" }] }`. Style recipes
+leave these scientific choices alone.
+
 ## Foreign Input Grammar
 
 | Role | Polars | ndarray |
@@ -3908,7 +3921,8 @@ and input modes. `just recipe-schema` regenerates the versioned file;
 Standalone Density admits optional `density_kernel`, `density_bandwidth`,
 `density_adjust`, `density_support` (two increasing source coordinates),
 `density_boundary` (`truncate` or `reflect`), `density_support_norm`
-(`whole_density` or `within_support`) and `density_cumulative` (Boolean)
+(`whole_density` or `within_support`), `density_grid_scope`,
+`density_normalization` and `density_cumulative` (Boolean)
 fields; defaults are omitted and `recipe_version` remains `0.7.0`.
 
 Editors can use the local JSON Schema to validate the structure projected

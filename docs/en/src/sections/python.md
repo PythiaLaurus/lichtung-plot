@@ -199,6 +199,13 @@ grid=[-1., 0., 1.], cumulative=True)` the density is `[.25, .5, .25]`
 and the cumulative probabilities are `[.125, .5, .875]`. Use `.get_grid()`
 to inspect the original points or `.grid(None)` to restore automatic placement.
 
+For a density faceted by site and time with experimental arm mapped to hue,
+`.grid_scope(by=["site"])` shares evaluation points between arms and times
+at each site. `.normalization(by=["site", "arm"])` then divides each
+curve by its site and arm population across time. Inspect the rules with
+`.get_grid_scope()` and `.get_normalization()`. For the mass of the entire
+sample declaration use `.normalization("pooled")`.
+
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,
 `StackedHorizontalBar`, `Boxplot`, `Violin` and `Raincloud`. Call

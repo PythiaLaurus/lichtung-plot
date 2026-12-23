@@ -123,6 +123,10 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 用 `.grid(&nodes)?` 直接传评估点，或用 `.grid_from_data(&g, "position")?` 从另一张表取列。
 样本分面时，各面板共用这些评估坐标。
 
+按站点分行时，用 `.grid_scope(DistributionScope::by(["site"])?)`
+让同站各面板共享坐标。`.normalization(DistributionNormalization::WithinPanel)`
+按各自面板计算分母。
+
 用 `.weights("mass")?` 绑定与样本对齐的非负概率质量，
 `.get_weights()` 读取原权重列，`.clear_weights()` 恢复等权。
 

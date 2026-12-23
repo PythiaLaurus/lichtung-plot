@@ -166,6 +166,11 @@ support=(-1., 1.), cumulative=True)` 保留全分布口径，
 grid=[-1., 0., 1.], cumulative=True)` 在给定三点的密度是 `[.25, .5, .25]`，
 累计概率是 `[.125, .5, .875]`。`.get_grid()` 读回原始坐标，`.grid(None)` 恢复自动布点。
 
+按站点和时段分面、用颜色区分实验臂时，`.grid_scope(by=["site"])` 让同站各
+实验臂、各时段共用评估点。`.normalization(by=["site", "arm"])` 以同站同臂
+所有时段的总质量为分母。用 `.get_grid_scope()` 和 `.get_normalization()` 读回
+规则。整个样本共用分母时，用 `.normalization("pooled")`。
+
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
 `Violin` 和 `Raincloud`。调用 `significance_attached` 或

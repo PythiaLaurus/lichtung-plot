@@ -28,7 +28,7 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
 from .coordinates import Axis, AxisOptions, UnitTransform, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
-from .data import DataRole, DataSelector, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
+from .data import DataRole, DataSelector, GroupDimension, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
     DrawnElement,
@@ -3300,6 +3300,30 @@ class Density(
         self._owner.density_grid(points)
         return self
 
+    def grid_scope(
+        self, scope: Literal["group", "panel", "plot"] | None = None, *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> Density:
+        """Share evaluation points among groups with matching keys, retaining each fit."""
+        self._owner.density_grid_scope(scope, by)
+        return self
+
+    def get_grid_scope(self) -> Literal["group", "panel", "plot"] | tuple[GroupDimension | str, ...]:
+        """Return the chosen scope or the ordered grouping dimensions."""
+        return self._owner.get_density_grid_scope()
+
+    def normalization(
+        self, scope: Literal["within_group", "within_panel", "pooled"] | None = None, *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> Density:
+        """Choose the mass used to normalize each group's density and integral."""
+        self._owner.density_normalization(scope, by)
+        return self
+
+    def get_normalization(self) -> Literal["within_group", "within_panel", "pooled"] | tuple[GroupDimension | str, ...]:
+        """Return the denominator rule or the ordered grouping dimensions."""
+        return self._owner.get_density_normalization()
+
     def get_grid(self) -> _native.EvaluationGrid | None:
         """Return the original explicit grid, if any."""
         return self._owner.get_density_grid()
@@ -4460,6 +4484,8 @@ def density(
     data: _DataSource | None = None, *, value: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     grid: _DirectNumericColumn | _native.EvaluationGrid | None = None,
+    grid_scope: Literal["group", "panel", "plot"] = "group",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian",
     bandwidth: _BandwidthInput = "scott",
@@ -4476,6 +4502,8 @@ def density(
         plot.weights(weights)
     if grid is not None:
         plot.grid(grid)
+    plot.grid_scope(grid_scope)
+    plot.normalization(normalization)
     plot.kernel(kernel)
     plot.bandwidth(bandwidth)
     plot.adjust(adjust)

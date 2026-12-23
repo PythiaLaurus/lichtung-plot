@@ -2109,6 +2109,11 @@ impl PlotDescription {
                                 .unwrap_or(&self.payload.labels)
                                 .resolve(raw)
                                 .map(crate::Text::from)
+                        } else if self.kind == PlotKind::Density {
+                            self.payload
+                                .density_normalization
+                                .axis_title(raw, policy.unwrap_or(&self.payload.labels))
+                                .map(crate::Text::from)
                         } else {
                             crate::text::validate_for(raw, "axis title")?;
                             crate::data::source::copy_source_string(raw).map(crate::Text::from)
