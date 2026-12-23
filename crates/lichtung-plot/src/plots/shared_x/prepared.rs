@@ -552,7 +552,7 @@ pub(crate) fn prepare_plot_registration(
             Ok(PreparedFamily::Histogram(marks))
         }
         PlotKind::Density => Ok(PreparedFamily::Density(
-            crate::plots::density::PreparedDensity::new(source, data, &panel.parent_orders)?,
+            crate::plots::density::PreparedDensity::new(source, data, &panel.parent_orders, None)?,
         )),
         PlotKind::Qq => Ok(PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(
             source, data,
@@ -907,6 +907,9 @@ pub(crate) fn prepare_registered(
     }
     crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(panels)?;
     if let PreparedComposition::Facets(topology) = composition {
+        // Train before preparing any panel, so even stateful width selectors
+        // are called once per observed group within this facet occurrence.
+        let density = crate::plots::density::Plan::train(source, None)?;
         let interaction_parent = (source.kind() == PlotKind::Interaction)
             .then(|| crate::data::observed_source_collectives(source, "interaction"))
             .transpose()?;
@@ -1105,6 +1108,7 @@ pub(crate) fn prepare_registered(
                         source,
                         data,
                         &panel.parent_orders,
+                        density.as_ref(),
                     )?)
                 }
                 PlotKind::Qq => {

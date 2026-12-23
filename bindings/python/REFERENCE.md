@@ -112,6 +112,14 @@ positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
 `.bandwidth` and frozen results retain the actual computation; an explicit
 positive absolute bandwidth allows singleton and constant samples.
 
+`bandwidth=lambda g: 2.0` and `Bandwidth.function(f)` choose an absolute
+width in input units. `Bandwidth.factor_function(f)` returns a multiplier
+of the sample standard deviation. `adjust` applies afterwards. Each
+function receives a `SampleView` of positive-mass observations. Its
+`dimension(GroupDimension.HUE)` reads the original hue key. The view
+expires on return. Read the callable back with `get_bandwidth().callback`.
+A full recipe cannot include a callable bandwidth.
+
 `support=(lower, upper)` sets the evaluation interval in input units.
 `boundary="truncate"` keeps all samples. `boundary="reflect"` requires positive-mass samples
 inside explicit physical limits and mirrors their kernels about each end.

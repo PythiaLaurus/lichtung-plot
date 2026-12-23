@@ -3401,14 +3401,12 @@ owner_api! {
         values::kernel_object(py, config.native.get_kernel())
     }
 
-    fn get_bandwidth(&self) -> PyResult<values::PyBandwidth> {
+    fn get_bandwidth(&self, py: Python<'_>) -> PyResult<values::PyBandwidth> {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Density(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("density bandwidth requires a Density"));
         };
-        Ok(values::PyBandwidth::from_native(
-            config.native.get_bandwidth(),
-        ))
+        values::PyBandwidth::from_native(py, config.native.get_bandwidth(), self.roots.for_slot(&CallbackSlot::Bandwidth))
     }
 
     fn get_density_weights(&self) -> PyResult<Option<values::data::PyNumericValues>> {
@@ -4657,13 +4655,13 @@ owner_api! {
     }
 
     fn bandwidth(slf: &Bound<'_, Self>, bandwidth: &Bound<'_, PyAny>) -> PyResult<()> {
-        let bandwidth = values::bandwidth(bandwidth)?;
-        Self::update(slf, |native| {
-            let NativePlot::Density(mut config) = native else {
+        Self::update_callback(slf, |native| {
+            let (bandwidth, roots) = values::bandwidth(bandwidth)?;
+            let NativePlot::Density(mut config) = native.clone() else {
                 return Err(PyTypeError::new_err("density bandwidth requires a Density"));
             };
             config.native = config.native.bandwidth(bandwidth);
-            Ok(NativePlot::Density(config))
+            Ok((CallbackSlot::Bandwidth, roots, NativePlot::Density(config)))
         })
     }
 

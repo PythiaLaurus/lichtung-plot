@@ -254,34 +254,21 @@ fn density_groups_and_probability_pairs_use_actual_member_slots() {
     );
 }
 
-#[test]
-fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_results(
+// The fit is local even when coordinates and denominator are shared.
+fn verify_facet_widths(
+    plot: &Plot<lichtung_plot::kind::Density>,
+    first: &lichtung_plot::plots::DensityResult,
+    second: &lichtung_plot::plots::DensityResult,
 ) -> lichtung_plot::Result<()> {
-    let values = NumericValues::new("value", [0., 1., 10., 14.]);
-    let panel = CategoryValues::new("panel", ["a", "a", "b", "b"])?;
-    let recipe_plot = Plot::density(values.clone())
-        .kernel(Kernel::Epanechnikov)
-        .bandwidth(Bandwidth::Silverman)
-        .adjust(2.);
-    let plot = recipe_plot.clone().facet(FacetSpec::column(panel));
-    assert_eq!(plot.get_kernel(), Kernel::Epanechnikov);
-    assert_eq!(plot.get_bandwidth(), Bandwidth::Silverman);
-    assert_eq!(plot.get_adjust().to_bits(), 2_f64.to_bits());
-    let a = PanelPath::root().facet(FacetCell::single("a"));
-    let b = PanelPath::root().facet(FacetCell::single("b"));
-    let first = plot.stat_result_in(&a)?;
-    let second = plot.stat_result_in(&b)?;
-    assert_eq!(first.kernel(), Kernel::Epanechnikov);
-    assert_eq!(second.kernel(), Kernel::Epanechnikov);
-    let factor = (3.0 * 2.0 / 4.0_f64).powf(-0.2) * 2.0;
-    let close = |actual: f64, expected: f64| {
-        assert!((actual - expected).abs() <= 1e-12 * expected.abs().max(1.));
-    };
-    close(first.bandwidth().unwrap(), factor * 0.5_f64.sqrt());
-    close(second.bandwidth().unwrap(), factor * 8_f64.sqrt());
-    // The fit is local even when coordinates and denominator are shared.
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
     let shared = plot
         .clone()
+        .bandwidth(Bandwidth::factor_function(move |group| {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(group.values().len(), 2);
+            Ok(1.5_f64.powf(-0.2))
+        }))
         .grid_scope(DistributionScope::Plot)
         .normalization(DistributionNormalization::Pooled)
         .cumulative(true);
@@ -289,11 +276,11 @@ fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_resul
         first.support().0.min(second.support().0),
         first.support().1.max(second.support().1),
     );
-    for settings in [plot, shared] {
+    for settings in [plot, &shared] {
         let pooled = settings.get_normalization() == &DistributionNormalization::Pooled;
         let rendered = settings.render_with_results()?;
         assert_eq!(rendered.results().len(), 2);
-        for (entry, expected) in rendered.results().iter().zip([&first, &second]) {
+        for (entry, expected) in rendered.results().iter().zip([first, second]) {
             let ScientificResult::Density(result) = entry.value() else {
                 panic!("density result")
             };
@@ -307,12 +294,43 @@ fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_resul
                 let DataPayload::Numeric(cdf) = cdf else {
                     panic!("integral")
                 };
-                close(cdf.get(cdf.len() - 1).flatten().unwrap(), 0.5);
+                assert!((cdf.get(cdf.len() - 1).flatten().unwrap() - 0.5).abs() < 1e-12);
             } else {
                 assert_eq!(result.support(), expected.support());
             }
         }
     }
+
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    Ok(())
+}
+
+#[test]
+fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_results(
+) -> lichtung_plot::Result<()> {
+    let values = NumericValues::new("value", [0., 1., 10., 14.]);
+    let panel = CategoryValues::new("panel", ["a", "a", "b", "b"])?;
+    let recipe_plot = Plot::density(values.clone())
+        .kernel(Kernel::Epanechnikov)
+        .bandwidth(Bandwidth::Silverman)
+        .adjust(2.);
+    let plot = recipe_plot.clone().facet(FacetSpec::column(panel));
+    assert_eq!(plot.get_kernel(), Kernel::Epanechnikov);
+    assert_eq!(plot.get_bandwidth(), &Bandwidth::Silverman);
+    assert_eq!(plot.get_adjust().to_bits(), 2_f64.to_bits());
+    let a = PanelPath::root().facet(FacetCell::single("a"));
+    let b = PanelPath::root().facet(FacetCell::single("b"));
+    let first = plot.stat_result_in(&a)?;
+    let second = plot.stat_result_in(&b)?;
+    assert_eq!(first.kernel(), Kernel::Epanechnikov);
+    assert_eq!(second.kernel(), Kernel::Epanechnikov);
+    let factor = (3.0 * 2.0 / 4.0_f64).powf(-0.2) * 2.0;
+    let close = |actual: f64, expected: f64| {
+        assert!((actual - expected).abs() <= 1e-12 * expected.abs().max(1.));
+    };
+    close(first.bandwidth().unwrap(), factor * 0.5_f64.sqrt());
+    close(second.bandwidth().unwrap(), factor * 8_f64.sqrt());
+    verify_facet_widths(&plot, &first, &second)?;
 
     let RecipeFigure::Density(restored) = recipe_plot
         .get_recipe()?
@@ -321,7 +339,7 @@ fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_resul
         panic!("density recipe")
     };
     assert_eq!(restored.get_kernel(), Kernel::Epanechnikov);
-    assert_eq!(restored.get_bandwidth(), Bandwidth::Silverman);
+    assert_eq!(restored.get_bandwidth(), &Bandwidth::Silverman);
     assert_eq!(restored.get_adjust().to_bits(), 2_f64.to_bits());
     let singleton = NumericValues::new("value", [5.]);
     let absolute = Plot::density(singleton.clone())
@@ -335,7 +353,7 @@ fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_resul
         panic!("density recipe")
     };
     assert_eq!(restored.get_kernel(), Kernel::Uniform);
-    assert_eq!(restored.get_bandwidth(), Bandwidth::Absolute(2.));
+    assert_eq!(restored.get_bandwidth(), &Bandwidth::Absolute(2.));
     assert_eq!(restored.get_adjust().to_bits(), 1.5_f64.to_bits());
     let result = restored.stat_result()?;
     assert_eq!(result.kernel(), Kernel::Uniform);
@@ -355,7 +373,7 @@ fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_resul
         panic!("density recipe")
     };
     assert_eq!(restored.get_kernel(), Kernel::Gaussian);
-    assert_eq!(restored.get_bandwidth(), Bandwidth::Scott);
+    assert_eq!(restored.get_bandwidth(), &Bandwidth::Scott);
     assert_eq!(restored.get_adjust().to_bits(), 1_f64.to_bits());
     Ok(())
 }

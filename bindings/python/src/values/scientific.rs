@@ -241,27 +241,84 @@ impl PyConfidenceInterval {
 #[pyclass(
     name = "Bandwidth",
     module = "lichtung_plot.stats",
-    frozen,
     eq,
     skip_from_py_object
 )]
-#[derive(Clone, PartialEq)]
 pub(crate) struct PyBandwidth {
-    pub(crate) native: core::stats::Bandwidth,
+    native: core::stats::Bandwidth,
+    roots: CallbackRoots,
+}
+
+impl PartialEq for PyBandwidth {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
 }
 
 impl PyBandwidth {
-    pub(crate) const fn from_native(native: core::stats::Bandwidth) -> Self {
-        Self { native }
+    pub(crate) fn from_native(
+        py: Python<'_>,
+        native: &core::stats::Bandwidth,
+        roots: &[Py<CallbackHolder>],
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: native.clone(),
+            roots: crate::callbacks::clone_live_roots(py, roots)?,
+        })
+    }
+
+    fn custom(callback: &Bound<'_, PyAny>, factor: bool) -> PyResult<Self> {
+        let (native, roots) = sample::bandwidth_function(callback, factor)?;
+        Ok(Self { native, roots })
     }
 }
 
 #[pymethods]
 impl PyBandwidth {
+    #[expect(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let retired = slf
+            .try_borrow_mut()
+            .ok()
+            .map(|mut this| std::mem::take(&mut this.roots));
+        drop(retired);
+    }
+
+    /// Select an absolute width in sample units from the observations.
+    #[staticmethod]
+    fn function(callback: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::custom(callback, false)
+    }
+
+    /// Multiply the sample standard deviation by a positive callback result.
+    #[staticmethod]
+    fn factor_function(callback: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::custom(callback, true)
+    }
+
+    /// The callable used by a custom policy.
+    #[getter]
+    fn callback(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match self.native {
+            core::stats::Bandwidth::Function(_) | core::stats::Bandwidth::FactorFunction(_) => {
+                function_value(py, &self.roots).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Scott's bandwidth rule using the sample standard deviation.
     #[staticmethod]
     fn scott() -> Self {
         Self {
+            roots: Vec::new(),
             native: core::stats::Bandwidth::Scott,
         }
     }
@@ -270,6 +327,7 @@ impl PyBandwidth {
     #[staticmethod]
     fn silverman() -> Self {
         Self {
+            roots: Vec::new(),
             native: core::stats::Bandwidth::Silverman,
         }
     }
@@ -283,6 +341,7 @@ impl PyBandwidth {
             ));
         }
         Ok(Self {
+            roots: Vec::new(),
             native: core::stats::Bandwidth::Absolute(h),
         })
     }
@@ -294,6 +353,8 @@ impl PyBandwidth {
             core::stats::Bandwidth::Scott => Ok("scott"),
             core::stats::Bandwidth::Silverman => Ok("silverman"),
             core::stats::Bandwidth::Absolute(_) => Ok("absolute"),
+            core::stats::Bandwidth::Function(_) => Ok("function"),
+            core::stats::Bandwidth::FactorFunction(_) => Ok("factor_function"),
             _ => Err(PyTypeError::new_err("unsupported native bandwidth policy")),
         }
     }
@@ -303,29 +364,38 @@ impl PyBandwidth {
     fn h(&self) -> PyResult<Option<f64>> {
         match self.native {
             core::stats::Bandwidth::Absolute(h) => Ok(Some(h)),
-            core::stats::Bandwidth::Scott | core::stats::Bandwidth::Silverman => Ok(None),
+            core::stats::Bandwidth::Scott
+            | core::stats::Bandwidth::Silverman
+            | core::stats::Bandwidth::Function(_)
+            | core::stats::Bandwidth::FactorFunction(_) => Ok(None),
             _ => Err(PyTypeError::new_err("unsupported native bandwidth policy")),
         }
     }
 }
 
-/// Parse a native bandwidth value, literal rule name, or explicit absolute width.
-pub(crate) fn bandwidth(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Bandwidth> {
-    if let Ok(value) = value.extract::<PyRef<'_, PyBandwidth>>() {
-        let native = value.native;
-        drop(value);
-        return Ok(native);
+/// Capture a reusable width policy without evaluating it.
+pub(crate) fn bandwidth(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(core::stats::Bandwidth, CallbackRoots)> {
+    if let Ok(b) = value.extract::<PyRef<'_, PyBandwidth>>() {
+        return Ok((
+            b.native.clone(),
+            crate::callbacks::clone_live_roots(value.py(), &b.roots)?,
+        ));
     }
-    if let Ok(name) = value.extract::<&str>() {
-        return match name {
-            "scott" => Ok(core::stats::Bandwidth::Scott),
-            "silverman" => Ok(core::stats::Bandwidth::Silverman),
-            _ => Err(PyValueError::new_err(
-                "bandwidth must be 'scott', 'silverman', Bandwidth, or a positive number",
-            )),
-        };
+    if value.is_callable() {
+        return sample::bandwidth_function(value, false);
     }
-    crate::input::numeric_argument::<f64>(value).map(core::stats::Bandwidth::Absolute)
+    let native = if let Ok(name) = value.extract::<&str>() {
+        match name {
+            "scott"=>core::stats::Bandwidth::Scott,
+            "silverman"=>core::stats::Bandwidth::Silverman,
+            _=>return Err(PyValueError::new_err("bandwidth must be 'scott', 'silverman', Bandwidth, a callable or a positive number")),
+        }
+    } else {
+        core::stats::Bandwidth::Absolute(crate::input::numeric_argument::<f64>(value)?)
+    };
+    Ok((native, Vec::new()))
 }
 
 /// Return the public Python Kernel enum value for one native kernel.

@@ -65,8 +65,12 @@ pub(super) fn interval(
                 critical * weights.frequency_spread(view.values(), true)?
             }
             ConfidenceIntervalAlgorithm::Bootstrap(bootstrap) => {
-                let seed =
-                    stable_cell_seed(bootstrap.seed, facets, view.category(), view.series())?;
+                let seed = stable_cell_seed(
+                    bootstrap.seed,
+                    facets,
+                    view.category().expect("bar category"),
+                    view.series(),
+                )?;
                 return bootstrap_interval(
                     view,
                     units,

@@ -179,6 +179,17 @@ record!(
     data::GroupKeys
 );
 
+pub(crate) fn group_dimension(value: &Bound<'_, PyAny>) -> PyResult<data::GroupDimension> {
+    Ok(match enum_value(value, DATA, "GroupDimension")?.as_str() {
+        "facet_row" => data::GroupDimension::FacetRow,
+        "facet_column" => data::GroupDimension::FacetColumn,
+        "group" => data::GroupDimension::Group,
+        "hue" => data::GroupDimension::Hue,
+        "series" => data::GroupDimension::Series,
+        _ => return Err(PyTypeError::new_err("unknown group dimension")),
+    })
+}
+
 pub(crate) fn group_dimensions(
     dimensions: &Bound<'_, PyAny>,
 ) -> PyResult<Vec<data::GroupDimensionRef>> {
@@ -193,14 +204,7 @@ pub(crate) fn group_dimensions(
         .map(|value| {
             let value = value?;
             if value.is_instance(&role_class)? {
-                let role = match enum_value(&value, DATA, "GroupDimension")?.as_str() {
-                    "facet_row" => data::GroupDimension::FacetRow,
-                    "facet_column" => data::GroupDimension::FacetColumn,
-                    "group" => data::GroupDimension::Group,
-                    "hue" => data::GroupDimension::Hue,
-                    "series" => data::GroupDimension::Series,
-                    _ => return Err(PyTypeError::new_err("unknown group dimension")),
-                };
+                let role = group_dimension(&value)?;
                 Ok(data::GroupDimensionRef::Role(role))
             } else {
                 Ok(data::GroupDimensionRef::Named(capture_key(&value)?))

@@ -182,6 +182,13 @@ positive absolute width in source units, or `Bandwidth.absolute(h)`. Explicit
 absolute bandwidth allows a singleton or constant group; `stat_result()` and
 frozen results report the actual kernel and bandwidth.
 
+With `density(value=[0.], bandwidth=lambda g: 2.0)`, the callable returns
+a width in input units. Use `Bandwidth.factor_function(lambda g: 0.5)`
+for half the sample standard deviation on data with nonzero spread.
+The callback sees a group's positive-mass values and their original
+`slots`, `row_ids` and `weights`. Read the function itself with
+`get_bandwidth().callback`. Use built-in rules for portable recipes.
+
 For example, `density(value=[0.], kernel="triangular", bandwidth=2.,
 support=(-1., 1.), cumulative=True)` retains the full distribution. Its
 `DensityField.CUMULATIVE` runs from 0.125 to 0.875. Set

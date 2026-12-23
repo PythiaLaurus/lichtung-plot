@@ -1464,8 +1464,8 @@ impl PlotDescription {
 
     /// Requested standalone density bandwidth policy.
     #[must_use]
-    pub(crate) fn density_bandwidth_spec(&self) -> Bandwidth {
-        self.payload.density_bandwidth
+    pub(crate) fn density_bandwidth_spec(&self) -> &Bandwidth {
+        &self.payload.density_bandwidth
     }
 
     /// Requested standalone density bandwidth adjustment factor.

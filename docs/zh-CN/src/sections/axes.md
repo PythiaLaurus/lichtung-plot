@@ -182,6 +182,12 @@ fn main() -> lichtung_plot::Result<()> {
 `get_adjust()` 读取配置；科学结果和冻结的 `render_with_results()` 条目保留实际
 使用的核与带宽。其他产出密度的图种保持 Gaussian 与 Scott 默认。
 
+`Bandwidth::function(|_| Ok(2.0))` 为每组选取两个输入单位的带宽，也可用于单点组。
+`Bandwidth::factor_function(|_| Ok(0.5))` 取样本标准差的一半，要求组内有变异。
+两种函数都接收按原序排列的正质量观测 `SampleView`。在函数内可用
+`g.dimension(GroupDimension::Hue)` 读取分组原键。`adjust` 最后乘在所选带宽上。
+`get_bandwidth()` 借用当前策略，克隆后可以给另一张图使用。
+
 `.support(-1., 1.)` 按样本单位指定评估域，`.clear_support()` 恢复自动范围。
 默认 `DensityBoundary::Truncate` 保留域外观测。若两端是物理边界，
 `.boundary(DensityBoundary::Reflect)` 在两端加入镜像核并在域内归一，

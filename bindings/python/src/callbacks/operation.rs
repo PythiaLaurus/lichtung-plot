@@ -40,11 +40,23 @@ pub(super) enum CallbackKind {
     Stat,
     SampleSummary,
     SampleInterval,
+    Bandwidth,
 }
 
 pub(super) struct CallbackSite(String);
 
 impl CallbackSite {
+    pub(super) fn bandwidth(view: &core::stats::SampleView<'_>) -> Self {
+        use core::data::GroupDimension::{FacetColumn, FacetRow, Group, Hue};
+        Self(format!(
+            "density bandwidth at row {:?}, column {:?}, group {:?}, hue {:?}",
+            view.dimension(FacetRow),
+            view.dimension(FacetColumn),
+            view.dimension(Group),
+            view.dimension(Hue)
+        ))
+    }
+
     pub(super) fn sample(view: &core::stats::SampleView<'_>) -> Self {
         Self(format!(
             "sample category {:?}, series {:?}",

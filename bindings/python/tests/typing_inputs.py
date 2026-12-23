@@ -209,7 +209,7 @@ def distribution_measurements() -> None:
     from lichtung_plot import density, histogram, raincloud
     from lichtung_plot.plots import Density
     from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, NumericValues
-    from lichtung_plot.stats import Bandwidth, Kernel
+    from lichtung_plot.stats import Bandwidth, Kernel, SampleView
     from lichtung_plot.units import Equivalency
 
     sample = histogram(samples=[10., 11., 12.]).x_unit("s")
@@ -241,6 +241,11 @@ def distribution_measurements() -> None:
     assert_type(configured.kernel(Kernel.UNIFORM), Density)
     assert_type(configured.bandwidth(Bandwidth.absolute(2.0)), Density)
     assert_type(configured.bandwidth(2.0), Density)
+    assert_type(configured.bandwidth(lambda g: float(len(g))), Density)
+    rule = Bandwidth.factor_function(lambda g: 0.5 if g.dimension(GroupDimension.HUE) else 1.0)
+    assert_type(rule.callback, Callable[[SampleView], float] | None)
+    assert_type(configured.bandwidth(rule), Density)
+    assert_type(Bandwidth.function(lambda g: max(g) - min(g)), Bandwidth)
     assert_type(configured.adjust(1.5), Density)
     assert_type(configured.get_kernel(), Kernel)
     assert_type(configured.get_bandwidth(), Bandwidth)
@@ -250,7 +255,7 @@ def distribution_measurements() -> None:
     assert_type(configured.get_support_norm(), Literal["whole_density", "within_support"])
     assert_type(configured.get_cumulative(), bool)
     assert_type(configured.boundary("truncate").support(None).support_norm("whole_density").cumulative(False), Density)
-    assert_type(configured.get_bandwidth().kind, Literal["scott", "silverman", "absolute"])
+    assert_type(configured.get_bandwidth().kind, Literal["scott", "silverman", "absolute", "function", "factor_function"])
     assert_type(configured.get_bandwidth().h, float | None)
     assert_type(configured.stat_result().kernel, Kernel)
     cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()

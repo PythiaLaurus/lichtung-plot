@@ -2818,6 +2818,17 @@ original finite responses without a tolerance; raw squared deviations can
 underflow. The coefficients, predictions, residuals, leverage and applicable
 mean band remain available. A constant predictor still fails the fit.
 
+A standalone sample density can select a width using a process-local
+`Bandwidth::function` or `Bandwidth::factor_function`. Each receives a
+short-lived `SampleView` of the group's positive-mass observations in input
+order. The former returns an absolute width in input units. The latter
+returns a dimensionless factor multiplying the sample standard deviation
+(using the same weighted covariance as Scott when masses are supplied).
+Both return finite positive values. Apply `adjust` after this selection.
+An absolute width requires no estimated variance. An observed group with
+zero mass contributes no fit to a shared grid and invokes no width function.
+Preparing the common grid and evaluating its curves reuse the same widths.
+
 Standalone Density evaluates at finite increasing coordinates. Explicit
 `support(lower, upper)` replaces the natural limits in the source measurement.
 `DensityBoundary::Truncate` retains all observations, including those outside

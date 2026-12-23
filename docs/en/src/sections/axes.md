@@ -203,6 +203,14 @@ declarations with `get_kernel()`, `get_bandwidth()` and `get_adjust()`;
 scientific results and frozen `render_with_results()` entries retain the actual
 kernel and bandwidth. Other density-producing plots keep Gaussian Scott defaults.
 
+`Bandwidth::function(|_| Ok(2.0))` selects two input units per group,
+including singleton groups. `Bandwidth::factor_function(|_| Ok(0.5))`
+selects half the sample standard deviation and requires nonzero spread.
+Both receive a `SampleView` of positive-mass observations in source order.
+Use `g.dimension(GroupDimension::Hue)` inside a function to read a group
+key. `adjust` multiplies the resulting width. `get_bandwidth()` borrows
+the configured policy; clone it to reuse it in another plot.
+
 Use `.support(-1., 1.)` to evaluate an interval in sample units, or
 `.clear_support()` for the automatic limits. The default `DensityBoundary::Truncate`
 keeps observations outside this interval. For a physical boundary,

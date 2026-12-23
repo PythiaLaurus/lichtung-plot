@@ -40,11 +40,7 @@ pub(crate) fn prepare_parent_orders(
     let collectives = collectives
         .map(crate::data::source::source_arc)
         .transpose()?;
-    let density = crate::plots::density::Plan::train(source, None)?
-        .map(crate::data::source::source_arc)
-        .transpose()?;
     for registered in inputs.iter_mut() {
-        registered.parent_orders.density.clone_from(&density);
         if groups.is_some() {
             registered.parent_orders.groups.clone_from(&groups);
         }

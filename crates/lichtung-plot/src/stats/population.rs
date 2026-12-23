@@ -218,6 +218,17 @@ impl<'a> PopulationKeys<'a> {
             .eq(group.keys().iter().cloned())
     }
 
+    pub(crate) fn roles(&self, slot: usize) -> Result<Vec<(GroupDimension, RawKey)>> {
+        let mut keys = Vec::new();
+        for (d, key) in self.fields.iter().zip(self.row(slot)?) {
+            if let Some(alias) = d.alias {
+                keys.push((alias, key.clone()));
+            }
+            keys.push((d.role, key));
+        }
+        Ok(keys)
+    }
+
     pub(crate) fn row(&self, slot: usize) -> Result<Vec<RawKey>> {
         self.fields
             .iter()

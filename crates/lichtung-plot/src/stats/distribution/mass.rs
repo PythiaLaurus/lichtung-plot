@@ -1,7 +1,7 @@
 //! Scale and effective sample size for non-integer probability masses.
 
 use crate::numeric::binary::{signed_ratio, units, BinarySum};
-use crate::stats::Bandwidth;
+use crate::stats::WidthRule;
 use crate::{Error, Result};
 use num_bigint::BigUint;
 
@@ -10,7 +10,7 @@ use num_bigint::BigUint;
 pub(crate) fn mass_bandwidth(
     samples: &[f64],
     weights: &[f64],
-    rule: Bandwidth,
+    rule: WidthRule,
 ) -> Result<(f64, f64)> {
     if weights.len() != samples.len() {
         return Err(Error::Data(
@@ -24,7 +24,7 @@ pub(crate) fn mass_bandwidth(
     for (&x, &weight) in samples.iter().zip(weights) {
         crate::operation::check()?;
         total.add_value(weight);
-        if !matches!(rule, Bandwidth::Absolute(_)) {
+        if !matches!(rule, WidthRule::Absolute(_)) {
             let v = units(x)?;
             mass_squares.add_product(weight, weight);
             squares += v.magnitude() * v.magnitude() * units(weight)?.magnitude();
@@ -37,7 +37,7 @@ pub(crate) fn mass_bandwidth(
     }
     let mass = signed_ratio(total.clone().into(), BigUint::from(1_u8) << 1074)
         .map_err(|_| Error::Data("density weight sum exceeds finite binary64".into()))?;
-    if let Bandwidth::Absolute(h) = rule {
+    if let WidthRule::Absolute(h) = rule {
         return Ok((mass, h));
     }
     let mass_squares = mass_squares.finish().into_parts().1;
@@ -50,9 +50,10 @@ pub(crate) fn mass_bandwidth(
     }
     let effective = signed_ratio(total_squared.clone().into(), mass_squares.clone())?;
     let factor = match rule {
-        Bandwidth::Scott => effective.powf(-0.2),
-        Bandwidth::Silverman => (0.75 * effective).powf(-0.2),
-        Bandwidth::Absolute(_) => unreachable!(),
+        WidthRule::Scott => effective.powf(-0.2),
+        WidthRule::Factor(k) => k,
+        WidthRule::Silverman => (0.75 * effective).powf(-0.2),
+        WidthRule::Absolute(_) => unreachable!(),
     };
     // Unbiased weighted covariance: (W Σwx² - (Σwx)²)/(W² - Σw²).
     // Keep the factor in the exact numerator until after the square root.
@@ -77,15 +78,15 @@ mod tests {
     #[test]
     fn probability_weights_control_covariance_and_effective_count() -> Result<()> {
         let x = [2., 6.];
-        let (mass, h) = mass_bandwidth(&x, &[1., 3.], Bandwidth::Scott)?;
+        let (mass, h) = mass_bandwidth(&x, &[1., 3.], WidthRule::Scott)?;
         assert_eq!(mass.to_bits(), 4_f64.to_bits());
         assert!((h - 8_f64.sqrt() * 1.6_f64.powf(-0.2)).abs() < 1e-14);
         // A rounded 1 - sum(p²) would vanish for these weights.
-        let (_, h) = mass_bandwidth(&x, &[1e200, 1.], Bandwidth::Silverman)?;
+        let (_, h) = mass_bandwidth(&x, &[1e200, 1.], WidthRule::Silverman)?;
         assert!((h - 8_f64.sqrt() * 0.75_f64.powf(-0.2)).abs() < 1e-14);
-        let (_, h) = mass_bandwidth(&[1e200, 2e200], &[1., 1.], Bandwidth::Scott)?;
+        let (_, h) = mass_bandwidth(&[1e200, 2e200], &[1., 1.], WidthRule::Scott)?;
         assert!((h / 1e200 - 2_f64.powf(-0.7)).abs() < 1e-14);
-        assert!(mass_bandwidth(&x, &[0., 0.], Bandwidth::Absolute(1.)).is_err());
+        assert!(mass_bandwidth(&x, &[0., 0.], WidthRule::Absolute(1.)).is_err());
         Ok(())
     }
 }

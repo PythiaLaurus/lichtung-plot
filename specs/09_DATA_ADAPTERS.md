@@ -532,6 +532,15 @@ either role. Full recipes distinguish literal names from role selectors:
 `density_normalization = { by = ["site", { role = "hue" }] }`. Style recipes
 leave these scientific choices alone.
 
+A density bandwidth function sees aligned input values, optional case
+masses, original slots and explicit row IDs, the source measurement unit
+and original grouping keys via `SampleView::dimension`. Categorical cells
+expose a category; density groups have no category or center estimate.
+`get_bandwidth()` borrows the rule in Rust. Python returns a reusable
+configuration with `kind`, `h` and `callback`. Reading a rule never calls
+it. Full recipe capture rejects `density_bandwidth` with a live function.
+A style recipe leaves the target bandwidth intact.
+
 ## Foreign Input Grammar
 
 | Role | Polars | ndarray |

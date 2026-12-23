@@ -204,7 +204,7 @@ fn custom_interval_reads_the_one_observed_center_and_preserves_zero_width() -> R
         .statistic(Summary::function(|g| {
             assert_eq!(g.estimate(), None);
             assert_eq!(g.get_unit().unwrap().expression(), "g");
-            assert_eq!(g.category(), &RawKey::from("a"));
+            assert_eq!(g.category(), Some(&RawKey::from("a")));
             assert_eq!(g.slots(), &[11, 18]);
             assert_eq!(g.row_ids(), Some([90, 7].as_slice()));
             assert_eq!(g.values(), [1., 7.]);
@@ -260,7 +260,8 @@ fn resampled_observations_keep_their_actual_slots_units_and_ids() -> Result<(), 
     };
     let sample = SampleView {
         values: &values,
-        category: &RawKey::from("a"),
+        category: Some(&RawKey::from("a")),
+        dimensions: &[],
         series: None,
         estimate: None,
         unit: None,

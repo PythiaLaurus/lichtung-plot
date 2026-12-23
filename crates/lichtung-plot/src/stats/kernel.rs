@@ -1,4 +1,4 @@
-//! Built-in one-dimensional density kernels and bandwidth policies.
+//! One-dimensional density kernels and bandwidth policies.
 
 /// Kernel of the actual density computation.
 ///
@@ -28,8 +28,8 @@ impl Kernel {
     }
 }
 
-/// Built-in bandwidth selection for a one-dimensional density estimate.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// Bandwidth selection for a one-dimensional density estimate.
+#[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub enum Bandwidth {
     /// Scott factor `sd * n_eff^(-1/5)` with the sample standard deviation.
@@ -39,6 +39,79 @@ pub enum Bandwidth {
     Silverman,
     /// Explicit bandwidth in the original measurement unit.
     Absolute(f64),
+    /// Absolute width in input units, selected from the observations.
+    Function(BandwidthFunction),
+    /// Dimensionless multiplier of the sample standard deviation.
+    FactorFunction(BandwidthFunction),
+}
+
+/// A group-local selection of either a width in input units or an SD factor.
+#[derive(Clone)]
+pub struct BandwidthFunction(std::sync::Arc<super::summary::SampleFn<f64>>);
+
+impl std::fmt::Debug for BandwidthFunction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BandwidthFunction").finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for BandwidthFunction {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl BandwidthFunction {
+    pub(crate) fn apply(&self, sample: &super::SampleView<'_>) -> crate::Result<f64> {
+        let width = super::summary::call(self.0.as_ref(), sample)?;
+        if width.is_finite() && width > 0. {
+            Ok(width)
+        } else {
+            Err(crate::Error::Data(
+                format!("bandwidth function must return a positive finite value, got {width}")
+                    .into(),
+            ))
+        }
+    }
+}
+
+impl Bandwidth {
+    /// Compute a positive absolute width in the input unit for each observed group.
+    #[must_use]
+    pub fn function<F>(callback: F) -> Self
+    where
+        F: Fn(&super::SampleView<'_>) -> crate::Result<f64>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self::Function(BandwidthFunction(std::sync::Arc::new(callback)))
+    }
+    /// Compute a positive factor multiplying the group's sample standard deviation.
+    #[must_use]
+    pub fn factor_function<F>(callback: F) -> Self
+    where
+        F: Fn(&super::SampleView<'_>) -> crate::Result<f64>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self::FactorFunction(BandwidthFunction(std::sync::Arc::new(callback)))
+    }
+    pub(crate) fn custom(&self) -> bool {
+        matches!(self, Self::Function(_) | Self::FactorFunction(_))
+    }
+}
+
+/// A fit has evaluated any author function before computing the scale.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum WidthRule {
+    Scott,
+    Silverman,
+    Absolute(f64),
+    Factor(f64),
 }
 
 /// Interpretation of the finite evaluation interval for a sample density.

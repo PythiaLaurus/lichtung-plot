@@ -204,7 +204,7 @@ pub(crate) fn strict_silverman_bandwidth(samples: &[f64]) -> Result<f64, crate::
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn rule_bandwidth(
+pub(crate) fn rule_bandwidth(
     samples: &[f64],
     rule: &str,
     factor: impl Fn(f64) -> f64,
@@ -259,7 +259,19 @@ fn rule_bandwidth(
         sum_squared_deviations += delta * (normalized - mean);
     }
     let variance = sum_squared_deviations / (samples.len() - 1) as f64;
-    let bandwidth = variance.sqrt() * factor(samples.len() as f64) * scale;
+    let k = factor(samples.len() as f64);
+    let normalized = variance.sqrt() * k;
+    let bandwidth = if normalized.is_normal() {
+        normalized * scale
+    } else {
+        // A very large or small authored factor can overflow or underflow
+        // before the original measurement scale cancels it.
+        use crate::numeric::binary::{signed_ratio, units};
+        signed_ratio(
+            units(variance.sqrt())? * units(k)? * units(scale)?,
+            num_bigint::BigUint::from(1_u8) << 3222,
+        )?
+    };
     if !bandwidth.is_finite() || bandwidth <= 0.0 {
         return Err(Error::Data(
             format!("has nonzero scale but {rule} bandwidth is not representable").into(),
@@ -612,6 +624,8 @@ mod tests {
         let bandwidth = strict_scott_bandwidth(&[1e16, 1e16 + 2.0]).unwrap();
         let expected = 2_f64.powf(-0.2) * 2_f64.sqrt();
         assert!((bandwidth - expected).abs() < 1e-14);
+        let h = rule_bandwidth(&[-1e-308, 1e-308], "factor", |_| f64::MAX, None).unwrap();
+        assert!((h - 2_f64.sqrt() * (1e-308 * f64::MAX)).abs() < 1e-14);
         let samples = [-1e308, 1e308];
         let grid = [-1e308, 0.0, 1e308];
         let densities = kde(&samples, &grid).unwrap();

@@ -2,8 +2,8 @@
 use std::sync::Arc;
 
 use lichtung_plot::{
-    data::RawKey,
-    stats::{ErrorBar, SampleView, Summary},
+    data::{GroupDimension, RawKey},
+    stats::{Bandwidth, ErrorBar, SampleView, Summary},
     units::Unit,
 };
 use pyo3::{
@@ -25,7 +25,8 @@ struct Sample {
     row_ids: Option<Vec<usize>>,
     sampling_units: Option<Vec<RawKey>>,
     unit: Option<Unit>,
-    category: RawKey,
+    category: Option<RawKey>,
+    keys: Vec<(GroupDimension, RawKey)>,
     series: Option<RawKey>,
     estimate: Option<f64>,
 }
@@ -143,8 +144,25 @@ impl PySampleView {
     }
 
     #[getter]
-    fn category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        key_object(py, &self.sample.live(py)?.category)
+    fn category(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.sample
+            .live(py)?
+            .category
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+
+    fn dimension(&self, role: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
+        let py = role.py();
+        let sample = self.sample.live(py)?;
+        let role = crate::values::data::access::group_dimension(role)?;
+        sample
+            .keys
+            .iter()
+            .find(|(key, _)| *key == role)
+            .map(|(_, v)| key_object(py, v))
+            .transpose()
     }
 
     #[getter]
@@ -176,13 +194,48 @@ fn call<'py>(callback: &Bound<'py, PyAny>, view: &SampleView<'_>) -> PyResult<Bo
         row_ids: view.row_ids().map(copy_column).transpose()?,
         sampling_units: view.sampling_units().map(copy_column).transpose()?,
         unit: view.get_unit().cloned(),
-        category: view.category().clone(),
+        category: view.category().cloned(),
+        keys: [
+            GroupDimension::FacetRow,
+            GroupDimension::FacetColumn,
+            GroupDimension::Group,
+            GroupDimension::Hue,
+            GroupDimension::Series,
+        ]
+        .into_iter()
+        .filter_map(|r| view.dimension(r).map(|v| (r, v.clone())))
+        .collect(),
         series: view.series().cloned(),
         estimate: view.estimate(),
     });
     callback.call1((PySampleView {
         sample: ScopedView::new(&live, "sample")?,
     },))
+}
+
+pub(crate) fn bandwidth_function(
+    callback: &Bound<'_, PyAny>,
+    factor: bool,
+) -> PyResult<(Bandwidth, CallbackRoots)> {
+    if !callback.is_callable() {
+        return Err(PyTypeError::new_err("bandwidth function must be callable"));
+    }
+    let (target, roots) = gc::holder(callback.py(), callback)?;
+    let target = std::panic::AssertUnwindSafe(target);
+    let evaluate = move |view: &SampleView<'_>| {
+        invoke(
+            &target,
+            CallbackKind::Bandwidth,
+            CallbackSite::bandwidth(view),
+            |_, cb| numeric_argument(&call(cb, view)?),
+        )
+    };
+    let native = if factor {
+        Bandwidth::factor_function(evaluate)
+    } else {
+        Bandwidth::function(evaluate)
+    };
+    Ok((native, roots))
 }
 
 pub(crate) fn summary_function(callback: &Bound<'_, PyAny>) -> PyResult<(Summary, CallbackRoots)> {

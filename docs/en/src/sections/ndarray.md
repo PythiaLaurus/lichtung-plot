@@ -107,6 +107,9 @@ Sample `Density` forwards `.kernel(Kernel)`, `.bandwidth(Bandwidth)` and
 readback. Built-in kernels are Gaussian, Epanechnikov, Triangular and Uniform;
 bandwidth policies are Scott, Silverman and `Absolute(h)` in source units.
 
+Pass `.bandwidth(Bandwidth::function(|_| Ok(2.0)))` to supply a rule
+in input units. The callback receives the same `SampleView` as in the core.
+
 Set `.support(lo, hi)`, `.boundary(DensityBoundary::Reflect)`,
 `.support_norm(SupportNorm::WithinSupport)` and `.cumulative(true)` on
 the adapter. Use `get_support()`, `get_boundary()`, `get_support_norm()`

@@ -1146,7 +1146,7 @@ impl PlotAdapter<'_, kind::Density> {
 
     /// Read the configured standalone density bandwidth policy.
     #[must_use]
-    pub fn get_bandwidth(&self) -> Bandwidth {
+    pub fn get_bandwidth(&self) -> &Bandwidth {
         self.plot.get_bandwidth()
     }
 

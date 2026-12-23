@@ -54,7 +54,8 @@ pub struct SampleView<'a> {
     pub(crate) values: &'a [f64],
     pub(crate) rows: &'a SampleRows,
     pub(crate) estimate: Option<f64>,
-    pub(crate) category: &'a RawKey,
+    pub(crate) category: Option<&'a RawKey>,
+    pub(crate) dimensions: &'a [(crate::data::GroupDimension, RawKey)],
     pub(crate) series: Option<&'a RawKey>,
     pub(crate) unit: Option<&'a crate::units::Unit>,
 }
@@ -92,9 +93,18 @@ impl<'a> SampleView<'a> {
     pub const fn estimate(&self) -> Option<f64> {
         self.estimate
     }
-    /// The original category key.
-    pub const fn category(&self) -> &'a RawKey {
+    /// The original category key for a categorical cell.
+    pub const fn category(&self) -> Option<&'a RawKey> {
         self.category
+    }
+    /// Original key for a density grouping or facet role, or the series of a category cell.
+    pub fn dimension(&self, role: crate::data::GroupDimension) -> Option<&'a RawKey> {
+        if role == crate::data::GroupDimension::Series {
+            return self.series;
+        }
+        self.dimensions
+            .iter()
+            .find_map(|(r, key)| (*r == role).then_some(key))
     }
     /// The original series key when grouped by series.
     pub const fn series(&self) -> Option<&'a RawKey> {
@@ -102,7 +112,7 @@ impl<'a> SampleView<'a> {
     }
 }
 
-type SampleFn<T> =
+pub(super) type SampleFn<T> =
     dyn Fn(&SampleView<'_>) -> Result<T, Error> + Send + Sync + std::panic::RefUnwindSafe;
 
 /// A user-supplied estimator over an observation cell.
@@ -129,7 +139,7 @@ impl std::fmt::Debug for IntervalFunction {
     }
 }
 
-fn call<T>(function: &SampleFn<T>, view: &SampleView<'_>) -> Result<T, Error> {
+pub(super) fn call<T>(function: &SampleFn<T>, view: &SampleView<'_>) -> Result<T, Error> {
     crate::operation::checkpoint()?;
     let value = crate::operation::external(|| function(view))?;
     crate::operation::checkpoint()?;

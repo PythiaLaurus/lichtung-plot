@@ -2545,7 +2545,8 @@ fn summarize(
             let view = members.as_ref().map(|rows| SampleView {
                 values,
                 rows,
-                category: &category,
+                category: Some(&category),
+                dimensions: &[],
                 series: series.as_ref(),
                 estimate: None,
                 unit: summary.input.values().get_unit(),

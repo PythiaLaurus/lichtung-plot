@@ -3119,7 +3119,7 @@ impl Plot<crate::kind::Density> {
 
     /// Read the configured bandwidth policy.
     #[must_use]
-    pub fn get_bandwidth(&self) -> Bandwidth {
+    pub fn get_bandwidth(&self) -> &Bandwidth {
         self.description.density_bandwidth_spec()
     }
 

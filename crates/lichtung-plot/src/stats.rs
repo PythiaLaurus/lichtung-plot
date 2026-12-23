@@ -19,8 +19,8 @@ mod summary;
 mod weights;
 pub use field::CustomField;
 pub use function::{Stat, StatGroup, StatResultBuilder};
-pub(crate) use kernel::DensityDomain;
-pub use kernel::{Bandwidth, DensityBoundary, Kernel, SupportNorm};
+pub use kernel::{Bandwidth, BandwidthFunction, DensityBoundary, Kernel, SupportNorm};
+pub(crate) use kernel::{DensityDomain, WidthRule};
 pub use results::{
     BinField, CountPointsField, DensityField, FitField, RenderWithResults, ScientificResult,
     ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,

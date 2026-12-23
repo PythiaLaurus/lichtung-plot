@@ -381,7 +381,7 @@ _BarStatistic: TypeAlias = (
 )
 _KernelName: TypeAlias = Literal["gaussian", "epanechnikov", "triangular", "uniform"]
 _KernelInput: TypeAlias = _KernelName | Kernel
-_BandwidthInput: TypeAlias = Literal["scott", "silverman"] | float | Bandwidth
+_BandwidthInput: TypeAlias = Literal["scott", "silverman"] | float | Bandwidth | Callable[[SampleView], float]
 _EstimateStatus: TypeAlias = Literal["estimated"] | Literal["not_estimable"]
 _StatusMapping: TypeAlias = (
     Mapping[str, _EstimateStatus]
@@ -3376,7 +3376,7 @@ class Density(
         return self
 
     def bandwidth(self, bandwidth: _BandwidthInput) -> Density:
-        """Select Scott, Silverman, or an explicit positive bandwidth in source units."""
+        """Select an automatic rule, absolute width, or sample callback."""
         self._owner.bandwidth(bandwidth)
         return self
 

@@ -191,13 +191,18 @@ impl Codec for HistogramBins {
     }
 }
 
-impl Encode for Bandwidth {
-    fn encode(&self) -> Value {
-        match self {
+impl TryEncode for Bandwidth {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
+        Ok(match self {
             Self::Scott => Value::from("scott"),
             Self::Silverman => Value::from("silverman"),
             Self::Absolute(h) => Value::from(*h),
-        }
+            Self::Function(_) | Self::FactorFunction(_) => {
+                return Err(invalid(
+                    "a bandwidth function cannot be exported to a recipe",
+                ))
+            }
+        })
     }
 }
 
@@ -2047,12 +2052,14 @@ impl PlotDescription {
             &payload.density_kernel,
             &Kernel::Gaussian,
         );
-        authored(
-            &mut fields,
-            "density_bandwidth",
-            &payload.density_bandwidth,
-            &Bandwidth::default(),
-        );
+        if payload.density_bandwidth != Bandwidth::default() {
+            fields.insert(
+                "density_bandwidth",
+                payload
+                    .density_bandwidth
+                    .encode_field(None, "density_bandwidth")?,
+            );
+        }
         authored(&mut fields, "density_adjust", &payload.density_adjust, &1.0);
         authored(
             &mut fields,

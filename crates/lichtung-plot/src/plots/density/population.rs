@@ -66,6 +66,7 @@ impl Group {
             let (lo, hi, width, weight) = density_support(
                 &self.sample.values,
                 self.sample.weights.as_deref(),
+                &self.sample.callback_slots,
                 || format!("group at slot {}", self.first),
                 policy,
             )?;
@@ -122,7 +123,7 @@ struct Partition {
     dimensions: Vec<usize>,
 }
 
-fn push<T>(values: &mut Vec<T>, value: T) -> Result<()> {
+pub(super) fn push<T>(values: &mut Vec<T>, value: T) -> Result<()> {
     if values.len() == values.capacity() {
         reserve_source(values, values.len().max(1))?;
     }
@@ -324,22 +325,9 @@ impl Plan {
             row_groups.push(index);
             let group = &mut groups[index];
             group.count += 1;
-            let weight = weights
-                .as_ref()
-                .map(|w| {
-                    w.get(slot).flatten().ok_or_else(|| {
-                        Error::Data(format!("density: missing weight at slot {slot}").into())
-                    })
-                })
-                .transpose()?;
+            let weight = policy.weight(slot)?;
             pools[group.denominator].add(weight);
-            if weight.is_some_and(|w| w == 0.) {
-                continue;
-            }
-            push(&mut group.sample.values, x)?;
-            if let (Some(w), Some(dst)) = (weight, &mut group.sample.weights) {
-                push(dst, w)?;
-            }
+            group.sample.include(x, slot, weight, policy)?;
         }
         select(
             query,
