@@ -3152,6 +3152,26 @@ impl Plot<crate::kind::Histogram> {
         self
     }
 
+    /// Original statistic, before any accumulation.
+    #[must_use]
+    pub fn get_stat(&self) -> HistogramStat {
+        self.description.histogram_stat_spec()
+    }
+
+    /// Accumulate from either end, including the current bin. Frequency
+    /// and density are integrated using each bin's scientific width.
+    #[must_use]
+    pub fn cumulative(mut self, direction: crate::stats::Cumulative) -> Self {
+        self.description.payload_mut().histogram_cumulative = direction;
+        self
+    }
+
+    /// Declared accumulation direction, independent of axis orientation.
+    #[must_use]
+    pub fn get_cumulative(&self) -> crate::stats::Cumulative {
+        self.description.payload.histogram_cumulative
+    }
+
     /// Add a KDE density curve and a rug of all admitted samples.
     #[must_use]
     pub fn composite(mut self, composite: HistogramComposite) -> Self {

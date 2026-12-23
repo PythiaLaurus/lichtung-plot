@@ -155,6 +155,11 @@ print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 `Density` 的单位为 1/ms，`Percent` 用百分数表示质量份额。
 用 `get_weights()` 借用绑定列，`clear_weights()` 恢复等权。
 
+`Cumulative::Forward` 和 `Cumulative::Reverse` 分别从两端开始累计，都包含本箱。
+例如，`.stat(HistogramStat::Frequency).cumulative(Cumulative::Reverse)`
+给出每箱到右端的质量。`get_stat()` 读回 `Frequency`，结果几何记录 `Count`。
+可对照 `BinField::CumulativeMass` 和 `BinField::Mass` 读取累计质量和原箱质量。
+
 Rust 样本直方图及 ndarray、Polars 适配器均可用
 `.bins(HistogramBins::edges(vec![0., 1., 4.])?)` 按样本原单位指定箱界。
 各箱含左端点，末箱另含右端点。`get_bins()` 读回所选规则，

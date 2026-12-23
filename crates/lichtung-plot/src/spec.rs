@@ -108,6 +108,40 @@ impl HistogramBins {
     }
 }
 
+/// Inclusive accumulation in the original histogram coordinate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cumulative {
+    /// Retain each bin's own height.
+    #[default]
+    Off,
+    /// Include this bin and all preceding bins.
+    Forward,
+    /// Include this bin and all following bins.
+    Reverse,
+}
+
+impl Cumulative {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Forward => "forward",
+            Self::Reverse => "reverse",
+        }
+    }
+
+    pub(crate) fn height(self, stat: HistogramStat) -> HistogramStat {
+        if self == Self::Off {
+            return stat;
+        }
+        match stat {
+            HistogramStat::Frequency => HistogramStat::Count,
+            HistogramStat::Density => HistogramStat::Probability,
+            _ => stat,
+        }
+    }
+}
+
 /// Histogram vertical-axis normalization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistogramStat {

@@ -117,9 +117,27 @@ impl Masses {
     /// Undefined proportions and unrepresentable companion fields are null.
     /// The selected statistic must instead yield a finite plotting height.
     pub(super) fn value(&self, i: usize, stat: HistogramStat, width: f64) -> Option<f64> {
+        self.amount(
+            self.counts[i],
+            self.weight(i).unwrap_or(&BigUint::ZERO),
+            stat,
+            width,
+        )
+    }
+
+    pub(super) fn weight(&self, index: usize) -> Option<&BigUint> {
+        self.weights.as_ref().map(|w| &w.bins[index])
+    }
+
+    pub(super) fn amount(
+        &self,
+        count: usize,
+        m: &BigUint,
+        stat: HistogramStat,
+        width: f64,
+    ) -> Option<f64> {
         use HistogramStat::{Count, Density, Frequency, Percent, Probability};
         if let Some(w) = &self.weights {
-            let m = &w.bins[i];
             if matches!(stat, Probability | Percent | Density) && w.total == BigUint::ZERO {
                 return None;
             }
@@ -136,7 +154,7 @@ impl Masses {
             };
             return signed_ratio(top.into(), bottom).ok();
         }
-        let m = self.counts[i] as f64;
+        let m = count as f64;
         let n = self.admitted as f64;
         let v = match stat {
             Count => m,

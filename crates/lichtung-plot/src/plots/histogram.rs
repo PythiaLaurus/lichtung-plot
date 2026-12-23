@@ -12,6 +12,7 @@ use crate::alpha::{
 };
 use crate::data::PlotData;
 use crate::geometry::finite;
+use crate::stats::Cumulative;
 use crate::{Error, NumericValues};
 
 use crate::layout::interior::MeasuredCoordinateMarks;
@@ -24,6 +25,7 @@ use crate::Plot;
 
 use crate::plots::{distribution_units::Measure, HistogramGeometry};
 
+mod accumulate;
 mod mass;
 mod measure;
 mod result;
@@ -68,6 +70,8 @@ pub(crate) struct HistogramSemantics {
     bin_rows: Option<BinRows>,
     kde_bandwidth: Option<f64>,
     measure: Option<Box<Measure>>,
+    cumulative: Cumulative,
+    supplied_original: Option<(HistogramStat, NumericValues)>,
     mass_unit: Option<crate::units::Unit>,
     height_unit: Option<crate::units::Unit>,
     // Preserve the scaled difference independently of the rounded endpoints.
@@ -193,6 +197,8 @@ impl HistogramSemantics {
         let mut bin_rows: Option<BinRows> = None;
         let mut kde_bandwidth = None;
         let mut composite_slots = Vec::new();
+        let cumulative = source.payload.histogram_cumulative;
+        let mut supplied_original = None;
         let measure = Measure::new(source, 0)?;
         let mass_unit = source
             .histogram_mass_unit()?
@@ -203,9 +209,20 @@ impl HistogramSemantics {
         {
             let input = measure::author_geometry(source, input, measure.as_deref())?;
             let range = input.validate()?;
+            let mut bins = supplied_bins(input.get_bins())?;
+            if cumulative != Cumulative::Off {
+                let stat = input.get_bins().bin_stat();
+                if data.source_resources().captures_results() {
+                    supplied_original = Some((
+                        stat,
+                        measure::original_heights(source, measure.as_deref(), &input, &bins)?,
+                    ));
+                }
+                accumulate::integrate(&mut bins, stat, cumulative)?;
+            }
             (
                 range,
-                supplied_bins(input.get_bins())?,
+                bins,
                 input
                     .get_kde()
                     .and_then(HistogramKde::get_precomputed)
@@ -246,6 +263,7 @@ impl HistogramSemantics {
                 weights.as_deref(),
                 source.histogram_bins_spec(),
                 source.histogram_stat_spec(),
+                cumulative,
                 data.source_resources().captures_results() || pick_ids.is_some(),
             )?;
             if let (Some(ids), Some(membership)) = (pick_ids, &prepared.contributions) {
@@ -377,7 +395,7 @@ impl HistogramSemantics {
                 }
             }
             range = (bins[0].lower, bins[bins.len() - 1].upper);
-        } else if source.histogram_stat_spec() == HistogramStat::Count {
+        } else if cumulative.height(source.histogram_stat_spec()) == HistogramStat::Count {
             height_unit = measure::convert_mass(source, mass_unit.as_ref(), &mut bins, &mut rugs)?;
         }
         let maximum = bins
@@ -409,6 +427,8 @@ impl HistogramSemantics {
                 bin_rows,
                 kde_bandwidth,
                 measure,
+                cumulative,
+                supplied_original,
                 mass_unit,
                 height_unit,
                 measured_widths,
@@ -765,6 +785,7 @@ fn prepare_histogram(
     weights: Option<&[f64]>,
     bins: &HistogramBins,
     stat: HistogramStat,
+    cumulative: Cumulative,
     capture: bool,
 ) -> Result<PreparedHistogram, Error> {
     finish_histogram(
@@ -772,6 +793,7 @@ fn prepare_histogram(
         weights,
         prepare_edges(values, bins)?,
         stat,
+        cumulative,
         capture,
         matches!(bins, HistogramBins::Edges(_)),
     )
@@ -1026,6 +1048,7 @@ fn finish_histogram(
     weights: Option<&[f64]>,
     edges: Vec<f64>,
     stat: HistogramStat,
+    cumulative: Cumulative,
     capture: bool,
     explicit: bool,
 ) -> Result<PreparedHistogram, Error> {
@@ -1076,15 +1099,22 @@ fn finish_histogram(
         ));
     }
     mass.denominator()?;
-    let heights = crate::data::source::collect_source(edges.windows(2).enumerate().map(|(i, edge)| {
-        let width = edge[1] - edge[0];
-        mass.bin_value(i, stat, width, (edge[0],edge[1])).ok_or_else(|| {
-            Error::Data(format!(
-                "histogram: {} overflow for representable bin width {width}; use wider or fewer bins",
-                stat.name()
-            ).into())
-        })
-    }))?;
+    let heights = if cumulative == Cumulative::Off {
+        crate::data::source::collect_source(edges.windows(2).enumerate().map(|(i, edge)| {
+            let width = edge[1] - edge[0];
+            mass.bin_value(i, stat, width, (edge[0], edge[1])).ok_or_else(|| {
+                Error::Data(format!(
+                    "histogram: {} overflow for representable bin width {width}; use wider or fewer bins",
+                    stat.name()
+                ).into())
+            })
+        }))?
+    } else {
+        mass.scan(cumulative, |count, m| {
+            mass.amount(count, m, cumulative.height(stat), 1.)
+                .ok_or_else(|| Error::Data("histogram: non-finite cumulative height".into()))
+        })?
+    };
     let contributions = members.map(|members| HistogramContributions { mass, members });
     Ok(PreparedHistogram {
         edges,
@@ -1102,7 +1132,7 @@ mod tests {
         bins: &HistogramBins,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::prepare_histogram(values, None, bins, stat, false)
+        super::prepare_histogram(values, None, bins, stat, Cumulative::Off, false)
     }
 
     fn finish_histogram(
@@ -1110,7 +1140,7 @@ mod tests {
         edges: Vec<f64>,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::finish_histogram(values, None, edges, stat, false, false)
+        super::finish_histogram(values, None, edges, stat, Cumulative::Off, false, false)
     }
 
     #[test]
@@ -1276,21 +1306,28 @@ mod tests {
             None,
             &fixed,
             HistogramStat::Density,
+            Cumulative::Off,
             true,
         )?;
         let parts = result.contributions.unwrap();
         assert_eq!(parts.mass.admitted, 4);
         assert_eq!(parts.members, [vec![1], vec![2, 3, 4]]);
         assert_eq!(result.heights, [0.25, 0.25]);
-        assert!(
-            super::prepare_histogram(&[5.], None, &fixed, HistogramStat::Probability, true)
-                .is_err()
-        );
+        assert!(super::prepare_histogram(
+            &[5.],
+            None,
+            &fixed,
+            HistogramStat::Probability,
+            Cumulative::Off,
+            true
+        )
+        .is_err());
         assert!(super::prepare_histogram(
             &[0., f64::INFINITY],
             None,
             &fixed,
             HistogramStat::Count,
+            Cumulative::Off,
             false
         )
         .is_err());

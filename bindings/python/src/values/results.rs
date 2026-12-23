@@ -532,6 +532,10 @@ impl PyHistogramResult {
     }
 
     #[getter]
+    fn cumulative(&self) -> &'static str {
+        self.native.cumulative().name()
+    }
+    #[getter]
     fn bin_stat(&self) -> &'static str {
         self.native.bin_stat().name()
     }

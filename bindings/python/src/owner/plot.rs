@@ -4670,6 +4670,29 @@ owner_api! {
         }
     }
 
+    fn histogram_cumulative(slf: &Bound<'_, Self>, direction: &str) -> PyResult<()> {
+        let direction=policy::histogram_cumulative(direction)?;
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.cumulative(direction))
+        })
+    }
+
+    fn get_histogram_cumulative(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin accumulation requires a Histogram"));
+        };
+        Ok(config.native.get_cumulative().name())
+    }
+
+    fn get_histogram_stat(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin statistic requires a Histogram"));
+        };
+        Ok(config.native.get_stat().name())
+    }
+
     fn stat(slf: &Bound<'_, Self>, stat: &str) -> PyResult<()> {
         let stat = policy::histogram_stat(stat)?;
         Self::update(slf, |native| {

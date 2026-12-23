@@ -113,6 +113,17 @@ an integer without them and `None` for supplied geometry. Zero-weight rows
 still affect automatic edges and appear in the rug. Only admitted rows of
 positive weight enter the internal density estimate.
 
+Use `.cumulative(True)` to include each bin and the bins to its left, or
+`.cumulative("reverse")` to include the bin and those to its right. A display
+axis reversal leaves these sums unchanged. `.cumulative(False)` restores
+separate bin heights. `get_cumulative()` returns `"off"`, `"forward"` or
+`"reverse"`. `get_stat()` reports the original statistic. A cumulative
+frequency reports mass; a cumulative density reports probability. Sample
+results retain each original bin and add `BinField.CUMULATIVE_MASS`,
+`CUMULATIVE_PROBABILITY` and `CUMULATIVE_PERCENT`. For supplied bins only
+the field implied by the declared height is added. Use `result.cumulative`
+and `result.bin_stat` to inspect the direction and resulting height.
+
 For already computed histograms, supply `bin_lower`, `bin_upper`,
 `bin_height` and `bin_stat` (count, probability or density). KDE and rug
 are independent optional components: use `kde_x/kde_y` and

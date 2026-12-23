@@ -173,6 +173,12 @@ If the weights are in kg and the displayed coordinate is in ms,
 reports the mass share as a percentage. Use `get_weights()` to borrow the
 bound column and `clear_weights()` to restore equal contributions.
 
+`Cumulative::Forward` and `Cumulative::Reverse` sum from opposite ends,
+including the current bin. For example, `.stat(HistogramStat::Frequency).cumulative(Cumulative::Reverse)` gives the mass from each bin to the right
+edge. `get_stat()` returns `Frequency`, while the result geometry records
+`Count`. `BinField::CumulativeMass` and `BinField::Mass` let you compare
+the running and individual masses.
+
 Rust sample histograms, including the ndarray and Polars adapters, accept
 `.bins(HistogramBins::edges(vec![0., 1., 4.])?)`. These coordinates use the
 sample unit. The bins include the left edge and only the final right edge.

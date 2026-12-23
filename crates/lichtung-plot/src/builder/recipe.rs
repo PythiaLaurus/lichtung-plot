@@ -454,6 +454,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<BarSpacing>("bar_spacing"),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
+    grammar::optional::<crate::stats::Cumulative>("histogram_cumulative"),
     grammar::optional::<Kernel>("density_kernel"),
     grammar::optional::<Bandwidth>("density_bandwidth"),
     grammar::optional::<f64>("density_adjust"),
@@ -777,6 +778,11 @@ impl Blueprint {
         )?;
         let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
         let histogram_bins = field(fields, "histogram_bins", Some(HistogramBins::default()))?;
+        let histogram_cumulative = field(
+            fields,
+            "histogram_cumulative",
+            Some(crate::stats::Cumulative::Off),
+        )?;
         let histogram_stat = field(fields, "histogram_stat", Some(None::<HistogramStat>))?;
         let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
         let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
@@ -984,6 +990,7 @@ impl Blueprint {
                 payload.bar_spacing = bar_spacing;
                 payload.histogram_bins = histogram_bins;
                 payload.histogram_stat = histogram_stat;
+                payload.histogram_cumulative = histogram_cumulative;
                 payload.density_kernel = density_kernel;
                 payload.density_bandwidth = density_bandwidth;
                 payload.density_adjust = density_adjust;
@@ -2077,6 +2084,12 @@ impl PlotDescription {
             "histogram_bins",
             &payload.histogram_bins,
             &HistogramBins::default(),
+        );
+        authored(
+            &mut fields,
+            "histogram_cumulative",
+            &payload.histogram_cumulative,
+            &crate::stats::Cumulative::Off,
         );
         if let Some(value) = payload.histogram_stat {
             fields.insert("histogram_stat", value.encode());

@@ -44,7 +44,14 @@ pub(super) fn author_geometry(
     if let Some(m) = measure {
         let side = chart.payload.axis_order.pair([0, 1])[1];
         let position = m.position.source();
-        let height = &m.author_height;
+        // The incoming bins describe the original statistic. In cumulative
+        // mode the eventual ordinate may have a different dimension.
+        let input_unit = crate::plots::distribution_units::height_unit(
+            bins.bin_stat(),
+            position,
+            chart.histogram_mass_unit()?.as_ref(),
+        )?;
+        let height = &input_unit;
         let default = chart.source_unit(side).unwrap_or(height);
         if let Some(declared) = bins.bin_height().get_unit() {
             if chart.source_unit(side).is_some() && !default.same_representation(declared) {
@@ -59,6 +66,12 @@ pub(super) fn author_geometry(
             column(bins.bin_height(), default, height)?,
         );
         if let Some(rug) = input.get_rug() {
+            let height = &m.author_height;
+            let default = if chart.payload.histogram_cumulative == crate::stats::Cumulative::Off {
+                default
+            } else {
+                height
+            };
             geometry.set_rug(
                 column(rug.rug_x(), position, position)?,
                 column(rug.rug_baseline(), default, height)?,
@@ -83,6 +96,35 @@ pub(super) fn author_geometry(
         geometry.set_kde(x, y);
     }
     Ok(geometry)
+}
+
+/// Retain the independent original field in the displayed coordinate
+/// without applying any target selected for the cumulative ordinate.
+pub(super) fn original_heights(
+    chart: &PlotDescription,
+    measure: Option<&Measure>,
+    input: &HistogramGeometry,
+    bins: &[Bin],
+) -> Result<NumericValues> {
+    let source = input.get_bins();
+    let Some(m) = measure else {
+        return Ok(source.bin_height().clone());
+    };
+    let side = chart.payload.axis_order.pair([0, 1])[0];
+    let raw = Measure::for_position(
+        m.position.clone(),
+        chart.axis_equivalency(side),
+        source.bin_stat(),
+        None,
+        chart.histogram_mass_unit()?.as_ref(),
+    )?;
+    let mut original = crate::data::source::collect_source(bins.iter().copied().map(Ok))?;
+    raw.histogram(&mut original, None, &mut [], &mut None)?;
+    raw.ordered_column(
+        source.bin_height(),
+        original.iter().map(|b| b.height),
+        raw.height.target(),
+    )
 }
 
 /// A mass axis can be measured even when positions are plain numbers.

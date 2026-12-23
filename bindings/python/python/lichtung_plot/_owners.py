@@ -3317,6 +3317,21 @@ class Histogram(
         self._owner.stat(stat)
         return self
 
+    def get_stat(self) -> Literal["count", "frequency", "probability", "percent", "density"]:
+        """Return the original statistic before accumulation."""
+        return self._owner.get_histogram_stat()
+
+    def cumulative(self, direction: bool | Literal["off", "forward", "reverse"]) -> Histogram:
+        """Include bins from the left (True or 'forward') or right ('reverse')."""
+        if isinstance(direction, bool):
+            direction = "forward" if direction else "off"
+        self._owner.histogram_cumulative(direction)
+        return self
+
+    def get_cumulative(self) -> Literal["off", "forward", "reverse"]:
+        """Return the original-coordinate accumulation direction."""
+        return self._owner.get_histogram_cumulative()
+
     def composite(
         self, composite: Literal["histogram_only", "kde_and_rug"]
     ) -> Histogram:
@@ -4445,6 +4460,7 @@ def scatter(
 @overload
 def histogram(
     *, geometry: HistogramGeometry,
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
     value_label: TextInput = ..., density_label: TextInput = ...,
 ) -> Histogram: ...
 
@@ -4452,6 +4468,7 @@ def histogram(
 @overload
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
     weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
@@ -4467,6 +4484,7 @@ def histogram(
     rug_x: _NumericInput = ..., rug_baseline: _NumericInput = ..., rug_top: _NumericInput = ...,
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
     value_label: TextInput = ..., density_label: TextInput = ...,
 ) -> Histogram: ...
 
@@ -4488,6 +4506,7 @@ def histogram(
     rug_top: _NumericInput = cast("_NumericInput", _UNSET),
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
     weights: _NumericInput | None = None,
@@ -4503,7 +4522,7 @@ def histogram(
     ))
     if weights is not None:
         plot.weights(weights)
-    return plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    return plot.cumulative(cumulative).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 def density(

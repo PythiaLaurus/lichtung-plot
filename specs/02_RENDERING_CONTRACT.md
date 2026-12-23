@@ -2803,6 +2803,20 @@ zero-weight observations. The internal KDE uses the admitted positive
 weights for both bandwidth and density, with the same estimator as Density.
 The supplied KDE keeps its own domain, values and membership.
 
+Histogram accumulation is opt-in. `Cumulative::Forward` includes the current
+bin and all preceding bins in the original coordinate. `Reverse` includes
+the current bin and all following bins. Both directions leave bin members,
+counts and individual masses unchanged. Accumulate the exact contributions
+before division, display conversion, axis reversal or clipping. With
+accumulation enabled, sample results add `CumulativeMass`,
+`CumulativeProbability` and `CumulativePercent`. They hold C, C/D and 100C/D;
+the last two are null for zero D. Frequency integrates to mass, density to
+probability. The result geometry describes the integrated ordinate and can
+be used directly without repeating the scan. Supplied heights retain their
+original field and contribute only the corresponding cumulative field.
+Integrate supplied rates over actual widths. No denominator is inferred
+from supplied values. A KDE cannot share the cumulative ordinate.
+
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
 shares bin fields and the native geometry, retains the actual KDE bandwidth

@@ -150,6 +150,10 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 用 `.stat("percent")` 可按百分数显示份额。`BinField.COUNT` 仍为 1 和 3，
 `BinField.MASS` 读回 1 和 5。
 
+同一组权重下，`.stat("density").cumulative("reverse")` 给出
+`[1., 5/6]`，最右箱包含自身的质量。改用 `.cumulative(True)`，高度为
+`[1/6, 1.]`。两个方向都按实际箱宽积分，`.cumulative(False)` 恢复密度高度。
+
 给定直方图使用
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`。
 可选的核密度和 rug 组件分别使用自己的 `kde_data` 与 `rug_data` 来源；不提供

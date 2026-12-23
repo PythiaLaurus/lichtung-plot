@@ -181,6 +181,11 @@ mass per unit of the measurement, 1 and 5/3. Use `.stat("percent")`
 to report the shares as percentages. `BinField.COUNT` still returns 1 and 3;
 `BinField.MASS` returns 1 and 5.
 
+With the same weights, `.stat("density").cumulative("reverse")` gives
+`[1., 5/6]`: the rightmost bin includes its own mass. With
+`.cumulative(True)`, the heights are `[1/6, 1.]`. Both use the actual bin
+widths. `.cumulative(False)` restores the density heights.
+
 For supplied histograms, use
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`.
 Optional kernel-density and rug components take their own `kde_data` and

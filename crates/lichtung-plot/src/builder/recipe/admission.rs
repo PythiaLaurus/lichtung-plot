@@ -282,7 +282,12 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (
             kind == PlotKind::Histogram,
-            &["histogram_bins", "histogram_stat", "histogram_composite"],
+            &[
+                "histogram_bins",
+                "histogram_stat",
+                "histogram_cumulative",
+                "histogram_composite",
+            ],
         ),
         (
             kind == PlotKind::Density,

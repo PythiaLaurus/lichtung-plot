@@ -60,6 +60,9 @@ class BinField(_Enum):
     FREQUENCY = "frequency"
     PERCENT = "percent"
     DENSITY = "density"
+    CUMULATIVE_MASS = "cumulative_mass"
+    CUMULATIVE_PROBABILITY = "cumulative_probability"
+    CUMULATIVE_PERCENT = "cumulative_percent"
 
 
 class DensityField(_Enum):

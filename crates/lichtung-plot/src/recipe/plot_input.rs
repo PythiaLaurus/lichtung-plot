@@ -11,7 +11,7 @@ use crate::{
         RaincloudGeometry,
     },
     scales::ColorSource,
-    spec::{Bootstrap, Bounds, ErrorBar, ErrorBarKind, HistogramKde, HistogramStat},
+    spec::{Bootstrap, Bounds, Cumulative, ErrorBar, ErrorBarKind, HistogramKde, HistogramStat},
     stats::Summary,
     Result,
 };
@@ -35,6 +35,7 @@ pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInp
 
 use BindingValueType::{Category, Numeric, NumericVariables};
 
+choice!(Cumulative {Off=>"off", Forward=>"forward", Reverse=>"reverse"});
 choice!(HistogramStat {Count=>"count",Frequency=>"frequency",Probability=>"probability",Percent=>"percent",Density=>"density"});
 
 fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a Item> {

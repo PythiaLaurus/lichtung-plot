@@ -1450,6 +1450,7 @@ impl SharedPayload {
     fn inherit_distribution_settings(&mut self, src: &Self) {
         self.histogram_bins.clone_from(&src.histogram_bins);
         self.histogram_stat = src.histogram_stat;
+        self.histogram_cumulative = src.histogram_cumulative;
         self.histogram_composite
             .clone_from(&src.histogram_composite);
         self.density_kernel.clone_from(&src.density_kernel);
@@ -1779,6 +1780,7 @@ pub(crate) struct SharedPayload {
     pub(super) bar_spacing: BarSpacing,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
+    pub(crate) histogram_cumulative: crate::stats::Cumulative,
     pub(crate) histogram_composite: Arc<HistogramComposite>,
     pub(super) density_kernel: Kernel,
     pub(super) density_bandwidth: Bandwidth,
@@ -2211,6 +2213,7 @@ impl PlotDescription {
                 bar_spacing: BarSpacing::default(),
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
+                histogram_cumulative: crate::stats::Cumulative::Off,
                 histogram_composite: Arc::new(HistogramComposite::default()),
                 density_kernel: Kernel::Gaussian,
                 density_bandwidth: Bandwidth::default(),

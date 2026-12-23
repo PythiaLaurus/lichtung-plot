@@ -142,6 +142,11 @@ pub struct HistogramGeometry {
 }
 
 impl HistogramGeometry {
+    pub(crate) fn accumulated(&mut self, stat: HistogramStat, name: &str) {
+        self.bins.stat = stat;
+        self.height_dimension = Some(name.to_owned());
+    }
+
     pub(crate) fn replace_bins(
         &mut self,
         lower: NumericValues,

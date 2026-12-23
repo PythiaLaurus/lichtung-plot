@@ -1079,6 +1079,16 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
     }
 }
 impl PlotAdapter<'_, kind::Histogram> {
+    /// Original height statistic, before accumulation.
+    #[must_use]
+    pub fn get_stat(&self) -> HistogramStat {
+        self.plot.get_stat()
+    }
+    /// Inclusive accumulation direction.
+    #[must_use]
+    pub fn get_cumulative(&self) -> lichtung_plot::stats::Cumulative {
+        self.plot.get_cumulative()
+    }
     /// Borrow the declared bin-selection rule or explicit edges.
     #[must_use]
     pub fn get_bins(&self) -> &HistogramBins {
@@ -1088,6 +1098,7 @@ impl PlotAdapter<'_, kind::Histogram> {
 family_forward!(Histogram, bins(bins: HistogramBins));
 family_forward!(Histogram, stat(stat: HistogramStat));
 family_forward!(Histogram, composite(composite: HistogramComposite));
+family_forward!(Histogram, cumulative(direction: lichtung_plot::stats::Cumulative));
 family_forward!(Density, support(lower: f64, upper: f64));
 family_forward!(Density, clear_support());
 family_forward!(Density, boundary(boundary: lichtung_plot::stats::DensityBoundary));

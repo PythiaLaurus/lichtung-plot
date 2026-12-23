@@ -254,6 +254,8 @@ def distribution_measurements() -> None:
     assert_type(sample.weights([1., 4.]).stat("frequency"), Histogram)
     assert_type(sample.weights(None).stat("percent").get_weights(), NumericValues | None)
     assert_type(sample.stat_result().denominator, int | float | None)
+    assert_type(sample.cumulative("reverse").get_cumulative(), Literal["off", "forward", "reverse"])
+    assert_type(histogram(samples=[1.], cumulative=True).stat_result().cumulative, Literal["off", "forward", "reverse"])
     assert_type(sample.bins(edges=[0., 1., 4.]).get_bins(), Literal["auto"] | int | float | tuple[float, ...])
     assert_type(violin(category=["a"], value=[1.], kernel=shape, bandwidth=1.).adjust(2.), Violin)
     assert_type(configured.get_kernel(), Kernel | KernelFunction)

@@ -14,7 +14,7 @@ use crate::{
     plots::HistogramGeometry,
     stats::{
         results::{nullable_column, numeric_column as numeric, ResultDomains},
-        BinField, DistributionMass, HistogramStat, StatResult,
+        BinField, Cumulative, DistributionMass, HistogramStat, StatResult,
     },
     Error, NumericValues, Result,
 };
@@ -29,6 +29,7 @@ pub struct HistogramResult(Arc<HistogramData>);
 #[derive(Debug)]
 struct HistogramData {
     geometry: HistogramGeometry,
+    cumulative: Cumulative,
     bins: StatResult,
     denominator: Option<DistributionMass>,
     kde_bandwidth: Option<f64>,
@@ -45,6 +46,11 @@ impl HistogramResult {
     pub fn bins(&self) -> &StatResult {
         &self.0.bins
     }
+    /// Inclusive scan direction in the original position coordinate.
+    pub fn cumulative(&self) -> Cumulative {
+        self.0.cumulative
+    }
+
     /// Meaning of the actual bin heights.
     pub fn bin_stat(&self) -> HistogramStat {
         self.0.geometry.get_bins().bin_stat()
@@ -156,6 +162,13 @@ impl HistogramSemantics {
                         .measured_result(self.rugs.iter().map(|r| r.top), unit)?,
                 );
             }
+        } else if self.cumulative != Cumulative::Off {
+            let bins = input.get_bins();
+            geometry.replace_bins(
+                bins.bin_lower().clone(),
+                bins.bin_upper().clone(),
+                numeric("cumulative", self.bins.iter().map(|b| b.height))?,
+            );
         }
         Ok(geometry)
     }
@@ -185,7 +198,7 @@ impl HistogramSemantics {
             } else {
                 name
             };
-            let stat = source.histogram_stat_spec();
+            let stat = self.cumulative.height(source.histogram_stat_spec());
             let geometry = HistogramGeometry::bins(
                 measured(
                     numeric("bin_lower", self.bins.iter().map(|bin| bin.lower))?,
@@ -269,12 +282,16 @@ impl HistogramSemantics {
                         units.position.target().clone()
                     }
                     BinField::Width => units.width.clone(),
-                    BinField::Count | BinField::Mass => self
+                    BinField::Count | BinField::Mass | BinField::CumulativeMass => self
                         .mass_unit
                         .clone()
                         .unwrap_or(crate::units::Unit::parse("count")?),
-                    BinField::Probability => crate::units::Unit::parse("1")?,
-                    BinField::Percent => crate::units::Unit::parse("%")?,
+                    BinField::Probability | BinField::CumulativeProbability => {
+                        crate::units::Unit::parse("1")?
+                    }
+                    BinField::Percent | BinField::CumulativePercent => {
+                        crate::units::Unit::parse("%")?
+                    }
                     BinField::Frequency => self
                         .mass_unit
                         .clone()
@@ -296,6 +313,46 @@ impl HistogramSemantics {
         })
     }
 
+    fn running_fields(
+        &self,
+        mass: &super::mass::Masses,
+        columns: &mut Vec<(crate::stats::StatField, DataPayload)>,
+    ) -> Result<()> {
+        if self.cumulative == Cumulative::Off {
+            return Ok(());
+        }
+        // The per-bin masses are now in ascending display order. Recover
+        // the authored direction when the physical equivalency decreases.
+        let direction = match (self.cumulative, self.decreasing()) {
+            (Cumulative::Forward, true) => Cumulative::Reverse,
+            (Cumulative::Reverse, true) => Cumulative::Forward,
+            (d, _) => d,
+        };
+        let column = |field: BinField, stat| -> Result<NumericValues> {
+            Ok(NumericValues::nullable(
+                field.name(),
+                mass.accumulated(direction, stat)?,
+            ))
+        };
+        let amount = if mass.weighted() {
+            DataPayload::Numeric(measured(
+                column(BinField::CumulativeMass, HistogramStat::Count)?,
+                self.mass_unit.as_ref(),
+            )?)
+        } else {
+            let counts = mass.scan(direction, |n, _| Ok(ExactInteger::from(n)))?;
+            DataPayload::Integer(IntegerValues::new("cumulative_mass", counts)?)
+        };
+        columns.push((BinField::CumulativeMass.into(), amount));
+        for (field, stat) in [
+            (BinField::CumulativeProbability, HistogramStat::Probability),
+            (BinField::CumulativePercent, HistogramStat::Percent),
+        ] {
+            columns.push((field.into(), DataPayload::Numeric(column(field, stat)?)));
+        }
+        Ok(())
+    }
+
     fn result_bins(
         &self,
         geometry: &HistogramGeometry,
@@ -306,7 +363,7 @@ impl HistogramSemantics {
         let bins = geometry.get_bins();
         let stat = bins.bin_stat();
         let mut columns = Vec::new();
-        crate::data::source::reserve_source(&mut columns, 10)?;
+        crate::data::source::reserve_source(&mut columns, 13)?;
         let mut push_numeric = |field: BinField, values: NumericValues| {
             columns.push((field.into(), DataPayload::Numeric(values)));
         };
@@ -342,7 +399,7 @@ impl HistogramSemantics {
                 HistogramStat::Frequency,
                 HistogramStat::Density,
             ] {
-                let column = if stat == field {
+                let column = if stat == field && self.cumulative == Cumulative::Off {
                     bins.bin_height().clone()
                 } else {
                     nullable_column(
@@ -370,12 +427,24 @@ impl HistogramSemantics {
                 DataPayload::Integer(counts)
             };
             columns.push((BinField::Mass.into(), mass_field));
+            self.running_fields(mass, &mut columns)?;
             (members, Some(mass.denominator()?))
         } else {
             let supplied = crate::data::select_value(originals, DataRole::Geometry.into())?;
             let domain = &supplied.info().domains()[0];
             let members = supplied_members(domain, self.decreasing())?;
-            push_numeric(stat_field(stat), bins.bin_height().clone());
+            if let Some((raw, heights)) = &self.supplied_original {
+                push_numeric(stat_field(*raw), heights.clone());
+                let field = match stat {
+                    HistogramStat::Count => BinField::CumulativeMass,
+                    HistogramStat::Percent => BinField::CumulativePercent,
+                    HistogramStat::Probability => BinField::CumulativeProbability,
+                    _ => unreachable!("rates are integrated before readback"),
+                };
+                push_numeric(field, bins.bin_height().clone());
+            } else {
+                push_numeric(stat_field(stat), bins.bin_height().clone());
+            }
             (members, None)
         };
         self.measure_bin_fields(&mut columns)?;
@@ -391,7 +460,13 @@ impl HistogramSemantics {
         data: crate::data::PlotData<'_, '_>,
         owner: &ElementRef,
     ) -> Result<HistogramResult> {
-        let geometry = self.result_geometry(source, data)?;
+        let mut geometry = self.result_geometry(source, data)?;
+        if self.cumulative != Cumulative::Off {
+            geometry.accumulated(
+                self.cumulative.height(source.histogram_stat_spec()),
+                source.cumulative_label(),
+            );
+        }
         let originals = source.primary_layer_data(&owner.declaration());
         let (bins, denominator) = self.result_bins(&geometry, &originals, data, owner)?;
         let mut domains = bins.result_domains().clone();
@@ -453,6 +528,7 @@ impl HistogramSemantics {
         Ok(HistogramResult(crate::data::source::source_arc(
             HistogramData {
                 geometry,
+                cumulative: self.cumulative,
                 bins,
                 denominator,
                 kde_bandwidth: self.kde_bandwidth,

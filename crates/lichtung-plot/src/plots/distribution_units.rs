@@ -39,7 +39,11 @@ pub(super) fn measured(values: NumericValues, unit: Option<&Unit>) -> Result<Num
     }
 }
 
-fn height_unit(stat: HistogramStat, position: &Unit, mass: Option<&Unit>) -> Result<Unit> {
+pub(super) fn height_unit(
+    stat: HistogramStat,
+    position: &Unit,
+    mass: Option<&Unit>,
+) -> Result<Unit> {
     let mass = || mass.cloned().map_or_else(|| Unit::parse("count"), Ok);
     match stat {
         HistogramStat::Count => mass(),
@@ -90,7 +94,10 @@ impl PlotDescription {
     /// Resolve the position first, including axis transposition and inheritance.
     pub(crate) fn distribution_height_unit(&self, position: Option<&Unit>) -> Result<Option<Unit>> {
         let stat = match self.kind() {
-            PlotKind::Histogram => self.histogram_stat_spec(),
+            PlotKind::Histogram => self
+                .payload
+                .histogram_cumulative
+                .height(self.histogram_stat_spec()),
             PlotKind::Density if self.payload.density_domain.cumulative => {
                 return Ok(Some(Unit::parse("1")?))
             }
@@ -156,7 +163,10 @@ impl Measure {
         };
         let [x, y] = chart.payload.axis_order.pair([0, 1]);
         let stat = if chart.kind() == PlotKind::Histogram {
-            chart.histogram_stat_spec()
+            chart
+                .payload
+                .histogram_cumulative
+                .height(chart.histogram_stat_spec())
         } else {
             HistogramStat::Density
         };

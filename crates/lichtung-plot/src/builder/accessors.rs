@@ -1442,6 +1442,22 @@ impl PlotDescription {
         )
     }
 
+    pub(crate) fn cumulative_label(&self) -> &'static str {
+        use crate::stats::Cumulative;
+        let direction = self.payload.histogram_cumulative;
+        match (
+            direction == Cumulative::Reverse,
+            direction.height(self.histogram_stat_spec()),
+        ) {
+            (true, HistogramStat::Percent) => "Reverse cumulative percent",
+            (false, HistogramStat::Percent) => "Cumulative percent",
+            (true, HistogramStat::Probability) => "Reverse cumulative probability",
+            (false, HistogramStat::Probability) => "Cumulative probability",
+            (true, _) => "Reverse cumulative mass",
+            (false, _) => "Cumulative mass",
+        }
+    }
+
     pub(crate) fn histogram_sample_stat(&self) -> Option<HistogramStat> {
         self.payload.histogram_stat
     }
@@ -2170,6 +2186,11 @@ impl PlotDescription {
             | PlotKind::Waterfall
             | PlotKind::Dumbbell
             | PlotKind::Qq => x_name,
+            PlotKind::Histogram
+                if self.payload.histogram_cumulative != crate::stats::Cumulative::Off =>
+            {
+                Some((self.cumulative_label(), false))
+            }
             PlotKind::Histogram => self.histogram_geometry_input().map_or_else(
                 || match self.histogram_stat_spec() {
                     HistogramStat::Count if self.payload.input.distribution_weights().is_some() => {

@@ -697,6 +697,16 @@ impl PlotDescription {
         {
             return Err(Error::Data(format!("{kind:?}: supplied geometry cannot be combined with sample kernel or bandwidth options").into()));
         }
+        if self.payload.histogram_cumulative != crate::stats::Cumulative::Off
+            && (self.histogram_composite_spec().is_enabled()
+                || self
+                    .histogram_geometry_input()
+                    .is_some_and(|g| g.get_kde().is_some()))
+        {
+            return Err(Error::Data(
+                "histogram: a density curve cannot share a cumulative axis".into(),
+            ));
+        }
         if let Some(geometry) = self.histogram_geometry_input() {
             if kind != PlotKind::Histogram {
                 return Err(Error::Data(format!(

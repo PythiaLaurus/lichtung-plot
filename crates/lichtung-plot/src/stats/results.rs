@@ -40,6 +40,8 @@ fields!(BinField {
     Lower => "lower", Upper => "upper", Center => "center", Width => "width",
     Count => "count", Mass => "mass", Probability => "probability",
     Frequency => "frequency", Percent => "percent", Density => "density",
+    CumulativeMass => "cumulative_mass", CumulativeProbability => "cumulative_probability",
+    CumulativePercent => "cumulative_percent",
 });
 
 fields!(CountPointsField {
@@ -485,7 +487,9 @@ impl StatResult {
                             if measured_bins
                                 && matches!(
                                     field,
-                                    StatField::Bin(BinField::Count | BinField::Mass)
+                                    StatField::Bin(
+                                        BinField::Count | BinField::Mass | BinField::CumulativeMass
+                                    )
                                 ) =>
                         {
                             Some(crate::units::Unit::parse("count")?)
