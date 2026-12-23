@@ -422,3 +422,80 @@ macro_rules! stat_result_api {
     };
 }
 pub(crate) use stat_result_api;
+
+impl crate::Plot<crate::kind::Drawing> {
+    /// Compute the drawing's single statistical result without measuring text
+    /// or rendering. For multiple producers use the selected layer's `stat_result`.
+    pub fn stat_result(&self) -> Result<crate::stats::StatResult> {
+        self.stat_result_with_operation(&OperationOptions::default())
+    }
+
+    /// Compute one statistical result with explicit resource and cancellation limits.
+    pub fn stat_result_with_operation(
+        &self,
+        options: &OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        self.stat_result_in_with_operation(&PanelPath::root(), options)
+    }
+
+    /// Compute the selected panel's statistical result without drawing it.
+    pub fn stat_result_in(&self, panel: &PanelPath) -> Result<crate::stats::StatResult> {
+        self.stat_result_in_with_operation(panel, &OperationOptions::default())
+    }
+
+    /// Compute a single panel result with this call's operation policy.
+    pub fn stat_result_in_with_operation(
+        &self,
+        panel: &PanelPath,
+        options: &OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        crate::operation::run(options, || {
+            crate::operation::phase(OperationPhase::Prepare)?;
+            let source = self.description();
+            let base = crate::elements::OccurrenceIdentity::root_plot(source);
+            let resolved = source.resolve_inset_path(&base, panel.steps())?;
+            let leaf = resolved.plot;
+            let panel = &resolved.canonical_panel;
+            let local = panel.local_to(&resolved.occurrence.declaring_panel);
+            leaf.check_panel(local.steps())?;
+            let facet = if leaf.has_facets() {
+                let [PanelStep::Facet(cell)] = local.steps() else {
+                    return Err(Error::Data(
+                        "select the actual facet panel for the drawing result".into(),
+                    ));
+                };
+                super::facets::scientific_rows(leaf, cell)?;
+                Some(cell)
+            } else {
+                None
+            };
+            let mut candidates = leaf.added_layers_spec().iter().filter_map(|entry| {
+                let layer = entry.as_authored()?;
+                let stat = layer.stat.as_ref()?;
+                (layer.visible && layer.matches_destination(leaf, facet, &local))
+                    .then_some((entry.slot, layer, stat))
+            });
+            let Some((slot, layer, stat)) = candidates.next() else {
+                return Err(Error::Data(
+                    "no statistical layer on this drawing panel".into(),
+                ));
+            };
+            if candidates.next().is_some() {
+                return Err(Error::Data("multiple statistical layers; select a layer with read_element before computing".into()));
+            }
+            let owner = self.element_ref(
+                ElementQuery::root()
+                    .slot(LayerSlot::Added(slot))
+                    .panel(panel.clone()),
+            )?;
+            let inputs = crate::elements::ops::authored_layer_data(layer, &owner, Some(leaf));
+            let mut results = stat.prepare(layer, &owner, inputs, facet, |_, result| Ok(result))?;
+            if results.len() != 1 {
+                return Err(Error::Data(
+                    "expected one statistical result; use Layer.stat_result for all groups".into(),
+                ));
+            }
+            Ok(results.remove(0))
+        })
+    }
+}

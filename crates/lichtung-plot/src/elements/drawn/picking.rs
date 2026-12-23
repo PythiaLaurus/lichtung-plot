@@ -201,6 +201,7 @@ impl Owners<'_> {
                     geometry_kinds: vec![kind],
                     declaration: Some(declaration.declaration()),
                     reference: Some(reference),
+                    source_members: None,
                     source_rows,
                     member_key: member,
                     data_position: None,

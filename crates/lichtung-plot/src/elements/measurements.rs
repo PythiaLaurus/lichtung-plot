@@ -465,8 +465,9 @@ impl AuthoredLayer {
     /// Detached declarations keep the source in force when they left the host.
     /// While attached, bare columns must still follow edits to that source.
     pub(crate) fn freeze_sources(&mut self, host: &crate::builder::PlotDescription) {
-        let source = self.binding_sources(host);
-        self.freeze_columns(source);
+        if self.stat.is_none() {
+            self.freeze_columns(self.binding_sources(host));
+        }
         let base = self.base();
         let space = self.space();
         Self::freeze_markers(&mut self.elements, space, base, host);

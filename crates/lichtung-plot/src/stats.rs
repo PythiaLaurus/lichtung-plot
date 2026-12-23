@@ -7,6 +7,7 @@ pub mod distribution;
 mod field;
 mod function;
 mod kernel;
+mod points;
 /// OLS regression and related fit-line primitives.
 pub mod regression;
 pub(crate) mod results;
@@ -16,8 +17,8 @@ pub use field::CustomField;
 pub use function::{Stat, StatGroup, StatResultBuilder};
 pub use kernel::{Bandwidth, Kernel};
 pub use results::{
-    BinField, DensityField, FitField, RenderWithResults, ScientificResult, ScientificResultEntry,
-    StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
+    BinField, CountPointsField, DensityField, FitField, RenderWithResults, ScientificResult,
+    ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
 };
 pub(crate) use summary::stable_sum;
 pub use summary::Summary;

@@ -813,7 +813,11 @@ fn validate_element_snapshot_portability(
                 if let crate::elements::LayerKey::Label(text) = &al.layer_key {
                     text.validate_content("layer key")?;
                 }
-                if al.stat.is_some() {
+                if al
+                    .stat
+                    .as_ref()
+                    .is_some_and(crate::stats::Stat::is_function)
+                {
                     return Err(invalid(format!("{path}.stat: process-local statistical functions cannot be exported in a portable recipe")));
                 }
                 if al.has_custom_callback() {

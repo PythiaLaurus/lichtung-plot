@@ -3588,6 +3588,11 @@ fn axis_values_eq(a: &AxisValues, b: &AxisValues) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredLayer {
     pub(crate) stat: Option<crate::stats::Stat>,
+    // Present only on a transient projection. Retains the actual output
+    // domain for picking and translates edits to representative input rows.
+    pub(crate) mapped_result: Option<crate::stats::StatResult>,
+    pub(crate) weights: Option<NumericValues>,
+    pub(crate) compare_key: Option<AxisValues>,
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
     pub(crate) elements: Vec<Element>,
@@ -3705,6 +3710,9 @@ impl AuthoredLayer {
     pub(crate) fn new(elements: Vec<Element>) -> Self {
         Self {
             stat: None,
+            mapped_result: None,
+            weights: None,
+            compare_key: None,
             id: InstanceId::new(),
             name: None,
             elements,
@@ -3752,6 +3760,9 @@ impl AuthoredLayer {
     pub(crate) fn closed_bindings(&self) -> Self {
         Self {
             stat: self.stat.clone(),
+            mapped_result: self.mapped_result.clone(),
+            weights: self.weights.clone(),
+            compare_key: self.compare_key.clone(),
             id: self.id.clone(),
             name: None,
             elements: Vec::new(),
@@ -3796,6 +3807,14 @@ impl AuthoredLayer {
 
     pub(crate) fn bump_role(&mut self, role: crate::data::DataRole) {
         self.binding_revisions.insert(role, InstanceId::new());
+        self.refresh_stat();
+    }
+
+    /// Facet routing changes the bound roles without replacing observation columns.
+    pub(crate) fn refresh_stat(&mut self) {
+        if let Some(stat) = self.stat.take() {
+            self.stat = Some(stat.bound_to(self));
+        }
     }
 
     pub(crate) fn refresh_identity(&mut self, mut record: impl FnMut(InstanceId, InstanceId)) {
@@ -3815,7 +3834,9 @@ impl AuthoredLayer {
             .continuous_color_scale
             .as_ref()
             .is_some_and(|s| !s.is_portable());
-        self.stat.is_some()
+        self.stat
+            .as_ref()
+            .is_some_and(crate::stats::Stat::is_function)
             || self.elements.iter().any(Element::has_custom_callback)
             || non_portable_channel
             || non_portable_scale
@@ -3840,7 +3861,9 @@ impl AuthoredLayer {
     /// True when this layer carries genuine columnar or host bindings (distinct
     /// from inline-coordinate record counts on standalone bare elements).
     pub(crate) fn has_column_bindings(&self) -> bool {
-        self.x.is_some()
+        self.weights.is_some()
+            || self.compare_key.is_some()
+            || self.x.is_some()
             || self.y.is_some()
             || self.x0.is_some()
             || self.y0.is_some()
@@ -3882,6 +3905,8 @@ impl AuthoredLayer {
             .or_else(|| self.upper.as_ref().map(NumericValues::len))
             .or_else(|| self.hue.as_ref().map(CategoryValues::len))
             .or_else(|| self.group.as_ref().map(CategoryValues::len))
+            .or_else(|| self.weights.as_ref().map(NumericValues::len))
+            .or_else(|| self.compare_key.as_ref().map(AxisValues::len))
             .or_else(|| self.text.as_ref().map(CategoryValues::len))
             .or_else(|| self.split.as_ref().map(CategoryValues::len))
             .or_else(|| self.split_col.as_ref().map(CategoryValues::len))
@@ -4082,6 +4107,11 @@ impl AuthoredLayer {
     /// Validate that all bound columns on this authored layer share a consistent row count
     /// and that paired geometry groups (`endpoints`, `arc_*`, `split_col`) are complete.
     pub(crate) fn validate_alignment(&self) -> Result<()> {
+        self.validate_binding_sets()?;
+        self.validate_column_lengths()
+    }
+
+    fn validate_binding_sets(&self) -> Result<()> {
         let endpoint_count = [
             self.x0.is_some(),
             self.y0.is_some(),
@@ -4112,6 +4142,10 @@ impl AuthoredLayer {
         if self.split_col.is_some() && self.split.is_none() {
             return Err(Error::Data("split_col requires split".into()));
         }
+        Ok(())
+    }
+
+    fn validate_column_lengths(&self) -> Result<()> {
         let mut expected: Option<(&'static str, usize)> = None;
         let mut check = |role: &'static str, len: usize| -> Result<()> {
             if let Some((first_role, first_len)) = expected {
@@ -4133,6 +4167,11 @@ impl AuthoredLayer {
             ("y", self.y.as_ref().map(AxisValues::len)),
             ("hue", self.hue.as_ref().map(CategoryValues::len)),
             ("group", self.group.as_ref().map(CategoryValues::len)),
+            ("weights", self.weights.as_ref().map(NumericValues::len)),
+            (
+                "compare_key",
+                self.compare_key.as_ref().map(AxisValues::len),
+            ),
             (
                 "source_rows",
                 self.source_rows.as_ref().map(SourceRows::len),

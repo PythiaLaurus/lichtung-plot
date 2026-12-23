@@ -179,6 +179,11 @@ The elements of `layer` select the output fields with `after_stat`. Use
 calculation, or `drawing.add(bound)?.render_with_results()` to read the
 values used for the marks.
 
+For coincident points, bind `.weights("mass")?.stat(Stat::count_points())?`.
+To keep the first record for each distinct combination of coordinates and
+quality flag, use `.compare_key("qc")?.stat(Stat::unique_rows())?`.
+The representative slots follow the logical row order.
+
 ### Facets, marginals and matrices
 
 `Plot::facet_series([("A", &a), ("B", &b)], layout)` snapshots two same-family

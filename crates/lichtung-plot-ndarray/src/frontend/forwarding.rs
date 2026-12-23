@@ -1724,6 +1724,7 @@ macro_rules! stat_result {
         }
     };
 }
+stat_result!(Drawing, crate::stats::StatResult);
 stat_result!(Histogram, crate::plots::HistogramResult);
 stat_result!(Density, crate::plots::DensityResult);
 stat_result!(Qq, crate::plots::ProbabilityPlotResult);

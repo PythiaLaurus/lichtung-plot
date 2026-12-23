@@ -194,6 +194,51 @@ frozen `page.output` does not run the function. `layer.stat_result()` starts
 a separate computation. Functions live in the current process and cannot
 be saved in a portable recipe.
 
+### Count coincident points or keep one observation
+
+At the same position, several observations may represent a large share of
+the sample. `Stat.count_points()` maps their total weight to area by default.
+Here the marker area shows each location's share of the total weight. The
+endpoints supplied to `SizeScale.area` are radii in CSS pixels.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.scales import SizeScale
+from lichtung_plot.stats import CountPointsField as F, Stat
+
+sample = dict(x=[1, 1, 3], y=[4, 4, 7], source_rows=[41, 7, 30])
+points = Element.point().point_size(
+    after_stat(F.PROP), scale=SizeScale.area(0, 9, domain=(0, 1))
+)
+drawing = Drawing(axes=("x", "y")).add(
+    points, **sample, weights=[1, 3, 2], stat=Stat.count_points()
+)
+result = drawing.stat_result()
+assert list(result.values(F.COUNT)) == [2, 1]
+assert list(result.values(F.WEIGHT_SUM)) == [4, 2]
+assert list(result.values(F.PROP)) == [4 / 6, 2 / 6]
+
+kept = Layer(Element.point(), **sample, stat=Stat.unique_rows())
+unique, = kept.stat_result()
+assert unique.representative_slots == (0, 2)
+assert unique.domains()[0].source_rows == (41, 30)
+```
+
+`group` defines each denominator within a panel. Without it, each `hue`
+has its own denominator; without either, the denominator covers the panel.
+Distinct hues still yield separate points within a group. Counts include
+zero-weight observations. When a group has zero total weight its share is
+undefined. Select `F.COUNT` to show the number of observations instead.
+Weights must be finite and nonnegative. Use `missing="omit_null"` to
+discard a row with a missing measurement or weight.
+
+`Stat.unique_rows()` keeps the first record in input order for each distinct
+combination of bound values. IDs identify the records. To distinguish
+otherwise identical rows by a quality flag, pass `compare_key=flags`.
+Both statistics retain the original observations in `result.members(field)`.
+For a picked statistical point, `source_members` gives the same relations.
+
 ### Displaying supplied significance comparisons
 
 Pairwise plot families let you adjust bracket presentation without changing the

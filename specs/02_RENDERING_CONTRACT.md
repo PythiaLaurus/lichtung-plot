@@ -2660,6 +2660,46 @@ one entry per group with its actual layer and panel. Exporting a process-local
 producer to a portable recipe fails without executing it. Frozen output can
 be reused after the producer is dropped.
 
+`Stat::count_points()` and `Stat::unique_rows()` each produce one ordered
+domain of observed cells per panel. Equality uses the bound input columns
+in their original representations, before coordinate conversion, scales,
+clipping or projection. A column with the same display label or paint can
+still have a different original key. Row identity never joins the key
+implicitly. Finite numbers compare exactly, signed zero compares equal,
+and instants compare by UTC nanosecond. The first occurrence determines
+cell order. Both operations retain each cell's source relations in input
+order. A `Drawing` with one unambiguous statistical result can compute it
+through `stat_result` without a rendering operation.
+
+A count excludes the weight role from the key. `CountPointsField::Count`
+is an exact integer including zero-weight rows. `WeightSum` adds finite
+nonnegative weights in their additive unit, defaulting to one per row.
+`Prop` divides by the weight in the same panel and explicit group, falling
+back to hue and then the whole panel. Hue always contributes to cell identity.
+For a zero denominator `Prop` is null and mapping that field to a size or
+coordinate reports the group. An empty selection yields typed columns of
+length zero, with no markers or size guide.
+Explicit `omit_null` excludes missing observations and their weights together.
+Non-finite values and missing grouping keys remain errors. Default point area
+is proportional to mass with zero area at zero mass. An explicit statistical
+point size selects its own field and scale. The guide uses the prepared
+scale and domain. Distinct per-element size mappings have separate guides;
+repeated uses of the same mapping share one guide.
+
+Unique rows compare all bound columns, including weights and the optional
+`CompareKey`. Nulls compare equal regardless of their physical contents.
+Present NaNs form a distinct class. Each first representative retains its
+original values, validity, logical slot and optional ID. The result exposes
+`representative_slots` only for operations that retain actual rows. A point
+picked from a statistical layer exposes the contributing `source_members`
+and available original IDs. An aggregate has a result index, with no
+editable source-row reference. A unique row can address its representative.
+
+Full recipes preserve these built-in producers, the source selectors and
+ordered element mappings. Each `after_stat` selection names its producer
+family and exactly one dedicated `field` or retained input `role`. A size
+mapping includes its scale. Rebinding computes fresh cells and membership.
+
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
 shares bin fields and the native geometry, retains the actual KDE bandwidth

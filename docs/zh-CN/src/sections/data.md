@@ -163,6 +163,46 @@ assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 
 都不会调用函数。单独调用 `layer.stat_result()` 会重新计算。函数只在当前
 进程有效，不能写入可移植配方。
 
+### 统计重合点或保留首次观测
+
+多个观测落在同一位置时，`Stat.count_points()` 默认用点面积表示该位置的权重和。
+下例改用面积表示各位置的权重占比。传给 `SizeScale.area` 的两个端点是半径，
+单位为 CSS 像素。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.scales import SizeScale
+from lichtung_plot.stats import CountPointsField as F, Stat
+
+sample = dict(x=[1, 1, 3], y=[4, 4, 7], source_rows=[41, 7, 30])
+points = Element.point().point_size(
+    after_stat(F.PROP), scale=SizeScale.area(0, 9, domain=(0, 1))
+)
+drawing = Drawing(axes=("x", "y")).add(
+    points, **sample, weights=[1, 3, 2], stat=Stat.count_points()
+)
+result = drawing.stat_result()
+assert list(result.values(F.COUNT)) == [2, 1]
+assert list(result.values(F.WEIGHT_SUM)) == [4, 2]
+assert list(result.values(F.PROP)) == [4 / 6, 2 / 6]
+
+kept = Layer(Element.point(), **sample, stat=Stat.unique_rows())
+unique, = kept.stat_result()
+assert unique.representative_slots == (0, 2)
+assert unique.domains()[0].source_rows == (41, 30)
+```
+
+每个分面内按 `group` 算分母。未指定 `group` 时按 `hue` 分别计算；两者均未指定时，
+分母是全板总权重。组内不同的 `hue` 仍分成不同的点。零权重观测计入行数。
+整组总权重为零时，占比没有定义，可选 `F.COUNT` 显示行数。权重必须有限且非负。
+用 `missing="omit_null"` 排除测量值或权重缺失的行。
+
+`Stat.unique_rows()` 按绑定值比较记录，每一类都保留输入顺序中的第一行。
+行 ID 用于追溯。要用质控标志区分其余值相同的行，可以指定 `compare_key=flags`。
+两种统计都能通过 `result.members(field)` 读取原始成员。拾取统计点后，
+`source_members` 提供同一组来源关系。
+
 ### 显示给定的显著性比较
 
 两两比较图族可以调整局部括注的排布，而不改变给定结果、原始位置、系列目标或来源

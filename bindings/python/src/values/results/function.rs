@@ -109,6 +109,32 @@ pub(crate) struct PyStat {
 #[pymethods]
 impl PyStat {
     #[staticmethod]
+    #[pyo3(signature=(*,missing="error"))]
+    fn count_points(missing: &str) -> PyResult<Self> {
+        let native = match missing {
+            "error" => Stat::count_points(),
+            "omit_null" => Stat::count_points().omit_null().map_err(native_error)?,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "missing must be 'error' or 'omit_null'",
+                ))
+            }
+        };
+        Ok(Self {
+            native,
+            roots: Vec::new(),
+        })
+    }
+
+    #[staticmethod]
+    fn unique_rows() -> Self {
+        Self {
+            native: Stat::unique_rows(),
+            roots: Vec::new(),
+        }
+    }
+
+    #[staticmethod]
     fn function(
         outputs: Vec<PyRef<'_, PyStatField>>,
         function: &Bound<'_, PyAny>,

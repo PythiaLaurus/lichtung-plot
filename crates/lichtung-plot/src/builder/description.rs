@@ -2512,6 +2512,7 @@ impl PlotDescription {
                         layer.clip = clip.clone();
                     }
                     layer.domain_use = options.domain;
+                    layer.refresh_stat();
                     if transfer.is_none() {
                         path_text::bind_layer(self, layer)?;
                     }

@@ -1368,6 +1368,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             declaration: decl_ref,
             reference: selected_ref,
             member_key: tag.member_key.clone(),
+            source_members: None,
             source_rows,
             data_position,
             draw_order: 0,

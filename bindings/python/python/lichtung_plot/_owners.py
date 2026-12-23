@@ -1584,6 +1584,8 @@ class Plot(_Handle):
         content: Layer | Element | Sequence[Element] | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
         *,
         stat: Stat | None = None,
+        weights: object | None = None,
+        compare_key: object | None = None,
         data: object | None = None,
         x: object | None = None,
         y: object | None = None,
@@ -1608,11 +1610,11 @@ class Plot(_Handle):
     ) -> _H:
         """Append one layer. Elements supplied together share their data and computation."""
         def prepare() -> Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement:
-            supplied = any(v is not None for v in (stat, data, x, y, group, hue, source_rows))
+            supplied = any(v is not None for v in (stat, data, x, y, group, hue, source_rows, weights, compare_key))
             if isinstance(content, Sequence) or (isinstance(content, Element) and supplied):
                 return Layer(
                     content, stat=stat, data=data, x=x, y=y, group=group,
-                    hue=hue, source_rows=source_rows,
+                    hue=hue, source_rows=source_rows, weights=weights, compare_key=compare_key,
                 )
             if supplied:
                 raise TypeError("add() data and stat keywords require an Element or a sequence of Elements")
@@ -3891,7 +3893,7 @@ class Waterfall(
 
 
 class Drawing(
-    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
+    _StatResult, _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
     _CategoricalScale, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):

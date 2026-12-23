@@ -1,6 +1,7 @@
 //! Typed selections from a layer's statistical result.
 
 use super::{AuthoredLayer, Element, ElementKind};
+use crate::scales::{ColorChannel, SizeScale};
 use crate::{
     data::{AxisValues, DataPayload, DataRole, DataValueType},
     stats::{Stat, StatField, StatResult},
@@ -22,14 +23,20 @@ pub fn after_stat(field: impl Into<StatField>) -> MappingExpression {
 }
 
 /// An element's mapping of one coordinate to a producer output.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ElementMapping {
     target: DataRole,
     expression: MappingExpression,
+    size: Option<Box<SizeScale>>,
 }
 
 impl ElementMapping {
-    /// Coordinate populated by the expression.
+    /// Point-size scale supplied with an explicit size mapping.
+    pub fn size_scale(&self) -> Option<&SizeScale> {
+        self.size.as_deref()
+    }
+
+    /// Role populated by the expression.
     pub const fn target(&self) -> DataRole {
         self.target
     }
@@ -52,7 +59,7 @@ macro_rules! setters {
         #[doc = concat!("Populate `",stringify!($method),"` from a typed expression.")]
         #[must_use]
         pub fn $method(self, expression:MappingExpression) -> Self {
-            self.map_coordinate(DataRole::$role,expression)
+            self.map_role(DataRole::$role,expression,None)
         }
     )+};
 }
@@ -65,13 +72,38 @@ impl Element {
         &self.mappings
     }
 
-    fn map_coordinate(mut self, target: DataRole, expression: MappingExpression) -> Self {
+    /// Train marker size on a numeric output of this layer's producer.
+    #[must_use]
+    pub fn point_size(self, expression: MappingExpression, scale: SizeScale) -> Self {
+        self.map_role(DataRole::PointSize, expression, Some(Box::new(scale)))
+    }
+
+    fn map_role(
+        mut self,
+        target: DataRole,
+        expression: MappingExpression,
+        size: Option<Box<SizeScale>>,
+    ) -> Self {
+        let next = ElementMapping {
+            target,
+            expression,
+            size,
+        };
         if let Some(mapping) = self.mappings.iter_mut().find(|m| m.target == target) {
-            mapping.expression = expression;
+            *mapping = next;
         } else {
-            self.mappings.push(ElementMapping { target, expression });
+            self.mappings.push(next);
         }
         self
+    }
+
+    fn coordinate(&self, stat: &Stat, target: DataRole) -> Option<StatField> {
+        self.mappings
+            .iter()
+            .find(|m| m.target == target)
+            .and_then(ElementMapping::stat_field)
+            .cloned()
+            .or_else(|| stat.coordinate(target))
     }
 
     fn required_roles(&self) -> Result<&'static [DataRole]> {
@@ -95,10 +127,17 @@ impl Element {
         for mapping in &self.mappings {
             let MappingExpression::Stat(field) = &mapping.expression;
             let target = mapping.target;
-            if !required.contains(&target) {
+            let size =
+                target == DataRole::PointSize && matches!(self.kind, ElementKind::Point { .. });
+            if !size && !required.contains(&target) {
                 return Err(Error::Data(
                     format!("{} is not a coordinate of this element", target.as_str()).into(),
                 ));
+            }
+            // Built-in roles can be bound after the producer. A final
+            // validation at attachment resolves every remaining selection.
+            if !complete && stat.may_bind(field) {
+                continue;
             }
             let output = stat
                 .outputs()
@@ -147,7 +186,7 @@ impl Element {
         }
         if complete {
             for &role in required {
-                if !self.mappings.iter().any(|m| m.target == role) {
+                if self.coordinate(stat, role).is_none() {
                     return Err(Error::Data(
                         format!(
                             "statistical element requires an output mapping for {}",
@@ -177,6 +216,14 @@ impl AuthoredLayer {
         Ok(())
     }
 
+    /// Source row editing is only valid for an actual representative.
+    pub(crate) fn original_record(&self, row: usize) -> Option<usize> {
+        match &self.mapped_result {
+            None => Some(row),
+            Some(result) => result.representative_slots()?.get(row).copied(),
+        }
+    }
+
     /// Inspect measured output types before computing any observations. An
     /// input column with the same role is not necessarily in the same units.
     pub(crate) fn stat_coordinates(
@@ -189,14 +236,19 @@ impl AuthoredLayer {
                 self.elements
                     .iter()
                     .filter(|element| element.visible != Some(false))
-                    .flat_map(|element| &element.mappings)
-                    .filter_map(move |mapping| {
-                        let field = mapping.stat_field()?;
-                        let output = producer
-                            .outputs()
+                    .flat_map(move |element| {
+                        element
+                            .required_roles()
+                            .unwrap_or_default()
                             .iter()
-                            .find(|info| &info.field() == field)?;
-                        Some((usize::from(mapping.target != DataRole::X), output))
+                            .filter_map(move |&role| {
+                                let field = element.coordinate(producer, role)?;
+                                let output = producer
+                                    .outputs()
+                                    .iter()
+                                    .find(|info| info.field() == field)?;
+                                Some((usize::from(role != DataRole::X), output))
+                            })
                     })
             })
     }
@@ -233,15 +285,18 @@ impl AuthoredLayer {
         &self,
         element: &Element,
         result: &StatResult,
-        first: usize,
+        first: Option<usize>,
     ) -> Result<Self> {
         let mut mapped = self.closed_bindings();
         mapped.name.clone_from(&self.name);
         mapped.stat = None;
+        mapped.mapped_result = Some(result.clone());
         let mut bound = element.try_snapshot()?;
         bound.mappings.clear();
         mapped.elements.push(bound);
-        mapped.source_rows = None;
+        mapped.source_rows = result.domains()[0].source_rows().cloned();
+        mapped.weights = None;
+        mapped.compare_key = None;
         mapped.overlay_row_mask = None;
         mapped.x = None;
         mapped.y = None;
@@ -255,10 +310,23 @@ impl AuthoredLayer {
         mapped.arc_radius = None;
         mapped.arc_start = None;
         mapped.arc_end = None;
-        for mapping in &element.mappings {
-            let MappingExpression::Stat(field) = &mapping.expression;
-            let col = axis_value(result.values(field)?)?;
-            match mapping.target {
+        let stat = self.stat.as_ref().expect("statistical mapping");
+        if !stat.is_function() {
+            mapped.bind_point_keys(result)?;
+        }
+        for &role in element.required_roles()? {
+            let field = element
+                .coordinate(stat, role)
+                .expect("validated coordinate");
+            let col = axis_value(result.values(&field)?)?;
+            if field == StatField::CountPoints(crate::stats::CountPointsField::Prop) {
+                mapped.validate_numeric_mapping(
+                    role,
+                    &field,
+                    col.as_numeric().expect("numeric share"),
+                )?;
+            }
+            match role {
                 DataRole::X => mapped.x = Some(col),
                 DataRole::Y => mapped.y = Some(col),
                 DataRole::Lower => mapped.lower = col.as_numeric().cloned(),
@@ -269,13 +337,127 @@ impl AuthoredLayer {
         // Partition keys are constant over the invocation. No observation-level
         // input may be paired with an output by accidental equality of lengths.
         let count = mapped.x.as_ref().expect("validated x mapping").len();
-        if mapped.hue.is_some() || mapped.group.is_some() {
+        if let Some(first) = first.filter(|_| mapped.hue.is_some() || mapped.group.is_some()) {
             let keys = crate::data::source::collect_source((0..count).map(|_| Ok(first)))?;
             mapped.hue = self.hue.as_ref().map(|v| v.select(&keys)).transpose()?;
             mapped.group = self.group.as_ref().map(|v| v.select(&keys)).transpose()?;
         }
+        mapped.bind_point_size(stat, element, result)?;
         mapped.validate_alignment()?;
         Ok(mapped)
+    }
+
+    fn validate_numeric_mapping(
+        &self,
+        role: DataRole,
+        field: &StatField,
+        data: &crate::NumericValues,
+    ) -> Result<()> {
+        if let Some(row) = data
+            .iter()
+            .position(|value| value.is_none_or(|n| !n.is_finite()))
+        {
+            let group = self
+                .group
+                .as_ref()
+                .or(self.hue.as_ref())
+                .and_then(|v| v.key_at(row));
+            return Err(Error::Data(
+                format!(
+                    "{}: {} undefined for group {group:?}, result row {row}",
+                    role.as_str(),
+                    field.name()
+                )
+                .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn bind_point_size(
+        &mut self,
+        stat: &Stat,
+        element: &Element,
+        result: &StatResult,
+    ) -> Result<()> {
+        if let Some(mapping) = element
+            .mappings
+            .iter()
+            .find(|m| m.target == DataRole::PointSize)
+        {
+            let field = mapping.stat_field().expect("size selection");
+            let numbers = axis_value(result.values(field)?)?;
+            let data = numbers
+                .as_numeric()
+                .ok_or_else(|| Error::Data("point_size requires numeric data".into()))?;
+            self.validate_numeric_mapping(DataRole::PointSize, field, data)?;
+            let scale = mapping.size_scale().expect("size scale");
+            let values = if let Some(target) = scale.get_domain_unit() {
+                data.converted(target)?
+            } else {
+                data.clone()
+            };
+            self.point_size = Some((values, scale.clone()));
+        } else if stat.is_count()
+            && matches!(element.kind, ElementKind::Point { .. })
+            && self.point_size.is_none()
+        {
+            let DataPayload::Numeric(mass) =
+                result.values(crate::stats::CountPointsField::WeightSum)?
+            else {
+                unreachable!()
+            };
+            let max = mass.iter().flatten().fold(0., f64::max);
+            let scale = SizeScale::area(0., SizeScale::default().radius_range().1)?
+                .domain(0., if max > 0. { max } else { 1. })?;
+            self.point_size = Some((mass.clone(), scale));
+        }
+        Ok(())
+    }
+
+    fn bind_point_keys(&mut self, result: &StatResult) -> Result<()> {
+        let slots = result.point_key_slots().expect("point cells");
+        // Preserve the original label projection, even when a panel
+        // contains only one of several distinct keys with the same text.
+        for keys in [&mut self.hue, &mut self.group].into_iter().flatten() {
+            *keys = keys.select(slots)?;
+        }
+        if let Some(channel) = &mut self.point_color {
+            match channel {
+                ColorChannel::Numeric { values, .. } => {
+                    *values = numeric_result(result, DataRole::PointColor)?;
+                }
+                ColorChannel::Categorical(values) => {
+                    *values = values.select(slots)?;
+                }
+                ColorChannel::Literal(colors) => {
+                    *colors =
+                        crate::data::source::collect_source(slots.iter().map(|&i| Ok(colors[i])))?;
+                }
+                ColorChannel::Components { values, .. } => {
+                    for v in values {
+                        *v = v.select(slots)?;
+                    }
+                }
+                ColorChannel::Fixed(_) => {}
+            }
+        }
+        if let Some((v, _)) = &mut self.point_size {
+            *v = numeric_result(result, DataRole::PointSize)?;
+        }
+        if let Some((v, _)) = &mut self.line_width {
+            *v = numeric_result(result, DataRole::LineWidth)?;
+        }
+        Ok(())
+    }
+}
+
+fn numeric_result(result: &StatResult, role: DataRole) -> Result<crate::NumericValues> {
+    match result.values(role)? {
+        DataPayload::Numeric(values) => Ok(values.clone()),
+        _ => Err(Error::Data(
+            format!("expected numeric output for {}", role.as_str()).into(),
+        )),
     }
 }
 

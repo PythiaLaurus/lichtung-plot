@@ -9633,6 +9633,9 @@
             "kind": {
               "const": "point"
             },
+            "mappings": {
+              "$ref": "#/$defs/StatisticalMappings"
+            },
             "name": {
               "type": "string"
             },
@@ -9737,6 +9740,9 @@
             },
             "kind": {
               "const": "line"
+            },
+            "mappings": {
+              "$ref": "#/$defs/StatisticalMappings"
             },
             "name": {
               "type": "string"
@@ -10774,6 +10780,9 @@
                 "$ref": "#/$defs/f64"
               },
               "type": "array"
+            },
+            "mappings": {
+              "$ref": "#/$defs/StatisticalMappings"
             },
             "name": {
               "type": "string"
@@ -27232,6 +27241,33 @@
                   "clip": {
                     "$ref": "#/$defs/DataClip"
                   },
+                  "compare_key": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "compare_key_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
+                  "compare_key_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "compare_key_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
                   "continuous_color_scale": {
                     "$ref": "#/$defs/ContinuousColorScale"
                   },
@@ -27458,6 +27494,40 @@
                   "split_col": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "stat": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "count_points"
+                          },
+                          "missing": {
+                            "enum": [
+                              "error",
+                              "omit_null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "unique_rows"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
                   "text": {
                     "$ref": "#/$defs/VectorReference"
                   },
@@ -27467,6 +27537,9 @@
                   },
                   "visible": {
                     "type": "boolean"
+                  },
+                  "weights": {
+                    "$ref": "#/$defs/VectorReference"
                   },
                   "x": {
                     "$ref": "#/$defs/VectorReference"
@@ -55731,6 +55804,33 @@
                   "clip": {
                     "$ref": "#/$defs/DataClip"
                   },
+                  "compare_key": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "compare_key_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
+                  "compare_key_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "compare_key_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
                   "continuous_color_scale": {
                     "$ref": "#/$defs/ContinuousColorScale"
                   },
@@ -55957,6 +56057,40 @@
                   "split_col": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "stat": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "count_points"
+                          },
+                          "missing": {
+                            "enum": [
+                              "error",
+                              "omit_null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "unique_rows"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
                   "text": {
                     "$ref": "#/$defs/VectorReference"
                   },
@@ -55966,6 +56100,9 @@
                   },
                   "visible": {
                     "type": "boolean"
+                  },
+                  "weights": {
+                    "$ref": "#/$defs/VectorReference"
                   },
                   "x": {
                     "$ref": "#/$defs/VectorReference"
@@ -75267,6 +75404,33 @@
             "clip": {
               "$ref": "#/$defs/DataClip"
             },
+            "compare_key": {
+              "$ref": "#/$defs/VectorReference"
+            },
+            "compare_key_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
+            "compare_key_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "compare_key_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            },
             "continuous_color_scale": {
               "$ref": "#/$defs/ContinuousColorScale"
             },
@@ -75595,6 +75759,40 @@
             "split_col": {
               "$ref": "#/$defs/VectorReference"
             },
+            "stat": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "count_points"
+                    },
+                    "missing": {
+                      "enum": [
+                        "error",
+                        "omit_null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "unique_rows"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
             "text": {
               "$ref": "#/$defs/VectorReference"
             },
@@ -75604,6 +75802,9 @@
             },
             "visible": {
               "type": "boolean"
+            },
+            "weights": {
+              "$ref": "#/$defs/VectorReference"
             },
             "x": {
               "$ref": "#/$defs/VectorReference"
@@ -75981,6 +76182,173 @@
           "type": "object"
         }
       ]
+    },
+    "StatisticalMappings": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "after_stat": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
+                          "y",
+                          "hue",
+                          "group",
+                          "count",
+                          "weight_sum",
+                          "prop"
+                        ]
+                      },
+                      "kind": {
+                        "const": "count_points"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "count_points",
+                          "unique_rows"
+                        ]
+                      },
+                      "role": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "role"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "target": {
+                "enum": [
+                  "x",
+                  "y",
+                  "lower",
+                  "upper"
+                ]
+              }
+            },
+            "required": [
+              "target",
+              "after_stat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "after_stat": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
+                          "y",
+                          "hue",
+                          "group",
+                          "count",
+                          "weight_sum",
+                          "prop"
+                        ]
+                      },
+                      "kind": {
+                        "const": "count_points"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "count_points",
+                          "unique_rows"
+                        ]
+                      },
+                      "role": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "role"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "scale": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "items": {
+                      "$ref": "#/$defs/f64"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "domain_equivalency": {
+                    "$ref": "#/$defs/Equivalency"
+                  },
+                  "domain_unit": {
+                    "$ref": "#/$defs/ScientificUnit"
+                  },
+                  "mode": {
+                    "enum": [
+                      "area",
+                      "radius"
+                    ]
+                  },
+                  "range": {
+                    "items": {
+                      "$ref": "#/$defs/f64"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "target": {
+                "const": "point_size"
+              }
+            },
+            "required": [
+              "target",
+              "after_stat",
+              "scale"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "type": "array"
     },
     "String": {
       "type": "string"

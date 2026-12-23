@@ -40,6 +40,23 @@ unit = "day"
 
 def cases():
     """(name, declaration, schema accepts, read accepts, check succeeds)."""
+    point_input = NAMED + '''
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+x={binding="data",key="day"}
+y={binding="data",key="rain_mm"}
+source_rows={binding="data",key="id"}
+'''
+    counted = point_input + '''
+stat={kind="count_points",missing="omit_null"}
+weights={binding="data",key="rain_mm"}
+elements=[{kind="point",mappings=[{target="point_size",after_stat={kind="count_points",field="prop"},scale={mode="area",range=[0.0,9.0],domain=[0.0,1.0]}}]}]
+'''
     mapped = NAMED + """
 [faceted]
 layout="row"
@@ -793,6 +810,19 @@ axes.x.time_generation = {kind="calendar", unit="day", format={kind="concise"}}
          NAMED + '\n[plot]\nkind = "line"\ninput.xy = {binding="data", x="day", y="rain_mm"}\n'
          + '[[plot.guides]]\nhorizontal = 3.0\npattern = { dashes = [4.0, 2.0, 1.0], offset = -1.0, unit = "line_width" }\n',
          True, True, True),
+        ("coincident-point-share", counted, True, True, True),
+        ("retained-observation-key", point_input + '''
+stat={kind="unique_rows"}
+compare_key={binding="data",key="site"}
+compare_key_type="category"
+elements=[{kind="point",mappings=[{target="x",after_stat={kind="unique_rows",role="x"}}]}]
+''', True, True, True),
+        ("point-mapping-foreign-producer",
+         counted.replace('stat={kind="count_points",missing="omit_null"}', 'stat={kind="unique_rows"}'),
+         True, False, False),
+        ("point-mapping-ambiguous-field",
+         counted.replace('field="prop"', 'field="prop",role="x"'),
+         False, False, False),
         ("authored-layer-table-bound", '''
 [bindings.layer_0_data]
 path="measurements.csv"

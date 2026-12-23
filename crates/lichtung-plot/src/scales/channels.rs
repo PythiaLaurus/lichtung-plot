@@ -316,9 +316,17 @@ impl Default for SizeScale {
 }
 
 impl SizeScale {
-    /// Map values linearly to marker area between `min_radius` and `max_radius` CSS px (`0 < min <= max`).
+    /// Map values linearly to marker area between the given CSS pixel radii.
+    /// The minimum may be zero (no ink); the maximum must be positive.
     pub fn area(min_radius: f64, max_radius: f64) -> Result<Self> {
-        validate_positive_range(min_radius, max_radius, "size scale radius range")?;
+        if !min_radius.is_finite()
+            || !max_radius.is_finite()
+            || min_radius < 0.
+            || max_radius <= 0.
+            || min_radius > max_radius
+        {
+            return Err(Error::Data(format!("area scale radii require finite 0 <= min <= max and max > 0; got ({min_radius}, {max_radius})").into()));
+        }
         Ok(Self {
             mode: SizeMode::Area,
             radius_range: (min_radius, max_radius),

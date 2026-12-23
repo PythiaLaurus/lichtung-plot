@@ -14,8 +14,8 @@ use pyo3::{exceptions::PyTypeError, prelude::*};
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
-struct PyMappingExpression {
-    native: MappingExpression,
+pub(super) struct PyMappingExpression {
+    pub(super) native: MappingExpression,
 }
 
 #[pymethods]
@@ -57,6 +57,15 @@ impl PyElementMapping {
             native: self.native.expression().clone(),
         }
     }
+    #[getter]
+    fn size_scale(&self) -> Option<crate::values::numeric::coords::PySizeScale> {
+        self.native
+            .size_scale()
+            .map(|scale| crate::values::numeric::coords::PySizeScale {
+                native: scale.clone(),
+            })
+    }
+
     #[getter]
     fn stat_field(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native

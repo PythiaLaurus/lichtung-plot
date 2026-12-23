@@ -148,13 +148,15 @@ impl<'a> ElementCallbacks<'a> {
         stat: &lichtung_plot::stats::Stat,
     ) -> PyResult<CallbackRoots> {
         let mut pins = Vec::new();
-        self.pin(py, &ElementCallback::Stat(stat.clone()), &mut pins)?;
+        if stat.is_function() {
+            self.pin(py, &ElementCallback::Stat(stat.clone()), &mut pins)?;
+        }
         Ok(pins)
     }
 
     pub(crate) fn layer(&self, py: Python<'_>, layer: &Layer) -> PyResult<CallbackRoots> {
         let mut pins = Vec::new();
-        if let Some(stat) = layer.get_stat() {
+        if let Some(stat) = layer.get_stat().filter(|v| v.is_function()) {
             self.pin(py, &ElementCallback::Stat(stat.clone()), &mut pins)?;
         }
         self.bindings(py, layer.binding_colors(), &mut pins)?;

@@ -42,6 +42,10 @@ fields!(BinField {
     Frequency => "frequency", Percent => "percent", Density => "density",
 });
 
+fields!(CountPointsField {
+    X=>"x",Y=>"y",Hue=>"hue",Group=>"group",Count=>"count",WeightSum=>"weight_sum",Prop=>"prop",
+});
+
 fields!(DensityField {
     X => "x", Density => "density", Group => "group", Hue => "hue",
 });
@@ -64,6 +68,8 @@ fields!(WaterfallField {
 pub enum StatField {
     /// An actual histogram/bin field.
     Bin(BinField),
+    /// Output of a coincident-point count.
+    CountPoints(CountPointsField),
     /// Actual one-dimensional density field.
     Density(DensityField),
     /// Actual prediction field from one fitted model.
@@ -87,6 +93,12 @@ impl From<DataRole> for StatField {
 impl From<BinField> for StatField {
     fn from(value: BinField) -> Self {
         Self::Bin(value)
+    }
+}
+
+impl From<CountPointsField> for StatField {
+    fn from(value: CountPointsField) -> Self {
+        Self::CountPoints(value)
     }
 }
 
@@ -119,6 +131,7 @@ impl StatField {
     pub fn name(&self) -> &str {
         match self {
             Self::Bin(field) => field.name(),
+            Self::CountPoints(field) => field.name(),
             Self::Density(field) => field.name(),
             Self::Fit(field) => field.name(),
             Self::Summary(field) => field.name(),
@@ -146,6 +159,19 @@ impl StatFieldInfo {
 }
 
 impl StatFieldInfo<()> {
+    pub(super) fn builtin(
+        field: StatField,
+        value_type: DataValueType,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        Self {
+            field,
+            value_type,
+            unit: unit.cloned(),
+            domain: (),
+        }
+    }
+
     pub(super) fn declared(field: StatField) -> Result<Self> {
         let declaration = field.custom()?;
         Ok(Self {
@@ -306,7 +332,14 @@ pub(crate) fn nullable_column(
 }
 
 #[derive(Debug)]
+struct PointCells {
+    first_slots: Vec<usize>,
+    retains_rows: bool,
+}
+
+#[derive(Debug)]
 struct StatData {
+    point_cells: Option<PointCells>,
     fields: Vec<StatFieldInfo>,
     values: Vec<DataPayload>,
     domains: ResultDomains,
@@ -469,6 +502,7 @@ impl StatResult {
             }
         }
         Ok(Self(crate::data::source::source_arc(StatData {
+            point_cells: None,
             fields,
             values,
             domains,
@@ -477,6 +511,30 @@ impl StatResult {
 
     pub(crate) fn result_domains(&self) -> &ResultDomains {
         &self.0.domains
+    }
+
+    pub(super) fn with_point_cells(mut self, first_slots: Vec<usize>, retains_rows: bool) -> Self {
+        Arc::get_mut(&mut self.0).expect("new result").point_cells = Some(PointCells {
+            first_slots,
+            retains_rows,
+        });
+        self
+    }
+
+    // All members agree on the original visual keys. Aggregates can
+    // project those keys without granting edit rights to the first row.
+    pub(crate) fn point_key_slots(&self) -> Option<&[usize]> {
+        Some(&self.0.point_cells.as_ref()?.first_slots)
+    }
+
+    /// Logical input slots of the retained records, in result order.
+    /// Aggregates and generated values have no representative observation.
+    pub fn representative_slots(&self) -> Option<&[usize]> {
+        self.0
+            .point_cells
+            .as_ref()
+            .filter(|cells| cells.retains_rows)
+            .map(|cells| cells.first_slots.as_slice())
     }
 
     /// Actual output field descriptions, in producer order.

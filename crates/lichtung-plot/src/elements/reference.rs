@@ -859,7 +859,7 @@ impl Layer {
     /// Attach a statistical producer. The element mappings must select its own fields.
     pub fn stat(mut self, stat: crate::stats::Stat) -> Result<Self> {
         let layer = self.authored_mut()?;
-        layer.stat = Some(stat);
+        layer.stat = Some(stat.bound_to(layer));
         layer.validate_mappings(false)?;
         Ok(self)
     }
@@ -976,6 +976,25 @@ impl Layer {
         check_layer_len(layer.row_count(), vals.len(), "y")?;
         layer.y = Some(vals);
         layer.bump_role(crate::data::DataRole::Y);
+        Ok(self)
+    }
+
+    /// Per-row mass. Coincident counts sum weights; unique records compare them.
+    pub fn weights(mut self, values: crate::NumericValues) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), values.len(), "weights")?;
+        layer.weights = Some(values);
+        layer.bump_role(crate::data::DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Additional comparison column for unique rows, independent of display style.
+    pub fn compare_key(mut self, values: impl Into<crate::data::AxisValues>) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        let values = values.into();
+        check_layer_len(layer.row_count(), values.len(), "compare_key")?;
+        layer.compare_key = Some(values);
+        layer.bump_role(crate::data::DataRole::CompareKey);
         Ok(self)
     }
 
@@ -1298,6 +1317,7 @@ impl Layer {
                     }
                     a.split = None;
                     a.split_col = None;
+                    a.refresh_stat();
                 }
                 Ok(*a)
             }
@@ -1595,6 +1615,7 @@ impl ElementSnapshot {
                         }
                         base.split = None;
                         base.split_col = None;
+                        base.refresh_stat();
                         base.from_read_element = true;
                         base
                     } else {

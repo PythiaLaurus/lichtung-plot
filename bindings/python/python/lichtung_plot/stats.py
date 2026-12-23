@@ -36,6 +36,16 @@ from ._native import (
     FitDiagnostics,
 )
 
+class CountPointsField(_Enum):
+    X = "x"
+    Y = "y"
+    HUE = "hue"
+    GROUP = "group"
+    COUNT = "count"
+    WEIGHT_SUM = "weight_sum"
+    PROP = "prop"
+
+
 class BinField(_Enum):
     LOWER = "lower"
     UPPER = "upper"
@@ -87,7 +97,7 @@ class Kernel(_Enum):
     UNIFORM = "uniform"
 
 
-StatFieldRef: _TypeAlias = StatField | BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
+StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
 ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
@@ -110,6 +120,7 @@ __all__ = [
     "FitDiagnostics",
 
     "BinField",
+    "CountPointsField",
     "Stat",
     "StatGroup",
     "StatField",

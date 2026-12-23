@@ -192,6 +192,29 @@ fn push_plot_channel_blocks<'a>(
     }
 }
 
+fn push_registered_channels<'a>(
+    blocks: &mut Vec<(f64, Option<&'a crate::Text>)>,
+    source: &'a PlotDescription,
+    registered: &PlotRegistration<'_>,
+    overlay: bool,
+) {
+    let rows = registered
+        .scope
+        .rows
+        .selected()
+        .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots));
+    let prepared = registered
+        .scope
+        .scales
+        .categorical_channel(
+            crate::elements::LayerSlot::Primary,
+            ScaleChannel::PointColor,
+            None,
+        )
+        .map(Arc::as_ref);
+    push_plot_channel_blocks(blocks, source, overlay, rows, prepared);
+}
+
 // Inset estimates precede the scientific projection. Retain the authored
 // title for the perpendicular intrinsic; the actual stack uses fitted plans.
 fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<&'a crate::Text>)> {
@@ -205,21 +228,7 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
         return blocks;
     }
     if source.payload.primary_present {
-        let rows = registered
-            .scope
-            .rows
-            .selected()
-            .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots));
-        let prepared = registered
-            .scope
-            .scales
-            .categorical_channel(
-                crate::elements::LayerSlot::Primary,
-                ScaleChannel::PointColor,
-                None,
-            )
-            .map(Arc::as_ref);
-        push_plot_channel_blocks(&mut blocks, source, false, rows, prepared);
+        push_registered_channels(&mut blocks, source, registered, false);
     }
     for entry in source.added_layers_spec() {
         let content = &entry.content;
@@ -238,28 +247,25 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
                             entry.slot,
                         )
                     {
-                        let rows = overlay
-                            .registration
-                            .scope
-                            .rows
-                            .selected()
-                            .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots));
-                        let prepared = overlay
-                            .registration
-                            .scope
-                            .scales
-                            .categorical_channel(
-                                crate::elements::LayerSlot::Primary,
-                                ScaleChannel::PointColor,
-                                None,
-                            )
-                            .map(Arc::as_ref);
-                        push_plot_channel_blocks(&mut blocks, &sci.source, true, rows, prepared);
+                        push_registered_channels(
+                            &mut blocks,
+                            &sci.source,
+                            &overlay.registration,
+                            true,
+                        );
                     }
                 }
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
-                if layer.point_size.is_some() {
+                let Some(guides) = crate::orchestrator::scientific_overlay::stat::guides(
+                    &registered.scientific_overlays,
+                    entry.slot,
+                    layer,
+                ) else {
+                    continue;
+                };
+                let layer = guides.layer;
+                for _ in guides.sizes() {
                     blocks.push((Kind::Size.estimated_height(), None));
                 }
                 if layer.line_width.is_some() {
@@ -535,8 +541,16 @@ pub(crate) fn collect_channel_guide_census_texts(
                 }
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
+                let Some(guides) = crate::orchestrator::scientific_overlay::stat::guides(
+                    &registered.scientific_overlays,
+                    entry.slot,
+                    layer,
+                ) else {
+                    continue;
+                };
                 let root = PanelPath::root();
-                if let Some((vals, _)) = layer.point_size.as_ref() {
+                let layer = guides.layer;
+                for (vals, _) in guides.sizes() {
                     push(ChannelText::Literal(vals.name()), GUIDE_NUMERIC_ALPHABET)?;
                 }
                 if let Some((vals, _)) = layer.line_width.as_ref() {
@@ -3812,6 +3826,13 @@ fn emit_channel_guides(
                 )?;
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
+                let Some(guides) = crate::orchestrator::scientific_overlay::stat::guides(
+                    &host_registered.scientific_overlays,
+                    entry.slot,
+                    layer,
+                ) else {
+                    continue;
+                };
                 let mut child_owner = host_binding.owner.try_copy()?;
                 child_owner.layer_slot = crate::elements::LayerSlot::Added(entry.slot);
                 let child_binding = NumericBinding {
@@ -3823,7 +3844,7 @@ fn emit_channel_guides(
                     host,
                     &host_registered.scope.scales,
                     crate::elements::LayerSlot::Added(entry.slot),
-                    layer,
+                    guides,
                     root_height,
                     &mut layout_cursor,
                     &mut seen_full,
@@ -3883,6 +3904,7 @@ fn emit_plot_source_channel_guides(
                 vec![fmt],
             ) {
                 emit_size_guide_block(
+                    ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointSize),
                     &title,
                     size_scale,
                     domain,
@@ -4125,7 +4147,7 @@ fn emit_authored_layer_channel_guides(
     host: &PlotDescription,
     host_scales: &crate::orchestrator::registration::EffectiveScaleOverrides,
     slot: crate::elements::LayerSlot,
-    layer: &crate::elements::scene::AuthoredLayer,
+    guides: crate::orchestrator::scientific_overlay::stat::GuideViews<'_>,
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,
     seen_full: &mut Vec<EmittedFullGuide>,
@@ -4135,7 +4157,8 @@ fn emit_authored_layer_channel_guides(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    if let Some((values, size_scale)) = layer.point_size.as_ref() {
+    let layer = guides.layer;
+    for (index, (values, size_scale)) in guides.sizes().enumerate() {
         let domain = host_scales
             .numeric_domain(slot, ScaleChannel::PointSize, None)
             .or_else(|| size_scale.get_domain())
@@ -4151,7 +4174,13 @@ fn emit_authored_layer_channel_guides(
             vec![title.try_copy()?],
             vec![None],
         ) {
+            let guide = ScaleGuide::new(slot, ScaleChannel::PointSize);
             emit_size_guide_block(
+                if index == 0 {
+                    guide
+                } else {
+                    guide.component(index)
+                },
                 &title,
                 size_scale,
                 domain,
@@ -4345,6 +4374,7 @@ fn emit_authored_layer_channel_guides(
     reason = "renders one bubble size guide block"
 )]
 fn emit_size_guide_block(
+    guide: ScaleGuide,
     title: &crate::Text,
     size_scale: &crate::scales::SizeScale,
     domain: (f64, f64),
@@ -4359,7 +4389,7 @@ fn emit_size_guide_block(
     let (base_x, numbers, key) = layout_cursor.start_block(
         title,
         Key::Size(size_scale, domain, &reps),
-        ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointSize),
+        guide,
         request,
         scope,
         snap,
@@ -4382,8 +4412,10 @@ fn emit_size_guide_block(
             outline: None,
             shape: crate::style::PointShape::Circle,
         };
-        snap.unclipped_points
-            .push((Point2D::new(base_x + max_r, cy), p_style));
+        if r > 0.0 {
+            snap.unclipped_points
+                .push((Point2D::new(base_x + max_r, cy), p_style));
+        }
         if let Some(placed) = label {
             snap.push_guide_text(
                 numbers.guide.number(index),

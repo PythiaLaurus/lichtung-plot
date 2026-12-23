@@ -486,6 +486,27 @@ impl<'source> LayerAdapter<'source> {
         Ok(self)
     }
 
+    /// Bind an extra column for exact row comparisons.
+    pub fn compare_key(
+        mut self,
+        input: impl crate::binding::AxisInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_axis(s, "layer compare_key"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.compare_key(vals)?;
+        Ok(self)
+    }
+
+    /// Bind the mass contribution of each observation.
+    pub fn weights(mut self, input: impl NumericInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer weights"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.weights(vals)?;
+        Ok(self)
+    }
+
     /// Bind categorical hue keys.
     pub fn hue(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());

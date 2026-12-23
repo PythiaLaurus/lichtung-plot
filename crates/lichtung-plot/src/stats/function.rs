@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{results::StatDomainInput, StatField, StatFieldInfo, StatResult};
+use super::{points::Reduction, results::StatDomainInput, StatField, StatFieldInfo, StatResult};
 use crate::{
     data::{
         source::{collect_source, reserve_source, source_arc},
@@ -21,18 +21,31 @@ type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync + std::pan
 #[derive(Clone)]
 pub struct Stat {
     outputs: Arc<[StatFieldInfo<()>]>,
-    compute: Arc<Compute>,
+    producer: Producer,
+}
+
+#[derive(Clone)]
+enum Producer {
+    Function(Arc<Compute>),
+    Points(Reduction),
 }
 
 impl PartialEq for Stat {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.compute, &other.compute)
+        match (&self.producer, &other.producer) {
+            (Producer::Function(a), Producer::Function(b)) => Arc::ptr_eq(a, b),
+            (Producer::Points(a), Producer::Points(b)) => a == b,
+            _ => false,
+        }
     }
 }
 impl Eq for Stat {}
 impl std::hash::Hash for Stat {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::ptr::hash(Arc::as_ptr(&self.compute).cast::<()>(), state);
+        match &self.producer {
+            Producer::Function(f) => std::ptr::hash(Arc::as_ptr(f).cast::<()>(), state),
+            Producer::Points(op) => op.hash(state),
+        }
     }
 }
 
@@ -45,6 +58,87 @@ impl std::fmt::Debug for Stat {
 }
 
 impl Stat {
+    /// Count rows at exactly coincident coordinates. The group share uses
+    /// the explicit group, then hue, then all selected rows in this panel.
+    pub fn count_points() -> Self {
+        Self::points(Reduction::Count { omit_null: false })
+    }
+
+    /// Keep the first complete record of each distinct set of bound values.
+    /// Explicit row IDs identify the observations and are never comparison keys.
+    pub fn unique_rows() -> Self {
+        Self::points(Reduction::Unique)
+    }
+
+    fn points(operation: Reduction) -> Self {
+        Self {
+            outputs: operation.outputs(None),
+            producer: Producer::Points(operation),
+        }
+    }
+
+    /// Skip null input rows jointly when counting points. Present non-finite
+    /// numbers and missing group keys still fail validation.
+    pub fn omit_null(mut self) -> Result<Self> {
+        let Producer::Points(Reduction::Count { omit_null }) = &mut self.producer else {
+            return Err(Error::Data("omit_null requires a point count".into()));
+        };
+        *omit_null = true;
+        Ok(self)
+    }
+
+    /// Whether this declaration contains a process-local computation.
+    pub fn is_function(&self) -> bool {
+        matches!(self.producer, Producer::Function(_))
+    }
+
+    pub(crate) fn builtin_name(&self) -> Option<&'static str> {
+        match self.producer {
+            Producer::Function(_) => None,
+            Producer::Points(Reduction::Unique) => Some("unique_rows"),
+            Producer::Points(Reduction::Count { .. }) => Some("count_points"),
+        }
+    }
+
+    pub(crate) fn omits_null(&self) -> bool {
+        matches!(
+            self.producer,
+            Producer::Points(Reduction::Count { omit_null: true })
+        )
+    }
+
+    pub(crate) fn is_count(&self) -> bool {
+        matches!(self.producer, Producer::Points(Reduction::Count { .. }))
+    }
+
+    pub(crate) fn may_bind(&self, field: &StatField) -> bool {
+        let Producer::Points(reduction) = self.producer else {
+            return false;
+        };
+        match field {
+            StatField::Original(role) => reduction.field(*role).as_ref() == Some(field),
+            StatField::CountPoints(
+                super::CountPointsField::Hue | super::CountPointsField::Group,
+            ) => self.is_count(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn coordinate(&self, role: DataRole) -> Option<StatField> {
+        match self.producer {
+            Producer::Function(_) => None,
+            Producer::Points(reduction) => reduction
+                .field(role)
+                .filter(|field| self.outputs.iter().any(|output| output.field() == *field)),
+        }
+    }
+
+    pub(crate) fn bound_to(mut self, layer: &AuthoredLayer) -> Self {
+        if let Producer::Points(reduction) = self.producer {
+            self.outputs = reduction.outputs(Some(layer));
+        }
+        self
+    }
     /// Declare a process-local computation. Each output must be a distinct
     /// author-defined field, also unique by name within this declaration.
     pub fn function(
@@ -75,7 +169,7 @@ impl Stat {
         }
         Ok(Self {
             outputs: outputs.into(),
-            compute: source_arc(compute)?,
+            producer: Producer::Function(source_arc(compute)?),
         })
     }
 
@@ -123,7 +217,7 @@ impl Stat {
         owner: &ElementRef,
         inputs: Vec<DataValue>,
         facet: Option<&crate::layout::FacetCell>,
-        mut consume: impl FnMut(usize, StatResult) -> Result<T>,
+        mut consume: impl FnMut(Option<usize>, StatResult) -> Result<T>,
     ) -> Result<Vec<T>> {
         layer.validate_alignment()?;
         let rows = layer.row_count().ok_or_else(|| {
@@ -141,6 +235,13 @@ impl Stat {
                 ));
             }
         }
+        let compute = match &self.producer {
+            Producer::Function(compute) => compute,
+            Producer::Points(op) => {
+                let result = op.compute(layer, owner, &inputs, rows, facet)?;
+                return Ok(vec![consume(None, result)?]);
+            }
+        };
         let sources: Arc<[DataValue]> = inputs.into();
         let groups = partition(layer, rows, facet)?;
         collect_source(groups.into_iter().map(|(key, slots)| {
@@ -153,14 +254,14 @@ impl Stat {
                 outputs: Arc::clone(&self.outputs),
                 call: InstanceId::new(),
             };
-            let result = operation::external(|| (self.compute)(&group))?;
+            let result = operation::external(|| compute(&group))?;
             operation::checkpoint()?;
             if !matches!(result.domains(),[actual] if actual.reference()==&domain) {
                 return Err(Error::Data(
                     "statistical result was not built for the current group".into(),
                 ));
             }
-            consume(group.slots[0], result)
+            consume(Some(group.slots[0]), result)
         }))
     }
 }

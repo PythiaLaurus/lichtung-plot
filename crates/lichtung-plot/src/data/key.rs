@@ -233,6 +233,29 @@ pub struct RawKeyValues {
 }
 
 impl RawKeyValues {
+    /// Project original keys into distinct display categories. Keys with
+    /// identical formatted text remain distinct in grouping and readback.
+    pub fn to_categories(&self) -> Result<crate::CategoryValues> {
+        let mut labels = std::collections::HashMap::new();
+        let mut used = std::collections::HashSet::new();
+        for (slot, key) in self.levels().iter().enumerate() {
+            crate::operation::check()?;
+            let base = crate::labels::format_raw_key_display(key);
+            let mut label = base.clone();
+            let mut suffix = slot + 1;
+            while !used.insert(label.clone()) {
+                label = format!("{base} #{suffix}");
+                suffix += 1;
+            }
+            labels.insert(key.clone(), label);
+        }
+        let projected = crate::data::source::collect_source(
+            self.iter()
+                .map(|key| Ok(key.map(|key| labels[key].clone()))),
+        )?;
+        crate::CategoryValues::nullable(self.name(), projected)?.with_raw_key_values(self.clone())
+    }
+
     /// Capture complete keys in original slot order.
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = RawKey>) -> Result<Self> {
         Self::nullable(name, values.into_iter().map(Some))

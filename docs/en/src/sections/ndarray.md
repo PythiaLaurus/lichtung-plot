@@ -171,6 +171,11 @@ The elements of `layer` select the output fields with `after_stat`. Use
 calculation, or `drawing.add(bound)?.render_with_results()` to read the
 values used for the marks.
 
+For coincident points, bind `.weights(2usize)?.stat(Stat::count_points())?`.
+To keep the first record for each distinct combination of coordinates and
+quality flag, use `.compare_key((qc.view(), present.view()))?.stat(Stat::unique_rows())?`.
+The representative slots follow the logical row order.
+
 ### Facets, marginals, matrices and insets
 
 Pass bound adapters directly to `Plot::facet_series(panels, layout)`. To mix

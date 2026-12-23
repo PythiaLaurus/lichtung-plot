@@ -242,7 +242,8 @@ def distribution_measurements() -> None:
     from lichtung_plot import Drawing, Element, Layer
     from lichtung_plot.elements import after_stat, MappingExpression, ElementMapping
     from lichtung_plot.data import DataRole, SourceMembers
-    from lichtung_plot.stats import Stat, StatField, StatFieldRef, StatResult
+    from lichtung_plot.stats import Stat, StatField, StatFieldRef, StatResult, CountPointsField
+    from lichtung_plot.scales import SizeScale
 
     position = StatField.numeric("position", unit="Hz")
     producer = Stat.function(
@@ -266,6 +267,17 @@ def distribution_measurements() -> None:
     assert_type(computed, tuple[StatResult, ...])
     assert_type(computed[0].members(position), tuple[SourceMembers | None, ...])
     computed[0].values("position")  # type: ignore[arg-type]
+    scale = SizeScale.area(0., 6., domain=(0., 1.))
+    counts = Element.point().point_size(after_stat(CountPointsField.PROP), scale=scale)
+    assert_type(counts.get_mappings()[0].size_scale, SizeScale | None)
+    point_table = dict(x=bins.bin_lower, y=bins.bin_upper, w=bins.bin_height)
+    figure = Drawing().add(counts, data=point_table, stat=Stat.count_points(missing="omit_null"),
+                           x="x", y="y", weights="w")
+    assert_type(figure.stat_result(), StatResult)
+    assert_type(figure.stat_result().representative_slots, tuple[int, ...] | None)
+    assert_type(figure.render_for_picking().elements[0].source_members, SourceMembers | None)
+    assert_type(Layer(Element.point(), stat=Stat.unique_rows(), data=point_table, x="x", y="y",
+                      compare_key="w").stat_result(), tuple[StatResult, ...])
 
 
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:

@@ -6286,6 +6286,7 @@ owner_api! {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Density),
+                NativePlot::Drawing(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Histogram(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Histogram),
                 NativePlot::Qq(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::ProbabilityPlot),
                 NativePlot::Regression(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Fit),

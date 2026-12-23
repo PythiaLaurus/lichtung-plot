@@ -4895,12 +4895,44 @@ fn emit_leaf_captured(
                                             .map(|(x, y)| {
                                                 crate::coordinates::DataPosition::new(x, y)
                                             });
-                                        let row_ref = resolved_id.map_or_else(
-                                            || decl_ref.row_slot(row_idx),
-                                            |id| decl_ref.row_id(id),
-                                        );
-                                        let row_sr = resolved_id
-                                            .and_then(|id| crate::data::SourceRows::new([id]).ok());
+                                        let row_ref = layer.original_record(row_idx).map(|slot| {
+                                            resolved_id.map_or_else(
+                                                || decl_ref.row_slot(slot),
+                                                |id| decl_ref.row_id(id),
+                                            )
+                                        });
+                                        let members = layer
+                                            .mapped_result
+                                            .as_ref()
+                                            .map(|result| {
+                                                result.members_in(
+                                                    result.domains()[0].reference(),
+                                                    row_idx,
+                                                )
+                                            })
+                                            .transpose()?
+                                            .flatten();
+                                        let row_sr = if let Some(relation) = &members {
+                                            statistical_ids(relation)?
+                                        } else {
+                                            resolved_id
+                                                .map(|id| crate::data::SourceRows::new([id]))
+                                                .transpose()?
+                                        };
+                                        let member_key = layer
+                                            .mapped_result
+                                            .as_ref()
+                                            .map(|value| {
+                                                let mut key =
+                                                    crate::elements::MemberKey::index([row_idx])?;
+                                                if let Some(group) =
+                                                    value.domains()[0].reference().group_key()
+                                                {
+                                                    key = key.group(group.clone());
+                                                }
+                                                Ok::<_, crate::Error>(key)
+                                            })
+                                            .transpose()?;
                                         let picked = crate::elements::PickedElement {
                                             placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
@@ -4909,8 +4941,9 @@ fn emit_leaf_captured(
                                             role: el.role(),
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
-                                            reference: Some(row_ref),
-                                            member_key: None,
+                                            reference: row_ref,
+                                            member_key,
+                                            source_members: members,
                                             source_rows: row_sr,
                                             data_position: data_pos,
                                             draw_order: 0,
@@ -4962,6 +4995,7 @@ fn emit_leaf_captured(
                                             reference: Some(g_ref),
                                             member_key: None,
                                             source_rows: None,
+                                            source_members: None,
                                             data_position: None,
                                             draw_order: 0,
                                             ink_bounds: None,
@@ -5370,6 +5404,24 @@ impl ReservedStroke<'_> {
             error.with_prefix(&format!("native {kind}"))
         }
     }
+}
+
+// One relation may contain several columns of the same observation table.
+// Use one complete ID vector; the full relation retains every source and slot.
+fn statistical_ids(
+    relation: &crate::data::SourceMembers,
+) -> Result<Option<crate::data::SourceRows>> {
+    for entry in relation.entries() {
+        if let Some(members) = entry.members() {
+            if !members.is_empty() && members.iter().all(|member| member.row_id().is_some()) {
+                return crate::data::SourceRows::new(
+                    members.iter().filter_map(crate::data::SourceMember::row_id),
+                )
+                .map(Some);
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn authored_row_meta(
@@ -5804,7 +5856,11 @@ fn emit_leaf_element(
                 }
                 let member_ov = layer_scales
                     .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, idx))
-                    .or_else(|| el.local_row(idx).cloned());
+                    .or_else(|| {
+                        layer
+                            .map_or(Some(idx), |l| l.original_record(idx))
+                            .and_then(|slot| el.local_row(slot).cloned())
+                    });
                 if member_ov.as_ref().and_then(|m| m.visible) == Some(false) {
                     if let Some(rec) = member_recorder.as_deref_mut() {
                         let rid = layer
@@ -5835,6 +5891,9 @@ fn emit_leaf_element(
                         continue;
                     }
                     r = r_ov;
+                }
+                if r == 0.0 {
+                    continue;
                 }
                 let area_scaled =
                     size_spec.is_some_and(|(_, sc)| sc.mode() == crate::scales::SizeMode::Area);

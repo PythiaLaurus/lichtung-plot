@@ -486,7 +486,32 @@ pub(crate) fn bind_layer_category(
         let len = v.native.len();
         return retain_mapping_selection(v.native.clone(), len, mapping_ref, selection);
     }
+    if let Ok(v) = col.cast::<super::data::PyRawKeyValues>() {
+        let values = v.get().native.clone();
+        let len = values.len();
+        return retain_mapping_selection(values, len, mapping_ref, selection)?
+            .to_categories()
+            .map_err(native_error);
+    }
     let items = iter_items(&col, role)?;
+    if matches!(role, "group" | "hue")
+        && items
+            .iter()
+            .any(|v| !v.is_none() && !v.is_instance_of::<PyString>())
+    {
+        let keys = items
+            .iter()
+            .map(|v| {
+                (!v.is_none())
+                    .then(|| super::data::capture_key(v))
+                    .transpose()
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let values = core::data::RawKeyValues::nullable(name, keys).map_err(native_error)?;
+        return retain_mapping_selection(values, items.len(), mapping_ref, selection)?
+            .to_categories()
+            .map_err(native_error);
+    }
     let mut vals = Vec::with_capacity(items.len());
     for (idx, it) in items.iter().enumerate() {
         if it.is_none() {
@@ -531,6 +556,11 @@ pub(crate) fn bind_layer_axis(
         return Ok(AxisValues::Duration(v.native.clone()));
     }
     let (name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
+    if let Ok(v) = col.cast::<super::data::PyRawKeyValues>() {
+        let keys = v.get().native.clone();
+        let len = keys.len();
+        return retain_mapping_selection(AxisValues::Keys(keys), len, mapping_ref, selection);
+    }
     if crate::input::instance(&col, "polars", "Series")?
         || crate::input::instance(&col, "pandas", "Series")?
         || crate::input::instance(&col, "numpy", "ndarray")?
@@ -3516,6 +3546,21 @@ impl PyElement {
         let (native, roots, layout_root) = self.snapshot_owned(py)?;
         Ok(Self::from_parts_with_layout(
             native.point_shape(extract_point_shape(shape)?),
+            roots,
+            layout_root,
+        ))
+    }
+
+    #[pyo3(signature=(expression,/,*,scale))]
+    fn point_size(
+        &self,
+        py: Python<'_>,
+        expression: &mapping::PyMappingExpression,
+        scale: &crate::values::numeric::coords::PySizeScale,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
+            native.point_size(expression.native.clone(), scale.native.clone()),
             roots,
             layout_root,
         ))

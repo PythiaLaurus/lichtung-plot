@@ -965,6 +965,8 @@ impl PyLayer {
         elements,
         *,
         stat=None,
+        weights=None,
+        compare_key=None,
         data=None,
         x=None,
         y=None,
@@ -1000,6 +1002,8 @@ impl PyLayer {
         py: Python<'_>,
         elements: &Bound<'_, PyAny>,
         stat: Option<&Bound<'_, PyStat>>,
+        weights: Option<&Bound<'_, PyAny>>,
+        compare_key: Option<&Bound<'_, PyAny>>,
         data: Option<&Bound<'_, PyAny>>,
         x: Option<&Bound<'_, PyAny>>,
         y: Option<&Bound<'_, PyAny>>,
@@ -1089,6 +1093,16 @@ impl PyLayer {
         }
         if let Some(v) = y {
             layer = layer.y(l_axis!(v, "y")).map_err(crate::native_error)?;
+        }
+        if let Some(w) = weights {
+            layer = layer
+                .weights(l_num!(w, "weights"))
+                .map_err(crate::native_error)?;
+        }
+        if let Some(k) = compare_key {
+            layer = layer
+                .compare_key(l_axis!(k, "compare_key"))
+                .map_err(crate::native_error)?;
         }
         if let Some(v) = hue {
             layer = layer.hue(l_cat!(v, "hue")).map_err(crate::native_error)?;

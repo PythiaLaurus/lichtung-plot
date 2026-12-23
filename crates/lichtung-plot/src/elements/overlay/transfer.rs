@@ -99,6 +99,7 @@ impl OverlayBatch {
                                 split,
                                 layer.split_col.take(),
                             )?;
+                            layer.refresh_stat();
                         }
                     }
                     layer.refresh_identity(|old, new| {

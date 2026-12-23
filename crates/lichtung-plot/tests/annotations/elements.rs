@@ -708,3 +708,93 @@ fn composed_statistical_curve_and_points_publish_the_same_frozen_sample() -> Res
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     Ok(())
 }
+
+#[test]
+fn rebound_point_masses_publish_and_pick_the_same_observations() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        data::{DataPayload, SourceRows},
+        elements::{after_stat, MemberKey},
+        scales::SizeScale,
+        stats::{CountPointsField as Field, ScientificResult, Stat},
+        style::Paint,
+    };
+    let dot = Element::point()
+        .point_size(
+            after_stat(Field::Prop),
+            SizeScale::area(0., 10.)?.domain(0., 1.)?,
+        )
+        .fill(Paint::solid(Color::rgb(33, 68, 112)));
+    let original = Layer::new([dot])
+        .stat(Stat::count_points().omit_null()?)?
+        .x(NumericValues::new("x", [1., 2.]))?
+        .y(NumericValues::new("y", [2., 3.]))?
+        .weights(NumericValues::new("w", [1., 1.]))?
+        .source_rows(SourceRows::new([6, 7])?)?;
+    let recipe = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .add(original)?
+        .get_recipe()?;
+    let next = Bindings::new()
+        .bind("layer_0_x", NumericValues::new("x", [1., 1., 2., 3., 4.]))?
+        .bind("layer_0_y", NumericValues::new("y", [2., 2., 3., 4., 5.]))?
+        .bind(
+            "layer_0_weights",
+            NumericValues::nullable("w", [Some(1.), Some(3.), Some(1.), Some(0.), None]),
+        )?
+        .bind("layer_0_source_rows", SourceRows::new([41, 7, 30, 90, 12])?)?;
+    let RecipeFigure::Drawing(drawing) = recipe.build_with(&next)? else {
+        panic!("expected drawing")
+    };
+    let prepared = drawing.stat_result()?;
+    let DataPayload::Numeric(shares) = prepared.values(Field::Prop)? else {
+        panic!("shares")
+    };
+    assert_eq!(shares.iter().flatten().collect::<Vec<_>>(), [0.8, 0.2, 0.]);
+    assert!(prepared.domains()[0].source_rows().is_none());
+    let freeze = drawing.render_with_results()?;
+    let ScientificResult::Stat(result) = freeze.results()[0].value() else {
+        panic!("count result")
+    };
+    assert_eq!(
+        result.get_members(Field::Count)?[2]
+            .as_ref()
+            .unwrap()
+            .entries()[0]
+            .members()
+            .unwrap()[0]
+            .row_id(),
+        Some(90)
+    );
+    let frame = drawing.render_for_picking()?;
+    let first = MemberKey::index([0])?;
+    let hit = frame
+        .elements()
+        .iter()
+        .find(|item| item.member_key() == Some(&first))
+        .expect("first point");
+    assert_eq!(hit.source_rows().unwrap().as_slice(), &[41, 7]);
+    assert_eq!(
+        hit.source_members().unwrap().entries()[0]
+            .members()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(hit.reference().is_none());
+    let bounds = hit.visible_bounds().expect("visible mass");
+    let inside = (
+        bounds.left() + bounds.width() * 0.5,
+        bounds.top() + bounds.height() * 0.5,
+    );
+    let picked = frame.hit_test(inside)?;
+    assert!(picked.iter().any(|h| h.source_members().is_some()
+        && h.source_rows().is_some_and(|ids| ids.as_slice() == [41, 7])));
+    let display = svg(freeze.output())?.to_ascii_lowercase();
+    assert_eq!(display.matches("fill=\"#214470\"").count(), 2);
+    let document = roxmltree::Document::parse(&display).unwrap();
+    assert!(document
+        .descendants()
+        .any(|node| node.has_tag_name("text") && node.text() == Some("prop")));
+    Ok(())
+}

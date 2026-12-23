@@ -92,6 +92,7 @@ pub struct PickedElement {
     pub(crate) reference: Option<ElementRef>,
     pub(crate) member_key: Option<MemberKey>,
     pub(crate) source_rows: Option<SourceRows>,
+    pub(crate) source_members: Option<crate::data::SourceMembers>,
     pub(crate) data_position: Option<DataPosition>,
     pub(crate) draw_order: usize,
     pub(crate) ink_bounds: Option<Rect>,
@@ -117,6 +118,7 @@ impl PickedElement {
             reference: Some(decl_ref),
             member_key: None,
             source_rows,
+            source_members: None,
             data_position: None,
             draw_order: 0,
             ink_bounds: None,
@@ -184,6 +186,11 @@ impl PickedElement {
     #[must_use]
     pub const fn source_rows(&self) -> Option<&SourceRows> {
         self.source_rows.as_ref()
+    }
+
+    /// Full original relations for a point drawn from a statistical result.
+    pub fn source_members(&self) -> Option<&crate::data::SourceMembers> {
+        self.source_members.as_ref()
     }
 
     /// Known scientific data position in this frame, if unique.
@@ -316,6 +323,11 @@ impl Hit {
         }
     }
 
+    /// Original statistical point members retained by this hit, if known.
+    pub fn source_members(&self) -> Option<&crate::data::SourceMembers> {
+        self.element()?.source_members()
+    }
+
     /// Unique scientific data position associated with this hit, if any.
     #[must_use]
     pub const fn data_position(&self) -> Option<&DataPosition> {
@@ -421,6 +433,7 @@ pub(crate) fn axis_context_owner(
         reference: None,
         member_key: None,
         source_rows: None,
+        source_members: None,
         data_position: None,
         draw_order: 0,
         ink_bounds: None,

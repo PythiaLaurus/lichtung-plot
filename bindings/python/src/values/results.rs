@@ -3,10 +3,10 @@
 use lichtung_plot::{
     plots::{DensityResult, HistogramResult, ProbabilityPlotResult},
     stats::{
-        BinField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField, FitGroupResult,
-        FitObservationRows, FitParameters, FitPredictionRows, FitResponse, FitResult,
-        RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
-        StatResult, SummaryField, WaterfallField,
+        BinField, CountPointsField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField,
+        FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows, FitResponse,
+        FitResult, RenderWithResults, ScientificResult, ScientificResultEntry, StatField,
+        StatFieldInfo, StatResult, SummaryField, WaterfallField,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -219,7 +219,10 @@ pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
         return Ok(field.get().native.clone());
     }
     let module = PyModule::import(value.py(), STATS)?;
-    let parsers: [(&str, FieldParser); 5] = [
+    let parsers: [(&str, FieldParser); 6] = [
+        ("CountPointsField", |name| {
+            CountPointsField::from_name(name).map(Into::into)
+        }),
         ("BinField", |name| BinField::from_name(name).map(Into::into)),
         ("DensityField", |name| {
             DensityField::from_name(name).map(Into::into)
@@ -261,6 +264,7 @@ pub(crate) fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyA
             },
         )?
         .into_any()),
+        StatField::CountPoints(field) => enum_member(py, STATS, "CountPointsField", field.name()),
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
@@ -459,6 +463,13 @@ impl PyStatFieldInfo {
 
 #[pymethods]
 impl PyStatResult {
+    #[getter]
+    fn representative_slots<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .representative_slots()
+            .map(|slots| PyTuple::new(py, slots.iter().copied()))
+            .transpose()
+    }
     fn fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.native.fields().iter().map(PyStatFieldInfo::actual))
     }

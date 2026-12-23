@@ -76,6 +76,7 @@ pub(crate) mod connector;
 pub(crate) mod declaration;
 pub(crate) mod local;
 mod source_filters;
+mod statistical;
 pub(in crate::builder) mod structure;
 
 choice!(BracketShape { Curly => "curly", Square => "square" });
@@ -3140,6 +3141,7 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
 // but cannot use the enclosing layer's columns as a path.
 enum ElementOwner<'a> {
     Layer {
+        producer: Option<&'static str>,
         has_xy: bool,
         grouped: bool,
         links: &'a mut path_text::Links,
@@ -3278,6 +3280,15 @@ fn read_element_template(
             }
             if local {
                 return local::admits(kind_str, k);
+            }
+            if k == "mappings" {
+                return matches!(
+                    owner,
+                    ElementOwner::Layer {
+                        producer: Some(_),
+                        ..
+                    }
+                ) && matches!(kind_str, "point" | "line" | "ribbon");
             }
             if k == "text_position" {
                 return matches!(kind_str, "text" | "panel_tag") && allow_data_bindings;
@@ -3799,6 +3810,16 @@ fn read_element_template(
     };
     if let Some(n) = t.get("name") {
         el = el.name(String::decode(n, None)?)?;
+    }
+    if let (
+        Some(mappings),
+        ElementOwner::Layer {
+            producer: Some(producer),
+            ..
+        },
+    ) = (t.get("mappings"), owner)
+    {
+        el = statistical::apply(el, mappings, producer).map_err(|err| err.with_prefix(path))?;
     }
     Compositing::read(t)?.apply(&mut el);
     if let Some(f) = t.get("fill") {
@@ -4484,6 +4505,8 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
         let sampling_schema = grammar::choices(&["nearest", "bilinear"]);
         let stage_schema = grammar::choices(&["rgba", "values"]);
         let child_ref = element_schema_for(ctx, local);
+        let mappings =
+            (!local).then(|| ctx.named("StatisticalMappings", statistical::mapping_schema));
         let style_props: Vec<(&str, serde_json::Value)> = vec![
             ("coordinate_units", super::anchor_units::schema(ctx)),
             ("name", serde_json::json!({ "type": "string" })),
@@ -4525,6 +4548,11 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
          -> serde_json::Value {
             let mut props = serde_json::Map::new();
             props.insert("kind".to_owned(), serde_json::json!({ "const": kind }));
+            if matches!(kind, "point" | "line" | "ribbon") {
+                if let Some(schema) = &mappings {
+                    props.insert("mappings".to_owned(), schema.clone());
+                }
+            }
             for (k, v) in &style_props {
                 if (kind == path_text::KIND && !path_text::admits(k))
                     || (kind == "guide" && !GUIDE_ELEMENT_FIELDS.contains(k))
@@ -4854,6 +4882,15 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
             ("binding", grammar::primitive("string")),
             ("name", grammar::primitive("string")),
             ("elements", grammar::array(element_schema(ctx))),
+            ("stat", statistical::declaration_schema()),
+            ("weights", vec_ref.clone()),
+            ("compare_key", vec_ref.clone()),
+            ("compare_key_type", axis_type_schema()),
+            (
+                "compare_key_cf_time",
+                ctx.reference::<crate::data::CfTimeReference>(),
+            ),
+            ("compare_key_duration_unit", duration_unit_schema()),
             ("x", vec_ref.clone()),
             ("x_type", axis_type_schema()),
             ("x_cf_time", ctx.reference::<crate::data::CfTimeReference>()),
@@ -5026,6 +5063,12 @@ const AUTHORED_LAYER_FIELDS: &[&str] = &[
     "binding",
     "name",
     "elements",
+    "stat",
+    "weights",
+    "compare_key",
+    "compare_key_type",
+    "compare_key_cf_time",
+    "compare_key_duration_unit",
     "x",
     "x_type",
     "x_cf_time",
@@ -5104,6 +5147,9 @@ struct PendingAuthoredLayer {
     slot: usize,
     name: Option<String>,
     elements: Vec<PendingElement>,
+    stat: Option<crate::stats::Stat>,
+    weights: Option<BindingRequirement>,
+    compare_key: Option<PendingAxis>,
     x: Option<PendingAxis>,
     y: Option<PendingAxis>,
     hue: Option<BindingRequirement>,
@@ -5155,6 +5201,9 @@ impl PendingAddedLayer {
                     slot,
                     name,
                     elements,
+                    stat,
+                    weights,
+                    compare_key,
                     x,
                     y,
                     hue,
@@ -5202,6 +5251,8 @@ impl PendingAddedLayer {
                     layer.hue = hue.map(|req| req.category(res)).transpose()?;
                     layer.group = group.map(|req| req.category(res)).transpose()?;
                     layer.source_rows = source_rows.map(|req| req.source_rows(res)).transpose()?;
+                    layer.weights = weights.map(|req| req.numeric(res)).transpose()?;
+                    layer.compare_key = compare_key.map(|axis| axis.resolve(res)).transpose()?;
                     layer.x0 = x0.map(|axis| axis.resolve(res)).transpose()?;
                     layer.y0 = y0.map(|axis| axis.resolve(res)).transpose()?;
                     layer.x1 = x1.map(|axis| axis.resolve(res)).transpose()?;
@@ -5242,7 +5293,9 @@ impl PendingAddedLayer {
                     layer.from_read_element = from_read_element;
                     layer.overlay_row_mask =
                         source_filters::resolve(source_filters, layer.row_count(), res)?;
+                    layer.stat = stat.map(|stat| stat.bound_to(&layer));
                     layer.validate_alignment()?;
+                    layer.validate_mappings(true)?;
                     Ok(layer)
                 })?;
                 Ok(AddedLayerEntry::authored(slot, layer))
@@ -5396,10 +5449,10 @@ fn encode_added_layer(
         return Ok(Value::from(t));
     }
     let l = entry.as_authored().expect("authored added layer");
-    if l.stat.is_some() {
-        return Err(invalid(format!("{path}.stat: a process-local statistical function cannot be exported in a portable recipe")));
-    }
     let mut t = InlineTable::new();
+    if let Some(stat) = &l.stat {
+        t.insert("stat", statistical::encode(stat, path)?);
+    }
     t.insert("slot", entry.slot.encode());
     if let Some(n) = &l.name {
         t.insert("name", Value::from(n.as_str()));
@@ -5408,16 +5461,33 @@ fn encode_added_layer(
         cap.owner(&format!("layer_{idx}"), |cap| {
             let mut els = Array::new();
             for (el_idx, e) in l.elements.iter().enumerate() {
-                els.push(capture_element(
+                let mut encoded = capture_element(
                     e,
                     Some(plot),
                     Some(cap),
                     writer.as_deref_mut(),
                     &format!("{path}.elements[{el_idx}]"),
-                false,
-                )?);
+                    false,
+                )?;
+                if let Some(stat) = &l.stat {
+                    statistical::capture(e, stat, &mut encoded)?;
+                }
+                els.push(encoded);
             }
             t.insert("elements", Value::from(els));
+            if let Some(v) = &l.weights {
+                t.insert("weights", cap.numeric(v, "weights", &format!("{path}.weights"))?);
+            }
+            if let Some(v) = &l.compare_key {
+                crate::recipe::plot_input::capture_axis_at(
+                    v,
+                    "compare_key",
+                    "compare_key_type",
+                    &format!("{path}.compare_key"),
+                    &mut t,
+                    cap,
+                )?;
+            }
             if let Some(v) = &l.x {
                 crate::recipe::plot_input::capture_axis_at(
                     v,
@@ -5784,6 +5854,14 @@ fn decode_added_layer(
     let layer_fallback = layer_group.binding().map(str::to_owned);
     let t = layer_group.fields;
     let name: Option<String> = t.get("name").map(|v| String::decode(v, None)).transpose()?;
+    let stat = t.get("stat").map(statistical::decode).transpose()?;
+    let weights = layer_group.optional("weights", BindingValueType::Numeric)?;
+    let compare_key = PendingAxis::read_optional(
+        &mut layer_group,
+        "compare_key",
+        "compare_key_type",
+        "compare_key_duration_unit",
+    )?;
     let x = PendingAxis::read_optional(&mut layer_group, "x", "x_type", "x_duration_unit")?;
     let y = PendingAxis::read_optional(&mut layer_group, "y", "y_type", "y_duration_unit")?;
     let hue = layer_group.optional("hue", BindingValueType::Category)?;
@@ -5848,6 +5926,7 @@ fn decode_added_layer(
             requirements,
             &mut ElementOwner::Layer {
                 links,
+                producer: stat.as_ref().and_then(crate::stats::Stat::builtin_name),
                 has_xy: x.is_some() && y.is_some(),
                 grouped: group.is_some() || hue.is_some(),
             },
@@ -5958,6 +6037,9 @@ fn decode_added_layer(
             slot,
             name,
             elements,
+            stat,
+            weights,
+            compare_key,
             x,
             y,
             hue,

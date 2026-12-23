@@ -569,6 +569,16 @@ pub(crate) fn authored_layer_data(
         roles.axis(Role::Y, y);
     }
     roles.authored_sources = sources;
+    visit_auxiliary_columns(layer, |role, column| roles.axis(role, &column));
+    roles.values
+}
+
+/// The statistical schema and the input inventory must traverse the same
+/// bindings in the same order. The primary pair has a marker fallback above.
+pub(crate) fn visit_auxiliary_columns(
+    layer: &crate::elements::AuthoredLayer,
+    mut visit: impl FnMut(Role, AxisValues),
+) {
     for (role, column) in [
         (Role::X0, &layer.x0),
         (Role::Y0, &layer.y0),
@@ -576,58 +586,60 @@ pub(crate) fn authored_layer_data(
         (Role::Y1, &layer.y1),
     ] {
         if let Some(values) = column {
-            roles.axis(role, values);
+            visit(role, values.clone());
         }
     }
     if let Some(h) = &layer.hue {
-        roles.category(Role::Hue, h);
+        visit(Role::Hue, AxisValues::Category(h.clone()));
     }
     if let Some(g) = &layer.group {
-        roles.category(Role::Group, g);
+        visit(Role::Group, AxisValues::Category(g.clone()));
     }
     if let Some(l) = &layer.lower {
-        roles.numeric(Role::Lower, l);
+        visit(Role::Lower, AxisValues::Numeric(l.clone()));
     }
     if let Some(u) = &layer.upper {
-        roles.numeric(Role::Upper, u);
+        visit(Role::Upper, AxisValues::Numeric(u.clone()));
     }
     if let Some(t) = &layer.text {
-        roles.category(Role::Text, t);
+        visit(Role::Text, AxisValues::Category(t.clone()));
     }
     if let Some(r) = &layer.arc_radius {
-        roles.numeric(Role::Radius, r);
+        visit(Role::Radius, AxisValues::Numeric(r.clone()));
     }
     if let Some(s) = &layer.arc_start {
-        roles.numeric(Role::Start, s);
+        visit(Role::Start, AxisValues::Numeric(s.clone()));
     }
     if let Some(e) = &layer.arc_end {
-        roles.numeric(
+        visit(
             if layer.arc_is_sweep {
                 Role::Sweep
             } else {
                 Role::Stop
             },
-            e,
+            AxisValues::Numeric(e.clone()),
         );
     }
+    if let Some(weights) = &layer.weights {
+        visit(Role::Weights, AxisValues::Numeric(weights.clone()));
+    }
+    if let Some(key) = &layer.compare_key {
+        visit(Role::CompareKey, key.clone());
+    }
     if let Some(sp) = &layer.split {
-        roles.category(Role::Split, sp);
+        visit(Role::Split, AxisValues::Category(sp.clone()));
     }
     if let Some(spc) = &layer.split_col {
-        roles.category(Role::FacetColumn, spc);
+        visit(Role::FacetColumn, AxisValues::Category(spc.clone()));
     }
-    authored_channels(layer, &mut roles);
-    roles.values
-}
 
-fn authored_channels(layer: &crate::elements::AuthoredLayer, roles: &mut RoleInventory<'_>) {
     if let Some(pc) = &layer.point_color {
         match pc {
             crate::scales::ColorChannel::Numeric { values, .. } => {
-                roles.numeric(Role::PointColor, values);
+                visit(Role::PointColor, AxisValues::Numeric(values.clone()));
             }
             crate::scales::ColorChannel::Categorical(cats) => {
-                roles.category(Role::PointColor, cats);
+                visit(Role::PointColor, AxisValues::Category(cats.clone()));
             }
             crate::scales::ColorChannel::Components { .. }
             | crate::scales::ColorChannel::Literal(_)
@@ -635,32 +647,11 @@ fn authored_channels(layer: &crate::elements::AuthoredLayer, roles: &mut RoleInv
         }
     }
     if let Some((ps, _)) = &layer.point_size {
-        roles.numeric(Role::PointSize, ps);
+        visit(Role::PointSize, AxisValues::Numeric(ps.clone()));
     }
     if let Some((lw, _)) = &layer.line_width {
-        roles.numeric(Role::LineWidth, lw);
+        visit(Role::LineWidth, AxisValues::Numeric(lw.clone()));
     }
-}
-
-fn category_from_raw_keys(keys: &data::RawKeyValues) -> Result<CategoryValues> {
-    let mut labels = std::collections::HashMap::new();
-    let mut used = std::collections::HashSet::new();
-    for (slot, key) in keys.levels().iter().enumerate() {
-        crate::operation::check()?;
-        let base = crate::labels::format_raw_key_display(key);
-        let mut label = base.clone();
-        let mut suffix = slot + 1;
-        while !used.insert(label.clone()) {
-            label = format!("{base} #{suffix}");
-            suffix += 1;
-        }
-        labels.insert(key.clone(), label);
-    }
-    let projected = crate::data::source::collect_source(
-        keys.iter()
-            .map(|key| Ok(key.map(|key| labels[key].clone()))),
-    )?;
-    CategoryValues::nullable(keys.name(), projected)?.with_raw_key_values(keys.clone())
 }
 
 struct RoleInventory<'a> {
@@ -1284,7 +1275,7 @@ impl<'a> RoleInventory<'a> {
                         .into(),
                 ),
                 DataPayload::Boolean(v) => PanelColumn::Boolean(v.clone()),
-                DataPayload::RawKeys(v) => PanelColumn::Category(category_from_raw_keys(v)?),
+                DataPayload::RawKeys(v) => PanelColumn::Category(v.to_categories()?),
                 DataPayload::AlphaEncoding(encoding) => {
                     let source = encoding.values().ok_or_else(unsupported)?;
                     if let Some(v) = source.get_numeric_source() {
@@ -1293,7 +1284,7 @@ impl<'a> RoleInventory<'a> {
                         PanelColumn::Category(
                             match source.get_category_source().ok_or_else(unsupported)? {
                                 KeyValues::Strings(v) => v.clone(),
-                                KeyValues::Raw(v) => category_from_raw_keys(v)?,
+                                KeyValues::Raw(v) => v.to_categories()?,
                             },
                         )
                     }

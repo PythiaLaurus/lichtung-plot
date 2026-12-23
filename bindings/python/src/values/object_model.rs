@@ -2950,6 +2950,14 @@ impl PyPickedElement {
     }
 
     #[getter]
+    fn source_members(&self) -> Option<crate::values::data::access::PySourceMembers> {
+        self.native
+            .source_members()
+            .cloned()
+            .map(|native| crate::values::data::access::PySourceMembers { native })
+    }
+
+    #[getter]
     fn source_rows<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         match self.native.source_rows() {
             Some(sr) => Ok(Some(PyTuple::new(py, sr.as_slice().iter().copied())?)),
@@ -3021,6 +3029,14 @@ impl PyHit {
             Some(s) => layer_slot_object(py, s),
             None => Ok(py.None()),
         }
+    }
+
+    #[getter]
+    fn source_members(&self) -> Option<crate::values::data::access::PySourceMembers> {
+        self.native
+            .source_members()
+            .cloned()
+            .map(|native| crate::values::data::access::PySourceMembers { native })
     }
 
     #[getter]

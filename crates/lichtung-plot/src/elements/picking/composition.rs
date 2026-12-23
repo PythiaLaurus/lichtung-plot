@@ -18,6 +18,7 @@ impl PickCollector {
                 declaration: None,
                 reference: None,
                 member_key: None,
+                source_members: None,
                 source_rows: None,
                 data_position: None,
                 draw_order: 0,

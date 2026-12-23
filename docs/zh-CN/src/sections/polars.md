@@ -147,6 +147,10 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 用 `stat_result()` 单独计算；要读取图中实际使用的值，把绑定后的 `bound` 传给
 `drawing.add(bound)?.render_with_results()`。
 
+用 `.weights("mass")?.stat(Stat::count_points())?` 统计重合点的权重。
+按坐标和质控标志共同去重时用 `.compare_key("qc")?.stat(Stat::unique_rows())?`。
+代表行的槽号按输入的逻辑行序确定。
+
 ### 分面、边际图与矩阵
 
 `Plot::facet_series([("A", &a), ("B", &b)], layout)` 为两张同族图取快照；

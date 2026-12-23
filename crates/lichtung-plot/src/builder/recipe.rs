@@ -1959,7 +1959,11 @@ impl PlotDescription {
                         .iter()
                         .any(crate::elements::Element::has_non_portable_pixel_scale);
                     let label = layer.name.as_deref().unwrap_or("unnamed");
-                    if layer.stat.is_some() {
+                    if layer
+                        .stat
+                        .as_ref()
+                        .is_some_and(crate::stats::Stat::is_function)
+                    {
                         return Err(Error::Data(format!("added_layers[{}] ({label}).stat: process-local statistical functions cannot be exported in a portable recipe",entry.slot).into()));
                     }
                     if has_pixel_norm {

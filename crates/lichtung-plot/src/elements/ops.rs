@@ -4724,7 +4724,11 @@ pub(crate) fn read_element(
             layer.freeze_element_sources(&mut el, desc);
             let bindings = || {
                 let mut closed = layer.closed_bindings();
-                closed.freeze_columns(layer.binding_sources(desc));
+                if closed.stat.is_some() {
+                    closed.refresh_stat();
+                } else {
+                    closed.freeze_columns(layer.binding_sources(desc));
+                }
                 if layer.panel_annotation().is_some() {
                     closed.facet_target.clone_from(&layer.facet_target);
                 }
@@ -6850,10 +6854,12 @@ pub(crate) fn authored_row_override_with_marker_id(
         } else {
             layer_row_id.or(marker_row_id)
         };
-        let row = ElementSelection::RowSlot(row_idx);
+        let row = layer
+            .map_or(Some(row_idx), |l| l.original_record(row_idx))
+            .map(ElementSelection::RowSlot);
         let row_id = row_id.map(ElementSelection::RowId);
         for occurrence in std::iter::once(None).chain(panel.map(Some)) {
-            for selection in group.iter().chain([&row]).chain(row_id.iter()) {
+            for selection in group.iter().chain(row.iter()).chain(row_id.iter()) {
                 if let Some(rec) = overrides.get(&OverrideKey {
                     instance: instance.clone(),
                     occurrence: occurrence.cloned(),

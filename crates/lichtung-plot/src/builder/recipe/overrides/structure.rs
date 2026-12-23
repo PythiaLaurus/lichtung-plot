@@ -187,6 +187,7 @@ impl Changes {
                             inputs,
                             // Validate the receiving layer once its projected bindings exist.
                             &mut ElementOwner::Layer {
+                                producer: None,
                                 has_xy: true,
                                 grouped: false,
                                 links: &mut changes.links,
