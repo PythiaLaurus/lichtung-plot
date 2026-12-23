@@ -1021,8 +1021,27 @@ impl<'a> RoleInventory<'a> {
                     self.histogram(geometry);
                 }
             }
-            PlotInput::Density { values, weights } => {
+            PlotInput::Density {
+                values,
+                weights,
+                grid,
+            } => {
                 self.numeric(Role::Value, values);
+                if let Some(grid) = grid {
+                    let x = grid.density_points().expect("validated density grid");
+                    let domain = self.domain(
+                        DomainSlot::EvaluationGrid,
+                        x.len(),
+                        vec![DataComponentInfo::numeric(vec!["points".into()], x)],
+                    );
+                    self.push(
+                        Role::EvaluationGrid,
+                        DataPayload::EvaluationGrid(grid.clone()),
+                        None,
+                        None,
+                        vec![domain],
+                    );
+                }
                 if let Some(weights) = weights {
                     self.numeric(Role::Weights, weights);
                 }

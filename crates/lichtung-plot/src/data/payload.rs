@@ -63,6 +63,7 @@ payloads!(
     Axis(AxisValues) => "axis",
     Array(ArrayValues) => "array",
     EstimateStatuses(Arc<[EstimateStatus]>) => "estimate_statuses",
+    EvaluationGrid(super::EvaluationGrid) => "evaluation_grid",
     HistogramKde(HistogramKde) => "histogram_kde",
     HistogramGeometry(HistogramGeometry) => "histogram_geometry",
     RaincloudGeometry(RaincloudGeometry) => "raincloud_geometry",

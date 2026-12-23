@@ -315,6 +315,12 @@ both sets of ordinates. Reversing the visible axis alone leaves all fields
 unchanged. The evaluation interval is specified in the sample coordinate
 and is independent of axis limits.
 
+Bare explicit evaluation points use the sample unit. Convert measured points
+to the sample coordinate before evaluating the kernels, validating order
+after conversion. A measured grid needs a compatible sample unit. A position
+target subsequently converts the evaluation coordinates, density and
+cumulative integral together; the authored grid remains unchanged.
+
 `bandwidth()` and `bandwidth_unit()` refer to the displayed interval for
 an affine map. For a nonlinear map they retain the source width and its
 interval unit, `bandwidth_reference()` identifies the source coordinate

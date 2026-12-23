@@ -57,6 +57,7 @@ struct DensityCapture {
 #[derive(Debug, Clone, Copy)]
 struct DensityPolicy<'a> {
     weights: Option<&'a crate::NumericValues>,
+    grid: Option<&'a [f64]>,
     kernel: Kernel,
     bandwidth: Bandwidth,
     adjust: f64,
@@ -71,6 +72,7 @@ impl Default for DensityPolicy<'_> {
             bandwidth: Bandwidth::Scott,
             adjust: 1.0,
             weights: None,
+            grid: None,
             domain: crate::stats::DensityDomain::default(),
             decreasing: false,
         }
@@ -700,6 +702,9 @@ fn density_support(
             "reflect requires an explicit physical support".into(),
         ));
     }
+    if let Some(grid) = policy.grid {
+        return Ok((grid[0], grid[grid.len() - 1], bandwidth, weight_sum));
+    }
     let (minimum, maximum) = crate::data::min_max(samples.iter().copied(), "density")?;
     let low = minimum - SUPPORT_BANDWIDTHS * bandwidth;
     let high = maximum + SUPPORT_BANDWIDTHS * bandwidth;
@@ -715,6 +720,43 @@ fn density_support(
     Ok((low, high, bandwidth, weight_sum))
 }
 
+fn supplied_grid(chart: &crate::builder::PlotDescription) -> crate::Result<Option<Vec<f64>>> {
+    let crate::input::PlotInput::Density {
+        grid: Some(grid), ..
+    } = chart.payload.input.as_ref()
+    else {
+        return Ok(None);
+    };
+    let nodes = grid.density_points()?;
+    let side = chart.payload.axis_order.pair([0, 1])[0];
+    let convert = nodes
+        .get_unit()
+        .map(|unit| {
+            let sample_unit = chart.source_unit(side).ok_or_else(|| {
+                Error::Data("density: measured grid requires a sample unit".into())
+            })?;
+            unit.converter_to(sample_unit)
+        })
+        .transpose()?;
+    let points = crate::data::source::collect_source((0..nodes.len()).map(|i| {
+        let x = nodes.get(i).flatten().expect("validated grid");
+        convert.as_ref().map_or(Ok(x), |c| c.convert(x))
+    }))?;
+    if points.windows(2).any(|v| v[0] >= v[1]) {
+        return Err(Error::Data(
+            "density grid collapses or reverses in sample units".into(),
+        ));
+    }
+    if let Some((lo, hi)) = chart.payload.density_domain.support {
+        if points[0] < lo || points[points.len() - 1] > hi {
+            return Err(Error::Data(
+                "density grid points must lie within the declared support".into(),
+            ));
+        }
+    }
+    Ok(Some(points))
+}
+
 fn prepare_density_for_chart(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -723,7 +765,9 @@ fn prepare_density_for_chart(
     group: Option<&crate::data::GroupKey>,
     decreasing: bool,
 ) -> Result<PreparedDensity, Error> {
+    let grid = supplied_grid(chart)?;
     let policy = DensityPolicy {
+        grid: grid.as_deref(),
         weights: match chart.payload.input.as_ref() {
             crate::input::PlotInput::Density { weights, .. } => weights.as_ref(),
             _ => None,
@@ -965,12 +1009,17 @@ fn prepare_density_ordered(
         let description = || identity.description(channels.collapsed);
         let (low, high, bandwidth, weight_sum) =
             density_support(samples, weights, description, policy)?;
-        support_low = support_low.min(low);
-        support_high = support_high.max(high);
-        let grid = density_grid(samples, low, high, bandwidth, policy.kernel)
-            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
+        let grid = if let Some(points) = policy.grid {
+            crate::data::source::collect_source(points.iter().copied().map(Ok))?
+        } else {
+            density_grid(samples, low, high, bandwidth, policy.kernel)
+                .map_err(|error| error.with_prefix(&format!("density: {}", description())))?
+        };
+        support_low = support_low.min(grid[0]);
+        support_high = support_high.max(grid[grid.len() - 1]);
         let evaluation = crate::stats::distribution::probability::Distribution {
             weights,
+            support: Some((low, high)),
             boundary: policy.domain.boundary,
             norm: policy.domain.norm,
             cumulative: policy.domain.cumulative,

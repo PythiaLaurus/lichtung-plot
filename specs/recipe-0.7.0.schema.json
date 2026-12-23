@@ -36421,6 +36421,21 @@
                             "binding": {
                               "$ref": "#/$defs/String"
                             },
+                            "grid": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "points": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "points"
+                              ],
+                              "type": "object"
+                            },
                             "values": {
                               "$ref": "#/$defs/VectorReference"
                             },

@@ -59,6 +59,7 @@ impl From<String> for DataSelector {
 pub(crate) enum DomainSlot {
     Observations,
     HistogramBins,
+    EvaluationGrid,
     HistogramKde,
     HistogramRug,
     RaincloudSummary,

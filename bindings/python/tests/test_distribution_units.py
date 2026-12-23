@@ -106,11 +106,23 @@ def test_selected_spectral_density_uses_original_bandwidth_and_group_members():
     native = lp.density(value=wavelengths, group=["a", "b"] * 3, bandwidth=8.,
                         support=(490., 505.), cumulative=True).x_unit("nm")
     cdf = DensityField.CUMULATIVE
+    from lichtung_plot.data import EvaluationGrid
+    nodes = [490., 492., 501., 505.]
+    native.grid(EvaluationGrid.points(nodes))
+    grid = native.data(DataRole.EVALUATION_GRID)
+    assert list(grid.value.get_points()) == nodes
+    assert grid.info.domains[0].reference != native.data(DataRole.VALUE).info.domains[0].reference
+    with pytest.raises(lp.DataError):
+        native.grid([490., 490.])
+    assert native.data(grid.info.reference).info.domains[0].reference == grid.info.domains[0].reference
     source = native.stat_result(group="a").fields.values(cdf)
+    assert len(source) == len(nodes)
     assert 0. < source[0] < source[-1] < 1.
     converted = native.x_target_unit("THz", equivalency=Equivalency.spectral())
     result = converted.stat_result(group="a")
     assert list(result.fields.values(cdf)) == pytest.approx([1. - v for v in reversed(list(source))])
+    assert list(result.fields.values(DensityField.X)) == pytest.approx([299_792.458/v for v in reversed(nodes)])
+    assert list(converted.get_grid().get_points()) == nodes
     assert result.fields.values(cdf).unit == Unit("1")
     assert result.fields.values(DensityField.DENSITY).unit.same_representation("1/THz")
     conditional = converted.support_norm("within_support").stat_result(group="a")

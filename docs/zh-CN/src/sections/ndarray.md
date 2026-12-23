@@ -116,6 +116,9 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 通过 `get_support()`、`get_boundary()`、`get_support_norm()` 和
 `get_cumulative()` 在拟合前读取配置。
 
+用 `.grid(nodes.view())?` 直接传评估点，或用 `.grid_from_data(g.view(), 0usize)?` 从另一张表取列。
+样本分面时，各面板共用这些评估坐标。
+
 用 `.weights(mass.view())?` 绑定与样本对齐的非负概率质量，
 `.get_weights()` 读取原权重列，`.clear_weights()` 恢复等权。
 

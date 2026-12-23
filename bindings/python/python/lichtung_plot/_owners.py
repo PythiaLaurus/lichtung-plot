@@ -3295,6 +3295,15 @@ class Density(
         key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
         return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
+    def grid(self, points: _DirectNumericColumn | _native.EvaluationGrid | None) -> Density:
+        """Evaluate at the supplied points. None restores automatic placement."""
+        self._owner.density_grid(points)
+        return self
+
+    def get_grid(self) -> _native.EvaluationGrid | None:
+        """Return the original explicit grid, if any."""
+        return self._owner.get_density_grid()
+
     def weights(self, values: _NumericInput | None) -> Density:
         """Assign nonnegative probability mass. None restores equal weights."""
         self._owner.density_weights(values)
@@ -4450,6 +4459,7 @@ def histogram(
 def density(
     data: _DataSource | None = None, *, value: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    grid: _DirectNumericColumn | _native.EvaluationGrid | None = None,
     weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian",
     bandwidth: _BandwidthInput = "scott",
@@ -4464,6 +4474,8 @@ def density(
     ))
     if weights is not None:
         plot.weights(weights)
+    if grid is not None:
+        plot.grid(grid)
     plot.kernel(kernel)
     plot.bandwidth(bandwidth)
     plot.adjust(adjust)

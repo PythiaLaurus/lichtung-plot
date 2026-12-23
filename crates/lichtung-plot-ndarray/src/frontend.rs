@@ -17,6 +17,7 @@ mod alpha;
 mod constructors;
 mod forwarding;
 mod geometry;
+pub use geometry::EvaluationGridInput;
 mod grid;
 pub use grid::{cell_values, CellAnnotations, CellMask};
 #[cfg(test)]

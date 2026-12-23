@@ -194,6 +194,11 @@ at the second observation before smoothing. Its Scott bandwidth uses an
 effective sample size of 1.6 and a weighted sample variance of 8. Inspect
 the column with `.get_weights()` and restore equal mass with `.weights(None)`.
 
+With `density(value=[0.], kernel="triangular", bandwidth=2.,
+grid=[-1., 0., 1.], cumulative=True)` the density is `[.25, .5, .25]`
+and the cumulative probabilities are `[.125, .5, .875]`. Use `.get_grid()`
+to inspect the original points or `.grid(None)` to restore automatic placement.
+
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,
 `StackedHorizontalBar`, `Boxplot`, `Violin` and `Raincloud`. Call

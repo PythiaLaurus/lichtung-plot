@@ -508,6 +508,17 @@ weights. Density results expose the actual denominator as
 `DistributionMass::Weight(f64)` for explicit masses (Python `int` or `float`).
 Each evaluation node retains the member relations of both bound columns.
 
+`Density.grid(points)` binds a single numeric `EvaluationGrid` in a separate
+domain, exposed as `DataRole::EvaluationGrid` and `DataPayload::EvaluationGrid`.
+The input grid retains its original points and measurement. `get_grid()` is
+empty for automatic placement. `clear_grid()` in Rust or `.grid(None)` in
+Python restores that policy. Full recipes bind `samples.grid.points` in a
+separate group. Neither row projections nor sample IDs apply to those nodes.
+Rust adapters accept a direct vector, native grid or `grid_from_data` with
+a separate source. Python accepts direct coordinates or `EvaluationGrid.points`
+via a keyword or the chained method. Rectangular and paired coordinates are
+distinct two-axis inputs and are invalid for a one-dimensional density.
+
 ## Foreign Input Grammar
 
 | Role | Polars | ndarray |

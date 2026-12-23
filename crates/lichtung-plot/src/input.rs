@@ -319,6 +319,7 @@ pub(crate) enum PlotInput {
         input: HistogramInput,
     },
     Density {
+        grid: Option<crate::data::EvaluationGrid>,
         values: NumericValues,
         weights: Option<NumericValues>,
     },

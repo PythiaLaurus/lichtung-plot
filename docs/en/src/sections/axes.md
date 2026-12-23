@@ -219,6 +219,13 @@ bandwidths the effective sample size is `(Σw)² / Σw²`. For example, masses
 `DistributionMass::Weight(4.)`; without weights it reports an exact
 `DistributionMass::Count`. Use `.clear_weights()` to return to equal mass.
 
+Use `.grid(points)?` with a `NumericValues` vector to evaluate exactly those
+positions, for example `[-1., 0., 1.]`. The points must be strictly
+increasing. Supplied support may extend beyond the evaluation nodes. A
+conditional density uses the entire support in that case. `.get_grid()`
+returns the authored `EvaluationGrid`; `.clear_grid()` restores automatic
+node placement.
+
 For box plots, violins and rainclouds, set the value axis with `y_unit` and
 `y_target_unit`. A decreasing conversion exchanges the lower and upper
 quartiles. Violin and sample raincloud profiles expose units on `coordinate`,

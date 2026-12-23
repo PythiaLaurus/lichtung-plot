@@ -16,6 +16,7 @@ pub(crate) struct Evaluation {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Distribution<'a> {
     pub(crate) weights: Option<&'a [f64]>,
+    pub(crate) support: Option<(f64, f64)>,
     pub(crate) boundary: DensityBoundary,
     pub(crate) norm: SupportNorm,
     pub(crate) cumulative: bool,
@@ -252,7 +253,7 @@ impl Distribution<'_> {
         }
         #[cfg(test)]
         super::KDE_CALLS.with(|count| count.set(count.get() + 1));
-        let range = (grid[0], grid[grid.len() - 1]);
+        let range = self.support.unwrap_or((grid[0], grid[grid.len() - 1]));
         let (components, mass, finite) = self.components(samples, range, h, kernel)?;
         let normalizer = if kernel == Kernel::Gaussian {
             (2. * PI).sqrt()
@@ -328,6 +329,11 @@ mod tests {
         let curve = policy.evaluate(&[0.], &grid, 2., Kernel::Triangular)?;
         assert!((curve.density[1] - 2. / 3.).abs() < 1e-15);
         assert_eq!(curve.cumulative.unwrap(), [0., 0.5, 1.]);
+        // Interior evaluation nodes must not truncate the conditioning interval.
+        policy.support = Some((-2., 2.));
+        let interior = policy.evaluate(&[0.], &grid, 2., Kernel::Triangular)?;
+        assert_eq!(interior.density, [0.25, 0.5, 0.25]);
+        assert_eq!(interior.cumulative.unwrap(), [0.125, 0.5, 0.875]);
         assert!(policy
             .evaluate(&[4.], &grid, 2., Kernel::Triangular)
             .is_err());

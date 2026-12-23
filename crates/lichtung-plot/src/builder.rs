@@ -612,6 +612,7 @@ impl Plot<crate::kind::Any> {
     #[must_use]
     pub fn density(values: NumericValues) -> Plot<crate::kind::Density> {
         Self::new(PlotInput::Density {
+            grid: None,
             values,
             weights: None,
         })

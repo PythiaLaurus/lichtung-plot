@@ -3419,6 +3419,35 @@ owner_api! {
         Ok(config.native.get_weights().map(|v| values::data::PyNumericValues{native:v.clone()}))
     }
 
+    fn get_density_grid(&self) -> PyResult<Option<values::data::access::PyEvaluationGrid>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("evaluation grid requires a Density"));
+        };
+        Ok(config.native.get_grid().cloned().map(|native| {
+            values::data::access::PyEvaluationGrid { native }
+        }))
+    }
+
+    fn density_grid(slf: &Bound<'_, Self>, grid: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("evaluation grid requires a Density"));
+            };
+            config.native = if grid.is_none() {
+                config.native.clear_grid()
+            } else {
+                let points = if let Ok(grid) = grid.cast::<values::data::access::PyEvaluationGrid>() {
+                    grid.get().native.clone()
+                } else {
+                    core::data::EvaluationGrid::points(input::direct_axis(grid)?)
+                };
+                config.native.grid(points).map_err(crate::native_error)?
+            };
+            Ok(NativePlot::Density(config))
+        })
+    }
+
     fn get_density_support(&self) -> PyResult<Option<(f64, f64)>> {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Density(config) = native.as_ref() else {

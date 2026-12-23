@@ -14,6 +14,7 @@ from ._native import (
     GroupKey,
     GroupKeys,
     CellValues,
+    EvaluationGrid,
     GroupedObservations,
     DataDomainRef,
     DataRoleInfo,
@@ -310,6 +311,7 @@ class DataValueType(_Enum):
     AXIS = "axis"
     ARRAY = "array"
     ESTIMATE_STATUSES = "estimate_statuses"
+    EVALUATION_GRID = "evaluation_grid"
     HISTOGRAM_KDE = "histogram_kde"
     HISTOGRAM_GEOMETRY = "histogram_geometry"
     RAINCLOUD_GEOMETRY = "raincloud_geometry"
@@ -402,7 +404,7 @@ DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, D
 NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
-    tuple[EstimateStatus, ...], VariableValues, KeyColumns,
+    tuple[EstimateStatus, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "Alpha",
 ]
 
@@ -493,6 +495,7 @@ __all__ = [
     "GroupDimension",
     "GroupKeys",
     "CellValues",
+    "EvaluationGrid",
     "GroupedObservations",
     "DataDomainRef",
     "DataRoleInfo",

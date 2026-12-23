@@ -957,7 +957,9 @@ impl PlotDescription {
             PlotInput::Histogram { input } => input
                 .samples_input()
                 .map_or_else(Vec::new, |values| vec![DataColumn::Numeric(values)]),
-            PlotInput::Density { values, weights } => std::iter::once(values)
+            PlotInput::Density {
+                values, weights, ..
+            } => std::iter::once(values)
                 .chain(weights)
                 .map(DataColumn::Numeric)
                 .collect(),

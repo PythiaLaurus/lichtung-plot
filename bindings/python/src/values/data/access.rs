@@ -154,6 +154,12 @@ record!(
 );
 record!(PyAxisValues, "AxisValues", "lichtung_plot.data", AxisValues);
 record!(
+    PyEvaluationGrid,
+    "EvaluationGrid",
+    "lichtung_plot.data",
+    data::EvaluationGrid
+);
+record!(
     PyVariableValues,
     "VariableValues",
     "lichtung_plot.data",
@@ -1948,6 +1954,57 @@ impl PySourceMember {
 }
 
 #[pymethods]
+impl PyEvaluationGrid {
+    #[staticmethod]
+    fn points(x: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: data::EvaluationGrid::points(crate::input::direct_axis(x)?),
+        })
+    }
+    #[staticmethod]
+    fn rect(x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: data::EvaluationGrid::rect(
+                crate::input::direct_axis(x)?,
+                crate::input::direct_axis(y)?,
+            ),
+        })
+    }
+    #[staticmethod]
+    fn paired(x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: data::EvaluationGrid::paired(
+                crate::input::direct_axis(x)?,
+                crate::input::direct_axis(y)?,
+            )
+            .map_err(crate::native_error)?,
+        })
+    }
+    fn get_points(&self) -> Option<PyAxisValues> {
+        self.native
+            .get_points()
+            .cloned()
+            .map(|native| PyAxisValues { native })
+    }
+    fn get_rect(&self) -> Option<(PyAxisValues, PyAxisValues)> {
+        self.native.get_rect().map(|(x, y)| {
+            (
+                PyAxisValues { native: x.clone() },
+                PyAxisValues { native: y.clone() },
+            )
+        })
+    }
+    fn get_paired(&self) -> Option<(PyAxisValues, PyAxisValues)> {
+        self.native.get_paired().map(|(x, y)| {
+            (
+                PyAxisValues { native: x.clone() },
+                PyAxisValues { native: y.clone() },
+            )
+        })
+    }
+}
+
+#[pymethods]
 impl PyAxisValues {
     #[getter]
     fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -2174,6 +2231,7 @@ pub(in crate::values) fn payload_object(
                 .unbind())
         }
         DataPayload::HistogramGeometry(native) => wrap!(PyHistogramGeometry, native),
+        DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
         DataPayload::RaincloudGeometry(native) => wrap!(PyRaincloudGeometry, native),
         DataPayload::Variables(native) => wrap!(PyVariableValues, native),
@@ -2350,6 +2408,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PySourceMembersEntry>()?;
     module.add_class::<PySourceMember>()?;
     module.add_class::<PyAxisValues>()?;
+    module.add_class::<PyEvaluationGrid>()?;
     module.add_class::<PyVariableValues>()?;
     module.add_class::<PyNamedNumericValues>()
 }

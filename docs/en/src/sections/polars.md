@@ -119,6 +119,9 @@ Set `.support(lo, hi)`, `.boundary(DensityBoundary::Reflect)`,
 the adapter. Use `get_support()`, `get_boundary()`, `get_support_norm()`
 and `get_cumulative()` to inspect the configuration before fitting.
 
+Use `.grid(&nodes)?` for direct evaluation points, or `.grid_from_data(&g, "position")?`
+for a column in a separate table. The points stay fixed across sample panels.
+
 Use `.weights("mass")?` to bind nonnegative probability masses aligned
 with the samples, `.get_weights()` to inspect them, and `.clear_weights()`
 to restore equal mass.

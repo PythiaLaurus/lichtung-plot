@@ -150,6 +150,19 @@ pub(crate) fn read(
             let mut group = group!()?;
             let values = group.required("values", Numeric)?;
             let weights = group.optional("weights", Numeric)?;
+            let grid = if let Some(item) = group.fields.get("grid") {
+                let mut binding = Group::new(
+                    item,
+                    &grammar::names(modes::EVALUATION_GRID),
+                    format!("{prefix}.grid"),
+                    format!("{prefix}.grid.points"),
+                    None,
+                    requirements,
+                )?;
+                Some(binding.required("points", Numeric)?)
+            } else {
+                None
+            };
             Ok(Box::new(move |resolver| {
                 let values = values.numeric(resolver)?;
                 let weights = weights.map(|w| w.numeric(resolver)).transpose()?;
@@ -160,7 +173,20 @@ pub(crate) fn read(
                         None,
                     )?;
                 }
-                Ok(PlotInput::Density { values, weights })
+                let grid = grid
+                    .map(|req| {
+                        resolver.with_nested_layer(|resolver| {
+                            let grid = crate::data::EvaluationGrid::points(req.numeric(resolver)?);
+                            grid.validate_density()?;
+                            Ok(grid)
+                        })
+                    })
+                    .transpose()?;
+                Ok(PlotInput::Density {
+                    values,
+                    weights,
+                    grid,
+                })
             }))
         }
         (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
@@ -971,8 +997,26 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
             group!("xy",x:x=>numeric,y:y=>numeric)
         }
-        PlotInput::Density { values, weights } => {
+        PlotInput::Density {
+            values,
+            weights,
+            grid,
+        } => {
             put!("samples", "values", values, numeric);
+            if let Some(grid) = grid {
+                let mut record = InlineTable::new();
+                record.insert(
+                    "points",
+                    context.with_nested_plot(|ctx| {
+                        ctx.numeric(
+                            grid.density_points()?,
+                            "grid",
+                            &format!("{path}.input.samples.grid.points"),
+                        )
+                    })?,
+                );
+                fields.insert("grid", record.into());
+            }
             if let Some(weights) = weights {
                 put!("samples", "weights", weights, numeric);
             }

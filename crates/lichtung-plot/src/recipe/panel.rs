@@ -29,6 +29,9 @@ pub(crate) struct PanelRecipe<T = PanelColumn> {
 // These groups have their own row axes even if their lengths happen to
 // agree with the bins or summary. Match the direct Plot input only.
 pub(super) fn component_domain(role: &str) -> Option<&str> {
+    if role == "plot.input.samples.grid.points" {
+        return Some("grid");
+    }
     let (domain, _) = role.strip_prefix("plot.input.geometry.")?.split_once('.')?;
     matches!(domain, "kde" | "rug" | "density" | "points").then_some(domain)
 }

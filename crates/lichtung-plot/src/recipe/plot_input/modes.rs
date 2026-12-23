@@ -94,7 +94,13 @@ const SCATTER_XY: &[Field] = &[
     }),
 ];
 const SAMPLES: &[Field] = &[numeric("values", true)];
-const DENSITY: &[Field] = &[numeric("values", true), numeric("weights", false)];
+pub(super) const EVALUATION_GRID: &[Field] = &[numeric("points", true)];
+const DENSITY: &[Field] = &[
+    numeric("values", true),
+    numeric("weights", false),
+    custom("grid", false, |ctx| grammar::group(ctx, EVALUATION_GRID))
+        .example(Example::Group(EVALUATION_GRID)),
+];
 const DISTRIBUTION: &[Field] = &[category("category", true), numeric("value", true)];
 const CELLS: &[Field] = &[
     category("x", true),

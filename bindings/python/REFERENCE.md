@@ -132,6 +132,13 @@ original members and have no effect on the fitted curve. The result's
 `denominator` is the sum of the weights (`float`), or the observation count
 (`int`) when weights were omitted.
 
+Use `grid=[-1., 0., 1.]` or `.grid(EvaluationGrid.points(points))` to
+evaluate a density at exact coordinates. Provide at least two finite, strictly
+increasing points. With explicit `support`, all nodes must lie inside it.
+`.get_grid()` and `DataRole.EVALUATION_GRID` retain the original coordinates.
+`.grid(None)` restores automatic placement. The grid has its own length and
+stays intact when observations are divided into panels.
+
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the

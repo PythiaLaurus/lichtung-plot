@@ -2926,6 +2926,41 @@ impl Plot<crate::kind::Raincloud> {
 }
 
 impl Plot<crate::kind::Density> {
+    /// Evaluate at these exact numeric points, independent of observation rows.
+    pub fn grid(mut self, points: impl Into<crate::data::EvaluationGrid>) -> crate::Result<Self> {
+        let grid = points.into();
+        grid.validate_density()?;
+        self.set_evaluation_grid(Some(grid));
+        Ok(self)
+    }
+
+    /// Restore the automatic bandwidth-resolving grid.
+    #[must_use]
+    pub fn clear_grid(mut self) -> Self {
+        self.set_evaluation_grid(None);
+        self
+    }
+
+    fn set_evaluation_grid(&mut self, replacement: Option<crate::data::EvaluationGrid>) {
+        let PlotInput::Density { grid, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!("density samples")
+        };
+        *grid = replacement;
+        self.description.renew_role(DataRole::EvaluationGrid);
+        self.description.renew_domain(DomainSlot::EvaluationGrid);
+    }
+
+    /// Original supplied evaluation coordinates, before unit conversion.
+    #[must_use]
+    pub fn get_grid(&self) -> Option<&crate::data::EvaluationGrid> {
+        let PlotInput::Density { grid, .. } = self.description.payload.input.as_ref() else {
+            unreachable!("density samples")
+        };
+        grid.as_ref()
+    }
+
     /// Assign a nonnegative probability mass to each observation.
     pub fn weights(mut self, values: crate::NumericValues) -> crate::Result<Self> {
         let rows = self.description.configured_source_rows()?;

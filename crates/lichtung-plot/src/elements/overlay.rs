@@ -1006,6 +1006,7 @@ fn extract_marginal_source(
         MarginalRegion::Top => (
             PlotKind::Density,
             PlotInput::Density {
+                grid: None,
                 values: x.clone(),
                 weights: None,
             },
@@ -1013,6 +1014,7 @@ fn extract_marginal_source(
         MarginalRegion::Right => (
             PlotKind::Density,
             PlotInput::Density {
+                grid: None,
                 values: y.clone(),
                 weights: None,
             },
@@ -1074,6 +1076,7 @@ pub(crate) fn extract_composite_source_view(
                 (
                     PlotKind::Density,
                     PlotInput::Density {
+                        grid: None,
                         values: x_var.values.clone(), weights: None,
                     },
                 )

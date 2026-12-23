@@ -16,6 +16,54 @@ use crate::{
     AdapterError, Plot,
 };
 
+/// An independent numeric evaluation axis or a native grid declaration.
+pub trait EvaluationGridInput: crate::input::sealed::Sealed {
+    #[doc(hidden)]
+    fn evaluation_grid(self) -> BindingResult<crate::data::EvaluationGrid>;
+}
+
+impl<T: NumericInput> EvaluationGridInput for T {
+    fn evaluation_grid(self) -> BindingResult<crate::data::EvaluationGrid> {
+        let x = Capture::new(None).bind(self, 1, |v, s| v.bind_numeric(s, "grid"))?;
+        Ok(x.into())
+    }
+}
+impl crate::input::sealed::Sealed for crate::data::EvaluationGrid {}
+impl EvaluationGridInput for crate::data::EvaluationGrid {
+    fn evaluation_grid(self) -> BindingResult<crate::data::EvaluationGrid> {
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::Density> {
+    /// Supply a numeric evaluation axis independent of the sample table.
+    pub fn grid(mut self, points: impl EvaluationGridInput) -> BindingResult<Self> {
+        self.plot = self.plot.grid(points.evaluation_grid()?)?;
+        Ok(self)
+    }
+    /// Snapshot points from a separate evaluation table.
+    pub fn grid_from_data(
+        mut self,
+        source: &DataFrame,
+        points: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let x = Capture::new(Some(source)).bind(points, 1, |v, s| v.bind_numeric(s, "grid"))?;
+        self.plot = self.plot.grid(x)?;
+        Ok(self)
+    }
+    /// Read the supplied coordinates, if any.
+    #[must_use]
+    pub fn get_grid(&self) -> Option<&crate::data::EvaluationGrid> {
+        self.plot.get_grid()
+    }
+    /// Restore automatic node placement.
+    #[must_use]
+    pub fn clear_grid(mut self) -> Self {
+        self.plot = self.plot.clear_grid();
+        self
+    }
+}
+
 // Each domain has its own selector context and length. Only the main context is
 // moved into the frontend; auxiliary borrows end after these snapshots.
 macro_rules! columnar_geometry {

@@ -2826,6 +2826,15 @@ evaluation interval and integrates from its lower bound. Reject zero or
 unrepresentable conditioning mass. No numerical integration of rendered
 segments or viewport truncation changes the scientific fields.
 
+An explicit evaluation grid takes precedence over automatic node placement.
+Evaluate exactly the supplied points, with at least two finite coordinates,
+strictly increasing in the sample measure. A supplied `support` must enclose
+them. Use that interval for conditioning and for reflection, even when the
+first or last evaluation point is interior. Without explicit support, condition
+on the interval between the first and last points. Reflection still requires
+explicit physical limits. `DensityResult.support()` reports the actual first
+and last nodes in the displayed measure.
+
 Standalone sample Density accepts one optional row-aligned numeric mass
 column. Validate all weights as finite, nonnegative and free of physical units.
 All sample values must still be finite. A zero-weight observation retains its

@@ -162,6 +162,10 @@ support=(-1., 1.), cumulative=True)` 保留全分布口径，
 第二条观测。Scott 带宽使用有效样本数 1.6 和加权样本方差 8。
 `.get_weights()` 读回原权重列，`.weights(None)` 恢复等权。
 
+`density(value=[0.], kernel="triangular", bandwidth=2.,
+grid=[-1., 0., 1.], cumulative=True)` 在给定三点的密度是 `[.25, .5, .25]`，
+累计概率是 `[.125, .5, .875]`。`.get_grid()` 读回原始坐标，`.grid(None)` 恢复自动布点。
+
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
 `Violin` 和 `Raincloud`。调用 `significance_attached` 或
