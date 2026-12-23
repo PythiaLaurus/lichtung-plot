@@ -288,6 +288,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
                 "histogram_normalization",
                 "histogram_stat",
                 "histogram_cumulative",
+                "histogram_bin_closure",
                 "histogram_composite",
             ],
         ),

@@ -167,6 +167,8 @@ impl Codec for CategoryOrder {
 const BINS_FIELDS: &[grammar::Field] = &[
     grammar::optional::<usize>("count"),
     grammar::optional::<f64>("width"),
+    grammar::optional::<f64>("center"),
+    grammar::optional::<f64>("boundary"),
     grammar::custom("edges", false, |ctx| {
         let mut shape = grammar::array(ctx.reference::<f64>());
         shape["minItems"] = 2.into();
@@ -184,6 +186,15 @@ impl Encode for HistogramBins {
                 fields.insert("count", crate::data::ExactInteger::from(*value).encode())
             }
             Self::Width(value) => fields.insert("width", value.encode()),
+            Self::Integers => return Value::from("integers"),
+            Self::Anchored { width, anchor } => {
+                fields.insert("width", width.encode());
+                let key = match anchor {
+                    crate::stats::HistogramAnchor::Center(_) => "center",
+                    crate::stats::HistogramAnchor::Boundary(_) => "boundary",
+                };
+                fields.insert(key, anchor.value().encode())
+            }
             Self::Edges(edges) => fields.insert(
                 "edges",
                 Value::Array(edges.as_slice().iter().map(Encode::encode).collect()),
@@ -197,9 +208,19 @@ impl Codec for HistogramBins {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
             grammar::literal("auto"),
+            grammar::literal("integers"),
             grammar::with(
-                grammar::record(ctx, BINS_FIELDS),
-                grammar::exclusive(&["count", "width", "edges"]),
+                grammar::with(
+                    grammar::record(ctx, BINS_FIELDS),
+                    grammar::exclusive(&["count", "width", "edges"]),
+                ),
+                grammar::one_of([
+                    grammar::forbidden(&["center", "boundary"]),
+                    grammar::with(
+                        grammar::required(&["width"]),
+                        grammar::exclusive(&["center", "boundary"]),
+                    ),
+                ]),
             ),
         ])
     }
@@ -208,7 +229,19 @@ impl Codec for HistogramBins {
         if item.as_str() == Some("auto") {
             return Ok(Self::Auto);
         }
+        if item.as_str() == Some("integers") {
+            return Ok(Self::Integers);
+        }
         let fields = grammar::record_fields(item, BINS_FIELDS)?;
+        if fields.len() == 2 && fields.contains_key("width") {
+            let width = Self::width(field(fields, "width", None)?);
+            if let Some(v) = fields.get("center") {
+                return Ok(width.center(f64::decode(v, None)?));
+            }
+            if let Some(v) = fields.get("boundary") {
+                return Ok(width.boundary(f64::decode(v, None)?));
+            }
+        }
         if fields.len() != 1 {
             return Err(invalid("bins require exactly one of count, width or edges"));
         }
@@ -454,6 +487,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<BarSpacing>("bar_spacing"),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
+    grammar::optional::<crate::stats::BinClosure>("histogram_bin_closure"),
     grammar::optional::<crate::stats::Cumulative>("histogram_cumulative"),
     grammar::optional::<Kernel>("density_kernel"),
     grammar::optional::<Bandwidth>("density_bandwidth"),
@@ -780,6 +814,11 @@ impl Blueprint {
         )?;
         let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
         let histogram_bins = field(fields, "histogram_bins", Some(HistogramBins::default()))?;
+        let histogram_bin_closure = field(
+            fields,
+            "histogram_bin_closure",
+            Some(crate::stats::BinClosure::Left),
+        )?;
         let histogram_cumulative = field(
             fields,
             "histogram_cumulative",
@@ -1002,6 +1041,7 @@ impl Blueprint {
                 payload.histogram_bins = histogram_bins;
                 payload.histogram_stat = histogram_stat;
                 payload.histogram_cumulative = histogram_cumulative;
+                payload.histogram_bin_closure = histogram_bin_closure;
                 payload.density_kernel = density_kernel;
                 payload.density_bandwidth = density_bandwidth;
                 payload.density_adjust = density_adjust;
@@ -2108,6 +2148,12 @@ impl PlotDescription {
             "histogram_bin_scope",
             &payload.histogram_bin_scope,
             &DistributionScope::Panel,
+        );
+        authored(
+            &mut fields,
+            "histogram_bin_closure",
+            &payload.histogram_bin_closure,
+            &crate::stats::BinClosure::Left,
         );
         if let Some(value) = payload.histogram_stat {
             fields.insert("histogram_stat", value.encode());

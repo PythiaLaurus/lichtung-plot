@@ -172,7 +172,13 @@ print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 
 Rust 样本直方图及 ndarray、Polars 适配器均可用
 `.bins(HistogramBins::edges(vec![0., 1., 4.])?)` 按样本原单位指定箱界。
-各箱含左端点，末箱另含右端点。`get_bins()` 读回所选规则，
+默认各箱含左端点，末箱另含右端点。用 `.bin_closure(BinClosure::Right)`
+可把恰好为 1 的样本计入第一箱，两端最外侧的值仍然计入。
+
+整数观测可用 `.bins(HistogramBins::integers())`，中间未出现的整数也各占一箱。
+固定箱宽为 2 时，`.bins(HistogramBins::width(2.).center(1.))` 和
+`.bins(HistogramBins::width(2.).boundary(0.))` 都把箱界放在偶数处。
+`get_bins()` 读回所选规则，
 `result.geometry().get_bins()` 返回按显示单位换算后的实际分箱。
 
 ```rust

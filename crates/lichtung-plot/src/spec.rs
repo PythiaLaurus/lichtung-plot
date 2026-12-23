@@ -44,6 +44,17 @@ pub enum BarSpacing {
     Compact,
 }
 
+/// Which bin owns a sample exactly on an interior boundary.
+/// The two outermost edges are included with either rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BinClosure {
+    /// Left-closed bins; the last bin includes its upper edge.
+    #[default]
+    Left,
+    /// Right-closed bins; the first bin includes its lower edge.
+    Right,
+}
+
 /// Histogram bin-selection strategy.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum HistogramBins {
@@ -59,8 +70,62 @@ pub enum HistogramBins {
     /// does not exceed the 1,000,000-bin safety limit. Constant data uses one
     /// bin centered on the value and rejects widths that are not representable.
     Width(f64),
+    /// One unit-wide bin per integer, including unobserved intervening integers.
+    Integers,
+    /// Equal-width bins aligned to a chosen center or boundary.
+    Anchored {
+        /// Distance between adjacent bin boundaries.
+        width: f64,
+        /// A point on the infinite lattice of centers or boundaries.
+        anchor: HistogramAnchor,
+    },
     /// Fixed increasing edges, in the sample unit. See [`HistogramBins::edges`].
     Edges(HistogramEdges),
+}
+
+/// Alignment of an equal-width histogram lattice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HistogramAnchor {
+    /// Place one bin center at this value.
+    Center(f64),
+    /// Place one boundary at this value.
+    Boundary(f64),
+}
+
+impl HistogramAnchor {
+    pub(crate) const fn value(self) -> f64 {
+        match self {
+            Self::Center(v) | Self::Boundary(v) => v,
+        }
+    }
+}
+
+/// A requested bin width awaiting optional alignment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HistogramWidth(f64);
+
+impl HistogramWidth {
+    /// Align the lattice so that one bin is centered at the given value.
+    #[must_use]
+    pub const fn center(self, value: f64) -> HistogramBins {
+        HistogramBins::Anchored {
+            width: self.0,
+            anchor: HistogramAnchor::Center(value),
+        }
+    }
+    /// Align the lattice so that the given value is a bin boundary.
+    #[must_use]
+    pub const fn boundary(self, value: f64) -> HistogramBins {
+        HistogramBins::Anchored {
+            width: self.0,
+            anchor: HistogramAnchor::Boundary(value),
+        }
+    }
+}
+impl From<HistogramWidth> for HistogramBins {
+    fn from(width: HistogramWidth) -> Self {
+        Self::Width(width.0)
+    }
 }
 
 /// Validated numeric edges in the original sample unit.
@@ -78,6 +143,18 @@ impl HistogramEdges {
 impl HistogramBins {
     /// Maximum number of bins for an explicit selection.
     pub const MAX_BINS: usize = 1_000_000;
+
+    /// Use integer centers with exact half-integer boundaries.
+    #[must_use]
+    pub const fn integers() -> Self {
+        Self::Integers
+    }
+
+    /// Choose a width, optionally followed by `.center(x)` or `.boundary(x)`.
+    #[must_use]
+    pub const fn width(value: f64) -> HistogramWidth {
+        HistogramWidth(value)
+    }
 
     /// Fixed bin edges in the original unit. The last bin includes its
     /// upper endpoint. Samples outside these limits do not contribute.

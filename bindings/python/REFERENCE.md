@@ -96,11 +96,19 @@ own names. Without a name the color key shows just the unit, if any.
 
 Sample histograms accept `.bins(count=5)`, `.bins(width=2.)` or
 `.bins(edges=[0., 1., 4.])`. Call `.bins()` to restore automatic selection.
-`get_bins()` returns an integer, float, tuple of edges or `"auto"`.
+`get_bins()` returns an integer, float, tuple of edges or `"auto"` for these
+choices. `.bins(discrete=True)` uses integer centers with half-integer edges
+and reads back as `"integers"`. A fixed width accepts either `center` or
+`boundary` for alignment. For example, `.bins(width=2., center=1.)` reads
+back as `("center", 2., 1.)`. The boundary form returns `("boundary", width, b)`.
 Explicit edges are finite and strictly increasing in the sample unit. Only
 observations inside the outer edges enter the denominator, internal KDE
-and rug. Interior edges belong to the bin on their right; the last bin
-includes its upper edge. `x_limits` only clips the view.
+and rug. `.bin_closure("left")` (default) assigns an interior tie to the
+bin on its right. `.bin_closure("right")` assigns it to the preceding bin.
+Both rules include the outer endpoints. `get_bin_closure()` reads back
+the rule, independently of `.bins()`. The frozen result records it in
+`result.bin_closure`, which is `None` for supplied heights. `x_limits` only
+clips the view.
 
 `histogram(data, samples="x", weights="w")` adds each finite, nonnegative
 weight to its bin. `.weights(None)` restores equal weights. `get_weights()`

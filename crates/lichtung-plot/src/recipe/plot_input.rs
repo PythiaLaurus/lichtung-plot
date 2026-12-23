@@ -35,6 +35,7 @@ pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInp
 
 use BindingValueType::{Category, Numeric, NumericVariables};
 
+choice!(crate::stats::BinClosure {Left=>"left",Right=>"right"});
 choice!(Cumulative {Off=>"off", Forward=>"forward", Reverse=>"reverse"});
 choice!(HistogramStat {Count=>"count",Frequency=>"frequency",Probability=>"probability",Percent=>"percent",Density=>"density"});
 

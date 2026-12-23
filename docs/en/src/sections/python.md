@@ -174,6 +174,11 @@ four admitted samples enter the internal KDE and rug. To zoom while keeping
 all samples, set an axis window instead. `get_bins()` reads back the original
 selection. `.bins()` restores automatic binning.
 
+For the same edges, `.bin_closure("right")` gives `[0, 1]` and `(1, 4]`,
+with two observations each. For integer observations, `.bins(discrete=True)`
+centers a bin on every integer in the range. Use `.bins(width=2., center=1.)`
+or `.bins(width=2., boundary=0.)` to place boundaries at even values.
+
 Add `weights=[100., 1., 2., 1., 2., 100.]` to that sample histogram.
 The two bins now have masses 1 and 5. `.stat("density")` gives heights
 1/6 and 5/18, with areas summing to one. `.stat("frequency")` gives the

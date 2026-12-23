@@ -3131,6 +3131,19 @@ impl<K: crate::kind::KernelDensity> Plot<K> {
 }
 
 impl Plot<crate::kind::Histogram> {
+    /// Select which adjacent bin owns exact ties at an interior boundary.
+    #[must_use]
+    pub fn bin_closure(mut self, closure: crate::stats::BinClosure) -> Self {
+        self.description.payload_mut().histogram_bin_closure = closure;
+        self
+    }
+
+    /// Read the declared tie rule in original sample order.
+    #[must_use]
+    pub fn get_bin_closure(&self) -> crate::stats::BinClosure {
+        self.description.payload.histogram_bin_closure
+    }
+
     /// Choose which observed groups share bin boundaries.
     #[must_use]
     pub fn bin_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
@@ -3146,8 +3159,8 @@ impl Plot<crate::kind::Histogram> {
 
     /// Set the histogram bin-selection strategy.
     #[must_use]
-    pub fn bins(mut self, bins: HistogramBins) -> Self {
-        self.description.payload_mut().histogram_bins = bins;
+    pub fn bins(mut self, bins: impl Into<HistogramBins>) -> Self {
+        self.description.payload_mut().histogram_bins = bins.into();
         self
     }
 

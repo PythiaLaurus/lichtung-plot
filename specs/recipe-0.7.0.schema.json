@@ -3975,6 +3975,12 @@
         "compact"
       ]
     },
+    "BinClosure": {
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
     "BindingSlice": {
       "additionalProperties": false,
       "properties": {
@@ -17754,6 +17760,9 @@
           "const": "auto"
         },
         {
+          "const": "integers"
+        },
+        {
           "additionalProperties": false,
           "allOf": [
             {
@@ -17774,9 +17783,50 @@
                   ]
                 }
               ]
+            },
+            {
+              "oneOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "center",
+                        "boundary"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "allOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "required": [
+                            "center"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "boundary"
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "required": [
+                    "width"
+                  ]
+                }
+              ]
             }
           ],
           "properties": {
+            "boundary": {
+              "$ref": "#/$defs/f64"
+            },
+            "center": {
+              "$ref": "#/$defs/f64"
+            },
             "count": {
               "$ref": "#/$defs/usize"
             },
@@ -32890,6 +32940,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -35490,6 +35541,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "histogram_bin_scope",
                         "histogram_normalization",
@@ -36665,6 +36717,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -37831,6 +37884,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -38526,6 +38580,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -39872,6 +39927,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -41131,6 +41187,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -42383,6 +42440,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -43089,6 +43147,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -43810,6 +43869,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -44512,6 +44572,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -45212,6 +45273,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -45530,6 +45592,7 @@
                         "annotation_kind",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -46328,6 +46391,7 @@
                         "annotation_kind",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -47126,6 +47190,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -47813,6 +47878,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -48498,6 +48564,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -49233,6 +49300,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_support",
                         "density_boundary",
@@ -49964,6 +50032,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_support",
                         "density_boundary",
@@ -50878,6 +50947,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -52045,6 +52115,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_support",
                         "density_boundary",
@@ -53222,6 +53293,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_support",
                         "density_boundary",
@@ -53445,6 +53517,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -54154,6 +54227,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -54837,6 +54911,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -56002,6 +56077,7 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "histogram_bin_closure",
                         "histogram_cumulative",
                         "density_kernel",
                         "density_bandwidth",
@@ -60446,6 +60522,9 @@
         },
         "highlight_cells": {
           "$ref": "#/$defs/DataReference"
+        },
+        "histogram_bin_closure": {
+          "$ref": "#/$defs/BinClosure"
         },
         "histogram_bin_scope": {
           "$ref": "#/$defs/DistributionScope"

@@ -12,7 +12,7 @@ use crate::alpha::{
 };
 use crate::data::PlotData;
 use crate::geometry::finite;
-use crate::stats::Cumulative;
+use crate::stats::{BinClosure, Cumulative};
 use crate::{Error, NumericValues};
 
 use crate::layout::interior::MeasuredCoordinateMarks;
@@ -33,6 +33,7 @@ mod measure;
 mod population;
 pub(crate) use population::Plan;
 mod result;
+mod spacing;
 pub use result::HistogramResult;
 
 const MAX_AUTO_BINS: usize = 512;
@@ -276,8 +277,11 @@ impl Series {
                 &values,
                 weights.as_deref(),
                 source.histogram_bins_spec(),
-                source.histogram_stat_spec(),
-                cumulative,
+                BinPolicy {
+                    stat: source.histogram_stat_spec(),
+                    cumulative,
+                    closure: source.payload.histogram_bin_closure,
+                },
                 data.source_resources().captures_results() || pick_ids.is_some(),
                 plan.filter(|_| !values.is_empty())
                     .map(|p| p.resolve(slots[0])),
@@ -851,9 +855,15 @@ fn supplied_rugs(input: &crate::plots::HistogramRugData) -> Result<Vec<RugSegmen
     }))
 }
 
-struct Reduction<'a> {
+#[derive(Clone, Copy)]
+struct BinPolicy {
     stat: HistogramStat,
     cumulative: Cumulative,
+    closure: BinClosure,
+}
+
+struct Reduction<'a> {
+    policy: BinPolicy,
     capture: bool,
     explicit: bool,
     pool: Option<&'a mass::Total>,
@@ -862,8 +872,7 @@ fn prepare_histogram(
     values: &[f64],
     weights: Option<&[f64]>,
     bins: &HistogramBins,
-    stat: HistogramStat,
-    cumulative: Cumulative,
+    policy: BinPolicy,
     capture: bool,
     population: Option<population::Population<'_>>,
 ) -> Result<PreparedHistogram, Error> {
@@ -873,8 +882,7 @@ fn prepare_histogram(
         prepare_edges(values, bins)?
     };
     let reduction = Reduction {
-        stat,
-        cumulative,
+        policy,
         capture,
         explicit: matches!(bins, HistogramBins::Edges(_)),
         pool: population.map(|p| p.denominator),
@@ -902,6 +910,13 @@ fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error
     validate_bins(bins)?;
 
     let (minimum, maximum) = crate::data::min_max(values.iter().copied(), "histogram")?;
+    match bins {
+        HistogramBins::Integers => return spacing::integers(values, minimum, maximum),
+        HistogramBins::Anchored { width, anchor } => {
+            return spacing::anchored(minimum, maximum, *width, *anchor)
+        }
+        _ => {}
+    }
     if minimum.total_cmp(&maximum).is_eq() {
         return constant_edges(minimum, bins);
     }
@@ -920,7 +935,9 @@ fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error
         }
         HistogramBins::Count(count) => equal_edges(minimum, maximum, *count),
         HistogramBins::Width(width) => requested_width_edges(minimum, maximum, *width),
-        HistogramBins::Edges(_) => unreachable!("fixed edges handled before data range"),
+        HistogramBins::Edges(_) | HistogramBins::Integers | HistogramBins::Anchored { .. } => {
+            unreachable!("fixed and aligned edges handled before equal subdivision")
+        }
     }
 }
 
@@ -939,6 +956,8 @@ fn validate_bins(bins: &HistogramBins) -> Result<(), Error> {
         HistogramBins::Auto
         | HistogramBins::Count(_)
         | HistogramBins::Width(_)
+        | HistogramBins::Anchored { .. }
+        | HistogramBins::Integers
         | HistogramBins::Edges(_) => Ok(()),
     }
 }
@@ -973,7 +992,9 @@ fn constant_edges(value: f64, bins: &HistogramBins) -> Result<Vec<f64>, Error> {
         HistogramBins::Auto => constant_auto_edges(value),
         HistogramBins::Count(count) => constant_count_edges(value, *count),
         HistogramBins::Width(width) => constant_width_edges(value, *width),
-        HistogramBins::Edges(_) => unreachable!("fixed edges handled before data range"),
+        HistogramBins::Edges(_) | HistogramBins::Integers | HistogramBins::Anchored { .. } => {
+            unreachable!("fixed and aligned edges handled before equal subdivision")
+        }
     }
 }
 
@@ -1131,8 +1152,11 @@ fn finish_histogram(
     weights: Option<&[f64]>,
     edges: Vec<f64>,
     Reduction {
-        stat,
-        cumulative,
+        policy: BinPolicy {
+            stat,
+            cumulative,
+            closure,
+        },
         capture,
         explicit,
         pool,
@@ -1171,7 +1195,10 @@ fn finish_histogram(
                     .into(),
             ));
         }
-        let insertion = edges.partition_point(|edge| edge <= value);
+        let insertion = match closure {
+            BinClosure::Left => edges.partition_point(|edge| edge <= value),
+            BinClosure::Right => edges.partition_point(|edge| edge < value),
+        };
         let bin = insertion.saturating_sub(1).min(count - 1);
         mass.add(bin, weights.map(|w| w[index]))?;
         if let Some(members) = &mut members {
@@ -1219,7 +1246,18 @@ mod tests {
         bins: &HistogramBins,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::prepare_histogram(values, None, bins, stat, Cumulative::Off, false, None)
+        super::prepare_histogram(
+            values,
+            None,
+            bins,
+            BinPolicy {
+                stat,
+                cumulative: Cumulative::Off,
+                closure: BinClosure::Left,
+            },
+            false,
+            None,
+        )
     }
 
     fn finish_histogram(
@@ -1232,8 +1270,11 @@ mod tests {
             None,
             edges,
             Reduction {
-                stat,
-                cumulative: Cumulative::Off,
+                policy: BinPolicy {
+                    stat,
+                    cumulative: Cumulative::Off,
+                    closure: BinClosure::Left,
+                },
                 capture: false,
                 explicit: false,
                 pool: None,
@@ -1404,8 +1445,11 @@ mod tests {
             &[-1., 0., 1., 2., 4., 5.],
             None,
             &fixed,
-            HistogramStat::Density,
-            Cumulative::Off,
+            BinPolicy {
+                stat: HistogramStat::Density,
+                cumulative: Cumulative::Off,
+                closure: BinClosure::Left,
+            },
             true,
             None,
         )?;
@@ -1417,8 +1461,11 @@ mod tests {
             &[5.],
             None,
             &fixed,
-            HistogramStat::Probability,
-            Cumulative::Off,
+            BinPolicy {
+                stat: HistogramStat::Probability,
+                cumulative: Cumulative::Off,
+                closure: BinClosure::Left
+            },
             true,
             None
         )
@@ -1427,8 +1474,11 @@ mod tests {
             &[0., f64::INFINITY],
             None,
             &fixed,
-            HistogramStat::Count,
-            Cumulative::Off,
+            BinPolicy {
+                stat: HistogramStat::Count,
+                cumulative: Cumulative::Off,
+                closure: BinClosure::Left
+            },
             false,
             None
         )

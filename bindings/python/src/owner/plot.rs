@@ -4639,19 +4639,35 @@ owner_api! {
         policy.map(|p| crate::values::error_bar_value(py, p, roots)).transpose()
     }
 
+    #[expect(clippy::too_many_arguments, reason = "explicit, mutually exclusive histogram bin selectors")]
     fn bins(
         slf: &Bound<'_, Self>,
         count: &Bound<'_, PyAny>,
         width: &Bound<'_, PyAny>,
         edges: &Bound<'_, PyAny>,
+        discrete: bool,
+        center: &Bound<'_, PyAny>,
+        boundary: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         use core::stats::HistogramBins;
-        let bins = match (!count.is(unset), !width.is(unset), !edges.is(unset)) {
-            (false, false, false) => HistogramBins::Auto,
-            (true, false, false) => HistogramBins::Count(crate::input::numeric_argument(count)?),
-            (false, true, false) => HistogramBins::Width(crate::input::numeric_argument(width)?),
-            (false, false, true) => {
+        if (!center.is(unset) || !boundary.is(unset)) && width.is(unset) {
+            return Err(PyTypeError::new_err("histogram center or boundary requires width"));
+        }
+        let bins = match (!count.is(unset), !width.is(unset), !edges.is(unset), discrete) {
+            (false, false, false, false) => HistogramBins::Auto,
+            (false, false, false, true) => HistogramBins::integers(),
+            (true, false, false, false) => HistogramBins::Count(crate::input::numeric_argument(count)?),
+            (false, true, false, false) => {
+                let bins = HistogramBins::width(crate::input::numeric_argument(width)?);
+                match (!center.is(unset), !boundary.is(unset)) {
+                    (true, false) => bins.center(crate::input::numeric_argument(center)?),
+                    (false, true) => bins.boundary(crate::input::numeric_argument(boundary)?),
+                    (false, false) => bins.into(),
+                    _ => return Err(PyTypeError::new_err("histogram center and boundary are mutually exclusive")),
+                }
+            }
+            (false, false, true, false) => {
                 let mut points = Vec::new();
                 for point in edges.try_iter()? {
                     if points.len() > HistogramBins::MAX_BINS {
@@ -4663,7 +4679,7 @@ owner_api! {
                 HistogramBins::edges(points).map_err(crate::native_error)?
             }
             _ => return Err(PyTypeError::new_err(
-                "histogram count, width and edges are mutually exclusive",
+                "histogram count, width, discrete and edges are mutually exclusive",
             )),
         };
         Self::update(slf, |native| {
@@ -4682,8 +4698,40 @@ owner_api! {
             HistogramBins::Auto => "auto".into_py_any(py),
             HistogramBins::Count(n) => (*n).into_py_any(py),
             HistogramBins::Width(w) => (*w).into_py_any(py),
+            HistogramBins::Integers => "integers".into_py_any(py),
+            HistogramBins::Anchored { width, anchor } => {
+                use core::stats::HistogramAnchor;
+                match anchor {
+                    HistogramAnchor::Center(value) => ("center", *width, *value).into_py_any(py),
+                    HistogramAnchor::Boundary(value) => ("boundary", *width, *value).into_py_any(py),
+                }
+            }
             HistogramBins::Edges(e) => Ok(PyTuple::new(py, e.as_slice().iter())?.into_any().unbind()),
         }
+    }
+
+    fn histogram_bin_closure(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        use core::stats::BinClosure;
+        let closure = match value {
+            "left" => BinClosure::Left,
+            "right" => BinClosure::Right,
+            _ => return Err(PyValueError::new_err("bin_closure must be left or right")),
+        };
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.bin_closure(closure))
+        })
+    }
+
+    fn get_histogram_bin_closure(&self) -> PyResult<&'static str> {
+        use core::stats::BinClosure;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin closure requires a Histogram"));
+        };
+        Ok(match config.native.get_bin_closure() {
+            BinClosure::Left => "left",
+            BinClosure::Right => "right",
+        })
     }
 
     fn histogram_cumulative(slf: &Bound<'_, Self>, direction: &str) -> PyResult<()> {

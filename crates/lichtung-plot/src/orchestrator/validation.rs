@@ -735,7 +735,8 @@ impl PlotDescription {
                     "histogram: pooling requires sample observations".into(),
                 ));
             }
-            if self.histogram_bins_spec() != &HistogramBins::Auto
+            if self.payload.histogram_bin_closure != crate::stats::BinClosure::Left
+                || self.histogram_bins_spec() != &HistogramBins::Auto
                 || self.histogram_composite_spec() != &HistogramComposite::HistogramOnly
             {
                 return Err(Error::Data(

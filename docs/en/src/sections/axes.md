@@ -193,7 +193,14 @@ the running and individual masses.
 
 Rust sample histograms, including the ndarray and Polars adapters, accept
 `.bins(HistogramBins::edges(vec![0., 1., 4.])?)`. These coordinates use the
-sample unit. The bins include the left edge and only the final right edge.
+sample unit. By default each bin includes its left edge and the last bin
+also includes the right endpoint. To put a sample of 1 in the first bin,
+use `.bin_closure(BinClosure::Right)`. Both outer endpoints still count.
+
+Use `.bins(HistogramBins::integers())` for integer counts, including
+unobserved integers between the extremes. For a fixed width of 2,
+`.bins(HistogramBins::width(2.).center(1.))` and
+`.bins(HistogramBins::width(2.).boundary(0.))` both put edges at even values.
 `get_bins()` returns the requested rule; `result.geometry().get_bins()`
 returns the evaluated bins in display units.
 

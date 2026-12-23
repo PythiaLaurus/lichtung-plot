@@ -1069,7 +1069,14 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
         self.plot.get_error_bar()
     }
 }
+family_forward!(Histogram, bin_closure(closure: lichtung_plot::stats::BinClosure));
 impl PlotAdapter<'_, kind::Histogram> {
+    /// Read the tie rule for interior boundaries.
+    #[must_use]
+    pub fn get_bin_closure(&self) -> lichtung_plot::stats::BinClosure {
+        self.plot.get_bin_closure()
+    }
+
     /// Read the bin sharing policy.
     #[must_use]
     pub fn get_bin_scope(&self) -> &lichtung_plot::stats::DistributionScope {
@@ -1097,7 +1104,7 @@ impl PlotAdapter<'_, kind::Histogram> {
         self.plot.get_bins()
     }
 }
-family_forward!(Histogram,bins(bins:HistogramBins));
+family_forward!(Histogram, bins(bins: impl Into<HistogramBins>));
 family_forward!(Histogram,stat(stat:HistogramStat));
 family_forward!(Histogram,composite(composite:HistogramComposite));
 family_forward!(Histogram, cumulative(direction: lichtung_plot::stats::Cumulative));

@@ -3309,7 +3309,13 @@ class Histogram(
     def bins(self, *, count: int) -> Histogram: ...
 
     @overload
-    def bins(self, *, width: float) -> Histogram: ...
+    def bins(self, *, discrete: bool) -> Histogram: ...
+
+    @overload
+    def bins(self, *, width: float, center: float = ...) -> Histogram: ...
+
+    @overload
+    def bins(self, *, width: float, boundary: float) -> Histogram: ...
 
     @overload
     def bins(self, *, edges: Sequence[float]) -> Histogram: ...
@@ -3318,18 +3324,29 @@ class Histogram(
         self, *, count: int = cast(int, _UNSET),
         width: float = cast(float, _UNSET),
         edges: Sequence[float] = cast(Sequence[float], _UNSET),
+        discrete: bool = False, center: float = cast(float, _UNSET),
+        boundary: float = cast(float, _UNSET),
     ) -> Histogram:
-        """Select a count, width, or increasing edges in the sample unit."""
-        self._owner.bins(count, width, edges, _UNSET)
+        """Choose integer bins, count, width with optional alignment, or edges."""
+        self._owner.bins(count, width, edges, discrete, center, boundary, _UNSET)
         return self
 
-    def get_bins(self) -> Literal["auto"] | int | float | tuple[float, ...]:
-        """Return 'auto', an integer count, a float width, or the fixed edges."""
+    def get_bins(self) -> Literal["auto", "integers"] | int | float | tuple[float, ...] | tuple[Literal["center", "boundary"], float, float]:
+        """Return the bin rule. Aligned widths read back as (kind, width, anchor)."""
         return self._owner.get_histogram_bins()
 
     def stat(self, stat: Literal["count", "frequency", "probability", "percent", "density"]) -> Histogram:
         self._owner.stat(stat)
         return self
+
+    def bin_closure(self, closed: Literal["left", "right"]) -> Histogram:
+        """Assign boundary ties to left-closed or right-closed bins."""
+        self._owner.histogram_bin_closure(closed)
+        return self
+
+    def get_bin_closure(self) -> Literal["left", "right"]:
+        """Read the tie rule in the original coordinate."""
+        return self._owner.get_histogram_bin_closure()
 
     def bin_scope(
         self, scope: Literal["group", "panel", "plot"] | None = None, *,

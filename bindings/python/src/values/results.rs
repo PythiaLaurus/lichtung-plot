@@ -532,6 +532,13 @@ impl PyHistogramResult {
     }
 
     #[getter]
+    fn bin_closure(&self) -> Option<&'static str> {
+        self.native.bin_closure().map(|closure| match closure {
+            lichtung_plot::stats::BinClosure::Left => "left",
+            lichtung_plot::stats::BinClosure::Right => "right",
+        })
+    }
+    #[getter]
     fn cumulative(&self) -> &'static str {
         self.native.cumulative().name()
     }

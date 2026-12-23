@@ -2778,8 +2778,11 @@ family and exactly one dedicated `field` or retained input `role`. A size
 mapping includes its scale. Rebinding computes fresh cells and membership.
 
 Fixed histogram edges are finite, strictly increasing coordinates in the
-sample unit. They define left-closed, right-open intervals, with the last
-right endpoint included. Validate the full sample first. Only admitted rows
+sample unit. The default intervals are left-closed and right-open, with the
+final right endpoint included. `BinClosure::Right` assigns interior ties
+to the preceding bin. Both outer edges are always included. This rule
+applies in the original coordinate, before display conversion or reversal.
+Validate the full sample first. Only admitted rows
 contribute to bins, their denominator, the internal KDE and the sampled rug.
 Omitting a row from these domains preserves every other original slot and
 ID. Automatic edges must still cover all observations. A panel with zero
@@ -2788,6 +2791,19 @@ requesting a normalized statistic requires positive mass. Display windows
 do not alter membership or mass. Full recipes store the ordered coordinates
 as `histogram_bins = { edges = [...] }`, mutually exclusive with `count`
 and `width`. Rebinding recomputes the partition.
+
+`HistogramBins::integers()` requires whole observations and covers every
+integer from the minimum to the maximum, including gaps. Its edges are
+half-integers. A fixed positive width w can be aligned by one finite
+`boundary(b)` or `center(c)`. The edges are b + kw or c + (k − 1/2)w
+for integer k, rounded once to binary64. Start at the greatest edge at
+or below the minimum and continue through the first edge that covers
+the maximum, with at least one bin. Reject nonfinite or indistinguishable
+edges and requests above 1,000,000 bins. All observations in the chosen
+edge population participate, including zero weights. Recipes declare
+`histogram_bins = "integers"` or `{ width = 2.0, center = 1.0 }` (or
+`boundary` in place of `center`), and `histogram_bin_closure = "right"`
+for right-closed bins. Supplied geometry accepts no bin training rule.
 
 Histogram weights are finite, nonnegative, aligned sample masses. Validate
 every row and any additive weight unit before selecting a support. The

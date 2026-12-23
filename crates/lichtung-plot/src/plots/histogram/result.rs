@@ -31,6 +31,7 @@ pub struct HistogramResult(Arc<HistogramData>);
 struct HistogramData {
     geometry: HistogramGeometry,
     cumulative: Cumulative,
+    closure: Option<crate::stats::BinClosure>,
     bins: StatResult,
     denominator: Option<DistributionMass>,
     kde_bandwidth: Option<f64>,
@@ -47,6 +48,12 @@ impl HistogramResult {
     pub fn bins(&self) -> &StatResult {
         &self.0.bins
     }
+    /// Interior tie rule in the original sample coordinate.
+    /// Supplied bin heights have no sample assignment rule.
+    pub fn bin_closure(&self) -> Option<crate::stats::BinClosure> {
+        self.0.closure
+    }
+
     /// Inclusive scan direction in the original position coordinate.
     pub fn cumulative(&self) -> Cumulative {
         self.0.cumulative
@@ -562,6 +569,9 @@ impl Series {
             HistogramData {
                 geometry,
                 cumulative: self.cumulative,
+                closure: supplied
+                    .is_none()
+                    .then_some(source.payload.histogram_bin_closure),
                 bins,
                 denominator,
                 kde_bandwidth: self.kde_bandwidth,
