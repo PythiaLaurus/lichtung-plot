@@ -204,22 +204,7 @@ impl PreparedDensity {
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
-        let keys = if let Some(global) = binding.parent.as_deref() {
-            crate::data::source::collect_source(
-                global.values().map(crate::data::source::copy_source_string),
-            )?
-        } else {
-            let mut observed = Vec::new();
-            crate::data::source::reserve_source(&mut observed, self.curves.len())?;
-
-            for curve in &self.curves {
-                if let Some(hue) = &curve.identity.hue {
-                    observed.push(crate::data::source::copy_source_string(hue)?);
-                }
-            }
-            crate::data::source::source_levels(&observed)?
-        };
-        let map = binding.resolve(keys.iter().map(String::as_str), theme, resources)?;
+        let map = binding.resolve(self.hue_levels(), theme, resources)?;
         let accent = AccentColors::resolve(
             theme.marks.get_accents(),
             usize::from(self.curves.iter().any(|curve| curve.identity.hue.is_none())),
@@ -242,10 +227,8 @@ impl PreparedDensity {
         self.curves.len() as u128
     }
 
-    pub(crate) fn hue_levels(&self) -> impl Iterator<Item = &str> {
-        self.curves
-            .iter()
-            .filter_map(|curve| curve.identity.hue.as_deref())
+    pub(crate) fn hue_levels(&self) -> impl Iterator<Item = &str> + Clone {
+        crate::data::CollectivePair::hue_levels(self.curves.iter().map(|c| &c.identity))
     }
 
     pub(crate) fn group_order(
@@ -582,11 +565,11 @@ pub(crate) fn project(
         fill.extend(visible.iter().copied());
         fill.push((visible[visible.len() - 1].0, 0.0));
         let fill = clip_polygon_y(fill, density)?;
-        let group_key = context.registered.source.resolve_mark_group_key(
-            curve.identity.hue.as_deref(),
-            curve.identity.group.as_deref(),
-            None,
-        );
+        let group_key = crate::data::group_key::CollectiveKeys::new(
+            context.registered.source,
+            &curve.identity,
+        )?
+        .key();
         let mut projected = DensityCurvePayload {
             fill: if fill.len() >= 3 {
                 project_points(&fill, layout, prepared.order, true)?

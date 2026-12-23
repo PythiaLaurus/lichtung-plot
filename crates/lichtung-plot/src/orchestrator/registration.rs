@@ -706,6 +706,14 @@ impl PlotRegistration<'_> {
                     .get_fill_alpha();
                 (AlphaTarget::Fill, a)
             }
+            PlotKind::Histogram => {
+                let a = marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_histogram_bin()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a)
+            }
             PlotKind::Density => {
                 let a = marks
                     .get_fills()

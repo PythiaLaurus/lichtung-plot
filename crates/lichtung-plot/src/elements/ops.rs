@@ -849,6 +849,12 @@ pub(crate) fn collect_group_keys(
     if let Some(g) = group {
         cols.push((GroupDimensionRef::from(GroupDimension::Group), g));
     }
+    observed_group_keys(&cols)
+}
+
+fn observed_group_keys(
+    cols: &[(GroupDimensionRef, &CategoryValues)],
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
     if cols.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -865,7 +871,7 @@ pub(crate) fn collect_group_keys(
         } else {
             let mut tuple = Vec::with_capacity(cols.len());
             let mut ok = true;
-            for (_, c) in &cols {
+            for (_, c) in cols {
                 if let Some(k) = c.key_at(i) {
                     tuple.push(k);
                 } else {
@@ -910,9 +916,30 @@ fn primary_group_columns(
     (hue, group, series)
 }
 
+/// Distribution results, drawn marks and authored selections all use the
+/// same (group, hue) order, folding two roles bound to one actual variable.
+fn sample_groups(desc: &PlotDescription) -> Option<Vec<(GroupDimensionRef, &CategoryValues)>> {
+    if !matches!(desc.kind(), PlotKind::Histogram | PlotKind::Density) {
+        return None;
+    }
+    let mut columns = Vec::new();
+    if let Some(g) = desc.legend_group_values() {
+        columns.push((GroupDimension::Group.into(), g));
+    }
+    if !desc.same_group_hue_field() {
+        if let Some(h) = desc.legend_hue_values() {
+            columns.push((GroupDimension::Hue.into(), h));
+        }
+    }
+    Some(columns)
+}
+
 pub(crate) fn primary_group_keys(
     desc: &PlotDescription,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if let Some(columns) = sample_groups(desc) {
+        return observed_group_keys(&columns);
+    }
     let [hue, group, series] = group_key_columns(desc);
     collect_group_keys(hue, group, series)
 }
@@ -8086,6 +8113,14 @@ pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
 /// Look up the effective group key for observation `row_slot` on `desc`.
 #[must_use]
 pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> Option<GroupKey> {
+    if let Some(columns) = sample_groups(desc) {
+        return match columns.as_slice() {
+            [] => None,
+            [(_, a)] => Some(GroupKey::single(a.key_at(row_slot)?)),
+            [(_, a), (_, b)] => Some(GroupKey::tuple([a.key_at(row_slot)?, b.key_at(row_slot)?])),
+            _ => unreachable!("two distribution channels"),
+        };
+    }
     let mut keys: Vec<RawKey> = Vec::new();
     let (hue, group, series) = primary_group_columns(desc);
     if let Some(s) = series {

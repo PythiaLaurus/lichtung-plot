@@ -985,6 +985,17 @@ pub(crate) struct CollectivePair {
 }
 
 impl CollectivePair {
+    /// Distinct color levels in observation order. A hue may occur in
+    /// several statistical groups, but owns only one categorical color.
+    pub(crate) fn hue_levels<'a>(
+        pairs: impl Iterator<Item = &'a Self> + Clone,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        let mut seen = std::collections::HashSet::new();
+        pairs
+            .filter_map(|pair| pair.hue.as_deref())
+            .filter(move |hue| seen.insert(*hue))
+    }
+
     pub(crate) fn description(&self, collapsed: bool) -> String {
         match (&self.group, &self.hue, collapsed) {
             (Some(group), _, true) | (Some(group), None, false) => {
@@ -1453,6 +1464,19 @@ fn length_error(plot: &str, name: &str, row: usize) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossed_groups_share_the_first_observed_hue_order() {
+        let pairs =
+            [("left", "B"), ("right", "A"), ("right", "B")].map(|(group, hue)| CollectivePair {
+                group: Some(group.into()),
+                hue: Some(hue.into()),
+            });
+        assert_eq!(
+            CollectivePair::hue_levels(pairs.iter()).collect::<Vec<_>>(),
+            ["B", "A"]
+        );
+    }
 
     #[test]
     fn typed_source_reads_keep_full_read_precedence_and_diagnostic_rows() {

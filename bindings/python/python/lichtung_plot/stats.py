@@ -63,6 +63,8 @@ class BinField(_Enum):
     CUMULATIVE_MASS = "cumulative_mass"
     CUMULATIVE_PROBABILITY = "cumulative_probability"
     CUMULATIVE_PERCENT = "cumulative_percent"
+    GROUP = "group"
+    HUE = "hue"
 
 
 class DensityField(_Enum):

@@ -1884,36 +1884,37 @@ stat_result!(PointInterval, crate::stats::StatResult);
 stat_result!(Forest, crate::stats::StatResult);
 stat_result!(Coefficient, crate::stats::StatResult);
 
-macro_rules! density_group_result {
-    ($kind:ident) => {
+macro_rules! distribution_group_result {
+    ($kind:ident, $result:ident) => {
         impl PlotAdapter<'_, kind::$kind> {
-            /// Prepare the actual selected original group of a density panel.
+            /// Prepare the actual selected original group of a distribution panel.
             pub fn stat_result_group(
                 &self,
                 panel: &crate::layout::PanelPath,
                 group: &crate::data::GroupKey,
-            ) -> crate::Result<crate::plots::DensityResult> {
+            ) -> crate::Result<crate::plots::$result> {
                 self.plot.stat_result_group(panel, group)
             }
 
-            /// Prepare an original density group with per-call resource options.
+            /// Prepare an original group with per-call resource options.
             pub fn stat_result_group_with_operation(
                 &self,
                 panel: &crate::layout::PanelPath,
                 group: &crate::data::GroupKey,
                 options: &crate::operation::OperationOptions,
-            ) -> crate::Result<crate::plots::DensityResult> {
+            ) -> crate::Result<crate::plots::$result> {
                 self.plot
                     .stat_result_group_with_operation(panel, group, options)
             }
         }
     };
 }
-density_group_result!(Density);
-density_group_result!(Marginal);
-density_group_result!(Matrix);
-density_group_result!(MappedMatrix);
-density_group_result!(MappedMarginal);
+distribution_group_result!(Density, DensityResult);
+distribution_group_result!(Marginal, DensityResult);
+distribution_group_result!(Matrix, DensityResult);
+distribution_group_result!(MappedMatrix, DensityResult);
+distribution_group_result!(MappedMarginal, DensityResult);
+distribution_group_result!(Histogram, HistogramResult);
 
 macro_rules! regional_density_result {
     ($kind:ident) => {

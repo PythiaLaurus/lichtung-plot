@@ -154,13 +154,15 @@ pub(crate) fn collect_family_results(
     match &registered.family {
         PreparedFamily::Histogram(marks) => {
             let data = registered.data(operation)?;
-            let value = marks.scientific_result(registered.source, data, layer)?;
-            push_result(
-                results,
-                layer.clone(),
-                None,
-                ScientificResult::Histogram(value),
-            )?;
+            for value in marks.scientific_results(registered.source, data, layer)? {
+                let group = value.domains()[0].reference().group_key().cloned();
+                push_result(
+                    results,
+                    layer.clone(),
+                    group,
+                    ScientificResult::Histogram(value),
+                )?;
+            }
         }
         PreparedFamily::Density(marks) => {
             for value in marks.scientific_results(registered.source, layer)? {

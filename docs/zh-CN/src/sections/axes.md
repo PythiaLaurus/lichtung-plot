@@ -155,6 +155,11 @@ print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 `Density` 的单位为 1/ms，`Percent` 用百分数表示质量份额。
 用 `get_weights()` 借用绑定列，`clear_weights()` 恢复等权。
 
+用 `.hue(arm)` 按处理组给样本直方图着色。
+`.stat_result_group(&panel, &GroupKey::single("X"))?` 读取 X 组的结果。
+`BinField::Hue` 保留处理组原键；各箱可以追溯到原观测。
+再指定 `.group(replicate)` 可按重复实验细分样本，仍用处理组决定颜色。
+
 按站点和时段分面时，`.bin_scope(DistributionScope::by(["site"])?)` 每站定一套箱界。
 使用 `HistogramStat::Probability` 时，加上 `.normalization(DistributionNormalization::Pooled)`
 可读出每箱占全图入箱质量的比例。ndarray 和 Polars 使用相同声明；

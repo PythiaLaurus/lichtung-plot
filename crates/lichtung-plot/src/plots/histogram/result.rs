@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use super::HistogramSemantics;
+use super::{groups::Selection, HistogramSemantics, Plan, Series};
+use crate::data::{group_key::CollectiveKeys, GroupKey};
 use crate::plots::distribution_units::measured;
 use crate::{
     builder::PlotDescription,
@@ -122,6 +123,7 @@ fn stat_field(stat: HistogramStat) -> BinField {
 fn push_numeric_domain(
     domains: &mut ResultDomains,
     owner: &ElementRef,
+    group: Option<&GroupKey>,
     columns: &[(&str, &NumericValues)],
     members: Vec<Option<SourceMembers>>,
 ) -> Result<()> {
@@ -132,11 +134,11 @@ fn push_numeric_domain(
             &members,
         )
     }))?;
-    domains.push(owner, None, components, members)?;
+    domains.push(owner, group, components, members)?;
     Ok(())
 }
 
-impl HistogramSemantics {
+impl Series {
     fn decreasing(&self) -> bool {
         self.measure
             .as_ref()
@@ -298,6 +300,7 @@ impl HistogramSemantics {
                         .unwrap_or(crate::units::Unit::parse("count")?)
                         .div(&units.width)?,
                     BinField::Density => units.width.pow(-1)?,
+                    BinField::Group | BinField::Hue => continue,
                 };
                 *value = value.with_default_unit(&unit);
             }
@@ -353,17 +356,39 @@ impl HistogramSemantics {
         Ok(())
     }
 
+    fn grouping_fields(
+        &self,
+        keys: &CollectiveKeys,
+        columns: &mut Vec<(crate::stats::StatField, DataPayload)>,
+    ) -> Result<()> {
+        for (field, key) in [
+            (BinField::Group, keys.group.as_ref()),
+            (BinField::Hue, keys.hue.as_ref()),
+        ] {
+            if let Some((name, key)) = key {
+                columns.push((
+                    field.into(),
+                    crate::data::group_key::key_column(
+                        name,
+                        std::iter::repeat_n(key.clone(), self.bins.len()),
+                    )?,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn result_bins(
         &self,
         geometry: &HistogramGeometry,
         originals: &[DataValue],
-        data: crate::data::PlotData<'_, '_>,
+        keys: &CollectiveKeys,
         owner: &ElementRef,
     ) -> Result<(StatResult, Option<DistributionMass>)> {
         let bins = geometry.get_bins();
         let stat = bins.bin_stat();
         let mut columns = Vec::new();
-        crate::data::source::reserve_source(&mut columns, 13)?;
+        crate::data::source::reserve_source(&mut columns, 15)?;
         let mut push_numeric = |field: BinField, values: NumericValues| {
             columns.push((field.into(), DataPayload::Numeric(values)));
         };
@@ -387,7 +412,7 @@ impl HistogramSemantics {
                 crate::data::source::collect_source(contributions.members.iter().map(|slots| {
                     Ok(Some(SourceMembers::from_slots(
                         &inputs,
-                        slots.iter().map(|&row| data.row_index(row)),
+                        slots.iter().copied(),
                     )?))
                 }))?;
             let mass = &contributions.mass;
@@ -447,14 +472,15 @@ impl HistogramSemantics {
             }
             (members, None)
         };
+        self.grouping_fields(keys, &mut columns)?;
         self.measure_bin_fields(&mut columns)?;
         Ok((
-            StatResult::single_domain(owner, None, columns, members)?,
+            StatResult::single_domain(owner, keys.key().as_ref(), columns, members)?,
             denominator,
         ))
     }
 
-    pub(crate) fn scientific_result(
+    fn scientific_result(
         &self,
         source: &PlotDescription,
         data: crate::data::PlotData<'_, '_>,
@@ -468,7 +494,9 @@ impl HistogramSemantics {
             );
         }
         let originals = source.primary_layer_data(&owner.declaration());
-        let (bins, denominator) = self.result_bins(&geometry, &originals, data, owner)?;
+        let keys = CollectiveKeys::new(source, &self.identity)?;
+        let (bins, denominator) = self.result_bins(&geometry, &originals, &keys, owner)?;
+        let group = bins.domains()[0].reference().group_key();
         let mut domains = bins.result_domains().clone();
         let supplied = originals
             .iter()
@@ -496,6 +524,7 @@ impl HistogramSemantics {
             push_numeric_domain(
                 &mut domains,
                 owner,
+                group,
                 &[("kde_x", x), ("kde_density", y)],
                 members,
             )?;
@@ -520,6 +549,7 @@ impl HistogramSemantics {
             push_numeric_domain(
                 &mut domains,
                 owner,
+                group,
                 &[
                     ("rug_x", rug.rug_x()),
                     ("rug_baseline", rug.rug_baseline()),
@@ -544,12 +574,71 @@ impl HistogramSemantics {
     }
 }
 
+impl HistogramSemantics {
+    pub(crate) fn scientific_results(
+        &self,
+        source: &PlotDescription,
+        data: crate::data::PlotData<'_, '_>,
+        layer: &ElementRef,
+    ) -> Result<Vec<HistogramResult>> {
+        crate::data::source::collect_source(
+            self.series
+                .iter()
+                .map(|s| s.scientific_result(source, data, layer)),
+        )
+    }
+
+    fn selected_result(
+        source: &PlotDescription,
+        data: crate::data::PlotData<'_, '_>,
+        layer: &ElementRef,
+        selection: Selection<'_>,
+    ) -> Result<HistogramResult> {
+        let plan = Plan::train(source)?;
+        let theme = source.resolve_theme()?;
+        let marks = Self::prepare(source, data, &theme, plan.as_ref(), selection)?;
+        marks.series[0].scientific_result(source, data, layer)
+    }
+}
+
 crate::orchestrator::science::stat_result_api!(
     Histogram,
     HistogramResult,
-    |source, data, layer| {
-        let theme = source.resolve_theme()?;
-        let (marks, _) = HistogramSemantics::new(source, data, &theme)?;
-        marks.scientific_result(source, data, layer)
-    }
+    |source, data, layer| HistogramSemantics::selected_result(
+        source,
+        data,
+        layer,
+        Selection::Unique(layer)
+    )
 );
+
+impl crate::Plot<crate::kind::Histogram> {
+    /// Compute one observed group, using the declared populations for edges and mass.
+    pub fn stat_result_group(
+        &self,
+        panel: &crate::layout::PanelPath,
+        group: &GroupKey,
+    ) -> Result<HistogramResult> {
+        self.stat_result_group_with_operation(
+            panel,
+            group,
+            &crate::operation::OperationOptions::default(),
+        )
+    }
+    /// Compute one group with explicit per-call resource and cancellation options.
+    pub fn stat_result_group_with_operation(
+        &self,
+        panel: &crate::layout::PanelPath,
+        group: &GroupKey,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<HistogramResult> {
+        crate::orchestrator::science::with_scope(
+            self.description(),
+            panel,
+            options,
+            |source, data, layer| {
+                HistogramSemantics::selected_result(source, data, layer, Selection::Group(group))
+            },
+        )
+    }
+}

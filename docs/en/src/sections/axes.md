@@ -173,6 +173,12 @@ If the weights are in kg and the displayed coordinate is in ms,
 reports the mass share as a percentage. Use `get_weights()` to borrow the
 bound column and `clear_weights()` to restore equal contributions.
 
+Use `.hue(arm)` to color sample histograms by treatment. To inspect one
+treatment, use `.stat_result_group(&panel, &GroupKey::single("X"))?`.
+`BinField::Hue` retains the treatment key, and each bin exposes its
+original observations. A separate `.group(replicate)` partitions the
+samples further without adding colors.
+
 For a grid of sites by period, `.bin_scope(DistributionScope::by(["site"])?)`
 trains one set of edges per site. Add `.normalization(DistributionNormalization::Pooled)`
 to report each bin's share of the whole sample with `HistogramStat::Probability`.

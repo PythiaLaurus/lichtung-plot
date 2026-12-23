@@ -225,7 +225,7 @@ pub(super) fn parent_orders(
     let mut hues = None;
     let independent_collectives = matches!(
         kind,
-        PlotKind::Density | PlotKind::Line | PlotKind::Interaction
+        PlotKind::Histogram | PlotKind::Density | PlotKind::Line | PlotKind::Interaction
     ) || kind == PlotKind::LinePath
         && source.line_path_style_spec() == crate::plots::LinePathStyle::Hue;
     if independent_collectives {

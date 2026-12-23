@@ -846,6 +846,7 @@ impl PlotDescription {
         let supports_hue = matches!(
             kind,
             PlotKind::Scatter
+                | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Line
                 | PlotKind::Trajectory
@@ -862,11 +863,6 @@ impl PlotDescription {
                 | PlotKind::Matrix
         );
         if let Some(column) = self.hue_name().filter(|_| !supports_hue) {
-            if kind == PlotKind::Histogram {
-                return Err(Error::Data(format!(
-                    "histogram: hue column {column:?} is not supported yet; render separate single-series histograms"
-                ).into()));
-            }
             return Err(Error::Data(
                 format!("plot kind {kind:?}: hue column {column:?} is not supported").into(),
             ));
@@ -877,6 +873,7 @@ impl PlotDescription {
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Interaction
+                | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Marginal
                 | PlotKind::Matrix

@@ -2803,6 +2803,18 @@ zero-weight observations. The internal KDE uses the admitted positive
 weights for both bandwidth and density, with the same estimator as Density.
 The supplied KDE keeps its own domain, values and membership.
 
+Sample histograms produce one bin table per observed combination of
+`group` and `hue`, in first appearance order. Each group retains its own
+sample slots and optional IDs. Hue controls bin color and the categorical
+guide; a graphical group alone does not select a different color.
+Select one result by its original key, or by the ordered pair (group,
+hue). Two channels referring to the same field contribute one key.
+`BinField::Group` and `BinField::Hue` contain the original bound keys
+when present. Bin, KDE and rug domains all identify the same group.
+A query for one group fits only that group's KDE. The binning and mass
+populations still include every eligible observation. Supplied bin
+geometry is self-contained and accepts neither grouping channel.
+
 Sample histograms share automatic bin edges within a panel by default.
 `bin_scope` may select individual groups, the entire plot, or the groups
 that agree on chosen facet and grouping keys. Train the edges once from

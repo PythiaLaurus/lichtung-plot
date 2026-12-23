@@ -102,6 +102,7 @@ impl CategoricalBinding {
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Scatter
+                | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Boxplot
                 | PlotKind::Violin
@@ -429,6 +430,7 @@ fn should_prepare_binding(panel: &PlotRegistrationBuild<'_>, binding: &Categoric
             !matches!(
                 family,
                 PreparedFamily::Scatter(_)
+                    | PreparedFamily::Histogram(_)
                     | PreparedFamily::Density(_)
                     | PreparedFamily::Interaction(_)
             )
@@ -477,6 +479,9 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
     let mut values = Vec::new();
     match panel.family.as_ref() {
         Some(PreparedFamily::Scatter(marks)) => {
+            values.extend(marks.hue_levels().map(str::to_owned));
+        }
+        Some(PreparedFamily::Histogram(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Density(marks)) => {

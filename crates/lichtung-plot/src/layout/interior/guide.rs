@@ -213,6 +213,11 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Histogram(marks) => {
+                for value in marks.hue_levels() {
+                    include(value)?;
+                }
+            }
             F::Density(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
@@ -331,6 +336,21 @@ pub(crate) fn guide_sources(
                 operation,
             )
         }
+        PlotKind::Histogram => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Histogram(marks) => Some(marks),
+                _ => None,
+            })?;
+            let order =
+                marks.group_order(parent_orders.collectives.as_deref().map(Vec::as_slice))?;
+            marks.guide_entries_in_order(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+                &order,
+            )
+        }
         PlotKind::Density => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Density(marks) => Some(marks),
@@ -385,8 +405,7 @@ pub(crate) fn guide_sources(
             })?;
             crate::plots::dumbbell::DumbbellData::guide_entries(chart, theme)
         }
-        PlotKind::Histogram
-        | PlotKind::Qq
+        PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Coefficient
         | PlotKind::Forest
@@ -702,6 +721,7 @@ fn append_added_layer_guide_keys(
                 PlotKind::Trajectory
                     | PlotKind::LinePath
                     | PlotKind::Regression
+                    | PlotKind::Histogram
                     | PlotKind::Density
             ),
             AddedLayerContent::Authored(layer) => layer.elements.iter().any(|el| {

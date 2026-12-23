@@ -183,7 +183,7 @@ macro_rules! map_capability {
             Raincloud, Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm, Drawing], $plot => $body)
     };
     (CategoricalScale, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Line, Trajectory, LinePath, Density, Bar,
+        map_kinds!($native, [Scatter, Line, Trajectory, LinePath, Histogram, Density, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Interaction,
             Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix, Drawing], $plot => $body)
     };

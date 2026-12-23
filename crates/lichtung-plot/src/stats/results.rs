@@ -41,7 +41,7 @@ fields!(BinField {
     Count => "count", Mass => "mass", Probability => "probability",
     Frequency => "frequency", Percent => "percent", Density => "density",
     CumulativeMass => "cumulative_mass", CumulativeProbability => "cumulative_probability",
-    CumulativePercent => "cumulative_percent",
+    CumulativePercent => "cumulative_percent", Group=>"group", Hue=>"hue",
 });
 
 fields!(CountPointsField {

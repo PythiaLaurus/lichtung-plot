@@ -207,8 +207,8 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
 
 def distribution_measurements() -> None:
     from lichtung_plot import density, histogram, raincloud, violin
-    from lichtung_plot.plots import Density, Histogram, Violin
-    from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, NumericValues
+    from lichtung_plot.plots import Density, Histogram, HistogramResult, Violin
+    from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, GroupKey, NumericValues
     from lichtung_plot.stats import Bandwidth, Kernel, KernelFunction, SampleView
     from lichtung_plot.units import Equivalency
 
@@ -254,6 +254,7 @@ def distribution_measurements() -> None:
     assert_type(sample.weights([1., 4.]).stat("frequency"), Histogram)
     assert_type(sample.weights(None).stat("percent").get_weights(), NumericValues | None)
     assert_type(sample.stat_result().denominator, int | float | None)
+    assert_type(histogram(samples=[1.], hue=["a"]).group(["x"]).stat_result(group=GroupKey.tuple(("x", "a"))), HistogramResult)
     assert_type(sample.bin_scope(by=["station"]).normalization("pooled"), Histogram)
     assert_type(histogram(samples=[1.], bin_scope="plot", normalization="within_panel").get_bin_scope(), Literal["group","panel","plot"] | tuple[GroupDimension | str, ...])
     assert_type(sample.cumulative("reverse").get_cumulative(), Literal["off", "forward", "reverse"])

@@ -3287,14 +3287,16 @@ class _DistributionSamples(_Handle):
 
 
 class Histogram(
-    _KernelDensity, _DistributionSamples, _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+    _KernelDensity, _DistributionSamples, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> HistogramResult:
-        """Prepare histogram science without fonts, layout, or rendering."""
-        return cast(HistogramResult, self._owner.stat_result(panel=panel, cancel=cancel))
+    def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> HistogramResult:
+        """Prepare the actual scientific result without rendering."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(HistogramResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
     def get_geometry(self) -> HistogramGeometry | None:
         """Return owned supplied components, if this histogram uses supplied bins."""
@@ -4481,6 +4483,7 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
@@ -4523,6 +4526,7 @@ def histogram(
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
+    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
@@ -4536,6 +4540,10 @@ def histogram(
         rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
         value_label=value_label, density_label=density_label, unset=_UNSET,
     ))
+    if hue is not None:
+        plot.hue(hue)
+    if group is not None:
+        plot.group(group)
     if weights is not None:
         plot.weights(weights)
     plot.bin_scope(bin_scope).normalization(normalization)

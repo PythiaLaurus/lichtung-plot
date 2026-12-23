@@ -113,6 +113,13 @@ an integer without them and `None` for supplied geometry. Zero-weight rows
 still affect automatic edges and appear in the rug. Only admitted rows of
 positive weight enter the internal density estimate.
 
+`histogram(data, samples="rain", hue="arm")` computes a histogram for each
+observed arm. Use `.stat_result(group="X")` to select one arm or
+`.render_with_results()` to keep all groups. For two distinct fields,
+pass `GroupKey.tuple((group_key, hue_key))`. The optional `BinField.GROUP`
+and `BinField.HUE` columns carry original keys, including in empty bins.
+Each bin's members refer only to that group's observations.
+
 `.bin_scope("panel")` estimates edges within each panel, the default.
 Use `"plot"` for one set of edges, or `.bin_scope(by=["site"])` to train
 separate edges at each site across all sampling periods. The normalization

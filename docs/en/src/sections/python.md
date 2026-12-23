@@ -181,6 +181,12 @@ mass per unit of the measurement, 1 and 5/3. Use `.stat("percent")`
 to report the shares as percentages. `BinField.COUNT` still returns 1 and 3;
 `BinField.MASS` returns 1 and 5.
 
+To compare the contributions of different treatments, call
+`histogram(data, samples="rain", hue="arm").stat("probability").normalization("within_panel")`.
+Each color shows one treatment's share of all observations in the panel.
+Use `.stat_result(group="X")` to retrieve the bins for arm X. For a
+distinct graphical group and hue, select `GroupKey.tuple((group, hue))`.
+
 For faceted samples, `.bin_scope("plot")` uses one set of bin edges. The
 default `.bin_scope("panel")` estimates them separately in each panel.
 `.bin_scope(by=["site"]).normalization(by=["period"])` compares sampling
