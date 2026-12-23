@@ -2926,6 +2926,65 @@ impl Plot<crate::kind::Raincloud> {
 }
 
 impl Plot<crate::kind::Density> {
+    /// Evaluate on a finite, increasing interval in the original measurement unit.
+    #[must_use]
+    pub fn support(mut self, lower: f64, upper: f64) -> Self {
+        self.description.payload_mut().density_domain.support = Some((lower, upper));
+        self
+    }
+
+    /// Return to the natural per-group evaluation interval.
+    #[must_use]
+    pub fn clear_support(mut self) -> Self {
+        self.description.payload_mut().density_domain.support = None;
+        self
+    }
+
+    /// Select truncation or reflection about explicit physical boundaries.
+    #[must_use]
+    pub fn boundary(mut self, boundary: crate::stats::DensityBoundary) -> Self {
+        self.description.payload_mut().density_domain.boundary = boundary;
+        self
+    }
+
+    /// Choose the mass that normalizes the density and cumulative probability.
+    #[must_use]
+    pub fn support_norm(mut self, norm: crate::stats::SupportNorm) -> Self {
+        self.description.payload_mut().density_domain.norm = norm;
+        self
+    }
+
+    /// Draw the probability integral and retain its density in the result.
+    #[must_use]
+    pub fn cumulative(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().density_domain.cumulative = enabled;
+        self
+    }
+
+    /// Explicit evaluation limits, independent of the display window.
+    #[must_use]
+    pub fn get_support(&self) -> Option<(f64, f64)> {
+        self.description.payload.density_domain.support
+    }
+
+    /// Interpretation of the evaluation interval.
+    #[must_use]
+    pub fn get_boundary(&self) -> crate::stats::DensityBoundary {
+        self.description.payload.density_domain.boundary
+    }
+
+    /// Mass convention for the evaluated curve.
+    #[must_use]
+    pub fn get_support_norm(&self) -> crate::stats::SupportNorm {
+        self.description.payload.density_domain.norm
+    }
+
+    /// Whether to draw and return the cumulative probability.
+    #[must_use]
+    pub fn get_cumulative(&self) -> bool {
+        self.description.payload.density_domain.cumulative
+    }
+
     /// Select the built-in one-dimensional density kernel.
     #[must_use]
     pub fn kernel(mut self, kernel: Kernel) -> Self {

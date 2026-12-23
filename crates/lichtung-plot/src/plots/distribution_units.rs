@@ -53,6 +53,9 @@ impl PlotDescription {
     pub(crate) fn distribution_height_unit(&self, position: Option<&Unit>) -> Result<Option<Unit>> {
         let stat = match self.kind() {
             PlotKind::Histogram => self.histogram_stat_spec(),
+            PlotKind::Density if self.payload.density_domain.cumulative => {
+                return Ok(Some(Unit::parse("1")?))
+            }
             PlotKind::Density => HistogramStat::Density,
             _ => return Ok(None),
         };
@@ -100,7 +103,12 @@ impl Measure {
         } else {
             HistogramStat::Density
         };
-        let target = if logical == 0 {
+        let target = if chart.kind() == PlotKind::Density && chart.payload.density_domain.cumulative
+        {
+            // The ordinate target belongs to probability. The companion
+            // density is still transformed per displayed position unit.
+            None
+        } else if logical == 0 {
             if let Some(declared) = chart.source_unit(y) {
                 if chart.histogram_geometry_input().is_none()
                     && !declared.same_representation(&height_unit(stat, position.source())?)

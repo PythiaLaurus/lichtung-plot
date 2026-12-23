@@ -69,6 +69,7 @@ fn diagonal_results(
         let display = crate::data::source::collect_source(curve.weighted_values().map(Ok))?;
         DensityResult::from_curve(
             DensityValues {
+                cumulative: None,
                 measure: density.units.measure.as_ref(),
                 name: variable.values.name(),
                 grid: &density.positions,

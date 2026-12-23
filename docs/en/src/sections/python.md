@@ -182,6 +182,13 @@ positive absolute width in source units, or `Bandwidth.absolute(h)`. Explicit
 absolute bandwidth allows a singleton or constant group; `stat_result()` and
 frozen results report the actual kernel and bandwidth.
 
+For example, `density(value=[0.], kernel="triangular", bandwidth=2.,
+support=(-1., 1.), cumulative=True)` retains the full distribution. Its
+`DensityField.CUMULATIVE` runs from 0.125 to 0.875. Set
+`support_norm="within_support"` to obtain conditional probabilities from
+zero to one. Use `boundary="reflect"` only for physical boundaries enclosing
+all observations. `.support(None)` restores automatic limits.
+
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,
 `StackedHorizontalBar`, `Boxplot`, `Violin` and `Raincloud`. Call

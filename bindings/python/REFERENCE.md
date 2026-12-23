@@ -112,6 +112,17 @@ positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
 `.bandwidth` and frozen results retain the actual computation; an explicit
 positive absolute bandwidth allows singleton and constant samples.
 
+`support=(lower, upper)` sets the evaluation interval in input units.
+`boundary="truncate"` keeps all samples. `boundary="reflect"` requires samples
+inside explicit physical limits and mirrors their kernels about each end.
+`support_norm="whole_density"` keeps the full probability distribution;
+`"within_support"` conditions it on the evaluation interval. Reflected
+densities already integrate to one inside the limits. Use `cumulative=True`
+to draw the integral. The result includes `DensityField.CUMULATIVE` alongside
+`DensityField.DENSITY`. Use the four same-named methods and their `get_`
+counterparts to edit and inspect these settings. `.support(None)` restores
+the natural interval.
+
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the

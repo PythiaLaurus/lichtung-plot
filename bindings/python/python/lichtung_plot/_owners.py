@@ -3295,6 +3295,38 @@ class Density(
         key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
         return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
+    def support(self, bounds: tuple[float, float] | None) -> Density:
+        """Evaluate on an interval in source units. None restores the natural support."""
+        self._owner.density_support(bounds)
+        return self
+
+    def get_support(self) -> tuple[float, float] | None:
+        return self._owner.get_density_support()
+
+    def boundary(self, boundary: Literal["truncate", "reflect"]) -> Density:
+        """Restrict evaluations or reflect kernels about physical boundaries."""
+        self._owner.density_boundary(boundary)
+        return self
+
+    def get_boundary(self) -> Literal["truncate", "reflect"]:
+        return self._owner.get_density_boundary()
+
+    def support_norm(self, norm: Literal["whole_density", "within_support"]) -> Density:
+        """Normalize by total mass or by mass inside the evaluation interval."""
+        self._owner.density_support_norm(norm)
+        return self
+
+    def get_support_norm(self) -> Literal["whole_density", "within_support"]:
+        return self._owner.get_density_support_norm()
+
+    def cumulative(self, enabled: bool = True) -> Density:
+        """Draw cumulative probability, retaining the density in the result."""
+        self._owner.density_cumulative(enabled)
+        return self
+
+    def get_cumulative(self) -> bool:
+        return self._owner.get_density_cumulative()
+
     def kernel(self, kernel: _KernelInput) -> Density:
         """Select the built-in kernel used to evaluate the density."""
         name = kernel.value if isinstance(kernel, Kernel) else kernel
@@ -4412,6 +4444,10 @@ def density(
     kernel: _KernelInput = "gaussian",
     bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    support: tuple[float, float] | None = None,
+    boundary: Literal["truncate", "reflect"] = "truncate",
+    support_norm: Literal["whole_density", "within_support"] = "whole_density",
+    cumulative: bool = False,
 ) -> Density:
     plot = Density._from_owner(_native._PlotOwner.density(
         data, value=value, hue=hue, group=group,
@@ -4419,6 +4455,11 @@ def density(
     plot.kernel(kernel)
     plot.bandwidth(bandwidth)
     plot.adjust(adjust)
+    if support is not None:
+        plot.support(support)
+    plot.boundary(boundary)
+    plot.support_norm(support_norm)
+    plot.cumulative(cumulative)
     return plot
 
 

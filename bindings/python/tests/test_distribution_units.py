@@ -102,6 +102,22 @@ def test_selected_spectral_density_uses_original_bandwidth_and_group_members():
         assert entry.value.bandwidth_unit == Unit("nm")
     assert plot.get_kernel() is Kernel.GAUSSIAN
 
+    # Probability on a decreasing coordinate accumulates from the other end.
+    native = lp.density(value=wavelengths, group=["a", "b"] * 3, bandwidth=8.,
+                        support=(490., 505.), cumulative=True).x_unit("nm")
+    cdf = DensityField.CUMULATIVE
+    source = native.stat_result(group="a").fields.values(cdf)
+    assert 0. < source[0] < source[-1] < 1.
+    converted = native.x_target_unit("THz", equivalency=Equivalency.spectral())
+    result = converted.stat_result(group="a")
+    assert list(result.fields.values(cdf)) == pytest.approx([1. - v for v in reversed(list(source))])
+    assert result.fields.values(cdf).unit == Unit("1")
+    assert result.fields.values(DensityField.DENSITY).unit.same_representation("1/THz")
+    conditional = converted.support_norm("within_support").stat_result(group="a")
+    values = list(conditional.fields.values(cdf))
+    assert values[0] == 0. and values[-1] == 1.
+    assert list(source)[0] > 0.
+
 
 def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
     values = lp.histogram(samples=[10., 11., 12., 13.]).x_unit("s").data(DataRole.SAMPLES).numeric()

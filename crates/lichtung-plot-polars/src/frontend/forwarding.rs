@@ -1084,6 +1084,11 @@ family_forward!(Histogram, composite(composite: HistogramComposite));
 family_forward!(Density, kernel(kernel: Kernel));
 family_forward!(Density, bandwidth(bandwidth: Bandwidth));
 family_forward!(Density, adjust(adjust: f64));
+family_forward!(Density, support(lower: f64, upper: f64));
+family_forward!(Density, clear_support());
+family_forward!(Density, boundary(boundary: lichtung_plot::stats::DensityBoundary));
+family_forward!(Density, support_norm(norm: lichtung_plot::stats::SupportNorm));
+family_forward!(Density, cumulative(enabled: bool));
 family_forward!(Qq, reference_line(line: QqLine));
 family_forward!(Regression, band(band: RegressionBand));
 family_forward!(LinePath, style(style: LinePathStyle));
@@ -1097,6 +1102,30 @@ family_forward!(Waterfall, total_format(format: impl Into<Option<NumericFormat>>
 family_forward!(Waterfall, total_labels(labels: WaterfallLabels));
 family_forward!(Waterfall, total_text_layout(layout: TextLayout));
 impl PlotAdapter<'_, kind::Density> {
+    /// Read the explicit evaluation interval, if any.
+    #[must_use]
+    pub fn get_support(&self) -> Option<(f64, f64)> {
+        self.plot.get_support()
+    }
+
+    /// Read the boundary policy.
+    #[must_use]
+    pub fn get_boundary(&self) -> lichtung_plot::stats::DensityBoundary {
+        self.plot.get_boundary()
+    }
+
+    /// Read the probability mass convention.
+    #[must_use]
+    pub fn get_support_norm(&self) -> lichtung_plot::stats::SupportNorm {
+        self.plot.get_support_norm()
+    }
+
+    /// Whether to draw the cumulative probability.
+    #[must_use]
+    pub fn get_cumulative(&self) -> bool {
+        self.plot.get_cumulative()
+    }
+
     /// Read the configured standalone density kernel.
     #[must_use]
     pub fn get_kernel(&self) -> Kernel {

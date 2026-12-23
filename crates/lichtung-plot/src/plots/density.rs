@@ -34,9 +34,16 @@ struct DensityCurve {
     identity: crate::data::CollectivePair,
     grid: Vec<f64>,
     densities: Vec<f64>,
+    cumulative: Option<Vec<f64>>,
     line_alpha: Option<ResolvedAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
     capture: Option<DensityCapture>,
+}
+
+impl DensityCurve {
+    fn ordinates(&self) -> &[f64] {
+        self.cumulative.as_deref().unwrap_or(&self.densities)
+    }
 }
 
 #[derive(Debug)]
@@ -51,6 +58,8 @@ struct DensityPolicy {
     kernel: Kernel,
     bandwidth: Bandwidth,
     adjust: f64,
+    domain: crate::stats::DensityDomain,
+    decreasing: bool,
 }
 
 impl Default for DensityPolicy {
@@ -59,6 +68,8 @@ impl Default for DensityPolicy {
             kernel: Kernel::Gaussian,
             bandwidth: Bandwidth::Scott,
             adjust: 1.0,
+            domain: crate::stats::DensityDomain::default(),
+            decreasing: false,
         }
     }
 }
@@ -68,6 +79,7 @@ pub(crate) struct PreparedDensity {
     order: crate::builder::AxisOrder,
     x_range: (f64, f64),
     maximum: f64,
+    probability_unit: Option<crate::units::Unit>,
     curves: Vec<DensityCurve>,
     measure: Option<Box<super::distribution_units::Measure>>,
 }
@@ -303,25 +315,55 @@ impl PreparedDensity {
             .x_col()
             .ok_or_else(|| Error::Data("density: value column not set".into()))?;
         let measure = super::distribution_units::Measure::new(chart, 0)?;
-        let mut prepared = prepare_density_for_chart(chart, data, column, collectives, group)?;
+        let decreasing = measure.as_ref().is_some_and(|m| m.position.is_decreasing());
+        let mut prepared =
+            prepare_density_for_chart(chart, data, column, collectives, group, decreasing)?;
         prepared.measure = measure;
         if let Some(units) = prepared.measure.as_deref() {
             prepared.x_range = units.position.convert_interval(prepared.x_range)?;
-            prepared.maximum = 0.;
             for curve in &mut prepared.curves {
                 units.densities(&curve.grid, &mut curve.densities)?;
                 units.grid(&mut curve.grid)?;
-                prepared.maximum = curve
-                    .densities
-                    .iter()
-                    .copied()
-                    .fold(prepared.maximum, f64::max);
+                if decreasing {
+                    if let Some(values) = &mut curve.cumulative {
+                        values.reverse();
+                    }
+                }
                 if let Some(capture) = &mut curve.capture {
                     capture.bandwidth = units.bandwidth.convert(capture.bandwidth)?;
                 }
             }
         }
         prepared.order = chart.payload.axis_order;
+        if chart.payload.density_domain.cumulative {
+            let side = prepared.order.pair([0, 1])[1];
+            let probability = crate::units::Unit::parse("1")?;
+            if chart
+                .source_unit(side)
+                .is_some_and(|u| !u.same_representation(&probability))
+            {
+                return Err(Error::Data(
+                    "computed cumulative probability is dimensionless; use a target to change it"
+                        .into(),
+                ));
+            }
+            let unit = chart.payload.axes[side]
+                .effective_unit()
+                .unwrap_or(&probability);
+            let converter = probability.converter_to(unit)?;
+            for curve in &mut prepared.curves {
+                if let Some(values) = &mut curve.cumulative {
+                    for y in values {
+                        crate::operation::check()?;
+                        *y = converter.convert(*y)?;
+                    }
+                }
+            }
+            prepared.probability_unit = Some(unit.clone());
+        }
+        if prepared.measure.is_some() || prepared.probability_unit.is_some() {
+            prepared.maximum = maximum_ordinate(&prepared.curves);
+        }
         let alpha = chart.prepare_collective_alpha(
             AlphaTarget::Line,
             AlphaUnitKind::Series,
@@ -626,6 +668,19 @@ fn density_support(
             "adjusted bandwidth must remain positive and finite".into(),
         ));
     }
+    if let Some((low, high)) = policy.domain.support {
+        if !low.is_finite() || !high.is_finite() || low >= high {
+            return Err(policy_error(format!(
+                "support must be finite and increasing, got [{low}, {high}]"
+            )));
+        }
+        return Ok((low, high, bandwidth));
+    }
+    if policy.domain.boundary == crate::stats::DensityBoundary::Reflect {
+        return Err(policy_error(
+            "reflect requires an explicit physical support".into(),
+        ));
+    }
     let (minimum, maximum) = crate::data::min_max(samples.iter().copied(), "density")?;
     let low = minimum - SUPPORT_BANDWIDTHS * bandwidth;
     let high = maximum + SUPPORT_BANDWIDTHS * bandwidth;
@@ -647,11 +702,14 @@ fn prepare_density_for_chart(
     value_col: &str,
     collectives: Option<&[crate::data::CollectivePair]>,
     group: Option<&crate::data::GroupKey>,
+    decreasing: bool,
 ) -> Result<PreparedDensity, Error> {
     let policy = DensityPolicy {
         kernel: chart.density_kernel_spec(),
         bandwidth: chart.density_bandwidth_spec(),
         adjust: chart.density_adjust_spec(),
+        domain: chart.payload.density_domain,
+        decreasing,
     };
     prepare_density_ordered(
         data,
@@ -711,47 +769,68 @@ fn density_grid(
         reserve_source(&mut ordered, samples.len())?;
         ordered.extend_from_slice(samples);
         sort_numeric_source(&mut ordered)?;
-        let mut segments = Vec::new();
+        // Restrict occupied neighborhoods to the evaluation domain.
+        // Samples outside a truncated domain can still contribute inside.
+        let mut segments: Vec<(f64, f64)> = Vec::new();
         reserve_source(&mut segments, ordered.len().min(MAX_GRID_POINTS))?;
-        let mut left = low;
-        for pair in ordered.windows(2) {
+        for sample in ordered {
             crate::operation::check()?;
-            let right = pair[0] + pad;
-            let next = pair[1] - pad;
-            if right < next {
-                if segments.len() >= MAX_GRID_POINTS - 1 {
+            let a = low.max(sample - pad);
+            let b = high.min(sample + pad);
+            if a >= b {
+                continue;
+            }
+            if let Some(last) = segments.last_mut().filter(|last| last.1 >= a) {
+                last.1 = last.1.max(b);
+            } else {
+                if segments.len() >= MAX_GRID_POINTS {
                     return Err(too_sparse());
                 }
-                segments.push((left, right));
-                left = next;
+                segments.push((a, b));
             }
         }
-        segments.push((left, high));
-        // Allow for rounding up the interval count and a separate endpoint
-        // per segment. Reject unresolved grids instead of returning zero mass.
-        let total: f64 = segments.iter().map(|&(a, b)| (b - a) / bandwidth).sum();
-        let resolution = (POINTS_PER_BANDWIDTH)
-            .min((MAX_GRID_POINTS as f64 - 2. * segments.len() as f64) / total);
-        if !total.is_finite() || total <= 0. || resolution < 4. {
+        let length = |a, b| scaled_difference_ratio(b, a, bandwidth);
+        let total: f64 = segments.iter().map(|&(a, b)| length(a, b)).sum();
+        let budget = MAX_GRID_POINTS as f64 - 2. * segments.len() as f64 - 2.;
+        let resolution = POINTS_PER_BANDWIDTH
+            .max(MIN_GRID_POINTS as f64 / total)
+            .min(budget / total);
+        if !total.is_finite() || (!segments.is_empty() && (total <= 0. || resolution < 4.)) {
             return Err(too_sparse());
         }
         reserve_source(&mut grid, MAX_GRID_POINTS)?;
+        if segments.is_empty() {
+            grid.extend(
+                (0..MIN_GRID_POINTS)
+                    .map(|i| scaled_lerp(low, high, i as f64 / (MIN_GRID_POINTS - 1) as f64)),
+            );
+        } else if segments[0].0 > low {
+            grid.push(low);
+        }
         for (a, b) in segments {
-            if a >= b {
-                return Err(unrepresentable());
-            }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let count = (((b - a) / bandwidth) * resolution).ceil() as usize;
-            if grid.len() + count + 1 > MAX_GRID_POINTS {
+            let count = (length(a, b) * resolution).ceil().max(1.) as usize;
+            if count > MAX_GRID_POINTS || grid.len() + count + 1 > MAX_GRID_POINTS {
                 return Err(too_sparse());
             }
             grid.extend((0..=count).map(|i| scaled_lerp(a, b, i as f64 / count as f64)));
+        }
+        if grid.last().is_some_and(|x| *x < high) {
+            grid.push(high);
         }
     }
     if grid.iter().any(|x| !x.is_finite()) || grid.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(unrepresentable());
     }
     Ok(grid)
+}
+
+fn maximum_ordinate(curves: &[DensityCurve]) -> f64 {
+    curves
+        .iter()
+        .flat_map(DensityCurve::ordinates)
+        .copied()
+        .fold(0., f64::max)
 }
 
 fn prepare_density_ordered(
@@ -775,7 +854,6 @@ fn prepare_density_ordered(
     let mut support_low = f64::INFINITY;
     let mut support_high = f64::NEG_INFINITY;
     let mut curves = Vec::new();
-    let mut maximum = 0.0_f64;
     crate::data::source::reserve_source(&mut curves, ordered_identities.len())?;
     let mut samples = Vec::new();
     crate::data::source::reserve_source(&mut samples, values.len())?;
@@ -815,15 +893,20 @@ fn prepare_density_ordered(
         support_high = support_high.max(high);
         let grid = density_grid(&samples, low, high, bandwidth, policy.kernel)
             .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
-        let densities =
-            crate::stats::distribution::density_kde(&samples, &grid, bandwidth, policy.kernel)
-                .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
+        let evaluation = crate::stats::distribution::probability::Distribution {
+            boundary: policy.domain.boundary,
+            norm: policy.domain.norm,
+            cumulative: policy.domain.cumulative,
+            decreasing: policy.decreasing,
+        }
+        .evaluate(&samples, &grid, bandwidth, policy.kernel)
+        .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
 
-        maximum = densities.iter().copied().fold(maximum, f64::max);
         curves.push(DensityCurve {
             identity: crate::data::source::copy_source_pair(identity)?,
             grid,
-            densities,
+            densities: evaluation.density,
+            cumulative: evaluation.cumulative,
             line_alpha: None,
             fill_alpha: None,
             capture: slots.map(|slots| DensityCapture {
@@ -855,8 +938,9 @@ fn prepare_density_ordered(
     Ok(PreparedDensity {
         order: crate::builder::AxisOrder::Direct,
         measure: None,
+        probability_unit: None,
         x_range: (support_low, support_high),
-        maximum,
+        maximum: maximum_ordinate(&curves),
         curves,
     })
 }
@@ -878,7 +962,7 @@ fn visible_curve(curve: &DensityCurve, x_range: (f64, f64)) -> Result<Vec<(f64, 
             .grid
             .iter()
             .copied()
-            .zip(curve.densities.iter().copied())
+            .zip(curve.ordinates().iter().copied())
             .filter(|(x, _)| *x > low && *x < high),
     );
     if high > low {
@@ -892,12 +976,12 @@ fn density_at(curve: &DensityCurve, x: f64) -> f64 {
         .grid
         .binary_search_by(|coordinate| coordinate.total_cmp(&x))
     {
-        Ok(index) => curve.densities[index],
+        Ok(index) => curve.ordinates()[index],
         Err(index) => {
             let left = index.saturating_sub(1);
             let right = index.min(curve.grid.len() - 1);
             let fraction = scaled_fraction(x, curve.grid[left], curve.grid[right]);
-            scaled_lerp(curve.densities[left], curve.densities[right], fraction)
+            scaled_lerp(curve.ordinates()[left], curve.ordinates()[right], fraction)
         }
     }
 }
@@ -1033,6 +1117,12 @@ fn scaled_fraction(value: f64, first: f64, second: f64) -> f64 {
 }
 
 fn scaled_lerp(first: f64, second: f64, fraction: f64) -> f64 {
+    if fraction <= 0. {
+        return first;
+    }
+    if fraction >= 1. {
+        return second;
+    }
     let scale = first.abs().max(second.abs()).max(f64::MIN_POSITIVE);
     ((first / scale) * (1.0 - fraction) + (second / scale) * fraction) * scale
 }
@@ -1153,6 +1243,11 @@ mod tests {
     fn narrow_kernels_keep_both_peaks_and_no_mass_across_long_gaps() -> Result<(), Error> {
         let values = [1000., 0.];
         let h = 0.01;
+        // An authored interval may begin in a gap or extend far beyond
+        // the observed data. Excluded observations must not extend its grid.
+        let clipped = density_grid(&values, 50., 3000., h, Kernel::Triangular)?;
+        assert_eq!((clipped[0], clipped.last().copied()), (50., Some(3000.)));
+        assert!(clipped.iter().any(|v| (*v - 1000.).abs() < h / 10.));
         for kernel in [Kernel::Triangular, Kernel::Gaussian] {
             let grid = density_grid(&values, -0.03, 1000.03, h, kernel)?;
             assert!((MIN_GRID_POINTS..=MAX_GRID_POINTS).contains(&grid.len()));

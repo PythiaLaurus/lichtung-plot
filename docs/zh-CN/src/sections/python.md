@@ -151,6 +151,13 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 `Bandwidth.absolute(h)`。显式绝对带宽允许单点或常数样本组；`stat_result()` 和
 冻结结果报告实际使用的核与带宽。
 
+例如 `density(value=[0.], kernel="triangular", bandwidth=2.,
+support=(-1., 1.), cumulative=True)` 保留全分布口径，
+`DensityField.CUMULATIVE` 从 0.125 到 0.875。设置
+`support_norm="within_support"` 后，条件累计概率从 0 到 1。
+当所有样本位于给定的物理边界内时，可用 `boundary="reflect"` 做边界修正。
+`.support(None)` 恢复自动评估域。
+
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
 `Violin` 和 `Raincloud`。调用 `significance_attached` 或

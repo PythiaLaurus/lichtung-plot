@@ -223,7 +223,8 @@ def distribution_measurements() -> None:
     assert_type(result.fields.fields()[0].get_unit(), Unit | None)
     configured = density(
         value=[10., 11., 12.], kernel="epanechnikov",
-        bandwidth="silverman", adjust=2.0,
+        bandwidth="silverman", adjust=2.0, support=(9., 14.),
+        boundary="reflect", support_norm="within_support", cumulative=True,
     )
     assert_type(configured, Density)
     assert_type(configured.kernel("triangular"), Density)
@@ -234,6 +235,11 @@ def distribution_measurements() -> None:
     assert_type(configured.get_kernel(), Kernel)
     assert_type(configured.get_bandwidth(), Bandwidth)
     assert_type(configured.get_adjust(), float)
+    assert_type(configured.get_support(), tuple[float, float] | None)
+    assert_type(configured.get_boundary(), Literal["truncate", "reflect"])
+    assert_type(configured.get_support_norm(), Literal["whole_density", "within_support"])
+    assert_type(configured.get_cumulative(), bool)
+    assert_type(configured.boundary("truncate").support(None).support_norm("whole_density").cumulative(False), Density)
     assert_type(configured.get_bandwidth().kind, Literal["scott", "silverman", "absolute"])
     assert_type(configured.get_bandwidth().h, float | None)
     assert_type(configured.stat_result().kernel, Kernel)

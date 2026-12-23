@@ -1769,6 +1769,7 @@ pub(crate) struct SharedPayload {
     pub(super) density_kernel: Kernel,
     pub(super) density_bandwidth: Bandwidth,
     pub(super) density_adjust: f64,
+    pub(crate) density_domain: crate::stats::DensityDomain,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
     pub(super) legend_policy: LegendPolicy,
@@ -1983,6 +1984,7 @@ impl PlotDescription {
         dst.density_kernel = src.density_kernel;
         dst.density_bandwidth = src.density_bandwidth;
         dst.density_adjust = src.density_adjust;
+        dst.density_domain = src.density_domain;
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
         dst.color_label.clone_from(&src.color_label);
@@ -2203,6 +2205,7 @@ impl PlotDescription {
                 density_kernel: Kernel::Gaussian,
                 density_bandwidth: Bandwidth::default(),
                 density_adjust: 1.0,
+                density_domain: crate::stats::DensityDomain::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
                 legend_policy: LegendPolicy::Automatic,

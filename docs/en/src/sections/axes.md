@@ -203,6 +203,15 @@ declarations with `get_kernel()`, `get_bandwidth()` and `get_adjust()`;
 scientific results and frozen `render_with_results()` entries retain the actual
 kernel and bandwidth. Other density-producing plots keep Gaussian Scott defaults.
 
+Use `.support(-1., 1.)` to evaluate an interval in sample units, or
+`.clear_support()` for the automatic limits. The default `DensityBoundary::Truncate`
+keeps observations outside this interval. For a physical boundary,
+`.boundary(DensityBoundary::Reflect)` reflects kernels at both ends and
+normalizes inside the declared support. All observations must lie inside.
+`.support_norm(SupportNorm::WithinSupport)` conditions on the evaluated interval.
+With `.cumulative(true)`, read `DensityField::Cumulative` and `DensityField::Density`
+on the same grid. Changing the display limits has no effect on these values.
+
 For box plots, violins and rainclouds, set the value axis with `y_unit` and
 `y_target_unit`. A decreasing conversion exchanges the lower and upper
 quartiles. Violin and sample raincloud profiles expose units on `coordinate`,

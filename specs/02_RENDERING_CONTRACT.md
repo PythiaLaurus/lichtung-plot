@@ -2816,6 +2816,24 @@ original finite responses without a tolerance; raw squared deviations can
 underflow. The coefficients, predictions, residuals, leverage and applicable
 mean band remain available. A constant predictor still fails the fit.
 
+Standalone Density evaluates at finite increasing coordinates. Explicit
+`support(lower, upper)` replaces the natural limits in the source measurement.
+`DensityBoundary::Truncate` retains all observations, including those outside
+the evaluation interval. `SupportNorm::WholeDensity` keeps their full kernel
+mass and integrates from negative infinity for a cumulative curve.
+`SupportNorm::WithinSupport` divides by the analytic mixture mass in the
+evaluation interval and integrates from its lower bound. Reject zero or
+unrepresentable conditioning mass. No numerical integration of rendered
+segments or viewport truncation changes the scientific fields.
+
+`DensityBoundary::Reflect` requires explicit physical limits and observations
+inside them. Add one image of every observation about each bound. Normalize
+the resulting mixture on the physical interval under either mass convention.
+`cumulative(true)` draws `DensityField::Cumulative` on the same grid and
+retains `DensityField::Density`; the cumulative field is absent by default.
+Both fields share the curve's original members. A selected group keeps its
+own kernel and normalization.
+
 Owned native numeric/category/key columns can be supplied directly to subsequent
 bindings; their actual original values, source selection and raw key identities
 remain available.

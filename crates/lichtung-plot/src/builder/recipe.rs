@@ -23,7 +23,7 @@ use crate::{
         LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind, QqLine,
         RawOverlay, RegressionBand, ValueSort,
     },
-    stats::{Bandwidth, Kernel},
+    stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
 };
 
@@ -61,6 +61,8 @@ choice!(crate::units::Equivalency {
 });
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
+choice!(DensityBoundary {Truncate=>"truncate",Reflect=>"reflect"});
+choice!(SupportNorm {WholeDensity=>"whole_density",WithinSupport=>"within_support"});
 choice!(Kernel {Gaussian=>"gaussian",Epanechnikov=>"epanechnikov",Triangular=>"triangular",Uniform=>"uniform"});
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
@@ -413,6 +415,12 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Kernel>("density_kernel"),
     grammar::optional::<Bandwidth>("density_bandwidth"),
     grammar::optional::<f64>("density_adjust"),
+    grammar::custom("density_support", false, |ctx| {
+        grammar::pair(ctx.reference::<f64>())
+    }),
+    grammar::optional::<DensityBoundary>("density_boundary"),
+    grammar::optional::<SupportNorm>("density_support_norm"),
+    grammar::optional::<bool>("density_cumulative"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
@@ -729,6 +737,20 @@ impl Blueprint {
         let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
         let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
         let density_adjust = field(fields, "density_adjust", Some(1.0))?;
+        let density_domain = DensityDomain {
+            support: fields
+                .get("density_support")
+                .map(|item| {
+                    let [lo, hi]: [f64; 2] = Vec::<f64>::decode(item, None)?
+                        .try_into()
+                        .map_err(|_| invalid("density_support requires two coordinates"))?;
+                    Ok::<_, crate::Error>((lo, hi))
+                })
+                .transpose()?,
+            boundary: field(fields, "density_boundary", Some(DensityBoundary::default()))?,
+            norm: field(fields, "density_support_norm", Some(SupportNorm::default()))?,
+            cumulative: field(fields, "density_cumulative", Some(false))?,
+        };
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
         let legend_content = field(
@@ -914,6 +936,7 @@ impl Blueprint {
                 payload.density_kernel = density_kernel;
                 payload.density_bandwidth = density_bandwidth;
                 payload.density_adjust = density_adjust;
+                payload.density_domain = density_domain;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
                 payload.legend_policy = legend_policy;
@@ -2018,6 +2041,28 @@ impl PlotDescription {
             &Bandwidth::default(),
         );
         authored(&mut fields, "density_adjust", &payload.density_adjust, &1.0);
+        let domain = payload.density_domain;
+        if let Some((lo, hi)) = domain.support {
+            fields.insert("density_support", array(&[lo, hi]));
+        }
+        authored(
+            &mut fields,
+            "density_boundary",
+            &domain.boundary,
+            &DensityBoundary::default(),
+        );
+        authored(
+            &mut fields,
+            "density_support_norm",
+            &domain.norm,
+            &SupportNorm::default(),
+        );
+        authored(
+            &mut fields,
+            "density_cumulative",
+            &domain.cumulative,
+            &false,
+        );
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
         authored(
             &mut fields,

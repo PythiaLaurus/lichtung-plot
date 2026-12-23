@@ -2170,6 +2170,9 @@ impl PlotDescription {
                 || y_name,
                 |input| Some((input.data.value_dimension.as_str(), true)),
             ),
+            PlotKind::Density if self.payload.density_domain.cumulative => {
+                Some(("Cumulative probability", false))
+            }
             PlotKind::Density => Some(("Density", false)),
             PlotKind::Matrix => None,
             _ => y_name,

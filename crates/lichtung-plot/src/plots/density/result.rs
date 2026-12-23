@@ -1,4 +1,4 @@
-//! Scientific values of an actual Gaussian density curve.
+//! Scientific values of an evaluated density and its optional probability integral.
 
 use crate::plots::distribution_units::measured;
 use std::sync::Arc;
@@ -135,6 +135,13 @@ impl DensityResult {
             (DensityField::X.into(), DataPayload::Numeric(x)),
             (DensityField::Density.into(), DataPayload::Numeric(density)),
         ];
+        if let Some((cdf, unit)) = values.cumulative {
+            let column = numeric_column("cumulative", cdf.iter().copied())?.unit(unit)?;
+            columns.push((
+                DensityField::Cumulative.into(),
+                DataPayload::Numeric(column),
+            ));
+        }
         for (field, key) in [
             (DensityField::Group, keys.group.as_ref()),
             (DensityField::Hue, keys.hue.as_ref()),
@@ -247,6 +254,7 @@ pub(crate) struct DensityValues<'a> {
     pub(crate) name: &'a str,
     pub(crate) grid: &'a [f64],
     pub(crate) densities: &'a [f64],
+    pub(crate) cumulative: Option<(&'a [f64], &'a crate::units::Unit)>,
     pub(crate) bandwidth: f64,
     pub(crate) kernel: Kernel,
     pub(crate) denominator: usize,
@@ -279,6 +287,10 @@ impl super::PreparedDensity {
                     name,
                     grid: &curve.grid,
                     densities: &curve.densities,
+                    cumulative: curve
+                        .cumulative
+                        .as_deref()
+                        .zip(self.probability_unit.as_ref()),
                     bandwidth: capture.bandwidth,
                     kernel: capture.kernel,
                     denominator: capture.slots.len(),

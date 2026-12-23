@@ -3409,6 +3409,46 @@ owner_api! {
         ))
     }
 
+    fn get_density_support(&self) -> PyResult<Option<(f64, f64)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density support requires a Density"));
+        };
+        Ok(config.native.get_support())
+    }
+
+    fn get_density_boundary(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density boundary requires a Density"));
+        };
+        match config.native.get_boundary() {
+            core::stats::DensityBoundary::Reflect => Ok("reflect"),
+            core::stats::DensityBoundary::Truncate => Ok("truncate"),
+            _ => Err(PyValueError::new_err("unsupported density boundary")),
+        }
+    }
+
+    fn get_density_support_norm(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density normalization requires a Density"));
+        };
+        match config.native.get_support_norm() {
+            core::stats::SupportNorm::WholeDensity => Ok("whole_density"),
+            core::stats::SupportNorm::WithinSupport => Ok("within_support"),
+            _ => Err(PyValueError::new_err("unsupported density normalization")),
+        }
+    }
+
+    fn get_density_cumulative(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("cumulative density requires a Density"));
+        };
+        Ok(config.native.get_cumulative())
+    }
+
     fn get_adjust(&self) -> PyResult<f64> {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Density(config) = native.as_ref() else {
@@ -4527,6 +4567,62 @@ owner_api! {
                 return Err(PyTypeError::new_err("density adjust requires a Density"));
             };
             config.native = config.native.adjust(adjust);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn density_support(slf: &Bound<'_, Self>, support: &Bound<'_, PyAny>) -> PyResult<()> {
+        let limits = if support.is_none() {
+            None
+        } else {
+            let (lower,upper) = support.extract::<(Bound<'_,PyAny>,Bound<'_,PyAny>)>()?;
+            Some((input::numeric_argument::<f64>(&lower)?, input::numeric_argument::<f64>(&upper)?))
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density support requires a Density"));
+            };
+            config.native = if let Some((lo,hi)) = limits {config.native.support(lo,hi)} else {config.native.clear_support()};
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn density_boundary(slf: &Bound<'_, Self>, boundary: &str) -> PyResult<()> {
+        let policy = match boundary {
+            "truncate" => core::stats::DensityBoundary::Truncate,
+            "reflect" => core::stats::DensityBoundary::Reflect,
+            _ => return Err(PyValueError::new_err("density boundary must be truncate or reflect")),
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density boundary requires a Density"));
+            };
+            config.native = config.native.boundary(policy);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn density_support_norm(slf: &Bound<'_, Self>, norm: &str) -> PyResult<()> {
+        let policy = match norm {
+            "whole_density" => core::stats::SupportNorm::WholeDensity,
+            "within_support" => core::stats::SupportNorm::WithinSupport,
+            _ => return Err(PyValueError::new_err("density support_norm must be whole_density or within_support")),
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density normalization requires a Density"));
+            };
+            config.native = config.native.support_norm(policy);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn density_cumulative(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("cumulative density requires a Density"));
+            };
+            config.native = config.native.cumulative(enabled);
             Ok(NativePlot::Density(config))
         })
     }

@@ -63,6 +63,7 @@ class BinField(_Enum):
 class DensityField(_Enum):
     X = "x"
     DENSITY = "density"
+    CUMULATIVE = "cumulative"
     GROUP = "group"
     HUE = "hue"
 

@@ -67,6 +67,7 @@ fn region_results(
         )?;
         let result = DensityResult::from_curve(
             DensityValues {
+                cumulative: None,
                 measure: units.measure.as_ref(),
                 name,
                 grid,

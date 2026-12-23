@@ -307,6 +307,14 @@ interval slope; a nonlinear conversion retains the source width and
 `bandwidth_reference()` while converting each density node. The other density
 producers in this section keep their Gaussian Scott defaults.
 
+For cumulative Density the ordinate is dimensionless and accepts a compatible
+probability target. The companion density is per displayed position interval
+and receives the ordinary density Jacobian. On a decreasing position
+conversion integrate the upper tail directly, then reverse the nodes and
+both sets of ordinates. Reversing the visible axis alone leaves all fields
+unchanged. The evaluation interval is specified in the sample coordinate
+and is independent of axis limits.
+
 `bandwidth()` and `bandwidth_unit()` refer to the displayed interval for
 an affine map. For a nonlinear map they retain the source width and its
 interval unit, `bandwidth_reference()` identifies the source coordinate

@@ -282,7 +282,15 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (
             kind == PlotKind::Density,
-            &["density_kernel", "density_bandwidth", "density_adjust"],
+            &[
+                "density_kernel",
+                "density_bandwidth",
+                "density_adjust",
+                "density_support",
+                "density_boundary",
+                "density_support_norm",
+                "density_cumulative",
+            ],
         ),
         (kind == PlotKind::Qq, &["qq_line"]),
         (

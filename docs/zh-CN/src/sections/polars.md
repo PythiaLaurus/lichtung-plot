@@ -115,6 +115,11 @@ Raincloud 的 `geometry` 接收摘要（`category`、`q1`、`median`、`q3`）�
 Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silverman 及按源
 单位给出的 `Absolute(h)`。
 
+可在适配器上调用 `.support(lo, hi)`、`.boundary(DensityBoundary::Reflect)`、
+`.support_norm(SupportNorm::WithinSupport)` 和 `.cumulative(true)`，
+通过 `get_support()`、`get_boundary()`、`get_support_norm()` 和
+`get_cumulative()` 在拟合前读取配置。
+
 ### 透明度、显著性与附加图层
 
 状态方法显式映射布尔或分类可用性；缺失的估计值不会自动推断状态。透明度接受

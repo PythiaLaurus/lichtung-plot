@@ -107,6 +107,11 @@ Sample `Density` forwards `.kernel(Kernel)`, `.bandwidth(Bandwidth)` and
 readback. Built-in kernels are Gaussian, Epanechnikov, Triangular and Uniform;
 bandwidth policies are Scott, Silverman and `Absolute(h)` in source units.
 
+Set `.support(lo, hi)`, `.boundary(DensityBoundary::Reflect)`,
+`.support_norm(SupportNorm::WithinSupport)` and `.cumulative(true)` on
+the adapter. Use `get_support()`, `get_boundary()`, `get_support_norm()`
+and `get_cumulative()` to inspect the configuration before fitting.
+
 ### Supplied distributions and summaries
 
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins with no

@@ -40,3 +40,33 @@ pub enum Bandwidth {
     /// Explicit bandwidth in the original measurement unit.
     Absolute(f64),
 }
+
+/// Interpretation of the finite evaluation interval for a sample density.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DensityBoundary {
+    /// Restrict evaluations, keeping every observation in the estimator.
+    #[default]
+    Truncate,
+    /// Reflect observations about each explicit physical boundary and normalize inside it.
+    Reflect,
+}
+
+/// Probability mass used to normalize the evaluated density and its integral.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SupportNorm {
+    /// Retain the entire distribution, including mass outside a truncated interval.
+    #[default]
+    WholeDensity,
+    /// Condition the distribution on the finite evaluation interval.
+    WithinSupport,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct DensityDomain {
+    pub(crate) support: Option<(f64, f64)>,
+    pub(crate) boundary: DensityBoundary,
+    pub(crate) norm: SupportNorm,
+    pub(crate) cumulative: bool,
+}

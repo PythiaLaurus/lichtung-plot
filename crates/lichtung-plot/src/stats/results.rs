@@ -47,7 +47,7 @@ fields!(CountPointsField {
 });
 
 fields!(DensityField {
-    X => "x", Density => "density", Group => "group", Hue => "hue",
+    X => "x", Density => "density", Cumulative => "cumulative", Group => "group", Hue => "hue",
 });
 
 fields!(FitField {
