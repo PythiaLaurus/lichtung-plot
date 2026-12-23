@@ -299,6 +299,14 @@ impl PlotDescription {
                 match &entry.content {
                     crate::builder::AddedLayerContent::Authored(layer) => {
                         let mut found = None;
+                        if layer.stat.is_some() {
+                            if let Some(crate::elements::overlay::AxisDomainKind::Temporal(k)) =
+                                layer.stat_axis_kind(x, &target_axis)
+                            {
+                                return Some(k);
+                            }
+                            continue;
+                        }
                         let _ = layer.visit_axis_values(x, &target_axis, |col, _| {
                             if found.is_none() {
                                 found = col.temporal_kind();
@@ -362,6 +370,14 @@ impl PlotDescription {
             match &entry.content {
                 crate::builder::AddedLayerContent::Authored(layer) => {
                     let mut found = None;
+                    if layer.stat.is_some() {
+                        if let Some(crate::elements::overlay::AxisDomainKind::Temporal(k)) =
+                            layer.stat_axis_kind(horiz, &target)
+                        {
+                            return Some(k);
+                        }
+                        continue;
+                    }
                     let _ = layer.visit_axis_values(horiz, &target, |col, _| {
                         if found.is_none() {
                             found = col.temporal_kind();
@@ -496,7 +512,12 @@ impl PlotDescription {
     ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
         let (collector, explicit_window) =
             crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
-                self, side, None, None, None,
+                self,
+                side,
+                None,
+                None,
+                None,
+                &[],
             )?;
         collector.build(explicit_window)
     }

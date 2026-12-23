@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lichtung_plot::{
-    data::{DataRole, DataValueType, IntegerValues},
+    data::{AxisValues, DataRole, DataValueType, IntegerValues},
     stats::{Stat, StatField, StatFieldInfo, StatGroup, StatResultBuilder},
     BooleanValues,
 };
@@ -22,8 +22,7 @@ use crate::{
         data::{
             self,
             access::{axis_object, PyGroupKey, PyLayer, PySourceMembers},
-            PyBooleanValues, PyCategoryValues, PyDateValues, PyDurationValues, PyIntegerValues,
-            PyNumericValues, PyRawKeyValues, PyTimeValues,
+            PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues, PyRawKeyValues,
         },
         units::extract_unit,
     },
@@ -102,9 +101,9 @@ impl PyStatField {
 }
 
 #[pyclass(name = "Stat", module = "lichtung_plot.stats", weakref)]
-struct PyStat {
-    native: Stat,
-    roots: CallbackRoots,
+pub(crate) struct PyStat {
+    pub(crate) native: Stat,
+    pub(crate) roots: CallbackRoots,
 }
 
 #[pymethods]
@@ -311,16 +310,18 @@ fn bind<'a>(
             };
             builder.boolean(field, column)
         }
-        DataValueType::Date => {
-            builder.date(field, values.cast::<PyDateValues>()?.get().native.clone())
+        DataValueType::Date | DataValueType::Instant | DataValueType::Duration => {
+            match input::try_direct_temporal_axis(values, "statistical output")? {
+                Some(AxisValues::Date(v)) => builder.date(field, v),
+                Some(AxisValues::Instant(v)) => builder.instant(field, v),
+                Some(AxisValues::Duration(v)) => builder.duration(field, v),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "statistical field {name} requires temporal values"
+                    )))
+                }
+            }
         }
-        DataValueType::Instant => {
-            builder.instant(field, values.cast::<PyTimeValues>()?.get().native.clone())
-        }
-        DataValueType::Duration => builder.duration(
-            field,
-            values.cast::<PyDurationValues>()?.get().native.clone(),
-        ),
         DataValueType::RawKeys => {
             builder.raw_keys(field, values.cast::<PyRawKeyValues>()?.get().native.clone())
         }

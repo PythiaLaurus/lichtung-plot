@@ -15,6 +15,7 @@ use super::CallbackRoots;
 // Their closures capture weak cells only, so these keys do not pin Python.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ElementCallback {
+    Stat(core::stats::Stat),
     Build(core::elements::CustomElementCallback),
     Forward(core::scales::CustomNormalization),
     Inverse(core::scales::CustomNormalization),

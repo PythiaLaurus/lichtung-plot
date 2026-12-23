@@ -2208,8 +2208,14 @@ fn collect_added_layer_numeric_bounds(
         }
         match content {
             crate::builder::AddedLayerContent::Authored(layer) => {
-                let row_mask = layer.row_mask(facet_cell);
-                layer.axis_numeric_bounds_for_axis(is_x, None, row_mask.as_deref(), acc)?;
+                for layer in crate::orchestrator::scientific_overlay::stat::views(
+                    scientific_overlays,
+                    entry.slot,
+                    layer,
+                ) {
+                    let row_mask = layer.row_mask(facet_cell);
+                    layer.axis_numeric_bounds_for_axis(is_x, None, row_mask.as_deref(), acc)?;
+                }
             }
             crate::builder::AddedLayerContent::Scientific(_) => {
                 if let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
@@ -2269,18 +2275,29 @@ fn collect_added_layer_categories(
         }
         match content {
             crate::builder::AddedLayerContent::Authored(layer) => {
-                let row_mask = layer.row_mask(facet_cell);
-                let target_axis = if is_x {
-                    crate::coordinates::AxisRef::X
-                } else {
-                    crate::coordinates::AxisRef::Y
-                };
-                layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
-                    if include_bounds {
-                        push_authored_axis_categories(chart, Some(col), row_mask.as_deref(), out);
-                    }
-                    Ok(())
-                })?;
+                for layer in crate::orchestrator::scientific_overlay::stat::views(
+                    scientific_overlays,
+                    entry.slot,
+                    layer,
+                ) {
+                    let row_mask = layer.row_mask(facet_cell);
+                    let target_axis = if is_x {
+                        crate::coordinates::AxisRef::X
+                    } else {
+                        crate::coordinates::AxisRef::Y
+                    };
+                    layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
+                        if include_bounds {
+                            push_authored_axis_categories(
+                                chart,
+                                Some(col),
+                                row_mask.as_deref(),
+                                out,
+                            );
+                        }
+                        Ok(())
+                    })?;
+                }
             }
             crate::builder::AddedLayerContent::Scientific(_) => {
                 if let Some(src_cats) =

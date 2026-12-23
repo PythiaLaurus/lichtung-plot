@@ -213,9 +213,9 @@ impl Channels {
                     let sec = plot
                         .get_secondary_axis_spec(&axis)
                         .expect("declared secondary");
-                    collect_secondary_temporal_domain(plot, sec, index, facet, &local)?
+                    collect_secondary_temporal_domain(plot, sec, index, facet, &local, &[])?
                 } else {
-                    collect_primary_temporal_domain(plot, side, rows, facet, Some(&local))?
+                    collect_primary_temporal_domain(plot, side, rows, facet, Some(&local), &[])?
                 };
                 if values.0.kind.is_some() {
                     let key = axis_path(plot, &mounted, side);

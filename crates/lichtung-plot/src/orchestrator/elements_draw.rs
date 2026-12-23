@@ -381,164 +381,171 @@ impl AuthoredElementsSnapshot {
                 }
                 crate::builder::AddedLayerContent::Authored(layer) => layer.as_ref(),
             };
-            if let Some(guide) = entry.guide() {
-                use crate::layout::{MarginalRegion, PanelStep};
-                // Only the parent's own guides default to Joint. A mounted
-                // child owns its guides in the strip's physical projection.
-                if !guide.matches_destination(source, facet_cell)
-                    || (source.kind() == crate::plots::PlotKind::Marginal
-                        && raw_layer.facet_target.is_none()
-                        && matches!(
-                            active_panel.steps().last(),
-                            Some(PanelStep::Marginal(
-                                MarginalRegion::Top | MarginalRegion::Right
+            let overlays =
+                host_context.map_or(&[][..], |ctx| ctx.registered.scientific_overlays.as_slice());
+            for raw_layer in crate::orchestrator::scientific_overlay::stat::views(
+                overlays, entry.slot, raw_layer,
+            ) {
+                if let Some(guide) = entry.guide() {
+                    use crate::layout::{MarginalRegion, PanelStep};
+                    // Only the parent's own guides default to Joint. A mounted
+                    // child owns its guides in the strip's physical projection.
+                    if !guide.matches_destination(source, facet_cell)
+                        || (source.kind() == crate::plots::PlotKind::Marginal
+                            && raw_layer.facet_target.is_none()
+                            && matches!(
+                                active_panel.steps().last(),
+                                Some(PanelStep::Marginal(
+                                    MarginalRegion::Top | MarginalRegion::Right
+                                ))
                             ))
-                        ))
-                {
-                    continue;
-                }
-            }
-            let owned_layer;
-            let mut layer_group: Option<LayerComposite> = None;
-            let layer = if let Some(view) = lines.carriers.get(raw_layer) {
-                layer_group = view.group;
-                view.layer.as_ref()
-            } else if source.payload.element_overrides.is_empty() {
-                raw_layer
-            } else {
-                let occ = facet_cell.is_some().then_some(&local_panel);
-                let (patched, grp) = apply_authored_layer_overrides(
-                    raw_layer,
-                    &source.payload.element_overrides,
-                    occ,
-                    theme,
-                )?;
-                layer_group = grp;
-                owned_layer = patched;
-                &owned_layer
-            };
-            if !layer.matches_destination(source, facet_cell, &local_panel) {
-                continue;
-            }
-            // A guide may precede its carrier. Measure only referenced installations
-            // early and reuse the same plan at their normal drawing positions.
-            for el in authored_declarations(&layer.elements) {
-                if let Some((slot, sci)) = label_ops::installed(source, el) {
-                    lines.ensure(slot, || measure(slot, sci))?;
-                }
-            }
-            let layer_scales = AuthoredLayerScaleContext::for_layer(
-                source,
-                owner,
-                &lines,
-                host_context.map(|ctx| &ctx.registered.scope.scales),
-                entry.slot,
-                layer,
-            );
-            let annotation = layer.panel_annotation();
-            let pick_ref = if marginal && annotation.is_some() {
-                if !joint {
-                    continue;
-                }
-                pick_ref.map(|ctx| ElementScope {
-                    active_panel: ctx.declaring_panel,
-                    ..ctx
-                })
-            } else {
-                pick_ref
-            };
-            let placed = if let Some(element) = annotation {
-                let index = note_index.expect("declaration is a panel note");
-                target_items.push(MeasuredAddedOp::PanelNote(index));
-                notes.select(index, layer, element, request, scope, None)?
-            } else {
-                None
-            };
-            if !layer.visible {
-                if let (Some(op), Some(context)) = (operation, pick_ref) {
-                    let entries = text::hidden_layer(
-                        layer,
-                        &layer_scales,
-                        entry.slot,
-                        context,
-                        root_size.1,
-                        facet_cell,
-                        theme,
-                    )?;
-                    if let Ok(mut guard) = op.drawn_collector.lock() {
-                        for entry in entries {
-                            guard.push(entry);
-                        }
+                    {
+                        continue;
                     }
                 }
-                continue;
-            }
-            let mut layer_ops: Vec<DrawOp> = Vec::new();
-            let target_ops = &mut layer_ops;
-            if let Some((opacity, blend, isolation)) = layer_group {
-                target_ops.push(DrawOp::BeginGroup {
-                    opacity,
-                    blend,
-                    isolation,
-                });
-            }
-            let mut layer_frame = frame;
-            if let Some(placed) = placed {
-                layer_frame.component_text =
-                    Some(crate::coordinates::space::ComponentText::Panel(placed));
-            }
-            let fitted = fit_layer_viewport(source, layer, &mut layer_frame)?.map(|(tf, clip)| {
-                target_ops.push(DrawOp::BeginRectClip(clip));
-                let mut fitted = layer.clone();
-                fitted.transform = Some(tf);
-                fitted
-            });
-            let effective_layer = fitted.as_ref().unwrap_or(layer);
-            let emit_res = if capturing_drawn || capturing_picks {
-                emit_authored_layer_captured(
-                    &source.layer_mount(LayerSlot::Added(entry.slot)),
-                    effective_layer,
-                    Some(&layer_scales),
-                    &layer_frame,
-                    panel_clip,
-                    root_size.1,
-                    theme,
-                    request,
-                    scope,
-                    facet_cell,
-                    operation,
-                    pick_ref,
-                    capturing_picks,
-                    target_ops,
-                )
-            } else {
-                emit_authored_layer(
-                    effective_layer,
-                    Some(&layer_scales),
-                    &layer_frame,
-                    panel_clip,
-                    theme,
-                    request,
-                    scope,
-                    facet_cell,
-                    operation,
-                    target_ops,
-                )
-            };
-            if fitted.is_some() {
-                target_ops.push(DrawOp::EndClip);
-            }
-            if layer_group.is_some() {
-                target_ops.push(DrawOp::EndGroup);
-            }
-            emit_res?;
-            if let Some(ink) = layer_scales.guide_geometry.into_inner() {
-                geometry.append(&ink)?;
-            }
-            if annotation.is_some() {
-                notes.record(layer_ops);
-            } else if !layer_ops.is_empty() {
-                target_items.push(MeasuredAddedOp::Authored(layer_ops));
+                let owned_layer;
+                let mut layer_group: Option<LayerComposite> = None;
+                let layer = if let Some(view) = lines.carriers.get(raw_layer) {
+                    layer_group = view.group;
+                    view.layer.as_ref()
+                } else if source.payload.element_overrides.is_empty() {
+                    raw_layer
+                } else {
+                    let occ = facet_cell.is_some().then_some(&local_panel);
+                    let (patched, grp) = apply_authored_layer_overrides(
+                        raw_layer,
+                        &source.payload.element_overrides,
+                        occ,
+                        theme,
+                    )?;
+                    layer_group = grp;
+                    owned_layer = patched;
+                    &owned_layer
+                };
+                if !layer.matches_destination(source, facet_cell, &local_panel) {
+                    continue;
+                }
+                // A guide may precede its carrier. Measure only referenced installations
+                // early and reuse the same plan at their normal drawing positions.
+                for el in authored_declarations(&layer.elements) {
+                    if let Some((slot, sci)) = label_ops::installed(source, el) {
+                        lines.ensure(slot, || measure(slot, sci))?;
+                    }
+                }
+                let layer_scales = AuthoredLayerScaleContext::for_layer(
+                    source,
+                    owner,
+                    &lines,
+                    host_context.map(|ctx| &ctx.registered.scope.scales),
+                    entry.slot,
+                    layer,
+                );
+                let annotation = layer.panel_annotation();
+                let pick_ref = if marginal && annotation.is_some() {
+                    if !joint {
+                        continue;
+                    }
+                    pick_ref.map(|ctx| ElementScope {
+                        active_panel: ctx.declaring_panel,
+                        ..ctx
+                    })
+                } else {
+                    pick_ref
+                };
+                let placed = if let Some(element) = annotation {
+                    let index = note_index.expect("declaration is a panel note");
+                    target_items.push(MeasuredAddedOp::PanelNote(index));
+                    notes.select(index, layer, element, request, scope, None)?
+                } else {
+                    None
+                };
+                if !layer.visible {
+                    if let (Some(op), Some(context)) = (operation, pick_ref) {
+                        let entries = text::hidden_layer(
+                            layer,
+                            &layer_scales,
+                            entry.slot,
+                            context,
+                            root_size.1,
+                            facet_cell,
+                            theme,
+                        )?;
+                        if let Ok(mut guard) = op.drawn_collector.lock() {
+                            for entry in entries {
+                                guard.push(entry);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let mut layer_ops: Vec<DrawOp> = Vec::new();
+                let target_ops = &mut layer_ops;
+                if let Some((opacity, blend, isolation)) = layer_group {
+                    target_ops.push(DrawOp::BeginGroup {
+                        opacity,
+                        blend,
+                        isolation,
+                    });
+                }
+                let mut layer_frame = frame;
+                if let Some(placed) = placed {
+                    layer_frame.component_text =
+                        Some(crate::coordinates::space::ComponentText::Panel(placed));
+                }
+                let fitted =
+                    fit_layer_viewport(source, layer, &mut layer_frame)?.map(|(tf, clip)| {
+                        target_ops.push(DrawOp::BeginRectClip(clip));
+                        let mut fitted = layer.clone();
+                        fitted.transform = Some(tf);
+                        fitted
+                    });
+                let effective_layer = fitted.as_ref().unwrap_or(layer);
+                let emit_res = if capturing_drawn || capturing_picks {
+                    emit_authored_layer_captured(
+                        &source.layer_mount(LayerSlot::Added(entry.slot)),
+                        effective_layer,
+                        Some(&layer_scales),
+                        &layer_frame,
+                        panel_clip,
+                        root_size.1,
+                        theme,
+                        request,
+                        scope,
+                        facet_cell,
+                        operation,
+                        pick_ref,
+                        capturing_picks,
+                        target_ops,
+                    )
+                } else {
+                    emit_authored_layer(
+                        effective_layer,
+                        Some(&layer_scales),
+                        &layer_frame,
+                        panel_clip,
+                        theme,
+                        request,
+                        scope,
+                        facet_cell,
+                        operation,
+                        target_ops,
+                    )
+                };
+                if fitted.is_some() {
+                    target_ops.push(DrawOp::EndClip);
+                }
+                if layer_group.is_some() {
+                    target_ops.push(DrawOp::EndGroup);
+                }
+                emit_res?;
+                if let Some(ink) = layer_scales.guide_geometry.into_inner() {
+                    geometry.append(&ink)?;
+                }
+                if annotation.is_some() {
+                    notes.record(layer_ops);
+                } else if !layer_ops.is_empty() {
+                    target_items.push(MeasuredAddedOp::Authored(layer_ops));
+                }
             }
         }
         let primary_gaps = lines.gaps.scientific.remove(&LayerSlot::Primary);

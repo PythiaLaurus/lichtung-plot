@@ -813,6 +813,9 @@ fn validate_element_snapshot_portability(
                 if let crate::elements::LayerKey::Label(text) = &al.layer_key {
                     text.validate_content("layer key")?;
                 }
+                if al.stat.is_some() {
+                    return Err(invalid(format!("{path}.stat: process-local statistical functions cannot be exported in a portable recipe")));
+                }
                 if al.has_custom_callback() {
                     return Err(invalid(format!(
                         "{path}: non-portable custom callback or normalization in authored layer cannot be exported in a portable recipe"

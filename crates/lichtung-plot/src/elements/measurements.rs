@@ -373,8 +373,8 @@ impl AuthoredLayer {
                 .any(|el| matches!(el.kind, Kind::Markers { .. }))
     }
 
-    pub(crate) fn uses_y(&self, key: &AxisRef) -> Result<bool> {
-        Ok(self.binding_frame()?[1].matches(key))
+    pub(crate) fn uses_axis(&self, side: usize, key: &AxisRef) -> Result<bool> {
+        Ok(self.binding_frame()?[side].matches(key))
     }
 
     /// A shared layer column is converted once. Resolve its owner from

@@ -2643,6 +2643,23 @@ domain, even for a zero-row result. Stale selections or results from another
 invocation fail. Errors and cancellation discard the operation's results.
 Reading a declaration or an already computed result never invokes the function.
 
+`Layer::stat` binds a producer to the input layer. `Layer::stat_result`
+starts a new computation. In a plot, `after_stat` maps the producer's actual
+fields to point and line coordinates or the abscissa and bounds of a ribbon.
+A field belonging to another declaration fails during binding, including
+when a setter changes a previously bound element. Each plotted coordinate of
+a custom reduction needs an explicit output field. Source row numbers cannot
+be inferred by matching the lengths of an input and a result.
+
+The drawing pipeline gathers each observed group once per visible layer and
+panel, after applying that layer's row selection. Each element reads the same
+owning result in its own coordinate mapping. Automatic ranges and drawn marks
+use these coordinates; display conversion leaves the callback's observations
+and scientific outputs in their declared units. `render_with_results` retains
+one entry per group with its actual layer and panel. Exporting a process-local
+producer to a portable recipe fails without executing it. Frozen output can
+be reused after the producer is dropped.
+
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
 shares bin fields and the native geometry, retains the actual KDE bandwidth

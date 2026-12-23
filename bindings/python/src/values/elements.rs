@@ -1,5 +1,6 @@
 //! Native vector geometry, paint, compositing, path effects, transforms, and elements (`01`/`03`/`03a`/`04`/`27bk`/`27bm`/`27cb`).
 
+mod mapping;
 mod path_text;
 
 use lichtung_plot as core;
@@ -2870,6 +2871,18 @@ impl PyElement {
         Ok(Self::plain(element))
     }
 
+    fn get_mappings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = self.ensure_live_native(py)?;
+        PyTuple::new(
+            py,
+            native
+                .get_mappings()
+                .iter()
+                .cloned()
+                .map(|native| mapping::PyElementMapping { native }),
+        )
+    }
+
     #[staticmethod]
     fn bracket_template() -> Self {
         Self::plain(Element::bracket_template())
@@ -2878,6 +2891,9 @@ impl PyElement {
     #[staticmethod]
     #[pyo3(signature = (*, x=None, y=None))]
     fn point(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        if let Some(el) = mapping::template(Element::point(), [x, y])? {
+            return Ok(Self::plain(el));
+        }
         match (x, y) {
             (None, None) => Ok(Self::plain(Element::point())),
             (Some(xv), Some(yv)) => {
@@ -2906,6 +2922,9 @@ impl PyElement {
     #[staticmethod]
     #[pyo3(signature = (*, x=None, y=None))]
     fn line(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        if let Some(el) = mapping::template(Element::line(), [x, y])? {
+            return Ok(Self::plain(el));
+        }
         match (x, y) {
             (None, None) => Ok(Self::plain(Element::line())),
             (Some(xv), Some(yv)) => {
@@ -3133,6 +3152,9 @@ impl PyElement {
         lower: Option<&Bound<'_, PyAny>>,
         upper: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        if let Some(el) = mapping::template(Element::ribbon_template(), [x, lower, upper])? {
+            return Ok(Self::plain(el));
+        }
         match (x, lower, upper) {
             (None, None, None) => Ok(Self::plain(Element::ribbon_template())),
             (Some(xv), Some(lo), Some(hi)) => Element::ribbon(
@@ -3864,5 +3886,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyCustomElementContext>()?;
     module.add_class::<PyPointLabels>()?;
     module.add_class::<PyBracketSpec>()?;
+    mapping::register(module)?;
     module.add_class::<PyElement>()
 }

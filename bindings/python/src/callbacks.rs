@@ -428,6 +428,9 @@ pub(crate) fn stat_function(
     callable: &Bound<'_, PyAny>,
 ) -> PyResult<(core::stats::Stat, CallbackRoots)> {
     let (target, roots) = gc::holder(callable.py(), callable)?;
+    // The closure only keeps a weak reference. An unwind drops the operation
+    // frame and its pins; the next invocation rechecks the cell and interpreter.
+    let target = std::panic::AssertUnwindSafe(target);
     let native = core::stats::Stat::function(fields, move |group| {
         invoke(
             &target,
@@ -437,6 +440,9 @@ pub(crate) fn stat_function(
         )
     })
     .map_err(crate::native_error)?;
+    roots[0]
+        .try_borrow(callable.py())?
+        .bind_element(gc::ElementCallback::Stat(native.clone()));
     Ok((native, roots))
 }
 

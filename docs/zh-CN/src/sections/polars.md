@@ -141,6 +141,12 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 `get_target()`／`get_split()` 读回。适配器按本层记录数检查长度，并保留原来的
 字段与来源绑定。
 
+自定义统计量的输入列用
+`LayerAdapter::from_data(&df, layer)?.x("day")?.y("reading")?.stat(stat)?`
+绑定。`layer` 内各个元素用 `after_stat` 选输出字段。用 `get_stat()` 查看声明，
+用 `stat_result()` 单独计算；要读取图中实际使用的值，把绑定后的 `bound` 传给
+`drawing.add(bound)?.render_with_results()`。
+
 ### 分面、边际图与矩阵
 
 `Plot::facet_series([("A", &a), ("B", &b)], layout)` 为两张同族图取快照；

@@ -74,7 +74,7 @@ impl PlotDescription {
             .as_ref()
             .filter(|_| self.payload.measurement_rows[side].is_some());
         for entry in self.added_layers_spec() {
-            let Some(layer) = entry.as_authored() else {
+            let Some(layer) = entry.as_authored().filter(|layer| layer.stat.is_none()) else {
                 continue;
             };
             if let Some(cell) = facet {
@@ -123,6 +123,7 @@ impl PlotDescription {
             .added_layers
             .iter()
             .filter_map(|entry| entry.as_authored())
+            .filter(|layer| layer.stat.is_none())
     }
 
     pub(super) fn visit_authored_columns<'a>(
@@ -140,7 +141,7 @@ impl PlotDescription {
                 }
                 Ok(())
             })?;
-            if side == 1 && layer.uses_y(owner)? {
+            if side == 1 && layer.uses_axis(side, owner)? {
                 for v in [&layer.lower, &layer.upper].into_iter().flatten() {
                     visit(v)?;
                 }
@@ -272,6 +273,18 @@ impl PlotDescription {
         }
     }
 
+    /// Display conversion follows statistical preparation. Never convert the
+    /// original callback inputs in the host's coordinate space.
+    pub(crate) fn convert_stat_coordinates(&self, layer: &mut AuthoredLayer) -> Result<()> {
+        let secondary = self.secondary_measurements(true);
+        let sources = [0, 1].map(|side| self.source_unit(side));
+        let targets = [self.x_axis_spec(), self.y_axis_spec()]
+            .map(crate::layout::AuthoredAxisSpec::effective_unit);
+        Plan::new(sources, targets, [0, 1].map(|i| self.axis_equivalency(i)))
+            .with_secondary(&secondary)
+            .apply(layer)
+    }
+
     pub(super) fn prepare_authored(
         &mut self,
         inherited: [Option<&Unit>; 2],
@@ -298,6 +311,9 @@ impl PlotDescription {
         .with_secondary(&secondary);
         for entry in &mut self.payload_mut().added_layers {
             if let AddedLayerContent::Authored(layer) = &mut entry.content {
+                if layer.stat.is_some() {
+                    continue;
+                }
                 layer.capture_pending_coordinates(&capture);
                 plan.apply(layer)
                     .map_err(|e| e.with_prefix(&format!("added layer {}", entry.slot)))?;

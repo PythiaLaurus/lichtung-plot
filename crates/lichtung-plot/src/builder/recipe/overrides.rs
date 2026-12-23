@@ -5396,6 +5396,9 @@ fn encode_added_layer(
         return Ok(Value::from(t));
     }
     let l = entry.as_authored().expect("authored added layer");
+    if l.stat.is_some() {
+        return Err(invalid(format!("{path}.stat: a process-local statistical function cannot be exported in a portable recipe")));
+    }
     let mut t = InlineTable::new();
     t.insert("slot", entry.slot.encode());
     if let Some(n) = &l.name {

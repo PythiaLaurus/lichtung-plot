@@ -611,7 +611,7 @@ fn append_added_layer_guide_keys(
                 let reg = match find_overlay_slot(scientific_overlays, entry.slot) {
                     Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
                     Some(ScientificOverlaySlot::Empty { .. }) => continue,
-                    None => {
+                    Some(ScientificOverlaySlot::Stat { .. }) | None => {
                         return Err(Error::Render(
                             format!(
                             "prepared scientific overlay registration missing for guide slot {}",

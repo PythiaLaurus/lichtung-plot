@@ -28,6 +28,7 @@ use super::{
 };
 use crate::values::{is_omitted, omitted};
 
+use crate::values::results::{function::PyStat, PyStatResult};
 const DATA: &str = "lichtung_plot.data";
 const ELEMENTS: &str = "lichtung_plot.elements";
 const LAYOUT: &str = "lichtung_plot.layout";
@@ -957,11 +958,13 @@ impl PyLayer {
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
-        reason = "complete DF16 Layer constructor keywords"
+        clippy::similar_names,
+        reason = "public Layer keywords include stat and the arc start"
     )]
     #[pyo3(signature = (
         elements,
         *,
+        stat=None,
         data=None,
         x=None,
         y=None,
@@ -996,6 +999,7 @@ impl PyLayer {
     fn new(
         py: Python<'_>,
         elements: &Bound<'_, PyAny>,
+        stat: Option<&Bound<'_, PyStat>>,
         data: Option<&Bound<'_, PyAny>>,
         x: Option<&Bound<'_, PyAny>>,
         y: Option<&Bound<'_, PyAny>>,
@@ -1035,6 +1039,13 @@ impl PyLayer {
 
         let (els, mut roots) = collect_elements(py, elements)?;
         let mut layer = Layer::new(els);
+        if let Some(stat) = stat {
+            let value = stat.try_borrow()?;
+            layer = layer
+                .stat(value.native.clone())
+                .map_err(crate::native_error)?;
+            roots.extend(crate::callbacks::clone_live_roots(py, &value.roots)?);
+        }
         let mut table_binder = data
             .map(crate::input::LayerBinder::try_new)
             .transpose()?
@@ -1252,6 +1263,57 @@ impl PyLayer {
             roots,
             inputs,
         })
+    }
+
+    fn get_stat(&self, py: Python<'_>) -> PyResult<Option<PyStat>> {
+        let layer = self.native.as_ref().ok_or_else(Self::cleared)?;
+        layer
+            .get_stat()
+            .map(|stat| {
+                let roots =
+                    crate::callbacks::ElementCallbacks::index(py, &self.roots)?.stat(py, stat)?;
+                Ok(PyStat {
+                    native: stat.clone(),
+                    roots,
+                })
+            })
+            .transpose()
+    }
+
+    fn stat<'py>(slf: &Bound<'py, Self>, stat: &PyStat) -> PyResult<Bound<'py, Self>> {
+        let py = slf.py();
+        let (native, mut roots) = slf.try_borrow()?.snapshot_parts(py)?;
+        let updated = native
+            .stat(stat.native.clone())
+            .map_err(crate::native_error)?;
+        roots.extend(crate::callbacks::clone_live_roots(py, &stat.roots)?);
+        let kept = crate::callbacks::ElementCallbacks::index(py, &roots)?.layer(py, &updated)?;
+        let retired = {
+            let mut inner = slf.try_borrow_mut()?;
+            (
+                inner.native.replace(updated),
+                std::mem::replace(&mut inner.roots, kept),
+            )
+        };
+        drop(retired);
+        Ok(slf.clone())
+    }
+
+    #[pyo3(signature=(*,cancel=None))]
+    fn stat_result<'py>(
+        slf: &Bound<'py, Self>,
+        cancel: Option<PyRef<'_, crate::operation::PyCancelToken>>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let py = slf.py();
+        let (layer, roots) = slf.try_borrow()?.snapshot_parts(py)?;
+        let values = crate::callbacks::with_operation(
+            py,
+            roots,
+            None,
+            crate::operation::options(cancel),
+            |options| layer.stat_result_with_operation(options),
+        )?;
+        PyTuple::new(py, values.into_iter().map(|native| PyStatResult { native }))
     }
 
     fn set_elements<'py>(

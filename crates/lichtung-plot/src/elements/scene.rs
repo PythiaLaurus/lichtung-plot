@@ -1437,6 +1437,7 @@ impl ElementKind {
 /// An authorable, immutable-when-shared native vector element (`01` / `03` / `03a` / `04`).
 #[derive(Debug)]
 pub struct Element {
+    pub(crate) mappings: Vec<super::ElementMapping>,
     pub(crate) references: Option<Box<super::measurements::References>>,
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
@@ -1646,6 +1647,7 @@ impl Element {
         Self {
             id: InstanceId::new(),
             references: None,
+            mappings: Vec::new(),
             name: None,
             kind,
             visible: None,
@@ -1685,6 +1687,7 @@ impl Element {
         Self {
             id: self.id.clone(),
             references: self.references.clone(),
+            mappings: self.mappings.clone(),
             name: self.name.clone(),
             kind,
             visible: self.visible,
@@ -3584,6 +3587,7 @@ fn axis_values_eq(a: &AxisValues, b: &AxisValues) -> bool {
 /// `lower`, `upper`, `text`, `arc_stop`/`arc_sweep`, aesthetic channels) (`01`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredLayer {
+    pub(crate) stat: Option<crate::stats::Stat>,
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
     pub(crate) elements: Vec<Element>,
@@ -3643,6 +3647,7 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn validate_panel_placement(&self) -> Result<()> {
+        self.validate_mappings(true)?;
         if self.elements.iter().any(|el| {
             el.get_connector()
                 .is_some_and(|spec| spec.resolved.is_none())
@@ -3699,6 +3704,7 @@ impl AuthoredLayer {
 
     pub(crate) fn new(elements: Vec<Element>) -> Self {
         Self {
+            stat: None,
             id: InstanceId::new(),
             name: None,
             elements,
@@ -3745,6 +3751,7 @@ impl AuthoredLayer {
     /// sibling tree or its attachment. Even a cold read must not clone it.
     pub(crate) fn closed_bindings(&self) -> Self {
         Self {
+            stat: self.stat.clone(),
             id: self.id.clone(),
             name: None,
             elements: Vec::new(),
@@ -3808,7 +3815,8 @@ impl AuthoredLayer {
             .continuous_color_scale
             .as_ref()
             .is_some_and(|s| !s.is_portable());
-        self.elements.iter().any(Element::has_custom_callback)
+        self.stat.is_some()
+            || self.elements.iter().any(Element::has_custom_callback)
             || non_portable_channel
             || non_portable_scale
     }

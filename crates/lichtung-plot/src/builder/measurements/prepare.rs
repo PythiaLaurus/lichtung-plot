@@ -54,6 +54,15 @@ impl PlotDescription {
 
     pub(super) fn has_measured_axes(&self) -> bool {
         self.has_secondary_measurements()
+            || self
+                .added_layers_spec()
+                .iter()
+                .filter_map(|entry| entry.as_authored())
+                .any(|layer| {
+                    layer
+                        .stat_coordinates()
+                        .any(|(_, field)| field.get_unit().is_some())
+                })
             || (self
                 .secondary_axes_spec()
                 .iter()
@@ -109,6 +118,38 @@ impl PlotDescription {
     }
 
     pub(in crate::builder) fn visit_measurements<'a>(
+        &'a self,
+        side: usize,
+        key: Option<&'a AxisRef>,
+        host: Option<&'a Unit>,
+        mut visit: impl FnMut(Option<&'a Unit>, &'a str) -> Result<()>,
+    ) -> Result<()> {
+        self.visit_observations(side, key, host, |unit, column| visit(unit, column.name()))?;
+        let primary = [AxisRef::X, AxisRef::Y];
+        let axis = key.unwrap_or(&primary[side]);
+        for layer in self
+            .added_layers_spec()
+            .iter()
+            .filter_map(|entry| entry.as_authored())
+        {
+            if layer.stat.is_none() || !layer.visible || !layer.uses_axis(side, axis)? {
+                continue;
+            }
+            for (direction, field) in layer.stat_coordinates() {
+                if direction == side
+                    && matches!(
+                        field.value_type(),
+                        crate::data::DataValueType::Numeric | crate::data::DataValueType::Integer
+                    )
+                {
+                    visit(field.get_unit().or(host), field.name())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn visit_observations<'a>(
         &'a self,
         side: usize,
         key: Option<&'a AxisRef>,
@@ -336,11 +377,11 @@ impl PlotDescription {
                 }
             }
             plot.visit_heights(side, position, secondary, &mut include)?;
-            plot.visit_measurements(side, secondary.map(|s| s.0), host, |source, column| {
+            plot.visit_measurements(side, secondary.map(|s| s.0), host, |source, name| {
                 if let Some(unit) = source {
                     include(unit)?;
                 } else {
-                    bare = Some(column.name());
+                    bare = Some(name);
                 }
                 Ok(())
             })?;
@@ -501,16 +542,9 @@ impl PlotDescription {
             }
         }
         self.visit_heights(side, position, secondary, &mut check)?;
-        self.visit_measurements(side, secondary.map(|s| s.0), host, |unit, column| {
+        self.visit_measurements(side, secondary.map(|s| s.0), host, |unit, name| {
             let unit = unit.ok_or_else(|| {
-                Error::Data(
-                    format!(
-                        "{} input {} has no source unit",
-                        axis_name(side),
-                        column.name()
-                    )
-                    .into(),
-                )
+                Error::Data(format!("{} input {} has no source unit", axis_name(side), name).into())
             })?;
             check(unit)
         })?;

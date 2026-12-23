@@ -606,3 +606,105 @@ fn infinite_guide_checks_the_selected_axis_instead_of_the_primary_scale() -> Res
     assert!(chart.guide(rule).render().is_err());
     Ok(())
 }
+
+#[test]
+fn composed_statistical_curve_and_points_publish_the_same_frozen_sample() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        data::{DataPayload, DataRole, SourceRows},
+        elements::{after_stat, LayerSlot},
+        layout::PanelPath,
+        stats::{ScientificResult, Stat, StatField},
+        style::{Paint, Stroke},
+        Canvas,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let index = StatField::numeric("position")?;
+    let estimate = StatField::numeric("estimate")?.unit("mm")?;
+    let line = Element::line()
+        .x(after_stat(&index))
+        .y(after_stat(&estimate))
+        .stroke(Stroke::new(Color::rgb(9, 38, 87), 1.5)?);
+    let point = Element::point()
+        .x(after_stat(&index))
+        .y(after_stat(&estimate))
+        .fill(Paint::solid(Color::rgb(187, 34, 68)));
+    let counter = calls.clone();
+    let response = estimate.clone();
+    let stat = Stat::function([index.clone(), estimate.clone()], move |group| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        let y = group.numeric(DataRole::Y)?;
+        let means = y
+            .iter()
+            .collect::<Option<Vec<_>>>()
+            .unwrap()
+            .chunks_exact(2)
+            .map(|pair| f64::midpoint(pair[0], pair[1]))
+            .collect::<Vec<_>>();
+        group
+            .result()
+            .numeric(&index, NumericValues::new("distance", [2., 4.]))?
+            .numeric(&response, NumericValues::new("height", means).unit("cm")?)?
+            .members([Some(group.take([0, 1])?), Some(group.take([2, 3])?)])
+    })?;
+    let layer = Layer::new([line, point])
+        .stat(stat)?
+        .y(NumericValues::new("observation", [1., 3., 2., 6., 3., 5., 6., 8.]).unit("cm")?)?
+        .group(CategoryValues::new(
+            "group",
+            ["a", "b", "a", "b", "a", "b", "a", "b"],
+        )?)?
+        .source_rows(SourceRows::new([10, 20, 30, 40, 50, 60, 70, 80])?)?;
+    let drawing = Plot::drawing().axes([AxisRef::X, AxisRef::Y])?.add(layer)?;
+    assert!(drawing.get_recipe().is_err());
+    let page = Canvas::grid(1, 1)?.panel(0, 0, drawing)?;
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let rendered = page.render_with_results()?;
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    let panel = PanelPath::root().panel(0, 0);
+    let owner = page.element_ref(
+        ElementQuery::root()
+            .slot(LayerSlot::Added(0))
+            .panel(panel.clone()),
+    )?;
+    drop(page);
+    assert_eq!(rendered.results().len(), 2);
+    for (entry, (expected, rows)) in rendered
+        .results()
+        .iter()
+        .zip([([15., 45.], [50, 70]), ([45., 65.], [60, 80])])
+    {
+        assert_eq!(entry.panel(), &panel);
+        assert_eq!(entry.layers(), std::slice::from_ref(&owner));
+        let ScientificResult::Stat(result) = entry.value() else {
+            panic!("statistical layer")
+        };
+        let DataPayload::Numeric(column) = result.values(&estimate)? else {
+            panic!("numeric estimate")
+        };
+        assert_eq!(column.iter().flatten().collect::<Vec<_>>(), expected);
+        let relation = result.get_members(&estimate)?[1].as_ref().unwrap();
+        assert_eq!(
+            relation.entries()[0]
+                .members()
+                .unwrap()
+                .iter()
+                .filter_map(lichtung_plot::data::SourceMember::row_id)
+                .collect::<Vec<_>>(),
+            rows
+        );
+    }
+    let display = svg(rendered.output())?.to_ascii_lowercase();
+    assert_eq!(display.matches("stroke=\"#092657\"").count(), 2);
+    assert_eq!(display.matches("fill=\"#bb2244\"").count(), 4);
+    assert!(rendered
+        .output()
+        .encode(Format::pdf())?
+        .starts_with(b"%PDF"));
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    Ok(())
+}

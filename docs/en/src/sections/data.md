@@ -152,6 +152,48 @@ accepts. See [plot families](#families) and [text and annotations](#text).
 Data-dependent alignment, domain and annotation errors are reported before font
 work when possible.
 
+### Share a custom statistic between elements
+
+These four readings in millimetres form two pairs. Each mean belongs to
+two original records. A single layer computes the means once and uses the
+same values for both the line and the points.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import Stat, StatField
+
+position = StatField.numeric("position")
+height = StatField.numeric("height", unit="mm")
+
+def pair_means(group):
+    a, b, c, d = group.values(DataRole.Y)
+    return group.result(
+        {position: [1, 2], height: [(a + b) / 2, (c + d) / 2]},
+        members=[group.take([0, 1]), group.take([2, 3])],
+    )
+
+stat = Stat.function([position, height], pair_means)
+coords = dict(x=after_stat(position), y=after_stat(height))
+layer = Layer(
+    [Element.line(**coords), Element.point(**coords)],
+    stat=stat, y=[2, 4, 5, 9], source_rows=[10, 34, 52, 60],
+)
+page = Drawing(axes=("x", "y")).add(layer).render_with_results()
+result = page.results[0].value
+assert list(result.values(height)) == [3, 7]
+assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 34]
+```
+
+Reuse each `StatField` declaration wherever you select that column. A new
+field with the same name has its own identity. `group.take` uses positions
+within the current group; use `group.take([])` for a known empty set and
+`None` for unknown membership. Reading `stat.outputs()` or exporting the
+frozen `page.output` does not run the function. `layer.stat_result()` starts
+a separate computation. Functions live in the current process and cannot
+be saved in a portable recipe.
+
 ### Displaying supplied significance comparisons
 
 Pairwise plot families let you adjust bracket presentation without changing the

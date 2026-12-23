@@ -239,7 +239,8 @@ def distribution_measurements() -> None:
     cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()
     assert_type(raincloud(geometry=cloud).stat_result().point_y.unit, Unit | None)
 
-    from lichtung_plot import Element, Layer
+    from lichtung_plot import Drawing, Element, Layer
+    from lichtung_plot.elements import after_stat, MappingExpression, ElementMapping
     from lichtung_plot.data import DataRole, SourceMembers
     from lichtung_plot.stats import Stat, StatField, StatFieldRef, StatResult
 
@@ -252,7 +253,16 @@ def distribution_measurements() -> None:
         ),
     )
     assert_type(producer.outputs()[0].field, StatFieldRef)
-    computed = producer.compute(Layer(Element.point(), x=bins.bin_lower))
+    select = after_stat(position)
+    assert_type(select, MappingExpression)
+    point = Element.point(x=select, y=select)
+    assert_type(point.get_mappings(), tuple[ElementMapping, ...])
+    after_stat("position")  # type: ignore[arg-type]
+    assert_type(Drawing().add([point], stat=producer, x=bins.bin_lower), Drawing)
+    layer = Layer(point, stat=producer, x=bins.bin_lower)
+    assert_type(layer.get_stat(), Stat | None)
+    assert_type(layer.stat_result(), tuple[StatResult, ...])
+    computed = producer.compute(layer)
     assert_type(computed, tuple[StatResult, ...])
     assert_type(computed[0].members(position), tuple[SourceMembers | None, ...])
     computed[0].values("position")  # type: ignore[arg-type]

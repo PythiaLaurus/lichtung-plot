@@ -69,6 +69,12 @@ pub(crate) fn declares_projection(
             return Ok(true);
         }
         if let crate::builder::AddedLayerContent::Authored(layer) = &entry.content {
+            if layer.stat.is_some() {
+                if layer.visible && !layer.elements.is_empty() {
+                    return Ok(true);
+                }
+                continue;
+            }
             let (mut x, mut y) = (None, None);
             layer.data_bounds(&mut x, &mut y)?;
             for (side, (axis, bounds)) in [(AxisRef::X, x), (AxisRef::Y, y)].into_iter().enumerate()
@@ -118,39 +124,47 @@ pub(crate) fn prepare(
         }
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
-                layer.data_bounds(&mut x_acc, &mut y_acc)?;
-                layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
-                    if include_bounds
-                        && matches!(
-                            col,
-                            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
-                        )
-                    {
-                        push_authored_axis_categories(
-                            source,
-                            Some(col),
-                            None,
-                            x_cats.get_or_insert_with(Vec::new),
-                        );
-                    }
-                    Ok(())
-                })?;
-                layer.visit_axis_values(false, &AxisRef::Y, |col, include_bounds| {
-                    if include_bounds
-                        && matches!(
-                            col,
-                            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
-                        )
-                    {
-                        push_authored_axis_categories(
-                            source,
-                            Some(col),
-                            None,
-                            y_cats.get_or_insert_with(Vec::new),
-                        );
-                    }
-                    Ok(())
-                })?;
+                for layer in crate::orchestrator::scientific_overlay::stat::views(
+                    scientific_overlays,
+                    entry.slot,
+                    layer,
+                ) {
+                    layer.data_bounds(&mut x_acc, &mut y_acc)?;
+                    layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
+                        if include_bounds
+                            && matches!(
+                                col,
+                                crate::data::AxisValues::Category(_)
+                                    | crate::data::AxisValues::Keys(_)
+                            )
+                        {
+                            push_authored_axis_categories(
+                                source,
+                                Some(col),
+                                None,
+                                x_cats.get_or_insert_with(Vec::new),
+                            );
+                        }
+                        Ok(())
+                    })?;
+                    layer.visit_axis_values(false, &AxisRef::Y, |col, include_bounds| {
+                        if include_bounds
+                            && matches!(
+                                col,
+                                crate::data::AxisValues::Category(_)
+                                    | crate::data::AxisValues::Keys(_)
+                            )
+                        {
+                            push_authored_axis_categories(
+                                source,
+                                Some(col),
+                                None,
+                                y_cats.get_or_insert_with(Vec::new),
+                            );
+                        }
+                        Ok(())
+                    })?;
+                }
             }
             crate::builder::AddedLayerContent::Scientific(sci) => {
                 if !sci.visible {

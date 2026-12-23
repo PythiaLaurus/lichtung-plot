@@ -848,8 +848,44 @@ impl Layer {
         mut self,
         elements: impl IntoIterator<Item = super::Element>,
     ) -> Result<Self> {
-        self.authored_mut()?.elements = elements.into_iter().collect();
+        let layer = self.authored_mut()?;
+        layer.elements = elements.into_iter().collect();
+        if layer.stat.is_some() {
+            layer.validate_mappings(false)?;
+        }
         Ok(self)
+    }
+
+    /// Attach a statistical producer. The element mappings must select its own fields.
+    pub fn stat(mut self, stat: crate::stats::Stat) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        layer.stat = Some(stat);
+        layer.validate_mappings(false)?;
+        Ok(self)
+    }
+
+    /// Inspect the attached producer without invoking it.
+    pub fn get_stat(&self) -> Option<&crate::stats::Stat> {
+        if let LayerDeclaration::Authored(layer) = &self.declaration {
+            layer.stat.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Compute the attached producer for each observed group of this standalone layer.
+    pub fn stat_result(&self) -> Result<Vec<crate::stats::StatResult>> {
+        self.stat_result_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Compute with the supplied interruption policy, independently of rendering.
+    pub fn stat_result_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<Vec<crate::stats::StatResult>> {
+        self.get_stat()
+            .ok_or_else(|| crate::Error::Data("layer has no statistical producer".into()))?
+            .compute_with_operation(self, options)
     }
 
     /// Inspect ordered element declarations when this is an authored layer.

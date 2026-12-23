@@ -124,6 +124,45 @@ Rust 中把 `BindingSelector::index(-1)` 传给 `BindingSource::schema` 和
 类型化放置。每个图族决定它接受哪些放置方式。参见[选择图族](#families)与
 [文本与注释](#text)。依赖数据的对齐、域和注释错误会尽可能在字体计算前报告。
 
+### 多个元素共用自定义统计量
+
+下面把四次读数（单位为毫米）按顺序分成两对。每个均值都能追溯到两条原记录。
+折线和点放在同一图层里，两者共用一次计算的结果。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import Stat, StatField
+
+position = StatField.numeric("position")
+height = StatField.numeric("height", unit="mm")
+
+def pair_means(group):
+    a, b, c, d = group.values(DataRole.Y)
+    return group.result(
+        {position: [1, 2], height: [(a + b) / 2, (c + d) / 2]},
+        members=[group.take([0, 1]), group.take([2, 3])],
+    )
+
+stat = Stat.function([position, height], pair_means)
+coords = dict(x=after_stat(position), y=after_stat(height))
+layer = Layer(
+    [Element.line(**coords), Element.point(**coords)],
+    stat=stat, y=[2, 4, 5, 9], source_rows=[10, 34, 52, 60],
+)
+page = Drawing(axes=("x", "y")).add(layer).render_with_results()
+result = page.results[0].value
+assert list(result.values(height)) == [3, 7]
+assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 34]
+```
+
+选取同一列时要复用原来的 `StatField`。重新声明的同名字段有独立的身份。
+`group.take` 接收组内位置；已知没有成员时用 `group.take([])`，
+成员未知时用 `None`。读取 `stat.outputs()` 或导出已定稿的 `page.output`
+都不会调用函数。单独调用 `layer.stat_result()` 会重新计算。函数只在当前
+进程有效，不能写入可移植配方。
+
 ### 显示给定的显著性比较
 
 两两比较图族可以调整局部括注的排布，而不改变给定结果、原始位置、系列目标或来源

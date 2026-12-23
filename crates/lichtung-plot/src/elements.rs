@@ -13,6 +13,8 @@ pub use crate::significance::{
 pub use crate::spec::{PanelTagOptions, PlotTextAnnotation, SignificanceMarkStyle};
 
 mod bracket;
+mod mapping;
+pub use mapping::{after_stat, ElementMapping, MappingExpression};
 pub(crate) mod measurements;
 pub use bracket::{BracketShape, BracketSide, BracketSpec};
 mod connector;

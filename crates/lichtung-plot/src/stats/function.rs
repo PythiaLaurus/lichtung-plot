@@ -14,7 +14,7 @@ use crate::{
     BooleanValues, CategoryValues, Error, Layer, NumericValues, Result,
 };
 
-type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync;
+type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync + std::panic::RefUnwindSafe;
 
 /// A reusable statistical producer. Inspecting its output declarations never
 /// runs the computation or fabricates an output domain.
@@ -22,6 +22,18 @@ type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync;
 pub struct Stat {
     outputs: Arc<[StatFieldInfo<()>]>,
     compute: Arc<Compute>,
+}
+
+impl PartialEq for Stat {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.compute, &other.compute)
+    }
+}
+impl Eq for Stat {}
+impl std::hash::Hash for Stat {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.compute).cast::<()>(), state);
+    }
 }
 
 impl std::fmt::Debug for Stat {
@@ -37,7 +49,11 @@ impl Stat {
     /// author-defined field, also unique by name within this declaration.
     pub fn function(
         outputs: impl IntoIterator<Item = StatField>,
-        compute: impl Fn(&StatGroup) -> Result<StatResult> + Send + Sync + 'static,
+        compute: impl Fn(&StatGroup) -> Result<StatResult>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
     ) -> Result<Self> {
         let outputs = collect_source(outputs.into_iter().map(StatFieldInfo::declared))?;
         if outputs.is_empty() {
@@ -91,16 +107,24 @@ impl Stat {
                     "a faceted statistical input requires its panel context".into(),
                 ));
             }
-            self.prepare(authored, &layer.reference, layer.data_values())
+            self.prepare(
+                authored,
+                &layer.reference,
+                layer.data_values(),
+                None,
+                |_, value| Ok(value),
+            )
         })
     }
 
-    fn prepare(
+    pub(crate) fn prepare<T>(
         &self,
         layer: &AuthoredLayer,
         owner: &ElementRef,
         inputs: Vec<DataValue>,
-    ) -> Result<Vec<StatResult>> {
+        facet: Option<&crate::layout::FacetCell>,
+        mut consume: impl FnMut(usize, StatResult) -> Result<T>,
+    ) -> Result<Vec<T>> {
         layer.validate_alignment()?;
         let rows = layer.row_count().ok_or_else(|| {
             Error::Data("statistical function requires bound input columns".into())
@@ -118,7 +142,7 @@ impl Stat {
             }
         }
         let sources: Arc<[DataValue]> = inputs.into();
-        let groups = partition(layer, rows)?;
+        let groups = partition(layer, rows, facet)?;
         collect_source(groups.into_iter().map(|(key, slots)| {
             operation::checkpoint()?;
             let domain = DataDomainRef::scientific(owner, key.as_ref());
@@ -136,17 +160,25 @@ impl Stat {
                     "statistical result was not built for the current group".into(),
                 ));
             }
-            Ok(result)
+            consume(group.slots[0], result)
         }))
     }
 }
 
-fn partition(layer: &AuthoredLayer, rows: usize) -> Result<Vec<(Option<GroupKey>, Vec<usize>)>> {
+fn partition(
+    layer: &AuthoredLayer,
+    rows: usize,
+    facet: Option<&crate::layout::FacetCell>,
+) -> Result<Vec<(Option<GroupKey>, Vec<usize>)>> {
+    let mask = layer.row_mask(facet);
     let mut indices = HashMap::new();
     let mut groups: Vec<(Option<GroupKey>, Vec<usize>)> = Vec::new();
     for slot in 0..rows {
         if slot.is_multiple_of(1024) {
             operation::checkpoint()?;
+        }
+        if mask.as_ref().is_some_and(|m| m.get(slot) != Some(&true)) {
+            continue;
         }
         for (role, column) in [("group", &layer.group), ("hue", &layer.hue)] {
             if column

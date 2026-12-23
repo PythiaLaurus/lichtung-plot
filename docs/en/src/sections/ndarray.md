@@ -164,6 +164,13 @@ declarations use `elements::LayerAdapter` and `elements::pixel_data_components`
 through `point_size`, `line_width`, `point_color_numeric`,
 `point_color_categorical` and `point_color_components`.
 
+For a custom statistic, select the input columns with
+`LayerAdapter::from_data(a.view(), layer)?.x(0usize)?.y(1usize)?.stat(stat)?`.
+The elements of `layer` select the output fields with `after_stat`. Use
+`get_stat()` to inspect the declaration, `stat_result()` for a standalone
+calculation, or `drawing.add(bound)?.render_with_results()` to read the
+values used for the marks.
+
 ### Facets, marginals, matrices and insets
 
 Pass bound adapters directly to `Plot::facet_series(panels, layout)`. To mix

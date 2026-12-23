@@ -114,6 +114,7 @@ pub(super) fn prepare_single_axis(
             None,
             None,
             None,
+            &[],
         )?;
     let temporal = collector.build(window)?;
     let mut times = [None, None];

@@ -941,6 +941,12 @@ pub(crate) fn infer_drawing_axis_kind(desc: &PlotDescription, horizontal: bool) 
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
                 let mut found = None;
+                if layer.stat.is_some() {
+                    if let Some(kind) = layer.stat_axis_kind(horizontal, &target_axis) {
+                        return kind;
+                    }
+                    continue;
+                }
                 let _ = layer.visit_axis_values(horizontal, &target_axis, |col, _| {
                     if found.is_none() {
                         found = Some(AxisDomainKind::from_axis_values(col));
@@ -1530,6 +1536,21 @@ pub(crate) fn independent_secondary_bounds(
         }
         match content {
             AddedLayerContent::Authored(layer) => {
+                if layer.stat.is_some() {
+                    for overlays in scientific_overlay_sets {
+                        for view in crate::orchestrator::scientific_overlay::stat::views(
+                            overlays, entry.slot, layer,
+                        ) {
+                            view.axis_numeric_bounds_for_axis(
+                                horizontal,
+                                Some(&target),
+                                None,
+                                &mut acc,
+                            )?;
+                        }
+                    }
+                    continue;
+                }
                 let row_mask = layer.row_mask(if filter_by_facet { facet_cell } else { None });
                 layer.axis_numeric_bounds_for_axis(
                     horizontal,

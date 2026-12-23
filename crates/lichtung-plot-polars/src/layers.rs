@@ -439,6 +439,22 @@ impl<'source> LayerAdapter<'source> {
         })
     }
 
+    /// Attach a native producer without interpreting its field names as source selectors.
+    pub fn stat(mut self, stat: crate::stats::Stat) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.stat(stat)?;
+        Ok(self)
+    }
+
+    /// Inspect the declared output schema through the same native producer.
+    pub fn get_stat(&self) -> Option<&crate::stats::Stat> {
+        self.layer.get_stat()
+    }
+
+    /// Compute once per observed group of this independently bound layer.
+    pub fn stat_result(&self) -> std::result::Result<Vec<crate::stats::StatResult>, AdapterError> {
+        Ok(self.layer.stat_result()?)
+    }
+
     /// Replace the ordered element templates without rebinding columns.
     pub fn set_elements(
         mut self,

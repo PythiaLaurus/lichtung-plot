@@ -136,6 +136,12 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 `line_width`、`point_color_numeric`、`point_color_categorical` 与
 `point_color_components` 绑定通道数据。
 
+自定义统计量的输入列用
+`LayerAdapter::from_data(a.view(), layer)?.x(0usize)?.y(1usize)?.stat(stat)?`
+绑定。`layer` 内各个元素用 `after_stat` 选输出字段。用 `get_stat()` 查看声明，
+用 `stat_result()` 单独计算；要读取图中实际使用的值，把绑定后的 `bound` 传给
+`drawing.add(bound)?.render_with_results()`。
+
 ### 分面、边际图、矩阵与插图
 
 把绑定后的适配器直接传给 `Plot::facet_series(panels, layout)`。需要混用图族时，

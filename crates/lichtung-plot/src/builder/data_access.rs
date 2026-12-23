@@ -535,7 +535,11 @@ pub(crate) fn authored_layer_data(
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
     let marker_fallback = layer.single_markers();
-    let sources = host.map_or([None; 2], |host| layer.binding_sources(host));
+    // A statistical layer's original inputs may have different dimensions
+    // from its display coordinates. Only explicit input units apply to them.
+    let sources = host
+        .filter(|_| layer.stat.is_none())
+        .map_or([None; 2], |host| layer.binding_sources(host));
     roles.authored_sources = sources;
     if let (Some(host), Some((x, y, _))) = (host, marker_fallback) {
         let markers = layer.marker_sources(host, [x, y]);
@@ -612,6 +616,11 @@ pub(crate) fn authored_layer_data(
     if let Some(spc) = &layer.split_col {
         roles.category(Role::FacetColumn, spc);
     }
+    authored_channels(layer, &mut roles);
+    roles.values
+}
+
+fn authored_channels(layer: &crate::elements::AuthoredLayer, roles: &mut RoleInventory<'_>) {
     if let Some(pc) = &layer.point_color {
         match pc {
             crate::scales::ColorChannel::Numeric { values, .. } => {
@@ -631,7 +640,6 @@ pub(crate) fn authored_layer_data(
     if let Some((lw, _)) = &layer.line_width {
         roles.numeric(Role::LineWidth, lw);
     }
-    roles.values
 }
 
 fn category_from_raw_keys(keys: &data::RawKeyValues) -> Result<CategoryValues> {

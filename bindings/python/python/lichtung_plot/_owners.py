@@ -77,7 +77,7 @@ from .style import (
 from ._panel_options import prepare as _prepare_panel_options
 from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
-from .stats import Bandwidth, Kernel
+from .stats import Bandwidth, Kernel, Stat
 from ._native import (
     AxisInterval,
     AxisRef,
@@ -1581,8 +1581,15 @@ class Plot(_Handle):
 
     def add(
         self: _H,
-        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
+        content: Layer | Element | Sequence[Element] | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
         *,
+        stat: Stat | None = None,
+        data: object | None = None,
+        x: object | None = None,
+        y: object | None = None,
+        group: object | None = None,
+        hue: object | None = None,
+        source_rows: object | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: object | None = None,
@@ -1599,9 +1606,20 @@ class Plot(_Handle):
         clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> _H:
-        """Append an authored or native scientific Layer, Element, vector geometry, or frozen DrawnElement."""
+        """Append one layer. Elements supplied together share their data and computation."""
+        def prepare() -> Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement:
+            supplied = any(v is not None for v in (stat, data, x, y, group, hue, source_rows))
+            if isinstance(content, Sequence) or (isinstance(content, Element) and supplied):
+                return Layer(
+                    content, stat=stat, data=data, x=x, y=y, group=group,
+                    hue=hue, source_rows=source_rows,
+                )
+            if supplied:
+                raise TypeError("add() data and stat keywords require an Element or a sequence of Elements")
+            return content
+
         self._owner.add_content(
-            lambda: content,
+            prepare,
             facet=facet,
             target=target,
             split=split,

@@ -172,6 +172,13 @@ own source or direct values, and `get_target()` / `get_split()` readback. The
 adapter checks lengths against its own records and keeps the original field and
 source binding.
 
+For a custom statistic, select the input columns with
+`LayerAdapter::from_data(&df, layer)?.x("day")?.y("reading")?.stat(stat)?`.
+The elements of `layer` select the output fields with `after_stat`. Use
+`get_stat()` to inspect the declaration, `stat_result()` for a standalone
+calculation, or `drawing.add(bound)?.render_with_results()` to read the
+values used for the marks.
+
 ### Facets, marginals and matrices
 
 `Plot::facet_series([("A", &a), ("B", &b)], layout)` snapshots two same-family

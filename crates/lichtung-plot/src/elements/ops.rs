@@ -1353,7 +1353,7 @@ impl ElementScope<'_> {
 
     /// Binding roles belong to the real declaration, including when the
     /// layer exists solely to prepare a single directly mounted Element.
-    fn authored_owner(
+    pub(crate) fn authored_owner(
         self,
         desc: &PlotDescription,
         slot: LayerSlot,

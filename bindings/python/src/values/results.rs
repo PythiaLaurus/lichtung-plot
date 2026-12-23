@@ -213,7 +213,7 @@ grouped_result!(PyGroupedObservations, values => PyNumericValues;
     }
 );
 
-fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
+pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
     type FieldParser = fn(&str) -> Option<StatField>;
     if let Ok(field) = value.cast::<function::PyStatField>() {
         return Ok(field.get().native.clone());
@@ -252,7 +252,7 @@ fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
     Err(PyTypeError::new_err("expected a typed scientific field"))
 }
 
-fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyAny>> {
+pub(crate) fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyAny>> {
     match field {
         StatField::Custom(_) => Ok(Py::new(
             py,

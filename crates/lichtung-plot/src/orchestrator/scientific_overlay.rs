@@ -8,6 +8,8 @@
 
 use std::sync::Arc;
 
+pub(crate) mod stat;
+
 use crate::builder::{AddedLayerContent, PlotDescription, ScientificLayer};
 use crate::coordinates::space::HostCategoryMap;
 use crate::coordinates::{AxisRef, AxisScale, SecondaryAxisKind};
@@ -65,6 +67,11 @@ pub(crate) struct PreparedScientificOverlay<'src> {
 
 /// Authoritative root-owned preparation outcome for one visible, panel-matching scientific overlay.
 pub(crate) enum ScientificOverlaySlot<'src> {
+    /// Authored elements sharing a single statistical preparation.
+    Stat {
+        slot: usize,
+        prepared: stat::PreparedStat,
+    },
     /// Matched zero source rows after `source_view`/`split` filtering in this occurrence.
     Empty { slot: usize },
     /// Prepared once under the host operation and ready for all downstream consumers.
@@ -74,21 +81,21 @@ pub(crate) enum ScientificOverlaySlot<'src> {
 impl<'src> ScientificOverlaySlot<'src> {
     pub(crate) const fn slot(&self) -> usize {
         match self {
-            Self::Empty { slot } => *slot,
+            Self::Empty { slot } | Self::Stat { slot, .. } => *slot,
             Self::Prepared(ov) => ov.slot,
         }
     }
 
     pub(crate) fn prepared(&self) -> Option<&PreparedScientificOverlay<'src>> {
         match self {
-            Self::Empty { .. } => None,
+            Self::Empty { .. } | Self::Stat { .. } => None,
             Self::Prepared(ov) => Some(ov),
         }
     }
 
     pub(crate) fn prepared_mut(&mut self) -> Option<&mut PreparedScientificOverlay<'src>> {
         match self {
-            Self::Empty { .. } => None,
+            Self::Empty { .. } | Self::Stat { .. } => None,
             Self::Prepared(ov) => Some(ov),
         }
     }
@@ -369,6 +376,7 @@ pub(crate) fn collect_primary_temporal_domain(
     host_rows: Option<&RowSelection>,
     facet_cell: Option<&FacetCell>,
     panel_path: Option<&PanelPath>,
+    overlays: &[ScientificOverlaySlot<'_>],
 ) -> Result<(
     crate::coordinates::time::TemporalDomainCollector,
     Option<(i128, i128)>,
@@ -413,8 +421,9 @@ pub(crate) fn collect_primary_temporal_domain(
         }
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
-                let row_mask = layer.row_mask(facet_cell);
-                layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
+                for layer in stat::views(overlays, entry.slot, layer) {
+                    let row_mask = layer.row_mask(facet_cell);
+                    layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
                     if let Some(tk) = col.temporal_kind() {
                         if !host_accepts_temporal {
                             return Err(Error::Data(
@@ -435,6 +444,7 @@ pub(crate) fn collect_primary_temporal_domain(
                     }
                     Ok(())
                 })?;
+                }
             }
             AddedLayerContent::Scientific(sci) if host_accepts_temporal => {
                 let assigned = if is_x {
@@ -507,6 +517,7 @@ pub(crate) fn collect_secondary_temporal_domain(
     index: usize,
     facet_cell: Option<&FacetCell>,
     panel_path: &PanelPath,
+    overlays: &[ScientificOverlaySlot<'_>],
 ) -> Result<(
     crate::coordinates::time::TemporalDomainCollector,
     Option<(i128, i128)>,
@@ -544,17 +555,19 @@ pub(crate) fn collect_secondary_temporal_domain(
         }
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
-                let row_mask = layer.row_mask(facet_cell);
-                layer.visit_axis_values(horiz, &axis_ref, |col, include_bounds| {
-                    let _ = collector.observe_axis_values(
-                        col,
-                        None,
-                        row_mask.as_deref(),
-                        include_bounds,
-                        &axis_name,
-                    )?;
-                    Ok(())
-                })?;
+                for layer in stat::views(overlays, entry.slot, layer) {
+                    let row_mask = layer.row_mask(facet_cell);
+                    layer.visit_axis_values(horiz, &axis_ref, |col, include_bounds| {
+                        let _ = collector.observe_axis_values(
+                            col,
+                            None,
+                            row_mask.as_deref(),
+                            include_bounds,
+                            &axis_name,
+                        )?;
+                        Ok(())
+                    })?;
+                }
             }
             AddedLayerContent::Scientific(sci) => {
                 let assigned = if horiz {
@@ -649,6 +662,7 @@ fn visit_secondary_temporal(
             index,
             panel.scope.numeric_owner.original_facet.as_ref(),
             &path,
+            &panel.scientific_overlays,
         )?;
         if domain.0.kind.is_some() {
             visit(axis, domain)?;
@@ -731,7 +745,8 @@ pub(crate) fn unify_temporal_axes<'a>(
     frame: Option<&crate::animation::FrameTraining>,
 ) -> Result<()> {
     let mut collected = CanvasTemporal::new();
-    for panel in panels.iter() {
+    for panel in panels.iter_mut() {
+        stat::prepare_panel(panel)?;
         let index = panel.scope.id.slot;
         let path = panel.scope.local_panel_path();
         let mut insert = |axis, domain: CollectedTemporal| -> Result<()> {
@@ -753,6 +768,7 @@ pub(crate) fn unify_temporal_axes<'a>(
                     Some(&panel.scope.rows),
                     panel.scope.numeric_owner.original_facet.as_ref(),
                     Some(&path),
+                    &panel.scientific_overlays,
                 )?,
             )?;
         }
@@ -1134,8 +1150,18 @@ pub(crate) fn prepare_panel_scientific_overlays(
     let host_panel = panel.scope.panel_path();
     let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
     let is_composite_host = matches!(panel.source.kind(), PlotKind::Marginal | PlotKind::Matrix);
+    // Statistical coordinates already participated in time-axis training.
+    // Interleave their frozen results with the native overlay registrations.
+    let mut statistics = std::mem::take(&mut panel.scientific_overlays)
+        .into_iter()
+        .peekable();
     let mut overlays = Vec::new();
+    crate::data::source::reserve_source(&mut overlays, statistics.len())?;
     for entry in added {
+        if let Some(stat) = statistics.next_if(|stat| stat.slot() == entry.slot) {
+            overlays.push(stat);
+            continue;
+        }
         let AddedLayerContent::Scientific(sci) = &entry.content else {
             continue;
         };
@@ -1817,7 +1843,7 @@ pub(crate) fn measure_scientific_layer(
         match find_overlay_slot(&host_context.registered.scientific_overlays, entry_slot) {
             Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
             Some(ScientificOverlaySlot::Empty { .. }) => return Ok(None),
-            None => {
+            Some(ScientificOverlaySlot::Stat { .. }) | None => {
                 return Err(Error::Render(
                     format!(
                         "prepared scientific overlay registration missing for slot {entry_slot}"
@@ -2132,6 +2158,19 @@ pub(crate) fn collect_scientific_overlay_results(
 ) -> Result<()> {
     for registered in plots {
         for slot in &registered.scientific_overlays {
+            if let ScientificOverlaySlot::Stat { prepared, .. } = slot {
+                crate::data::source::reserve_source(results, prepared.results.len())?;
+                for value in &prepared.results {
+                    let domain = value.domains()[0].reference();
+                    let owner = domain.owner().expect("statistical domain owner");
+                    results.push(ScientificResultEntry::new(
+                        owner.clone(),
+                        domain.group_key().cloned(),
+                        crate::stats::ScientificResult::Stat(value.clone()),
+                    ));
+                }
+                continue;
+            }
             let Some(ov) = slot.prepared() else {
                 continue;
             };
