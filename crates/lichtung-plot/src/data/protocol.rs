@@ -64,6 +64,7 @@ pub(crate) enum DomainSlot {
     RaincloudSummary,
     RaincloudDensity,
     RaincloudPoints,
+    Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
 }

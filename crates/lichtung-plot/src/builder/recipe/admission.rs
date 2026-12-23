@@ -214,6 +214,11 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             &[
                 "heatmap_null_row_annotations",
                 "highlight_cells",
+                "keyed_display_mask",
+                "keyed_annotation_values",
+                "display_mask",
+                "annotation_values",
+                "annotation_kind",
                 "heatmap_layout",
                 "heatmap_annotations",
                 "cell_value_format",

@@ -20,6 +20,7 @@ mod constructors;
 mod forwarding;
 mod geometry;
 mod grid;
+pub use grid::{cell_values, CellAnnotations, CellMask};
 mod panel;
 mod status;
 mod table;

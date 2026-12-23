@@ -1606,6 +1606,8 @@ owner_api! {
         fn y_labels(labels: &Bound<'_, PyAny>): Heatmap => input::y_labels(config, roots, labels);
 
         fn highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::highlight_cells(config, roots, values);
+        fn display_mask(values: &Bound<'_, PyAny>): Heatmap => input::display_mask(config, roots, values);
+        fn annotation_values(values: &Bound<'_, PyAny>): Heatmap => input::annotation_values(config, roots, values);
 
         fn labels_at(
             values: &Bound<'_, PyAny>, layout: &Bound<'_, PyAny>, color: &Bound<'_, PyAny>,
@@ -3303,6 +3305,43 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         Ok(all_families!(call_configs, native.as_ref(), config =>
             config.native.get_significance_layout().map(|native| values::significance::PySignificanceLayout { native })))
+    }
+
+    fn get_display_mask_table(&self)->PyResult<Option<input::PyCellValues>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("display_mask requires a Heatmap"));
+        };
+        Ok(config.native.get_display_mask_table().cloned().map(|native| input::PyCellValues{native}))
+    }
+
+    fn get_annotation_values_table(&self)->PyResult<Option<input::PyCellValues>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("annotation_values requires a Heatmap"));
+        };
+        Ok(config.native.get_annotation_values_table().cloned().map(|native| input::PyCellValues{native}))
+    }
+
+    fn get_display_mask(&self)->PyResult<Option<values::data::PyBooleanValues>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("display_mask requires a Heatmap"));
+        };
+        Ok(config.native.get_display_mask().cloned().map(|native|values::data::PyBooleanValues{native}))
+    }
+
+    fn get_annotation_values(&self,py:Python<'_>)->PyResult<Option<Py<PyAny>>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("annotation_values requires a Heatmap"));
+        };
+        match config.native.get_annotation_values().cloned(){
+            None=>Ok(None),
+            Some(core::AnnotationValues::Numeric(native))=>Ok(Some(Py::new(py,values::data::PyNumericValues{native})?.into_any())),
+            Some(core::AnnotationValues::Text(native))=>Ok(Some(Py::new(py,values::data::PyTextValues{native})?.into_any())),
+            _=>Err(PyTypeError::new_err("unsupported heatmap annotation source")),
+        }
     }
 
     fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {

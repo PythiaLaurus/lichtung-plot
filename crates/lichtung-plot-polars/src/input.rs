@@ -1147,3 +1147,73 @@ pub(crate) fn columns_shape(columns: &[Column]) -> BindingResult<Option<(usize, 
     }
     Ok(Some((rows, columns.len())))
 }
+
+/// Numbers or literal strings aligned with a heatmap's records or grid.
+pub trait AnnotationInput: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues>;
+}
+
+impl<I: AxisInput> AnnotationInput for I {
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        self.bind_axis(source, "annotation_values")
+    }
+}
+
+impl AnnotationInput for &DataFrame {
+    fn bind_annotations(self, _: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        annotation_grid(self.columns())
+    }
+}
+impl<const N: usize> AnnotationInput for [&str; N] {
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        annotation_grid(&self.bind_columns(source)?)
+    }
+}
+impl AnnotationInput for &[&str] {
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        annotation_grid(&self.bind_columns(source)?)
+    }
+}
+
+fn annotation_grid(columns: &[Column]) -> BindingResult<AxisValues> {
+    const ROLE: &str = "annotation_values";
+    let rows = columns
+        .first()
+        .ok_or_else(|| binding(ROLE, "empty annotation grid"))?
+        .len();
+    let text = columns.iter().any(|c| {
+        matches!(
+            c.dtype(),
+            DataType::String | DataType::Categorical(..) | DataType::Enum(..)
+        )
+    });
+    let mut numeric = Vec::new();
+    let mut labels = Vec::new();
+    for col in columns {
+        crate::error::length(ROLE, col.name().as_str(), rows, col.len())?;
+        if text {
+            if !matches!(
+                col.dtype(),
+                DataType::String | DataType::Categorical(..) | DataType::Enum(..) | DataType::Null
+            ) {
+                return Err(binding(
+                    ROLE,
+                    "annotation columns must all be numeric or all be text",
+                ));
+            }
+            labels.push(crate::category::values(col)?);
+        } else {
+            numeric.push(crate::numeric::values(col)?);
+        }
+    }
+    if text {
+        let entries = (0..rows).flat_map(|row| labels.iter().map(move |v| v[row].as_deref()));
+        Ok(AxisValues::Category(CategoryValues::nullable(
+            ROLE, entries,
+        )?))
+    } else {
+        let entries = (0..rows).flat_map(|row| numeric.iter().map(move |v| v[row]));
+        Ok(AxisValues::Numeric(NumericValues::nullable(ROLE, entries)))
+    }
+}

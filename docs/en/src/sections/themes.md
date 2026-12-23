@@ -147,6 +147,43 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
+To color cells by response and label them with sample counts, supply
+`annotation_values` in the same order as the observations. A true entry in
+`display_mask` hides that cell and excludes it from automatic color limits.
+
+```python
+import lichtung_plot as lp
+
+response = [[0, 1, 2], [3, 1000, None]]
+count = [[10, 20, 30], [40, 50, 60]]
+hide = [[False, False, False], [False, True, False]]
+grid = (lp.heatmap(grid=response).x_labels(["u", "v", "w"]).y_labels(["A", "B"])
+        .color_range("robust").annotation_values(count).annotations(True)
+        .display_mask(hide).size(780, 550))
+grid.svg("response.svg")
+```
+
+The visible responses set the color limits to 0.06 and 2.94. The missing
+response has no count label. `grid.display_mask(None)` reveals the response
+of 1000 with its count of 50. `grid.annotation_values(None)` restores
+response labels. Literal labels such as `"001"` keep their spelling;
+`cell_value_format` applies to numbers only. Rust accepts `NumericValues`
+or `TextValues` for annotations and `BooleanValues` for the mask.
+
+When a separate table lists the cells in a different order, use
+`CellValues.keyed(table, keys=["site", "channel"], values="count")` from
+`lichtung_plot.data`. Pass the result to `annotation_values`. For a mask,
+select a Boolean column and pass the result to `display_mask`. Supply one
+pair of original row and column keys per record. For a matrix, use zero-based
+row and column positions. `get_annotation_values_table()` returns the
+captured table in its own order; `get_annotation_values()` reads the labels
+in heatmap input order.
+
+Rust accepts `CellValues::keyed(group_keys, values)?`. For ndarray,
+`binding::cell_values(rows.view(), columns.view(), counts.view())?`
+captures three one-dimensional views. For Polars, use
+`binding::cell_values(&table, ["site", "channel"], "count")?`.
+
 ### Colors, gradients and scales
 
 To keep treatments recognizable across plots, give each category a fixed

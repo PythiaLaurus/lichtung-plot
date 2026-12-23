@@ -353,8 +353,9 @@ impl Rectangle {
         &self,
         object: &BindingObject<'_>,
         name: &str,
+        convert: fn(&super::bindings::Column, &str) -> Result<crate::data::TextValues>,
     ) -> Result<crate::data::TextValues> {
-        let columns = self.columns(object, |input, name| input.column()?.text_values(name))?;
+        let columns = self.columns(object, |input, name| convert(input.column()?, name))?;
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row").cloned()
         })?;

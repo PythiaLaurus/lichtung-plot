@@ -2328,6 +2328,7 @@ impl PyDataValue {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupKey>()?;
     module.add_class::<PyGroupKeys>()?;
+    module.add_class::<crate::input::PyCellValues>()?;
     module.add_class::<PyFacetKey>()?;
     module.add_class::<PyFacetLayout>()?;
     module.add_class::<PyFacetMargin>()?;

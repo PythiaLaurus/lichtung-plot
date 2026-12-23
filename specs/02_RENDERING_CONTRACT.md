@@ -1495,6 +1495,26 @@ without a label is not a text placement. Neither hue order nor facet or
 window filtering renumbers rows. Visibility suppression retains the key
 without emitting a label; excluded windows and null inputs have no label.
 
+Heatmap `display_mask` is a strict, non-null Boolean column in original
+record order. A true slot contributes no fill, outline, cross, text, local or
+shared missing key, guide sample, automatic color training sample or pick.
+Keep its original fill, ID, highlight, levels and cell position. Validate all
+records, including duplicates, active triangles, finite numbers and the
+normalization's input domain, before display filtering. A missing record
+has no mask slot. An entirely hidden panel can use an exact or a shared
+color domain; it cannot infer a local range from an empty population.
+
+An optional `annotation_values` column supplies nullable numbers or literal
+strings. Only visible cells with a valid fill and a non-null annotation
+contribute labels. Apply the cell formatter to the complete set of eligible
+numbers, preserving the annotation's own value and the cell's identity.
+Literal strings bypass numeric formatting. Changing the source leaves
+visibility and format unchanged. Clearing it restores fill labels.
+A merged row must be entirely missing before display filtering, without
+highlights. Draw its missing background in separate contiguous visible
+runs; measure and place the text once in the widest run, breaking ties by
+display order. A completely hidden row contributes no text requirement.
+
 Heatmap `DataLabel` uses `MemberKey::cell(row, column)` or its original
 observation slot / source ID. Explicit triangular reordering can transpose
 a cell for display; the input pair still identifies its label and body.

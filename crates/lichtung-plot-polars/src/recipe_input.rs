@@ -51,7 +51,6 @@ fn series_provider(series: &Series) -> BindingObject<'_> {
 /// Snapshot one actual Polars column through the same recipe bridge.
 #[doc(hidden)]
 pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
-    let name = column.name().as_str();
     let dtype = column.dtype();
     if matches!(
         dtype,
@@ -110,6 +109,11 @@ pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
             "recipe values",
         )));
     };
+    Ok(BindingObject::typed_keys(primitive_keys(column)?, logical))
+}
+
+pub(crate) fn primitive_keys(column: &Column) -> Result<RawKeyValues> {
+    let name = column.name().as_str();
     let mut values = crate::snapshot::buffer(column, "recipe values").map_err(native_error)?;
     for index in 0..column.len() {
         let value = column
@@ -142,10 +146,7 @@ pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
             }
         }));
     }
-    Ok(BindingObject::typed_keys(
-        RawKeyValues::nullable(name, values)?,
-        logical,
-    ))
+    RawKeyValues::nullable(name, values)
 }
 
 impl BindingInput<PolarsBinding> for &DataFrame {

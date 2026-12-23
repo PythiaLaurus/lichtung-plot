@@ -1835,6 +1835,56 @@ macro_rules! project_selected {
 
 project_selected!(NumericValues, CategoryValues, BooleanValues);
 
+/// Independent heatmap cell annotations, shown instead of the numeric fill.
+///
+/// A numeric source is formatted by the cell-value format; a text source is
+/// written verbatim and never enters the numeric formatter. Null slots mean
+/// "no annotation" and are distinct from an empty text declaration.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum AnnotationValues {
+    /// Nullable numeric annotations formatted by the cell-value format.
+    Numeric(NumericValues),
+    /// Raw text annotations shown exactly as authored.
+    Text(crate::data::TextValues),
+}
+
+impl AnnotationValues {
+    /// The authored source name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Numeric(values) => values.name(),
+            Self::Text(values) => values.name(),
+        }
+    }
+    /// Original source length, including null slots.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Numeric(values) => values.len(),
+            Self::Text(values) => values.len(),
+        }
+    }
+    /// Whether the source has zero slots.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl From<NumericValues> for AnnotationValues {
+    fn from(values: NumericValues) -> Self {
+        Self::Numeric(values)
+    }
+}
+
+impl From<crate::data::TextValues> for AnnotationValues {
+    fn from(values: crate::data::TextValues) -> Self {
+        Self::Text(values)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

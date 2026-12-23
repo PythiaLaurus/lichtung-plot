@@ -18,6 +18,7 @@ mod constructors;
 mod forwarding;
 mod geometry;
 mod grid;
+pub use grid::{cell_values, CellAnnotations, CellMask};
 #[cfg(test)]
 mod metadata_tests;
 mod panel;

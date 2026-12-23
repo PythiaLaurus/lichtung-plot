@@ -1184,6 +1184,30 @@ impl<'a> RoleInventory<'a> {
         if let Some(values) = &plot.payload.highlight_cells {
             self.boolean(Role::HighlightCells, values);
         }
+        if let Some(binding) = &plot.payload.display_mask {
+            if let Some(cells) = &binding.source {
+                self.cells(Role::DisplayMask, cells);
+            } else {
+                self.boolean(Role::DisplayMask, &binding.aligned);
+            }
+        }
+        if let Some(binding) = &plot.payload.annotation_values {
+            if let Some(cells) = &binding.source {
+                self.cells(Role::AnnotationValues, cells);
+            } else {
+                match &binding.aligned {
+                    crate::AnnotationValues::Numeric(values) => {
+                        self.numeric(Role::AnnotationValues, values);
+                    }
+                    crate::AnnotationValues::Text(values) => self.simple(
+                        Role::AnnotationValues,
+                        DataPayload::TextValues(values.clone()),
+                        DataComponentInfo::text_values(values),
+                        values.len(),
+                    ),
+                }
+            }
+        }
         if let Some(bounds) = &plot.payload.line_band {
             self.bounds(bounds);
         }
@@ -1424,6 +1448,20 @@ impl<'a> RoleInventory<'a> {
             None,
             None,
             domains,
+        );
+    }
+
+    fn cells(&mut self, role: Role, cells: &crate::CellValues) {
+        let len = cells.keys().len();
+        let domain = self
+            .domain(DomainSlot::Cells(role), len, cells.components().to_vec())
+            .with_keys(cells.members());
+        self.push(
+            role,
+            cells.values().payload(),
+            Some(vec![len]),
+            Some(cells.values().name()),
+            vec![domain],
         );
     }
 

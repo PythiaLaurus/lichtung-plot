@@ -4,9 +4,9 @@ use crate::Error;
 
 use super::{Plot, PlotDescription};
 use crate::data::{
-    DataColumn, BAR_INTERVAL_LOWER, BAR_INTERVAL_UPPER, BAR_UNITS, COLOR, DUMBBELL_RIGHT,
-    FACET_COLUMN, FACET_ROW, FACET_WRAP, GROUP, HIGHLIGHT_CELLS, HUE, INTERVAL_LOWER,
-    INTERVAL_UPPER, SERIES, X, Y,
+    DataColumn, ANNOTATION_VALUES, BAR_INTERVAL_LOWER, BAR_INTERVAL_UPPER, BAR_UNITS, COLOR,
+    DISPLAY_MASK, DUMBBELL_RIGHT, FACET_COLUMN, FACET_ROW, FACET_WRAP, GROUP, HIGHLIGHT_CELLS, HUE,
+    INTERVAL_LOWER, INTERVAL_UPPER, SERIES, X, Y,
 };
 use crate::input::{AxisValues, PlotInput};
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
@@ -626,6 +626,15 @@ impl PlotDescription {
                 .highlight_cells
                 .as_ref()
                 .map(DataColumn::Boolean),
+            DISPLAY_MASK => self
+                .payload
+                .display_mask
+                .as_ref()
+                .map(|mask| DataColumn::Boolean(&mask.aligned)),
+            ANNOTATION_VALUES => match self.annotation_values_spec()? {
+                crate::AnnotationValues::Numeric(values) => Some(DataColumn::Numeric(values)),
+                crate::AnnotationValues::Text(_) => None,
+            },
             INTERVAL_LOWER => self
                 .drawable_bounds()
                 .map(|bounds| DataColumn::Numeric(bounds.lower())),
@@ -748,6 +757,8 @@ impl PlotDescription {
             COLOR if self.kind() == PlotKind::Heatmap => Role::Fill,
             COLOR => Role::Color,
             HIGHLIGHT_CELLS => Role::HighlightCells,
+            DISPLAY_MASK => Role::DisplayMask,
+            ANNOTATION_VALUES => Role::AnnotationValues,
             INTERVAL_LOWER | BAR_INTERVAL_LOWER => Role::Lower,
             INTERVAL_UPPER | BAR_INTERVAL_UPPER => Role::Upper,
             BAR_UNITS => Role::SamplingUnits,
@@ -1064,6 +1075,15 @@ impl PlotDescription {
             columns.push(DataColumn::Numeric(bounds.upper()));
         }
         columns.extend(self.payload.highlight_cells.iter().map(DataColumn::Boolean));
+        columns.extend(
+            self.payload
+                .display_mask
+                .iter()
+                .map(|mask| DataColumn::Boolean(&mask.aligned)),
+        );
+        if let Some(values) = self.data_column(ANNOTATION_VALUES) {
+            columns.push(values);
+        }
         if let Some(facet) = &self.payload.facet {
             columns.extend(facet.values().map(DataColumn::Category));
         }
@@ -1167,6 +1187,17 @@ impl PlotDescription {
             .highlight_cells
             .as_ref()
             .map(|_| HIGHLIGHT_CELLS)
+    }
+
+    pub(crate) fn display_mask_col(&self) -> Option<&'static str> {
+        self.payload.display_mask.as_ref().map(|_| DISPLAY_MASK)
+    }
+
+    pub(crate) fn annotation_values_spec(&self) -> Option<&crate::AnnotationValues> {
+        self.payload
+            .annotation_values
+            .as_ref()
+            .map(|values| &values.aligned)
     }
 
     /// Fixed numeric labels configured for point-only coefficient estimates.

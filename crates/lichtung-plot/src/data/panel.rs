@@ -183,6 +183,11 @@ pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
         &[PanelColumnKind::Category, PanelColumnKind::TextValues],
     ),
     (DataRole::HighlightCells, &[PanelColumnKind::Boolean]),
+    (DataRole::DisplayMask, &[PanelColumnKind::Boolean]),
+    (
+        DataRole::AnnotationValues,
+        &[PanelColumnKind::Numeric, PanelColumnKind::TextValues],
+    ),
     (
         DataRole::PointColor,
         &[PanelColumnKind::Numeric, PanelColumnKind::Category],

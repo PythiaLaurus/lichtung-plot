@@ -3550,6 +3550,41 @@ class Heatmap(
         self._owner.y_labels(labels)
         return self
 
+    def display_mask(self, values: _BooleanInput | _native.CellValues | None) -> Heatmap:
+        """Hide true cells from rendering and automatic color limits. None reveals them."""
+        self._owner.display_mask(values)
+        return self
+
+    def get_display_mask_table(self) -> _native.CellValues | None:
+        """Read the keyed table in its original auxiliary order, if supplied."""
+        return self._owner.get_display_mask_table()
+
+    def get_annotation_values_table(self) -> _native.CellValues | None:
+        """Read the keyed table in its original auxiliary order, if supplied."""
+        return self._owner.get_annotation_values_table()
+
+    def get_display_mask(self) -> _native.BooleanValues | None:
+        """Read the original Boolean mask in input order."""
+        return self._owner.get_display_mask()
+
+    def annotation_values(
+        self,
+        values: _NativeNumericColumn | _NativeCategoryColumn | _NumericRectangle
+        | Sequence[Sequence[str | Text | None]] | _Series | _SingleColumn
+        | Sequence[str | Text | None] | _native.NumericValues | _native.CategoryValues
+        | _native.TextValues | _native.CellValues | None,
+    ) -> Heatmap:
+        """Set independent numbers or literal text. None restores fill labels.
+
+        Use annotations(True) to show labels. Cell formatting applies to numbers.
+        """
+        self._owner.annotation_values(values)
+        return self
+
+    def get_annotation_values(self) -> _native.NumericValues | _native.TextValues | None:
+        """Read the captured annotation column before display masking."""
+        return self._owner.get_annotation_values()
+
     def highlight_cells(self, values: _BooleanInput) -> Heatmap:
         self._owner.highlight_cells(values)
         return self

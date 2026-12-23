@@ -12,6 +12,31 @@ pub struct TextValues {
     pub(crate) source: VectorSource,
 }
 
+impl TryFrom<&CategoryValues> for TextValues {
+    type Error = crate::Error;
+
+    /// Capture literal strings in their original slots and retain validity,
+    /// selection and field identity. A categorical alias is not a text source.
+    fn try_from(values: &CategoryValues) -> Result<Self> {
+        if !matches!(values.key_values(), super::KeyValues::Strings(_)) {
+            return Err(crate::Error::Data(
+                "literal text requires string values".into(),
+            ));
+        }
+        let mut result = Self::capture(
+            values.original_name().into(),
+            values.iter().map(|value| {
+                value
+                    .map(|s| super::source::copy_source_string(s).map(Text::new))
+                    .transpose()
+            }),
+        )?;
+        result.field = values.field_key().cloned().map(Arc::new);
+        result.source = values.vector_source().clone();
+        Ok(result)
+    }
+}
+
 impl TextValues {
     pub(crate) fn expand_rows(mut self, copies: usize) -> Result<Self> {
         self.values = super::binding::repeat_source_values(&self.values, copies)?;
@@ -99,18 +124,22 @@ impl TextValues {
     }
 
     pub(crate) fn project(&self, indices: &[usize], rows: &Arc<super::PanelRows>) -> Result<Self> {
+        let mut selected = self.select(indices)?;
+        selected.bind_panel(rows);
+        Ok(selected)
+    }
+
+    pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
         let values = collect_source(
             indices
                 .iter()
                 .map(|&i| self.values[i].as_ref().map(Text::try_copy).transpose()),
         )?;
-        let mut selected = Self {
+        Ok(Self {
             values: values.into(),
             source: self.source.select(indices)?,
             ..self.clone()
-        };
-        selected.bind_panel(rows);
-        Ok(selected)
+        })
     }
 
     pub(crate) fn with_field_key(mut self, field: super::RawKey, name: String) -> Self {

@@ -30563,6 +30563,7 @@
                           "color",
                           "point_size",
                           "line_width",
+                          "annotation_values",
                           "point_color",
                           "point_alpha",
                           "line_alpha",
@@ -30619,7 +30620,8 @@
                       },
                       "role": {
                         "enum": [
-                          "highlight_cells"
+                          "highlight_cells",
+                          "display_mask"
                         ]
                       }
                     },
@@ -30702,7 +30704,8 @@
                       },
                       "role": {
                         "enum": [
-                          "labels"
+                          "labels",
+                          "annotation_values"
                         ]
                       }
                     },
@@ -32730,6 +32733,11 @@
                         "series",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -34066,6 +34074,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "density_kernel",
                         "density_bandwidth",
@@ -35306,6 +35319,11 @@
                         "series_key",
                         "labels_at",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -36454,6 +36472,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -37605,6 +37628,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -38286,6 +38314,11 @@
                         "series",
                         "labels_at",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -39617,6 +39650,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -40861,6 +40899,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -42098,6 +42141,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -42790,6 +42838,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -43497,6 +43550,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -44185,6 +44243,11 @@
                         "series_key",
                         "labels_at",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -44921,6 +44984,92 @@
                   }
                 },
                 {
+                  "allOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "required": [
+                                "annotation_values"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "keyed_annotation_values"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "not": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "annotation_values"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "keyed_annotation_values"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "required": [
+                                "display_mask"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "keyed_display_mask"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "not": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "display_mask"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "keyed_display_mask"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "dependentSchemas": {
+                    "annotation_kind": {
+                      "oneOf": [
+                        {
+                          "required": [
+                            "annotation_values"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "keyed_annotation_values"
+                          ]
+                        }
+                      ]
+                    }
+                  },
                   "if": {
                     "properties": {
                       "input": {
@@ -45093,6 +45242,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "histogram_bins",
                         "histogram_stat",
                         "density_kernel",
@@ -45859,6 +46013,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "histogram_bins",
                         "histogram_stat",
                         "density_kernel",
@@ -46624,6 +46783,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -47296,6 +47460,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -47966,6 +48135,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -48686,6 +48860,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -49405,6 +49584,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -50307,6 +50491,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -51459,6 +51648,11 @@
                         "series_key",
                         "labels_at",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -52624,6 +52818,11 @@
                         "series_key",
                         "labels_at",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -52835,6 +53034,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -53529,6 +53733,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -54197,6 +54406,11 @@
                         "series_key",
                         "labels_at",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -55347,6 +55561,11 @@
                         "labels_at",
                         "group",
                         "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
@@ -56354,6 +56573,15 @@
         },
         "alt_text": {
           "$ref": "#/$defs/TextContent"
+        },
+        "annotation_kind": {
+          "enum": [
+            "numeric",
+            "text"
+          ]
+        },
+        "annotation_values": {
+          "$ref": "#/$defs/DataReference"
         },
         "aspect": {
           "oneOf": [
@@ -58995,6 +59223,9 @@
         "density_kernel": {
           "$ref": "#/$defs/Kernel"
         },
+        "display_mask": {
+          "$ref": "#/$defs/DataReference"
+        },
         "drawing_axes": {
           "$ref": "#/$defs/Vec_AxisRef"
         },
@@ -59966,6 +60197,68 @@
               "type": "array"
             }
           ]
+        },
+        "keyed_annotation_values": {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "column": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "column_field": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "row": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "row_field": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "values": {
+              "$ref": "#/$defs/DataReference"
+            }
+          },
+          "required": [
+            "row_field",
+            "column_field",
+            "row",
+            "column",
+            "values"
+          ],
+          "type": "object"
+        },
+        "keyed_display_mask": {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "column": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "column_field": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "row": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "row_field": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "values": {
+              "$ref": "#/$defs/DataReference"
+            }
+          },
+          "required": [
+            "row_field",
+            "column_field",
+            "row",
+            "column",
+            "values"
+          ],
+          "type": "object"
         },
         "kind": {
           "enum": [

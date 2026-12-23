@@ -969,6 +969,14 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: a heatmap highlight column is not supported").into(),
             ));
         }
+        if (self.display_mask_col().is_some() || self.annotation_values_spec().is_some())
+            && kind != PlotKind::Heatmap
+        {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: a heatmap display mask or annotation source is not supported")
+                    .into(),
+            ));
+        }
         if (self.estimate_labels_spec() || self.estimate_label_format_spec().is_some())
             && kind != PlotKind::Coefficient
         {

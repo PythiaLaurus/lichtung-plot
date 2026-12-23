@@ -49,7 +49,7 @@ use crate::theme::Theme;
 use crate::{
     data::{Bounds, SourceRows},
     plots::{BarInput, CoefficientInput, HistogramInput, RaincloudInput},
-    BooleanValues, CategoryValues, NumericFormat, NumericValues,
+    AnnotationValues, BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
 
 /// One configured semantic plot backed by immutable Rust-native values.

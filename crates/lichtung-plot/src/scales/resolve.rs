@@ -253,6 +253,55 @@ fn continuous_descriptor(
     })
 }
 
+/// Preserve the scientific input. Only the color training population is filtered.
+fn native_color_descriptor(
+    source: &PlotDescription,
+    values: &crate::NumericValues,
+    rows: Option<&[usize]>,
+    selection: ContinuousColorScale,
+) -> Result<ScaleDescriptor> {
+    let Some(DataColumn::Boolean(mask)) = source
+        .display_mask_col()
+        .and_then(|key| source.data_column(key))
+    else {
+        return continuous_descriptor(values, None, rows, selection);
+    };
+    if mask.len() != values.len() {
+        return Err(Error::Data(
+            "heatmap: display_mask length must match fill".into(),
+        ));
+    }
+    let mut selected = Vec::new();
+    let count = rows.map_or(values.len(), <[usize]>::len);
+    crate::data::source::reserve_source(&mut selected, count)?;
+    for index in 0..count {
+        crate::operation::check()?;
+        let slot = rows.map_or(index, |slots| slots[index]);
+        if let Some(value) = values.get(slot).flatten() {
+            selection
+                .get_normalization()
+                .validate_input(value)
+                .map_err(|error| {
+                    let row = source
+                        .source_row_map()
+                        .and_then(|ids| ids.get(slot))
+                        .unwrap_or(slot);
+                    error.with_prefix(&format!("heatmap: fill at source row {row}"))
+                })?;
+        }
+        match mask.get(slot).flatten() {
+            Some(true) => {}
+            Some(false) => selected.push(slot),
+            None => {
+                return Err(Error::Data(
+                    format!("heatmap: invalid display_mask at slot {slot}").into(),
+                ))
+            }
+        }
+    }
+    continuous_descriptor(values, None, Some(&selected), selection)
+}
+
 /// Only Heatmap and Beeswarm produce native, addressable scientific colorbar
 /// sections. Scatter's separate channel guides do not create this relationship.
 pub(crate) fn native_colorbar_member(
@@ -272,7 +321,7 @@ pub(crate) fn native_colorbar_member(
     Ok(ResolvedPlotScale {
         key: (LayerSlot::Primary, channel, None),
         scoped_key: (path.clone(), LayerSlot::Primary, channel, None),
-        descriptor: continuous_descriptor(values, None, rows, selection)?,
+        descriptor: native_color_descriptor(source, values, rows, selection)?,
         ordered_point_use: None,
     })
 }
@@ -589,7 +638,7 @@ fn collect_slot_candidates(
                         .continuous_color_scale_spec()
                         .cloned()
                         .unwrap_or_else(default_continuous_scale);
-                    out.push((concrete, continuous_descriptor(nv, None, rows, scale)?));
+                    out.push((concrete, native_color_descriptor(desc, nv, rows, scale)?));
                 }
             } else if let Some(col) = desc.hue_col().or_else(|| desc.group_col()) {
                 if let Some(DataColumn::Category(cv)) = desc.data_column(col) {

@@ -1735,6 +1735,14 @@ impl Column {
         }
     }
 
+    pub(super) fn literal_text(&self, name: &str) -> Result<TextValues> {
+        if matches!(self, Self::TextValues(_)) {
+            return self.text_values(name);
+        }
+        let values = self.category_values(name, &mut KeyProjection::default())?;
+        TextValues::try_from(&values)
+    }
+
     pub(super) fn text_values(&self, name: &str) -> Result<TextValues> {
         match self {
             Self::TextValues(values) => Ok(values.clone().with_value_name(name)),

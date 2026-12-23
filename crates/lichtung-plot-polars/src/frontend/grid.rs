@@ -46,7 +46,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 }
 
-fn cell_values(columns: &[Vec<Option<f64>>], rows: usize) -> BindingResult<Vec<Option<f64>>> {
+fn flatten_fill(columns: &[Vec<Option<f64>>], rows: usize) -> BindingResult<Vec<Option<f64>>> {
     let cells = rows
         .checked_mul(columns.len())
         .ok_or_else(|| binding("heatmap", "cell count exceeds usize"))?;
@@ -95,7 +95,7 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         ykeys.extend((0..rows).map(|index| format!("__lichtung_grid_y_{index}")));
         let mut xs = crate::snapshot::allocate(cells, "heatmap x")?;
         let mut ys = crate::snapshot::allocate(cells, "heatmap y")?;
-        let fill = cell_values(&numeric, rows)?;
+        let fill = flatten_fill(&numeric, rows)?;
         for y in &ykeys {
             for x in &xkeys {
                 xs.push(x.as_str());
@@ -241,6 +241,80 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         self.plot = self.plot.labels(self.bindings.labels.clone());
         Ok(self)
     }
+    /// Bind numbers or text in original order or from a keyed cell table.
+    pub fn annotation_values(self, values: impl CellAnnotations) -> BindingResult<Self> {
+        values.attach_annotations(self)
+    }
+
+    /// Read the captured independent table in its original order.
+    pub fn get_annotation_values_table(&self) -> Option<&crate::CellValues> {
+        self.plot.get_annotation_values_table()
+    }
+
+    /// Restore the fill as the annotation source without changing visibility.
+    pub fn clear_annotation_values(mut self) -> BindingResult<Self> {
+        self.plot = self.plot.annotation_values(None)?;
+        Ok(self)
+    }
+
+    /// Inspect the captured independent annotation values.
+    pub fn get_annotation_values(&self) -> Option<&crate::AnnotationValues> {
+        self.plot.get_annotation_values()
+    }
+
+    /// Hide true records or cells from paint and automatic color training.
+    pub fn display_mask(self, values: impl CellMask) -> BindingResult<Self> {
+        values.attach_mask(self)
+    }
+
+    /// Read the captured independent mask table in its original order.
+    pub fn get_display_mask_table(&self) -> Option<&crate::CellValues> {
+        self.plot.get_display_mask_table()
+    }
+
+    /// Restore visibility without changing validity or highlights.
+    pub fn clear_display_mask(mut self) -> BindingResult<Self> {
+        self.plot = self.plot.display_mask(None)?;
+        Ok(self)
+    }
+
+    /// Read the original cell mask.
+    pub fn get_display_mask(&self) -> Option<&crate::BooleanValues> {
+        self.plot.get_display_mask()
+    }
+
+    /// Attach an independent numeric or text annotation source, in input order.
+    fn positional_annotations(
+        mut self,
+        values: impl crate::binding::AnnotationInput,
+    ) -> BindingResult<Self> {
+        self.cell_shape(&values, "annotation_values")?;
+        let values =
+            self.capture()
+                .bind(values, 1, crate::binding::AnnotationInput::bind_annotations)?;
+        let source = match values {
+            crate::data::AxisValues::Numeric(v) => crate::AnnotationValues::Numeric(v),
+            crate::data::AxisValues::Category(v) => {
+                crate::AnnotationValues::Text(crate::data::TextValues::try_from(&v)?)
+            }
+            _ => return Err(binding("annotation_values", "expected numbers or text")),
+        };
+        self.aligned("annotation_values", source.name(), source.len())?;
+        self.plot = self.plot.annotation_values(source)?;
+        Ok(self)
+    }
+
+    /// Hide true records or cells from paint and automatic color training.
+    fn positional_mask(mut self, values: impl BooleanInput) -> BindingResult<Self> {
+        self.cell_shape(&values, "display_mask")?;
+        let values = self.capture().bind(values, 1, |input, source| {
+            input.bind_boolean(source, "display_mask")
+        })?;
+        self.aligned("display_mask", values.name(), values.len())?;
+        self.plot = self.plot.display_mask(values)?;
+        Ok(self)
+    }
+
     /// Bind Boolean record highlights; true adds a border, not a validity mask.
     pub fn highlight_cells(
         mut self,
@@ -255,4 +329,84 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         self.plot = self.plot.highlight_cells(values);
         Ok(self)
     }
+}
+
+/// Positional values or an independently keyed annotation table.
+pub trait CellAnnotations {
+    #[doc(hidden)]
+    fn attach_annotations(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>>;
+}
+impl<I: crate::binding::AnnotationInput> CellAnnotations for I {
+    fn attach_annotations(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.positional_annotations(self)
+    }
+}
+impl CellAnnotations for crate::CellValues {
+    fn attach_annotations(self, mut plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.plot = plot.plot.annotation_values(self)?;
+        Ok(plot)
+    }
+}
+
+/// A Boolean column, rectangle or independently keyed mask table.
+pub trait CellMask {
+    #[doc(hidden)]
+    fn attach_mask(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>>;
+}
+impl<I: BooleanInput> CellMask for I {
+    fn attach_mask(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.positional_mask(self)
+    }
+}
+impl CellMask for crate::CellValues {
+    fn attach_mask(self, mut plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.plot = plot.plot.display_mask(self)?;
+        Ok(plot)
+    }
+}
+
+/// Snapshot the selected fields of one independent eager table. Each key
+/// and value selector is resolved exclusively against this table.
+pub fn cell_values(
+    data: &DataFrame,
+    keys: [&str; 2],
+    values: &str,
+) -> BindingResult<crate::CellValues> {
+    use crate::binding::{AxisInput, ColumnInput};
+    use crate::data::{AxisValues, GroupDimensionRef, GroupKeys, TextValues};
+    use polars_core::prelude::DataType;
+    let capture = Capture::new(Some(data));
+    let columns = keys
+        .into_iter()
+        .map(|name| {
+            capture.bind(name, 1, |field, source| {
+                let column = field.bind_column(source, "cell keys")?;
+                if column.dtype().is_integer() || column.dtype() == &DataType::Boolean {
+                    return Ok(AxisValues::Keys(crate::recipe_input::primitive_keys(
+                        &column,
+                    )?));
+                }
+                column.bind_axis(source, "cell keys")
+            })
+        })
+        .collect::<BindingResult<Vec<_>>>()?;
+    let keys = GroupKeys::new(
+        keys.into_iter()
+            .map(|name| GroupDimensionRef::Named(name.into()))
+            .collect(),
+        columns,
+    )?;
+    let column = values.bind_column(Some(data), "cell values")?;
+    let values = if column.dtype() == &DataType::Boolean {
+        crate::CellValueData::Boolean(
+            capture.bind(values, 1, |v, source| v.bind_boolean(source, "cell values"))?,
+        )
+    } else {
+        match capture.bind(values, 1, |v, source| v.bind_axis(source, "cell values"))? {
+            AxisValues::Numeric(v) => crate::CellValueData::Numeric(v),
+            AxisValues::Category(v) => crate::CellValueData::Text(TextValues::try_from(&v)?),
+            _ => return Err(binding("cell values", "expected numbers, text or booleans")),
+        }
+    };
+    Ok(crate::CellValues::keyed(keys, values)?)
 }

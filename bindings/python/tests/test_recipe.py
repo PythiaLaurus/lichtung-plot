@@ -346,8 +346,12 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains():
             .highlight_cells(highlights)
             .source_rows(Wide.cells(ids))
             .size(900, 650))
+    hidden = np.array([[False, False, True], [False, False, False]])
+    labels = [["001", None, "hidden"], ["003", "004", "006"]]
+    plot.display_mask(hidden).annotation_values(labels).annotations(True)
     recipe = plot.get_recipe()
     supplied = {"fill": data, "highlight_cells": highlights, "source_rows": ids}
+    supplied.update(display_mask=hidden, annotation_values=labels)
     built = recipe.build(supplied)
     assert built.encode("svg", preserve_text=True) == plot.encode("svg", preserve_text=True)
     fill = built.data(DataRole.FILL)
@@ -356,9 +360,29 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains():
     assert fill.source_rows == (11, 12, 13, 21, 22, 2**63 + 1)
     assert fill.members(5).entries[0].members[0].address.value == (1, 2)
     assert list(built.data(DataRole.HIGHLIGHT_CELLS).boolean()) == [False, True, False, True, False, True]
-    for name in ("highlight_cells", "source_rows"):
+    assert list(built.data(DataRole.DISPLAY_MASK)) == list(hidden.ravel())
+    assert [None if v is None else v.source for v in built.get_annotation_values()] == [
+        "001", None, "hidden", "003", "004", "006"
+    ]
+    visible = _svg_texts(built.encode("svg", preserve_text=True))
+    assert {"001", "003", "004", "006"} <= visible and "hidden" not in visible
+    for name in ("highlight_cells", "source_rows", "display_mask"):
         with pytest.raises(DataError):
             recipe.build({**supplied, name: supplied[name].T})
+    # The replacement's hidden maximum stays readable and cannot train the scale.
+    from lichtung_plot.scales import ScaleChannel
+    replacement = recipe.build({
+        "fill": [[1., 3., 5.], [1000., 2., 4.]],
+        "source_rows": [[31, 32, 33], [34, 35, 36]],
+        "highlight_cells": [[False, False, False], [True, False, False]],
+        "display_mask": [[False, False, False], [True, False, False]],
+        "annotation_values": [["007", "", None], ["secret", "008", "009"]],
+    })
+    assert list(replacement.data(DataRole.FILL))[3] == 1000.
+    assert replacement.get_scale(ScaleChannel.COLOR) == (1., 5.)
+    assert replacement.get_annotation_values()[1].source == ""
+    assert replacement.get_annotation_values()[2] is None
+    assert replacement.get_annotation_values()[3].source == "secret"
     built.x_labels(["C1", "C2", "C3"])
     built.y_labels(["R1", "R2"])
     built.highlight_cells(~highlights)

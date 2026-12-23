@@ -290,6 +290,27 @@ Compare overlapping ID observations as exact integers. A conflicting
 capture needs its own binding; a replaced cell cannot establish agreement
 with the original source. An explicitly supplied ID vector stays independent.
 
+Heatmap masks and independent cell annotations accept a single vector
+in original input order or a rectangle matching the selected grid shape.
+Check both dimensions before flattening in logical row-major order.
+Each rectangle uses its own column order; field names do not join the
+rectangles. A false validity bit represents a missing measurement. A true
+display mask hides a cell without changing its validity. Reject numeric
+surrogates for Booleans and null mask entries. Capture text as text,
+including leading zeros; numeric annotations keep their own nullable values.
+The two channels have independent `DataRole` identities and recipe bindings.
+Readback includes hidden entries. Clearing either channel preserves the other.
+
+An independent `CellValues` table matches the ordered pair of original
+(row, column) keys before category ordering or display aliases. Require one
+complete, unique pair per actual record, including records with null fill.
+Reject surplus keys and missing fields within the auxiliary source. Matrix
+coordinates are zero-based integer keys. The data role and table getter retain
+the auxiliary domain, order, source components and validity; the channel
+getter projects values into original heatmap order. Full recipes retain the
+key and value selectors in the independent domain and match them again on
+replacement. Style recipes leave all data bindings on the destination.
+
 Both adapters expose their exact `Table<'source> = PlotAdapter<'source, kind::Table>`
 with `new` and `from_data` constructors and forward native table reads,
 edits, headers, tracks and `table_value_format`. Constructors return the

@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use super::panel_selection::PanelTarget;
 use super::{
-    Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds, CategoryOrders,
-    CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
-    HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle, NumericFormat,
-    PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay, RegressionBand,
-    SourceRows, Theme, WaterfallLabels,
+    AnnotationValues, Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds,
+    CategoryOrders, CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation,
+    HistogramBins, HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle,
+    NumericFormat, PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay,
+    RegressionBand, SourceRows, Theme, WaterfallLabels,
 };
 use crate::stats::{Bandwidth, Kernel};
 
@@ -1782,6 +1782,8 @@ pub(crate) struct SharedPayload {
     pub(super) cell_value_format: Option<Arc<NumericFormat>>,
     pub(crate) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
     pub(super) highlight_cells: Option<BooleanValues>,
+    pub(super) display_mask: Option<crate::data::CellBinding<BooleanValues>>,
+    pub(super) annotation_values: Option<crate::data::CellBinding<AnnotationValues>>,
     pub(crate) estimate_labels: bool,
     pub(super) estimate_label_format: Option<Arc<NumericFormat>>,
     pub(super) category_orders: CategoryOrders,
@@ -1992,6 +1994,8 @@ impl PlotDescription {
         dst.heatmap_null_row_annotations
             .clone_from(&src.heatmap_null_row_annotations);
         dst.highlight_cells.clone_from(&src.highlight_cells);
+        dst.display_mask.clone_from(&src.display_mask);
+        dst.annotation_values.clone_from(&src.annotation_values);
         dst.estimate_labels = src.estimate_labels;
         dst.estimate_label_format
             .clone_from(&src.estimate_label_format);
@@ -2211,6 +2215,8 @@ impl PlotDescription {
                 cell_value_format: None,
                 heatmap_null_row_annotations: Vec::new(),
                 highlight_cells: None,
+                display_mask: None,
+                annotation_values: None,
                 estimate_labels: false,
                 estimate_label_format: None,
                 category_orders: CategoryOrders::default(),

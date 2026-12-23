@@ -605,6 +605,10 @@ impl Booleans {
         Ok(values)
     }
 
+    pub(super) fn grid_shape(&self) -> Option<(usize, usize)> {
+        (self.rank == 2).then(|| self.bools().dim())
+    }
+
     fn bools(&self) -> &Array2<Option<bool>> {
         let Scratch::Bool(values) = &self.values else {
             unreachable!("Boolean preparation is typed")

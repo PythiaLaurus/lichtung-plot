@@ -156,6 +156,7 @@ pub use canvas::{
     CanvasPlacementAnchor, CanvasPlacementDeclaration, FreePanelReplacement,
     IntoFreePanelReplacement,
 };
+pub use data::{CellValueData, CellValues};
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;
@@ -166,4 +167,4 @@ pub use text::{
 };
 pub use theme::paint::Color;
 pub use theme::value::Theme;
-pub use values::{BooleanValues, CategoryValues, NumericValues};
+pub use values::{AnnotationValues, BooleanValues, CategoryValues, NumericValues};

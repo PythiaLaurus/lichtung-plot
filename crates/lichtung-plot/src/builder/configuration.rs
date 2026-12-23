@@ -1,6 +1,7 @@
 use super::panel_selection::PanelTarget;
 use super::Plot;
 use crate::coordinates::AxisTickPolicy;
+use crate::data::{CellBinding, CellInput, CellValueData, CellValues};
 use crate::formatting::{Labels, NumericTarget};
 use crate::input::PlotInput;
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
@@ -14,8 +15,129 @@ use crate::theme::Theme;
 use crate::{
     data::{Bounds, DataRole, DomainSlot, EstimateStatus, EstimateStatusBinding, SourceRows},
     elements::Significance,
-    BooleanValues, CategoryValues, NumericFormat, NumericValues,
+    AnnotationValues, BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
+
+impl PlotInput {
+    pub(super) fn bind_mask(
+        &self,
+        values: CellInput<BooleanValues>,
+    ) -> crate::Result<Option<CellBinding<BooleanValues>>> {
+        let binding = values.bind(self, "display_mask", |source, indices| match source {
+            CellValueData::Boolean(values) => values.select(indices),
+            _ => Err(crate::Error::Data(
+                "heatmap: display_mask requires boolean values".into(),
+            )),
+        })?;
+        if let Some(values) = &binding {
+            self.validate_display_mask(&values.aligned)?;
+        }
+        Ok(binding)
+    }
+
+    pub(super) fn bind_annotations(
+        &self,
+        values: CellInput<AnnotationValues>,
+    ) -> crate::Result<Option<CellBinding<AnnotationValues>>> {
+        let binding = values.bind(self, "annotation_values", |source, indices| match source {
+            CellValueData::Numeric(values) => values.select(indices).map(AnnotationValues::Numeric),
+            CellValueData::Text(values) => values.select(indices).map(AnnotationValues::Text),
+            _ => Err(crate::Error::Data(
+                "heatmap: annotation_values requires numbers or text".into(),
+            )),
+        })?;
+        if let Some(values) = &binding {
+            self.validate_annotation_values(&values.aligned)?;
+        }
+        Ok(binding)
+    }
+
+    fn validate_cell_source(
+        &self,
+        role: &str,
+        count: usize,
+        source: &crate::data::DataSourceInfo,
+        identity: bool,
+    ) -> crate::Result<()> {
+        let Self::Heatmap { fill, .. } = self else {
+            return Err(crate::Error::Data(
+                format!("{role} requires a heatmap").into(),
+            ));
+        };
+        if count != fill.len() {
+            return Err(crate::Error::Data(
+                format!(
+                    "heatmap: {role} length {count} does not match {} fill records",
+                    fill.len()
+                )
+                .into(),
+            ));
+        }
+        if identity && source.selected_shape().len() == 2 {
+            let expected = self
+                .grid_primary()?
+                .map(|fill| fill.get_source().selected_shape());
+            let actual = source.selected_shape();
+            if expected != Some(actual) {
+                return Err(crate::Error::Data(
+                    format!("heatmap: {role} requires cell shape {expected:?}, got {actual:?}")
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_display_mask(&self, mask: &BooleanValues) -> crate::Result<()> {
+        self.validate_cell_source(
+            "display_mask",
+            mask.len(),
+            mask.get_source(),
+            mask.vector_source().is_identity(),
+        )?;
+        for (slot, value) in mask.iter().enumerate() {
+            crate::operation::check()?;
+            if value.is_none() {
+                return Err(crate::Error::Data(
+                    format!("heatmap: display_mask contains null at slot {slot}").into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_annotation_values(&self, source: &AnnotationValues) -> crate::Result<()> {
+        let (info, identity) = match source {
+            AnnotationValues::Numeric(v) => (v.get_source(), v.vector_source().is_identity()),
+            AnnotationValues::Text(v) => {
+                for text in v.iter().flatten() {
+                    crate::operation::check()?;
+                    text.require_literal("heatmap annotation_values")?;
+                    if text.get_layout().is_some()
+                        || text.get_style().is_some()
+                        || text.alignment_request().is_some()
+                    {
+                        return Err(crate::Error::Data("heatmap annotation_values requires literal text without local formatting".into()));
+                    }
+                }
+                (v.get_source(), v.source.is_identity())
+            }
+        };
+        self.validate_cell_source("annotation_values", source.len(), info, identity)?;
+        if let AnnotationValues::Numeric(numbers) = source {
+            for (slot, value) in numbers.iter().enumerate() {
+                crate::operation::check()?;
+                if value.is_some_and(|v| !v.is_finite()) {
+                    return Err(crate::Error::Data(
+                        format!("heatmap: annotation_values must be finite or null at slot {slot}")
+                            .into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 fn reserve_components<T>(
     components: &mut Vec<T>,
@@ -367,6 +489,93 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.payload_mut().highlight_cells = Some(values);
         self.description.renew_role(DataRole::HighlightCells);
         self
+    }
+
+    /// Hide selected observations from the heatmap and its automatic color domain.
+    /// Pass `None` to reveal them with their original values and highlights.
+    pub fn display_mask(
+        mut self,
+        values: impl Into<CellInput<BooleanValues>>,
+    ) -> crate::Result<Self>
+    where
+        K: crate::kind::HeatmapOptions,
+    {
+        let binding = self.description.input_ref().bind_mask(values.into())?;
+        self.description.payload_mut().display_mask = binding;
+        self.description
+            .renew_domain(DomainSlot::Cells(DataRole::DisplayMask));
+        self.description.renew_role(DataRole::DisplayMask);
+        Ok(self)
+    }
+
+    /// Bind nullable numbers or literal strings independently of cell fill.
+    /// `None` restores fill labels. Visibility and number format are unchanged.
+    pub fn annotation_values(
+        mut self,
+        values: impl Into<CellInput<AnnotationValues>>,
+    ) -> crate::Result<Self>
+    where
+        K: crate::kind::HeatmapOptions,
+    {
+        let binding = self
+            .description
+            .input_ref()
+            .bind_annotations(values.into())?;
+        self.description.payload_mut().annotation_values = binding;
+        self.description
+            .renew_domain(DomainSlot::Cells(DataRole::AnnotationValues));
+        self.description.renew_role(DataRole::AnnotationValues);
+        Ok(self)
+    }
+
+    /// Borrow the original record-aligned display mask.
+    pub fn get_display_mask(&self) -> Option<&BooleanValues>
+    where
+        K: crate::kind::HeatmapOptions,
+    {
+        self.description
+            .payload
+            .display_mask
+            .as_ref()
+            .map(|values| &values.aligned)
+    }
+
+    /// Read the independent keyed source in auxiliary order, when provided.
+    pub fn get_display_mask_table(&self) -> Option<&CellValues>
+    where
+        K: crate::kind::HeatmapOptions,
+    {
+        self.description
+            .payload
+            .display_mask
+            .as_ref()?
+            .source
+            .as_ref()
+    }
+
+    /// Borrow the independent annotation source, if configured.
+    pub fn get_annotation_values(&self) -> Option<&AnnotationValues>
+    where
+        K: crate::kind::HeatmapOptions,
+    {
+        self.description
+            .payload
+            .annotation_values
+            .as_ref()
+            .map(|values| &values.aligned)
+    }
+
+    /// Read the independent keyed source in auxiliary order, when provided.
+    pub fn get_annotation_values_table(&self) -> Option<&CellValues>
+    where
+        K: crate::kind::HeatmapOptions,
+    {
+        self.description
+            .payload
+            .annotation_values
+            .as_ref()?
+            .source
+            .as_ref()
     }
 
     /// Show or hide numeric labels beside point-only Coefficient estimates.

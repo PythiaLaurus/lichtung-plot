@@ -69,10 +69,11 @@ pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     animation, composition, coordinates, data, errors, formatting, guides, kind, layout, operation,
     output, plots, recipe, scales, stats, style, text, theme, units, AlignmentBox, AlignmentEdges,
-    AlignmentGroup, AlignmentOptions, BooleanValues, Canvas, CategoryValues, Color, Drawing,
-    Element, Error, Faceted, FormulaBox, InsetOptions, Layer, MathBreaks, MathDirection, MathStyle,
-    NumericFormat, NumericValues, Output, Plot, Result, Text, TextLineMetrics, TextMetrics,
-    TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget, Theme,
+    AlignmentGroup, AlignmentOptions, AnnotationValues, BooleanValues, Canvas, CategoryValues,
+    CellValueData, CellValues, Color, Drawing, Element, Error, Faceted, FormulaBox, InsetOptions,
+    Layer, MathBreaks, MathDirection, MathStyle, NumericFormat, NumericValues, Output, Plot,
+    Result, Text, TextLineMetrics, TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle,
+    TextSyntax, TextTarget, Theme,
 };
 
 #[cfg(test)]

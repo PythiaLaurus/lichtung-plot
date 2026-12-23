@@ -34,6 +34,7 @@ use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
 mod anchor_units;
+mod cells;
 mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
@@ -398,6 +399,13 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("labels_at", false, point_labels::schema),
     grammar::custom("group", false, CategoryRequest::schema),
     grammar::role("highlight_cells", false),
+    grammar::custom("keyed_display_mask", false, cells::schema),
+    grammar::custom("keyed_annotation_values", false, cells::schema),
+    grammar::role("display_mask", false),
+    grammar::role("annotation_values", false),
+    grammar::custom("annotation_kind", false, |_| {
+        grammar::choices(&["numeric", "text"])
+    }),
     grammar::optional::<BarSpacing>("bar_spacing"),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
@@ -593,6 +601,26 @@ impl Blueprint {
             axis_order.pair(axes.each_ref()),
         )?;
         let panel_rows = admission::read_row_slots(fields, kind, path)?;
+        let annotation_type =
+            match field::<String>(fields, "annotation_kind", Some("numeric".into()))?.as_str() {
+                "numeric" => BindingValueType::Numeric,
+                "text" => BindingValueType::TextValues,
+                _ => return Err(invalid("annotation_kind must be numeric or text")),
+            };
+        let keyed_mask = cells::Request::read(
+            fields.get("keyed_display_mask"),
+            path,
+            "keyed_display_mask",
+            BindingValueType::Boolean,
+            requirements,
+        )?;
+        let keyed_annotation = cells::Request::read(
+            fields.get("keyed_annotation_values"),
+            path,
+            "keyed_annotation_values",
+            annotation_type,
+            requirements,
+        )?;
         let group = Group::new(
             item,
             &grammar::names(CONFIG_FIELDS),
@@ -614,6 +642,21 @@ impl Blueprint {
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
         let mut groups = CategoryRequest::optional(&mut group, "group")?;
         let highlight = group.optional("highlight_cells", BindingValueType::Boolean)?;
+        let display_mask = group.optional("display_mask", BindingValueType::Boolean)?;
+        let annotation = group.optional("annotation_values", annotation_type)?;
+        if display_mask.is_some() && keyed_mask.is_some()
+            || annotation.is_some() && keyed_annotation.is_some()
+        {
+            return Err(invalid(
+                "heatmap cell inputs cannot be both positional and keyed",
+            ));
+        }
+        if annotation.is_none()
+            && keyed_annotation.is_none()
+            && fields.contains_key("annotation_kind")
+        {
+            return Err(invalid("annotation_kind requires annotation_values"));
+        }
         if matches!(
             mode,
             Some(plot_input::CollectionMode::Wide | plot_input::CollectionMode::Indexed)
@@ -834,6 +877,32 @@ impl Blueprint {
                 payload.group = groups.map(|value| value.category(resolver)).transpose()?;
                 payload.highlight_cells =
                     highlight.map(|value| value.boolean(resolver)).transpose()?;
+                let mask = if let Some(table) = keyed_mask {
+                    crate::data::CellInput::Keyed(table.build(resolver)?)
+                } else {
+                    crate::data::CellInput::Aligned(
+                        display_mask.map(|v| v.boolean(resolver)).transpose()?,
+                    )
+                };
+                payload.display_mask = payload.input.bind_mask(mask)?;
+                let cell_labels = if let Some(table) = keyed_annotation {
+                    crate::data::CellInput::Keyed(table.build(resolver)?)
+                } else {
+                    crate::data::CellInput::Aligned(
+                        annotation
+                            .map(|value| match annotation_type {
+                                BindingValueType::TextValues => resolver
+                                    .literal_text(&value.reference)
+                                    .map(crate::AnnotationValues::Text)
+                                    .map_err(|e| value.context(e)),
+                                _ => value
+                                    .numeric(resolver)
+                                    .map(crate::AnnotationValues::Numeric),
+                            })
+                            .transpose()?,
+                    )
+                };
+                payload.annotation_values = payload.input.bind_annotations(cell_labels)?;
                 payload.bar_spacing = bar_spacing;
                 payload.histogram_bins = histogram_bins;
                 payload.histogram_stat = histogram_stat;
@@ -1242,6 +1311,8 @@ fn family_schema(ctx: &mut Schema, kind: PlotKind, name: &str) -> serde_json::Va
         shape = grammar::with(
             shape,
             serde_json::json!({
+                "dependentSchemas":{"annotation_kind":grammar::exclusive(&["annotation_values","keyed_annotation_values"])},
+                "allOf":[grammar::at_most_one(&["annotation_values","keyed_annotation_values"]),grammar::at_most_one(&["display_mask","keyed_display_mask"])],
                 "if":{"properties":{"input":{"not":{"required":["grid"]}}}},
                 "then":{"properties":{"labels":non_grid_labels_schema(ctx)}}
             }),
@@ -1826,6 +1897,45 @@ impl PlotDescription {
                 "highlight_cells",
                 context.boolean(value, "highlight_cells", &format!("{path}.highlight_cells"))?,
             );
+        }
+        if let Some(value) = &payload.display_mask {
+            if let Some(table) = &value.source {
+                fields.insert(
+                    "keyed_display_mask",
+                    cells::capture(table, context, path, "keyed_display_mask")?,
+                );
+            } else {
+                fields.insert(
+                    "display_mask",
+                    context.boolean(
+                        &value.aligned,
+                        "display_mask",
+                        &format!("{path}.display_mask"),
+                    )?,
+                );
+            }
+        }
+        if let Some(value) = &payload.annotation_values {
+            if matches!(value.aligned, crate::AnnotationValues::Text(_)) {
+                fields.insert("annotation_kind", "text".into());
+            }
+            if let Some(table) = &value.source {
+                fields.insert(
+                    "keyed_annotation_values",
+                    cells::capture(table, context, path, "keyed_annotation_values")?,
+                );
+            } else {
+                let field = format!("{path}.annotation_values");
+                let encoded = match &value.aligned {
+                    crate::AnnotationValues::Numeric(values) => {
+                        context.numeric(values, "annotation_values", &field)?
+                    }
+                    crate::AnnotationValues::Text(values) => {
+                        context.text_values(values, "annotation_values", &field)?
+                    }
+                };
+                fields.insert("annotation_values", encoded);
+            }
         }
         if let Some(bounds) = &payload.line_band {
             let mut band = InlineTable::new();

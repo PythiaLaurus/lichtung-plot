@@ -27,7 +27,7 @@ from lichtung_plot.stats import FitDiagnostics
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
 from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
-from lichtung_plot.data import Date, DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
+from lichtung_plot.data import CellValues, Date, DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
@@ -385,6 +385,12 @@ def role_boundaries(
     plot.labels(None)  # type: ignore[arg-type]
     Canvas.grid(1, 1).labels(None)  # type: ignore[arg-type]
     grid: Heatmap = heatmap(frame, grid=cols["a", "b"]).y_labels(col["label"])
+    assert_type(grid.color_range("robust").annotation_values([[1, 2]]), Heatmap)
+    assert_type(grid.display_mask([[False, True]]).annotation_values([["001", None]]), Heatmap)
+    assert_type(grid.display_mask(None).annotation_values(None), Heatmap)
+    cells = CellValues.keyed(frame, keys=["row", "column"], values="n")
+    assert_type(grid.annotation_values(cells).get_annotation_values_table(), CellValues | None)
+    assert_type(grid.display_mask(cells).get_display_mask_table(), CellValues | None)
     grid.annotations(True).cell_value_format(None)
     grid.annotations(NumericFormat())  # type: ignore[arg-type]
     grid.highlight_cells([[True, False], [False, True]])

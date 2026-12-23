@@ -420,3 +420,29 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
     assert_eq!(alpha.sources()[0].glyphs[0].members.len(), 3);
     assert_eq!(alpha.sources()[0].input.values().unwrap().len(), 4);
 }
+
+#[test]
+fn merged_label_uses_first_widest_visible_run_in_physical_units() {
+    let hidden = [true, false, false, true, false, true, false, true];
+    let edges = [0., 1., 2., 3., 4., 7., 8., 11., 12.];
+    let span = |run: std::ops::Range<usize>| (edges[run.start], edges[run.end]);
+    assert_eq!(
+        visible_runs(&hidden).collect::<Vec<_>>(),
+        [1..3, 4..5, 6..7]
+    );
+    // The first run spans two cells but is narrower than either single cell.
+    assert_eq!(widest_run(&hidden, span), Some((1, 4., 7.)));
+    let reversed = |run: std::ops::Range<usize>| (12. - edges[run.end], 12. - edges[run.start]);
+    assert_eq!(widest_run(&hidden, reversed), Some((2, 1., 4.)));
+    let mut widths = [1., 1., 1., 1., 3., 1., 3., 1.];
+    reserve_row_span(&mut widths, &hidden, 6.);
+    let expected = [1., 1., 1., 1., 6., 1., 3., 1.];
+    assert!(widths
+        .iter()
+        .zip(expected)
+        .all(|(a, b)| (a - b).abs() < 1e-12));
+    reserve_row_span(&mut widths, &[true; 8], 100.);
+    assert!((widths.iter().sum::<f64>() - 15.).abs() < 1e-12);
+    assert!(widest_run(&[true; 8], span).is_none());
+    assert_eq!(widest_run(&[false; 8], span), Some((0, 0., 12.)));
+}

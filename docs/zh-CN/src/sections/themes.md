@@ -132,6 +132,39 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
+要按响应值着色、在格内标出样本数，可按原观测顺序提供 `annotation_values`。
+`display_mask` 中的 `True` 会隐藏对应的格子，并让该格退出自动色域计算。
+
+```python
+import lichtung_plot as lp
+
+response = [[0, 1, 2], [3, 1000, None]]
+count = [[10, 20, 30], [40, 50, 60]]
+hide = [[False, False, False], [False, True, False]]
+grid = (lp.heatmap(grid=response).x_labels(["u", "v", "w"]).y_labels(["A", "B"])
+        .color_range("robust").annotation_values(count).annotations(True)
+        .display_mask(hide).size(780, 550))
+grid.svg("response.svg")
+```
+
+可见响应值给出的色域为 0.06 到 2.94。右下格响应缺失，不显示样本数。
+`grid.display_mask(None)` 恢复响应值 1000 的格子及样本数 50。
+`grid.annotation_values(None)` 让格内重新显示响应值。
+`"001"` 等原文保持原样，`cell_value_format` 只作用于数字。
+Rust 可用 `NumericValues` 或 `TextValues` 设置注释，用 `BooleanValues` 设置掩码。
+
+如果另一张表的行序不同，可从 `lichtung_plot.data` 导入 `CellValues`，
+用 `CellValues.keyed(table, keys=["site", "channel"], values="count")`
+按原始行键、列键匹配，把结果交给 `annotation_values`。掩码则选布尔列，
+把结果交给 `display_mask`。每条记录都要有唯一的键对，矩形输入的行列位置
+从零计数。`get_annotation_values_table()` 保留辅助表原序，
+`get_annotation_values()` 按热图输入顺序读回注释。
+
+Rust 可用 `CellValues::keyed(group_keys, values)?`。ndarray 用
+`binding::cell_values(rows.view(), columns.view(), counts.view())?`
+读取三个一维视图；Polars 用
+`binding::cell_values(&table, ["site", "channel"], "count")?`。
+
 ### 颜色、渐变与色标
 
 要让同一处理组在多幅图中保持同样的颜色，可用 `CategoricalColorMap` 按组名指定

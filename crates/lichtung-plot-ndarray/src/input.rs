@@ -1016,3 +1016,46 @@ impl<const N: usize> SourceRowsInput for [usize; N] {
         self.as_slice().bind_source_rows(source, role)
     }
 }
+
+/// Numbers or literal strings aligned with a heatmap's records or grid.
+pub trait AnnotationInput: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn bind_annotations(self, source: Option<&dyn ArraySource>) -> BindingResult<AxisValues>;
+}
+
+impl<I: AxisInput> AnnotationInput for I {
+    fn bind_annotations(self, source: Option<&dyn ArraySource>) -> BindingResult<AxisValues> {
+        self.bind_axis(source, "annotation_values")
+    }
+}
+
+impl<T: ArrayElement> AnnotationInput for ArrayView2<'_, T> {
+    fn bind_annotations(self, _: Option<&dyn ArraySource>) -> BindingResult<AxisValues> {
+        annotation_grid(self, None)
+    }
+}
+impl<T: ArrayElement> AnnotationInput for (ArrayView2<'_, T>, ArrayView2<'_, bool>) {
+    fn bind_annotations(self, _: Option<&dyn ArraySource>) -> BindingResult<AxisValues> {
+        annotation_grid(self.0, Some(self.1))
+    }
+}
+
+fn annotation_grid<T: ArrayElement>(
+    grid: ArrayView2<'_, T>,
+    validity: Option<ArrayView2<'_, bool>>,
+) -> BindingResult<AxisValues> {
+    const ROLE: &str = "annotation_values";
+    if T::NUMERIC {
+        Ok(AxisValues::Numeric(NumericValues::nullable(
+            ROLE,
+            crate::snapshot::values(grid, validity, ArrayElement::numeric, ROLE)?,
+        )))
+    } else if T::CATEGORY && !T::BOOLEAN {
+        Ok(AxisValues::Category(CategoryValues::nullable(
+            ROLE,
+            crate::snapshot::values(grid, validity, |v| v.category().map(str::to_owned), ROLE)?,
+        )?))
+    } else {
+        Err(unsupported::<T>(ROLE))
+    }
+}

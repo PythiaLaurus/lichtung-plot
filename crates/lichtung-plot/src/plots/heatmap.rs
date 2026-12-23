@@ -36,12 +36,13 @@ pub(crate) struct HeatmapData {
     fill_binding: AlphaEncoding,
     fill_alphas: std::sync::Arc<Vec<Option<ObservationAlpha>>>,
     highlighted: Vec<bool>,
+    display_mask: std::sync::Arc<Vec<bool>>,
     null_row_annotations: Vec<Option<crate::Text>>,
     has_missing: bool,
     color: PreparedHeatmapColor,
     colorbar: crate::theme::ColorbarPaint,
     layout: HeatmapLayout,
-    value_labels: Vec<Option<String>>,
+    value_labels: std::sync::Arc<Vec<Option<String>>>,
     value_owners: Vec<Option<String>>,
     value_presentation: Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
     colorbar_values:
@@ -66,6 +67,9 @@ impl HeatmapData {
     ) -> crate::Result<()> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
         for (index, alpha) in self.fill_alphas.iter().enumerate() {
+            if self.display_mask[index] {
+                continue;
+            }
             let Some(alpha) = alpha else { continue };
             let highlighted = self.highlighted[index];
             let outline = if highlighted {
@@ -142,7 +146,10 @@ impl HeatmapData {
     }
 
     pub(crate) fn guide_samples(&self) -> impl Iterator<Item = f64> + '_ {
-        self.cells.iter().flatten().copied()
+        self.cells
+            .iter()
+            .zip(self.display_mask.iter())
+            .filter_map(|(&value, &hidden)| if hidden { None } else { value })
     }
 
     pub(crate) fn guide_descriptor(
@@ -250,6 +257,7 @@ fn column_track_specs<'a>(
             .value_lengths(appearance.get_font_size())?;
         hard[index % count] = hard[index % count].max(padding.width_with_content(widths.0)?);
     }
+    reserve_merged_rows(prepared, &mut hard, None, theme)?;
     crate::data::source::collect_source((0..count).map(|index| {
         let min = ceil_spatial_quanta(hard[index])?;
         Ok(TrackSpec {
@@ -562,6 +570,8 @@ pub(crate) struct HeatmapIntrinsicCache {
     value_presentation: Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
     fill_binding: AlphaEncoding,
     fill_alphas: std::sync::Arc<Vec<Option<ObservationAlpha>>>,
+    value_labels: std::sync::Arc<Vec<Option<String>>>,
+    display_mask: std::sync::Arc<Vec<bool>>,
 }
 
 impl HeatmapIntrinsicCache {
@@ -601,6 +611,8 @@ impl HeatmapIntrinsicCache {
             && self.value_presentation == prepared.value_presentation
             && self.fill_binding == prepared.fill_binding
             && self.fill_alphas == prepared.fill_alphas
+            && self.value_labels == prepared.value_labels
+            && self.display_mask == prepared.display_mask
     }
 
     fn new(
@@ -653,6 +665,8 @@ impl HeatmapIntrinsicCache {
             value_presentation: prepared.value_presentation.clone(),
             fill_binding: prepared.fill_binding.clone(),
             fill_alphas: prepared.fill_alphas.clone(),
+            value_labels: prepared.value_labels.clone(),
+            display_mask: prepared.display_mask.clone(),
         })
     }
 }
@@ -766,7 +780,6 @@ pub(crate) fn natural_body_height(
     let annotations = measure_annotations(
         chart,
         marks,
-        columns[columns.len() - 1] - columns[0],
         &columns,
         theme,
         &theme.text_contrast()?,
@@ -835,6 +848,7 @@ fn intrinsic_cell_ink(
         || rows < data_rows
         || data_cols == 0
         || data_rows == 0
+        || prepared.display_mask.len() != prepared.cells.len()
         || prepared.highlighted.len() != prepared.cells.len()
         || prepared.null_row_annotations.len() != data_rows
         || prepared.cells.len() != slots
@@ -880,6 +894,9 @@ fn intrinsic_cell_ink(
                 continue;
             }
             let index = y * data_cols + x;
+            if prepared.display_mask[index] {
+                continue;
+            }
             let ink = if prepared.highlighted[index] {
                 if let Some(ink) = highlight {
                     ink
@@ -1175,6 +1192,7 @@ pub(crate) fn heatmap_minima(
                 row_hard[index / columns].max(padding.height_with_content(plan.occupied_size().1)?);
         }
     }
+    reserve_merged_rows(prepared, &mut column_hard, Some(&mut row_hard), theme)?;
     let total_columns = column_hard.into_iter().try_fold(0.0_f64, |total, width| {
         let next = total + width;
         if !next.is_finite() {
@@ -1185,54 +1203,6 @@ pub(crate) fn heatmap_minima(
         Ok(next)
     })?;
     minimum.0 = minimum.0.max(total_columns);
-    let default = contrast.select(prepared.missing_cell_fill(theme.theme));
-    let eligible = crate::data::source::collect_source(
-        prepared
-            .null_row_annotations
-            .iter()
-            .enumerate()
-            .filter(|(_, label)| label.is_some())
-            .map(|(index, _)| Ok(index)),
-    )?;
-    for (row, source) in prepared
-        .null_row_annotations
-        .iter()
-        .enumerate()
-        .filter_map(|(row, text)| Some((row, text.as_ref()?)))
-    {
-        let appearance = source.appearance(
-            crate::text::TextAppearance::from(default).layout(theme.text_layouts.null_row.as_ref()),
-        );
-        if !appearance.includes(row, &eligible) {
-            continue;
-        }
-        let authored = theme.authored(source, appearance)?;
-        let (request, display) = authored.bind(theme);
-        let hard = crate::layout::fit::intrinsic_widths(
-            &request,
-            display,
-            appearance,
-            "heatmap fully-null row annotation",
-        )?
-        .0;
-        let unwrapped = request.measure_appearance_text(
-            display,
-            appearance,
-            source
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "heatmap fully-null row annotation",
-        )?;
-        let padding = theme
-            .annotations
-            .get_cells()
-            .null_row_lengths(appearance.theme.get_font_size())?;
-        minimum.0 = minimum.0.max(padding.width_with_content(hard)?);
-        if !unwrapped.lines.is_empty() {
-            row_hard[row] =
-                row_hard[row].max(padding.height_with_content(unwrapped.occupied_size().1)?);
-        }
-    }
     minimum.0 = minimum.0.max(cell.0);
     let without_y_height = row_hard.iter().sum::<f64>().max(cell.1);
     minimum.1 = row_hard
@@ -1267,7 +1237,143 @@ pub(crate) fn heatmap_minima(
     Ok((minimum, without_y_labels))
 }
 
+/// The minimum and the final allocation must both leave one contiguous
+/// visible span for each merged label. The hidden tracks cannot host text.
+fn reserve_merged_rows(
+    prepared: &HeatmapData,
+    column_hard: &mut [f64],
+    mut row_heights: Option<&mut [f64]>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<(), Error> {
+    if !prepared.null_row_annotations.iter().any(Option::is_some) {
+        return Ok(());
+    }
+    let default = theme
+        .text_contrast()?
+        .select(prepared.missing_cell_fill(theme.theme));
+    let eligible = crate::data::source::collect_source(
+        prepared
+            .null_row_annotations
+            .iter()
+            .enumerate()
+            .filter(|(_, label)| label.is_some())
+            .map(|(index, _)| Ok(index)),
+    )?;
+    for (row, source) in prepared
+        .null_row_annotations
+        .iter()
+        .enumerate()
+        .filter_map(|(row, text)| Some((row, text.as_ref()?)))
+    {
+        let appearance = source.appearance(
+            crate::text::TextAppearance::from(default).layout(theme.text_layouts.null_row.as_ref()),
+        );
+        if !appearance.includes(row, &eligible) {
+            continue;
+        }
+        let authored = theme.authored(source, appearance)?;
+        let (request, display) = authored.bind(theme);
+        let hard = crate::layout::fit::intrinsic_widths(
+            &request,
+            display,
+            appearance,
+            "heatmap fully-null row annotation",
+        )?
+        .0;
+        let padding = theme
+            .annotations
+            .get_cells()
+            .null_row_lengths(appearance.theme.get_font_size())?;
+        reserve_row_span(
+            column_hard,
+            prepared.row_mask(row),
+            padding.width_with_content(hard)?,
+        );
+        let Some(row_hard) = row_heights.as_deref_mut() else {
+            continue;
+        };
+        let unwrapped = request.measure_appearance_text(
+            display,
+            appearance,
+            source
+                .resolved_alignment(crate::text::TextAlignment::Center)
+                .into(),
+            "heatmap fully-null row annotation",
+        )?;
+        if !unwrapped.lines.is_empty() {
+            row_hard[row] =
+                row_hard[row].max(padding.height_with_content(unwrapped.occupied_size().1)?);
+        }
+    }
+    Ok(())
+}
+
+fn reserve_row_span(widths: &mut [f64], hidden: &[bool], required: f64) {
+    let span = |run: std::ops::Range<usize>| (0., widths[run].iter().sum::<f64>());
+    if let Some((index, _, available)) = widest_run(hidden, span) {
+        if available < required {
+            let run = visible_runs(hidden)
+                .nth(index)
+                .expect("selected visible span");
+            let extra = (required - available) / run.len() as f64;
+            for width in &mut widths[run] {
+                *width += extra;
+            }
+        }
+    }
+}
+
+/// Contiguous unmasked cells in display order.
+fn visible_runs(hidden: &[bool]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        while cursor < hidden.len() && hidden[cursor] {
+            cursor += 1;
+        }
+        let start = cursor;
+        while cursor < hidden.len() && !hidden[cursor] {
+            cursor += 1;
+        }
+        (cursor > start).then_some(start..cursor)
+    })
+}
+
+/// Find the first widest physical span. During measurement the caller uses
+/// cumulative edges; projected marks supply the actual outer cell boundaries.
+fn widest_run(
+    hidden: &[bool],
+    span: impl Fn(std::ops::Range<usize>) -> (f64, f64),
+) -> Option<(usize, f64, f64)> {
+    let mut chosen = None;
+    let mut width = 0.;
+    for (index, run) in visible_runs(hidden).enumerate() {
+        let (left, right) = span(run);
+        let extent = right - left;
+        // Projection may reverse the column axis. Compare the physical
+        // left edge on ties, including roundoff at a common boundary.
+        let tolerance = 8. * f64::EPSILON * left.abs().max(right.abs()).max(width);
+        if extent > width + tolerance
+            || ((extent - width).abs() <= tolerance && chosen.is_some_and(|(_, x, _)| left < x))
+        {
+            chosen = Some((index, left, right));
+            width = extent;
+        }
+    }
+    chosen
+}
+
 impl HeatmapData {
+    fn row_mask(&self, row: usize) -> &[bool] {
+        &self.display_mask[row * self.x_len..(row + 1) * self.x_len]
+    }
+
+    fn row_text_width(&self, row: usize, columns: &[f64]) -> f64 {
+        widest_run(self.row_mask(row), |run| {
+            (columns[run.start], columns[run.end])
+        })
+        .map_or(0., |(_, left, right)| right - left)
+    }
+
     pub(crate) fn null_row_sources(&self) -> impl Iterator<Item = (usize, &crate::Text)> {
         self.null_row_annotations
             .iter()
@@ -1426,7 +1532,6 @@ pub(crate) fn measure(
         let mut measured = measure_annotations(
             chart,
             prepared,
-            column_edges[column_edges.len() - 1] - column_edges[0],
             column_edges,
             theme,
             &theme.text_contrast()?,
@@ -1713,7 +1818,13 @@ pub(crate) fn shared_missing_key(
     let selected = || {
         (0..rows.map_or(values.len(), <[usize]>::len)).map(|row| rows.map_or(row, |rows| rows[row]))
     };
-    let has_null = selected().any(|row| values.get(row).flatten().is_none());
+    let mask = source
+        .display_mask_col()
+        .and_then(|key| source.data_column(key));
+    let has_null = selected().any(|row| {
+        values.get(row).flatten().is_none()
+            && !matches!(mask,Some(DataColumn::Boolean(v)) if v.get(row)==Some(Some(true)))
+    });
     if !has_null {
         let shape = source.heatmap_layout_spec();
         let triangular = shape != HeatmapLayout::Cartesian;
@@ -1820,6 +1931,11 @@ pub(crate) fn prepare(
         ));
     }
 
+    let hidden = chart
+        .display_mask_col()
+        .map(|column| crate::data::strict_bool(data, column, "heatmap display_mask"))
+        .transpose()?;
+    let annotation = chart.annotation_values_spec();
     let heatmap_layout = chart.heatmap_layout_spec();
     let [x_levels, y_levels] = category_levels(chart, data, &x_values, &y_values)?;
     let cell_count = x_levels
@@ -1855,6 +1971,7 @@ pub(crate) fn prepare(
     let mut cells = crate::data::source::collect_source((0..cell_count).map(|_| Ok(None)))?;
     let mut fill_alphas = crate::data::source::collect_source((0..cell_count).map(|_| Ok(None)))?;
     let mut highlighted = crate::data::source::collect_source((0..cell_count).map(|_| Ok(false)))?;
+    let mut display_mask = crate::data::source::collect_source((0..cell_count).map(|_| Ok(false)))?;
 
     for (row, ((x, y), fill)) in x_values.iter().zip(&y_values).zip(&fills).enumerate() {
         let mut x_index = x_indices[x_indices
@@ -1881,14 +1998,30 @@ pub(crate) fn prepare(
                 "heatmap: normalized (x, y) pair ({x:?}, {y:?}) at source row {source_row} is outside the active {heatmap_layout:?} layout"
             ).into()));
         }
-        cells[y_index * x_levels.len() + x_index] = *fill;
+        if let Some(crate::AnnotationValues::Numeric(source)) = annotation {
+            if source
+                .get(data.row_index(row))
+                .flatten()
+                .is_some_and(|v| !v.is_finite())
+            {
+                return Err(Error::Data(
+                    format!(
+                        "heatmap: annotation_values must be finite or null at source row {}",
+                        data.source_row(row)
+                    )
+                    .into(),
+                ));
+            }
+        }
+        display_mask[index] = hidden.as_ref().is_some_and(|mask| mask[row]);
+        cells[index] = *fill;
         if fill.is_some() {
             fill_alphas[index] = Some(ObservationAlpha::resolve(data, &alpha, row)?);
         }
         highlighted[y_index * x_levels.len() + x_index] =
             highlights.as_ref().is_some_and(|values| values[row]);
     }
-    let null_row_annotations = resolve_null_row_annotations(
+    let mut null_row_annotations = resolve_null_row_annotations(
         chart,
         heatmap_layout,
         &y_levels,
@@ -1900,9 +2033,29 @@ pub(crate) fn prepare(
     let mut finite = Vec::new();
     crate::data::source::reserve_source(&mut finite, fills.len())?;
 
-    for value in fills.iter().flatten().copied() {
-        selection.get_normalization().validate_input(value)?;
-        finite.push(value);
+    for (mask, label) in display_mask
+        .chunks_exact(x_levels.len())
+        .zip(&mut null_row_annotations)
+    {
+        if mask.iter().all(|hidden| *hidden) {
+            *label = None;
+        }
+    }
+    for (row, value) in fills.iter().enumerate() {
+        if let Some(value) = *value {
+            selection
+                .get_normalization()
+                .validate_input(value)
+                .map_err(|error| {
+                    error.with_prefix(&format!(
+                        "heatmap: fill at source row {}",
+                        data.source_row(row)
+                    ))
+                })?;
+            if !hidden.as_ref().is_some_and(|mask| mask[row]) {
+                finite.push(value);
+            }
+        }
     }
     let shared_domain = data
         .scales()
@@ -1914,7 +2067,7 @@ pub(crate) fn prepare(
         .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor));
     if finite.is_empty() && selection.get_domain().is_none() && shared_domain.is_none() {
         return Err(Error::Data(
-            "heatmap: color column must contain at least one finite value unless explicit color limits are set"
+            "heatmap: color column must contain at least one finite value unless explicit color limits are set; provide an exact domain if all finite cells are masked"
                 .into(),
         ));
     }
@@ -1929,39 +2082,52 @@ pub(crate) fn prepare(
         color_domain(&finite, &selection)?
     };
     let color = PreparedHeatmapColor::resolve(domain, selection)?;
-    let resolved_fills = crate::data::source::collect_source(
-        cells
-            .iter()
-            .map(|value| value.map(|v| color.scale.color_rgba(Some(v))).transpose()),
-    )?;
+    let resolved_fills = crate::data::source::collect_source(cells.iter().zip(&display_mask).map(
+        |(value, &masked)| {
+            if masked {
+                Ok(None)
+            } else {
+                value.map(|v| color.scale.color_rgba(Some(v))).transpose()
+            }
+        },
+    ))?;
 
     let has_missing = cells.iter().enumerate().any(|(index, value)| {
         let x_index = index % x_levels.len();
         let y_index = index / x_levels.len();
-        active_cell(heatmap_layout, x_index, y_index) && value.is_none()
+        active_cell(heatmap_layout, x_index, y_index) && !display_mask[index] && value.is_none()
     });
 
-    let value_presentation = if chart.heatmap_annotations_spec() {
+    // The scientific fill decides eligibility. Gather annotation operands
+    // by original record slot, after resolving display order and triangles.
+    let visible = |index: usize| {
+        chart.heatmap_annotations_spec() && cells[index].is_some() && !display_mask[index]
+    };
+    let number = |index: usize| -> Option<f64> {
+        if !visible(index) {
+            return None;
+        }
+        match annotation {
+            None => cells[index],
+            Some(crate::AnnotationValues::Numeric(values)) => values.get(slots[index]?).flatten(),
+            _ => None,
+        }
+    };
+    let numbers = (0..cell_count).filter_map(|i| number(i).map(|v| (i, v)));
+    let count = numbers.clone().count();
+    let value_presentation = if count > 0 {
         numeric.check_data(data)?;
         let values = crate::numeric::source::collect_values(
-            cells.iter().flatten().count(),
-            cells
-                .iter()
-                .enumerate()
-                .filter_map(|(index, value)| value.map(|value| (index, value)))
-                .map(|(index, value)| {
-                    Ok(crate::numeric::context::ContextValue {
-                        operand: crate::numeric::operand::Operand::number(value, false),
-                        identity: crate::numeric::context::Identity::Heatmap(
-                            crate::data::source::copy_source_string(
-                                &y_levels[index / x_levels.len()],
-                            )?,
-                            crate::data::source::copy_source_string(
-                                &x_levels[index % x_levels.len()],
-                            )?,
-                        ),
-                    })
-                }),
+            count,
+            numbers.map(|(index, value)| {
+                Ok(crate::numeric::context::ContextValue {
+                    operand: crate::numeric::operand::Operand::number(value, false),
+                    identity: crate::numeric::context::Identity::Heatmap(
+                        crate::data::source::copy_source_string(&y_levels[index / x_levels.len()])?,
+                        crate::data::source::copy_source_string(&x_levels[index % x_levels.len()])?,
+                    ),
+                })
+            }),
         )?;
         let info = numeric.context(
             crate::formatting::NumericRole::HeatmapValues,
@@ -1980,8 +2146,17 @@ pub(crate) fn prepare(
     let mut selected = value_presentation
         .as_ref()
         .map(|presentation| presentation.set.labels.iter());
-    let value_labels = crate::data::source::collect_source(cells.iter().map(|value| {
-        if value.is_some() && value_presentation.is_some() {
+    let value_labels = crate::data::source::collect_source((0..cell_count).map(|index| {
+        if !visible(index) {
+            return Ok(None);
+        }
+        if let Some(crate::AnnotationValues::Text(text)) = annotation {
+            return slots[index]
+                .and_then(|row| text.get(row).flatten())
+                .map(|value| crate::data::source::copy_source_string(value.as_str()))
+                .transpose();
+        }
+        if number(index).is_some() {
             let label = selected
                 .as_mut()
                 .and_then(Iterator::next)
@@ -2052,7 +2227,7 @@ pub(crate) fn prepare(
         None
     };
     let colorbar = if local_colorbar && !suppress_colorbar {
-        color.scale.guide_paint(cells.iter().flatten().copied())?
+        color.scale.guide_paint(finite.iter().copied())?
     } else {
         crate::theme::ColorbarPaint::Gradient(std::sync::Arc::default())
     };
@@ -2062,7 +2237,7 @@ pub(crate) fn prepare(
         y_len: y_levels.len(),
         color_label: chart.prepare_color_label(None)?,
         layout: heatmap_layout,
-        value_labels,
+        value_labels: crate::data::source::source_arc(value_labels)?,
         value_owners,
         value_presentation,
         colorbar_values,
@@ -2073,6 +2248,7 @@ pub(crate) fn prepare(
         fill_binding: chart.alpha_inputs().get(AlphaTarget::Fill).clone(),
         fill_alphas: crate::data::source::source_arc(fill_alphas)?,
         highlighted,
+        display_mask: crate::data::source::source_arc(display_mask)?,
         null_row_annotations,
         has_missing,
         color,
@@ -2579,11 +2755,6 @@ pub(crate) fn measure_overlay_marks(
             (center - half, center + half)
         })
         .collect();
-    let full_x_span = col_spans
-        .iter()
-        .copied()
-        .reduce(|(a0, a1), (b0, b1)| (a0.min(b0), a1.max(b1)))
-        .unwrap_or((panel.x0, panel.x1));
     // Build synthetic cumulative edges carrying exact per-column widths for annotation sizing.
     let mut synthetic_cols = Vec::with_capacity(x_count + 1);
     synthetic_cols.push(panel.x0);
@@ -2597,7 +2768,6 @@ pub(crate) fn measure_overlay_marks(
             measure_annotations(
                 chart,
                 prepared,
-                full_x_span.1 - full_x_span.0,
                 &synthetic_cols,
                 request,
                 contrast,
@@ -2647,7 +2817,6 @@ pub(crate) fn measure_overlay_marks(
             levels,
             &col_spans,
             &row_spans,
-            full_x_span,
             request,
             &annotations,
         )?,
@@ -2682,23 +2851,17 @@ fn select_cells(
         levels,
         &col_spans,
         &row_spans,
-        (columns[0], columns[x_count]),
         theme,
         annotations,
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "cell projection preserves original row/column RawKeys alongside track spans and annotation plans"
-)]
 fn select_cells_spans(
     source: &PlotDescription,
     prepared: &HeatmapData,
     levels: [&[String]; 2],
     col_spans: &[(f64, f64)],
     row_spans: &[(f64, f64)],
-    full_x_span: (f64, f64),
     theme: &crate::text::TextRequestContext<'_, '_>,
     annotations: &AnnotationPlans,
 ) -> Result<Vec<CellPayload>, Error> {
@@ -2741,30 +2904,44 @@ fn select_cells_spans(
     crate::data::source::reserve_source(&mut cells, prepared.cells.len())?;
     for (y_index, &(bottom, top)) in row_spans.iter().enumerate().take(y_count) {
         if let Some(annotation) = annotations.rows.get(y_index).and_then(Option::as_ref) {
-            let (left, right) = full_x_span;
-            let content = theme
-                .annotations
-                .get_cells()
-                .null_row_lengths(annotation.style.font_size)?
-                .inset(PixelRect::new(left, right, bottom, top))?;
-            cells.push(CellPayload {
-                corners: [
-                    Point2D::new(left, bottom),
-                    Point2D::new(right, bottom),
-                    Point2D::new(right, top),
-                    Point2D::new(left, top),
-                ],
-                fill: crate::theme::FixedFillTheme::new(
-                    prepared.missing_cell_fill(theme),
-                    theme.marks.get_cells().get_missing_row_outline().cloned(),
-                )?
-                .backend_style(),
-                cross: None,
-                text_owner: Some(CellTextOwner::Merged(y_index)),
-                observation: None,
-                text: Some(cell_text(annotation, content)?),
-                member_key: crate::elements::MemberKey::level(row_keys[y_index].clone())?,
-            });
+            // All visible backgrounds belong to the same missing row.
+            // Place its text only in the widest physical run.
+            let span = |run: std::ops::Range<usize>| {
+                let first = col_spans[run.start];
+                let last = col_spans[run.end - 1];
+                (first.0.min(last.0), first.1.max(last.1))
+            };
+            let hidden = prepared.row_mask(y_index);
+            let start = cells.len();
+            for (left, right) in visible_runs(hidden).map(span) {
+                cells.push(CellPayload {
+                    corners: [
+                        Point2D::new(left, bottom),
+                        Point2D::new(right, bottom),
+                        Point2D::new(right, top),
+                        Point2D::new(left, top),
+                    ],
+                    fill: crate::theme::FixedFillTheme::new(
+                        prepared.missing_cell_fill(theme),
+                        theme.marks.get_cells().get_missing_row_outline().cloned(),
+                    )?
+                    .backend_style(),
+                    cross: None,
+                    text_owner: Some(CellTextOwner::Merged(y_index)),
+                    observation: None,
+                    text: None,
+                    member_key: crate::elements::MemberKey::level(row_keys[y_index].clone())?,
+                });
+            }
+            if let Some((offset, left, right)) = widest_run(hidden, span) {
+                let index = start + offset;
+                let content = theme
+                    .annotations
+                    .get_cells()
+                    .null_row_lengths(annotation.style.font_size)?
+                    .inset(PixelRect::new(left, right, bottom, top))?;
+                cells[index].text = Some(cell_text(annotation, content)?);
+            }
             continue;
         }
         for (x_index, &(left, right)) in col_spans.iter().enumerate().take(x_count) {
@@ -2772,6 +2949,9 @@ fn select_cells_spans(
                 continue;
             }
             let cell_idx = y_index * stride + x_index;
+            if prepared.display_mask[cell_idx] {
+                continue;
+            }
             let value = prepared.cells[cell_idx];
             let highlighted = prepared.highlighted[cell_idx];
             let color = prepared
@@ -2891,7 +3071,6 @@ struct AnnotationPlans {
 fn measure_annotations(
     chart: &PlotDescription,
     prepared: &HeatmapData,
-    merged_width: f64,
     columns: &[f64],
     theme: &crate::text::TextRequestContext<'_, '_>,
     contrast: &crate::theme::contrast::TextContrast<'_>,
@@ -2926,13 +3105,12 @@ fn measure_annotations(
                 .filter(|(_, label)| label.is_some())
                 .map(|(index, _)| Ok(index)),
         )?;
-        for (index, value) in prepared.cells.iter().enumerate() {
-            let Some(_) = value else { continue };
+        for &index in &eligible {
             let column = index % prepared.x_len;
             let cell_width = columns[column + 1] - columns[column];
             let source = prepared.value_labels[index]
                 .as_deref()
-                .ok_or_else(|| Error::Render("heatmap value text identity missing".into()))?;
+                .expect("eligible value");
             let fill = prepared
                 .resolved_cell_fill(index, theme.marks.get_cells().get_fill_alpha())
                 .ok_or_else(|| {
@@ -3000,7 +3178,7 @@ fn measure_annotations(
                 &assigned_theme,
                 annotation,
                 appearance,
-                crate::layout::maximum_width_quanta(merged_width)
+                crate::layout::maximum_width_quanta(prepared.row_text_width(y_index, columns))
                     .map_err(|error| Error::Render(error.to_string().into()))?,
                 annotation
                     .resolved_alignment(crate::text::TextAlignment::Center)
@@ -3063,11 +3241,11 @@ fn check_annotation_tracks(
             let precision = prepared
                 .value_presentation
                 .as_ref()
-                .ok_or_else(|| Error::Render("heatmap value presentation missing".into()))?
-                .set
-                .precision;
+                .map_or_else(String::new, |values| {
+                    format!(" at precision {}", values.set.precision)
+                });
             FitFailure::retain_least(&mut miss, scope.child(AddressRole::HeatmapValueLabel, index)?.failure(FitKind::Text, format!(
-                "heatmap: cell {col},{row} is too small for required value annotation at precision {precision}; increase chart size or hide annotations"
+                "heatmap: cell {col},{row} is too small for required value annotation{precision}; increase chart size or hide annotations"
             )));
         }
     }
@@ -3085,7 +3263,7 @@ fn check_annotation_tracks(
         if strict
             && !plan.lines.is_empty()
             && (rows[row] - rows[row + 1] < padding.height_with_content(plan.occupied_size().1)?
-                || columns[columns.len() - 1] - columns[0]
+                || prepared.row_text_width(row, columns)
                     < padding.width_with_content(plan.occupied_size().0)?)
         {
             FitFailure::retain_least(&mut miss, scope.child(AddressRole::HeatmapMergedRow, row)?.failure(FitKind::Text,

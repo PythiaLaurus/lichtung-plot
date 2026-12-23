@@ -966,14 +966,36 @@ impl<'a> Resolver<'a> {
         )
     }
 
+    pub(crate) fn literal_text(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<crate::data::TextValues> {
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.text_values(
+                &object,
+                reference
+                    .value_name
+                    .as_deref()
+                    .unwrap_or("annotation_values"),
+                super::bindings::Column::literal_text,
+            );
+        }
+        let values = self.vector(reference, |column, name, _| column.literal_text(name))?;
+        self.project_rows(reference, values)
+    }
+
     pub(crate) fn text_values(
         &mut self,
         reference: &DataReference,
     ) -> Result<crate::data::TextValues> {
         if reference.scope == Some(ValueScope::Cells) {
             let (rectangle, object) = self.selected_rectangle(reference, false)?;
-            return rectangle
-                .text_values(&object, reference.value_name.as_deref().unwrap_or("labels"));
+            return rectangle.text_values(
+                &object,
+                reference.value_name.as_deref().unwrap_or("labels"),
+                super::bindings::Column::text_values,
+            );
         }
         let values = self.vector(reference, |column, name, _| column.text_values(name))?;
         self.project_rows(reference, values)
