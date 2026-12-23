@@ -25,7 +25,7 @@ use crate::spec::{
     BarInput, BarSource, BarSpacing, ConfidenceIntervalAlgorithm, ErrorBarKind, PercentileInterval,
     StandardDeviation, StandardError,
 };
-use crate::stats::{stable_sum, Summary};
+use crate::stats::{stable_sum, SampleRows, SampleView, Summary};
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
@@ -1125,6 +1125,7 @@ pub(crate) fn validate_attached_text(
 
 #[derive(Clone, Copy)]
 struct BarSummaryInput<'a> {
+    callback_rows: Option<&'a SampleRows>,
     capture: bool,
     units: Option<&'a [Vec<u8>]>,
     input: &'a BarInput,
@@ -1289,8 +1290,10 @@ fn prepare_core(
         ));
     };
     let facet_identity = facet_identity(chart, data)?;
+    let callback_rows = callback_rows(chart, data)?;
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
+            callback_rows: callback_rows.as_ref(),
             capture: data.source_resources().captures_results(),
             units: units.as_deref(),
             input: chart
@@ -1345,6 +1348,69 @@ fn prepare_core(
         apply_precomputed_bounds(chart, data, &mut prepared, &categories, &series, bounds)?;
     }
     Ok((prepared, categories, series, hues))
+}
+
+fn callback_rows(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+) -> Result<Option<SampleRows>, Error> {
+    use crate::data::source::collect_source;
+    let Some(input) = chart.bar_input() else {
+        return Ok(None);
+    };
+    if !matches!(input.statistic(), Some(Summary::Function(_)))
+        && !input
+            .error_bar()
+            .is_some_and(|p| matches!(p.kind(), ErrorBarKind::Function(_)))
+    {
+        return Ok(None);
+    }
+    if input.custom_summary()
+        && input.error_bar().is_some_and(|policy| {
+            matches!(
+                policy.kind(),
+                ErrorBarKind::StandardDeviation(_) | ErrorBarKind::PercentileInterval(_)
+            )
+        })
+    {
+        // These policies use the observations directly, unlike the bootstrap
+        // which returns draws in the estimator's own coordinates.
+        let side = chart.payload.axis_order.pair([0, 1])[measurements::value_axis(chart)];
+        if let Some(unit) = input.values().get_unit() {
+            if !chart
+                .source_unit(side)
+                .is_some_and(|output| unit.accepts_declaration(output))
+            {
+                return Err(stat_error(
+                    "bar: observation intervals require a custom estimate declared in the sample unit",
+                ));
+            }
+        }
+    }
+    let slots = collect_source((0..data.height()).map(|row| Ok(data.row_index(row))))?;
+    let ids = chart
+        .source_row_map()
+        .map(|rows| {
+            collect_source(slots.iter().map(|&slot| {
+                rows.get(slot)
+                    .ok_or_else(|| stat_error("source row IDs do not align with the sample"))
+            }))
+        })
+        .transpose()?;
+    let units = chart
+        .bar_units_col()
+        .map(|column| {
+            let crate::data::DataColumn::Category(values) = data.column(column)? else {
+                return Err(stat_error("bar sampling units must be categorical"));
+            };
+            collect_source(slots.iter().map(|&slot| {
+                values
+                    .key_at(slot)
+                    .ok_or_else(|| stat_error("missing sampling unit"))
+            }))
+        })
+        .transpose()?;
+    Ok(Some(SampleRows { slots, ids, units }))
 }
 
 fn sampling_unit_keys(data: PlotData<'_, '_>, column: &str) -> Result<Vec<Vec<u8>>, Error> {
@@ -1784,7 +1850,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         ..
     } = &input.source
     {
-        validate_sample_statistic(*statistic, error_bar.kind())?;
+        validate_sample_statistic(statistic, error_bar.kind())?;
     }
     if let Some(units_column) = chart.bar_units_col() {
         strings(units_column, "bar sampling units")?;
@@ -1982,7 +2048,11 @@ fn prepare_single(
             let cell = &mut groups[index];
             crate::data::source::reserve_source(&mut cell.values, 1)?;
             cell.values.push(value);
-            retain_scientific_slot(&mut cell.slots, summary.capture, row)?;
+            retain_scientific_slot(
+                &mut cell.slots,
+                summary.capture || summary.callback_rows.is_some(),
+                row,
+            )?;
             if let Some(units) = summary.units {
                 crate::data::source::reserve_source(&mut cell.units, 1)?;
                 cell.units.push(units[row].as_slice());
@@ -1990,7 +2060,10 @@ fn prepare_single(
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(SingleBarCell {
-                slots: first_scientific_slot(summary.capture, row)?,
+                slots: first_scientific_slot(
+                    summary.capture || summary.callback_rows.is_some(),
+                    row,
+                )?,
                 category_index,
                 hue_key,
                 values: crate::data::source::collect_source(std::iter::once(Ok(value)))?,
@@ -2016,6 +2089,7 @@ fn prepare_single(
         let category = &category_levels[cell.category_index];
         let (value, interval) = summarize(
             &cell.values,
+            &cell.slots,
             summary.units.map(|_| cell.units.as_slice()),
             || format!("category {category:?}"),
             category,
@@ -2082,7 +2156,11 @@ fn prepare_grouped(
             let cell = &mut groups[index];
             crate::data::source::reserve_source(&mut cell.values, 1)?;
             cell.values.push(value);
-            retain_scientific_slot(&mut cell.slots, summary.capture, row)?;
+            retain_scientific_slot(
+                &mut cell.slots,
+                summary.capture || summary.callback_rows.is_some(),
+                row,
+            )?;
             if let Some(units) = summary.units {
                 crate::data::source::reserve_source(&mut cell.units, 1)?;
                 cell.units.push(units[row].as_slice());
@@ -2090,7 +2168,10 @@ fn prepare_grouped(
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(GroupedBarCell {
-                slots: first_scientific_slot(summary.capture, row)?,
+                slots: first_scientific_slot(
+                    summary.capture || summary.callback_rows.is_some(),
+                    row,
+                )?,
                 category_index,
                 series_index,
                 hue_key,
@@ -2122,6 +2203,7 @@ fn prepare_grouped(
         };
         let (value, interval) = summarize(
             &cell.values,
+            &cell.slots,
             summary.units.map(|_| cell.units.as_slice()),
             context,
             &category_levels[cell.category_index],
@@ -2337,7 +2419,7 @@ fn level_index(levels: &mut Vec<String>, label: String) -> Result<usize, Error> 
     }
 }
 
-fn validate_sample_statistic(statistic: Summary, error_bar: &ErrorBarKind) -> Result<(), Error> {
+fn validate_sample_statistic(statistic: &Summary, error_bar: &ErrorBarKind) -> Result<(), Error> {
     statistic.validate()?;
     match error_bar {
         ErrorBarKind::StandardError(_) if !matches!(statistic, Summary::Mean) => {
@@ -2357,6 +2439,7 @@ fn validate_sample_statistic(statistic: Summary, error_bar: &ErrorBarKind) -> Re
 
 fn summarize(
     values: &[f64],
+    slots: &[usize],
     units: Option<&[&[u8]]>,
     context: impl Fn() -> String,
     category: &str,
@@ -2373,18 +2456,55 @@ fn summarize(
             statistic,
             ..
         } => {
-            validate_sample_statistic(*statistic, error_bar.kind()).map_err(&contextualize)?;
-            let value = statistic.reduce(values).map_err(&contextualize)?;
-            let interval = generated_interval(
+            validate_sample_statistic(statistic, error_bar.kind()).map_err(&contextualize)?;
+            let category = summary
+                .category
+                .key_for_level(category)
+                .ok_or_else(|| stat_error("category has no original key"))?;
+            let series = series
+                .map(|name| {
+                    summary
+                        .series
+                        .and_then(|v| v.key_for_level(name))
+                        .ok_or_else(|| stat_error("series has no original key"))
+                })
+                .transpose()?;
+            let members = summary
+                .callback_rows
+                .map(|rows| rows.select(slots))
+                .transpose()?;
+            let view = members.as_ref().map(|rows| SampleView {
                 values,
-                units,
-                value,
-                *statistic,
-                error_bar.kind(),
-                summary,
-                category,
-                series,
-            )
+                rows,
+                category: &category,
+                series: series.as_ref(),
+                estimate: None,
+                unit: summary.input.values().get_unit(),
+            });
+            let value = match &view {
+                Some(view) => statistic.apply(view),
+                None => statistic.reduce(values),
+            }
+            .map_err(&contextualize)?;
+            let interval = match error_bar.kind() {
+                ErrorBarKind::Function(function) => {
+                    let view = view.expect("captured interval sample");
+                    function.apply(&SampleView {
+                        estimate: Some(value),
+                        ..view
+                    })
+                }
+                policy => generated_interval(
+                    values,
+                    units,
+                    value,
+                    statistic,
+                    policy,
+                    summary.facet_identity,
+                    (&category, series.as_ref()),
+                    view.as_ref(),
+                ),
+            }
             .map_err(contextualize)?;
             Ok((value, interval))
         }
@@ -2410,11 +2530,11 @@ fn generated_interval(
     values: &[f64],
     units: Option<&[&[u8]]>,
     estimate: f64,
-    statistic: Summary,
+    statistic: &Summary,
     error_bar: &ErrorBarKind,
-    summary: BarSummaryInput<'_>,
-    category: &str,
-    series: Option<&str>,
+    facets: &FacetIdentity,
+    keys: (&RawKey, Option<&RawKey>),
+    view: Option<&SampleView<'_>>,
 ) -> Result<Option<(f64, f64)>, Error> {
     if matches!(error_bar, ErrorBarKind::Hidden) {
         return Ok(None);
@@ -2423,6 +2543,7 @@ fn generated_interval(
         return Ok(None);
     }
     match error_bar {
+        ErrorBarKind::Function(_) => unreachable!("custom interval handled by summarize"),
         ErrorBarKind::Hidden => Ok(None),
         ErrorBarKind::StandardDeviation(StandardDeviation { scale }) => {
             symmetric_interval(estimate, sample_standard_deviation(values)? * scale)
@@ -2446,24 +2567,7 @@ fn generated_interval(
                         return Ok(None);
                     }
                 }
-                let category = summary
-                    .category
-                    .key_for_level(category)
-                    .ok_or_else(|| Error::Data("bar category has no original key".into()))?;
-                let series = series
-                    .map(|level| {
-                        summary
-                            .series
-                            .and_then(|values| values.key_for_level(level))
-                            .ok_or_else(|| Error::Data("bar series has no original key".into()))
-                    })
-                    .transpose()?;
-                let seed = stable_cell_seed(
-                    bootstrap.seed,
-                    summary.facet_identity,
-                    &category,
-                    series.as_ref(),
-                )?;
+                let seed = stable_cell_seed(bootstrap.seed, facets, keys.0, keys.1)?;
                 percentile_bootstrap(
                     values,
                     units,
@@ -2471,6 +2575,7 @@ fn generated_interval(
                     bootstrap.resamples,
                     seed,
                     statistic,
+                    view,
                 )
                 .map(Some)
             }
@@ -2567,59 +2672,85 @@ fn percentile_bootstrap(
     level: f64,
     resamples: usize,
     seed: u64,
-    statistic: Summary,
+    statistic: &Summary,
+    view: Option<&SampleView<'_>>,
 ) -> Result<(f64, f64), Error> {
+    use crate::data::source::{collect_source, reserve_source};
     if units.is_some_and(|units| units.len() != values.len()) {
         return Err(stat_error("sampling units must align with observations"));
     }
     statistic.validate()?;
     let mut rng = SplitMix64::new(seed);
     let mut estimates = Vec::new();
-    crate::data::source::reserve_source(&mut estimates, resamples)?;
-    if let Some(units) = units {
-        let grouped = grouped_unit_values(values, units)?;
-        let mut sample = Vec::new();
-        crate::data::source::reserve_source(&mut sample, values.len())?;
-        for _ in 0..resamples {
-            crate::operation::checkpoint()?;
-            sample.clear();
-            for _ in 0..grouped.len() {
-                let unit = &grouped[rng.index(grouped.len())?].1;
-                // Repeated draws of a larger unit can exceed the original row count.
-                crate::data::source::reserve_source(&mut sample, unit.len())?;
-                for _ in 0..unit.len() {
-                    sample.push(unit[rng.index(unit.len())?]);
+    reserve_source(&mut estimates, resamples)?;
+    // Draw sorted indices instead of values to keep the selected rows and
+    // sampling units synchronized, even for equal observations.
+    let grouped = if let Some(units) = units {
+        grouped_unit_slots(values, units)?
+    } else {
+        let mut indices = collect_source((0..values.len()).map(Ok))?;
+        sort_slots(values, &mut indices)?;
+        vec![(&[][..], indices)]
+    };
+    let mut sample = Vec::new();
+    let mut indices = Vec::new();
+    reserve_source(&mut sample, values.len())?;
+    if view.is_some() {
+        reserve_source(&mut indices, values.len())?;
+    }
+    for _ in 0..resamples {
+        crate::operation::checkpoint()?;
+        sample.clear();
+        indices.clear();
+        for _ in 0..grouped.len() {
+            let index = if units.is_some() {
+                rng.index(grouped.len())?
+            } else {
+                0
+            };
+            let unit = &grouped[index].1;
+            // Repeated draws of larger units can exceed the input length.
+            reserve_source(&mut sample, unit.len())?;
+            if view.is_some() {
+                reserve_source(&mut indices, unit.len())?;
+            }
+            for _ in 0..unit.len() {
+                let slot = unit[rng.index(unit.len())?];
+                sample.push(values[slot]);
+                if view.is_some() {
+                    indices.push(slot);
                 }
             }
-            estimates.push(statistic.reduce_in_place(&mut sample)?);
         }
-    } else {
-        let mut sorted = Vec::new();
-        crate::data::source::reserve_source(&mut sorted, values.len())?;
-        sorted.extend_from_slice(values);
-        sort_numeric_source(&mut sorted)?;
-        let mut sample = Vec::new();
-        crate::data::source::reserve_source(&mut sample, sorted.len())?;
-        sample.resize(sorted.len(), 0.0);
-        for _ in 0..resamples {
-            crate::operation::checkpoint()?;
-            for value in &mut sample {
-                *value = sorted[rng.index(sorted.len())?];
-            }
-            estimates.push(statistic.reduce_in_place(&mut sample)?);
-        }
+        let estimate = if let Some(original) = view {
+            let rows = original.rows.select(&indices)?;
+            statistic.apply(&SampleView {
+                values: &sample,
+                rows: &rows,
+                ..*original
+            })?
+        } else {
+            statistic.reduce_in_place(&mut sample)?
+        };
+        estimates.push(estimate);
     }
     central_quantiles(&estimates, level)
 }
 
-type UnitObservations<'a> = (&'a [u8], Vec<f64>);
+fn sort_slots(values: &[f64], slots: &mut [usize]) -> Result<(), Error> {
+    sort_source_by(slots, |a, b| {
+        values[*a].total_cmp(&values[*b]).then_with(|| a.cmp(b))
+    })
+}
 
-fn grouped_unit_values<'a>(
+type UnitObservations<'a> = (&'a [u8], Vec<usize>);
+
+fn grouped_unit_slots<'a>(
     values: &[f64],
     units: &[&'a [u8]],
 ) -> Result<Vec<UnitObservations<'a>>, Error> {
     let mut grouped: Vec<UnitObservations<'_>> = Vec::new();
-    for (value, unit) in values.iter().copied().zip(units.iter().copied()) {
+    for (value, unit) in units.iter().copied().enumerate() {
         if let Some((_, observations)) = grouped.iter_mut().find(|(label, _)| *label == unit) {
             crate::data::source::reserve_source(observations, 1)?;
             observations.push(value);
@@ -2633,7 +2764,7 @@ fn grouped_unit_values<'a>(
     }
     sort_source_by(&mut grouped, |left, right| left.0.cmp(right.0))?;
     for (_, observations) in &mut grouped {
-        sort_numeric_source(observations)?;
+        sort_slots(values, observations)?;
     }
     Ok(grouped)
 }
@@ -2713,7 +2844,10 @@ fn sample_range(
     values: &[f64],
 ) -> crate::Result<Option<(f64, f64)>> {
     if data.facet_shrink() == Some(false)
-        && (mode == BarMode::Stacked || chart.bar_input().is_some_and(BarInput::is_samples))
+        && (mode == BarMode::Stacked
+            || chart
+                .bar_input()
+                .is_some_and(|input| input.is_samples() && !input.custom_summary()))
     {
         Ok(Some(crate::data::min_max(values.iter().copied(), "bar")?))
     } else {

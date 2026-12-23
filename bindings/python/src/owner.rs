@@ -204,6 +204,8 @@ enum CallbackSlot {
     Coordinates,
     ColorScale,
     PointColor,
+    SampleSummary,
+    SampleInterval,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     LayerPointColor(usize),
@@ -236,6 +238,8 @@ impl CallbackSlot {
             Self::Coordinates => 17,
             Self::ColorScale => 18,
             Self::PointColor => 19,
+            Self::SampleSummary => 20,
+            Self::SampleInterval => 21,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
             | Self::LayerPointColor(_)
@@ -606,7 +610,7 @@ struct PlotRoots {
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 20],
+    slots: [CallbackRoots; 22],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,

@@ -2509,33 +2509,41 @@ impl Plot<crate::kind::Line> {
     }
 }
 
-fn set_bar_statistic(
+fn bar_sample_policies(
     description: &mut super::PlotDescription,
-    statistic: crate::stats::Summary,
-) -> crate::Result<()> {
-    statistic.validate()?;
+) -> crate::Result<(&mut crate::stats::Summary, &mut crate::stats::ErrorBar)> {
     let payload = description.payload_mut();
     let input = std::sync::Arc::make_mut(&mut payload.input);
     match input {
         PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
             match &mut input.source {
-                crate::spec::BarSource::Samples {
-                    statistic: selected,
-                    ..
-                } => {
-                    *selected = statistic;
-                    Ok(())
-                }
+                crate::spec::BarSource::Samples { statistic, error_bar, .. } => Ok((statistic, error_bar)),
                 crate::spec::BarSource::Estimates { .. }
                 | crate::spec::BarSource::Intervals { .. } => Err(crate::Error::Data(
-                    "bar statistic is sample-only; supplied estimates and intervals retain their supplied values".into(),
+                    "bar statistic and error_bar are sample-only; supplied estimates and intervals retain their supplied values".into(),
                 )),
             }
         }
-        _ => Err(crate::Error::Data(
-            "bar statistic is supported only on Bar and HorizontalBar".into(),
-        )),
+        _ => unreachable!("bar sample policies are only available on ordinary bars"),
     }
+}
+
+fn set_bar_statistic(
+    description: &mut super::PlotDescription,
+    statistic: crate::stats::Summary,
+) -> crate::Result<()> {
+    use crate::stats::Summary;
+    statistic.validate()?;
+    let (current, _) = bar_sample_policies(description)?;
+    let changes_quantity =
+        matches!(current, Summary::Function(_)) != matches!(statistic, Summary::Function(_));
+    *current = statistic;
+    if changes_quantity {
+        let logical = usize::from(matches!(description.input_ref(), PlotInput::Bar { .. }));
+        let side = description.payload.axis_order.pair([0, 1])[logical];
+        description.validate_measurement_declaration(side)?;
+    }
+    Ok(())
 }
 
 impl Plot<crate::kind::Bar> {
@@ -2546,7 +2554,7 @@ impl Plot<crate::kind::Bar> {
         self
     }
 
-    /// Select the built-in summary statistic for raw-sample cells.
+    /// Select the summary statistic for raw-sample cells.
     ///
     /// Supplied estimates and intervals reject sample-only statistics.
     pub fn statistic(mut self, statistic: crate::stats::Summary) -> crate::Result<Self> {
@@ -2558,6 +2566,19 @@ impl Plot<crate::kind::Bar> {
     #[must_use]
     pub fn get_statistic(&self) -> Option<&crate::stats::Summary> {
         self.description.bar_input()?.statistic()
+    }
+
+    /// Replace the error policy for raw-sample cells, keeping the estimator.
+    pub fn error_bar(mut self, policy: impl Into<crate::stats::ErrorBar>) -> crate::Result<Self> {
+        let (_, current) = bar_sample_policies(&mut self.description)?;
+        *current = policy.into();
+        Ok(self)
+    }
+
+    /// Borrow the selected error policy, or `None` for supplied estimates.
+    #[must_use]
+    pub fn get_error_bar(&self) -> Option<&crate::stats::ErrorBar> {
+        self.description.bar_input()?.error_bar()
     }
 
     /// Append a strict point layer positioned at prepared bar centers.
@@ -2577,7 +2598,7 @@ impl Plot<crate::kind::HorizontalBar> {
         self
     }
 
-    /// Select the built-in summary statistic for raw-sample cells.
+    /// Select the summary statistic for raw-sample cells.
     ///
     /// Supplied estimates and intervals reject sample-only statistics.
     pub fn statistic(mut self, statistic: crate::stats::Summary) -> crate::Result<Self> {
@@ -2589,6 +2610,19 @@ impl Plot<crate::kind::HorizontalBar> {
     #[must_use]
     pub fn get_statistic(&self) -> Option<&crate::stats::Summary> {
         self.description.bar_input()?.statistic()
+    }
+
+    /// Replace the error policy for raw-sample cells, keeping the estimator.
+    pub fn error_bar(mut self, policy: impl Into<crate::stats::ErrorBar>) -> crate::Result<Self> {
+        let (_, current) = bar_sample_policies(&mut self.description)?;
+        *current = policy.into();
+        Ok(self)
+    }
+
+    /// Borrow the selected error policy, or `None` for supplied estimates.
+    #[must_use]
+    pub fn get_error_bar(&self) -> Option<&crate::stats::ErrorBar> {
+        self.description.bar_input()?.error_bar()
     }
 
     /// Append a strict point layer positioned at prepared bar centers.

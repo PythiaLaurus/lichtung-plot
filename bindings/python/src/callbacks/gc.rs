@@ -65,6 +65,10 @@ pub(crate) struct CallbackHolder {
 }
 
 impl CallbackHolder {
+    pub(crate) fn callable(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.ensure_live(py)?;
+        self.cell.callable(py).map_err(crate::native_error)
+    }
     pub(super) fn is_numeric_format(&self) -> bool {
         matches!(self.cell.origin.get(), Some(Origin::NumericFormat))
     }

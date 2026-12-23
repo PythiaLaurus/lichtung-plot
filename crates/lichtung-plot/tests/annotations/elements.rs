@@ -798,3 +798,83 @@ fn rebound_point_masses_publish_and_pick_the_same_observations() -> Result<()> {
         .any(|node| node.has_tag_name("text") && node.text() == Some("prop")));
     Ok(())
 }
+
+#[test]
+fn horizontal_bar_publishes_frozen_variance_in_the_declared_area_unit() -> Result<()> {
+    use lichtung_plot::{
+        data::{DataPayload, SourceRows},
+        plots::BarInput,
+        stats::{ErrorBar, ScientificResult, Summary, SummaryField as Field},
+        Canvas,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let variance = Summary::function(move |sample| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(sample.get_unit().unwrap().expression(), "mm");
+        let [a, b] = sample.values() else {
+            panic!("paired measurements")
+        };
+        Ok((a - b).powi(2) / 4.)
+    });
+    let interval = ErrorBar::function(|sample| {
+        let estimate = sample.estimate().expect("variance before conversion");
+        Ok(Some((estimate / 2., estimate * 2.)))
+    });
+    let input = BarInput::samples(NumericValues::new("depth", [1., 0., 5., 6.]).unit("mm")?)
+        .statistic(variance)
+        .error_bar(interval);
+    let bars = Plot::horizontal_bar(CategoryValues::new("site", ["A", "B", "A", "B"])?, input)
+        .source_rows(SourceRows::new([41, 7, 29, 13])?)
+        .x_unit("mm²")?
+        .x_target_unit("cm²")?;
+    // Restoring a built-in estimate cannot silently relabel lengths as areas.
+    assert!(bars.clone().statistic(Summary::Mean).is_err());
+    let page = Canvas::grid(1, 1)?.panel(0, 0, bars)?;
+    let rendered = page.render_with_results()?;
+    drop(page);
+    let [entry] = rendered.results() else {
+        panic!("one bar layer")
+    };
+    let ScientificResult::Stat(result) = entry.value() else {
+        panic!("cell estimates")
+    };
+    for (field, expected) in [
+        (Field::Estimate, [0.04, 0.09]),
+        (Field::Lower, [0.02, 0.045]),
+        (Field::Upper, [0.08, 0.18]),
+    ] {
+        let DataPayload::Numeric(column) = result.values(field)? else {
+            panic!("numeric result")
+        };
+        assert!(column
+            .get_unit()
+            .unwrap()
+            .same_representation(&lichtung_plot::units::Unit::parse("cm²")?));
+        assert_eq!(column.len(), 2);
+        for (actual, want) in column.iter().zip(expected) {
+            assert!((actual.unwrap() - want).abs() < 1e-12);
+        }
+    }
+    let relation = result.get_members(Field::Upper)?[1].as_ref().unwrap();
+    assert_eq!(
+        relation.entries()[0]
+            .members()
+            .unwrap()
+            .iter()
+            .filter_map(lichtung_plot::data::SourceMember::row_id)
+            .collect::<Vec<_>>(),
+        [7, 13]
+    );
+    assert!(svg(rendered.output())?.contains("<svg"));
+    assert!(rendered
+        .output()
+        .encode(Format::pdf())?
+        .starts_with(b"%PDF"));
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    Ok(())
+}

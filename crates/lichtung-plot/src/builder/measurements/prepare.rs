@@ -125,6 +125,16 @@ impl PlotDescription {
         mut visit: impl FnMut(Option<&'a Unit>, &'a str) -> Result<()>,
     ) -> Result<()> {
         self.visit_observations(side, key, host, |unit, column| visit(unit, column.name()))?;
+        for plot in key
+            .is_none()
+            .then_some(self)
+            .into_iter()
+            .chain(self.measured_layers(side, key))
+        {
+            if plot.custom_bar_axis(side) {
+                visit(plot.source_unit(side).or(host), "custom bar estimate")?;
+            }
+        }
         let primary = [AxisRef::X, AxisRef::Y];
         let axis = key.unwrap_or(&primary[side]);
         for layer in self
@@ -231,7 +241,7 @@ impl PlotDescription {
                 let values = [&points.x, &points.y][side];
                 visit(plot, values.get_unit().or(source), values)?;
             }
-            if plot.measurement(side).is_some() {
+            if plot.measurement(side).is_some() || plot.custom_bar_axis(side) {
                 for points in &plot.payload.bar_point_layers {
                     let values = points.values();
                     visit(plot, values.get_unit().or(source), values)?;
@@ -1153,10 +1163,13 @@ impl PlotInput {
                     BarSource::Samples {
                         values, statistic, ..
                     } => {
-                        if matches!(statistic, crate::stats::Summary::Sum) {
-                            Self::retain_addends(values, source, target, relation)?;
-                        } else {
-                            Self::retain_samples(values, source);
+                        match statistic {
+                            crate::stats::Summary::Sum => {
+                                Self::retain_addends(values, source, target, relation)?;
+                            }
+                            // The axis declares the output; the sample keeps its own unit.
+                            crate::stats::Summary::Function(_) => {}
+                            _ => Self::retain_samples(values, source),
                         }
                     }
                     BarSource::Estimates {

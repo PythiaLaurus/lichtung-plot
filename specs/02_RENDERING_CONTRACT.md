@@ -130,7 +130,7 @@ requires `category`, `value`, `lower` and `upper`; `input.estimates` with endpoi
 continues to require containment. Supplied results retain their members and
 actual endpoints without estimating a level, sample count or new interval.
 
-Samples render one selected built-in summary per cell in observation space:
+Built-in summaries reduce each sample cell in observation space:
 `Summary::{Mean,Median,Quantile(q),Sum}`, default Mean, with type-7 quantiles
 for `0<=q<=1`. The typed policy is stored only in samples; `BarSamples` and
 the vertical/horizontal `Plot` accept `.statistic(summary)`, the latter
@@ -146,12 +146,26 @@ renderer projections and independent captures of the same portable key do not
 change the scientific resampling. `StandardDeviation` remains observation
 spread, `PercentileInterval` remains the original observation distribution, and
 `StandardError` and Student-t intervals require the mean statistic (rejecting
-other statistics even for singleton cells). A singleton cell otherwise renders
+other statistics even for singleton cells). With built-in intervals a singleton cell otherwise renders
 its selected statistic without error bar. `Sum` reuses stacked-bar additive unit
 validation, rejecting temperature points and logarithmic levels. Stacked bars
 retain separate supplied sum semantics. Recipe `input.samples` optionally stores
 `statistic` as `"mean"`, `"median"`, `"sum"`, or `{quantile=...}` (omitted
 defaults to mean).
+
+`Summary::function` receives each observed cell in source order and must return
+one finite estimate. `ErrorBar::function` receives that cell and its estimate,
+including for singletons. It returns finite ordered absolute endpoints, which
+may coincide or lie to one side of the center, or `None` for an absent interval.
+Sample views carry the original category and optional series key, input unit,
+slots and any explicit row IDs and sampling-unit keys. During bootstrap all
+columns follow the same draw, including repeated slots and unequal group lengths.
+The center callback has no estimate yet. View access ends with the callback.
+Copying a plot preserves the functions; `statistic` and `error_bar` replace
+their respective declarations independently. Both policies are readable
+without evaluation. Process-local functions cannot be saved to a recipe;
+report the corresponding `input.samples.statistic` or `input.samples.error_bar`
+path before writing the destination.
 
 Bounds represents enclosing error bars and drawable bounds; it carries no inferred
 classification, level, scale or statistical provenance. PointInterval and
@@ -514,9 +528,9 @@ scales or tick policy. Resolve explicit windows and sharing as below. Raw
 training uses physical values before the display transform; reversing an
 axis does not exchange roles. A scale must admit the required geometry.
 
-- Ordinary sample bars use means, both interval endpoints, zero and actual
+- Ordinary sample bars use the selected estimates, both interval endpoints, zero and actual
   point layers. Stacks use signed segment spans. Raw mode includes the
-  selected observations before averaging or summing, on y for vertical bars
+  observations for built-in summaries and sums, on y for vertical bars
   and x for horizontal bars. Unpainted samples add no ink or pick targets.
 - Histogram bin edges and KDE supports already enclose their measurement
   samples. Counts, probabilities and density amplitudes never take sample
@@ -2743,7 +2757,7 @@ Owned native numeric/category/key columns can be supplied directly to subsequent
 bindings; their actual original values, source selection and raw key identities
 remain available.
 
-Categorical bar summaries retain the actual mean or signed contribution
+Categorical bar summaries retain the selected estimate or signed contribution
 before placement and any explicitly selected interval. Exact observation
 counts are available for sample reductions; supplied estimates do not acquire
 sample counts. Interaction cells retain their actual supplied values and

@@ -243,6 +243,24 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
         plot.statistic(("quantile", 1.1))
     assert plot.get_statistic() == ("quantile", .5)
 
+    from statistics import median as sample_median
+    draws = []
+
+    def read_draw(sample):
+        assert sample.category == "A" and sample.estimate is None
+        assert sample.row_ids == tuple(ids[i] for i in sample.slots)
+        assert sample.sampling_units == tuple(units[field][i] for i in sample.slots)
+        assert sample.values == tuple(table["samples"][i] for i in sample.slots)
+        draws.append(sample)
+        return sample_median(sample)
+
+    custom = plot.copy().statistic(read_draw)
+    assert custom.get_statistic() is read_draw and not draws
+    assert limits(custom.stat_result(panel=panel)) == limits(median)
+    assert len(draws) == 1 + interval.bootstrap.resamples
+    with pytest.raises(RuntimeError, match="no longer active"):
+        len(draws[-1])
+
     first, second, third = 2**80 + 1, ("subject", 2), 3
     data = pd.DataFrame({"x": [0., 1.], first: [1., 2.], second: [3., 4.], third: [5., 6.]})
 

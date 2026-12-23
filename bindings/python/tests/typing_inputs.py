@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Literal
+from statistics import median
+from typing import Callable, Literal
 
 import pandas as pd
 import polars as pl
@@ -407,10 +408,16 @@ def role_boundaries(
     plot.point_alpha(Alpha.keyed([0.5], keys=[("group", ["A"])], data=None))
     plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
     plot.point_alpha(frame)  # type: ignore[call-overload]
+    from lichtung_plot.stats import SampleView
     sample_bar = bar(frame, category="category", samples="value", statistic="median")
+    assert_type(sample_bar.statistic(median), Bar)
+    assert_type(sample_bar.error_bar(lambda g: (min(g), max(g))), Bar)
+    assert_type(sample_bar.statistic(lambda g: g.values[0] + g[-1]), Bar)
+    sample_bar.error_bar(lambda g: len(g))  # type: ignore[arg-type, return-value]
     assert_type(sample_bar.statistic(("quantile", 0.25)), Bar)
     assert_type(sample_bar.get_statistic(),
-                Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float] | None)
+                Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
+                | Callable[[SampleView], float] | None)
     bar(frame, category="category", estimate="mean", statistic="sum")  # type: ignore[call-overload]
     result_plot = bar(frame, category="category", estimate="mean")
     assert_type(bar(frame, category="category", estimate="mean", interval=("lo", "hi")), Bar)

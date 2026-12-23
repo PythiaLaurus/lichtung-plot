@@ -657,7 +657,8 @@ impl PlotDescription {
                     ErrorBarKind::Hidden
                     | ErrorBarKind::StandardDeviation(_)
                     | ErrorBarKind::PercentileInterval(_)
-                    | ErrorBarKind::StandardError(_) => None,
+                    | ErrorBarKind::StandardError(_)
+                    | ErrorBarKind::Function(_) => None,
                 }),
             DUMBBELL_RIGHT => match self.payload.input.as_ref() {
                 PlotInput::Dumbbell { right, .. } => Some(DataColumn::Numeric(right)),

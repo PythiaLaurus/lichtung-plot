@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyString, PyTuple};
 
 use super::{is_omitted, omitted};
+use crate::callbacks::{sample, CallbackHolder, CallbackRoots};
 use crate::native_error;
 
 macro_rules! scalar_policy {
@@ -340,7 +341,16 @@ pub(crate) fn kernel_object(py: Python<'_>, kernel: core::stats::Kernel) -> PyRe
 }
 
 /// Snapshot one complete sample-only policy before its consumer borrows an owner.
-pub(crate) fn error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::stats::ErrorBar> {
+pub(crate) fn error_bar(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(core::stats::ErrorBar, CallbackRoots)> {
+    if value.is_callable() {
+        return sample::interval_function(value);
+    }
+    Ok((builtin_error_bar(value)?, Vec::new()))
+}
+
+fn builtin_error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::stats::ErrorBar> {
     if let Ok(value) = value.extract::<PyRef<'_, PyStandardDeviation>>() {
         let native = value.native;
         drop(value);
@@ -365,24 +375,32 @@ pub(crate) fn error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Error
         return Ok(core::stats::ErrorBar::hidden());
     }
     Err(PyTypeError::new_err(
-        "error_bar must be StandardDeviation, StandardError, PercentileInterval, ConfidenceInterval, or 'hidden'",
+        "error_bar must be StandardDeviation, StandardError, PercentileInterval, ConfidenceInterval, a callable, or 'hidden'",
     ))
 }
 
-/// Parse a sample summary statistic from its literal or quantile tuple form.
-pub(crate) fn summary(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Summary> {
+pub(crate) fn summary(value: &Bound<'_, PyAny>) -> PyResult<(core::stats::Summary, CallbackRoots)> {
+    if value.is_callable() {
+        return sample::summary_function(value);
+    }
+    Ok((builtin_summary(value)?, Vec::new()))
+}
+
+fn builtin_summary(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Summary> {
     if let Ok(name) = value.extract::<&str>() {
         return match name {
             "mean" => Ok(core::stats::Summary::Mean),
             "median" => Ok(core::stats::Summary::Median),
             "sum" => Ok(core::stats::Summary::Sum),
             _ => Err(PyValueError::new_err(
-                "statistic must be 'mean', 'median', 'sum', or ('quantile', q)",
+                "statistic must be 'mean', 'median', 'sum', ('quantile', q), or a callable",
             )),
         };
     }
     let wrapper = value.cast::<PyTuple>().map_err(|_| {
-        PyTypeError::new_err("statistic must be 'mean', 'median', 'sum', or ('quantile', q)")
+        PyTypeError::new_err(
+            "statistic must be 'mean', 'median', 'sum', ('quantile', q), or a callable",
+        )
     })?;
     if wrapper.len() != 2 {
         return Err(PyValueError::new_err(
@@ -404,9 +422,46 @@ pub(crate) fn summary(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Summary
     Ok(core::stats::Summary::Quantile(q))
 }
 
+fn function_value(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyResult<Py<PyAny>> {
+    let [holder] = roots else {
+        return Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "sample callback is unavailable",
+        ));
+    };
+    holder.try_borrow(py)?.callable(py)
+}
+
+pub(crate) fn error_bar_value(
+    py: Python<'_>,
+    policy: &core::stats::ErrorBar,
+    roots: &[Py<CallbackHolder>],
+) -> PyResult<Py<PyAny>> {
+    use core::stats::ErrorBarKind as K;
+    Ok(match policy.kind() {
+        K::Hidden => PyString::new(py, "hidden").into_any().unbind(),
+        K::StandardDeviation(v) => Py::new(py, PyStandardDeviation { native: *v })?.into_any(),
+        K::StandardError(v) => Py::new(py, PyStandardError { native: *v })?.into_any(),
+        K::PercentileInterval(v) => Py::new(py, PyPercentileInterval { native: *v })?.into_any(),
+        K::ConfidenceInterval(v) => {
+            Py::new(py, PyConfidenceInterval { native: v.clone() })?.into_any()
+        }
+        K::Function(_) => function_value(py, roots)?,
+        _ => {
+            return Err(PyTypeError::new_err(
+                "unsupported native sample error policy",
+            ))
+        }
+    })
+}
+
 /// Project one configured native summary statistic back to its Python spelling.
-pub(crate) fn summary_value(py: Python<'_>, summary: &core::stats::Summary) -> PyResult<Py<PyAny>> {
+pub(crate) fn summary_value(
+    py: Python<'_>,
+    summary: &core::stats::Summary,
+    roots: &[Py<CallbackHolder>],
+) -> PyResult<Py<PyAny>> {
     Ok(match summary {
+        core::stats::Summary::Function(_) => function_value(py, roots)?,
         core::stats::Summary::Mean => PyString::new(py, "mean").into_any().unbind(),
         core::stats::Summary::Median => PyString::new(py, "median").into_any().unbind(),
         core::stats::Summary::Sum => PyString::new(py, "sum").into_any().unbind(),

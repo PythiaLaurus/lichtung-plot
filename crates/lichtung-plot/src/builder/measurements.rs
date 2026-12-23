@@ -149,8 +149,8 @@ impl PlotInput {
             | P::Waterfall { deltas: values, .. }
             | P::StackedHorizontalBar { value: values, .. } => [Some(values), None],
             P::Coefficient { input, .. } => [Some(input.values()), None],
-            P::HorizontalBar { input, .. } => [Some(input.values()), None],
-            P::Bar { input, .. } => [None, Some(input.values())],
+            P::HorizontalBar { input, .. } => [input.position_column(), None],
+            P::Bar { input, .. } => [None, input.position_column()],
             P::Qq { values }
             | P::StackedBar { value: values, .. }
             | P::Boxplot { value: values, .. }
@@ -179,6 +179,16 @@ impl PlotDescription {
         }
         let position = 1 - side;
         self.distribution_height_unit(self.configuration_unit(position))
+    }
+
+    fn custom_bar_axis(&self, side: usize) -> bool {
+        let logical = self.payload.axis_order.pair([0, 1])[side];
+        match (self.input_ref(), logical) {
+            (PlotInput::HorizontalBar { input, .. }, 0) | (PlotInput::Bar { input, .. }, 1) => {
+                input.custom_summary()
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {
@@ -305,6 +315,22 @@ impl PlotDescription {
         {
             self.payload_mut().axes[side].units_mut().analysis = None;
         }
+        self.validate_measurement_declaration(side)?;
+        self.capture_axis_config(side);
+        self.capture_attached_coordinates(side);
+        if side == 0 {
+            self.capture_scale_bars()?;
+        }
+        if self.distribution_height_side() == Some(1 - side) {
+            self.capture_axis_config(1 - side);
+        }
+        self.capture_secondary_references(side)
+    }
+
+    /// Validate a declared measurement against the current producer. Replacing
+    /// an estimator can restore a measured input to an otherwise derived axis.
+    pub(super) fn validate_measurement_declaration(&self, side: usize) -> Result<()> {
+        let axis = ["x", "y"][side];
         let column = if self.distribution_height_side() == Some(side) {
             self.histogram_geometry_input()
                 .map(|g| g.get_bins().bin_height())
@@ -349,15 +375,7 @@ impl PlotDescription {
                 }
             }
         }
-        self.capture_axis_config(side);
-        self.capture_attached_coordinates(side);
-        if side == 0 {
-            self.capture_scale_bars()?;
-        }
-        if self.distribution_height_side() == Some(1 - side) {
-            self.capture_axis_config(1 - side);
-        }
-        self.capture_secondary_references(side)
+        Ok(())
     }
 }
 

@@ -17,6 +17,7 @@ mod interpreter;
 mod operation;
 mod panel;
 pub(crate) use panel::{draw_batch, panel_function};
+pub(crate) mod sample;
 mod scope;
 pub(crate) use scope::{with_device_writer, ContextKey};
 
@@ -393,28 +394,31 @@ fn invoke<T>(
 }
 
 /// Keep an escaped view inert after the callback returns, including on unwind.
-pub(crate) struct ScopedGroup {
+pub(crate) struct ScopedView<T> {
+    name: &'static str,
     token: operation::OperationToken,
-    group: Weak<core::stats::StatGroup>,
+    group: Weak<T>,
 }
 
-impl ScopedGroup {
-    pub(crate) fn new(group: &Arc<core::stats::StatGroup>) -> PyResult<Self> {
+impl<T> ScopedView<T> {
+    pub(crate) fn new(group: &Arc<T>, name: &'static str) -> PyResult<Self> {
         Ok(Self {
+            name,
             token: operation::current_token().ok_or_else(|| {
-                PyRuntimeError::new_err("statistical group requires an active operation")
+                PyRuntimeError::new_err(format!("{name} requires an active operation"))
             })?,
             group: Arc::downgrade(group),
         })
     }
 
-    pub(crate) fn live(&self, py: Python<'_>) -> PyResult<Arc<core::stats::StatGroup>> {
+    pub(crate) fn live(&self, py: Python<'_>) -> PyResult<Arc<T>> {
         if self.token.thread != std::thread::current().id() {
-            return Err(PyRuntimeError::new_err(
-                "statistical group belongs to another thread",
-            ));
+            return Err(PyRuntimeError::new_err(format!(
+                "{} belongs to another thread",
+                self.name
+            )));
         }
-        let expired = || PyRuntimeError::new_err("statistical group is no longer active");
+        let expired = || PyRuntimeError::new_err(format!("{} is no longer active", self.name));
         if self.token.interpreter != interpreter::current(py)? || !operation::is_active(&self.token)
         {
             return Err(expired());
@@ -915,6 +919,7 @@ pub(crate) fn legend_build_function(
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
+    sample::register(module)?;
     component::register(module)?;
     context::register(module)
 }

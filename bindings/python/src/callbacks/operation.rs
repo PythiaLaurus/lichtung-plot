@@ -38,11 +38,20 @@ pub(super) enum CallbackKind {
     ComponentLayout,
     PanelDraw,
     Stat,
+    SampleSummary,
+    SampleInterval,
 }
 
 pub(super) struct CallbackSite(String);
 
 impl CallbackSite {
+    pub(super) fn sample(view: &core::stats::SampleView<'_>) -> Self {
+        Self(format!(
+            "sample category {:?}, series {:?}",
+            view.category(),
+            view.series()
+        ))
+    }
     pub(super) fn stat(key: Option<&core::data::GroupKey>) -> Self {
         Self(format!("statistical group {key:?}"))
     }

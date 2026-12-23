@@ -457,7 +457,7 @@ macro_rules! owner_api {
                     ) -> PyResult<Self> {
                         let default_theme = PyTheme::capture_default($first.py())?;
                         let prepared = input::$constructor(data, input::$args { $($field),* })?;
-                        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::$kind), default_theme))
+                        Ok(Self::from_initial(prepared,NativePlot::$kind,default_theme))
                     }
                 )*
                 $(
@@ -805,6 +805,23 @@ impl PyPlotOwner {
             )?;
         }
         super::faceted::restore_panel(py, plot, roots, input::InputRoots::default())
+    }
+
+    fn from_initial<K: kind::Marker>(
+        initial: impl Into<input::InitialPlot<K>>,
+        wrap: fn(input::Config<K>) -> NativePlot,
+        default_theme: Option<core::Theme>,
+    ) -> Self {
+        let initial = initial.into();
+        let mut owner =
+            Self::from_prepared(PreparedPlot::new(initial.prepared, wrap), default_theme);
+        owner
+            .roots
+            .replace(CallbackSlot::SampleSummary, initial.summary);
+        owner
+            .roots
+            .replace(CallbackSlot::SampleInterval, initial.interval);
+        owner
     }
 
     fn from_prepared(prepared: PreparedPlot, default_theme: Option<core::Theme>) -> Self {
@@ -4304,29 +4321,47 @@ owner_api! {
     }
 
     fn statistic(slf: &Bound<'_, Self>, statistic: &Bound<'_, PyAny>) -> PyResult<()> {
-        let statistic = crate::values::summary(statistic)?;
-        Self::update(slf, |native| {
-            try_map_kinds!(native, [Bar, HorizontalBar], plot => plot.statistic(statistic))
+        Self::update_callback(slf, |native| {
+            let (statistic, roots) = crate::values::summary(statistic)?;
+            let edited = try_map_kinds!(native.clone(), [Bar, HorizontalBar],
+                plot => plot.statistic(statistic))?;
+            Ok((CallbackSlot::SampleSummary, roots, edited))
         })
     }
 
     fn get_statistic(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let native = native_snapshot(self.native.as_ref())?;
-        match native.as_ref() {
-            NativePlot::Bar(config) => config
-                .native
-                .get_statistic()
-                .map(|statistic| crate::values::summary_value(py, statistic))
-                .transpose(),
-            NativePlot::HorizontalBar(config) => config
-                .native
-                .get_statistic()
-                .map(|statistic| crate::values::summary_value(py, statistic))
-                .transpose(),
-            _ => Err(PyTypeError::new_err(
+        let policy = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_statistic(),
+            NativePlot::HorizontalBar(config) => config.native.get_statistic(),
+            _ => return Err(PyTypeError::new_err(
                 "statistic is supported only on bar and horizontal_bar plots",
             )),
-        }
+        };
+        let roots = self.roots.for_slot(&CallbackSlot::SampleSummary);
+        policy.map(|p| crate::values::summary_value(py, p, roots)).transpose()
+    }
+
+    fn error_bar(slf: &Bound<'_, Self>, policy: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            let (policy, roots) = crate::values::error_bar(policy)?;
+            let edited = try_map_kinds!(native.clone(), [Bar, HorizontalBar],
+                plot => plot.error_bar(policy))?;
+            Ok((CallbackSlot::SampleInterval, roots, edited))
+        })
+    }
+
+    fn get_error_bar(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let policy = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_error_bar(),
+            NativePlot::HorizontalBar(config) => config.native.get_error_bar(),
+            _ => return Err(PyTypeError::new_err(
+                "error_bar is supported only on bar and horizontal_bar plots",
+            )),
+        };
+        let roots = self.roots.for_slot(&CallbackSlot::SampleInterval);
+        policy.map(|p| crate::values::error_bar_value(py, p, roots)).transpose()
     }
 
     fn bins(

@@ -107,6 +107,25 @@ memory bypasses the file's reading options, file units and key map.
   `ErrorBar::confidence_interval()` to choose the confidence level and either a
   Student-t interval or a deterministic bootstrap with an explicit seed and
   resample count.
+- A sample bar can show the median and the full observed range. In Python,
+  `from statistics import median`, then
+  `bar(category=["A"]*3, samples=[1., 7., 4.], statistic=median, error_bar=lambda g: (min(g), max(g)))`
+  gives a center of 4 and absolute endpoints 1 and 7. In Rust use
+  `Summary::Median` with
+  `ErrorBar::function(|g| Ok(Some((quantile(g.values(), 0.)?, quantile(g.values(), 1.)?))))`,
+  importing `quantile` from `lichtung_plot::stats::distribution`. Use
+  `Summary::function` for a custom center. Return `None` (`Ok(None)` in
+  Rust) to omit the interval for a cell. Equal endpoints give zero width.
+- Each callback sees the cell's observations in input order. Python's
+  `SampleView` is a numeric sequence with `values`, `slots`, optional `row_ids`
+  and `sampling_units`, `category`, `series` and the input `unit`. The
+  interval function also sees `estimate`. Copy any values you need during
+  the call. Bootstrap repeats the estimator on each draw with the corresponding
+  rows, including repetitions. A callback can change the quantity being
+  measured: declare its output unit with `y_unit` (`x_unit` on horizontal bars).
+  `get_statistic()` and `get_error_bar()` read the policies without evaluating
+  them. To save a portable recipe for callback results, supply the computed
+  estimates and endpoints.
 - `BarInput::estimates` accepts one estimate per cell. With
   `estimates_with_error_bars`, the supplied `Bounds` must enclose the
   estimate, inclusively.

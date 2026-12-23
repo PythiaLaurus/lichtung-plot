@@ -1,16 +1,140 @@
-//! Reusable sample reductions selected by built-in summary statistics.
+//! Reusable sample reductions selected by built-in summary statistics and
+//! process-internal custom observation-cell callbacks.
 
 #![allow(
     clippy::cast_precision_loss,
     reason = "an in-memory sample cannot approach the first usize not exactly representable as f64"
 )]
 
+use std::sync::Arc;
+
 use crate::data::source::{reserve_source, sort_numeric_source};
+use crate::data::RawKey;
 use crate::stats::distribution::sorted_quantile;
 use crate::Error;
 
-/// Built-in sample summary statistic computed in observation space.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// Aligned metadata for an observed sample or a draw with replacement.
+/// An ID can occur repeatedly in a resample, so this is not a SourceRows map.
+#[derive(Debug)]
+pub(crate) struct SampleRows {
+    pub(crate) slots: Vec<usize>,
+    pub(crate) ids: Option<Vec<usize>>,
+    pub(crate) units: Option<Vec<RawKey>>,
+}
+
+impl SampleRows {
+    pub(crate) fn select(&self, indices: &[usize]) -> Result<Self, Error> {
+        use crate::data::source::collect_source;
+        Ok(Self {
+            slots: collect_source(indices.iter().map(|&i| Ok(self.slots[i])))?,
+            ids: self
+                .ids
+                .as_ref()
+                .map(|v| collect_source(indices.iter().map(|&i| Ok(v[i]))))
+                .transpose()?,
+            units: self
+                .units
+                .as_ref()
+                .map(|v| collect_source(indices.iter().map(|&i| Ok(v[i].clone()))))
+                .transpose()?,
+        })
+    }
+}
+
+/// One observed cell in input order, or one aligned bootstrap draw.
+/// All slices use the same observation order, including repeated draws.
+#[derive(Debug, Clone, Copy)]
+pub struct SampleView<'a> {
+    pub(crate) values: &'a [f64],
+    pub(crate) rows: &'a SampleRows,
+    pub(crate) estimate: Option<f64>,
+    pub(crate) category: &'a RawKey,
+    pub(crate) series: Option<&'a RawKey>,
+    pub(crate) unit: Option<&'a crate::units::Unit>,
+}
+
+impl<'a> SampleView<'a> {
+    /// Finite observations before display conversion.
+    pub const fn values(&self) -> &'a [f64] {
+        self.values
+    }
+    /// Original input slots for the observations, including repeats in a resample.
+    pub fn slots(&self) -> &'a [usize] {
+        &self.rows.slots
+    }
+    /// Explicit observation IDs, if bound.
+    pub fn row_ids(&self) -> Option<&'a [usize]> {
+        self.rows.ids.as_deref()
+    }
+    /// Independent sampling-unit keys for clustered bootstrap sampling.
+    pub fn sampling_units(&self) -> Option<&'a [RawKey]> {
+        self.rows.units.as_deref()
+    }
+    /// Physical unit of the observations, when declared.
+    pub const fn get_unit(&self) -> Option<&'a crate::units::Unit> {
+        self.unit
+    }
+    /// The center of this cell, available only while computing its interval.
+    pub const fn estimate(&self) -> Option<f64> {
+        self.estimate
+    }
+    /// The original category key.
+    pub const fn category(&self) -> &'a RawKey {
+        self.category
+    }
+    /// The original series key when grouped by series.
+    pub const fn series(&self) -> Option<&'a RawKey> {
+        self.series
+    }
+}
+
+type SampleFn<T> =
+    dyn Fn(&SampleView<'_>) -> Result<T, Error> + Send + Sync + std::panic::RefUnwindSafe;
+
+/// A user-supplied estimator over an observation cell.
+#[derive(Clone)]
+pub struct SummaryFunction(Arc<SampleFn<f64>>);
+
+impl std::fmt::Debug for SummaryFunction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SummaryFunction")
+            .finish_non_exhaustive()
+    }
+}
+
+/// A user-supplied interval over an observation cell and its computed center.
+#[derive(Clone)]
+pub struct IntervalFunction(pub(crate) Arc<SampleFn<Option<(f64, f64)>>>);
+
+impl std::fmt::Debug for IntervalFunction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("IntervalFunction")
+            .finish_non_exhaustive()
+    }
+}
+
+fn call<T>(function: &SampleFn<T>, view: &SampleView<'_>) -> Result<T, Error> {
+    crate::operation::checkpoint()?;
+    let value = crate::operation::external(|| function(view))?;
+    crate::operation::checkpoint()?;
+    Ok(value)
+}
+
+impl IntervalFunction {
+    pub(crate) fn apply(&self, view: &SampleView<'_>) -> Result<Option<(f64, f64)>, Error> {
+        match call(self.0.as_ref(), view)? {
+            Some((lo, hi)) if !lo.is_finite() || !hi.is_finite() || lo > hi => Err(stat_error(
+                "interval function requires finite, ordered absolute endpoints",
+            )),
+            interval => Ok(interval),
+        }
+    }
+}
+
+/// Sample summary statistic computed in observation space.
+#[derive(Debug, Clone, Default)]
 pub enum Summary {
     /// Arithmetic mean of the observations.
     #[default]
@@ -21,12 +145,42 @@ pub enum Summary {
     Quantile(f64),
     /// Sum of the observations.
     Sum,
+    /// A process-internal custom reduction over the observation cell.
+    Function(SummaryFunction),
+}
+
+impl PartialEq for Summary {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Mean, Self::Mean) | (Self::Median, Self::Median) | (Self::Sum, Self::Sum) => {
+                true
+            }
+            (Self::Quantile(left), Self::Quantile(right)) => left == right,
+            (Self::Function(left), Self::Function(right)) => Arc::ptr_eq(&left.0, &right.0),
+            _ => false,
+        }
+    }
 }
 
 impl Summary {
-    pub(crate) fn validate(self) -> Result<(), Error> {
+    /// Construct a process-internal custom summary from an observation-cell
+    /// callback returning one finite estimate. The callback is recomputed from
+    /// scratch for every cell and every bootstrap resample.
+    #[must_use]
+    pub fn function<F>(function: F) -> Self
+    where
+        F: Fn(&SampleView<'_>) -> Result<f64, Error>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self::Function(SummaryFunction(Arc::new(function)))
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), Error> {
         if let Self::Quantile(q) = self {
-            if !q.is_finite() || !(0.0..=1.0).contains(&q) {
+            if !q.is_finite() || !(0.0..=1.0).contains(q) {
                 return Err(Error::Data(
                     format!("summary quantile must be finite and in [0, 1], got {q}").into(),
                 ));
@@ -35,9 +189,27 @@ impl Summary {
         Ok(())
     }
 
-    pub(crate) fn reduce(self, values: &[f64]) -> Result<f64, Error> {
+    /// Evaluate the selected statistic for one observation cell.
+    pub(crate) fn apply(&self, view: &SampleView<'_>) -> Result<f64, Error> {
+        let value = match self {
+            Self::Function(function) => call(function.0.as_ref(), view)?,
+            built_in => built_in.reduce(view.values())?,
+        };
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(stat_error(
+                "summary statistic is not numerically representable",
+            ))
+        }
+    }
+
+    pub(crate) fn reduce(&self, values: &[f64]) -> Result<f64, Error> {
         self.validate()?;
         match self {
+            Self::Function(_) => Err(stat_error(
+                "a function summary requires an observation cell",
+            )),
             Self::Mean => stable_mean(values),
             Self::Sum => stable_sum(values),
             Self::Median | Self::Quantile(_) => {
@@ -53,9 +225,12 @@ impl Summary {
 
     /// Reduce an owned scratch sample, sorting it in place only when the
     /// selected statistic requires order statistics.
-    pub(crate) fn reduce_in_place(self, values: &mut [f64]) -> Result<f64, Error> {
+    pub(crate) fn reduce_in_place(&self, values: &mut [f64]) -> Result<f64, Error> {
         self.validate()?;
         match self {
+            Self::Function(_) => Err(stat_error(
+                "a function summary requires an observation cell",
+            )),
             Self::Mean => stable_mean(values),
             Self::Sum => stable_sum(values),
             Self::Median | Self::Quantile(_) => {
@@ -66,12 +241,13 @@ impl Summary {
         }
     }
 
-    fn reduce_sorted(self, sorted: &[f64]) -> Result<f64, Error> {
+    fn reduce_sorted(&self, sorted: &[f64]) -> Result<f64, Error> {
         let value = match self {
             Self::Mean => return stable_mean(sorted),
             Self::Sum => return stable_sum(sorted),
             Self::Median => sorted_quantile(sorted, 0.5),
-            Self::Quantile(q) => sorted_quantile(sorted, q),
+            Self::Quantile(q) => sorted_quantile(sorted, *q),
+            Self::Function(_) => unreachable!("function summaries never reduce a sorted sample"),
         };
         if value.is_finite() {
             Ok(value)

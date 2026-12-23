@@ -1,0 +1,202 @@
+//! Short-lived, read-only numerical sequences for sample callbacks.
+use std::sync::Arc;
+
+use lichtung_plot::{
+    data::RawKey,
+    stats::{ErrorBar, SampleView, Summary},
+    units::Unit,
+};
+use pyo3::{
+    exceptions::{PyMemoryError, PyTypeError},
+    prelude::*,
+    types::PyTuple,
+};
+
+use super::{gc, invoke, CallbackKind, CallbackRoots, CallbackSite, ScopedView};
+use crate::{
+    input::numeric_argument,
+    values::{data::key_object, units::PyUnit},
+};
+
+struct Sample {
+    values: Vec<f64>,
+    slots: Vec<usize>,
+    row_ids: Option<Vec<usize>>,
+    sampling_units: Option<Vec<RawKey>>,
+    unit: Option<Unit>,
+    category: RawKey,
+    series: Option<RawKey>,
+    estimate: Option<f64>,
+}
+
+fn copy_column<T: Clone>(values: &[T]) -> PyResult<Vec<T>> {
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(values.len())
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+    copied.extend_from_slice(values);
+    Ok(copied)
+}
+
+#[pyclass(name = "SampleView", module = "lichtung_plot.stats", frozen, sequence)]
+struct PySampleView {
+    sample: ScopedView<Sample>,
+}
+
+#[pymethods]
+impl PySampleView {
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
+        Ok(self.sample.live(py)?.values.len())
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
+        self.values(py)?.try_iter()
+    }
+
+    fn __getitem__(&self, index: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = index.py();
+        let sample = self.sample.live(py)?;
+        if index.is_instance_of::<pyo3::types::PySlice>() {
+            return Ok(PyTuple::new(py, &sample.values)?
+                .as_any()
+                .get_item(index)?
+                .unbind());
+        }
+        let i = index.extract::<isize>()?;
+        let idx = if i < 0 {
+            sample.values.len().checked_sub(i.unsigned_abs())
+        } else {
+            usize::try_from(i).ok()
+        };
+        let value = idx
+            .and_then(|i| sample.values.get(i))
+            .ok_or_else(|| pyo3::exceptions::PyIndexError::new_err("sample index out of range"))?;
+        Ok(pyo3::types::PyFloat::new(py, *value).into_any().unbind())
+    }
+
+    #[getter]
+    fn values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.sample.live(py)?.values)
+    }
+
+    #[getter]
+    fn slots<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.sample.live(py)?.slots)
+    }
+
+    #[getter]
+    fn row_ids<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.sample
+            .live(py)?
+            .row_ids
+            .as_ref()
+            .map(|v| PyTuple::new(py, v))
+            .transpose()
+    }
+
+    #[getter]
+    fn sampling_units<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.sample
+            .live(py)?
+            .sampling_units
+            .as_ref()
+            .map(|v| {
+                let keys = v
+                    .iter()
+                    .map(|k| key_object(py, k))
+                    .collect::<PyResult<Vec<_>>>()?;
+                PyTuple::new(py, keys)
+            })
+            .transpose()
+    }
+
+    #[getter]
+    fn category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_object(py, &self.sample.live(py)?.category)
+    }
+
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.sample
+            .live(py)?
+            .series
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+
+    #[getter]
+    fn unit(&self, py: Python<'_>) -> PyResult<Option<PyUnit>> {
+        Ok(self.sample.live(py)?.unit.as_ref().map(Into::into))
+    }
+
+    #[getter]
+    fn estimate(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(self.sample.live(py)?.estimate)
+    }
+}
+
+fn call<'py>(callback: &Bound<'py, PyAny>, view: &SampleView<'_>) -> PyResult<Bound<'py, PyAny>> {
+    let live = Arc::new(Sample {
+        values: copy_column(view.values())?,
+        slots: copy_column(view.slots())?,
+        row_ids: view.row_ids().map(copy_column).transpose()?,
+        sampling_units: view.sampling_units().map(copy_column).transpose()?,
+        unit: view.get_unit().cloned(),
+        category: view.category().clone(),
+        series: view.series().cloned(),
+        estimate: view.estimate(),
+    });
+    callback.call1((PySampleView {
+        sample: ScopedView::new(&live, "sample")?,
+    },))
+}
+
+pub(crate) fn summary_function(callback: &Bound<'_, PyAny>) -> PyResult<(Summary, CallbackRoots)> {
+    let (target, roots) = gc::holder(callback.py(), callback)?;
+    let target = std::panic::AssertUnwindSafe(target);
+    let native = Summary::function(move |view| {
+        invoke(
+            &target,
+            CallbackKind::SampleSummary,
+            CallbackSite::sample(view),
+            |_, cb| numeric_argument(&call(cb, view)?),
+        )
+    });
+    Ok((native, roots))
+}
+
+pub(crate) fn interval_function(
+    callback: &Bound<'_, PyAny>,
+) -> PyResult<(ErrorBar, CallbackRoots)> {
+    let (target, roots) = gc::holder(callback.py(), callback)?;
+    let target = std::panic::AssertUnwindSafe(target);
+    let native = ErrorBar::function(move |view| {
+        invoke(
+            &target,
+            CallbackKind::SampleInterval,
+            CallbackSite::sample(view),
+            |_, cb| {
+                let v = call(cb, view)?;
+                if v.is_none() {
+                    return Ok(None);
+                }
+                let invalid =
+                    || PyTypeError::new_err("sample interval must return (lower, upper) or None");
+                let pair = v.cast::<PyTuple>().map_err(|_| invalid())?;
+                if pair.len() != 2 {
+                    return Err(invalid());
+                }
+                Ok(Some((
+                    numeric_argument(&pair.get_item(0)?)?,
+                    numeric_argument(&pair.get_item(1)?)?,
+                )))
+            },
+        )
+    });
+    Ok((native, roots))
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PySampleView>()
+}

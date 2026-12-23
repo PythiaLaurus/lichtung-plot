@@ -120,6 +120,14 @@ baseline or an interval endpoint. In a Q–Q plot without a line, a decreasing
 relation reverses the rank order while keeping equal observations in source
 order.
 
+A custom bar estimator receives the original sample unit. Its output may
+represent a different quantity, so only an explicit axis declaration supplies
+its unit. Convert the returned center and absolute interval together. Raw
+sample magnitudes do not train an axis for an arbitrary derived quantity.
+For measured samples, standard deviation and original-observation percentiles
+require a custom center declared in the observation unit. Bootstrap intervals
+are already in the coordinate system returned by the estimator.
+
 Stacked bars sum additive contributions. Convert readings of independent
 powers to a common linear unit before grouping or stacking them. A change
 of logarithmic reference can be affine while the readings remain levels:

@@ -20,7 +20,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     capture::{group_record, Capture},
-    codec::{choice, field, invalid, table, Codec, Encode},
+    codec::{choice, field, invalid, table, Codec, Encode, TryEncode, Writer},
     declaration::{BindingRequirement, BindingValueType, Group},
     resolve::Resolver,
 };
@@ -485,9 +485,9 @@ const ERROR_HIDDEN: &[grammar::Field] = &[grammar::custom("kind", true, |_| {
     grammar::literal("hidden")
 })];
 
-impl Encode for Summary {
-    fn encode(&self) -> Value {
-        match self {
+impl TryEncode for Summary {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
+        Ok(match self {
             Self::Mean => Value::from("mean"),
             Self::Median => Value::from("median"),
             Self::Sum => Value::from("sum"),
@@ -496,7 +496,12 @@ impl Encode for Summary {
                 fields.insert("quantile", q.encode());
                 fields.into()
             }
-        }
+            Self::Function(_) => {
+                return Err(invalid(
+                    "a sample summary function cannot be exported to a recipe",
+                ));
+            }
+        })
     }
 }
 
@@ -558,8 +563,8 @@ const ERROR_BOOTSTRAP: &[grammar::Field] = &[
     grammar::optional::<crate::data::ExactInteger>("seed"),
 ];
 
-impl Encode for ErrorBar {
-    fn encode(&self) -> Value {
+impl TryEncode for ErrorBar {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         let kind = match self.kind() {
             ErrorBarKind::Hidden => "hidden",
@@ -592,9 +597,14 @@ impl Encode for ErrorBar {
                 }
                 "confidence_interval"
             }
+            ErrorBarKind::Function(_) => {
+                return Err(invalid(
+                    "a sample interval function cannot be exported to a recipe",
+                ));
+            }
         };
         fields.insert("kind", Value::from(kind));
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -1026,10 +1036,20 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 put_bounds!(mode, bounds);
             }
             if let Some(statistic) = input.statistic() {
-                fields.insert("statistic", statistic.encode());
+                fields.insert(
+                    "statistic",
+                    statistic
+                        .try_encode(Some(context))
+                        .map_err(|e| e.with_prefix(&format!("{path}.samples.statistic")))?,
+                );
             }
             if let Some(error) = input.error_bar() {
-                fields.insert("error_bar", error.encode());
+                fields.insert(
+                    "error_bar",
+                    error
+                        .try_encode(Some(context))
+                        .map_err(|e| e.with_prefix(&format!("{path}.samples.error_bar")))?,
+                );
                 if let ErrorBarKind::ConfidenceInterval(interval) = error.kind() {
                     if let Some(units) = interval
                         .get_bootstrap()

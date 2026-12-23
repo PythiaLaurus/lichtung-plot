@@ -20,7 +20,7 @@ use crate::{
         LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
     },
     scales::{CategoricalColorScale, ContinuousColorScale},
-    stats::{Bandwidth, HistogramBins, HistogramStat, Kernel, RegressionBand, Summary},
+    stats::{Bandwidth, ErrorBar, HistogramBins, HistogramStat, Kernel, RegressionBand, Summary},
     text::{TextAlignment, TextLayout},
     NumericFormat, Output, Plot, Text, Theme,
 };
@@ -1019,7 +1019,7 @@ family_forward!(Bar, spacing(spacing: BarSpacing));
 family_forward!(HorizontalBar, spacing(spacing: BarSpacing));
 
 impl PlotAdapter<'_, kind::Bar> {
-    /// Select the built-in summary statistic for raw-sample cells.
+    /// Select the summary statistic for raw-sample cells.
     pub fn statistic(mut self, statistic: Summary) -> crate::Result<Self> {
         self.plot = self.plot.statistic(statistic)?;
         Ok(self)
@@ -1028,11 +1028,22 @@ impl PlotAdapter<'_, kind::Bar> {
     /// Borrow the configured sample statistic without preparing the plot.
     pub fn get_statistic(&self) -> Option<&Summary> {
         self.plot.get_statistic()
+    }
+
+    /// Replace only the sample error policy.
+    pub fn error_bar(mut self, policy: impl Into<ErrorBar>) -> crate::Result<Self> {
+        self.plot = self.plot.error_bar(policy)?;
+        Ok(self)
+    }
+
+    /// Borrow the sample error policy without computing intervals.
+    pub fn get_error_bar(&self) -> Option<&ErrorBar> {
+        self.plot.get_error_bar()
     }
 }
 
 impl PlotAdapter<'_, kind::HorizontalBar> {
-    /// Select the built-in summary statistic for raw-sample cells.
+    /// Select the summary statistic for raw-sample cells.
     pub fn statistic(mut self, statistic: Summary) -> crate::Result<Self> {
         self.plot = self.plot.statistic(statistic)?;
         Ok(self)
@@ -1041,6 +1052,17 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
     /// Borrow the configured sample statistic without preparing the plot.
     pub fn get_statistic(&self) -> Option<&Summary> {
         self.plot.get_statistic()
+    }
+
+    /// Replace only the sample error policy.
+    pub fn error_bar(mut self, policy: impl Into<ErrorBar>) -> crate::Result<Self> {
+        self.plot = self.plot.error_bar(policy)?;
+        Ok(self)
+    }
+
+    /// Borrow the sample error policy without computing intervals.
+    pub fn get_error_bar(&self) -> Option<&ErrorBar> {
+        self.plot.get_error_bar()
     }
 }
 family_forward!(Histogram, bins(bins: HistogramBins));

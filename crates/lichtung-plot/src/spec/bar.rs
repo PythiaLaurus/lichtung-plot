@@ -1,7 +1,7 @@
 //! Typed ordinary-bar inputs and generated error-bar specifications.
 
 use super::estimate::Bounds;
-use crate::stats::Summary;
+use crate::stats::{IntervalFunction, SampleView, Summary};
 use crate::{CategoryValues, Error, NumericValues};
 
 const DEFAULT_LEVEL: f64 = 0.95;
@@ -93,6 +93,15 @@ impl BarInput {
         matches!(self.source, BarSource::Intervals { .. })
     }
 
+    pub(crate) const fn custom_summary(&self) -> bool {
+        matches!(self.statistic(), Some(Summary::Function(_)))
+    }
+
+    /// A callback can change the physical quantity (e.g. length to variance).
+    pub(crate) fn position_column(&self) -> Option<&NumericValues> {
+        (!self.custom_summary()).then(|| self.values())
+    }
+
     pub(crate) const fn values(&self) -> &NumericValues {
         match &self.source {
             BarSource::Samples { values, .. }
@@ -147,7 +156,7 @@ impl BarSamples {
         self
     }
 
-    /// Select the built-in summary statistic computed from each sample cell.
+    /// Select the summary statistic computed from each sample cell.
     #[must_use]
     pub fn statistic(mut self, statistic: Summary) -> Self {
         self.statistic = statistic;
@@ -171,13 +180,22 @@ impl From<BarSamples> for BarInput {
 #[derive(Debug, Clone)]
 pub struct ErrorBar(pub(crate) ErrorBarKind);
 
+/// The selected sample error policy, available without running the statistic.
 #[derive(Debug, Clone)]
-pub(crate) enum ErrorBarKind {
+#[non_exhaustive]
+pub enum ErrorBarKind {
+    /// No interval is requested.
     Hidden,
+    /// Observed sample spread around the selected estimate.
     StandardDeviation(StandardDeviation),
+    /// Central percentiles of the original observations.
     PercentileInterval(PercentileInterval),
+    /// Standard error of the mean.
     StandardError(StandardError),
+    /// Confidence interval for the selected estimate.
     ConfidenceInterval(ConfidenceInterval),
+    /// Absolute endpoints supplied by an observation-cell callback.
+    Function(IntervalFunction),
 }
 
 impl ErrorBar {
@@ -185,6 +203,25 @@ impl ErrorBar {
     #[must_use]
     pub const fn hidden() -> Self {
         Self(ErrorBarKind::Hidden)
+    }
+
+    /// Generate intervals with a process-internal callback over each cell.
+    ///
+    /// The callback receives the cell's observations and its already-computed
+    /// center estimate, and returns finite ordered absolute endpoints or `None`
+    /// to draw no interval for that cell. It is recomputed for every cell.
+    #[must_use]
+    pub fn function<F>(function: F) -> Self
+    where
+        F: Fn(&SampleView<'_>) -> Result<Option<(f64, f64)>, Error>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self(ErrorBarKind::Function(IntervalFunction(
+            std::sync::Arc::new(function),
+        )))
     }
 
     /// Configure sample standard-deviation error bars with scale one.
@@ -216,7 +253,9 @@ impl ErrorBar {
         }
     }
 
-    pub(crate) const fn kind(&self) -> &ErrorBarKind {
+    /// Inspect the selected policy without evaluating any callbacks.
+    #[must_use]
+    pub const fn kind(&self) -> &ErrorBarKind {
         &self.0
     }
 }

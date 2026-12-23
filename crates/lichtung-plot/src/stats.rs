@@ -20,8 +20,8 @@ pub use results::{
     BinField, CountPointsField, DensityField, FitField, RenderWithResults, ScientificResult,
     ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
 };
-pub(crate) use summary::stable_sum;
-pub use summary::Summary;
+pub(crate) use summary::{stable_sum, SampleRows};
+pub use summary::{IntervalFunction, SampleView, Summary, SummaryFunction};
 
 pub(crate) fn student_t_critical_975(df: usize) -> Result<f64, &'static str> {
     student_t_critical(df, 0.95)
@@ -49,8 +49,8 @@ pub(crate) fn student_t_critical(df: usize, level: f64) -> Result<f64, &'static 
 }
 
 pub use crate::spec::{
-    Bootstrap, ConfidenceInterval, ErrorBar, HistogramBins, HistogramStat, PercentileInterval,
-    RegressionBand, StandardDeviation, StandardError,
+    Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind, HistogramBins, HistogramStat,
+    PercentileInterval, RegressionBand, StandardDeviation, StandardError,
 };
 
 pub use crate::plots::regression::result::{

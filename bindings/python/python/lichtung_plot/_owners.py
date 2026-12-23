@@ -77,7 +77,7 @@ from .style import (
 from ._panel_options import prepare as _prepare_panel_options
 from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
-from .stats import Bandwidth, Kernel, Stat
+from .stats import Bandwidth, Kernel, SampleView, Stat
 from ._native import (
     AxisInterval,
     AxisRef,
@@ -369,10 +369,11 @@ _Endpoints: TypeAlias = (
 )
 _ErrorBar: TypeAlias = (
     StandardDeviation | StandardError | PercentileInterval | ConfidenceInterval
-    | Literal["hidden"]
+    | Literal["hidden"] | Callable[[SampleView], tuple[float, float] | None]
 )
 _BarStatistic: TypeAlias = (
     Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
+    | Callable[[SampleView], float]
 )
 _KernelName: TypeAlias = Literal["gaussian", "epanechnikov", "triangular", "uniform"]
 _KernelInput: TypeAlias = _KernelName | Kernel
@@ -3566,6 +3567,15 @@ class Bar(
         self._owner.spacing(spacing)
         return self
 
+    def error_bar(self, policy: _ErrorBar) -> Bar:
+        """Set the error policy for observed samples."""
+        self._owner.error_bar(policy)
+        return self
+
+    def get_error_bar(self) -> _ErrorBar | None:
+        """Read the current policy without computing any estimates."""
+        return cast(_ErrorBar | None, self._owner.get_error_bar())
+
     def statistic(self, statistic: _BarStatistic) -> Bar:
         self._owner.statistic(statistic)
         return self
@@ -3586,6 +3596,15 @@ class HorizontalBar(
     def spacing(self, spacing: Literal["comfort", "compact"]) -> HorizontalBar:
         self._owner.spacing(spacing)
         return self
+
+    def error_bar(self, policy: _ErrorBar) -> HorizontalBar:
+        """Set the error policy for observed samples."""
+        self._owner.error_bar(policy)
+        return self
+
+    def get_error_bar(self) -> _ErrorBar | None:
+        """Read the current policy without computing any estimates."""
+        return cast(_ErrorBar | None, self._owner.get_error_bar())
 
     def statistic(self, statistic: _BarStatistic) -> HorizontalBar:
         self._owner.statistic(statistic)

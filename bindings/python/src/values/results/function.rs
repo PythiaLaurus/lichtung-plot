@@ -189,7 +189,7 @@ impl PyStat {
 
 #[pyclass(name = "StatGroup", module = "lichtung_plot.stats", frozen)]
 struct PyStatGroup {
-    group: callbacks::ScopedGroup,
+    group: callbacks::ScopedView<StatGroup>,
 }
 
 pub(crate) fn call(
@@ -198,7 +198,7 @@ pub(crate) fn call(
 ) -> PyResult<lichtung_plot::stats::StatResult> {
     let live = Arc::new(group.clone());
     let view = PyStatGroup {
-        group: callbacks::ScopedGroup::new(&live)?,
+        group: callbacks::ScopedView::new(&live, "statistical group")?,
     };
     let result = callable.call1((view,))?;
     Ok(result.cast::<PyStatResult>()?.get().native.clone())

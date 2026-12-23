@@ -90,6 +90,19 @@ Rust 中把 `BindingSelector::index(-1)` 传给 `BindingSource::schema` 和
   bootstrap 区间（默认重采样 1,000 次、种子 0）。用
   `ErrorBar::confidence_interval()` 可选择置信水平，以及 Student-t 区间或带
   显式种子和重采样次数的确定性 bootstrap。
+- 要显示中位数和观测全距，Python 可先 `from statistics import median`，再写
+  `bar(category=["A"]*3, samples=[1., 7., 4.], statistic=median, error_bar=lambda g: (min(g), max(g)))`，
+  得到中心 4、绝对端点 1 和 7。Rust 可搭配 `Summary::Median` 与
+  `ErrorBar::function(|g| Ok(Some((quantile(g.values(), 0.)?, quantile(g.values(), 1.)?))))`
+  自定义区间，`quantile` 从 `lichtung_plot::stats::distribution` 导入。用
+  `Summary::function` 可自定义中心。返回 `None`（Rust 为 `Ok(None)`）表示该单元没有区间，两端相等表示零宽。
+- 回调按输入顺序读取本单元的观测。Python 的 `SampleView` 是数值序列，可读
+  `values`、原槽 `slots`、可选的 `row_ids` 和 `sampling_units`、类别 `category`、
+  系列 `series` 及输入单位 `unit`。区间函数还可读同次中心 `estimate`。需要留用的值
+  应在本次调用中复制。bootstrap 每轮都用抽到的观测重新计算中心，重复抽到的行保留
+  对应身份。自定义函数可能改变量的种类，请用 `y_unit`（水平柱用 `x_unit`）声明输出单位。
+  `get_statistic()` 和 `get_error_bar()` 可直接读取策略，无须执行函数。
+  若要保存可移植的配方，可将算出的中心和端点作为给定值传入。
 - `BarInput::estimates` 每个单元接收一个估计值。使用
   `estimates_with_error_bars` 时，给定的 `Bounds` 必须包含该估计值（可等于
   端点）。

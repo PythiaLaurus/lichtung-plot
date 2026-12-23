@@ -659,7 +659,7 @@ macro_rules! bar {
         pub(crate) fn $function(
             data: Option<&Bound<'_, PyAny>>,
             args: $args<'_, '_>,
-        ) -> PyResult<Prepared<kind::$kind>> {
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
             required(&[("category", args.category)])?;
             let samples = present(args.samples, args.unset);
             if samples == present(args.estimate, args.unset) {
@@ -701,16 +701,14 @@ macro_rules! bar {
             }
             let value = if samples { args.samples } else { args.estimate };
             required(&[("value", value)])?;
-            let policy = if policy {
-                Some(crate::values::error_bar(args.error_bar)?)
-            } else {
-                None
-            };
-            let statistic = if statistic_present {
-                Some(crate::values::summary(args.statistic)?)
-            } else {
-                None
-            };
+            let (policy,interval)=if policy{
+                let (value,roots)=crate::values::error_bar(args.error_bar)?;
+                (Some(value),roots)
+            }else{(None,Vec::new())};
+            let (statistic,summary)=if statistic_present{
+                let (value,roots)=crate::values::summary(args.statistic)?;
+                (Some(value),roots)
+            }else{(None,Vec::new())};
             let mut values = vec![args.category, value];
             if intervals {
                 values.extend([lo, hi]);
@@ -844,7 +842,7 @@ macro_rules! bar {
             if let Some(source) = &source {
                 source.verify()?;
             }
-            Ok(finish(config, roots, aliases))
+            Ok(super::InitialPlot{prepared:finish(config, roots, aliases),summary,interval})
         }
     };
 }

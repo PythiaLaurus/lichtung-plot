@@ -516,6 +516,24 @@ pub(crate) fn try_direct_temporal_axis(
     columns::try_temporal_axis(None, value, role, 1, &mut roots, &mut aliases)
 }
 
+/// Constructor-only callback pins travel with the first native declaration.
+/// Subsequent input transactions leave independent policy slots unchanged.
+pub(crate) struct InitialPlot<K: kind::Marker> {
+    pub(crate) prepared: Prepared<K>,
+    pub(crate) summary: crate::callbacks::CallbackRoots,
+    pub(crate) interval: crate::callbacks::CallbackRoots,
+}
+
+impl<K: kind::Marker> From<Prepared<K>> for InitialPlot<K> {
+    fn from(prepared: Prepared<K>) -> Self {
+        Self {
+            prepared,
+            summary: Vec::new(),
+            interval: Vec::new(),
+        }
+    }
+}
+
 pub(crate) struct Prepared<K: kind::Marker> {
     pub(crate) config: Config<K>,
     pub(crate) roots: InputRoots,

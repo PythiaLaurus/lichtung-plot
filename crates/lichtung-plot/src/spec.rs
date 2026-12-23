@@ -12,10 +12,10 @@ mod output;
 pub(crate) mod ticks;
 
 pub use bar::{
-    BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, PercentileInterval,
-    StandardDeviation, StandardError,
+    BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind,
+    PercentileInterval, StandardDeviation, StandardError,
 };
-pub(crate) use bar::{BarSource, ConfidenceIntervalAlgorithm, ErrorBarKind};
+pub(crate) use bar::{BarSource, ConfidenceIntervalAlgorithm};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
