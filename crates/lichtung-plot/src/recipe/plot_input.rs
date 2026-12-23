@@ -335,6 +335,23 @@ pub(crate) fn read(
             } else {
                 None
             };
+            let weight_kind =
+                match field::<String>(group.fields, "weight_kind", Some("case".into()))?.as_str() {
+                    "frequency" => crate::stats::WeightKind::Frequency,
+                    "case" => crate::stats::WeightKind::Case,
+                    _ => return Err(invalid("bar weight_kind must be case or frequency")),
+                };
+            let weights = group.optional(
+                "weights",
+                if weight_kind == crate::stats::WeightKind::Frequency {
+                    BindingValueType::Frequency
+                } else {
+                    Numeric
+                },
+            )?;
+            if weights.is_none() && group.fields.contains_key("weight_kind") {
+                return Err(invalid("bar weight_kind requires weights"));
+            }
             let units = group.optional("units", Category)?;
             Ok(Box::new(move |resolver| {
                 let values = value.numeric(resolver)?;
@@ -356,7 +373,22 @@ pub(crate) fn read(
                     if let Some(statistic) = statistic {
                         samples = samples.statistic(statistic);
                     }
-                    samples.into()
+                    let mut input: BarInput = samples.into();
+                    if let Some(w) = weights {
+                        let data = if weight_kind == crate::stats::WeightKind::Frequency {
+                            crate::stats::FitWeights::Frequency(
+                                resolver
+                                    .integer(&w.reference)
+                                    .map_err(|error| w.context(error))?,
+                            )
+                        } else {
+                            crate::stats::FitWeights::Numeric(w.numeric(resolver)?)
+                        };
+                        input
+                            .set_weights(Some((data, weight_kind)), None)
+                            .map_err(|error| w.context(error))?;
+                    }
+                    input
                 } else if let Some((lower, upper)) = bounds {
                     if independent {
                         BarInput::estimates_with_intervals(
@@ -1034,6 +1066,19 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!(mode, "value", input.values(), numeric);
             if let Some(bounds) = input.bounds() {
                 put_bounds!(mode, bounds);
+            }
+            if let Some(weights) = input.weights() {
+                let kind = match weights {
+                    crate::stats::FitWeights::Numeric(values) => {
+                        put!(mode, "weights", values, numeric);
+                        "case"
+                    }
+                    crate::stats::FitWeights::Frequency(values) => {
+                        put!(mode, "weights", values, integer);
+                        "frequency"
+                    }
+                };
+                fields.insert("weight_kind", Value::from(kind));
             }
             if let Some(statistic) = input.statistic() {
                 fields.insert(

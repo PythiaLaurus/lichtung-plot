@@ -416,6 +416,13 @@ def role_boundaries(
     plot.point_alpha(frame)  # type: ignore[call-overload]
     from lichtung_plot.stats import SampleView
     sample_bar = bar(frame, category="category", samples="value", statistic="median")
+    assert_type(sample_bar.weights("n", kind="frequency"), Bar)
+    assert_type(sample_bar.weights(None), Bar)
+    assert_type(sample_bar.weights([1, 2], kind="frequency"), Bar)
+    assert_type(sample_bar.get_weight_kind(), Literal["case", "frequency"] | None)
+    sample_bar.weights([0.5, 1.0], kind="frequency")  # type: ignore[call-overload]
+    bar(frame, category="category", samples="value", weight_kind="frequency")  # type: ignore[call-overload]
+    assert_type(bar(frame, category="category", samples="value", weights="n", weight_kind="frequency"), Bar)
     assert_type(sample_bar.statistic(median), Bar)
     assert_type(sample_bar.error_bar(lambda g: (min(g), max(g))), Bar)
     assert_type(sample_bar.statistic(lambda g: g.values[0] + g[-1]), Bar)
@@ -500,6 +507,7 @@ def round7_contracts(
         "key",
         "column_index",
         "boolean",
+        "frequency",
         "record_id",
         "numeric_variables",
         "rgba8",

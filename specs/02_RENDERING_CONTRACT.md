@@ -153,6 +153,29 @@ retain separate supplied sum semantics. Recipe `input.samples` optionally stores
 `statistic` as `"mean"`, `"median"`, `"sum"`, or `{quantile=...}` (omitted
 defaults to mean).
 
+- Bind weights in the original sample domain. In each observed cell, compute
+  weighted sum as Σwv and mean as Σwv/Σw. Weighted quantiles use the first
+  positive-mass value whose cumulative mass reaches the requested fraction
+  of the total. The zero quantile selects the minimum positive-mass value.
+  Unweighted quantiles retain type 7. A denominator must be positive.
+  `SummaryField::N` counts source rows, including zero weights;
+  `SummaryField::WeightSum` reports total mass or the exact integer frequency.
+  Original members and callback rows include zero weights.
+- Frequency SD and mean SE use the repeated sample and an exact count.
+  Case weights have no inferred degrees of freedom. Resample positive cases
+  with their masses, or sample individual occurrences with frequency one,
+  retaining original slots, IDs and sampling units. When units are supplied,
+  draw units first and sample within each drawn unit. A single active unit
+  yields no bootstrap interval. Check the weighted population size against
+  1,000,000 occurrences and the population times resamples against 100,000,000
+  before expanding it. The same caps apply to each actual draw and the
+  cumulative drawn length when sampling unequal units. Student-t intervals
+  use exact frequency minus one for the degrees of freedom. At 8,192 or
+  more degrees of freedom use the Cornish–Fisher expansion through the
+  fourth power of the reciprocal degrees of freedom.
+  Custom centers receive original values and aligned
+  weights; the author decides how to combine them.
+
 `Summary::function` receives each observed cell in source order and must return
 one finite estimate. `ErrorBar::function` receives that cell and its estimate,
 including for singletons. It returns finite ordered absolute endpoints, which

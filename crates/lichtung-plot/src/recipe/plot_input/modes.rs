@@ -202,6 +202,11 @@ const DUMBBELL: &[Field] = &[
 const BAR_SAMPLES: &[Field] = &[
     category("category", true),
     numeric("value", true),
+    numeric("weights", false),
+    custom("weight_kind", false, |_| {
+        grammar::choices(&["case", "frequency"])
+    })
+    .example(Example::Literal(r#""case""#)),
     optional::<Summary>("statistic").example(Example::Literal(r#""median""#)),
     optional::<ErrorBar>("error_bar").example(Example::Literal(
         r#"{kind="confidence_interval",algorithm="bootstrap",resamples=1000,seed=0}"#,
@@ -417,6 +422,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
                     "then":{"required":[kind],"properties":{(kind):{"const":"instant"}}}
                 }));
             }
+        }
+        if shape["properties"].get("weight_kind").is_some(){
+            shape=grammar::with(shape,json!({"dependentRequired":{"weight_kind":["weights"]}}));
         }
         if kind==PlotKind::Beeswarm {
             shape=grammar::with(shape,json!({"not":{"required":["color","fixed_color"],"properties":{"fixed_color":{"not":{"const":false}}}}}));

@@ -362,6 +362,9 @@ macro_rules! prepare_capability {
     (Group, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Density, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
+    (SampleWeights, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [Bar, HorizontalBar], $config => $body)
+    };
     (Series, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud], $config => $body)
     };
@@ -1605,6 +1608,11 @@ owner_api! {
         fn x_labels(labels: &Bound<'_, PyAny>): Heatmap => input::x_labels(config, roots, labels);
         fn y_labels(labels: &Bound<'_, PyAny>): Heatmap => input::y_labels(config, roots, labels);
 
+        fn sample_weights(values: &Bound<'_, PyAny>, kind: &str): SampleWeights =>
+            input::panel::sample_weights(config,roots,values,kind,|plot,binding| match binding{
+                Some((values,kind))=>plot.weights(values,kind),
+                None=>plot.clear_weights(),
+            });
         fn highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::highlight_cells(config, roots, values);
         fn display_mask(values: &Bound<'_, PyAny>): Heatmap => input::display_mask(config, roots, values);
         fn annotation_values(values: &Bound<'_, PyAny>): Heatmap => input::annotation_values(config, roots, values);
@@ -4378,6 +4386,20 @@ owner_api! {
         })
     }
 
+    fn get_sample_weights(&self,py:Python<'_>)->PyResult<Option<Py<PyAny>>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let weights=match native.as_ref(){
+            NativePlot::Bar(config)=>config.native.get_weights(),
+            NativePlot::HorizontalBar(config)=>config.native.get_weights(),
+            _=>return Err(PyTypeError::new_err("sample weights require an ordinary bar plot")),
+        };
+        match weights{
+            None=>Ok(None),
+            Some(core::stats::FitWeights::Frequency(w))=>Ok(Some(Py::new(py,values::data::PyIntegerValues{native:w.clone()})?.into_any())),
+            Some(core::stats::FitWeights::Numeric(w))=>Ok(Some(Py::new(py,values::data::PyNumericValues{native:w.clone()})?.into_any())),
+            _=>Err(PyTypeError::new_err("unsupported weight type")),
+        }
+    }
     fn statistic(slf: &Bound<'_, Self>, statistic: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
             let (statistic, roots) = crate::values::summary(statistic)?;

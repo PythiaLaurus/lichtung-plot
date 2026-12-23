@@ -472,7 +472,7 @@ class PanelDraw:
     ) -> PanelDraw:
         if not callable(f):
             raise TypeError("panel draw must be callable")
-        fields = []
+        fields: list[tuple[str, str, object]] = []
         for kind, group in (("numeric", numeric), ("category", category),
                             ("boolean", boolean), ("id", id),
                             ("text_values", text_values),

@@ -143,9 +143,9 @@ impl PyBindingRequirement {
     fn value_type(&self) -> PyResult<&'static str> {
         use lichtung_plot::recipe::BindingValueType::{
             Asset, Boolean, Category, CellValue, ColumnIndex, EstimateStatus, FacetCells,
-            FormulaBox, Frozen, Key, Native, Numeric, NumericVariables, Path2D, RaincloudGeometry,
-            RecordId, Rgba8, SignificanceMarks, SignificanceTargets, TableColumn, TableColumns,
-            TableRows, TextValues,
+            FormulaBox, Frequency, Frozen, Key, Native, Numeric, NumericVariables, Path2D,
+            RaincloudGeometry, RecordId, Rgba8, SignificanceMarks, SignificanceTargets,
+            TableColumn, TableColumns, TableRows, TextValues,
         };
         Ok(match self.native.value_type() {
             Numeric => "numeric",
@@ -162,6 +162,7 @@ impl PyBindingRequirement {
             FacetCells => "facet_cells",
             Boolean => "boolean",
             RecordId => "record_id",
+            Frequency => "frequency",
             EstimateStatus => "estimate_status",
             NumericVariables => "numeric_variables",
             Rgba8 => "rgba8",

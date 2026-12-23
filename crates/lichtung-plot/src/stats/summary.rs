@@ -17,6 +17,7 @@ use crate::Error;
 /// An ID can occur repeatedly in a resample, so this is not a SourceRows map.
 #[derive(Debug)]
 pub(crate) struct SampleRows {
+    pub(crate) weights: Option<super::FitWeights>,
     pub(crate) slots: Vec<usize>,
     pub(crate) ids: Option<Vec<usize>>,
     pub(crate) units: Option<Vec<RawKey>>,
@@ -26,6 +27,11 @@ impl SampleRows {
     pub(crate) fn select(&self, indices: &[usize]) -> Result<Self, Error> {
         use crate::data::source::collect_source;
         Ok(Self {
+            weights: self
+                .weights
+                .as_ref()
+                .map(|w| w.select(indices))
+                .transpose()?,
             slots: collect_source(indices.iter().map(|&i| Ok(self.slots[i])))?,
             ids: self
                 .ids
@@ -65,6 +71,14 @@ impl<'a> SampleView<'a> {
     /// Explicit observation IDs, if bound.
     pub fn row_ids(&self) -> Option<&'a [usize]> {
         self.rows.ids.as_deref()
+    }
+    /// Unmodified aligned case weights or exact frequencies for this sample.
+    pub const fn weights(&self) -> Option<&'a super::FitWeights> {
+        self.rows.weights.as_ref()
+    }
+    /// Interpretation of the bound sample weights.
+    pub fn weight_kind(&self) -> Option<super::WeightKind> {
+        self.weights().map(super::FitWeights::sample_kind)
     }
     /// Independent sampling-unit keys for clustered bootstrap sampling.
     pub fn sampling_units(&self) -> Option<&'a [RawKey]> {
@@ -193,7 +207,13 @@ impl Summary {
     pub(crate) fn apply(&self, view: &SampleView<'_>) -> Result<f64, Error> {
         let value = match self {
             Self::Function(function) => call(function.0.as_ref(), view)?,
-            built_in => built_in.reduce(view.values())?,
+            built_in => {
+                built_in.validate()?;
+                match view.weights() {
+                    Some(weights) => weights.center(view.values(), built_in)?,
+                    None => built_in.reduce(view.values())?,
+                }
+            }
         };
         if value.is_finite() {
             Ok(value)

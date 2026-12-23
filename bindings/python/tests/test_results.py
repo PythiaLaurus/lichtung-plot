@@ -261,6 +261,36 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     with pytest.raises(RuntimeError, match="no longer active"):
         len(draws[-1])
 
+    # Repeated occurrences follow the selected sampling unit and source ID.
+    weights = (2, 0, 1, 0, 3, 0, 0)
+    observed = []
+
+    def weighted_draw(sample):
+        assert sample.weight_kind == "frequency"
+        assert sample.weights == (weights if not observed else (1,) * len(sample))
+        if observed:
+            assert all(weights[i] for i in sample.slots)
+        observed.append(sample.slots)
+        return read_draw(sample)
+
+    weighted = custom.weights(weights, kind="frequency").statistic(weighted_draw)
+    limits(weighted.stat_result(panel=panel))
+    assert len(observed) == 1 + interval.bootstrap.resamples
+    large = 2**53 + 1
+    original = weighted.data(R.WEIGHTS)
+    weighted.error_bar("hidden").statistic("median").weights(
+        [large - 1, 0, 0, 0, 0, 0, large], kind="frequency")
+    result = weighted.stat_result(panel=panel)
+    assert result.values(F.ESTIMATE)[0] == 20.
+    assert result.values(F.WEIGHT_SUM)[0] == 2 * large - 1
+    with pytest.raises(lp.DataError, match="no longer bound"):
+        weighted.data(original.info.reference)
+    assert tuple(original) == weights
+    assert result.values(F.N)[0] == len(ids)
+    with pytest.raises(lp.DataError, match="row ID 103"):
+        weighted.weights([1, -1, 0, 0, 0, 0, 0], kind="frequency")
+    assert weighted.data(R.WEIGHTS)[-1] == large
+
     first, second, third = 2**80 + 1, ("subject", 2), 3
     data = pd.DataFrame({"x": [0., 1.], first: [1., 2.], second: [3., 4.], third: [5., 6.]})
 

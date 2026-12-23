@@ -2747,6 +2747,52 @@ impl Plot<crate::kind::Line> {
     }
 }
 
+macro_rules! sample_weights {
+    ($kind:ident) => {
+        impl Plot<crate::kind::$kind> {
+            /// Bind relative case weights or exact observation multiplicities.
+            pub fn weights(
+                mut self,
+                values: impl Into<crate::stats::FitWeights>,
+                kind: crate::stats::WeightKind,
+            ) -> crate::Result<Self> {
+                let rows = self.description.configured_source_rows()?.cloned();
+                self.sample_input_mut()
+                    .set_weights(Some((values.into(), kind)), rows.as_ref())?;
+                self.description.renew_role(DataRole::Weights);
+                Ok(self)
+            }
+            /// Return to unweighted sample reductions.
+            pub fn clear_weights(mut self) -> crate::Result<Self> {
+                self.sample_input_mut().set_weights(None, None)?;
+                self.description.renew_role(DataRole::Weights);
+                Ok(self)
+            }
+            /// Borrow the original weights without computing an estimate.
+            #[must_use]
+            pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+                self.description.bar_input()?.weights()
+            }
+            /// Interpretation of the sample weights, if present.
+            #[must_use]
+            pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+                self.get_weights()
+                    .map(crate::stats::FitWeights::sample_kind)
+            }
+            fn sample_input_mut(&mut self) -> &mut crate::plots::BarInput {
+                let payload = self.description.payload_mut();
+                let PlotInput::$kind { input, .. } = std::sync::Arc::make_mut(&mut payload.input)
+                else {
+                    unreachable!("ordinary bar input")
+                };
+                input
+            }
+        }
+    };
+}
+sample_weights!(Bar);
+sample_weights!(HorizontalBar);
+
 fn bar_sample_policies(
     description: &mut super::PlotDescription,
 ) -> crate::Result<(&mut crate::stats::Summary, &mut crate::stats::ErrorBar)> {

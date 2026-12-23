@@ -357,7 +357,7 @@ impl PanelRecipe {
                     (Column::Numeric(_), Type::Numeric)
                     | (Column::Category(_), Type::Category | Type::EstimateStatus)
                     | (Column::Boolean(_), Type::Boolean)
-                    | (Column::Integer(_), Type::RecordId)
+                    | (Column::Integer(_), Type::RecordId | Type::Frequency)
                     | (Column::TextValues(_), Type::TextValues) => Ok(()),
                     (column, Type::Key)
                         if !matches!(column, Column::TextValues(_) | Column::EstimateStatus(_)) =>
@@ -428,6 +428,7 @@ fn check_selection(
         | Type::TextValues
         | Type::EstimateStatus
         | Type::RecordId
+        | Type::Frequency
             if !vector => {}
         Type::NumericVariables
             if !vector

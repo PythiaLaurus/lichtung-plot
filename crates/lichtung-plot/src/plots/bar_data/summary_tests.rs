@@ -141,6 +141,7 @@ fn bootstrap_recomputes_selected_statistic_in_both_sampling_paths() -> Result<()
 #[test]
 fn recipe_round_trip_reads_and_encodes_summary_statistics() -> Result<(), Error> {
     use crate::recipe::{Bindings, Recipe, RecipeFigure};
+    use crate::{data::IntegerValues, stats::WeightKind};
 
     let category = CategoryValues::new("category", ["a", "a", "a", "a"])?;
     let values = NumericValues::new("value", [1., 2., 10., 20.]);
@@ -165,6 +166,33 @@ fn recipe_round_trip_reads_and_encodes_summary_statistics() -> Result<(), Error>
     };
     assert_eq!(rebuilt.get_statistic(), Some(&Summary::Quantile(0.25)));
     assert_eq!(estimate(&rebuilt)?, 3.5);
+
+    // An exact frequency binding changes the quantile rule, and a new
+    // column must be read again when the recipe is rebuilt.
+    let n = (1_u64 << 53) + 1;
+    let weights = IntegerValues::new("weights", [1_u64, 1, 1, 1].map(Into::into))?;
+    let weighted = plot.weights(weights, WeightKind::Frequency)?;
+    assert_eq!(estimate(&weighted)?, 1.);
+    weighted.recipe(&path)?;
+    let replacement_weights = IntegerValues::new("weights", [0, 0, n, 0].map(Into::into))?;
+    let bindings = bindings.bind("weights", &replacement_weights)?;
+    let RecipeFigure::Bar(rebuilt) = Recipe::read(&path)?.build_with(&bindings)? else {
+        panic!("expected weighted bar")
+    };
+    assert_eq!(estimate(&rebuilt)?, 10.);
+    assert_eq!(
+        rebuilt.get_weights().unwrap().get_frequency(),
+        Some(&replacement_weights)
+    );
+    let r = rebuilt.stat_result()?;
+    let DataPayload::Integer(total) = r.values(SummaryField::WeightSum)? else {
+        panic!("expected exact frequency")
+    };
+    assert_eq!(total.get(0).flatten(), Some(&n.into()));
+    assert!(rebuilt
+        .error_bar(ErrorBar::confidence_interval())?
+        .stat_result()
+        .is_err());
     Ok(())
 }
 
@@ -188,6 +216,7 @@ fn custom_interval_reads_the_one_observed_center_and_preserves_zero_width() -> R
         }))
         .into();
     let rows = SampleRows {
+        weights: None,
         slots: vec![11, 16, 18],
         ids: Some(vec![90, 50, 7]),
         units: None,
@@ -224,6 +253,7 @@ fn resampled_observations_keep_their_actual_slots_units_and_ids() -> Result<(), 
     };
     let values = [90., 10., 10., 80.];
     let rows = SampleRows {
+        weights: None,
         slots: vec![2, 3, 5, 7],
         ids: Some(vec![41, 7, 90, 12]),
         units: Some(vec!["b".into(), "a".into(), "b".into(), "b".into()]),

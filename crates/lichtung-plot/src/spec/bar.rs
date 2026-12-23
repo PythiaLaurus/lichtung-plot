@@ -17,6 +17,7 @@ pub struct BarInput {
 #[derive(Debug, Clone)]
 pub(crate) enum BarSource {
     Samples {
+        weights: Option<std::sync::Arc<crate::stats::FitWeights>>,
         values: NumericValues,
         error_bar: ErrorBar,
         statistic: Summary,
@@ -135,6 +136,36 @@ impl BarInput {
         }
     }
 
+    pub(crate) fn weights(&self) -> Option<&crate::stats::FitWeights> {
+        match &self.source {
+            BarSource::Samples { weights, .. } => weights.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_weights(
+        &mut self,
+        binding: Option<(crate::stats::FitWeights, crate::stats::WeightKind)>,
+        rows: Option<&crate::data::SourceRows>,
+    ) -> crate::Result<()> {
+        let BarSource::Samples {
+            weights, values, ..
+        } = &mut self.source
+        else {
+            return Err(Error::Data("weights require raw bar samples".into()));
+        };
+        *weights = if let Some((column, kind)) = binding {
+            if kind == crate::stats::WeightKind::Precision {
+                return Err(Error::Data("bar samples accept case or frequency weights; precision requires a fitted model".into()));
+            }
+            column.validate(kind, values.len(), rows)?;
+            Some(crate::data::source::source_arc(column)?)
+        } else {
+            None
+        };
+        Ok(())
+    }
+
     pub(crate) const fn is_samples(&self) -> bool {
         matches!(&self.source, BarSource::Samples { .. })
     }
@@ -168,6 +199,7 @@ impl From<BarSamples> for BarInput {
     fn from(samples: BarSamples) -> Self {
         Self {
             source: BarSource::Samples {
+                weights: None,
                 values: samples.values,
                 error_bar: samples.error_bar,
                 statistic: samples.statistic,

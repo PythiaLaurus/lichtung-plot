@@ -534,9 +534,24 @@ impl BindingInput for RawKeyValues {
 
 impl BindingInput for &crate::data::IntegerValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
+        BindingObject::integer(self)
+    }
+}
+
+impl BindingInput for crate::data::IntegerValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        BindingObject::integer(self)
+    }
+}
+
+impl BindingObject<'_> {
+    #[doc(hidden)]
+    pub fn integer(column: &crate::data::IntegerValues) -> Result<Self> {
         let values = RawKeyValues::nullable(
-            self.name(),
-            self.iter().map(|value| value.cloned().map(RawKey::Integer)),
+            column.name(),
+            column
+                .iter()
+                .map(|value| value.cloned().map(RawKey::Integer)),
         )?;
         Ok(BindingObject::typed_keys(
             values,
@@ -2056,11 +2071,15 @@ impl Column {
         // An ID field is not an observation map: nulls, repeated keys, negative
         // and arbitrary precision integers remain valid until a consumer says otherwise.
         let values = match self {
-            Self::Keys { values, .. } => collect_source(values.iter().map(|key| match key {
-                None => Ok(None),
-                Some(RawKey::Integer(value)) => Ok(Some(value.clone())),
-                _ => Err(invalid("ID field requires exact integers")),
-            }))?,
+            Self::Keys { values, .. } => {
+                collect_source(values.iter().enumerate().map(|(slot, key)| match key {
+                    None => Ok(None),
+                    Some(RawKey::Integer(value)) => Ok(Some(value.clone())),
+                    Some(other) => Err(invalid(format!(
+                        "{name} requires exact integers; got {other:?} at slot {slot}"
+                    ))),
+                }))?
+            }
             Self::Text { values, dtype, .. }
                 if !matches!(
                     dtype,
@@ -2078,7 +2097,7 @@ impl Column {
             Self::Integer(values) => {
                 return IntegerValues::nullable(name, values.iter().map(Option::<&_>::cloned))
             }
-            _ => return Err(invalid("ID field requires an exact integer source")),
+            _ => return Err(invalid(format!("{name} requires an exact integer source"))),
         };
         IntegerValues::nullable(name, values)
     }

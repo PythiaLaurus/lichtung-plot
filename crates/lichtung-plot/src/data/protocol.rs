@@ -419,6 +419,18 @@ impl DataComponentInfo {
         info
     }
 
+    pub(crate) fn integer(path: Vec<ComponentPathPart>, values: &super::IntegerValues) -> Self {
+        Self::vector(
+            path,
+            Some(values.name()),
+            DataValueType::Integer,
+            values.vector_source(),
+            values.field_key(),
+            values.len(),
+            true,
+            values.iter().any(|value| value.is_none()),
+        )
+    }
     pub(crate) fn boolean(path: Vec<ComponentPathPart>, values: &BooleanValues) -> Self {
         Self::vector(
             path,
@@ -489,16 +501,7 @@ impl DataComponentInfo {
             DataPayload::Category(values) => Self::category(path, values),
             DataPayload::RawKeys(values) => Self::raw_keys(path, values, None),
             DataPayload::Boolean(values) => Self::boolean(path, values),
-            DataPayload::Integer(values) => Self::vector(
-                path,
-                Some(values.name()),
-                DataValueType::Integer,
-                values.vector_source(),
-                None,
-                values.len(),
-                true,
-                values.iter().any(|value| value.is_none()),
-            ),
+            DataPayload::Integer(values) => Self::integer(path, values),
             DataPayload::Axis(values) => match values {
                 AxisValues::Numeric(values) => Self::numeric(path, values),
                 AxisValues::Category(values) => Self::category(path, values),

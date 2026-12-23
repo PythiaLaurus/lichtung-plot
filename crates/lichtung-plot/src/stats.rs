@@ -13,6 +13,7 @@ pub mod regression;
 pub(crate) mod results;
 /// Built-in sample summary statistics and reusable reductions.
 mod summary;
+mod weights;
 pub use field::CustomField;
 pub use function::{Stat, StatGroup, StatResultBuilder};
 pub use kernel::{Bandwidth, Kernel};
@@ -22,25 +23,43 @@ pub use results::{
 };
 pub(crate) use summary::{stable_sum, SampleRows};
 pub use summary::{IntervalFunction, SampleView, Summary, SummaryFunction};
+pub use weights::{FitWeights, WeightKind};
 
 pub(crate) fn student_t_critical_975(df: usize) -> Result<f64, &'static str> {
     student_t_critical(df, 0.95)
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "an in-memory sample cannot approach the first usize not exactly representable as f64"
-)]
-pub(crate) fn student_t_critical(df: usize, level: f64) -> Result<f64, &'static str> {
-    if df == 0 {
+pub(crate) fn student_t_critical(
+    df: impl Into<num_bigint::BigUint>,
+    level: f64,
+) -> Result<f64, &'static str> {
+    let df = df.into();
+    if df == num_bigint::BigUint::ZERO {
         return Err("Student-t critical value requires positive degrees of freedom");
     }
     if !level.is_finite() || level <= 0.0 || level >= 1.0 {
         return Err("Student-t confidence level must be strictly between zero and one");
     }
-    let distribution = StudentsT::new(0.0, 1.0, df as f64)
-        .map_err(|_| "could not construct Student-t distribution")?;
-    let critical = distribution.inverse_cdf(0.5 + level / 2.0);
+    let critical = if let Some(small) = u16::try_from(&df).ok().filter(|&value| value < 8192) {
+        let distribution = StudentsT::new(0.0, 1.0, f64::from(small))
+            .map_err(|_| "could not construct Student-t distribution")?;
+        -distribution.inverse_cdf((1.0 - level) / 2.0)
+    } else {
+        // For large degrees of freedom, inverse beta can stall at x ≈ 1.
+        // Use the Cornish–Fisher expansion through df^-4, evaluating the
+        // reciprocal directly so even an arbitrary-precision count is valid.
+        let reciprocal = crate::numeric::binary::signed_ratio(1_u8.into(), df)
+            .map_err(|_| "could not compute reciprocal degrees of freedom")?;
+        let z = std::f64::consts::SQRT_2 * statrs::function::erf::erf_inv(level);
+        let u = z * z;
+        let first = (u + 1.) / 4.;
+        let second = ((5. * u + 16.) * u + 3.) / 96.;
+        let third = (((3. * u + 19.) * u + 17.) * u - 15.) / 384.;
+        let fourth = ((((79. * u + 776.) * u + 1482.) * u - 1920.) * u - 945.) / 92160.;
+        z * (1.
+            + reciprocal
+                * (first + reciprocal * (second + reciprocal * (third + reciprocal * fourth))))
+    };
     if critical.is_finite() && critical > 0.0 {
         Ok(critical)
     } else {

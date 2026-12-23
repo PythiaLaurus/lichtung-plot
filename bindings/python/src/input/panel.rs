@@ -469,6 +469,63 @@ fn capture_fields(
     Ok(inputs)
 }
 
+pub(crate) fn sample_weights<K: lichtung_plot::kind::Marker>(
+    config: &super::Config<K>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+    kind: &str,
+    assign: impl FnOnce(
+        lichtung_plot::Plot<K>,
+        Option<(
+            lichtung_plot::stats::FitWeights,
+            lichtung_plot::stats::WeightKind,
+        )>,
+    ) -> lichtung_plot::Result<lichtung_plot::Plot<K>>,
+) -> PyResult<super::Prepared<K>> {
+    use lichtung_plot::stats::{FitWeights, WeightKind};
+    let mut staged = roots.stage(values.py())?;
+    let mut aliases = Vec::new();
+    let source = retained_source(&staged, values.py())?;
+    let weights = match (kind, values.is_none()) {
+        ("case", true) => None,
+        ("case", false) => Some((
+            FitWeights::Numeric(capture_numeric(
+                source.as_ref(),
+                values,
+                "weights",
+                "weights",
+                &mut staged,
+                &mut aliases,
+            )?),
+            WeightKind::Case,
+        )),
+        ("frequency", false) => Some((
+            FitWeights::Frequency(capture_id(
+                source.as_ref(),
+                values,
+                "weights",
+                "weights",
+                &mut staged,
+                &mut aliases,
+            )?),
+            WeightKind::Frequency,
+        )),
+        ("frequency", true) => {
+            return Err(PyTypeError::new_err(
+                "frequency weights require an integer column",
+            ))
+        }
+        _ => {
+            return Err(PyTypeError::new_err(
+                "bar weight kind must be case or frequency",
+            ))
+        }
+    };
+    let mut next = config.clone();
+    next.native = assign(next.native, weights).map_err(crate::native_error)?;
+    Ok(super::families::finish(next, staged, aliases))
+}
+
 fn capture_numeric(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -788,7 +845,7 @@ fn capture_id(
     if super::native_sequence(value) {
         let cells = super::entries(value, role)?;
         let mut values = Vec::with_capacity(cells.len());
-        for cell in cells {
+        for (slot, cell) in cells.into_iter().enumerate() {
             if cell.is_none() {
                 values.push(None);
             } else {
@@ -796,7 +853,8 @@ fn capture_id(
                     RawKey::Integer(value) => values.push(Some(value)),
                     _ => {
                         return Err(PyTypeError::new_err(format!(
-                            "{role} requires exact integer values"
+                            "{role} requires exact integer values; got {} at slot {slot}",
+                            cell.repr()?
                         )));
                     }
                 }

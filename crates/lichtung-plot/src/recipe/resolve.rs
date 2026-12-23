@@ -1119,14 +1119,7 @@ impl<'a> Resolver<'a> {
             let (rectangle, object) = self.selected_rectangle(reference, false)?;
             return rectangle.integer(&object, reference.value_name.as_deref().unwrap_or("ID"));
         }
-        let (selection, info) = self.selected(reference, false)?;
-        let column = selection.value.column()?;
-        let name = reference
-            .value_name
-            .as_deref()
-            .or_else(|| selection.name())
-            .unwrap_or_else(|| column.name());
-        let values = column.integer_values(name)?.with_source(info)?;
+        let values = self.vector(reference, |column, name, _| column.integer_values(name))?;
         self.project_rows(reference, values)
     }
 

@@ -27,6 +27,8 @@ mod projection_tests;
 mod status;
 mod table;
 pub(crate) use self::table::column_from_view;
+mod weights;
+pub use weights::WeightInput;
 mod wide;
 
 #[doc(hidden)]

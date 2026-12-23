@@ -55,7 +55,7 @@ fields!(FitField {
 });
 
 fields!(SummaryField {
-    X => "x", Group => "group", Hue => "hue", Estimate => "estimate", Lower => "lower", Upper => "upper", N => "n",
+    X => "x", Group => "group", Hue => "hue", Estimate => "estimate", Lower => "lower", Upper => "upper", N => "n", WeightSum => "weight_sum",
 });
 
 fields!(WaterfallField {

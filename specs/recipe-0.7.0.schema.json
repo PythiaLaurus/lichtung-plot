@@ -30563,6 +30563,7 @@
                           "color",
                           "point_size",
                           "line_width",
+                          "weights",
                           "annotation_values",
                           "point_color",
                           "point_alpha",
@@ -30622,6 +30623,26 @@
                         "enum": [
                           "highlight_cells",
                           "display_mask"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "alias"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "id"
+                      },
+                      "role": {
+                        "enum": [
+                          "weights"
                         ]
                       }
                     },
@@ -45816,6 +45837,15 @@
                       "properties": {
                         "samples": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "dependentRequired": {
+                                "weight_kind": [
+                                  "weights"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
@@ -45833,6 +45863,15 @@
                               "$ref": "#/$defs/VectorReference"
                             },
                             "value": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "weight_kind": {
+                              "enum": [
+                                "case",
+                                "frequency"
+                              ]
+                            },
+                            "weights": {
                               "$ref": "#/$defs/VectorReference"
                             }
                           },
@@ -46585,6 +46624,15 @@
                       "properties": {
                         "samples": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "dependentRequired": {
+                                "weight_kind": [
+                                  "weights"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
@@ -46602,6 +46650,15 @@
                               "$ref": "#/$defs/VectorReference"
                             },
                             "value": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "weight_kind": {
+                              "enum": [
+                                "case",
+                                "frequency"
+                              ]
+                            },
+                            "weights": {
                               "$ref": "#/$defs/VectorReference"
                             }
                           },

@@ -27,6 +27,8 @@ mod table;
 pub(crate) use self::table::table_column;
 #[cfg(test)]
 mod tests;
+mod weights;
+pub use weights::WeightInput;
 mod wide;
 
 #[doc(hidden)]

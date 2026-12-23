@@ -126,6 +126,22 @@ memory bypasses the file's reading options, file units and key map.
   `get_statistic()` and `get_error_bar()` read the policies without evaluating
   them. To save a portable recipe for callback results, supply the computed
   estimates and endpoints.
+- To represent three observations of 1 and one of 5, use
+  `bar(category=["A","A"], samples=[1.,5.], weights=[3,1], weight_kind="frequency", error_bar="hidden")`.
+  The mean is 2. `SummaryField.N` counts two input rows and
+  `SummaryField.WEIGHT_SUM` reports four observations. In Rust, pass
+  `IntegerValues::new("n", [3.into(), 1.into()])?` and `WeightKind::Frequency`
+  to `.weights(...)`. The ndarray and Polars adapters also accept a column
+  index or name. Use an integer column for frequencies.
+- For relative mass, use `.weights([0.75, 0.25])`. A weighted median or
+  quantile selects the first value that reaches the requested cumulative
+  mass. SD, mean SE and Student-t intervals require actual counts when
+  weighted. For large frequencies, choose an analytic interval or hide it:
+  the bootstrap limits the expanded population to one million observations
+  and the population times resamples to 100 million. Use `.weights(None)`
+  in Python or `.clear_weights()?` in Rust to remove the binding.
+  A callback receives the original observations, `weights` and `weight_kind`.
+  During frequency bootstrap, each sampled occurrence has weight one.
 - `BarInput::estimates` accepts one estimate per cell. With
   `estimates_with_error_bars`, the supplied `Bounds` must enclose the
   estimate, inclusively.

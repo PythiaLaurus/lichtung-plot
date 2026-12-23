@@ -145,7 +145,21 @@ impl PlotDescription {
                     KeyValues::Raw(keys) => keys.vector_source().panel(),
                 }
             });
-        data::PanelRows::common(channels.chain(labels).chain(statuses).chain(alpha))
+        let weights = self
+            .bar_input()
+            .and_then(crate::plots::BarInput::weights)
+            .into_iter()
+            .map(|weights| match weights {
+                crate::stats::FitWeights::Numeric(v) => v.vector_source().panel(),
+                crate::stats::FitWeights::Frequency(v) => v.vector_source().panel(),
+            });
+        data::PanelRows::common(
+            channels
+                .chain(labels)
+                .chain(statuses)
+                .chain(alpha)
+                .chain(weights),
+        )
     }
 
     pub(super) fn refresh_panel_rows(&mut self) {
@@ -1075,6 +1089,17 @@ impl<'a> RoleInventory<'a> {
                 if let Some(bounds) = input.bounds() {
                     self.bounds(bounds);
                 }
+                if let Some(weights) = input.weights() {
+                    match weights {
+                        crate::stats::FitWeights::Numeric(v) => self.numeric(Role::Weights, v),
+                        crate::stats::FitWeights::Frequency(v) => self.simple(
+                            Role::Weights,
+                            DataPayload::Integer(v.clone()),
+                            DataComponentInfo::integer(vec![], v),
+                            v.len(),
+                        ),
+                    }
+                }
                 if let Some(data::DataColumn::Category(units)) = plot.data_column(BAR_UNITS) {
                     self.category(Role::SamplingUnits, units);
                 }
@@ -1286,6 +1311,7 @@ impl<'a> RoleInventory<'a> {
             };
             let column = match value.value() {
                 DataPayload::Numeric(v) => PanelColumn::Numeric(v.clone()),
+                DataPayload::Integer(v) => PanelColumn::Id(v.clone()),
                 DataPayload::Date(v) => PanelColumn::Date(v.clone()),
                 DataPayload::Instant(v) => PanelColumn::Instant(v.clone()),
                 DataPayload::Duration(v) => PanelColumn::Duration(v.clone()),

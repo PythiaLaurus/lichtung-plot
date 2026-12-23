@@ -1,7 +1,7 @@
 //! Types and traits for native bindings to polars data.
 
 pub use crate::alpha::{AlphaInput, AlphaValuesInput};
-pub use crate::frontend::{cell_values, BindingMetadata, CellAnnotations, CellMask};
+pub use crate::frontend::{cell_values, BindingMetadata, CellAnnotations, CellMask, WeightInput};
 pub use crate::input::{
     AnnotationInput, AxisInput, BooleanInput, CategoryInput, ColorSourceInput, ColumnInput,
     ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput,

@@ -37,7 +37,7 @@ impl PreparedBars {
             categories,
         )?;
         let mut columns = Vec::new();
-        crate::data::source::reserve_source(&mut columns, 6)?;
+        crate::data::source::reserve_source(&mut columns, 7)?;
         columns.push((
             SummaryField::X.into(),
             crate::data::group_key::key_column(
@@ -75,6 +75,7 @@ impl PreparedBars {
                             | DataRole::Value
                             | DataRole::Lower
                             | DataRole::Upper
+                            | DataRole::Weights
                             | DataRole::SamplingUnits
                     )
                 )
@@ -135,6 +136,27 @@ impl PreparedBars {
                 }),
             )?;
             columns.push((SummaryField::N.into(), DataPayload::Integer(counts)));
+        }
+        if let Some(weights) = chart.bar_input().and_then(crate::plots::BarInput::weights) {
+            let cells = self.bars.iter().map(|bar| {
+                let capture = bar.scientific.as_ref().expect("actual captured reduction");
+                let rows = crate::data::source::collect_source(
+                    capture.slots.iter().map(|&i| Ok(data.row_index(i))),
+                )?;
+                weights.select(&rows)
+            });
+            let sums = match weights {
+                crate::stats::FitWeights::Frequency(_) => DataPayload::Integer(IntegerValues::new(
+                    "weight_sum",
+                    crate::data::source::collect_source(cells.map(|cell| cell?.frequency_sum()))?,
+                )?),
+                crate::stats::FitWeights::Numeric(_) => DataPayload::Numeric(numeric_column(
+                    "weight_sum",
+                    crate::data::source::collect_source(cells.map(|cell| cell?.numeric_sum()))?
+                        .into_iter(),
+                )?),
+            };
+            columns.push((SummaryField::WeightSum.into(), sums));
         }
         let members = crate::data::source::collect_source(self.bars.iter().map(|bar| {
             let capture = bar.scientific.as_ref().expect("actual captured reduction");

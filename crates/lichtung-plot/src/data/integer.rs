@@ -188,18 +188,23 @@ impl IntegerValues {
         })
     }
 
-    pub(super) fn project(&self, indices: &[usize], panel: &Arc<super::PanelRows>) -> Result<Self> {
-        let values = super::source::collect_source(
-            indices.iter().map(|&slot| Ok(self.values[slot].clone())),
-        )?;
-        let mut source = self.source.select(indices)?;
-        source.bind_panel(panel);
+    pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
+        let values = super::source::collect_source(indices.iter().map(|&i| {
+            self.values.get(i).cloned().ok_or_else(|| {
+                crate::Error::Data(format!("integer selection index {i} out of bounds").into())
+            })
+        }))?;
         Ok(Self {
-            name: Arc::clone(&self.name),
-            field: self.field.clone(),
             values: values.into(),
-            source,
+            source: self.source.select(indices)?,
+            ..self.clone()
         })
+    }
+
+    pub(super) fn project(&self, indices: &[usize], panel: &Arc<super::PanelRows>) -> Result<Self> {
+        let mut result = self.select(indices)?;
+        result.source.bind_panel(panel);
+        Ok(result)
     }
 
     pub(crate) fn with_source(self, source: super::DataSourceInfo) -> Result<Self> {
@@ -280,6 +285,22 @@ impl PartialEq for IntegerValues {
     }
 }
 impl Eq for IntegerValues {}
+
+impl crate::values::ProjectedValue for IntegerValues {
+    fn gather(&self, rows: &Arc<super::PanelRows>) -> Result<Self> {
+        self.project(&rows.slots, rows)
+    }
+
+    fn projected(
+        mut self,
+        source: &super::VectorSource,
+        (key, name): (super::RawKey, String),
+    ) -> Result<Self> {
+        self.source = source.clone();
+        self.name = name.into();
+        Ok(self.with_field_key(key))
+    }
+}
 
 impl super::CapturedValue for IntegerValues {
     fn len(&self) -> usize {

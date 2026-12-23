@@ -303,6 +303,7 @@ pub(crate) fn intrinsic_body_minimum(
 mod measurements;
 mod result;
 mod seed;
+mod weighted;
 
 #[derive(Debug, Clone)]
 struct BarScientific {
@@ -1358,7 +1359,8 @@ fn callback_rows(
     let Some(input) = chart.bar_input() else {
         return Ok(None);
     };
-    if !matches!(input.statistic(), Some(Summary::Function(_)))
+    if input.weights().is_none()
+        && !matches!(input.statistic(), Some(Summary::Function(_)))
         && !input
             .error_bar()
             .is_some_and(|p| matches!(p.kind(), ErrorBarKind::Function(_)))
@@ -1387,7 +1389,7 @@ fn callback_rows(
             }
         }
     }
-    let slots = collect_source((0..data.height()).map(|row| Ok(data.row_index(row))))?;
+    let mut slots = collect_source((0..data.height()).map(|row| Ok(data.row_index(row))))?;
     let ids = chart
         .source_row_map()
         .map(|rows| {
@@ -1410,7 +1412,19 @@ fn callback_rows(
             }))
         })
         .transpose()?;
-    Ok(Some(SampleRows { slots, ids, units }))
+    let weights = input.weights().map(|w| w.select(&slots)).transpose()?;
+    // The captured columns above are panel-local. Expose the aligned parent
+    // slots to the callback after looking up each local value and ID.
+    for slot in &mut slots {
+        crate::operation::check()?;
+        *slot = chart.observation_slot(*slot);
+    }
+    Ok(Some(SampleRows {
+        weights,
+        slots,
+        ids,
+        units,
+    }))
 }
 
 fn sampling_unit_keys(data: PlotData<'_, '_>, column: &str) -> Result<Vec<Vec<u8>>, Error> {
@@ -2539,6 +2553,9 @@ fn generated_interval(
     if matches!(error_bar, ErrorBarKind::Hidden) {
         return Ok(None);
     }
+    if let Some(view) = view.filter(|v| v.weights().is_some()) {
+        return weighted::interval(view, units, estimate, statistic, error_bar, facets);
+    }
     if values.len() == 1 {
         return Ok(None);
     }
@@ -2698,6 +2715,8 @@ fn percentile_bootstrap(
     if view.is_some() {
         reserve_source(&mut indices, values.len())?;
     }
+    let weighted = view.is_some_and(|v| v.weights().is_some());
+    let mut remaining = weighted::MAX_DRAWS;
     for _ in 0..resamples {
         crate::operation::checkpoint()?;
         sample.clear();
@@ -2710,6 +2729,14 @@ fn percentile_bootstrap(
             };
             let unit = &grouped[index].1;
             // Repeated draws of larger units can exceed the input length.
+            if weighted {
+                if unit.len() > weighted::MAX_POPULATION - sample.len() {
+                    return Err(weighted::over_budget());
+                }
+                remaining = remaining
+                    .checked_sub(unit.len())
+                    .ok_or_else(weighted::over_budget)?;
+            }
             reserve_source(&mut sample, unit.len())?;
             if view.is_some() {
                 reserve_source(&mut indices, unit.len())?;

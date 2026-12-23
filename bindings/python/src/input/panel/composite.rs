@@ -241,7 +241,7 @@ impl Composite {
                 Type::Numeric => inputs.numeric(alias, data.numeric(role)?)?,
                 Type::Category => inputs.category(alias, data.category(role)?)?,
                 Type::Key => inputs.axis(alias, data.values(role)?.axis()?)?,
-                Type::RecordId => inputs.id(alias, data.id(role)?)?,
+                Type::RecordId | Type::Frequency => inputs.id(alias, data.id(role)?)?,
                 Type::Boolean => inputs.boolean(alias, data.boolean(role)?)?,
                 Type::TextValues => {
                     let value = match data.values(role)?.value() {

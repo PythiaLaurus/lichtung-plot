@@ -300,6 +300,8 @@ if TYPE_CHECKING:
     _IdInput: TypeAlias = (
         list[int] | tuple[int, ...] | _Array | _Series | _SingleColumn
     )
+    _Frequencies: TypeAlias = _IdInput | _native.IntegerValues
+    _SampleWeights: TypeAlias = _NumericColumnInput | _Frequencies
     _K = TypeVar("_K", bound=tuple[str | ColumnSelector, _CategoryInput])
     _AlphaKeys: TypeAlias = list[_K] | tuple[_K, ...]
     _AlphaLinear: TypeAlias = tuple[tuple[float, float], tuple[float, float]]
@@ -3616,8 +3618,38 @@ class Heatmap(
         return self
 
 
+class _WeightedSamples(_Handle):
+    __slots__ = ()
+
+    @overload
+    def weights(
+        self: _H, values: _NumericColumnInput | None, *, kind: Literal["case"] = "case",
+    ) -> _H: ...
+
+    @overload
+    def weights(
+        self: _H, values: _Frequencies, *, kind: Literal["frequency"],
+    ) -> _H: ...
+
+    def weights(
+        self: _H, values: _SampleWeights | None, *, kind: Literal["case", "frequency"] = "case",
+    ) -> _H:
+        """Bind relative mass or integer repetition counts. Pass None to clear."""
+        self._owner.sample_weights(values, kind)
+        return self
+
+    def get_weights(self) -> _native.NumericValues | _native.IntegerValues | None:
+        return self._owner.get_sample_weights()
+
+    def get_weight_kind(self) -> Literal["case", "frequency"] | None:
+        weights = self.get_weights()
+        if weights is None:
+            return None
+        return "frequency" if isinstance(weights, _native.IntegerValues) else "case"
+
+
 class Bar(
-    _StatResult,
+    _StatResult, _WeightedSamples,
     _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -3647,7 +3679,7 @@ class Bar(
 
 
 class HorizontalBar(
-    _StatResult,
+    _StatResult, _WeightedSamples,
     _NumericX, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -4491,6 +4523,19 @@ def bar(
     data: _DataSource | None = None, *, category: _CategoryInput,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
     statistic: _BarStatistic = ...,
+    weights: _NumericColumnInput | None = None,
+    weight_kind: Literal["case"] = "case",
+    series: _CategoryInput | None = None,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
+    weights: _Frequencies,
+    weight_kind: Literal["frequency"],
     series: _CategoryInput | None = None,
 ) -> Bar: ...
 
@@ -4527,13 +4572,18 @@ def bar(
     interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
     statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
 ) -> Bar:
-    return Bar._from_owner(_native._PlotOwner.bar(
+    plot = Bar._from_owner(_native._PlotOwner.bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
         upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
         series=series, unset=_UNSET,
     ))
+    if weights is not None or weight_kind != "case":
+        plot._owner.sample_weights(weights, weight_kind)
+    return plot
 
 
 @overload
@@ -4541,6 +4591,19 @@ def horizontal_bar(
     data: _DataSource | None = None, *, category: _CategoryInput,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
     statistic: _BarStatistic = ...,
+    weights: _NumericColumnInput | None = None,
+    weight_kind: Literal["case"] = "case",
+    series: _CategoryInput | None = None,
+) -> HorizontalBar: ...
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
+    weights: _Frequencies,
+    weight_kind: Literal["frequency"],
     series: _CategoryInput | None = None,
 ) -> HorizontalBar: ...
 
@@ -4577,13 +4640,18 @@ def horizontal_bar(
     interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
     statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
 ) -> HorizontalBar:
-    return HorizontalBar._from_owner(_native._PlotOwner.horizontal_bar(
+    plot = HorizontalBar._from_owner(_native._PlotOwner.horizontal_bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
         upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
         series=series, unset=_UNSET,
     ))
+    if weights is not None or weight_kind != "case":
+        plot._owner.sample_weights(weights, weight_kind)
+    return plot
 
 
 def stacked_bar(

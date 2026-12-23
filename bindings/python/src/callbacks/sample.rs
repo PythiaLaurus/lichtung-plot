@@ -19,6 +19,7 @@ use crate::{
 };
 
 struct Sample {
+    weights: Option<lichtung_plot::stats::FitWeights>,
     values: Vec<f64>,
     slots: Vec<usize>,
     row_ids: Option<Vec<usize>>,
@@ -80,6 +81,37 @@ impl PySampleView {
     }
 
     #[getter]
+    fn weights<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        use lichtung_plot::stats::FitWeights;
+        let sample = self.sample.live(py)?;
+        match &sample.weights {
+            None => Ok(None),
+            Some(FitWeights::Numeric(v)) => PyTuple::new(py, v.iter()).map(Some),
+            Some(FitWeights::Frequency(v)) => {
+                let ints = v
+                    .iter()
+                    .map(|n| {
+                        crate::values::data::integer_object(py, n.expect("validated frequency"))
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                PyTuple::new(py, ints).map(Some)
+            }
+            _ => Err(PyTypeError::new_err("unsupported weight type")),
+        }
+    }
+
+    #[getter]
+    fn weight_kind(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(self.sample.live(py)?.weights.as_ref().map(|w| {
+            if w.get_frequency().is_some() {
+                "frequency"
+            } else {
+                "case"
+            }
+        }))
+    }
+
+    #[getter]
     fn slots<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.sample.live(py)?.slots)
     }
@@ -138,6 +170,7 @@ impl PySampleView {
 
 fn call<'py>(callback: &Bound<'py, PyAny>, view: &SampleView<'_>) -> PyResult<Bound<'py, PyAny>> {
     let live = Arc::new(Sample {
+        weights: view.weights().cloned(),
         values: copy_column(view.values())?,
         slots: copy_column(view.slots())?,
         row_ids: view.row_ids().map(copy_column).transpose()?,

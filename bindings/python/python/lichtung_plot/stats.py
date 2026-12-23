@@ -82,6 +82,7 @@ class SummaryField(_Enum):
     LOWER = "lower"
     UPPER = "upper"
     N = "n"
+    WEIGHT_SUM = "weight_sum"
 
 
 class WaterfallField(_Enum):

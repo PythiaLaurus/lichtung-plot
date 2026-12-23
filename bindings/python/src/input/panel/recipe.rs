@@ -291,6 +291,7 @@ pub(super) fn plan<'a>(
         let temporal = req.temporal_type().is_some();
         let kind = match req.value_type() {
             Type::NumericVariables => Type::Numeric,
+            Type::Frequency => Type::RecordId,
             Type::Key if !temporal => Type::Category,
             kind => kind,
         };

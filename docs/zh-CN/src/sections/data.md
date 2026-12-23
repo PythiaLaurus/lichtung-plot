@@ -103,6 +103,17 @@ Rust 中把 `BindingSelector::index(-1)` 传给 `BindingSource::schema` 和
   对应身份。自定义函数可能改变量的种类，请用 `y_unit`（水平柱用 `x_unit`）声明输出单位。
   `get_statistic()` 和 `get_error_bar()` 可直接读取策略，无须执行函数。
   若要保存可移植的配方，可将算出的中心和端点作为给定值传入。
+- 若原始样本中 1 出现三次、5 出现一次，可写
+  `bar(category=["A","A"], samples=[1.,5.], weights=[3,1], weight_kind="frequency", error_bar="hidden")`。
+  均值是 2。`SummaryField.N` 记录两条输入行，`SummaryField.WEIGHT_SUM` 给出总频数 4。
+  Rust 的 `.weights(...)` 接收 `IntegerValues::new("n", [3.into(), 1.into()])?`
+  和 `WeightKind::Frequency`。ndarray 和 Polars 还可分别传列号和列名。频数请使用整数列。
+- 相对权重可写 `.weights([0.75, 0.25])`。加权中位数与分位数取累计权重首次达到目标比例的值。
+  加权 SD、均值 SE 和 Student-t 区间需要实际频数。频数很大时可选择解析区间或隐藏区间：
+  bootstrap 允许展开的观测数上限为一百万，观测数乘以重采样次数的上限为一亿。
+  Python 用 `.weights(None)`、Rust 用 `.clear_weights()?` 清除绑定。
+  自定义函数可读原观测、`weights` 和 `weight_kind`。频数 bootstrap
+  每次抽到一条观测，该次出现的权重为一。
 - `BarInput::estimates` 每个单元接收一个估计值。使用
   `estimates_with_error_bars` 时，给定的 `Bounds` 必须包含该估计值（可等于
   端点）。

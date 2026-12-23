@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ._owners import Plot
     from .data import PanelData
 
-_Kind = Literal["numeric", "category", "axis"]
+_Kind = Literal["numeric", "category", "axis", "id"]
 _Callback = Callable[["PanelData"], "Plot"]
 _Fields = tuple[tuple[str, str, object], ...]
 
@@ -84,6 +84,8 @@ def _read_field(panel: "PanelData", kind: _Kind, alias: str) -> object:
         return panel.numeric(alias)
     if kind == "category":
         return panel.category(alias)
+    if kind == "id":
+        return panel.id(alias)
     return panel.data[alias]
 
 
@@ -148,6 +150,9 @@ def prepare(
                 has_coordinates="x" in options or "y" in options,
             )
     roles = _FIELDS[name]
+    if name in ("bar", "horizontal_bar"):
+        roles = roles.copy()
+        roles["weights"] = "id" if options.get("weight_kind") == "frequency" else "numeric"
     fields: list[tuple[str, str, object]] = []
     runtime_fields: list[tuple[_Kind, str]] = []
     literals: list[tuple[str, object]] = []

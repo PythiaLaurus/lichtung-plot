@@ -620,7 +620,15 @@ adapter before splitting again so its policy caches stay synchronized.
 - Binding does not compact, sort, impute, aggregate, infer tests, parse strings or
   invent temporal units. Native families retain their own statistics, validation
   and applicability. In particular, Line, Trajectory and LinePath keep their
-  different native ordering meanings; ordinary sample bars still use native means.
+  different native ordering meanings; sample bars apply the selected native summary.
+- For explicit `WeightKind::Frequency`, bind the integer column before any
+  numeric conversion. Keep nullable source information and original field keys;
+  sample bars reject null, negative or noninteger counts. Use `FitWeights::Frequency`
+  and an integer `DataRole::Weights` throughout selection, readback, capture and
+  replacement. Duplicate counts are valid. Case weights use `FitWeights::Numeric`
+  and require finite nonnegative relative masses. A full sample recipe keeps
+  `weights` and `weight_kind` together. Omission of the kind means case weights.
+  Style application leaves weights on the destination.
 - String keys remain exact. Native categories use first-observed non-null levels;
   explicit Labels/CategoryOrder remain native presentation policies. No implicit
   numeric-to-category formatting or continuous hue is introduced.

@@ -109,6 +109,8 @@ pub enum BindingValueType {
     ColumnIndex,
     /// Boolean values.
     Boolean,
+    /// Exact repetition counts, with no floating-point conversion.
+    Frequency,
     /// Exact nonnegative record identities.
     RecordId,
     /// Explicit estimate availability values.

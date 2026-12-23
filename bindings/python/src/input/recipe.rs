@@ -118,6 +118,11 @@ fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingO
             roots.capture_labels(lichtung_plot::formatting::Labels::default()),
         )));
     }
+    if let Ok(value) = value.extract::<PyRef<'_, crate::values::data::PyIntegerValues>>() {
+        return BindingObject::integer(&value.native)
+            .map(Some)
+            .map_err(crate::native_error);
+    }
     if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
         return Ok(Some(BindingObject::numeric(value.native.clone())));
     }
