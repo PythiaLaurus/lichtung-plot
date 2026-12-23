@@ -165,10 +165,17 @@ fn natural_columns_reserve_the_wrapped_vertical_title_before_width_selection() -
         CategoryValues::new("group", ["a", "a"])?,
         BarInput::samples(NumericValues::new("reading", [0., 20.])),
     );
-    for (chart, name) in [
-        (plot.clone().y_label("reading (mW)"), "reading"),
-        (plot.clone().y_unit("mW")?, "Reading"),
-        (plot.y_unit("dBm")?.y_target_unit("mW")?, "Reading"),
+    // The first frame admits a finer numeric tick than the final body.
+    // Its fractional label and the title must fit the same locked width.
+    let fractional = Plot::bar(
+        CategoryValues::new("category", ["a", "b"])?,
+        BarInput::estimates(NumericValues::new("estimate", [0.06, 0.])),
+    );
+    for (chart, name, expected) in [
+        (plot.clone().y_label("reading (mW)"), "reading", "mW"),
+        (plot.clone().y_unit("mW")?, "Reading", "mW"),
+        (plot.y_unit("dBm")?.y_target_unit("mW")?, "Reading", "mW"),
+        (fractional, "Estimate", "0.05"),
     ] {
         let out = chart.render()?;
         let label = svg(&out)?;
@@ -178,7 +185,7 @@ fn natural_columns_reserve_the_wrapped_vertical_title_before_width_selection() -
             .filter(|node| node.has_tag_name("text"))
             .filter_map(|node| node.text())
             .collect::<String>();
-        assert!(text.contains(name) && text.contains("mW"), "{text}");
+        assert!(text.contains(name) && text.contains(expected), "{text}");
         assert!(chart.width(15).render().is_err());
     }
     Ok(())

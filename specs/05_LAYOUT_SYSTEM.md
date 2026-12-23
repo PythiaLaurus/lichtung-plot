@@ -522,6 +522,13 @@ a width maximum, vertical guides add width. Multiple guides compose canonically.
 This initial preference is not a placement commitment or permission to rechoose
 root width during feedback.
 
+When fixed horizontal ticks or occupied categorical slots constrain the body,
+reserve the automatic numeric y-axis band before locking the natural width.
+Measure at the preferred body span and at the taller initial frame span before
+gutters are consumed. The latter can admit a finer step and wider fractional
+labels. This extra measurement uses the built-in linear locator only; it
+never invokes application callbacks or overrides an explicit width cap.
+
 A standalone Drawing uses the complete theme selected by
 [Ownership And Resolution](03_THEME_SYSTEM.md#ownership-and-resolution),
 including root padding from either `theme` or `default_theme`. A captured

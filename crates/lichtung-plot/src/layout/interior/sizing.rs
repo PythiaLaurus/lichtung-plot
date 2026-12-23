@@ -270,7 +270,7 @@ pub(crate) fn body_preference(
                 .1
                 .max(2.0 * theme.typography.axes.tick_label.font_size * f64::from(count));
             let width = hard.0.max(66.0 * ch).max(4.0 * height / 3.0);
-            Ok((width, height.max(3.0 * width / 4.0)))
+            Ok((width, height.max(coordinate_height(width))))
         }
     }?;
     Ok((
@@ -635,15 +635,20 @@ fn exact_x_margins(
     ])
 }
 
+fn coordinate_height(width: f64) -> f64 {
+    3.0 * width / 4.0
+}
+
 /// Exact ticks and categorical slots can consume the entire preferred width.
 /// A vertical title that wraps across a short panel also widens the gutter.
 /// The low/mid/high y probe may omit a wider fractional label. Compose
-/// the hard body with the built-in locator's band at the preferred span,
-/// independently of the ordinary soft width. Never preview user callbacks.
+/// the hard body with the built-in locator's band at both the preferred body
+/// and the first unguttered frame. Never preview user callbacks.
 fn intrinsic_tick_frame_width(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     theme: &crate::text::TextRequestContext<'_, '_>,
     preferred: (f64, f64),
+    preferred_frame: f64,
     hard_width: f64,
     right: f64,
 ) -> Result<f64, Error> {
@@ -694,21 +699,32 @@ fn intrinsic_tick_frame_width(
         domain: &domain,
     };
     let [xr, yr] = axes.ranges();
-    let projection = Projection::new(xr, yr, (0., preferred.0, 0., preferred.1));
-    let measured = Axis::automatic_y_gutter(
-        &projection,
-        axes.copy_label(1)?,
-        assigned.automatic_tick_frame(theme.axes.get_frame()),
-        theme,
-    );
-    let gutter = match fit::outcome(measured)? {
-        fit::FitOutcome::Measured(value) => value,
-        fit::FitOutcome::Miss(_) => return Ok(0.),
+    let band = |width, height| -> Result<f64, Error> {
+        let projection = Projection::new(xr, yr, (0., width, 0., height));
+        let measured = Axis::automatic_y_gutter(
+            &projection,
+            axes.copy_label(1)?,
+            assigned.automatic_tick_frame(theme.axes.get_frame()),
+            theme,
+        );
+        let gutter = match fit::outcome(measured)? {
+            fit::FitOutcome::Measured(value) => value,
+            fit::FitOutcome::Miss(_) => return Ok(0.),
+        };
+        let left =
+            crate::theme::composition::hard(&theme.panel_edge_lengths()?.left.add_pixels(gutter)?)?;
+        Ok(hard_width + left.ceil() + right.ceil())
     };
-    // Root axis reserves round each edge outwards after adding clearance.
-    let left =
-        crate::theme::composition::hard(&theme.panel_edge_lengths()?.left.add_pixels(gutter)?)?;
-    Ok(hard_width + left.ceil() + right.ceil())
+    let body = band(preferred.0, preferred.1)?;
+    // Before any gutters have been consumed the whole frame determines
+    // automatic height. Its taller axis can admit finer fractional ticks.
+    let width = preferred_frame.max(body).ceil();
+    let height = coordinate_height(width);
+    if height > preferred.1 {
+        Ok(body.max(band(width, height)?))
+    } else {
+        Ok(body)
+    }
 }
 
 /// Measure natural outer height after width selection, under consumed root feedback.
@@ -791,6 +807,7 @@ pub(crate) fn plot_size(
             occurrence,
             theme,
             preference,
+            preferred_frame,
             content_hard.0,
             initial_right,
         )?;
@@ -977,7 +994,7 @@ impl PlotDescription {
                     }
                     super::InteriorRoute::SpecializedGrid(_) => preference,
                 };
-                Ok(hard.1.max(3.0 * width / 4.0).max(density))
+                Ok(hard.1.max(coordinate_height(width)).max(density))
             }
         }?;
         let axis_height = intrinsic
