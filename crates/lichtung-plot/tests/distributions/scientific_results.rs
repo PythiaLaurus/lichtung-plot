@@ -3,7 +3,8 @@ use lichtung_plot::{
     elements::ElementQuery,
     layout::{FacetCell, FacetSpec, PanelPath},
     plots::{HistogramComposite, HistogramInput, HistogramKde},
-    stats::{BinField, HistogramBins, HistogramStat, ScientificResult},
+    recipe::{Recipe, RecipeFigure},
+    stats::{Bandwidth, BinField, HistogramBins, HistogramStat, Kernel, ScientificResult},
     text::{FontFamily, FontStack},
     Canvas, CategoryValues, NumericValues, Plot, Theme,
 };
@@ -233,6 +234,93 @@ fn density_groups_and_probability_pairs_use_actual_member_slots() {
             .row_id(),
         Some(20)
     );
+}
+
+#[test]
+fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_results(
+) -> lichtung_plot::Result<()> {
+    let values = NumericValues::new("value", [0., 1., 10., 14.]);
+    let panel = CategoryValues::new("panel", ["a", "a", "b", "b"])?;
+    let plot = Plot::density(values.clone())
+        .facet(FacetSpec::column(panel))
+        .kernel(Kernel::Epanechnikov)
+        .bandwidth(Bandwidth::Silverman)
+        .adjust(2.);
+    assert_eq!(plot.get_kernel(), Kernel::Epanechnikov);
+    assert_eq!(plot.get_bandwidth(), Bandwidth::Silverman);
+    assert_eq!(plot.get_adjust().to_bits(), 2_f64.to_bits());
+    let a = PanelPath::root().facet(FacetCell::single("a"));
+    let b = PanelPath::root().facet(FacetCell::single("b"));
+    let first = plot.stat_result_in(&a)?;
+    let second = plot.stat_result_in(&b)?;
+    assert_eq!(first.kernel(), Kernel::Epanechnikov);
+    assert_eq!(second.kernel(), Kernel::Epanechnikov);
+    let factor = (3.0 * 2.0 / 4.0_f64).powf(-0.2) * 2.0;
+    let close = |actual: f64, expected: f64| {
+        assert!((actual - expected).abs() <= 1e-12 * expected.abs().max(1.));
+    };
+    close(first.bandwidth().unwrap(), factor * 0.5_f64.sqrt());
+    close(second.bandwidth().unwrap(), factor * 8_f64.sqrt());
+    assert!(first.bandwidth() != second.bandwidth());
+    let rendered = plot.render_with_results()?;
+    assert_eq!(rendered.results().len(), 2);
+    for (entry, expected) in rendered.results().iter().zip([&first, &second]) {
+        let ScientificResult::Density(result) = entry.value() else {
+            panic!("density result")
+        };
+        assert_eq!(result.kernel(), Kernel::Epanechnikov);
+        assert_eq!(result.bandwidth(), expected.bandwidth());
+        assert_eq!(result.support(), expected.support());
+    }
+
+    let recipe_plot = Plot::density(values.clone())
+        .kernel(Kernel::Epanechnikov)
+        .bandwidth(Bandwidth::Silverman)
+        .adjust(2.);
+    let RecipeFigure::Density(restored) = recipe_plot
+        .get_recipe()?
+        .build_with([("values", &values)])?
+    else {
+        panic!("density recipe")
+    };
+    assert_eq!(restored.get_kernel(), Kernel::Epanechnikov);
+    assert_eq!(restored.get_bandwidth(), Bandwidth::Silverman);
+    assert_eq!(restored.get_adjust().to_bits(), 2_f64.to_bits());
+    let singleton = NumericValues::new("value", [5.]);
+    let absolute = Plot::density(singleton.clone())
+        .kernel(Kernel::Uniform)
+        .bandwidth(Bandwidth::Absolute(2.))
+        .adjust(1.5);
+    let RecipeFigure::Density(restored) = absolute
+        .get_recipe()?
+        .build_with([("values", &singleton)])?
+    else {
+        panic!("density recipe")
+    };
+    assert_eq!(restored.get_kernel(), Kernel::Uniform);
+    assert_eq!(restored.get_bandwidth(), Bandwidth::Absolute(2.));
+    assert_eq!(restored.get_adjust().to_bits(), 1.5_f64.to_bits());
+    let result = restored.stat_result()?;
+    assert_eq!(result.kernel(), Kernel::Uniform);
+    assert_eq!(result.bandwidth(), Some(3.));
+
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("density.toml");
+    let defaults = NumericValues::new("value", [0., 1., 2.]);
+    Plot::density(defaults.clone()).get_recipe()?.write(&path)?;
+    let text = std::fs::read_to_string(&path)?;
+    assert!(!text.contains("density_kernel"));
+    assert!(!text.contains("density_bandwidth"));
+    assert!(!text.contains("density_adjust"));
+    let RecipeFigure::Density(restored) =
+        Recipe::read(&path)?.build_with([("values", &defaults)])?
+    else {
+        panic!("density recipe")
+    };
+    assert_eq!(restored.get_kernel(), Kernel::Gaussian);
+    assert_eq!(restored.get_bandwidth(), Bandwidth::Scott);
+    assert_eq!(restored.get_adjust().to_bits(), 1_f64.to_bits());
+    Ok(())
 }
 
 #[test]

@@ -237,6 +237,108 @@ impl PyConfidenceInterval {
     }
 }
 
+#[pyclass(
+    name = "Bandwidth",
+    module = "lichtung_plot.stats",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyBandwidth {
+    pub(crate) native: core::stats::Bandwidth,
+}
+
+impl PyBandwidth {
+    pub(crate) const fn from_native(native: core::stats::Bandwidth) -> Self {
+        Self { native }
+    }
+}
+
+#[pymethods]
+impl PyBandwidth {
+    /// Scott's bandwidth rule using the sample standard deviation.
+    #[staticmethod]
+    fn scott() -> Self {
+        Self {
+            native: core::stats::Bandwidth::Scott,
+        }
+    }
+
+    /// Silverman's bandwidth rule using the sample standard deviation.
+    #[staticmethod]
+    fn silverman() -> Self {
+        Self {
+            native: core::stats::Bandwidth::Silverman,
+        }
+    }
+
+    /// Explicit positive bandwidth in the original measurement unit.
+    #[staticmethod]
+    fn absolute(#[pyo3(from_py_with = crate::input::numeric_argument)] h: f64) -> PyResult<Self> {
+        if !h.is_finite() || h <= 0.0 {
+            return Err(crate::data_error(
+                "absolute bandwidth must be positive and finite",
+            ));
+        }
+        Ok(Self {
+            native: core::stats::Bandwidth::Absolute(h),
+        })
+    }
+
+    /// Selected bandwidth rule.
+    #[getter]
+    fn kind(&self) -> PyResult<&'static str> {
+        match self.native {
+            core::stats::Bandwidth::Scott => Ok("scott"),
+            core::stats::Bandwidth::Silverman => Ok("silverman"),
+            core::stats::Bandwidth::Absolute(_) => Ok("absolute"),
+            _ => Err(PyTypeError::new_err("unsupported native bandwidth policy")),
+        }
+    }
+
+    /// Explicit absolute width, absent for automatic rules.
+    #[getter]
+    fn h(&self) -> PyResult<Option<f64>> {
+        match self.native {
+            core::stats::Bandwidth::Absolute(h) => Ok(Some(h)),
+            core::stats::Bandwidth::Scott | core::stats::Bandwidth::Silverman => Ok(None),
+            _ => Err(PyTypeError::new_err("unsupported native bandwidth policy")),
+        }
+    }
+}
+
+/// Parse a native bandwidth value, literal rule name, or explicit absolute width.
+pub(crate) fn bandwidth(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Bandwidth> {
+    if let Ok(value) = value.extract::<PyRef<'_, PyBandwidth>>() {
+        let native = value.native;
+        drop(value);
+        return Ok(native);
+    }
+    if let Ok(name) = value.extract::<&str>() {
+        return match name {
+            "scott" => Ok(core::stats::Bandwidth::Scott),
+            "silverman" => Ok(core::stats::Bandwidth::Silverman),
+            _ => Err(PyValueError::new_err(
+                "bandwidth must be 'scott', 'silverman', Bandwidth, or a positive number",
+            )),
+        };
+    }
+    crate::input::numeric_argument::<f64>(value).map(core::stats::Bandwidth::Absolute)
+}
+
+/// Return the public Python Kernel enum value for one native kernel.
+pub(crate) fn kernel_object(py: Python<'_>, kernel: core::stats::Kernel) -> PyResult<Py<PyAny>> {
+    let name = match kernel {
+        core::stats::Kernel::Gaussian => "gaussian",
+        core::stats::Kernel::Epanechnikov => "epanechnikov",
+        core::stats::Kernel::Triangular => "triangular",
+        core::stats::Kernel::Uniform => "uniform",
+        _ => return Err(PyTypeError::new_err("unsupported native density kernel")),
+    };
+    super::data::enum_member(py, "lichtung_plot.stats", "Kernel", name)
+}
+
 /// Snapshot one complete sample-only policy before its consumer borrows an owner.
 pub(crate) fn error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::stats::ErrorBar> {
     if let Ok(value) = value.extract::<PyRef<'_, PyStandardDeviation>>() {
@@ -321,6 +423,7 @@ pub(crate) fn summary_value(py: Python<'_>, summary: &core::stats::Summary) -> P
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyBandwidth>()?;
     m.add_class::<super::PyStandardDeviation>()?;
     m.add_class::<super::PyStandardError>()?;
     m.add_class::<super::PyPercentileInterval>()?;

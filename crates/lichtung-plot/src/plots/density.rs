@@ -15,7 +15,8 @@ use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::layout::Layout;
 use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D};
 use crate::spec::PlotMeasureContext;
-use crate::stats::distribution::strict_scott_bandwidth;
+use crate::stats::distribution::{strict_scott_bandwidth, strict_silverman_bandwidth};
+use crate::stats::{Bandwidth, Kernel};
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 #[cfg(test)]
@@ -42,7 +43,25 @@ struct DensityCurve {
 #[derive(Debug)]
 struct DensityCapture {
     bandwidth: f64,
+    kernel: Kernel,
     slots: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DensityPolicy {
+    kernel: Kernel,
+    bandwidth: Bandwidth,
+    adjust: f64,
+}
+
+impl Default for DensityPolicy {
+    fn default() -> Self {
+        Self {
+            kernel: Kernel::Gaussian,
+            bandwidth: Bandwidth::Scott,
+            adjust: 1.0,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -552,14 +571,25 @@ fn prepare_density(
     group_col: Option<&str>,
     hue_col: Option<&str>,
 ) -> Result<PreparedDensity, Error> {
-    prepare_density_ordered(data, value_col, group_col, hue_col, None, None)
+    prepare_density_ordered(
+        data,
+        value_col,
+        group_col,
+        hue_col,
+        None,
+        None,
+        DensityPolicy::default(),
+    )
 }
 
 fn density_support(
     samples: &[f64],
     description: impl Fn() -> String,
+    policy: DensityPolicy,
 ) -> Result<(f64, f64, f64), Error> {
-    if samples.len() < 2 {
+    if samples.is_empty()
+        || (!matches!(policy.bandwidth, Bandwidth::Absolute(_)) && samples.len() < 2)
+    {
         return Err(Error::Data(
             format!(
                 "density: {} requires at least 2 observations, got {}",
@@ -569,8 +599,34 @@ fn density_support(
             .into(),
         ));
     }
-    let bandwidth = strict_scott_bandwidth(samples)
-        .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
+    let policy_error =
+        |message: String| Error::Data(format!("density: {}: {message}", description()).into());
+    if !policy.adjust.is_finite() || policy.adjust <= 0.0 {
+        return Err(policy_error(format!(
+            "adjust must be positive and finite, got {}",
+            policy.adjust
+        )));
+    }
+    let base = match policy.bandwidth {
+        Bandwidth::Scott => strict_scott_bandwidth(samples)
+            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?,
+        Bandwidth::Silverman => strict_silverman_bandwidth(samples)
+            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?,
+        Bandwidth::Absolute(h) => {
+            if !h.is_finite() || h <= 0.0 {
+                return Err(policy_error(format!(
+                    "absolute bandwidth must be positive and finite, got {h}"
+                )));
+            }
+            h
+        }
+    };
+    let bandwidth = base * policy.adjust;
+    if !bandwidth.is_finite() || bandwidth <= 0.0 {
+        return Err(policy_error(
+            "adjusted bandwidth must remain positive and finite".into(),
+        ));
+    }
     let (minimum, maximum) = crate::data::min_max(samples.iter().copied(), "density")?;
     let low = minimum - SUPPORT_BANDWIDTHS * bandwidth;
     let high = maximum + SUPPORT_BANDWIDTHS * bandwidth;
@@ -593,6 +649,11 @@ fn prepare_density_for_chart(
     collectives: Option<&[crate::data::CollectivePair]>,
     group: Option<&crate::data::GroupKey>,
 ) -> Result<PreparedDensity, Error> {
+    let policy = DensityPolicy {
+        kernel: chart.density_kernel_spec(),
+        bandwidth: chart.density_bandwidth_spec(),
+        adjust: chart.density_adjust_spec(),
+    };
     prepare_density_ordered(
         data,
         value_col,
@@ -600,6 +661,7 @@ fn prepare_density_for_chart(
         chart.hue_col(),
         collectives,
         group.map(|group| (chart, group)),
+        policy,
     )
 }
 
@@ -614,6 +676,7 @@ fn prepare_density_ordered(
     hue_col: Option<&str>,
     identity_order: Option<&[crate::data::CollectivePair]>,
     selected: Option<(&crate::builder::PlotDescription, &crate::data::GroupKey)>,
+    policy: DensityPolicy,
 ) -> Result<PreparedDensity, Error> {
     let values = crate::data::strict_finite_f64(data, value_col, "density")?;
     let channels = crate::data::observed_collectives(data, group_col, hue_col, None, "density")?;
@@ -662,7 +725,7 @@ fn prepare_density_ordered(
         }
 
         let description = || identity.description(channels.collapsed);
-        let (low, high, bandwidth) = density_support(&samples, description)?;
+        let (low, high, bandwidth) = density_support(&samples, description, policy)?;
         support_low = support_low.min(low);
         support_high = support_high.max(high);
         let span_in_bandwidths = scaled_difference_ratio(high, low, bandwidth);
@@ -708,8 +771,9 @@ fn prepare_density_ordered(
                 .into(),
             ));
         }
-        let densities = crate::stats::distribution::gaussian_kde(&samples, &grid, bandwidth)
-            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
+        let densities =
+            crate::stats::distribution::density_kde(&samples, &grid, bandwidth, policy.kernel)
+                .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
 
         maximum = densities.iter().copied().fold(maximum, f64::max);
         curves.push(DensityCurve {
@@ -718,7 +782,11 @@ fn prepare_density_ordered(
             densities,
             line_alpha: None,
             fill_alpha: None,
-            capture: slots.map(|slots| DensityCapture { bandwidth, slots }),
+            capture: slots.map(|slots| DensityCapture {
+                bandwidth,
+                kernel: policy.kernel,
+                slots,
+            }),
         });
     }
     if curves.is_empty() {
@@ -1003,5 +1071,69 @@ mod tests {
             .zip(curve.densities.windows(2))
             .map(|(x, y)| (x[1] - x[0]) * (y[0] + y[1]) / 2.0)
             .sum()
+    }
+
+    #[test]
+    fn density_policy_readback_absolute_singleton_and_invalid_boundaries() -> Result<(), Error> {
+        let plot = Plot::density(NumericValues::new("value", [5.]))
+            .kernel(Kernel::Triangular)
+            .bandwidth(Bandwidth::Absolute(2.))
+            .adjust(1.5);
+        assert_eq!(plot.get_kernel(), Kernel::Triangular);
+        assert_eq!(plot.get_bandwidth(), Bandwidth::Absolute(2.));
+        assert_eq!(plot.get_adjust().to_bits(), 1.5_f64.to_bits());
+        let result = plot.stat_result()?;
+        assert_eq!(result.kernel(), Kernel::Triangular);
+        assert_eq!(result.bandwidth(), Some(3.));
+        assert_eq!(result.support(), (-4., 14.));
+        let crate::data::DataPayload::Numeric(x) =
+            result.fields().values(crate::stats::DensityField::X)?
+        else {
+            panic!("density x field")
+        };
+        let crate::data::DataPayload::Numeric(y) = result
+            .fields()
+            .values(crate::stats::DensityField::Density)?
+        else {
+            panic!("density field")
+        };
+        let integral: f64 = x
+            .iter()
+            .zip(y.iter())
+            .zip(x.iter().skip(1).zip(y.iter().skip(1)))
+            .map(|((x0, y0), (x1, y1))| {
+                (x1.unwrap() - x0.unwrap()) * (y0.unwrap() + y1.unwrap()) / 2.0
+            })
+            .sum();
+        assert!((integral - 1.0).abs() < 0.02, "{integral}");
+
+        let constant = Plot::density(NumericValues::new("value", [5., 5.]))
+            .kernel(Kernel::Uniform)
+            .bandwidth(Bandwidth::Absolute(1.))
+            .stat_result()?;
+        assert_eq!(constant.kernel(), Kernel::Uniform);
+        assert_eq!(constant.bandwidth(), Some(1.));
+
+        assert!(Plot::density(NumericValues::new("value", [5., 5.]))
+            .stat_result()
+            .is_err());
+        assert!(Plot::density(NumericValues::new("value", [5.]))
+            .bandwidth(Bandwidth::Silverman)
+            .stat_result()
+            .is_err());
+        for adjust in [0., -1., f64::NAN, f64::INFINITY] {
+            assert!(Plot::density(NumericValues::new("value", [5.]))
+                .bandwidth(Bandwidth::Absolute(1.))
+                .adjust(adjust)
+                .stat_result()
+                .is_err());
+        }
+        for h in [0., -1., f64::NAN, f64::INFINITY] {
+            assert!(Plot::density(NumericValues::new("value", [5.]))
+                .bandwidth(Bandwidth::Absolute(h))
+                .stat_result()
+                .is_err());
+        }
+        Ok(())
     }
 }

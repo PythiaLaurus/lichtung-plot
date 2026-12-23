@@ -3626,6 +3626,19 @@
         "minor"
       ]
     },
+    "Bandwidth": {
+      "anyOf": [
+        {
+          "enum": [
+            "scott",
+            "silverman"
+          ]
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
     "BarPointLayerDeclarations": {
       "items": {
         "additionalProperties": false,
@@ -20301,6 +20314,14 @@
         }
       ]
     },
+    "Kernel": {
+      "enum": [
+        "gaussian",
+        "epanechnikov",
+        "triangular",
+        "uniform"
+      ]
+    },
     "KeySize": {
       "oneOf": [
         {
@@ -32570,6 +32591,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -33901,6 +33925,9 @@
                         "group",
                         "highlight_cells",
                         "bar_spacing",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -36288,6 +36315,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "raw_overlay",
                         "regression_band",
                         "line_path_style",
@@ -37436,6 +37466,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -38114,6 +38147,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -39442,6 +39478,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -40683,6 +40722,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -41917,6 +41959,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -42606,6 +42651,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -43310,6 +43358,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -43995,6 +44046,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -44682,6 +44736,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -44896,6 +44953,9 @@
                         "highlight_cells",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -45659,6 +45719,9 @@
                         "highlight_cells",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -46422,6 +46485,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -47091,6 +47157,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -47758,6 +47827,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "regression_band",
                         "line_path_style",
@@ -48475,6 +48547,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "regression_band",
                         "line_path_style",
@@ -49191,6 +49266,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -50090,6 +50168,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "line_path_style",
@@ -51239,6 +51320,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -52401,6 +52485,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -52609,6 +52696,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -53300,6 +53390,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -53965,6 +54058,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -55112,6 +55208,9 @@
                         "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -58680,6 +58779,15 @@
         },
         "default_theme": {
           "$ref": "#/$defs/Theme"
+        },
+        "density_adjust": {
+          "$ref": "#/$defs/f64"
+        },
+        "density_bandwidth": {
+          "$ref": "#/$defs/Bandwidth"
+        },
+        "density_kernel": {
+          "$ref": "#/$defs/Kernel"
         },
         "drawing_axes": {
           "$ref": "#/$defs/Vec_AxisRef"

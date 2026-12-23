@@ -106,6 +106,11 @@ Raincloud 的 `geometry` 接收摘要（`category`、`q1`、`median`、`q3`）�
 `composite_precomputed_kde_from_data(source, x, y)` 使用独立源并在快照后释放
 借用。两者都不改变样本、分箱、统计量或主源，仍需显式选择 `Density`。
 
+样本 `Density` 转发 `.kernel(Kernel)`、`.bandwidth(Bandwidth)` 与 `.adjust(f64)`，
+并提供 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。内置核为
+Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silverman 及按源
+单位给出的 `Absolute(h)`。
+
 ### 透明度、显著性与附加图层
 
 `estimate_status_boolean` 与 `estimate_status_categorical` 明确声明哪些估计

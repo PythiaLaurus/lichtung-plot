@@ -58,14 +58,6 @@ fields!(WaterfallField {
     Category => "category", Delta => "delta", Start => "start", End => "end",
 });
 
-/// Kernel of the actual density computation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Kernel {
-    /// Gaussian kernel.
-    Gaussian,
-}
-
 /// A reference to a scientific output field, separate from original input roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

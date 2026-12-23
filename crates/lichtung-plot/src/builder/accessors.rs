@@ -21,6 +21,7 @@ use crate::spec::{
 };
 use crate::{
     plots::{HistogramGeometry, RaincloudGeometry},
+    stats::{Bandwidth, Kernel},
     NumericFormat,
 };
 
@@ -1396,6 +1397,24 @@ impl PlotDescription {
             PlotInput::Histogram { input } => input.get_geometry(),
             _ => None,
         }
+    }
+
+    /// Requested standalone density kernel.
+    #[must_use]
+    pub(crate) fn density_kernel_spec(&self) -> Kernel {
+        self.payload.density_kernel
+    }
+
+    /// Requested standalone density bandwidth policy.
+    #[must_use]
+    pub(crate) fn density_bandwidth_spec(&self) -> Bandwidth {
+        self.payload.density_bandwidth
+    }
+
+    /// Requested standalone density bandwidth adjustment factor.
+    #[must_use]
+    pub(crate) fn density_adjust_spec(&self) -> f64 {
+        self.payload.density_adjust
     }
 
     /// Requested normal Q-Q reference-line policy.

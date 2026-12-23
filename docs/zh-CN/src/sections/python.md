@@ -144,6 +144,13 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 来源时只接受直接值。`get_geometry()` 返回原始分箱值、统计量、科学维名称以及
 提供的辅助组件。
 
+样本 `density` 还接受可选的 `kernel`、`bandwidth` 与 `adjust` 参数，并提供同名
+链式方法及 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。`kernel`
+取 `"gaussian"`、`"epanechnikov"`、`"triangular"` 或 `"uniform"`；`bandwidth`
+取 `"scott"`、`"silverman"`、按源单位给出的正绝对宽度或
+`Bandwidth.absolute(h)`。显式绝对带宽允许单点或常数样本组；`stat_result()` 和
+冻结结果报告实际使用的核与带宽。
+
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
 `Violin` 和 `Raincloud`。调用 `significance_attached` 或

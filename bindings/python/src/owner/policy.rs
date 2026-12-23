@@ -79,6 +79,12 @@ choice!(histogram_stat, core::stats::HistogramStat, {
     "probability" => core::stats::HistogramStat::Probability,
     "density" => core::stats::HistogramStat::Density,
 });
+choice!(kernel, core::stats::Kernel, {
+    "gaussian" => core::stats::Kernel::Gaussian,
+    "epanechnikov" => core::stats::Kernel::Epanechnikov,
+    "triangular" => core::stats::Kernel::Triangular,
+    "uniform" => core::stats::Kernel::Uniform,
+});
 choice!(qq_line, core::plots::QqLine, {
     "quartiles" => core::plots::QqLine::Quartiles,
     "identity" => core::plots::QqLine::Identity,

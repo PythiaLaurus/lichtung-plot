@@ -108,6 +108,21 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
     let svg = renamed.encode(Format::svg().preserve_text(true)).unwrap();
     let text = std::str::from_utf8(&svg).unwrap();
     assert!(text.contains("First") && text.contains("Second"));
+    density_policy_roundtrip();
+}
+
+fn density_policy_roundtrip() {
+    let density_frame = df!("value" => [0., 1., 2.]).unwrap();
+    let density = crate::Density::from_data(&density_frame, "value")
+        .unwrap()
+        .kernel(crate::stats::Kernel::Triangular)
+        .bandwidth(crate::stats::Bandwidth::Silverman)
+        .adjust(1.5);
+    let (plot, metadata) = density.into_parts();
+    let restored = crate::Density::from_parts(plot, metadata);
+    assert_eq!(restored.get_kernel(), crate::stats::Kernel::Triangular);
+    assert_eq!(restored.get_bandwidth(), crate::stats::Bandwidth::Silverman);
+    assert_eq!(restored.get_adjust().to_bits(), 1.5_f64.to_bits());
 }
 
 #[test]

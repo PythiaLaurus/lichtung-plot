@@ -43,8 +43,8 @@ pub(crate) use policy::{
 };
 pub(crate) use position::{PyTextCoordinate, PyTextPosition};
 pub(crate) use scientific::{
-    error_bar, summary, summary_value, PyBootstrap, PyConfidenceInterval, PyPercentileInterval,
-    PyStandardDeviation, PyStandardError,
+    bandwidth, error_bar, kernel_object, summary, summary_value, PyBandwidth, PyBootstrap,
+    PyConfidenceInterval, PyPercentileInterval, PyStandardDeviation, PyStandardError,
 };
 pub(crate) use text::metrics::{PyTextMetrics, PyTextTarget};
 pub(crate) use text::{

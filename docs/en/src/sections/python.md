@@ -174,6 +174,14 @@ Optional kernel-density and rug components take their own `kde_data` and
 returns the original bin values, statistic, scientific dimension names and any
 supplied auxiliary components.
 
+Sample `density` accepts optional `kernel`, `bandwidth` and `adjust` arguments,
+with the same chained methods and `get_kernel()`, `get_bandwidth()`,
+`get_adjust()` readback. `kernel` is `"gaussian"`, `"epanechnikov"`,
+`"triangular"` or `"uniform"`; `bandwidth` is `"scott"`, `"silverman"`, a
+positive absolute width in source units, or `Bandwidth.absolute(h)`. Explicit
+absolute bandwidth allows a singleton or constant group; `stat_result()` and
+frozen results report the actual kernel and bandwidth.
+
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,
 `StackedHorizontalBar`, `Boxplot`, `Violin` and `Raincloud`. Call

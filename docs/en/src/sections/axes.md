@@ -194,6 +194,15 @@ single converted bandwidth: `DensityResult.bandwidth_unit` and
 unit; in Rust call `bandwidth_unit()` or `kde_bandwidth_unit()`. The entire
 evaluated support must be valid, including nodes outside the visible window.
 
+Standalone sample densities choose a built-in `kernel` (`gaussian`,
+`epanechnikov`, `triangular` or `uniform`), a `bandwidth` rule (`scott`,
+`silverman`, or a positive `Absolute(h)` width in the sample unit) and a positive
+`adjust` factor. Scott and Silverman use the sample standard deviation; an
+explicit absolute width also allows a singleton or constant group. Read the
+declarations with `get_kernel()`, `get_bandwidth()` and `get_adjust()`;
+scientific results and frozen `render_with_results()` entries retain the actual
+kernel and bandwidth. Other density-producing plots keep Gaussian Scott defaults.
+
 For box plots, violins and rainclouds, set the value axis with `y_unit` and
 `y_target_unit`. A decreasing conversion exchanges the lower and upper
 quartiles. Violin and sample raincloud profiles expose units on `coordinate`,

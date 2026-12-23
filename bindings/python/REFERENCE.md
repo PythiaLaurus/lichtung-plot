@@ -103,6 +103,15 @@ direct values. `get_geometry()` reads the retained original components; use
 `value_dimension` and `height_dimension` to override scientific names
 independently of display labels.
 
+Sample `density` accepts `kernel` (`"gaussian"`, `"epanechnikov"`,
+`"triangular"`, `"uniform"`), `bandwidth` (`"scott"`, `"silverman"`, a
+positive absolute width in source units, or `Bandwidth.absolute(h)`) and a
+positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
+`.adjust(...)` and read the declarations with `.get_kernel()`,
+`.get_bandwidth()`, `.get_adjust()`. `DensityResult.kernel` and
+`.bandwidth` and frozen results retain the actual computation; an explicit
+positive absolute bandwidth allows singleton and constant samples.
+
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the

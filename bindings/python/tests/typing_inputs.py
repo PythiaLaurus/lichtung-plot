@@ -206,6 +206,8 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
 
 def distribution_measurements() -> None:
     from lichtung_plot import density, histogram, raincloud
+    from lichtung_plot.plots import Density
+    from lichtung_plot.stats import Bandwidth, Kernel
     from lichtung_plot.units import Equivalency
 
     sample = histogram(samples=[10., 11., 12.]).x_unit("s")
@@ -218,6 +220,22 @@ def distribution_measurements() -> None:
     result = density(value=bins.bin_lower).stat_result()
     assert_type(result.bandwidth_unit, Unit | None)
     assert_type(result.fields.fields()[0].get_unit(), Unit | None)
+    configured = density(
+        value=[10., 11., 12.], kernel="epanechnikov",
+        bandwidth="silverman", adjust=2.0,
+    )
+    assert_type(configured, Density)
+    assert_type(configured.kernel("triangular"), Density)
+    assert_type(configured.kernel(Kernel.UNIFORM), Density)
+    assert_type(configured.bandwidth(Bandwidth.absolute(2.0)), Density)
+    assert_type(configured.bandwidth(2.0), Density)
+    assert_type(configured.adjust(1.5), Density)
+    assert_type(configured.get_kernel(), Kernel)
+    assert_type(configured.get_bandwidth(), Bandwidth)
+    assert_type(configured.get_adjust(), float)
+    assert_type(configured.get_bandwidth().kind, Literal["scott", "silverman", "absolute"])
+    assert_type(configured.get_bandwidth().h, float | None)
+    assert_type(configured.stat_result().kernel, Kernel)
     cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()
     assert_type(raincloud(geometry=cloud).stat_result().point_y.unit, Unit | None)
 

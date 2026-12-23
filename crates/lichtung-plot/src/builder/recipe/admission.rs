@@ -274,6 +274,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             kind == PlotKind::Histogram,
             &["histogram_bins", "histogram_stat", "histogram_composite"],
         ),
+        (
+            kind == PlotKind::Density,
+            &["density_kernel", "density_bandwidth", "density_adjust"],
+        ),
         (kind == PlotKind::Qq, &["qq_line"]),
         (
             kind.admits_pairwise_significance(),

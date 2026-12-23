@@ -126,6 +126,91 @@ pub(crate) fn gaussian_kde(
     Ok(densities)
 }
 
+fn kernel_shape(kernel: crate::stats::Kernel, z: f64) -> f64 {
+    let distance = z.abs();
+    match kernel {
+        crate::stats::Kernel::Gaussian => {
+            (-0.5 * z * z).exp() / (2.0 * std::f64::consts::PI).sqrt()
+        }
+        crate::stats::Kernel::Epanechnikov => {
+            if distance < 1.0 {
+                0.75 * (1.0 - z * z)
+            } else {
+                0.0
+            }
+        }
+        crate::stats::Kernel::Triangular => {
+            if distance < 1.0 {
+                1.0 - distance
+            } else {
+                0.0
+            }
+        }
+        crate::stats::Kernel::Uniform => {
+            if distance <= 1.0 {
+                0.5
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Evaluate the selected built-in one-dimensional kernel at every grid point.
+pub(crate) fn density_kde(
+    samples: &[f64],
+    grid_points: &[f64],
+    bandwidth: f64,
+    kernel: crate::stats::Kernel,
+) -> Result<Vec<f64>, crate::Error> {
+    use crate::Error;
+    if kernel == crate::stats::Kernel::Gaussian {
+        return gaussian_kde(samples, grid_points, bandwidth);
+    }
+    #[cfg(test)]
+    KDE_CALLS.with(|count| count.set(count.get() + 1));
+    if samples.is_empty() || !bandwidth.is_finite() || bandwidth <= 0.0 {
+        return Err(Error::Data(
+            "kde: samples and a positive finite bandwidth are required".into(),
+        ));
+    }
+    for chunk in samples.chunks(1024).chain(grid_points.chunks(1024)) {
+        crate::operation::checkpoint()?;
+        if chunk.iter().any(|value| !value.is_finite()) {
+            return Err(Error::Data(
+                "kde: samples and grid points must be finite".into(),
+            ));
+        }
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let n = samples.len() as f64;
+    let mut densities = Vec::new();
+    crate::data::source::reserve_source(&mut densities, grid_points.len())?;
+    for &x in grid_points {
+        let mut sum = 0.0;
+        for chunk in samples.chunks(1024) {
+            crate::operation::checkpoint()?;
+            for &s in chunk {
+                let difference = x - s;
+                let z = if difference.is_finite() {
+                    difference / bandwidth
+                } else {
+                    x / bandwidth - s / bandwidth
+                };
+                sum += kernel_shape(kernel, z);
+            }
+        }
+        let density = (sum / n) / bandwidth;
+        if !density.is_finite() || density < 0.0 {
+            return Err(Error::Data(
+                "kde: computed a non-finite or negative density".into(),
+            ));
+        }
+        densities.push(density);
+    }
+    Ok(densities)
+}
+
 /// The actual zero-valued endpoints of a closed painted density profile.
 pub(crate) fn closed_density(
     values: &[f64],
@@ -141,7 +226,68 @@ pub(crate) fn closed_density(
 
 /// Strict, scale-robust Scott bandwidth for standalone density plots.
 pub(crate) fn strict_scott_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
-    scott_bandwidth(samples, true)
+    strict_rule_bandwidth(samples, "Scott", |n| n.powf(-0.2))
+}
+
+/// Strict, scale-robust Silverman bandwidth for standalone density plots.
+pub(crate) fn strict_silverman_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
+    strict_rule_bandwidth(samples, "Silverman", |n| (3.0 * n / 4.0).powf(-0.2))
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn strict_rule_bandwidth(
+    samples: &[f64],
+    rule: &str,
+    factor: impl Fn(f64) -> f64,
+) -> Result<f64, crate::Error> {
+    use crate::Error;
+    if samples.len() < 2 {
+        return Err(Error::Data(
+            format!("requires at least 2 observations for {rule} bandwidth").into(),
+        ));
+    }
+    let mut minimum = f64::INFINITY;
+    let mut maximum = f64::NEG_INFINITY;
+    for chunk in samples.chunks(1024) {
+        crate::operation::checkpoint()?;
+        for &value in chunk {
+            if !value.is_finite() {
+                return Err(Error::Data("kde: samples must be finite".into()));
+            }
+            minimum = minimum.min(value);
+            maximum = maximum.max(value);
+        }
+    }
+    if minimum >= maximum {
+        return Err(Error::Data(
+            format!("has constant values; {rule} bandwidth requires nonzero scale").into(),
+        ));
+    }
+    // Center before scaling: adjacent finite observations at a large offset
+    // must not lose their variance when divided by the offset itself.
+    let center = minimum.midpoint(maximum);
+    let scale = (maximum - center).max(center - minimum);
+    let mut mean = 0.0;
+    let mut sum_squared_deviations = 0.0;
+    for (index, value) in samples.iter().copied().enumerate() {
+        if index.is_multiple_of(1024) {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::check()?;
+        let normalized = (value - center) / scale;
+        let count = (index + 1) as f64;
+        let delta = normalized - mean;
+        mean += delta / count;
+        sum_squared_deviations += delta * (normalized - mean);
+    }
+    let variance = sum_squared_deviations / (samples.len() - 1) as f64;
+    let bandwidth = variance.sqrt() * factor(samples.len() as f64) * scale;
+    if !bandwidth.is_finite() || bandwidth <= 0.0 {
+        return Err(Error::Data(
+            format!("has nonzero scale but {rule} bandwidth is not representable").into(),
+        ));
+    }
+    Ok(bandwidth)
 }
 
 /// Public KDE and individual violin/raincloud groups admit zero spread.
@@ -557,6 +703,86 @@ mod tests {
             .iter()
             .all(|value| value.is_finite() && *value > 0.0));
         assert_eq!(densities[0].to_bits(), densities[2].to_bits());
+    }
+
+    #[test]
+    fn silverman_bandwidth_uses_the_stated_factor_and_strict_scale() {
+        let samples = [0., 1., 2.];
+        let scott = strict_scott_bandwidth(&samples).unwrap();
+        let silverman = strict_silverman_bandwidth(&samples).unwrap();
+        assert!((scott - 3_f64.powf(-0.2)).abs() < 1e-14);
+        assert!((silverman - (3.0 * 3.0 / 4.0_f64).powf(-0.2)).abs() < 1e-14);
+        let large = strict_silverman_bandwidth(&[1e16, 1e16 + 2.0]).unwrap();
+        let expected = (3.0 * 2.0 / 4.0_f64).powf(-0.2) * 2_f64.sqrt();
+        assert!((large - expected).abs() < 1e-14);
+        for degenerate in [&[1.][..], &[2., 2.], &[]] {
+            assert!(strict_silverman_bandwidth(degenerate).is_err());
+        }
+    }
+
+    #[test]
+    fn built_in_kernels_match_normalized_shapes_and_integrate() {
+        use crate::stats::Kernel;
+        let grid = [-2., -1., 0., 1., 2., 3.];
+        let triangular = density_kde(&[0.], &grid, 2., Kernel::Triangular).unwrap();
+        for (actual, expected) in triangular.iter().zip([0., 0.25, 0.5, 0.25, 0., 0.]) {
+            assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
+        }
+        let epanechnikov = density_kde(&[0.], &grid, 2., Kernel::Epanechnikov).unwrap();
+        for (actual, expected) in epanechnikov
+            .iter()
+            .zip([0., 0.28125, 0.375, 0.28125, 0., 0.])
+        {
+            assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
+        }
+        let uniform = density_kde(&[0.], &grid, 2., Kernel::Uniform).unwrap();
+        for (actual, expected) in uniform.iter().zip([0.25, 0.25, 0.25, 0.25, 0.25, 0.]) {
+            assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
+        }
+        let gaussian = density_kde(&[0.], &[0.], 2., Kernel::Gaussian).unwrap();
+        let expected = 1.0 / (2.0 * (2.0 * std::f64::consts::PI).sqrt());
+        assert!((gaussian[0] - expected).abs() < 1e-14);
+
+        let fine: Vec<f64> = (-1000..=1000).map(|i| f64::from(i) / 1000.0).collect();
+        for kernel in [Kernel::Epanechnikov, Kernel::Triangular, Kernel::Uniform] {
+            let values = density_kde(&[0.], &fine, 1., kernel).unwrap();
+            let integral: f64 = values
+                .windows(2)
+                .zip(fine.windows(2))
+                .map(|(y, x)| (x[1] - x[0]) * (y[0] + y[1]) / 2.0)
+                .sum();
+            assert!((integral - 1.0).abs() < 1e-6, "{kernel:?}: {integral}");
+        }
+    }
+
+    #[test]
+    fn compact_kernels_preserve_scale_and_observe_cancellation() {
+        use crate::stats::Kernel;
+        let grid = [0., 1., 2.];
+        let reference = density_kde(&[0., 2.], &grid, 2., Kernel::Triangular).unwrap();
+        let scaled = density_kde(&[0., 2e-9], &[0., 1e-9, 2e-9], 2e-9, Kernel::Triangular).unwrap();
+        for (actual, expected) in scaled.iter().zip(&reference) {
+            assert!((actual * 1e-9 - expected).abs() < 1e-14);
+        }
+        let offset = 1e12;
+        let shifted = density_kde(
+            &[offset, offset + 2.],
+            &[offset, offset + 1., offset + 2.],
+            2.,
+            Kernel::Triangular,
+        )
+        .unwrap();
+        for (actual, expected) in shifted.iter().zip(&reference) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+        assert!(density_kde(&[0.], &[0.], 0., Kernel::Triangular).is_err());
+        let token = crate::operation::CancelToken::new();
+        token.cancel();
+        let options = crate::operation::OperationOptions::default().cancellation(token);
+        let cancelled = crate::operation::run(&options, || {
+            density_kde(&[0., 1.], &[0., 1.], 1., Kernel::Triangular)
+        });
+        assert!(matches!(cancelled, Err(crate::Error::Cancelled)));
     }
 
     // ---- quantile ----

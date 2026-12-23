@@ -290,6 +290,15 @@ derivative. Reverse the grid and every corresponding curve together for
 a decreasing map. Keep observation order, membership, counts and group
 fractions. Compute the displayed maximum after conversion.
 
+Standalone sample Density evaluates its selected built-in kernel in the authored
+measurement coordinate. Scott and Silverman bandwidths and an explicit
+`Absolute(h)` are source interval widths in that coordinate; `adjust` scales the
+final width. Its scientific result and frozen results retain the actual kernel
+and bandwidth. Affine target conversion scales the reported bandwidth with the
+interval slope; a nonlinear conversion retains the source width and
+`bandwidth_reference()` while converting each density node. The other density
+producers in this section keep their Gaussian Scott defaults.
+
 `bandwidth()` and `bandwidth_unit()` refer to the displayed interval for
 an affine map. For a nonlinear map they retain the source width and its
 interval unit, `bandwidth_reference()` identifies the source coordinate

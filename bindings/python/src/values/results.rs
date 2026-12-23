@@ -660,10 +660,7 @@ impl PyDensityResult {
 
     #[getter]
     fn kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        match self.native.kernel() {
-            lichtung_plot::stats::Kernel::Gaussian => enum_member(py, STATS, "Kernel", "gaussian"),
-            _ => Err(PyTypeError::new_err("unsupported native density kernel")),
-        }
+        super::kernel_object(py, self.native.kernel())
     }
 
     #[getter]

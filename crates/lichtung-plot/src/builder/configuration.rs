@@ -9,6 +9,7 @@ use crate::spec::{
     HistogramComposite, HistogramStat, InteractionStyle, LegendPolicy, LinePathStyle,
     PlotTextAnnotation, QqLine, RawOverlay, RegressionBand, WaterfallLabels,
 };
+use crate::stats::{Bandwidth, Kernel};
 use crate::theme::Theme;
 use crate::{
     data::{Bounds, DataRole, DomainSlot, EstimateStatus, EstimateStatusBinding, SourceRows},
@@ -2603,6 +2604,47 @@ impl Plot<crate::kind::Raincloud> {
     /// Borrow the original supplied raincloud geometry, if present.
     pub fn get_geometry(&self) -> Option<&crate::plots::RaincloudGeometry> {
         self.description.raincloud_geometry_input()
+    }
+}
+
+impl Plot<crate::kind::Density> {
+    /// Select the built-in one-dimensional density kernel.
+    #[must_use]
+    pub fn kernel(mut self, kernel: Kernel) -> Self {
+        self.description.payload_mut().density_kernel = kernel;
+        self
+    }
+
+    /// Select the bandwidth rule or an explicit bandwidth in source units.
+    #[must_use]
+    pub fn bandwidth(mut self, bandwidth: Bandwidth) -> Self {
+        self.description.payload_mut().density_bandwidth = bandwidth;
+        self
+    }
+
+    /// Scale the selected bandwidth by a positive finite factor before fitting.
+    #[must_use]
+    pub fn adjust(mut self, adjust: f64) -> Self {
+        self.description.payload_mut().density_adjust = adjust;
+        self
+    }
+
+    /// Read the configured density kernel.
+    #[must_use]
+    pub fn get_kernel(&self) -> Kernel {
+        self.description.density_kernel_spec()
+    }
+
+    /// Read the configured bandwidth policy.
+    #[must_use]
+    pub fn get_bandwidth(&self) -> Bandwidth {
+        self.description.density_bandwidth_spec()
+    }
+
+    /// Read the configured bandwidth adjustment factor.
+    #[must_use]
+    pub fn get_adjust(&self) -> f64 {
+        self.description.density_adjust_spec()
     }
 }
 

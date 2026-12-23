@@ -2631,8 +2631,16 @@ identifies the supplied rows. A returned HistogramGeometry can itself be
 supplied to another histogram without re-binning.
 
 Density results retain each actual group's evaluation grid, values, bandwidth,
-normalizing count and complete original group/hue keys. An explicit group
-selection computes only that group. Q-Q results retain the original plotting
+actual built-in kernel, normalizing count and complete original group/hue keys.
+An explicit group selection computes only that group. Standalone sample Density
+defaults to the Gaussian kernel and strict Scott bandwidth per group. Selecting
+Epanechnikov, Triangular or Uniform uses its normalized compact shape; selecting
+Silverman uses `sd * (3 n / 4)^(-1/5)`; `Absolute(h)` uses `h` in the original
+measurement unit; `adjust` multiplies the selected width by a positive finite
+factor. Explicit positive absolute widths permit singleton and constant groups,
+while automatic Scott and Silverman still reject them. Violin, Raincloud,
+Histogram internal KDE, Marginal and Matrix retain their Gaussian Scott defaults.
+Frozen scientific results keep the actual bandwidth and kernel. Q-Q results retain the original plotting
 positions, paired theoretical and observed values, sorted member slots and
 the actual reference-line parameters. Simple OLS retains its fitted
 coefficients, predictions and optional band from the original fit, with a

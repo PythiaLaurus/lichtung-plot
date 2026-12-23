@@ -77,6 +77,7 @@ from .style import (
 from ._panel_options import prepare as _prepare_panel_options
 from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
+from .stats import Bandwidth, Kernel
 from ._native import (
     AxisInterval,
     AxisRef,
@@ -373,6 +374,9 @@ _ErrorBar: TypeAlias = (
 _BarStatistic: TypeAlias = (
     Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
 )
+_KernelName: TypeAlias = Literal["gaussian", "epanechnikov", "triangular", "uniform"]
+_KernelInput: TypeAlias = _KernelName | Kernel
+_BandwidthInput: TypeAlias = Literal["scott", "silverman"] | float | Bandwidth
 _EstimateStatus: TypeAlias = Literal["estimated"] | Literal["not_estimable"]
 _StatusMapping: TypeAlias = (
     Mapping[str, _EstimateStatus]
@@ -3175,6 +3179,35 @@ class Density(
         key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
         return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
+    def kernel(self, kernel: _KernelInput) -> Density:
+        """Select the built-in kernel used to evaluate the density."""
+        if isinstance(kernel, Kernel):
+            kernel = cast(_KernelName, kernel.value)
+        self._owner.kernel(kernel)
+        return self
+
+    def bandwidth(self, bandwidth: _BandwidthInput) -> Density:
+        """Select Scott, Silverman, or an explicit positive bandwidth in source units."""
+        self._owner.bandwidth(bandwidth)
+        return self
+
+    def adjust(self, adjust: float) -> Density:
+        """Scale the selected bandwidth by a positive finite factor."""
+        self._owner.adjust(adjust)
+        return self
+
+    def get_kernel(self) -> Kernel:
+        """Read the configured density kernel without fitting."""
+        return self._owner.get_kernel()
+
+    def get_bandwidth(self) -> Bandwidth:
+        """Read the configured bandwidth policy without fitting."""
+        return self._owner.get_bandwidth()
+
+    def get_adjust(self) -> float:
+        """Read the configured bandwidth adjustment factor without fitting."""
+        return self._owner.get_adjust()
+
 
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
@@ -4178,10 +4211,17 @@ def histogram(
 def density(
     data: _DataSource | None = None, *, value: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian",
+    bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Density:
-    return Density._from_owner(_native._PlotOwner.density(
+    plot = Density._from_owner(_native._PlotOwner.density(
         data, value=value, hue=hue, group=group,
     ))
+    plot.kernel(kernel)
+    plot.bandwidth(bandwidth)
+    plot.adjust(adjust)
+    return plot
 
 
 def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:

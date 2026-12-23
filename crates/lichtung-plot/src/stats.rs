@@ -4,14 +4,16 @@ use statrs::distribution::{ContinuousCDF, StudentsT};
 
 /// KDE, quantiles, and other distribution primitives.
 pub mod distribution;
+mod kernel;
 /// OLS regression and related fit-line primitives.
 pub mod regression;
 pub(crate) mod results;
 /// Built-in sample summary statistics and reusable reductions.
 mod summary;
+pub use kernel::{Bandwidth, Kernel};
 pub use results::{
-    BinField, DensityField, FitField, Kernel, RenderWithResults, ScientificResult,
-    ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
+    BinField, DensityField, FitField, RenderWithResults, ScientificResult, ScientificResultEntry,
+    StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
 };
 pub(crate) use summary::stable_sum;
 pub use summary::Summary;

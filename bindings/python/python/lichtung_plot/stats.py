@@ -6,6 +6,7 @@ from .data import DataRole as _DataRole
 
 
 from ._native import (
+    Bandwidth,
     Bootstrap,
     ConfidenceInterval,
     PercentileInterval,
@@ -78,6 +79,9 @@ class WaterfallField(_Enum):
 
 class Kernel(_Enum):
     GAUSSIAN = "gaussian"
+    EPANECHNIKOV = "epanechnikov"
+    TRIANGULAR = "triangular"
+    UNIFORM = "uniform"
 
 
 StatField: _TypeAlias = BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
@@ -91,6 +95,7 @@ __all__ = [
     "DensityField",
     "FitField",
     "Kernel",
+    "Bandwidth",
     "Fit",
     "FitResult",
     "FitResponse",

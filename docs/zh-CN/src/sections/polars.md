@@ -110,6 +110,11 @@ Raincloud 的 `geometry` 接收摘要（`category`、`q1`、`median`、`q3`）�
 `composite_precomputed_kde_from_data(frame, x, y)` 则使用独立数据框并在快照后
 释放。样本、分箱、统计量以及主表查找保持不变，仍需显式选择 `Density`。
 
+样本 `Density` 转发 `.kernel(Kernel)`、`.bandwidth(Bandwidth)` 与 `.adjust(f64)`，
+并提供 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。内置核为
+Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silverman 及按源
+单位给出的 `Absolute(h)`。
+
 ### 透明度、显著性与附加图层
 
 状态方法显式映射布尔或分类可用性；缺失的估计值不会自动推断状态。透明度接受

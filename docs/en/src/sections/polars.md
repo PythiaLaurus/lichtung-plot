@@ -109,6 +109,11 @@ heights and independent curve columns can be wrapped individually as well. See
 [distributions after unit conversion](#distribution-units) for target units,
 bin widths, densities and converted geometry.
 
+Sample `Density` forwards `.kernel(Kernel)`, `.bandwidth(Bandwidth)` and
+`.adjust(f64)`, with `get_kernel()`, `get_bandwidth()` and `get_adjust()`
+readback. Built-in kernels are Gaussian, Epanechnikov, Triangular and Uniform;
+bandwidth policies are Scott, Silverman and `Absolute(h)` in source units.
+
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins;
 `geometry_from_data(source, lower, upper, height, stat)` selects source
 columns. Add optional `kde(x, density)` and `rug(x, baseline, top)` from direct

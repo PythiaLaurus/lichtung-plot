@@ -54,6 +54,20 @@ fn source_free_pair_outlives_source_and_restores_validated_lookup() {
         .category()
         .unwrap();
     assert_eq!(hue.iter().collect::<Vec<_>>(), [Some("a"), Some("b")]);
+
+    let density = crate::Density::new(array![0., 1., 2.].view())
+        .unwrap()
+        .kernel(crate::stats::Kernel::Epanechnikov)
+        .bandwidth(crate::stats::Bandwidth::Absolute(0.5))
+        .adjust(2.);
+    let (plot, metadata) = density.into_parts();
+    let restored = crate::Density::from_parts(plot, metadata);
+    assert_eq!(restored.get_kernel(), crate::stats::Kernel::Epanechnikov);
+    assert_eq!(
+        restored.get_bandwidth(),
+        crate::stats::Bandwidth::Absolute(0.5)
+    );
+    assert_eq!(restored.get_adjust().to_bits(), 2_f64.to_bits());
 }
 
 #[test]

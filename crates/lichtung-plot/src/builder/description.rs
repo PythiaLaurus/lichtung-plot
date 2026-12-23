@@ -10,6 +10,7 @@ use super::{
     PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay, RegressionBand,
     SourceRows, Theme, WaterfallLabels,
 };
+use crate::stats::{Bandwidth, Kernel};
 
 /// Single authoritative whole-owner declaration for primary `point_size` (`Scatter`).
 #[derive(Debug, Clone)]
@@ -1765,6 +1766,9 @@ pub(crate) struct SharedPayload {
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
     pub(crate) histogram_composite: Arc<HistogramComposite>,
+    pub(super) density_kernel: Kernel,
+    pub(super) density_bandwidth: Bandwidth,
+    pub(super) density_adjust: f64,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
     pub(super) legend_policy: LegendPolicy,
@@ -1973,6 +1977,9 @@ impl PlotDescription {
         dst.histogram_bins.clone_from(&src.histogram_bins);
         dst.histogram_stat = src.histogram_stat;
         dst.histogram_composite.clone_from(&src.histogram_composite);
+        dst.density_kernel = src.density_kernel;
+        dst.density_bandwidth = src.density_bandwidth;
+        dst.density_adjust = src.density_adjust;
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
         dst.color_label.clone_from(&src.color_label);
@@ -2188,6 +2195,9 @@ impl PlotDescription {
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
                 histogram_composite: Arc::new(HistogramComposite::default()),
+                density_kernel: Kernel::Gaussian,
+                density_bandwidth: Bandwidth::default(),
+                density_adjust: 1.0,
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
                 legend_policy: LegendPolicy::Automatic,

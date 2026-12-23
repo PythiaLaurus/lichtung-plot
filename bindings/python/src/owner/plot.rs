@@ -3316,6 +3316,32 @@ owner_api! {
         Ok(config.native.get_geometry().cloned().map(|native| PyHistogramGeometry { native }))
     }
 
+    fn get_kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density kernel requires a Density"));
+        };
+        values::kernel_object(py, config.native.get_kernel())
+    }
+
+    fn get_bandwidth(&self) -> PyResult<values::PyBandwidth> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density bandwidth requires a Density"));
+        };
+        Ok(values::PyBandwidth::from_native(
+            config.native.get_bandwidth(),
+        ))
+    }
+
+    fn get_adjust(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density adjust requires a Density"));
+        };
+        Ok(config.native.get_adjust())
+    }
+
     #[staticmethod]
     #[pyo3(signature = (data=None, *, x, y, hue=None, by_row_position=false, numeric_only=false, unset, prepare_points=None))]
     #[expect(clippy::too_many_arguments, reason = "the unpacked point form defers user code until after theme capture")]
@@ -4341,6 +4367,41 @@ owner_api! {
         };
         Self::update(slf, |native| {
             map_capability!(Histogram, native, plot => plot.composite(composite))
+        })
+    }
+
+    fn kernel(slf: &Bound<'_, Self>, kernel: &str) -> PyResult<()> {
+        let kernel = policy::kernel(kernel)?;
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density kernel requires a Density"));
+            };
+            config.native = config.native.kernel(kernel);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn bandwidth(slf: &Bound<'_, Self>, bandwidth: &Bound<'_, PyAny>) -> PyResult<()> {
+        let bandwidth = values::bandwidth(bandwidth)?;
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density bandwidth requires a Density"));
+            };
+            config.native = config.native.bandwidth(bandwidth);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn adjust(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] adjust: f64,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density adjust requires a Density"));
+            };
+            config.native = config.native.adjust(adjust);
+            Ok(NativePlot::Density(config))
         })
     }
 

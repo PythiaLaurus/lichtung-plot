@@ -16,7 +16,7 @@ use crate::{
 
 /// The actual evaluated density of one scientific group.
 #[derive(Debug, Clone)]
-pub struct DensityResult(Arc<DensityData>);
+pub struct DensityResult(Arc<DensityData>, Kernel);
 
 #[derive(Debug)]
 struct DensityData {
@@ -66,9 +66,9 @@ impl DensityResult {
     pub fn denominator(&self) -> Option<&ExactInteger> {
         self.0.denominator.as_ref()
     }
-    /// The actual Gaussian kernel.
+    /// The actual built-in kernel used to evaluate the curve.
     pub const fn kernel(&self) -> Kernel {
-        Kernel::Gaussian
+        self.1
     }
     /// The first and last evaluated coordinates, independent of clipping.
     pub fn support(&self) -> (f64, f64) {
@@ -178,26 +178,29 @@ impl DensityResult {
                 })
             })
             .transpose()?;
-        Ok(Self(crate::data::source::source_arc(DensityData {
-            fields,
-            display,
-            bandwidth: Some(values.bandwidth),
-            bandwidth_unit: values.measure.map(|m| m.bandwidth.target().clone()),
-            bandwidth_reference: values.measure.map(|m| {
-                if m.position.is_affine() {
-                    m.position.target()
-                } else {
-                    m.position.source()
-                }
-                .clone()
-            }),
-            nonlinear: values.measure.is_some_and(|m| !m.position.is_affine()),
-            denominator: Some(values.denominator.into()),
-            support: (
-                *values.grid.first().expect("actual evaluated nodes"),
-                *values.grid.last().expect("actual evaluated nodes"),
-            ),
-        })?))
+        Ok(Self(
+            crate::data::source::source_arc(DensityData {
+                fields,
+                display,
+                bandwidth: Some(values.bandwidth),
+                bandwidth_unit: values.measure.map(|m| m.bandwidth.target().clone()),
+                bandwidth_reference: values.measure.map(|m| {
+                    if m.position.is_affine() {
+                        m.position.target()
+                    } else {
+                        m.position.source()
+                    }
+                    .clone()
+                }),
+                nonlinear: values.measure.is_some_and(|m| !m.position.is_affine()),
+                denominator: Some(values.denominator.into()),
+                support: (
+                    *values.grid.first().expect("actual evaluated nodes"),
+                    *values.grid.last().expect("actual evaluated nodes"),
+                ),
+            })?,
+            values.kernel,
+        ))
     }
 
     pub(crate) fn select(results: Vec<Self>, group: Option<&GroupKey>) -> Result<Self> {
@@ -245,6 +248,7 @@ pub(crate) struct DensityValues<'a> {
     pub(crate) grid: &'a [f64],
     pub(crate) densities: &'a [f64],
     pub(crate) bandwidth: f64,
+    pub(crate) kernel: Kernel,
     pub(crate) denominator: usize,
     pub(crate) display: Option<DensityDisplay<'a>>,
 }
@@ -276,6 +280,7 @@ impl super::PreparedDensity {
                     grid: &curve.grid,
                     densities: &curve.densities,
                     bandwidth: capture.bandwidth,
+                    kernel: capture.kernel,
                     denominator: capture.slots.len(),
                     display: None,
                 },

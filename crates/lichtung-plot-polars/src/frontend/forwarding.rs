@@ -20,7 +20,7 @@ use crate::{
         LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
     },
     scales::{CategoricalColorScale, ContinuousColorScale},
-    stats::{HistogramBins, HistogramStat, RegressionBand, Summary},
+    stats::{Bandwidth, HistogramBins, HistogramStat, Kernel, RegressionBand, Summary},
     text::{TextAlignment, TextLayout},
     NumericFormat, Output, Plot, Text, Theme,
 };
@@ -1046,6 +1046,9 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
 family_forward!(Histogram, bins(bins: HistogramBins));
 family_forward!(Histogram, stat(stat: HistogramStat));
 family_forward!(Histogram, composite(composite: HistogramComposite));
+family_forward!(Density, kernel(kernel: Kernel));
+family_forward!(Density, bandwidth(bandwidth: Bandwidth));
+family_forward!(Density, adjust(adjust: f64));
 family_forward!(Qq, reference_line(line: QqLine));
 family_forward!(Regression, band(band: RegressionBand));
 family_forward!(LinePath, style(style: LinePathStyle));
@@ -1058,6 +1061,26 @@ family_forward!(Interaction, styles(styles: impl IntoIterator<Item = Interaction
 family_forward!(Waterfall, total_format(format: impl Into<Option<NumericFormat>>));
 family_forward!(Waterfall, total_labels(labels: WaterfallLabels));
 family_forward!(Waterfall, total_text_layout(layout: TextLayout));
+impl PlotAdapter<'_, kind::Density> {
+    /// Read the configured standalone density kernel.
+    #[must_use]
+    pub fn get_kernel(&self) -> Kernel {
+        self.plot.get_kernel()
+    }
+
+    /// Read the configured standalone density bandwidth policy.
+    #[must_use]
+    pub fn get_bandwidth(&self) -> Bandwidth {
+        self.plot.get_bandwidth()
+    }
+
+    /// Read the configured standalone density bandwidth adjustment factor.
+    #[must_use]
+    pub fn get_adjust(&self) -> f64 {
+        self.plot.get_adjust()
+    }
+}
+
 macro_rules! matrix_family_forward {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?)) => {
         impl<K: kind::MatrixFamily> PlotAdapter<'_, K> {

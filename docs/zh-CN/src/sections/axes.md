@@ -175,6 +175,13 @@ fn main() -> lichtung_plot::Result<()> {
 `bandwidth_unit()` 或 `kde_bandwidth_unit()`。整个求值区间都要满足转换定义域，
 包括视窗外的节点。
 
+独立样本密度图可选择内置 `kernel`（`gaussian`、`epanechnikov`、`triangular` 或
+`uniform`）、`bandwidth` 规则（`scott`、`silverman` 或按样本单位给出的正
+`Absolute(h)` 宽度）以及正的 `adjust` 因子。Scott 和 Silverman 使用样本标准差；
+显式绝对带宽也允许单点或常数样本组。可用 `get_kernel()`、`get_bandwidth()` 和
+`get_adjust()` 读取配置；科学结果和冻结的 `render_with_results()` 条目保留实际
+使用的核与带宽。其他产出密度的图种保持 Gaussian 与 Scott 默认。
+
 箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。递减变换会
 交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、`density` 和
 `bandwidth` 列读出单位；归一化宽度和散点横向位置无量纲。给定箱、核密度曲线

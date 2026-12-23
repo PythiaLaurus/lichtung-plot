@@ -23,6 +23,7 @@ use crate::{
         LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind, QqLine,
         RawOverlay, RegressionBand, ValueSort,
     },
+    stats::{Bandwidth, Kernel},
     Error, NumericFormat, Result, Text, Theme,
 };
 
@@ -58,6 +59,7 @@ choice!(crate::units::Equivalency {
 });
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
+choice!(Kernel {Gaussian=>"gaussian",Epanechnikov=>"epanechnikov",Triangular=>"triangular",Uniform=>"uniform"});
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
@@ -179,6 +181,36 @@ impl Codec for HistogramBins {
             ))
         } else {
             field(fields, "width", None).map(Self::Width)
+        }
+    }
+}
+
+impl Encode for Bandwidth {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Scott => Value::from("scott"),
+            Self::Silverman => Value::from("silverman"),
+            Self::Absolute(h) => Value::from(*h),
+        }
+    }
+}
+
+impl Codec for Bandwidth {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&["scott", "silverman"]),
+            grammar::primitive("number"),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        match item.as_str() {
+            Some("scott") => Ok(Self::Scott),
+            Some("silverman") => Ok(Self::Silverman),
+            Some(other) => Err(invalid(format!(
+                "expected one of: scott, silverman, or an absolute bandwidth number, got {other:?}"
+            ))),
+            None => f64::decode(item, None).map(Self::Absolute),
         }
     }
 }
@@ -369,6 +401,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<BarSpacing>("bar_spacing"),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
+    grammar::optional::<Kernel>("density_kernel"),
+    grammar::optional::<Bandwidth>("density_bandwidth"),
+    grammar::optional::<f64>("density_adjust"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
@@ -645,6 +680,9 @@ impl Blueprint {
         let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
         let histogram_bins = field(fields, "histogram_bins", Some(HistogramBins::default()))?;
         let histogram_stat = field(fields, "histogram_stat", Some(None::<HistogramStat>))?;
+        let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
+        let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
+        let density_adjust = field(fields, "density_adjust", Some(1.0))?;
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
         let legend_content = field(
@@ -799,6 +837,9 @@ impl Blueprint {
                 payload.bar_spacing = bar_spacing;
                 payload.histogram_bins = histogram_bins;
                 payload.histogram_stat = histogram_stat;
+                payload.density_kernel = density_kernel;
+                payload.density_bandwidth = density_bandwidth;
+                payload.density_adjust = density_adjust;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
                 payload.legend_policy = legend_policy;
@@ -1843,6 +1884,19 @@ impl PlotDescription {
         if let Some(value) = payload.histogram_stat {
             fields.insert("histogram_stat", value.encode());
         }
+        authored(
+            &mut fields,
+            "density_kernel",
+            &payload.density_kernel,
+            &Kernel::Gaussian,
+        );
+        authored(
+            &mut fields,
+            "density_bandwidth",
+            &payload.density_bandwidth,
+            &Bandwidth::default(),
+        );
+        authored(&mut fields, "density_adjust", &payload.density_adjust, &1.0);
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
         authored(
             &mut fields,
