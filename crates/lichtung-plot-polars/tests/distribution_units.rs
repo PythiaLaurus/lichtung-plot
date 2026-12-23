@@ -2,7 +2,7 @@ use lichtung_plot_polars::{
     binding::with_unit,
     data::{DataRole, RawKey},
     plots::{HistogramComposite, HistogramKde},
-    stats::{BinField, HistogramBins, HistogramStat},
+    stats::{Bandwidth, BinField, HistogramBins, HistogramStat, Kernel},
     units::{Equivalency, Unit},
     Boxplot, Density, Histogram, Raincloud, Violin,
 };
@@ -31,9 +31,15 @@ fn measured_sample_columns_retain_keys_and_estimator_units(
         .find(|f| f.field() == BinField::Count.into())
         .unwrap();
     assert_eq!(count.get_unit(), Some(&Unit::parse("count")?));
-    let density = Density::from_data(&frame, seconds()?)?
+    let (plot, metadata) = Density::from_data(&frame, seconds()?)?
+        .kernel(Kernel::Triangular)
+        .bandwidth(Bandwidth::Absolute(0.5))
+        .adjust(1.5)
         .x_target_unit("ms")?
-        .stat_result()?;
+        .into_parts();
+    let density = Density::from_parts(plot, metadata).stat_result()?;
+    assert_eq!(density.kernel(), Kernel::Triangular);
+    assert_eq!(density.bandwidth(), Some(750.));
     assert_eq!(density.bandwidth_unit(), Some(&Unit::parse("ms")?));
     let summary = Boxplot::from_data(&frame, "group", seconds()?)?
         .y_target_unit("ms")?

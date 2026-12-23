@@ -1,7 +1,7 @@
 use lichtung_plot_ndarray::{
     binding::with_unit,
     data::DataRole,
-    stats::{BinField, HistogramStat, ScientificResult},
+    stats::{Bandwidth, BinField, HistogramStat, Kernel, ScientificResult},
     units::{Equivalency, Unit},
     Boxplot, Density, Histogram, Raincloud, Violin,
 };
@@ -13,8 +13,16 @@ fn measured_sample_views_and_native_raincloud_reuse() -> Result<(), Box<dyn std:
     let groups = array!["a", "a", "a", "a"];
     let seconds = || with_unit(periods.slice(s![..;-1]), "s");
     let relation = Equivalency::period_frequency();
-    let density = Density::new(seconds()?)?.x_target_unit_with("Hz", relation)?;
+    let density = Density::new(seconds()?)?
+        .kernel(Kernel::Epanechnikov)
+        .bandwidth(Bandwidth::Absolute(0.5))
+        .adjust(2.)
+        .x_target_unit_with("Hz", relation)?;
+    let (plot, metadata) = density.into_parts();
+    let density = Density::from_parts(plot, metadata);
     let result = density.stat_result()?;
+    assert_eq!(result.kernel(), Kernel::Epanechnikov);
+    assert_eq!(result.bandwidth(), Some(1.));
     assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("s")?));
     assert!(result.support().0 < result.support().1);
     let hist = Histogram::new(seconds()?)?.x_target_unit("ms")?;

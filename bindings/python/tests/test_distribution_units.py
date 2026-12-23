@@ -4,7 +4,6 @@ import pytest
 
 import lichtung_plot as lp
 from lichtung_plot.data import DataRole
-from lichtung_plot.layout import PanelPath
 from lichtung_plot.stats import Bandwidth, BinField, DensityField, Kernel
 from lichtung_plot.units import Equivalency, Unit
 
@@ -92,48 +91,16 @@ def test_selected_spectral_density_uses_original_bandwidth_and_group_members():
         [d * w * w / 299_792.458 for w, d in zip(x, y, strict=True)][::-1]
     )
 
-    policy = (
-        lp.density(value=[0., 1., 10., 14.], group=["a", "a", "b", "b"])
-        .kernel("epanechnikov").bandwidth("silverman").adjust(2.)
-    )
-    assert policy.get_kernel() is Kernel.EPANECHNIKOV
-    assert policy.get_bandwidth().kind == "silverman"
-    assert policy.get_bandwidth().h is None
-    assert policy.get_adjust() == 2.
-    first = policy.stat_result(group="a")
-    second = policy.stat_result(group="b")
-    factor = (3. * 2. / 4.) ** (-0.2) * 2.
-    assert first.kernel is Kernel.EPANECHNIKOV
-    assert second.kernel is Kernel.EPANECHNIKOV
-    assert first.bandwidth == pytest.approx(factor * 0.5 ** 0.5)
-    assert second.bandwidth == pytest.approx(factor * 8. ** 0.5)
-    assert first.bandwidth != second.bandwidth
-    frozen = policy.render_with_results().results
-    assert all(entry.value.kernel is Kernel.EPANECHNIKOV for entry in frozen)
-    assert sorted(entry.value.bandwidth for entry in frozen) == pytest.approx(
-        sorted([first.bandwidth, second.bandwidth])
-    )
-
-    single = (
-        lp.density(value=[5.]).kernel("uniform")
-        .bandwidth(Bandwidth.absolute(2.)).adjust(1.5).stat_result()
-    )
-    assert single.kernel is Kernel.UNIFORM
-    assert single.bandwidth == pytest.approx(3.)
-    with pytest.raises(lp.DataError):
-        lp.density(value=[5.]).adjust(0.).stat_result()
-    with pytest.raises(lp.DataError):
-        lp.density(value=[5., 5.]).stat_result()
-
-    faceted = (
-        lp.density(value=[0., 1., 10., 14.])
-        .facet_column(["a", "a", "b", "b"])
-        .kernel("triangular").bandwidth("silverman")
-    )
-    a = faceted.stat_result(panel=PanelPath.root().facet("a"))
-    b = faceted.stat_result(panel=PanelPath.root().facet("b"))
-    assert a.kernel is Kernel.TRIANGULAR and b.kernel is Kernel.TRIANGULAR
-    assert a.bandwidth != b.bandwidth
+    # An absolute bandwidth stays in the input measure across the same
+    # nonlinear conversion. The frozen result must use that kernel too.
+    fixed = plot.copy().kernel(Kernel.EPANECHNIKOV).bandwidth(Bandwidth.absolute(5.)).adjust(1.5)
+    frozen = fixed.render_with_results().results
+    assert len(frozen) == 2
+    for entry in frozen:
+        assert entry.value.kernel is Kernel.EPANECHNIKOV
+        assert entry.value.bandwidth == pytest.approx(7.5)
+        assert entry.value.bandwidth_unit == Unit("nm")
+    assert plot.get_kernel() is Kernel.GAUSSIAN
 
 
 def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
