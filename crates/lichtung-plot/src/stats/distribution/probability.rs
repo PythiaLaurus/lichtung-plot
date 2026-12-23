@@ -1,6 +1,7 @@
 //! Integrated mass and finite-domain boundary corrections for one-dimensional KDE.
 
 use super::{kernel_shape, Evaluator};
+use crate::data::source::reserve_source;
 use crate::numeric::binary::{signed_ratio, units, BinarySum};
 use crate::stats::{DensityBoundary, Kernel, SupportNorm};
 use crate::{Error, Result};
@@ -36,7 +37,7 @@ fn standardized(x: f64, sample: f64, bandwidth: f64) -> f64 {
 // Integrate on the positive half-axis. Keeping the shorter tail avoids
 // subtracting two CDF values rounded to one. Compact supports use factored
 // differences so a narrow interval near +1 retains its probability.
-fn positive(kernel: Evaluator<'_>, lo: f64, hi: f64, width: f64) -> f64 {
+fn positive(kernel: &Evaluator, lo: f64, hi: f64, width: f64) -> f64 {
     if width <= 0. || !lo.is_finite() {
         return 0.;
     }
@@ -77,13 +78,7 @@ fn positive(kernel: Evaluator<'_>, lo: f64, hi: f64, width: f64) -> f64 {
 
 // Obtain the standardized width from the original interval. Subtracting
 // standardized coordinates can lose it entirely at a large sample offset.
-fn probability(
-    kernel: Evaluator<'_>,
-    lo: f64,
-    hi: f64,
-    width: f64,
-    reflected: bool,
-) -> Result<f64> {
+fn probability(kernel: &Evaluator, lo: f64, hi: f64, width: f64, reflected: bool) -> Result<f64> {
     if let Evaluator::Function(law) = kernel {
         return if reflected {
             law.mass(-hi, -lo, width)
@@ -123,7 +118,7 @@ impl Component {
     // The original component advances along the kernel. Its reflection
     // traverses the same CDF in reverse. Validate each sampled coordinate,
     // even for a non-cumulative plot.
-    fn checked_cdf(&mut self, kernel: Evaluator<'_>, z: f64) -> Result<Option<f64>> {
+    fn checked_cdf(&mut self, kernel: &Evaluator, z: f64) -> Result<Option<f64>> {
         let Evaluator::Function(law) = kernel else {
             return Ok(None);
         };
@@ -241,9 +236,8 @@ impl Distribution<'_> {
         samples: &[f64],
         range: (f64, f64),
         h: f64,
-        kernel: Evaluator<'_>,
+        kernel: &Evaluator,
     ) -> Result<(Vec<Component>, MixtureMass, bool)> {
-        use crate::data::source::reserve_source;
         let reflect = self.boundary == DensityBoundary::Reflect;
         let finite = reflect || self.norm == SupportNorm::WithinSupport;
         let mut components = Vec::new();
@@ -307,23 +301,30 @@ impl Distribution<'_> {
         h: f64,
         kernel: &Kernel,
     ) -> Result<Evaluation> {
-        use crate::data::source::reserve_source;
+        self.evaluate_fitted(samples, grid, h, &Evaluator::prepare(kernel)?)
+    }
+    pub(crate) fn evaluate_fitted(
+        self,
+        samples: &[f64],
+        grid: &[f64],
+        h: f64,
+        kernel: &Evaluator,
+    ) -> Result<Evaluation> {
         if self.weights.is_none()
             && self.share.is_none()
             && !self.cumulative
-            && !matches!(kernel, Kernel::Function(f) if f.has_cdf())
+            && !matches!(kernel, Evaluator::Function(f) if f.has_cdf())
             && self.boundary == DensityBoundary::Truncate
             && self.norm == SupportNorm::WholeDensity
         {
             return Ok(Evaluation {
-                density: super::density_kde(samples, grid, h, kernel)?,
+                density: super::fitted_kde(samples, grid, h, kernel)?,
                 cumulative: None,
             });
         }
         #[cfg(test)]
         super::KDE_CALLS.with(|count| count.set(count.get() + 1));
         let range = self.support.unwrap_or((grid[0], grid[grid.len() - 1]));
-        let kernel = Evaluator::prepare(kernel)?;
         let (mut components, mass, finite) = self.components(samples, range, h, kernel)?;
         let normalizer = kernel.normalizer();
         let mut density = Vec::new();

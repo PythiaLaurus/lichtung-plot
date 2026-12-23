@@ -1072,8 +1072,6 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
 family_forward!(Histogram,bins(bins:HistogramBins));
 family_forward!(Histogram,stat(stat:HistogramStat));
 family_forward!(Histogram,composite(composite:HistogramComposite));
-family_forward!(Density,bandwidth(bandwidth:Bandwidth));
-family_forward!(Density,adjust(adjust:f64));
 family_forward!(Density, support(lower: f64, upper: f64));
 family_forward!(Density, clear_support());
 family_forward!(Density, boundary(boundary: lichtung_plot::stats::DensityBoundary));
@@ -1127,27 +1125,43 @@ impl PlotAdapter<'_, kind::Density> {
     pub fn get_cumulative(&self) -> bool {
         self.plot.get_cumulative()
     }
+}
 
-    /// Select the kernel for the standalone density.
+impl<K: kind::KernelDensity> PlotAdapter<'_, K> {
+    /// Select a width rule or an absolute bandwidth in the sample unit.
+    #[must_use]
+    pub fn bandwidth(mut self, bandwidth: Bandwidth) -> Self {
+        self.plot = self.plot.bandwidth(bandwidth);
+        self
+    }
+
+    /// Scale the selected bandwidth.
+    #[must_use]
+    pub fn adjust(mut self, adjust: f64) -> Self {
+        self.plot = self.plot.adjust(adjust);
+        self
+    }
+
+    /// Select the kernel for each native sample density.
     #[must_use]
     pub fn kernel(mut self, kernel: impl Into<Kernel>) -> Self {
         self.plot = self.plot.kernel(kernel);
         self
     }
 
-    /// Read the configured standalone density kernel.
+    /// Read the configured density kernel.
     #[must_use]
     pub fn get_kernel(&self) -> &Kernel {
         self.plot.get_kernel()
     }
 
-    /// Read the configured standalone density bandwidth policy.
+    /// Read the configured density bandwidth policy.
     #[must_use]
     pub fn get_bandwidth(&self) -> &Bandwidth {
         self.plot.get_bandwidth()
     }
 
-    /// Read the configured standalone density bandwidth adjustment factor.
+    /// Read the configured density bandwidth adjustment factor.
     #[must_use]
     pub fn get_adjust(&self) -> f64 {
         self.plot.get_adjust()

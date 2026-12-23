@@ -685,6 +685,18 @@ impl PlotDescription {
                 "matrix: panel text annotations require one standard chart panel".into(),
             ));
         }
+        if (self.histogram_geometry_input().is_some()
+            || self.raincloud_geometry_input().is_some()
+            || matches!(
+                self.histogram_composite_spec(),
+                HistogramComposite::KdeAndRug(crate::spec::HistogramKde::Precomputed { .. })
+            ))
+            && (self.density_kernel_spec() != &crate::stats::Kernel::Gaussian
+                || self.density_bandwidth_spec() != &crate::stats::Bandwidth::Scott
+                || self.density_adjust_spec().to_bits() != 1_f64.to_bits())
+        {
+            return Err(Error::Data(format!("{kind:?}: supplied geometry cannot be combined with sample kernel or bandwidth options").into()));
+        }
         if let Some(geometry) = self.histogram_geometry_input() {
             if kind != PlotKind::Histogram {
                 return Err(Error::Data(format!(

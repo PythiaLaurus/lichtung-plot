@@ -156,6 +156,11 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 `density(value=[0.], kernel=k, bandwidth=2.)` 在 `x=0` 处的密度为 0.5。
 `get_kernel()` 读回声明及其 `shape` 函数，结果的 `kernel` 为 `Kernel.FUNCTION`。
 
+`violin`、`raincloud`、`histogram`、`matrix` 和 `marginal` 也接受上述三项设置。
+例如 `histogram(samples=[1., 2., 4.], kernel=k, bandwidth=1.).stat("density").composite("kde_and_rug")`
+按直方图网格拟合三角核密度。类别样本的带宽函数可读 `g.category` 和
+`g.series`。给定的曲线与另行挂载的面板保留自己的数值和设置。
+
 `density(value=[0.], bandwidth=lambda g: 2.0)` 的函数按输入单位给出绝对带宽。
 样本有变异时，用 `Bandwidth.factor_function(lambda g: 0.5)` 取样本标准差的一半。
 函数能读取组内正质量观测的原值以及对齐的 `slots`、`row_ids` 和 `weights`。

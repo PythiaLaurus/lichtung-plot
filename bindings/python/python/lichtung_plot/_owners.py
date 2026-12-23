@@ -3229,8 +3229,40 @@ class Scatter(
         return self
 
 
+class _KernelDensity(_Handle):
+    __slots__ = ()
+
+    def kernel(self: _H, kernel: _KernelInput) -> _H:
+        """Select a built-in or custom kernel for the density."""
+        name = kernel.value if isinstance(kernel, Kernel) else kernel
+        self._owner.kernel(name)
+        return self
+
+    def bandwidth(self: _H, bandwidth: _BandwidthInput) -> _H:
+        """Select an automatic rule, absolute width, or sample callback."""
+        self._owner.bandwidth(bandwidth)
+        return self
+
+    def adjust(self: _H, adjust: float) -> _H:
+        """Scale the selected bandwidth by a positive finite factor."""
+        self._owner.adjust(adjust)
+        return self
+
+    def get_kernel(self) -> Kernel | KernelFunction:
+        """Read the configured density kernel without fitting."""
+        return self._owner.get_kernel()
+
+    def get_bandwidth(self) -> Bandwidth:
+        """Read the configured bandwidth policy without fitting."""
+        return self._owner.get_bandwidth()
+
+    def get_adjust(self) -> float:
+        """Read the configured bandwidth adjustment factor without fitting."""
+        return self._owner.get_adjust()
+
+
 class Histogram(
-    _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+    _KernelDensity, _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
@@ -3284,7 +3316,7 @@ class Histogram(
 
 
 class Density(
-    _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _KernelDensity, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3368,34 +3400,6 @@ class Density(
 
     def get_cumulative(self) -> bool:
         return self._owner.get_density_cumulative()
-
-    def kernel(self, kernel: _KernelInput) -> Density:
-        """Select a built-in or custom kernel for the density."""
-        name = kernel.value if isinstance(kernel, Kernel) else kernel
-        self._owner.kernel(name)
-        return self
-
-    def bandwidth(self, bandwidth: _BandwidthInput) -> Density:
-        """Select an automatic rule, absolute width, or sample callback."""
-        self._owner.bandwidth(bandwidth)
-        return self
-
-    def adjust(self, adjust: float) -> Density:
-        """Scale the selected bandwidth by a positive finite factor."""
-        self._owner.adjust(adjust)
-        return self
-
-    def get_kernel(self) -> Kernel | KernelFunction:
-        """Read the configured density kernel without fitting."""
-        return self._owner.get_kernel()
-
-    def get_bandwidth(self) -> Bandwidth:
-        """Read the configured bandwidth policy without fitting."""
-        return self._owner.get_bandwidth()
-
-    def get_adjust(self) -> float:
-        """Read the configured bandwidth adjustment factor without fitting."""
-        return self._owner.get_adjust()
 
 
 class Qq(
@@ -3884,7 +3888,7 @@ class Boxplot(
 
 
 class Violin(
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _KernelDensity, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -3897,7 +3901,7 @@ class Violin(
 
 
 class Raincloud(
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _KernelDensity, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -3959,7 +3963,7 @@ class _RegionalDensity(_PanelThemes):
 
 
 class Marginal(
-    _RegionalDensity,
+    _KernelDensity, _RegionalDensity,
     _NumericX, _NumericY, _Hue, _Group, _Guides, _Annotations, _Outline,
     _CategoricalScale, _PointAlpha, _FillAlpha, Plot,
 ):
@@ -4011,7 +4015,7 @@ def _matrix_request(
     return _draw_request(cast(_Draw, draw), options)
 
 
-class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
+class Matrix(_KernelDensity, _RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
@@ -4435,6 +4439,8 @@ def histogram(
 @overload
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Histogram: ...
 
 
@@ -4470,6 +4476,8 @@ def histogram(
     value_dimension: str | None = None, height_dimension: str | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Histogram:
     return Histogram._from_owner(_native._PlotOwner.histogram(
         data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
@@ -4477,7 +4485,7 @@ def histogram(
         rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
         rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
         value_label=value_label, density_label=density_label, unset=_UNSET,
-    ))
+    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 def density(
@@ -4874,6 +4882,8 @@ def violin(
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Violin: ...
 
 
@@ -4882,6 +4892,8 @@ def violin(
     data: _DataSource | None = None, *, value: _NumericRectangle,
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Violin: ...
 
 
@@ -4889,6 +4901,8 @@ def violin(
 def violin(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Violin: ...
 
 
@@ -4898,11 +4912,13 @@ def violin(
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Violin:
     return Violin._from_owner(_native._PlotOwner.violin(
         data, category=category, value=value, series=series,
         by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    ))
+    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 @overload
@@ -4919,6 +4935,8 @@ def raincloud(
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Raincloud: ...
 
 
@@ -4927,6 +4945,8 @@ def raincloud(
     data: _DataSource | None = None, *, value: _NumericRectangle,
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Raincloud: ...
 
 
@@ -4934,6 +4954,8 @@ def raincloud(
 def raincloud(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Raincloud: ...
 
 
@@ -4987,6 +5009,8 @@ def raincloud(
     category_label: TextInput = cast(TextInput, _UNSET),
     value_label: TextInput = cast(TextInput, _UNSET),
     hue_label: TextInput = cast(TextInput, _UNSET),
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Raincloud:
     return Raincloud._from_owner(_native._PlotOwner.raincloud(
         data, geometry=geometry, category=category, value=value, series=series,
@@ -4998,7 +5022,7 @@ def raincloud(
         density_data=density_data, point_data=point_data,
         category_label=category_label, value_label=value_label, hue_label=hue_label,
         unset=_UNSET,
-    ))
+    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 def regression(
@@ -5012,6 +5036,8 @@ def marginal(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     joint: _Draw | None = None, top: _Draw | None = None,
     right: _Draw | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Marginal:
     plot = Marginal._from_owner(_native._PlotOwner.marginal(
         data, x=x, y=y, hue=hue, group=group,
@@ -5023,7 +5049,7 @@ def marginal(
     )
     if requests:
         plot._owner.marginal_draws(requests)
-    return plot
+    return plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 @overload
@@ -5033,6 +5059,8 @@ def matrix(
     numeric_only: Literal[False] = False, corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix: ...
 
 
@@ -5042,6 +5070,8 @@ def matrix(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix: ...
 
 
@@ -5052,6 +5082,8 @@ def matrix(
     corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix: ...
 
 
@@ -5064,6 +5096,8 @@ def matrix(
     y_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix:
     """Use one set of variables for a square grid or x_vars and y_vars for a rectangle."""
     plot = Matrix._from_owner(_native._PlotOwner.matrix(
@@ -5078,7 +5112,7 @@ def matrix(
     )
     if requests:
         plot._owner.matrix_draws(requests)
-    return plot
+    return plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 def beeswarm(

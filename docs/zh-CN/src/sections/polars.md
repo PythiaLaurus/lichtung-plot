@@ -115,6 +115,10 @@ Raincloud 的 `geometry` 接收摘要（`category`、`q1`、`median`、`q3`）�
 Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silverman 及按源
 单位给出的 `Absolute(h)`。
 
+样本 Violin 和 Raincloud、Histogram 内部 KDE、Matrix 和 Marginal 原生密度
+也提供 `.kernel(...)`、`.bandwidth(...)` 与 `.adjust(...)`。带宽回调按
+各变量的原单位接收样本。
+
 用 `.kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))`
 传入自定义三角核。`get_kernel()` 借用原声明。
 

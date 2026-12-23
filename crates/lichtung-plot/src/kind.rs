@@ -144,6 +144,9 @@ capabilities! {
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
         Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
     ];
+    KernelDensity, "Plots with native one-dimensional sample density estimation." => [
+        Density, Histogram, Violin, Raincloud, Marginal, Matrix,
+    ];
     Hue, "Plots that accept categorical color identity." => [
         Scatter, Density, Line, Trajectory, LinePath, Interaction, Marginal, Matrix, Drawing,
     ];
@@ -294,6 +297,7 @@ impl PointOutline for MappedMarginal {}
 impl Legend for MappedMarginal {}
 impl PointAlpha for MappedMarginal {}
 impl FillAlpha for MappedMarginal {}
+impl KernelDensity for MappedMarginal {}
 
 /// Matrix with regional rules and fallible member edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -322,6 +326,7 @@ impl PointOutline for MappedMatrix {}
 impl Legend for MappedMatrix {}
 impl PointAlpha for MappedMatrix {}
 impl FillAlpha for MappedMatrix {}
+impl KernelDensity for MappedMatrix {}
 
 // Adapter inputs are already fallible. Preserve the ordinary generic capability
 // bounds while allowing a mounted family to run its factories synchronously.

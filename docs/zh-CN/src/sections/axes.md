@@ -180,7 +180,13 @@ fn main() -> lichtung_plot::Result<()> {
 `Absolute(h)` 宽度）以及正的 `adjust` 因子。Scott 和 Silverman 使用样本标准差；
 显式绝对带宽也允许单点或常数样本组。可用 `get_kernel()`、`get_bandwidth()` 和
 `get_adjust()` 读取配置；科学结果和冻结的 `render_with_results()` 条目保留实际
-使用的核与带宽。其他产出密度的图种保持 Gaussian 与 Scott 默认。
+使用的核与带宽。
+
+样本小提琴和雨云、直方图内部 KDE、矩阵原生对角密度与边际密度条
+也接受这些设置。默认仍用 Gaussian 核与 Scott 规则，各自保留原有
+求值网格和显示定标。类别剖面的带宽回调可用 `g.category()` 和
+`g.series()` 读出原键。另行挂载的面板采用自己的设置；给定几何与曲线
+拒绝非默认的拟合选项。
 
 `Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.))` 定义三角核。
 这里的支撑取标准化偏移量 `u = (x − 样本值) / h`；省略支撑时在全实线上求积。

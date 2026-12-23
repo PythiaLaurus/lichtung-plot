@@ -261,6 +261,10 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         ),
         (Cap::LineAlpha, &["line_alpha", "line_alpha_label_format"]),
         (Cap::FillAlpha, &["fill_alpha", "fill_alpha_label_format"]),
+        (
+            Cap::KernelDensity,
+            &["density_kernel", "density_bandwidth", "density_adjust"],
+        ),
         (Cap::RawOverlay, &["raw_overlay"]),
         (Cap::Facet, &["facet", "panel_themes"]),
     ]
@@ -283,9 +287,6 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (
             kind == PlotKind::Density,
             &[
-                "density_kernel",
-                "density_bandwidth",
-                "density_adjust",
                 "density_support",
                 "density_boundary",
                 "density_support_norm",

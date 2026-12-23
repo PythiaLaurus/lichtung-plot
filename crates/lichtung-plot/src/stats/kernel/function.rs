@@ -176,7 +176,7 @@ impl KernelFunction {
         )
     }
 
-    pub(crate) fn prepare(&self) -> Result<Law<'_>> {
+    pub(crate) fn prepare(&self) -> Result<Law> {
         self.validate()?;
         let (lo, hi) = self.bounds();
         let area = match self.integral {
@@ -188,7 +188,10 @@ impl KernelFunction {
                 format!("kernel integral on [{lo}, {hi}] must be finite and positive").into(),
             ));
         }
-        let law = Law { shape: self, area };
+        let law = Law {
+            shape: self.clone(),
+            area,
+        };
         if self.cdf.is_some() {
             if self.integral.is_some() {
                 let actual = self.integrate(lo, hi, area)?;
@@ -208,14 +211,18 @@ impl KernelFunction {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Law<'a> {
-    shape: &'a KernelFunction,
+#[derive(Debug)]
+pub(crate) struct Law {
+    shape: KernelFunction,
     area: f64,
 }
 
-impl Law<'_> {
-    fn check_cdf(self, x: f64, expected: f64) -> Result<f64> {
+impl Law {
+    pub(crate) fn has_cdf(&self) -> bool {
+        self.shape.has_cdf()
+    }
+
+    fn check_cdf(&self, x: f64, expected: f64) -> Result<f64> {
         if !x.is_finite() {
             return Ok(expected);
         }
@@ -229,7 +236,7 @@ impl Law<'_> {
         }
         Ok(value)
     }
-    pub(crate) fn checked_cdf(self, x: f64) -> Result<Option<f64>> {
+    pub(crate) fn checked_cdf(&self, x: f64) -> Result<Option<f64>> {
         if self.shape.cdf.is_none() {
             return Ok(None);
         }
@@ -244,7 +251,7 @@ impl Law<'_> {
             .map(Some)
     }
 
-    pub(crate) fn value(self, x: f64) -> Result<f64> {
+    pub(crate) fn value(&self, x: f64) -> Result<f64> {
         let (a, b) = self.shape.bounds();
         if x < a || x > b || !x.is_finite() {
             return Ok(0.);
@@ -258,7 +265,7 @@ impl Law<'_> {
             ))
         }
     }
-    pub(crate) fn mass(self, lo: f64, hi: f64, width: f64) -> Result<f64> {
+    pub(crate) fn mass(&self, lo: f64, hi: f64, width: f64) -> Result<f64> {
         let (a, b) = self.shape.bounds();
         let (left, right) = (lo.max(a), hi.min(b));
         if width <= 0. || left > right {

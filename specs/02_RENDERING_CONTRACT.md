@@ -2801,8 +2801,17 @@ uses 128–2,048 nodes over the three-bandwidth outer extension. If a uniform
 grid would leave fewer than four intervals per bandwidth, resolve the occupied
 regions separately, skipping only gaps whose endpoint kernel values round to
 zero. If that resolution cannot fit, preparation fails for the affected group.
-Violin, Raincloud,
-Histogram internal KDE, Marginal and Matrix retain their Gaussian Scott defaults.
+Violin, Raincloud, internal Histogram KDE, native Marginal strips and native
+Matrix diagonals accept the same kernel, bandwidth and adjustment policies.
+Their defaults remain Gaussian and Scott. Categorical profiles retain the
+existing Scott fallback for a constant cell in a nonconstant panel. An
+absolute width also allows a wholly constant panel. Each estimator fits in
+the source unit and uses its family's own grid, peak scaling and denominator.
+Each fitted sample needs only one bandwidth selection and one kernel
+normalization, including when extra coordinates are evaluated for a sparse
+profile or a marginal strip. Inactive regions do not invoke estimators.
+Supplied Histogram and Raincloud geometry and supplied Histogram curves
+reject nondefault estimation policies without running them.
 Frozen scientific results keep the actual bandwidth and kernel. Q-Q results retain the original plotting
 positions, paired theoretical and observed values, sorted member slots and
 the actual reference-line parameters. Simple OLS retains its fitted
@@ -2818,7 +2827,7 @@ original finite responses without a tolerance; raw squared deviations can
 underflow. The coefficients, predictions, residuals, leverage and applicable
 mean band remain available. A constant predictor still fails the fit.
 
-Standalone sample Density accepts a dimensionless shape `k(u)` through
+One-dimensional sample KDE accepts a dimensionless shape `k(u)` through
 `Kernel::function`. Its optional finite, strictly increasing `support`
 is expressed in standardized offsets `u=(x−sample)/h`. Outside those
 limits density is zero and the shape is never called. Without limits the
@@ -2842,7 +2851,7 @@ agreement with integrated mass at sampled points. Compute short intervals
 and upper tails directly to preserve probabilities lost by subtraction.
 These checks cannot establish the behavior of code between evaluations.
 
-A standalone sample density can select a width using a process-local
+A one-dimensional sample KDE can select a width using a process-local
 `Bandwidth::function` or `Bandwidth::factor_function`. Each receives a
 short-lived `SampleView` of the group's positive-mass observations in input
 order. The former returns an absolute width in input units. The latter
@@ -2994,7 +3003,7 @@ the marginal closing seam and shared display divisor, and from Matrix's
 common-normalization group weight and weighted density. The independent
 scientific operation selects the actual density region and group; it does not
 require fonts or numeric label formatting.
-Marginal prepares each selected native density region's actual Scott
+Marginal prepares each selected native density region's actual
 bandwidths and retains its common display divisor across groups. Mounted
 Joint, Top and Right plots contribute their own scientific results under
 their actual region paths. The remaining native densities retain paired

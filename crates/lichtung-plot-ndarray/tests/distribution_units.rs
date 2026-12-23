@@ -43,8 +43,14 @@ fn measured_sample_views_and_native_raincloud_reuse() -> Result<(), Box<dyn std:
         .stat_result()?;
     assert_eq!(summary.median().get(0), Some(Some(11500.)));
     let profiles = Violin::new(groups.view(), seconds()?)?
+        .kernel(Kernel::Triangular)
+        .bandwidth(Bandwidth::function(|view| {
+            assert_eq!(view.get_unit(), Some(&Unit::parse("s")?));
+            Ok((view.values()[3] - view.values()[0]) / 2.)
+        }))
         .y_target_unit("ms")?
         .stat_result()?;
+    assert_eq!(profiles.bandwidth().get(0), Some(Some(1500.)));
     assert!(profiles
         .density()
         .get_unit()

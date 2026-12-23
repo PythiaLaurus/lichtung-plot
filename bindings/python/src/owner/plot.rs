@@ -416,6 +416,24 @@ macro_rules! prepare_owner_input {
     };
 }
 
+macro_rules! kde_kinds {
+    ($dispatch:ident, $native:expr, $plot:ident => $body:expr) => {
+        $dispatch!($native, [Density, Histogram, Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix], $plot => $body)
+    };
+}
+
+macro_rules! read_kde {
+    ($native:expr, [$($kind:ident),+], $plot:ident => $body:expr) => {
+        match $native {
+            $(NativePlot::$kind(config) => {
+                let $plot = &config.native;
+                $body
+            }),+,
+            _ => return Err(PyTypeError::new_err("plot has no native kernel density estimator")),
+        }
+    };
+}
+
 macro_rules! matrix_measurement {
     ($owner:expr, $variable:expr, $getter:ident, $convert:expr) => {{
         let key = values::data::capture_key($variable)?;
@@ -3395,22 +3413,18 @@ owner_api! {
 
     fn get_kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let native = native_snapshot(self.native.as_ref())?;
-        let NativePlot::Density(config) = native.as_ref() else {
-            return Err(PyTypeError::new_err("density kernel requires a Density"));
-        };
+        let value = kde_kinds!(read_kde, native.as_ref(), plot => plot.get_kernel());
         values::kernel_config(
             py,
-            config.native.get_kernel(),
+            value,
             self.roots.for_slot(&CallbackSlot::Kernel),
         )
     }
 
     fn get_bandwidth(&self, py: Python<'_>) -> PyResult<values::PyBandwidth> {
         let native = native_snapshot(self.native.as_ref())?;
-        let NativePlot::Density(config) = native.as_ref() else {
-            return Err(PyTypeError::new_err("density bandwidth requires a Density"));
-        };
-        values::PyBandwidth::from_native(py, config.native.get_bandwidth(), self.roots.for_slot(&CallbackSlot::Bandwidth))
+        let value = kde_kinds!(read_kde, native.as_ref(), plot => plot.get_bandwidth());
+        values::PyBandwidth::from_native(py, value, self.roots.for_slot(&CallbackSlot::Bandwidth))
     }
 
     fn get_density_weights(&self) -> PyResult<Option<values::data::PyNumericValues>> {
@@ -3562,10 +3576,8 @@ owner_api! {
 
     fn get_adjust(&self) -> PyResult<f64> {
         let native = native_snapshot(self.native.as_ref())?;
-        let NativePlot::Density(config) = native.as_ref() else {
-            return Err(PyTypeError::new_err("density adjust requires a Density"));
-        };
-        Ok(config.native.get_adjust())
+        let value = kde_kinds!(read_kde, native.as_ref(), plot => plot.get_adjust());
+        Ok(value)
     }
 
     #[staticmethod]
@@ -4654,22 +4666,16 @@ owner_api! {
             } else {
                 (policy::kernel(kernel.extract()?)?, Vec::new())
             };
-            let NativePlot::Density(mut config) = native.clone() else {
-                return Err(PyTypeError::new_err("density kernel requires a Density"));
-            };
-            config.native = config.native.kernel(kernel);
-            Ok((CallbackSlot::Kernel, roots, NativePlot::Density(config)))
+            let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.kernel(kernel))?;
+            Ok((CallbackSlot::Kernel, roots, edited))
         })
     }
 
     fn bandwidth(slf: &Bound<'_, Self>, bandwidth: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
             let (bandwidth, roots) = values::bandwidth(bandwidth)?;
-            let NativePlot::Density(mut config) = native.clone() else {
-                return Err(PyTypeError::new_err("density bandwidth requires a Density"));
-            };
-            config.native = config.native.bandwidth(bandwidth);
-            Ok((CallbackSlot::Bandwidth, roots, NativePlot::Density(config)))
+            let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.bandwidth(bandwidth))?;
+            Ok((CallbackSlot::Bandwidth, roots, edited))
         })
     }
 
@@ -4678,11 +4684,7 @@ owner_api! {
         #[pyo3(from_py_with = crate::input::numeric_argument)] adjust: f64,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let NativePlot::Density(mut config) = native else {
-                return Err(PyTypeError::new_err("density adjust requires a Density"));
-            };
-            config.native = config.native.adjust(adjust);
-            Ok(NativePlot::Density(config))
+            kde_kinds!(map_kinds, native, plot => plot.adjust(adjust))
         })
     }
 

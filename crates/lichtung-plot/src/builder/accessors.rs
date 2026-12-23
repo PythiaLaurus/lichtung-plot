@@ -1456,19 +1456,19 @@ impl PlotDescription {
         }
     }
 
-    /// Requested standalone density kernel.
+    /// Requested sample density kernel.
     #[must_use]
     pub(crate) fn density_kernel_spec(&self) -> &Kernel {
         &self.payload.density_kernel
     }
 
-    /// Requested standalone density bandwidth policy.
+    /// Requested sample density bandwidth policy.
     #[must_use]
     pub(crate) fn density_bandwidth_spec(&self) -> &Bandwidth {
         &self.payload.density_bandwidth
     }
 
-    /// Requested standalone density bandwidth adjustment factor.
+    /// Requested sample density bandwidth adjustment factor.
     #[must_use]
     pub(crate) fn density_adjust_spec(&self) -> f64 {
         self.payload.density_adjust

@@ -3089,7 +3089,9 @@ impl Plot<crate::kind::Density> {
     pub fn get_cumulative(&self) -> bool {
         self.description.payload.density_domain.cumulative
     }
+}
 
+impl<K: crate::kind::KernelDensity> Plot<K> {
     /// Select a one-dimensional kernel or an author-supplied shape.
     #[must_use]
     pub fn kernel(mut self, kernel: impl Into<Kernel>) -> Self {

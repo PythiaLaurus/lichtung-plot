@@ -247,12 +247,8 @@ impl HistogramSemantics {
                 contributions = prepared.contributions;
             }
             let range = (prepared.edges[0], prepared.edges[prepared.edges.len() - 1]);
-            let (curve, bandwidth) = prepare_density_curve(
-                source.histogram_composite_spec(),
-                &values,
-                range,
-                measure.as_deref(),
-            )?;
+            let (curve, bandwidth) =
+                prepare_density_curve(source, data, &values, range, measure.as_deref())?;
             kde_bandwidth = bandwidth;
             let bins = crate::data::source::collect_source(
                 prepared.heights.iter().enumerate().map(|(i, height)| {
@@ -606,24 +602,27 @@ struct HistogramContributions {
 }
 
 fn prepare_density_curve(
-    composite: &HistogramComposite,
+    chart: &crate::builder::PlotDescription,
+    data: PlotData<'_, '_>,
     values: &[f64],
     x_range: (f64, f64),
     measure: Option<&Measure>,
 ) -> Result<(Option<Vec<KdePoint>>, Option<f64>), Error> {
-    let HistogramComposite::KdeAndRug(kde) = composite else {
+    let HistogramComposite::KdeAndRug(kde) = chart.histogram_composite_spec() else {
         return Ok((None, None));
     };
     let mut actual_bandwidth = None;
     let curve = match kde {
         HistogramKde::Internal => {
-            let bandwidth = crate::stats::distribution::strict_scott_bandwidth(values)
+            let bandwidth = super::kde::WidthFit::axis(chart, 0)
+                .unweighted(values, (0..values.len()).map(|row| data.row_index(row)))
                 .map_err(|error| error.with_prefix("histogram KDE"))?;
             actual_bandwidth = Some(bandwidth);
 
             let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
-            let densities = crate::stats::distribution::gaussian_kde(values, &grid, bandwidth)
-                .map_err(|error| error.with_prefix("histogram KDE"))?;
+            let densities =
+                super::kde::evaluate(chart.density_kernel_spec(), values, &grid, bandwidth)
+                    .map_err(|error| error.with_prefix("histogram KDE"))?;
             let mut curve = Vec::new();
             crate::data::source::reserve_source(&mut curve, grid.len())?;
 

@@ -87,7 +87,7 @@ impl HistogramStat {
 /// Density-curve source for an opt-in composite over sample-owned histogram input.
 #[derive(Debug, Clone)]
 pub enum HistogramKde {
-    /// Compute a scale-robust Scott-bandwidth Gaussian KDE from the histogram sample.
+    /// Compute a KDE from the histogram sample, using Gaussian and Scott by default.
     Internal,
     /// Draw caller-computed aligned x/y columns in supplied order.
     ///

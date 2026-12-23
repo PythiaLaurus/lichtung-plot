@@ -40,7 +40,6 @@ use crate::render::backend::{
     points_share_canonical_position, with_clip, with_layer, Backend, FillStyle, LineStyle, Point2D,
 };
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
-use crate::stats::distribution::{gaussian_kde, strict_scott_bandwidth};
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 
@@ -58,7 +57,7 @@ struct HueGroup {
     columns: Vec<Option<Vec<f64>>>,
     alphas: Vec<ObservationAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
-    /// Only variables with a retained density have a Scott bandwidth.
+    /// Only variables with a retained density have a fitted bandwidth.
     bandwidths: Vec<Option<f64>>,
 }
 
@@ -809,8 +808,9 @@ pub(crate) fn prepare_axes(
         crate::data::source::collect_source(variables.columns().enumerate().map(
             |(index, column)| Ok((variables.directions(index) != [false; 2]).then_some(column)),
         ))?;
-    let (mut groups, hues) =
-        build_groups(chart, &cols, data, collectives, |i| chart.matrix_density(i))?;
+    let (mut groups, hues) = build_groups(chart, &cols, data, collectives, |i| {
+        chart.matrix_density(i).then_some(i)
+    })?;
     if chart.matrix_has_density() {
         let fill_alpha = chart.prepare_collective_alpha(
             AlphaTarget::Fill,
@@ -1688,7 +1688,8 @@ fn prepare_density(
     // requested for an independent scientific result.
     let n_total = count as f64;
     let mut curves = crate::data::source::collect_source(groups.iter().map(|group| {
-        let values = gaussian_kde(
+        let values = super::kde::evaluate(
+            chart.density_kernel_spec(),
             group.samples(col_idx),
             &grid_pts,
             group.bandwidths[col_idx].expect("active Matrix diagonal"),
@@ -1817,7 +1818,7 @@ fn build_groups(
     cols: &[Option<&crate::NumericValues>],
     data: crate::data::PlotData<'_, '_>,
     collectives: Option<&[crate::data::CollectivePair]>,
-    density: impl Fn(usize) -> bool,
+    density: impl Fn(usize) -> Option<usize>,
 ) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let columns = extract_columns_f64(data, cols)?;
@@ -1835,8 +1836,8 @@ fn build_groups(
             .map(|level| crate::data::source::copy_source_string(level)),
     )?;
     let identities = collectives.unwrap_or(&channels.identities);
-    let capture_members =
-        data.source_resources().pick_collector.is_some() && (0..cols.len()).any(&density);
+    let capture_members = data.source_resources().pick_collector.is_some()
+        && (0..cols.len()).any(|index| density(index).is_some());
 
     let mut groups = Vec::new();
     crate::data::source::reserve_source(&mut groups, identities.len())?;
@@ -1900,6 +1901,7 @@ fn build_groups(
         return Err(Error::Data("matrix: no valid finite rows".into()));
     }
     validate_group_kdes(
+        chart,
         &mut groups,
         cols,
         chart
@@ -1914,20 +1916,27 @@ fn build_groups(
 }
 
 fn validate_group_kdes(
+    chart: &crate::builder::PlotDescription,
     groups: &mut [HueGroup],
     columns: &[Option<&crate::NumericValues>],
     group_column: Option<&str>,
     hue_column: Option<&str>,
-    density: impl Fn(usize) -> bool,
+    density: impl Fn(usize) -> Option<usize>,
 ) -> Result<(), Error> {
     for group in groups {
         group.bandwidths =
             crate::data::source::collect_source(columns.iter().enumerate().map(|(i, column)| {
-                if !density(i) {
+                let Some(variable) = density(i) else {
                     return Ok(None);
-                }
+                };
                 let column = column.expect("active Matrix diagonal").name();
-                strict_scott_bandwidth(group.samples(i))
+                let entry = chart
+                    .matrix_variables()
+                    .expect("actual matrix")
+                    .get_at(variable)
+                    .expect("active Matrix diagonal");
+                super::kde::WidthFit::new(chart, chart.matrix_source(entry))
+                    .unweighted(group.samples(i), group.alphas.iter().map(|a| a.slot))
                     .map(Some)
                     .map_err(|error| {
                         error.with_prefix(&format!(

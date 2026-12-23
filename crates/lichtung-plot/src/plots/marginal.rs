@@ -40,7 +40,7 @@ use crate::orchestrator::registration::{
 };
 use crate::render::backend::{with_clip, Backend, FillStyle, Point2D};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
-use crate::stats::distribution::{gaussian_kde, representable_grid, strict_scott_bandwidth};
+use crate::stats::distribution::representable_grid;
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 #[cfg(test)]
@@ -1392,21 +1392,23 @@ pub(crate) fn finish(
 }
 
 fn region_curves(
+    kernels: &[crate::stats::distribution::Evaluator],
     groups: &[HueGroup],
     range: (f64, f64),
     side: usize,
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
     let grid = representable_grid(range, 80)?;
     let channel = if side == 0 { "x" } else { "y" };
-    let densities = crate::data::source::collect_source(groups.iter().map(|group| {
-        let (samples, bandwidth) = group.distribution(side);
-        gaussian_kde(samples, &grid, bandwidth).map_err(|error| {
-            error.with_prefix(&format!(
-                "marginal: {channel} distribution for {}",
-                group.identity.description(group.collapsed)
-            ))
-        })
-    }))?;
+    let densities =
+        crate::data::source::collect_source(groups.iter().zip(kernels).map(|(group, kernel)| {
+            let (samples, bandwidth) = group.distribution(side);
+            super::kde::evaluate_fitted(kernel, samples, &grid, bandwidth).map_err(|error| {
+                error.with_prefix(&format!(
+                    "marginal: {channel} distribution for {}",
+                    group.identity.description(group.collapsed)
+                ))
+            })
+        }))?;
     if display_maximum(&densities) <= 0.0 {
         return Err(Error::Data(
             format!("marginal: {channel} strip has no positive representable density").into(),
@@ -1415,14 +1417,18 @@ fn region_curves(
     Ok((grid, densities))
 }
 
-fn range_from_groups(groups: &[HueGroup], side: usize) -> Result<(f64, f64), Error> {
+fn range_from_groups(
+    kernels: &[crate::stats::distribution::Evaluator],
+    groups: &[HueGroup],
+    side: usize,
+) -> Result<(f64, f64), Error> {
     let range = crate::data::min_max(
         groups
             .iter()
             .flat_map(|group| group.samples(side).iter().copied()),
         "marginal",
     )?;
-    let range = marginal_display_range(groups, side, range)?;
+    let range = marginal_display_range(kernels, groups, side, range)?;
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
         return Err(Error::Data(
@@ -1542,12 +1548,16 @@ fn build_groups(
         let mut bandwidths = [None; 2];
         for (side, (samples, channel)) in [(&x, "x"), (&y, "y")].into_iter().enumerate() {
             if kde[side] {
-                bandwidths[side] = Some(strict_scott_bandwidth(samples).map_err(|error| {
-                    error.with_prefix(&format!(
-                        "marginal: {channel} distribution for {}",
-                        identity.description(channels.collapsed)
-                    ))
-                })?);
+                bandwidths[side] = Some(
+                    super::kde::WidthFit::new(chart, chart.source_unit(side))
+                        .unweighted(samples, density_slots.iter().copied())
+                        .map_err(|error| {
+                            error.with_prefix(&format!(
+                                "marginal: {channel} distribution for {}",
+                                identity.description(channels.collapsed)
+                            ))
+                        })?,
+                );
             }
         }
         if let Some(hue) = &identity.hue {
@@ -1577,12 +1587,13 @@ fn build_groups(
 }
 
 fn marginal_display_range(
+    kernels: &[crate::stats::distribution::Evaluator],
     groups: &[HueGroup],
     side: usize,
     data_range: (f64, f64),
 ) -> Result<(f64, f64), Error> {
     let data_display_range = marginal_data_display_range(data_range);
-    let Some(visible_kde_range) = kde_visible_support_range(groups, side)? else {
+    let Some(visible_kde_range) = kde_visible_support_range(kernels, groups, side)? else {
         return Ok(data_display_range);
     };
 
@@ -1611,6 +1622,7 @@ fn marginal_data_display_range(data_range: (f64, f64)) -> (f64, f64) {
 }
 
 fn kde_visible_support_range(
+    kernels: &[crate::stats::distribution::Evaluator],
     groups: &[HueGroup],
     side: usize,
 ) -> Result<Option<(f64, f64)>, Error> {
@@ -1635,9 +1647,16 @@ fn kde_visible_support_range(
 
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
-    for group in groups {
+    for (group, kernel) in groups.iter().zip(kernels) {
         let (samples, bandwidth) = group.distribution(side);
-        let densities = gaussian_kde(samples, &grid, bandwidth)?;
+        let densities =
+            super::kde::evaluate_fitted(kernel, samples, &grid, bandwidth).map_err(|e| {
+                e.with_prefix(&format!(
+                    "marginal: {} distribution for {}",
+                    if side == 0 { "x" } else { "y" },
+                    group.identity.description(group.collapsed)
+                ))
+            })?;
 
         let max_density = densities.iter().fold(0.0_f64, |acc, value| acc.max(*value));
         if max_density <= 0.0 {

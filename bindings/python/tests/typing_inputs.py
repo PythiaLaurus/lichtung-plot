@@ -206,8 +206,8 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
 
 
 def distribution_measurements() -> None:
-    from lichtung_plot import density, histogram, raincloud
-    from lichtung_plot.plots import Density
+    from lichtung_plot import density, histogram, raincloud, violin
+    from lichtung_plot.plots import Density, Histogram, Violin
     from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, NumericValues
     from lichtung_plot.stats import Bandwidth, Kernel, KernelFunction, SampleView
     from lichtung_plot.units import Equivalency
@@ -250,6 +250,8 @@ def distribution_measurements() -> None:
     shape = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))
     assert_type(shape, KernelFunction)
     assert_type(configured.kernel(shape), Density)
+    assert_type(sample.kernel(shape).bandwidth(rule).adjust(1.), Histogram)
+    assert_type(violin(category=["a"], value=[1.], kernel=shape, bandwidth=1.).adjust(2.), Violin)
     assert_type(configured.get_kernel(), Kernel | KernelFunction)
     assert_type(configured.get_bandwidth(), Bandwidth)
     assert_type(configured.get_adjust(), float)

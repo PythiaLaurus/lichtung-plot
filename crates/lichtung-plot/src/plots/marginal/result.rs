@@ -73,7 +73,7 @@ fn region_results(
                 grid,
                 densities: density,
                 bandwidth: Some(group.distribution(side).1),
-                kernel: crate::stats::Kernel::Gaussian,
+                kernel: chart.density_kernel_spec().clone(),
                 weight_sum: None,
                 denominator: group.density_slots.len(),
                 display: Some(DensityDisplay {

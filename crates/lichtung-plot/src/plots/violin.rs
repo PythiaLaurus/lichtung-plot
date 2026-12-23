@@ -7,9 +7,8 @@
 //!
 //! KDE and quantiles are display geometry; the plot performs no inferential
 //! test.
-//! The KDE is computed via [`crate::stats::distribution::kde`]; the quantiles
-//! (Q1, median, Q3, whiskers) are computed via the same module's
-//! [`crate::stats::distribution::quantile`].
+//! The KDE uses the group's fitted kernel and bandwidth. The quartiles
+//! and whiskers use the original sample values.
 //!
 //! Explicit pairwise comparisons are rendered as stacked brackets above their
 //! named categorical groups. Omnibus results are not interpreted as pairs.
@@ -30,13 +29,14 @@ pub(crate) mod precomputed;
 
 use crate::Error;
 
+use super::kde::evaluate_fitted;
 use crate::builder::PlotDescription;
 use crate::data::PlotData;
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::plots::categorical_distribution::{self, DistributionPayload, PreparedDistribution};
 use crate::render::backend::Point2D;
 use crate::spec::PlotMeasureContext;
-use crate::stats::distribution::{kde_support_range, kde_with_bandwidth};
+use crate::stats::distribution::kde_support_range;
 
 pub(crate) mod raincloud_result;
 pub(crate) mod result;
@@ -417,7 +417,12 @@ pub(crate) fn prepare(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
             (lo.min(v), hi.max(v))
         });
-    if data_y_min >= data_y_max {
+    if data_y_min >= data_y_max
+        && !matches!(
+            chart.density_bandwidth_spec(),
+            crate::stats::Bandwidth::Absolute(_) | crate::stats::Bandwidth::Function(_)
+        )
+    {
         return Err(Error::Data(
             format!("{family}: data has zero variance (all y values are equal)").into(),
         ));
@@ -427,8 +432,22 @@ pub(crate) fn prepare(
         crate::data::source::collect_source(group.observations.iter().map(|o| Ok(o.value)))
     }))?;
 
-    let support_range = kde_support_range(extent_groups.iter().map(Vec::as_slice), 2.0)?
-        .ok_or_else(|| Error::Data(format!("{family}: no finite KDE support").into()))?;
+    let fit = super::kde::WidthFit::axis(chart, 1);
+    let widths =
+        crate::data::source::collect_source(extent_groups.iter().zip(&sample.groups).map(
+            |(values, group)| {
+                fit.unweighted(values, group.observations.iter().map(|o| o.alpha.slot))
+                    .map_err(|e| e.with_prefix(&format!("{family}: group {:?}", group.label)))
+            },
+        ))?;
+    let support_range = kde_support_range(
+        extent_groups
+            .iter()
+            .map(Vec::as_slice)
+            .zip(widths.iter().copied()),
+        2.0,
+    )?
+    .ok_or_else(|| Error::Data(format!("{family}: no finite KDE support").into()))?;
     // Make both closing nodes strictly outside the observations when a
     // bandwidth extension rounds onto an actual sample at a large offset.
     let support_range = (
@@ -437,19 +456,29 @@ pub(crate) fn prepare(
     );
     let mut grid = crate::stats::distribution::representable_grid(support_range, 64)
         .map_err(|error| error.with_prefix(family))?;
-    let mut densities = crate::data::source::collect_source(extent_groups.iter().map(|values| {
-        let summary = violin_summary_with_source(values)?;
-        let (densities, bandwidth) = kde_with_bandwidth(values, &grid)?;
-        // Closure at the support boundary is a paint rule; retain the actual KDE.
-        let maximum = interior_peak(&densities);
-        Ok(ViolinDensity {
-            summary,
-            densities,
-            maximum,
-            bandwidth,
-        })
+    let kernels = crate::data::source::collect_source(sample.groups.iter().map(|group| {
+        crate::stats::distribution::Evaluator::prepare(chart.density_kernel_spec())
+            .map_err(|e| e.with_prefix(&format!("{family}: group {:?}", group.label)))
     }))?;
-    complete_density_grid(&extent_groups, &mut grid, &mut densities)?;
+    let mut densities =
+        crate::data::source::collect_source(extent_groups.iter().zip(widths).enumerate().map(
+            |(index, (values, bandwidth))| {
+                let summary = violin_summary_with_source(values)?;
+                let densities = evaluate_fitted(&kernels[index], values, &grid, bandwidth)
+                    .map_err(|e| {
+                        e.with_prefix(&format!("{family}: group {:?}", sample.groups[index].label))
+                    })?;
+                // Closure at the support boundary is a paint rule; retain the actual KDE.
+                let maximum = interior_peak(&densities);
+                Ok(ViolinDensity {
+                    summary,
+                    densities,
+                    maximum,
+                    bandwidth,
+                })
+            },
+        ))?;
+    complete_density_grid(&kernels, &extent_groups, &mut grid, &mut densities)?;
     if let Some(units) = measure.as_deref() {
         for density in &mut densities {
             let stat = &mut density.summary;
@@ -505,6 +534,7 @@ fn interior_peak(densities: &[f64]) -> f64 {
 /// for groups whose interior samples all rounded to zero. No density value or
 /// display divisor is invented, and the nodes already evaluated are reused.
 fn complete_density_grid(
+    kernels: &[crate::stats::distribution::Evaluator],
     groups: &[Vec<f64>],
     grid: &mut Vec<f64>,
     densities: &mut [ViolinDensity],
@@ -526,9 +556,8 @@ fn complete_density_grid(
         let mut merged =
             crate::data::source::collect_source(grid.iter().chain(&extra).copied().map(Ok))?;
         crate::data::source::sort_numeric_source(&mut merged)?;
-        for (values, density) in groups.iter().zip(densities.iter_mut()) {
-            let added =
-                crate::stats::distribution::gaussian_kde(values, &extra, density.bandwidth)?;
+        for ((values, density), kernel) in groups.iter().zip(densities.iter_mut()).zip(kernels) {
+            let added = evaluate_fitted(kernel, values, &extra, density.bandwidth)?;
             density.densities = crate::data::source::collect_source(merged.iter().map(|&point| {
                 Ok(if let Ok(index) = locate(grid, point) {
                     density.densities[index]

@@ -53,7 +53,7 @@ impl HistogramResult {
     pub fn denominator(&self) -> Option<&ExactInteger> {
         self.0.denominator.as_ref()
     }
-    /// Actual Scott bandwidth of the internally computed KDE, if any.
+    /// Fitted bandwidth of the internally computed KDE, if any.
     pub fn kde_bandwidth(&self) -> Option<f64> {
         self.0.kde_bandwidth
     }

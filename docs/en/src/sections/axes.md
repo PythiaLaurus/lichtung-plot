@@ -201,7 +201,14 @@ Standalone sample densities choose a built-in `kernel` (`gaussian`,
 explicit absolute width also allows a singleton or constant group. Read the
 declarations with `get_kernel()`, `get_bandwidth()` and `get_adjust()`;
 scientific results and frozen `render_with_results()` entries retain the actual
-kernel and bandwidth. Other density-producing plots keep Gaussian Scott defaults.
+kernel and bandwidth.
+
+The same settings apply to sample violins and rainclouds, internal histogram
+KDEs, native matrix diagonals and marginal strips. They retain the Gaussian
+kernel and Scott rule by default. Each uses its own evaluation grid and
+display scaling. For a categorical profile use `g.category()` and
+`g.series()` in the bandwidth callback. Mounted panels have independent
+settings. Supplied geometry and curves reject nondefault fitting options.
 
 `Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.))` defines a
 triangular kernel. These limits apply to the standardized offset

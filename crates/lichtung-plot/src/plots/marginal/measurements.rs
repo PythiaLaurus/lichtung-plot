@@ -5,6 +5,7 @@ use crate::{builder::PlotDescription, layout::RawWindow, plots::kde_units::KdeUn
 
 #[derive(Debug)]
 pub(super) struct StripMeasure {
+    kernels: Vec<crate::stats::distribution::Evaluator>,
     pub(super) units: KdeUnits,
     original_range: Option<(f64, f64)>,
     pub(super) display_range: Option<(f64, f64)>,
@@ -31,6 +32,21 @@ impl StripMeasure {
             chart.axis_equivalency(side),
             kde,
         )?;
+        let kernels = if kde {
+            crate::data::source::collect_source(groups.iter().map(|g| {
+                crate::stats::distribution::Evaluator::prepare(chart.density_kernel_spec()).map_err(
+                    |e| {
+                        e.with_prefix(&format!(
+                            "marginal: {} distribution for {}",
+                            if side == 0 { "x" } else { "y" },
+                            g.identity.description(g.collapsed)
+                        ))
+                    },
+                )
+            }))?
+        } else {
+            Vec::new()
+        };
         let (original_range, display_range) = if !active {
             (None, None)
         } else if let Some(window) = window {
@@ -61,10 +77,11 @@ impl StripMeasure {
                 )),
             )
         } else {
-            let raw = range_from_groups(groups, side)?;
+            let raw = range_from_groups(&kernels, groups, side)?;
             (Some(raw), Some(units.display_range(raw)?))
         };
         Ok(Self {
+            kernels,
             units,
             original_range,
             display_range,
@@ -82,7 +99,7 @@ impl StripMeasure {
                 Some(raw) if self.display_range == Some(display) => raw,
                 _ => self.units.source_range(display)?,
             };
-            region_curves(groups, range, side)?
+            region_curves(&self.kernels, groups, range, side)?
         } else {
             (Vec::new(), Vec::new())
         };

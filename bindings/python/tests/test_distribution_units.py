@@ -151,7 +151,16 @@ def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
     box = lp.boxplot(**samples).y_target_unit("ms").stat_result()
     assert list(box.median) == [11500.]
     assert box.q1.unit == Unit("ms")
-    violin = lp.violin(**samples).y_target_unit("ms").stat_result()
+    def width(cell):
+        assert cell.category == "a" and cell.unit == Unit("s")
+        return (max(cell) - min(cell)) / 2
+
+    triangle = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))
+    violin = lp.violin(**samples, kernel=triangle, bandwidth=width).y_target_unit("ms").stat_result()
+    assert set(violin.bandwidth) == {1500.}
+    for x, density in zip(violin.coordinate, violin.density):
+        expected = sum(max(1 - abs(x - 1000 * v) / 1500, 0) for v in values) / 6000
+        assert density == pytest.approx(expected)
     assert violin.density.unit.same_representation("1/ms")
     assert violin.bandwidth.unit == violin.coordinate.unit == Unit("ms")
     assert violin.normalized_width.unit == Unit("1")

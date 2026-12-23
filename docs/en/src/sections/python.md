@@ -188,6 +188,13 @@ with `k = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))`.
 `get_kernel()` returns the declaration including `shape`. The result
 identifies the kernel as `Kernel.FUNCTION`.
 
+The same three settings apply to `violin`, `raincloud`, `histogram`,
+`matrix` and `marginal`. For example,
+`histogram(samples=[1., 2., 4.], kernel=k, bandwidth=1.).stat("density").composite("kde_and_rug")`
+fits a triangular density on the histogram grid. For categorical samples
+the bandwidth function can read `g.category` and `g.series`. Supplied curves
+and replacement panels retain their own values and settings.
+
 With `density(value=[0.], bandwidth=lambda g: 2.0)`, the callable returns
 a width in input units. Use `Bandwidth.factor_function(lambda g: 0.5)`
 for half the sample standard deviation on data with nonzero spread.

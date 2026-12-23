@@ -114,6 +114,11 @@ Sample `Density` forwards `.kernel(Kernel)`, `.bandwidth(Bandwidth)` and
 readback. Built-in kernels are Gaussian, Epanechnikov, Triangular and Uniform;
 bandwidth policies are Scott, Silverman and `Absolute(h)` in source units.
 
+The same `.kernel(...)`, `.bandwidth(...)` and `.adjust(...)` methods
+configure sample Violin and Raincloud, internal Histogram KDE and native
+Matrix and Marginal densities. The bandwidth function sees each variable
+in its original unit.
+
 Use `.kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))`
 to supply a triangular shape. `get_kernel()` borrows the declaration.
 

@@ -103,7 +103,8 @@ direct values. `get_geometry()` reads the retained original components; use
 `value_dimension` and `height_dimension` to override scientific names
 independently of display labels.
 
-Sample `density` accepts `kernel` (`"gaussian"`, `"epanechnikov"`,
+Sample `density`, `violin`, `raincloud`, internal `histogram` KDE, and
+native `matrix` and `marginal` densities accept `kernel` (`"gaussian"`, `"epanechnikov"`,
 `"triangular"`, `"uniform"`), `bandwidth` (`"scott"`, `"silverman"`, a
 positive absolute width in source units, or `Bandwidth.absolute(h)`) and a
 positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
@@ -111,6 +112,10 @@ positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
 `.get_bandwidth()`, `.get_adjust()`. `DensityResult.kernel` and
 `.bandwidth` and frozen results retain the actual computation; an explicit
 positive absolute bandwidth allows singleton and constant samples.
+The parameters leave grid selection and display normalization specific
+to each family. Histogram estimation requires `.stat("density").composite("kde_and_rug")`.
+Supplied geometry and curves reject nondefault estimation policies.
+A replacement region uses its own plot's configuration.
 
 `Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))` declares a
 triangular shape on standardized offsets. Omit `support` for the real line.

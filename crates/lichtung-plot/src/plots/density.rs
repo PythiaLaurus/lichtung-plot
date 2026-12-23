@@ -9,14 +9,14 @@ use crate::alpha::{
 use crate::data::PlotData;
 use crate::Error;
 
+use super::kde::WidthFit;
 use crate::decorations::legend::source::{FillRole, LineRole};
 use crate::decorations::legend::GuideSourceKey;
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::layout::Layout;
 use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D};
 use crate::spec::PlotMeasureContext;
-use crate::stats::distribution::{strict_scott_bandwidth, strict_silverman_bandwidth};
-use crate::stats::{Bandwidth, Kernel, WidthRule};
+use crate::stats::{Bandwidth, Kernel};
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
@@ -60,13 +60,10 @@ struct DensityCapture {
 
 #[derive(Clone, Copy)]
 struct DensityPolicy<'a> {
-    weights: Option<&'a crate::NumericValues>,
+    fit: WidthFit<'a>,
     grid: Option<&'a [f64]>,
     plan: Option<&'a Plan>,
     kernel: &'a Kernel,
-    bandwidth: &'a Bandwidth,
-    chart: Option<&'a crate::builder::PlotDescription>,
-    adjust: f64,
     domain: crate::stats::DensityDomain,
     decreasing: bool,
 }
@@ -75,14 +72,8 @@ impl<'a> DensityPolicy<'a> {
     fn from_chart(chart: &'a crate::builder::PlotDescription, grid: Option<&'a [f64]>) -> Self {
         Self {
             grid,
-            weights: match chart.payload.input.as_ref() {
-                crate::input::PlotInput::Density { weights, .. } => weights.as_ref(),
-                _ => None,
-            },
+            fit: WidthFit::axis(chart, 0),
             kernel: chart.density_kernel_spec(),
-            bandwidth: chart.density_bandwidth_spec(),
-            chart: Some(chart),
-            adjust: chart.density_adjust_spec(),
             domain: chart.payload.density_domain,
             decreasing: false,
             plan: None,
@@ -90,7 +81,8 @@ impl<'a> DensityPolicy<'a> {
     }
 
     fn weight(self, slot: usize) -> crate::Result<Option<f64>> {
-        self.weights
+        self.fit
+            .weights
             .map(|column| {
                 column.get(slot).flatten().ok_or_else(|| {
                     Error::Data(format!("density weights: missing mass at slot {slot}").into())
@@ -98,71 +90,13 @@ impl<'a> DensityPolicy<'a> {
             })
             .transpose()
     }
-
-    fn width_rule(self, values: &[f64], slots: &[usize]) -> crate::Result<WidthRule> {
-        use crate::{
-            data::source::collect_source,
-            stats::{FitWeights, PopulationKeys, SampleRows, SampleView},
-        };
-        let function = match self.bandwidth {
-            Bandwidth::Scott => return Ok(WidthRule::Scott),
-            Bandwidth::Silverman => return Ok(WidthRule::Silverman),
-            Bandwidth::Absolute(h) => {
-                if !h.is_finite() || *h <= 0. {
-                    return Err(Error::Data(
-                        format!("absolute bandwidth must be positive and finite, got {h}").into(),
-                    ));
-                }
-                return Ok(WidthRule::Absolute(*h));
-            }
-            Bandwidth::Function(f) | Bandwidth::FactorFunction(f) => f,
-        };
-        let (Some(chart), Some(&first)) = (self.chart, slots.first()) else {
-            return Err(Error::Render(
-                "density bandwidth callback has no sample".into(),
-            ));
-        };
-        let keys = PopulationKeys::new(chart).roles(first)?;
-        let rows = SampleRows {
-            slots: collect_source(slots.iter().map(|&s| Ok(chart.observation_slot(s))))?,
-            ids: chart
-                .configured_source_rows()?
-                .map(|ids| collect_source(slots.iter().map(|&i| Ok(ids.as_slice()[i]))))
-                .transpose()?,
-            units: None,
-            weights: self
-                .weights
-                .map(|w| w.select(slots).map(FitWeights::Numeric))
-                .transpose()?,
-        };
-        let view = SampleView {
-            values,
-            rows: &rows,
-            category: None,
-            series: None,
-            estimate: None,
-            dimensions: &keys,
-            unit: chart.source_unit(chart.payload.axis_order.pair([0, 1])[0]),
-        };
-        let h = function
-            .apply(&view)
-            .map_err(|error| error.with_prefix(&format!("bandwidth for {keys:?}")))?;
-        Ok(if matches!(self.bandwidth, Bandwidth::FactorFunction(_)) {
-            WidthRule::Factor(h)
-        } else {
-            WidthRule::Absolute(h)
-        })
-    }
 }
 
 impl Default for DensityPolicy<'_> {
     fn default() -> Self {
         Self {
             kernel: &Kernel::Gaussian,
-            bandwidth: &Bandwidth::Scott,
-            chart: None,
-            adjust: 1.0,
-            weights: None,
+            fit: WidthFit::default(),
             grid: None,
             plan: None,
             domain: crate::stats::DensityDomain::default(),
@@ -744,8 +678,10 @@ fn density_support(
         ));
     }
     if samples.is_empty()
-        || (matches!(policy.bandwidth, Bandwidth::Scott | Bandwidth::Silverman)
-            && samples.len() < 2)
+        || (matches!(
+            policy.fit.bandwidth,
+            Bandwidth::Scott | Bandwidth::Silverman
+        ) && samples.len() < 2)
     {
         return Err(Error::Data(
             format!(
@@ -758,38 +694,10 @@ fn density_support(
     }
     let policy_error =
         |message: String| Error::Data(format!("density: {}: {message}", description()).into());
-    if !policy.adjust.is_finite() || policy.adjust <= 0.0 {
-        return Err(policy_error(format!(
-            "adjust must be positive and finite, got {}",
-            policy.adjust
-        )));
-    }
-    let context = |error: Error| error.with_prefix(&format!("density: {}", description()));
-    let rule = policy.width_rule(samples, slots).map_err(&context)?;
-    let (weight_sum, base) = if let Some(weights) = weights {
-        let (total, width) =
-            crate::stats::distribution::mass_bandwidth(samples, weights, rule).map_err(&context)?;
-        (Some(total), width)
-    } else {
-        (
-            None,
-            match rule {
-                WidthRule::Scott => strict_scott_bandwidth(samples).map_err(&context)?,
-                WidthRule::Silverman => strict_silverman_bandwidth(samples).map_err(&context)?,
-                WidthRule::Absolute(h) => h,
-                WidthRule::Factor(factor) => {
-                    crate::stats::distribution::rule_bandwidth(samples, "factor", |_| factor, None)
-                        .map_err(&context)?
-                }
-            },
-        )
-    };
-    let bandwidth = base * policy.adjust;
-    if !bandwidth.is_finite() || bandwidth <= 0.0 {
-        return Err(policy_error(
-            "adjusted bandwidth must remain positive and finite".into(),
-        ));
-    }
+    let (weight_sum, bandwidth) = policy
+        .fit
+        .estimate(samples, weights, slots.iter().copied())
+        .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
     if let Some((low, high)) = policy.domain.support {
         if !low.is_finite() || !high.is_finite() || low >= high {
             return Err(policy_error(format!(
@@ -928,7 +836,7 @@ impl DensitySample {
             population::push(self.weights.as_mut().expect("weighted sample"), w)?;
         }
         population::push(&mut self.values, value)?;
-        if policy.plan.is_none() && policy.bandwidth.custom() {
+        if policy.plan.is_none() && policy.fit.bandwidth.custom() {
             population::push(&mut self.callback_slots, slot)?;
         }
         Ok(())
@@ -1071,7 +979,7 @@ fn prepare_density_ordered(
     let mut support_high = f64::NEG_INFINITY;
     let mut curves = Vec::new();
     crate::data::source::reserve_source(&mut curves, ordered_identities.len())?;
-    let mut sample = DensitySample::new(values.len(), policy.weights.is_some())?;
+    let mut sample = DensitySample::new(values.len(), policy.fit.weights.is_some())?;
     for identity in ordered_identities {
         if let Some((chart, group)) = selected {
             if crate::data::group_key::CollectiveKeys::new(chart, identity)?
@@ -1394,8 +1302,11 @@ mod tests {
                 &[],
                 || "sample".into(),
                 DensityPolicy {
-                    bandwidth: &bandwidth,
-                    adjust,
+                    fit: WidthFit {
+                        bandwidth: &bandwidth,
+                        adjust,
+                        ..WidthFit::default()
+                    },
                     ..DensityPolicy::default()
                 },
             )

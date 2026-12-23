@@ -17,8 +17,12 @@ fn measured_sample_columns_retain_keys_and_estimator_units(
         .bins(HistogramBins::Count(3))
         .stat(HistogramStat::Density)
         .composite(HistogramComposite::KdeAndRug(HistogramKde::Internal))
+        .kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))
+        .bandwidth(Bandwidth::Absolute(0.75))
+        .adjust(2.)
         .x_target_unit_with("Hz", Equivalency::period_frequency())?;
     let result = hist.stat_result()?;
+    assert_eq!(result.kde_bandwidth(), Some(1.5));
     assert_eq!(result.kde_bandwidth_unit(), Some(&Unit::parse("s")?));
     assert_eq!(
         hist.data(DataRole::Samples)?.numeric()?.field_key(),

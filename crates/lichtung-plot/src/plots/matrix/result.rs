@@ -75,7 +75,7 @@ fn diagonal_results(
                 grid: &density.positions,
                 densities: &curve.values,
                 bandwidth: Some(group.bandwidths[sample_column].expect("active Matrix diagonal")),
-                kernel: crate::stats::Kernel::Gaussian,
+                kernel: chart.density_kernel_spec().clone(),
                 weight_sum: None,
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
@@ -129,7 +129,7 @@ fn prepare_result(
     )?;
     let variable = &entry.values;
     let name = variable.name();
-    let (groups, _) = super::build_groups(chart, &[Some(variable)], data, None, |_| true)?;
+    let (groups, _) = super::build_groups(chart, &[Some(variable)], data, None, |_| Some(column))?;
     let range = super::matrix_support_range(
         &groups,
         0,

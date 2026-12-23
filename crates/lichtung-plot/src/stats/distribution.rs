@@ -93,16 +93,17 @@ pub(crate) fn gaussian_kde(
     )
 }
 
-#[derive(Clone, Copy)]
-enum Evaluator<'a> {
+/// A normalized kernel that can be evaluated on successive grids of the same fit.
+#[derive(Debug)]
+pub(crate) enum Evaluator {
     Gaussian,
     Epanechnikov,
     Triangular,
     Uniform,
-    Function(super::kernel::Law<'a>),
+    Function(super::kernel::Law),
 }
-impl<'a> Evaluator<'a> {
-    fn prepare(kernel: &'a super::Kernel) -> crate::Result<Self> {
+impl Evaluator {
+    pub(crate) fn prepare(kernel: &super::Kernel) -> crate::Result<Self> {
         use super::Kernel;
         Ok(match kernel {
             Kernel::Gaussian => Self::Gaussian,
@@ -112,7 +113,7 @@ impl<'a> Evaluator<'a> {
             Kernel::Function(shape) => Self::Function(shape.prepare()?),
         })
     }
-    fn normalizer(self) -> f64 {
+    fn normalizer(&self) -> f64 {
         if matches!(self, Self::Gaussian) {
             std::f64::consts::TAU.sqrt()
         } else {
@@ -123,7 +124,7 @@ impl<'a> Evaluator<'a> {
 
 // Keep the Gaussian normalization outside the sum to preserve existing
 // evaluation order and rounding across all Gaussian density consumers.
-fn kernel_shape(kernel: Evaluator<'_>, z: f64, reflected: bool) -> crate::Result<f64> {
+fn kernel_shape(kernel: &Evaluator, z: f64, reflected: bool) -> crate::Result<f64> {
     let distance = z.abs();
     Ok(match kernel {
         Evaluator::Function(law) => return law.value(if reflected { -z } else { z }),
@@ -159,6 +160,20 @@ pub(crate) fn density_kde(
     bandwidth: f64,
     kernel: &crate::stats::Kernel,
 ) -> Result<Vec<f64>, crate::Error> {
+    fitted_kde(
+        samples,
+        grid_points,
+        bandwidth,
+        &Evaluator::prepare(kernel)?,
+    )
+}
+
+fn fitted_kde(
+    samples: &[f64],
+    grid_points: &[f64],
+    bandwidth: f64,
+    kernel: &Evaluator,
+) -> crate::Result<Vec<f64>> {
     use crate::Error;
     #[cfg(test)]
     KDE_CALLS.with(|count| count.set(count.get() + 1));
@@ -177,7 +192,6 @@ pub(crate) fn density_kde(
     }
     #[allow(clippy::cast_precision_loss)]
     let n = samples.len() as f64;
-    let kernel = Evaluator::prepare(kernel)?;
     let normalizer = kernel.normalizer();
     let mut densities = Vec::new();
     crate::data::source::reserve_source(&mut densities, grid_points.len())?;
@@ -313,16 +327,15 @@ pub(crate) fn kde_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
 }
 
 pub(crate) fn kde_support_range<'a>(
-    groups: impl IntoIterator<Item = &'a [f64]>,
+    groups: impl IntoIterator<Item = (&'a [f64], f64)>,
     cut: f64,
 ) -> Result<Option<(f64, f64)>, crate::Error> {
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
-    for samples in groups {
+    for (samples, bandwidth) in groups {
         if samples.is_empty() {
             continue;
         }
-        let bandwidth = kde_bandwidth(samples)?;
         let mut group_lo = f64::INFINITY;
         let mut group_hi = f64::NEG_INFINITY;
         for chunk in samples.chunks(1024) {
@@ -622,9 +635,10 @@ mod tests {
             for (value, expected) in scaled.iter().zip(&reference) {
                 assert!((value * scale - expected).abs() < 1e-14);
             }
-            let (lo, hi) = kde_support_range([samples.as_slice()], 2.)
-                .unwrap()
-                .unwrap();
+            let (lo, hi) =
+                kde_support_range([(samples.as_slice(), kde_bandwidth(&samples).unwrap())], 2.)
+                    .unwrap()
+                    .unwrap();
             assert!((lo / scale + 2. * h).abs() < 1e-14);
             assert!((hi / scale - (2. + 2. * h)).abs() < 1e-14);
         }
