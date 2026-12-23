@@ -685,6 +685,9 @@ pub(crate) fn measure_marks(
                     let (px, py) = proj.project(center_x_data - x_off, *gy);
                     pts.push(Point2D::new(px, py));
                 }
+                if !proj.has_custom_coordinates() {
+                    close_mirrored_profile(&mut pts);
+                }
                 let gk = chart.resolve_mark_group_key(
                     group.hue_label.as_deref(),
                     None,
@@ -847,8 +850,12 @@ pub(crate) fn measure_marks(
                     support_low < support_high,
                     "raincloud polygon support",
                 )?;
-                cloud.push(Point2D::new(baseline_high_x, baseline_high_y));
-                cloud.push(Point2D::new(baseline_low_x, baseline_low_y));
+                close_cloud(
+                    &mut cloud,
+                    Point2D::new(baseline_low_x, baseline_low_y),
+                    Point2D::new(baseline_high_x, baseline_high_y),
+                    !proj.has_custom_coordinates(),
+                );
                 let gk = chart.resolve_mark_group_key(
                     group.hue_label.as_deref(),
                     None,
@@ -1067,6 +1074,80 @@ pub(crate) fn measure_marks(
     let mut result = payload.retain(layout, context)?;
     result.significance = Some(significance);
     Ok(result)
+}
+
+/// The two sides of a projected profile can coincide for many grid nodes
+/// outside a group's visible density. A stroked polygon would trace that
+/// zero-area tail twice. Keep one closing node at each end, including when
+/// the interior has multiple modes. The scientific grid remains intact.
+fn profile_span(n: usize, open: impl Fn(usize) -> bool) -> std::ops::Range<usize> {
+    let Some(first) = (0..n).find(|&i| open(i)) else {
+        return 0..n;
+    };
+    let last = (first..n).rfind(|&i| open(i)).unwrap_or(first);
+    first.saturating_sub(1)..(last + 2).min(n)
+}
+
+fn close_mirrored_profile(points: &mut Vec<Point2D>) {
+    let n = points.len() / 2;
+    let span = profile_span(n, |i| points[i] != points[2 * n - 1 - i]);
+    points.truncate(2 * n - span.start);
+    points.drain(span.end..2 * n - span.end);
+    points.drain(..span.start);
+}
+
+#[allow(
+    clippy::float_cmp,
+    reason = "exact projected coordinates define coincident edges"
+)]
+fn close_cloud(points: &mut Vec<Point2D>, low: Point2D, high: Point2D, cartesian: bool) {
+    if !cartesian || low.x != high.x {
+        points.extend([high, low]);
+        return;
+    }
+    let span = profile_span(points.len(), |i| {
+        points[i].x != low.x || !points[i].y.is_finite()
+    });
+    points.truncate(span.end);
+    points.drain(..span.start);
+    // Supplied widths need not vanish at the ends of the support.
+    let first = points[0];
+    let last = points[points.len() - 1];
+    if last.x != high.x {
+        points.push(high);
+    }
+    if first.x != low.x {
+        points.push(low);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn density_outlines_close_at_the_first_coincident_node_of_each_tail() {
+    let x = [0., 0., 1., 0., 2., 0., 0., 0.];
+    let curve: Vec<_> = (0..)
+        .zip(x)
+        .map(|(y, x)| Point2D::new(x, f64::from(y)))
+        .collect();
+    let mut cloud = curve.clone();
+    close_cloud(&mut cloud, curve[0], curve[7], true);
+    assert_eq!(cloud, curve[1..=5]);
+
+    let mut full = curve.clone();
+    full.extend(curve.iter().rev().map(|p| Point2D::new(-p.x, p.y)));
+    close_mirrored_profile(&mut full);
+    assert_eq!(&full[..cloud.len()], &cloud);
+    assert!(cloud
+        .iter()
+        .zip(full[cloud.len()..].iter().rev())
+        .all(|(a, b)| *a == Point2D::new(-b.x, b.y)));
+    assert_eq!(full.len(), 2 * cloud.len());
+
+    let mut supplied = curve[2..=4].to_vec();
+    let low = Point2D::new(0., 2.);
+    let high = Point2D::new(0., 4.);
+    close_cloud(&mut supplied, low, high, true);
+    assert_eq!(supplied, [curve[2], curve[3], curve[4], high, low]);
 }
 
 fn group_color(

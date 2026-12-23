@@ -474,8 +474,12 @@ fn project_cloud_and_summary(
         support_low < support_high,
         "raincloud polygon support",
     )?;
-    cloud.push(Point2D::new(baseline_high_x, baseline_high_y));
-    cloud.push(Point2D::new(baseline_low_x, baseline_low_y));
+    super::close_cloud(
+        &mut cloud,
+        Point2D::new(baseline_low_x, baseline_low_y),
+        Point2D::new(baseline_high_x, baseline_high_y),
+        !layout.projection.has_custom_coordinates(),
+    );
     payload.polygon_tagged(
         cloud,
         fill_style(

@@ -2672,7 +2672,12 @@ Boxplot results retain the actual quartiles, whisker endpoints, theoretical
 fences and independently identified outlier observations. Violin profiles
 retain the evaluated Gaussian density and bandwidth, including the unmodified
 support endpoints. Closing the painted profile at zero and normalizing by the
-actual display maximum do not change scientific density values. Group counts,
+actual display maximum do not change scientific density values. On Cartesian
+axes, projected violin and raincloud outlines stop where the two sides
+coincide at each tail. Keep one closing node, all interior modes and the
+complete shared grid in the scientific result. Supplied half-profiles with
+nonzero endpoint widths close against the baseline at those endpoints.
+Group counts,
 summaries and observations retain their own member domains and complete original
 category, series and applicable facet keys.
 
