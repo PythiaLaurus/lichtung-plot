@@ -10,46 +10,20 @@ Choose from 25 scientific plot families, drawing panels and tables. Keep
 measurements in the units you recorded and choose the units to show on each
 axis. Add mathematical labels and reuse the recipe with new observations.
 
-## Gallery
-
-These examples use synthetic data. Select a figure to enlarge it. The
-Rust and Python links open the complete examples.
-
-[![Calibration points and fitted line beside a histogram and density curve of errors from the generating model][calibration]][calibration]
-
-**Calibration and residuals.** Compare the fitted response with the spread of
-errors around the known generating line. [Rust example][calibration-code]
-
-| Response over time | Completion times |
-| --- | --- |
-| [![Three response curves with supplied bounds, separating over 24 hours][time-response]][time-response] | [![Rainclouds showing densities, quartiles and individual times for three conditions][distributions]][distributions] |
-| Line + band · [Rust][time-response-code] | Raincloud · [Rust][distributions-code] |
-
-| Gene expression | Regional effects |
-| --- | --- |
-| [![Heatmap of eight response programs over time, with red for increases and blue for decreases][expression-heatmap]][expression-heatmap] | [![Forest plot of seven effect estimates with supplied intervals and a reference line at zero][effect-intervals]][effect-intervals] |
-| Heatmap · [Rust][expression-heatmap-code] | Forest plot · [Rust][effect-intervals-code] |
-
-[![Four panels showing two trends, bars with intervals, a missing estimate and a heatmap with two highlighted cells][scientific-composition]][scientific-composition]
-
-**Four views of an experiment.** The lower-left panel keeps the missing
-estimate visible alongside two measured outcomes. [Python example][scientific-composition-code]
-
-[calibration]: docs/readme-images/calibration.svg
-[calibration-code]: crates/lichtung-plot/examples/17_calibration.rs
-[time-response]: docs/readme-images/time-response.svg
-[time-response-code]: crates/lichtung-plot/examples/16_time_response.rs
-[distributions]: docs/readme-images/distributions.svg
-[distributions-code]: crates/lichtung-plot/examples/13_distributions.rs
-[expression-heatmap]: docs/readme-images/expression-heatmap.svg
-[expression-heatmap-code]: crates/lichtung-plot/examples/14_expression_heatmap.rs
-[effect-intervals]: docs/readme-images/effect-intervals.svg
-[effect-intervals-code]: crates/lichtung-plot/examples/15_effect_intervals.rs
-[scientific-composition]: docs/readme-images/scientific-composition.svg
-[scientific-composition-code]: bindings/python/examples/scientific_composition.py
-
-Browse the [English](docs/en/src/sections) or [Chinese](docs/zh-CN/src/sections)
-guide; guide build instructions are in [docs/README.md](docs/README.md).
+<p align="center">
+<a href="crates/lichtung-plot/examples/30_lorenz.rs"><img src="docs/readme-images/lorenz.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/31_double_well.rs"><img src="docs/readme-images/double_well.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/33_planets.rs"><img src="docs/readme-images/planets.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/32_interference.rs"><img src="docs/readme-images/interference.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/35_evoked.rs"><img src="docs/readme-images/evoked.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/34_phyllotaxis.rs"><img src="docs/readme-images/phyllotaxis.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/36_wings.rs"><img src="docs/readme-images/wings.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/37_uplift.rs"><img src="docs/readme-images/uplift.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/38_photons.rs"><img src="docs/readme-images/photons.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/40_generation.rs"><img src="docs/readme-images/generation.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/41_dipole.rs"><img src="docs/readme-images/dipole.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/39_latency.rs"><img src="docs/readme-images/latency.svg" width="320" alt=""></a>
+</p>
 
 ## Install
 

@@ -9,43 +9,20 @@
 原始单位，分别设置各坐标轴的显示单位。标注中可加入数学公式，换一批观测数据
 后也能复用同一份绘图配方。
 
-## 示例图库
-
-以下示例均使用合成数据。点击图片查看大图，点击语言名称查看可运行的示例。
-
-[![左侧为校准数据点和拟合直线，右侧为相对生成模型的残差直方图与密度曲线][calibration]][calibration]
-
-**校准与残差。** 左图展示拟合直线，右图展示观测值相对数据生成模型的偏差分布。[Rust 示例][calibration-code]
-
-| 响应随时间的变化 | 各组完成时间 |
-| --- | --- |
-| [![三条响应曲线在 24 小时内逐渐分开，阴影表示给定的上下界][time-response]][time-response] | [![雨云图同时展示三种条件下完成时间的密度、四分位数和每次观测][distributions]][distributions] |
-| 曲线与区间带 · [Rust][time-response-code] | 雨云图 · [Rust][distributions-code] |
-
-| 基因表达变化 | 不同脑区的效应 |
-| --- | --- |
-| [![八组响应随时间变化的热图，红色表示上调，蓝色表示下调][expression-heatmap]][expression-heatmap] | [![森林图展示七个脑区的效应估计、给定区间和零值参考线][effect-intervals]][effect-intervals] |
-| 发散色阶热图 · [Rust][expression-heatmap-code] | 森林图 · [Rust][effect-intervals-code] |
-
-[![四个面板分别展示两条趋势线、带区间的柱图、含缺失估计的森林图和突出两个单元格的热图][scientific-composition]][scientific-composition]
-
-**一项实验的四个视图。** 左下图列出三个指标，标明其中一个无法估计。[Python 示例][scientific-composition-code]
-
-[calibration]: docs/readme-images/calibration.svg
-[calibration-code]: crates/lichtung-plot/examples/17_calibration.rs
-[time-response]: docs/readme-images/time-response.svg
-[time-response-code]: crates/lichtung-plot/examples/16_time_response.rs
-[distributions]: docs/readme-images/distributions.svg
-[distributions-code]: crates/lichtung-plot/examples/13_distributions.rs
-[expression-heatmap]: docs/readme-images/expression-heatmap.svg
-[expression-heatmap-code]: crates/lichtung-plot/examples/14_expression_heatmap.rs
-[effect-intervals]: docs/readme-images/effect-intervals.svg
-[effect-intervals-code]: crates/lichtung-plot/examples/15_effect_intervals.rs
-[scientific-composition]: docs/readme-images/scientific-composition.svg
-[scientific-composition-code]: bindings/python/examples/scientific_composition.py
-
-阅读[中文指南](docs/zh-CN/src/sections)或 [English guide](docs/en/src/sections)；
-指南构建说明见 [docs/README.md](docs/README.md)。
+<p align="center">
+<a href="crates/lichtung-plot/examples/30_lorenz.rs"><img src="docs/readme-images/lorenz.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/31_double_well.rs"><img src="docs/readme-images/double_well.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/33_planets.rs"><img src="docs/readme-images/planets.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/32_interference.rs"><img src="docs/readme-images/interference.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/35_evoked.rs"><img src="docs/readme-images/evoked.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/34_phyllotaxis.rs"><img src="docs/readme-images/phyllotaxis.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/36_wings.rs"><img src="docs/readme-images/wings.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/37_uplift.rs"><img src="docs/readme-images/uplift.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/38_photons.rs"><img src="docs/readme-images/photons.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/40_generation.rs"><img src="docs/readme-images/generation.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/41_dipole.rs"><img src="docs/readme-images/dipole.svg" width="320" alt=""></a>
+<a href="crates/lichtung-plot/examples/39_latency.rs"><img src="docs/readme-images/latency.svg" width="320" alt=""></a>
+</p>
 
 ## 安装
 
