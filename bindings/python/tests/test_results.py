@@ -232,6 +232,17 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     # A fresh capture can allocate a different token for the same facet field.
     assert limits(capture().stat_result(panel=panel)) == limits(result)
 
+    # The retained unit keys also drive resampling after a statistic change.
+    assert plot.get_statistic() == "mean"
+    median = plot.statistic("median").stat_result(panel=panel)
+    assert median.values(F.ESTIMATE)[0] == 7.
+    plot.statistic(("quantile", .5))
+    assert plot.get_statistic() == ("quantile", .5)
+    assert limits(plot.stat_result(panel=panel)) == limits(median)
+    with pytest.raises(lp.DataError):
+        plot.statistic(("quantile", 1.1))
+    assert plot.get_statistic() == ("quantile", .5)
+
     first, second, third = 2**80 + 1, ("subject", 2), 3
     data = pd.DataFrame({"x": [0., 1.], first: [1., 2.], second: [3., 4.], third: [5., 6.]})
 
@@ -336,6 +347,9 @@ def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
 
     fields = (F.ESTIMATE, F.LOWER, F.UPPER)
     plot = factory(category=["a"], estimate=[20.], interval=([1.], [3.]))
+    assert plot.get_statistic() is None
+    with pytest.raises(TypeError, match="sample-only"):
+        factory(category=["a"], estimate=[20.], statistic="median")
     result = plot.stat_result()
     assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
     assert F.N not in [info.field for info in result.fields()]

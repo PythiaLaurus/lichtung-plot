@@ -2,7 +2,7 @@ use lichtung_plot::{
     data::{Bounds, DataPayload},
     formatting::NumericPurpose,
     plots::BarInput,
-    stats::{ErrorBar, SummaryField},
+    stats::{ErrorBar, Summary, SummaryField},
     CategoryValues, NumericFormat, NumericValues, Plot, Result,
 };
 use std::sync::{
@@ -105,6 +105,8 @@ fn supplied_bar_interval_round_trips_a_sample_summary_without_reduction() -> Res
     .y_unit("m")?
     .y_target_unit("cm")?
     .size(960, 640);
+    assert_eq!(plot.get_statistic(), None);
+    assert!(plot.clone().statistic(Summary::Median).is_err());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("supplied.toml");
     plot.recipe(&path)?;

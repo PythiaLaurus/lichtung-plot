@@ -367,6 +367,11 @@ def role_boundaries(
     plot.point_alpha(Alpha.keyed([0.5], keys=[("group", ["A"])], data=None))
     plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
     plot.point_alpha(frame)  # type: ignore[call-overload]
+    sample_bar = bar(frame, category="category", samples="value", statistic="median")
+    assert_type(sample_bar.statistic(("quantile", 0.25)), Bar)
+    assert_type(sample_bar.get_statistic(),
+                Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float] | None)
+    bar(frame, category="category", estimate="mean", statistic="sum")  # type: ignore[call-overload]
     result_plot = bar(frame, category="category", estimate="mean")
     assert_type(bar(frame, category="category", estimate="mean", interval=("lo", "hi")), Bar)
     layout = SignificanceLayout(

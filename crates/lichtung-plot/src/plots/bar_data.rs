@@ -1778,12 +1778,13 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
     let input = chart
         .bar_input()
         .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?;
-    if let Some(statistic) = input.statistic() {
-        if let Some(error_bar) = input.error_bar() {
-            validate_sample_statistic(*statistic, error_bar.kind())?;
-        } else {
-            statistic.validate()?;
-        }
+    if let BarSource::Samples {
+        statistic,
+        error_bar,
+        ..
+    } = &input.source
+    {
+        validate_sample_statistic(*statistic, error_bar.kind())?;
     }
     if let Some(units_column) = chart.bar_units_col() {
         strings(units_column, "bar sampling units")?;
@@ -2418,7 +2419,6 @@ fn generated_interval(
     if matches!(error_bar, ErrorBarKind::Hidden) {
         return Ok(None);
     }
-    validate_sample_statistic(statistic, error_bar)?;
     if values.len() == 1 {
         return Ok(None);
     }
@@ -2585,6 +2585,8 @@ fn percentile_bootstrap(
             sample.clear();
             for _ in 0..grouped.len() {
                 let unit = &grouped[rng.index(grouped.len())?].1;
+                // Repeated draws of a larger unit can exceed the original row count.
+                crate::data::source::reserve_source(&mut sample, unit.len())?;
                 for _ in 0..unit.len() {
                     sample.push(unit[rng.index(unit.len())?]);
                 }
