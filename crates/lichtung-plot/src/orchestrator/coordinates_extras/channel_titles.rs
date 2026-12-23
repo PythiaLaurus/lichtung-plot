@@ -1,7 +1,7 @@
 //! Titles of the channel scales drawn beside a scientific panel. Their
 //! representative numbers own a separate stack, formatter and source.
 use super::{
-    CoordinateExtrasSnapshot, GuideColumnCursor, CHANNEL_GUIDE_INSET, CHANNEL_GUIDE_WIDTH_PX,
+    channel_column_width, CoordinateExtrasSnapshot, GuideColumnCursor, CHANNEL_GUIDE_INSET,
 };
 use crate::elements::LayerSlot;
 use crate::layout::{
@@ -120,7 +120,8 @@ pub(crate) fn right_overhang(
     registered: &PlotRegistration<'_>,
     request: &TextRequestContext<'_, '_>,
 ) -> Result<f64> {
-    let mut width = CHANNEL_GUIDE_WIDTH_PX;
+    let initial = channel_column_width(&registered.appearance);
+    let mut width = initial;
     for (_, title) in super::channel_blocks(registered) {
         let Some(title) = title else { continue };
         crate::operation::check()?;
@@ -132,7 +133,7 @@ pub(crate) fn right_overhang(
             width = width.max(hard + CHANNEL_GUIDE_INSET);
         }
     }
-    Ok(width - CHANNEL_GUIDE_WIDTH_PX)
+    Ok(width - initial)
 }
 
 /// A complete guide set contributes its own common block below the
@@ -353,7 +354,7 @@ impl GuideColumnCursor {
                 "channel guide explanation",
             )?;
             let width = hard
-                .max(CHANNEL_GUIDE_WIDTH_PX - CHANNEL_GUIDE_INSET)
+                .max(self.initial_width - CHANNEL_GUIDE_INSET)
                 .min(self.root_width);
             explanation = ExplanationPlan::measure(
                 text,
@@ -448,6 +449,9 @@ impl GuideColumnCursor {
                 text.appearance(role(request, &style)).theme.get_font_size(),
             )?;
         }
+        self.col_width = self
+            .col_width
+            .max(x - self.origin_x + plan.width + CHANNEL_GUIDE_INSET);
         Ok((x, numbers, plan))
     }
 
@@ -471,7 +475,7 @@ impl GuideColumnCursor {
         let owner = "channel guide title";
         let (hard, _) = fit::authored_widths(request, text, appearance, owner)?;
         let width = hard
-            .max(CHANNEL_GUIDE_WIDTH_PX - CHANNEL_GUIDE_INSET)
+            .max(self.initial_width - CHANNEL_GUIDE_INSET)
             .min(self.root_width);
         let plan = fit::measured(fit::single_authored(
             request,

@@ -217,6 +217,7 @@ fn check_channel_spacing() -> Result<()> {
             [1., 2., 3., 4.],
         )))
         .size(1800, 1400);
+    let mut paper_margin = None;
     for context in [
         ReadingContext::Paper,
         ReadingContext::Screen,
@@ -238,12 +239,21 @@ fn check_channel_spacing() -> Result<()> {
                     .page_logical_bounds()
                     .unwrap())
             };
-            Ok((
-                title(ScaleChannel::PointSize)?,
-                title(ScaleChannel::PointColor)?,
-            ))
+            let body = out
+                .layout_report()?
+                .rect(&lichtung_plot::layout::RectRef::plot_area(PanelPath::root()))?;
+            let right = body.left() + body.width();
+            let size = title(ScaleChannel::PointSize)?;
+            let color = title(ScaleChannel::PointColor)?;
+            assert!(size.left() > right && color.left() > right);
+            Ok((size, color, 1800. - right))
         };
-        let (a, b) = positions(theme.clone())?;
+        let (a, b, margin) = positions(theme.clone())?;
+        if context == ReadingContext::Paper {
+            paper_margin = Some(margin);
+        } else {
+            assert!(margin > paper_margin.unwrap());
+        }
         let spacing = theme
             .legend()
             .get_spacing()
@@ -253,7 +263,7 @@ fn check_channel_spacing() -> Result<()> {
             .customize()
             .legend(theme.legend().clone().spacing(spacing)?)
             .build()?;
-        let (c, d) = positions(zero)?;
+        let (c, d, _) = positions(zero)?;
         assert!(((a.top() - b.top()).abs() - (c.top() - d.top()).abs() - 1.5 * em).abs() < 0.003);
     }
     Ok(())

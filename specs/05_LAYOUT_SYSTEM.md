@@ -803,8 +803,11 @@ an alias key nor proof that two entries are the same. Shared entries require
 compatible identities, displayed declarations and symbol keys. A numeric
 channel title is measured separately from the scale's representative values;
 only the visible title contributes its own font requirements and spacing.
-Measure every channel guide column from its placed titles, labels and
-explanations, including single-line literals and unit-derived names. Reserve
+Before formatting, reserve a 14 CSS px gap plus seven legend-label em
+(capped at 98 CSS px of content) per expected channel guide column.
+Measure every column from its actual keys, placed titles, labels and
+explanations, including single-line literals and unit-derived names.
+The initial width does not cap the measured extent. Reserve
 the resulting extent in panel feedback before wrapping to another column.
 Never slide individual labels back across a key or onto the data to fit the page.
 Compute row heights from the larger of the measured label and the mapped

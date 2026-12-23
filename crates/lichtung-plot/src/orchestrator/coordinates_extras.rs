@@ -45,8 +45,15 @@ use channel_titles::{numeric_title, ChannelText, Key, Kind};
 
 const SECONDARY_AXIS_STRIDE_PX: f64 = 64.0;
 const MAX_INSET_FRACTION: f64 = 0.6;
-const CHANNEL_GUIDE_WIDTH_PX: f64 = 112.0;
 const CHANNEL_GUIDE_INSET: f64 = 14.0;
+
+// Seed the inset before scale labels have been formatted. A desktop
+// column allows seven label em plus its gap. Larger text and keys grow
+// the column through measured feedback, even beyond this initial width.
+fn channel_column_width(theme: &ResolvedTheme) -> f64 {
+    let em = theme.typography.guides.legend_label.get_font_size();
+    CHANNEL_GUIDE_INSET + 7. * em.min(14.)
+}
 
 /// Compute extra inner-panel inset margins `(left, right, bottom, top)` in CSS px
 /// needed when a plot declares secondary axes or channel guides.
@@ -88,7 +95,7 @@ fn extra_gutters_for_panel(
         }
     }
     if has_guides {
-        right += CHANNEL_GUIDE_WIDTH_PX;
+        right += channel_column_width(&registered.appearance);
     }
     (left, right, bottom, top)
 }
@@ -631,7 +638,7 @@ pub(crate) fn inset_panel_box_for_panel(
         if cols > 1 {
             #[expect(clippy::cast_precision_loss, reason = "small guide column count")]
             let extra_cols = (cols - 1) as f64;
-            dr += extra_cols * CHANNEL_GUIDE_WIDTH_PX;
+            dr += extra_cols * channel_column_width(&registered.appearance);
         }
     }
     if dl == 0.0 && dr == 0.0 && db == 0.0 && dt == 0.0 {
@@ -3547,6 +3554,7 @@ struct GuideColumnCursor {
     origin_x: f64,
     panel_y0: f64,
     panel_y1: f64,
+    initial_width: f64,
     col_width: f64,
     cursor_y: f64,
     placed_in_col: bool,
@@ -3564,21 +3572,23 @@ impl GuideColumnCursor {
         panel_y1: f64,
         root_box: PixelRect,
         first_unmeasured: usize,
-        section_gap: f64,
-    ) -> Self {
-        Self {
+        theme: &ResolvedTheme,
+    ) -> Result<Self> {
+        let initial_width = channel_column_width(theme);
+        Ok(Self {
             origin_x,
             panel_y0,
             panel_y1,
-            col_width: CHANNEL_GUIDE_WIDTH_PX,
+            initial_width,
+            col_width: initial_width,
             cursor_y: panel_y1 - 8.0,
             placed_in_col: false,
-            section_gap,
+            section_gap: section_gap(theme)?,
             root_width: root_box.width(),
             root_height: root_box.height(),
             first_unmeasured,
             lowest: panel_y1,
-        }
+        })
     }
 
     // Account for actual placed ink before advancing to the next column.
@@ -3614,7 +3624,7 @@ impl GuideColumnCursor {
         self.lowest = self.lowest.min(self.cursor_y);
         if self.placed_in_col && self.cursor_y - self.section_gap - height < self.panel_y0 + 2.0 {
             self.origin_x += self.col_width;
-            self.col_width = CHANNEL_GUIDE_WIDTH_PX;
+            self.col_width = self.initial_width;
             self.cursor_y = self.panel_y1 - 8.0;
         } else if self.placed_in_col {
             self.cursor_y -= self.section_gap;
@@ -3695,14 +3705,8 @@ fn emit_channel_guides(
     let root_height = root_box.height();
     let (_x0, x1, y0, y1) = projection.pixel_box();
     let origin_x = x1 + right_secondary_width + CHANNEL_GUIDE_INSET;
-    let mut layout_cursor = GuideColumnCursor::new(
-        origin_x,
-        y0,
-        y1,
-        root_box,
-        snap.texts.len(),
-        section_gap(theme)?,
-    );
+    let mut layout_cursor =
+        GuideColumnCursor::new(origin_x, y0, y1, root_box, snap.texts.len(), theme)?;
     let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
 
     if host.payload.primary_present
@@ -4838,6 +4842,7 @@ fn emit_component_color_block(
         }
     }
     let base_x = layout_cursor.reserve(height, snap, scope)?;
+    layout_cursor.col_width = layout_cursor.col_width.max(span + 4. + CHANNEL_GUIDE_INSET);
     let cursor_y = layout_cursor.cursor_y;
     if scale.arity() == 2 {
         let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);
