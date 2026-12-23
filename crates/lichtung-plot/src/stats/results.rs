@@ -59,7 +59,7 @@ fields!(WaterfallField {
 });
 
 /// A reference to a scientific output field, separate from original input roles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StatField {
     /// An actual histogram/bin field.
@@ -74,6 +74,8 @@ pub enum StatField {
     Waterfall(WaterfallField),
     /// An explicitly retained original field of this actual preparation.
     Original(DataRole),
+    /// An output selected by its declaration identity.
+    Custom(super::CustomField),
 }
 
 impl From<DataRole> for StatField {
@@ -114,7 +116,7 @@ impl From<WaterfallField> for StatField {
 
 impl StatField {
     /// Field spelling within its own scientific family.
-    pub const fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Bin(field) => field.name(),
             Self::Density(field) => field.name(),
@@ -122,30 +124,46 @@ impl StatField {
             Self::Summary(field) => field.name(),
             Self::Waterfall(field) => field.name(),
             Self::Original(role) => role.as_str(),
+            Self::Custom(field) => field.name(),
         }
     }
 }
 
 /// An actual field in an owning scientific result.
 #[derive(Debug, Clone)]
-pub struct StatFieldInfo {
+pub struct StatFieldInfo<D = DataDomainRef> {
     field: StatField,
-    domain: DataDomainRef,
+    domain: D,
     value_type: DataValueType,
     unit: Option<crate::units::Unit>,
 }
 
 impl StatFieldInfo {
-    /// Typed producer field.
-    pub const fn field(&self) -> StatField {
-        self.field
-    }
     /// Actual output domain containing this field.
     pub const fn domain(&self) -> &DataDomainRef {
         &self.domain
     }
+}
+
+impl StatFieldInfo<()> {
+    pub(super) fn declared(field: StatField) -> Result<Self> {
+        let declaration = field.custom()?;
+        Ok(Self {
+            value_type: declaration.kind(),
+            unit: declaration.unit().cloned(),
+            field,
+            domain: (),
+        })
+    }
+}
+
+impl<D> StatFieldInfo<D> {
+    /// Typed producer field.
+    pub fn field(&self) -> StatField {
+        self.field.clone()
+    }
     /// Canonical field spelling.
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> &str {
         self.field.name()
     }
     /// Physical representation of the actual result field, when measured.
@@ -372,10 +390,19 @@ impl StatResult {
         owner: &ElementRef,
         inputs: impl IntoIterator<Item = StatDomainInput>,
     ) -> Result<Self> {
+        Self::from_assigned(inputs.into_iter().map(|input| {
+            let reference = DataDomainRef::scientific(owner, input.group.as_ref());
+            (reference, input)
+        }))
+    }
+
+    pub(super) fn from_assigned(
+        inputs: impl IntoIterator<Item = (DataDomainRef, StatDomainInput)>,
+    ) -> Result<Self> {
         let mut fields: Vec<StatFieldInfo> = Vec::new();
         let mut values = Vec::new();
         let mut domains = ResultDomains::default();
-        for input in inputs {
+        for (reference, input) in inputs {
             let mut components = Vec::new();
             crate::data::source::reserve_source(&mut components, input.columns.len())?;
             crate::data::source::reserve_source(&mut fields, input.columns.len())?;
@@ -397,7 +424,6 @@ impl StatResult {
                     &input.members,
                 )?);
             }
-            let reference = DataDomainRef::scientific(owner, input.group.as_ref());
             let mut info = DataDomainInfo::bound(
                 reference,
                 input.members.len(),
@@ -418,7 +444,6 @@ impl StatResult {
             });
             for (field, value) in input.columns {
                 fields.push(StatFieldInfo {
-                    field,
                     domain: reference.clone(),
                     value_type: value.value_type(),
                     unit: match &value {
@@ -438,6 +463,7 @@ impl StatResult {
                             .cloned(),
                         _ => None,
                     },
+                    field,
                 });
                 values.push(value);
             }
@@ -463,11 +489,11 @@ impl StatResult {
         self.0.domains.infos()
     }
 
-    fn field_index(&self, field: StatField) -> Result<usize> {
+    fn field_index(&self, field: &StatField) -> Result<usize> {
         self.0
             .fields
             .iter()
-            .position(|info| info.field == field)
+            .position(|info| &info.field == field)
             .ok_or_else(|| {
                 Error::Data(
                     Diagnostic::new(
@@ -483,12 +509,12 @@ impl StatResult {
 
     /// Read the actual owning native field, without a scientific calculation.
     pub fn values(&self, field: impl Into<StatField>) -> Result<&DataPayload> {
-        Ok(&self.0.values[self.field_index(field.into())?])
+        Ok(&self.0.values[self.field_index(&field.into())?])
     }
 
     /// Per-member source relations of this field's actual output domain.
     pub fn get_members(&self, field: impl Into<StatField>) -> Result<&[Option<SourceMembers>]> {
-        let field = &self.0.fields[self.field_index(field.into())?];
+        let field = &self.0.fields[self.field_index(&field.into())?];
         let index = self.0.domains.index(field.domain())?;
         Ok(&self.0.domains.relations[index])
     }

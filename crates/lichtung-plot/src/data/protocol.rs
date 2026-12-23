@@ -809,6 +809,7 @@ impl DataDomainInfo {
             .filter_map(|component| component.origin(self, slot))
             .collect();
         (!entries.is_empty()).then(|| SourceMembers {
+            stat_call: None,
             entries: entries.into(),
         })
     }
@@ -1198,6 +1199,8 @@ impl SourceMembersEntry {
 /// An owned relation to original members across actual sources and domains.
 #[derive(Debug, Clone)]
 pub struct SourceMembers {
+    // A pending callback selection may be submitted only to its own invocation.
+    pub(crate) stat_call: Option<InstanceId>,
     entries: Arc<[SourceMembersEntry]>,
 }
 
@@ -1254,6 +1257,7 @@ impl MemberAccumulator {
                 Ok(entry)
             }))?;
         Ok(SourceMembers {
+            stat_call: None,
             entries: entries.into(),
         })
     }
@@ -1348,6 +1352,7 @@ impl SourceMembers {
                     }),
             )?;
             Ok(Self {
+                stat_call: None,
                 entries: entries.into(),
             })
         }))

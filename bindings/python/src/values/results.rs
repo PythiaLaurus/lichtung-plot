@@ -229,7 +229,7 @@ fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
     Err(PyTypeError::new_err("expected a typed scientific field"))
 }
 
-fn field_object(py: Python<'_>, field: StatField) -> PyResult<Py<PyAny>> {
+fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyAny>> {
     match field {
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
@@ -403,11 +403,11 @@ impl PyStatFieldInfo {
 
     #[getter]
     fn field(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        field_object(py, self.native.field())
+        field_object(py, &self.native.field())
     }
 
     #[getter]
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         self.native.name()
     }
 

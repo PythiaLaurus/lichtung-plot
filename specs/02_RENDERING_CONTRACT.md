@@ -2621,6 +2621,28 @@ options. Ordinary rendering does not retain scientific result collections or
 extra member indices. Reading results and publishing the Output do not prepare
 the science again.
 
+A process-local `Stat::function` declares its outputs before evaluation.
+Each custom `StatField` has an immutable identity, native column type and
+optional physical unit. Cloning shares the identity; declaring another field
+of the same name or adding a unit creates a new identity. A producer rejects
+repeated names, built-in fields in a custom schema, undeclared outputs and
+type mismatches. A measured numeric column converts to the declared unit;
+bare numbers in that field are already in the declared unit. Field labels
+are independent of declaration identity.
+
+For an independently bound authored `Layer`, `Stat::compute` partitions the
+actual source rows by observed hue and group keys, in first-occurrence order.
+It calls the function once per nonempty group, preserving input order,
+validity, native measurements and optional record IDs. Missing partition keys
+fail before any invocation. The callback builds its result through
+`StatGroup::result`. It supplies each declared field once and one explicit
+member relation per output row. `take` selects group-local positions and
+retains the underlying source addresses and record IDs. A known empty
+selection differs from an unavailable relation. Every invocation owns a new
+domain, even for a zero-row result. Stale selections or results from another
+invocation fail. Errors and cancellation discard the operation's results.
+Reading a declaration or an already computed result never invokes the function.
+
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
 shares bin fields and the native geometry, retains the actual KDE bandwidth

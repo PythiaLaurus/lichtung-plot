@@ -744,12 +744,18 @@ macro_rules! temporal_column {
             }
 
             pub(super) fn project(&self, indices: &[usize], rows: &std::sync::Arc<super::PanelRows>) -> Result<Self> {
-                let values = super::source::collect_source(
-                    indices.iter().map(|&i| Ok(self.values[i].clone())),
-                )?;
-                let mut source = self.source.select(indices)?;
-                source.bind_panel(rows);
-                Ok(Self { values: values.into(), source, ..self.clone() })
+                let mut selected = self.select(indices)?;
+                selected.source.bind_panel(rows);
+                Ok(selected)
+            }
+
+            pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
+                let values = super::source::collect_source(indices.iter().map(|&i| {
+                    self.values.get(i).cloned().ok_or_else(|| crate::Error::Data(
+                        format!("temporal selection index {i} is out of bounds").into()
+                    ))
+                }))?;
+                Ok(Self { values: values.into(), source: self.source.select(indices)?, ..self.clone() })
             }
 
             pub(crate) fn field_key(&self) -> Option<&super::RawKey> {

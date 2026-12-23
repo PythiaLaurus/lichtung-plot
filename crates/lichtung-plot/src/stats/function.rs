@@ -1,0 +1,534 @@
+//! One statistical operation per observed group, with explicit output membership.
+
+use std::{collections::HashMap, sync::Arc};
+
+use super::{results::StatDomainInput, StatField, StatFieldInfo, StatResult};
+use crate::{
+    data::{
+        source::{collect_source, reserve_source, source_arc},
+        AxisValues, DataDomainRef, DataPayload, DataRole, DataValue, DateValues, DurationValues,
+        GroupKey, InstanceId, IntegerValues, RawKeyValues, SourceMembers, SourceRows, TimeValues,
+    },
+    elements::{ops::authored_row_group_key, AuthoredLayer, ElementRef, LayerDeclaration},
+    operation::{self, OperationOptions},
+    BooleanValues, CategoryValues, Error, Layer, NumericValues, Result,
+};
+
+type Compute = dyn Fn(&StatGroup<'_>) -> Result<StatResult> + Send + Sync;
+
+/// A reusable statistical producer. Inspecting its output declarations never
+/// runs the computation or fabricates an output domain.
+#[derive(Clone)]
+pub struct Stat {
+    outputs: Arc<[StatFieldInfo<()>]>,
+    compute: Arc<Compute>,
+}
+
+impl std::fmt::Debug for Stat {
+    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt.debug_struct("Stat")
+            .field("outputs", &self.outputs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Stat {
+    /// Declare a process-local computation. Each output must be a distinct
+    /// author-defined field, also unique by name within this declaration.
+    pub fn function(
+        outputs: impl IntoIterator<Item = StatField>,
+        compute: impl Fn(&StatGroup<'_>) -> Result<StatResult> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let outputs = collect_source(outputs.into_iter().map(StatFieldInfo::declared))?;
+        if outputs.is_empty() {
+            return Err(Error::Data(
+                "statistical function requires at least one output".into(),
+            ));
+        }
+        let mut names = std::collections::HashSet::new();
+        names
+            .try_reserve(outputs.len())
+            .map_err(|err| Error::Render(format!("statistical outputs: {err}").into()))?;
+        for field in &outputs {
+            operation::check()?;
+            if !names.insert(field.name()) {
+                return Err(Error::Data(
+                    format!("duplicate statistical output {}", field.name()).into(),
+                ));
+            }
+        }
+        Ok(Self {
+            outputs: outputs.into(),
+            compute: source_arc(compute)?,
+        })
+    }
+
+    /// Output declarations, in declaration order, before a domain exists.
+    pub fn outputs(&self) -> &[StatFieldInfo<()>] {
+        &self.outputs
+    }
+
+    /// Evaluate an independently bound layer, in first-observed group order.
+    pub fn compute(&self, layer: &Layer) -> Result<Vec<StatResult>> {
+        self.compute_with_operation(layer, &OperationOptions::default())
+    }
+
+    /// Evaluate under this call's interruption and cancellation policy.
+    pub fn compute_with_operation(
+        &self,
+        layer: &Layer,
+        options: &OperationOptions,
+    ) -> Result<Vec<StatResult>> {
+        operation::run(options, || {
+            operation::phase(crate::errors::OperationPhase::Prepare)?;
+            let LayerDeclaration::Authored(authored) = &layer.declaration else {
+                return Err(Error::Data(
+                    "statistical functions require an authored input layer".into(),
+                ));
+            };
+            if authored.split.is_some() || authored.facet_target.is_some() {
+                return Err(Error::Data(
+                    "a faceted statistical input requires its panel context".into(),
+                ));
+            }
+            self.prepare(authored, &layer.reference, &layer.data_values())
+        })
+    }
+
+    fn prepare(
+        &self,
+        layer: &AuthoredLayer,
+        owner: &ElementRef,
+        inputs: &[DataValue],
+    ) -> Result<Vec<StatResult>> {
+        layer.validate_alignment()?;
+        let rows = layer.row_count().ok_or_else(|| {
+            Error::Data("statistical function requires bound input columns".into())
+        })?;
+        if inputs.is_empty() {
+            return Err(Error::Data(
+                "no accessible input columns for statistical function".into(),
+            ));
+        }
+        let sources = collect_source(inputs.iter().map(|input| {
+            if !matches!(input.info().domains(), [domain] if domain.shape()==[rows]) {
+                return Err(Error::Data(
+                    "statistical input requires one aligned row domain per role".into(),
+                ));
+            }
+            Ok(input)
+        }))?;
+        let groups = partition(layer, rows)?;
+        collect_source(groups.iter().map(|(key, slots)| {
+            operation::checkpoint()?;
+            let domain = DataDomainRef::scientific(owner, key.as_ref());
+            let group = StatGroup {
+                sources: &sources,
+                slots,
+                domain: &domain,
+                outputs: &self.outputs,
+                call: InstanceId::new(),
+            };
+            let result = operation::external(|| (self.compute)(&group))?;
+            operation::checkpoint()?;
+            if !matches!(result.domains(),[actual] if actual.reference()==&domain) {
+                return Err(Error::Data(
+                    "statistical result was not built for the current group".into(),
+                ));
+            }
+            Ok(result)
+        }))
+    }
+}
+
+fn partition(layer: &AuthoredLayer, rows: usize) -> Result<Vec<(Option<GroupKey>, Vec<usize>)>> {
+    let mut indices = HashMap::new();
+    let mut groups: Vec<(Option<GroupKey>, Vec<usize>)> = Vec::new();
+    for slot in 0..rows {
+        if slot.is_multiple_of(1024) {
+            operation::checkpoint()?;
+        }
+        for (role, column) in [("group", &layer.group), ("hue", &layer.hue)] {
+            if column
+                .as_ref()
+                .is_some_and(|v| v.is_valid(slot) != Some(true))
+            {
+                return Err(Error::Data(
+                    format!("missing {role} at statistical input row {slot}").into(),
+                ));
+            }
+        }
+        let key = authored_row_group_key(layer, slot);
+        let index = if let Some(&index) = indices.get(&key) {
+            index
+        } else {
+            indices
+                .try_reserve(1)
+                .map_err(|err| Error::Render(format!("statistical groups: {err}").into()))?;
+            let index = groups.len();
+            if index == groups.capacity() {
+                reserve_source(&mut groups, index.max(1))?;
+            }
+            indices.insert(key.clone(), index);
+            groups.push((key, Vec::new()));
+            index
+        };
+        let slots = &mut groups[index].1;
+        let length = slots.len();
+        if length == slots.capacity() {
+            reserve_source(slots, length.max(1))?;
+        }
+        slots.push(slot);
+    }
+    Ok(groups)
+}
+
+/// Read-only data for a single invocation of a statistical function.
+pub struct StatGroup<'a> {
+    sources: &'a [&'a DataValue],
+    slots: &'a [usize],
+    domain: &'a DataDomainRef,
+    outputs: &'a [StatFieldInfo<()>],
+    call: InstanceId,
+}
+
+impl StatGroup<'_> {
+    /// Original logical slots in group order.
+    pub fn slots(&self) -> &[usize] {
+        self.slots
+    }
+    /// Original hue and grouping keys; absent for an ungrouped sample.
+    pub fn key(&self) -> Option<&GroupKey> {
+        self.domain.group_key()
+    }
+    /// Stable input record IDs, when explicitly bound.
+    pub fn source_rows(&self) -> Result<Option<SourceRows>> {
+        self.sources
+            .iter()
+            .find_map(|input| input.source_rows())
+            .map(|rows| rows.select(self.slots))
+            .transpose()
+    }
+    fn input(&self, role: DataRole) -> Result<&DataValue> {
+        self.sources
+            .iter()
+            .copied()
+            .find(|v| v.info().role() == Some(role))
+            .ok_or_else(|| {
+                Error::Data(format!("unbound statistical input role {}", role.as_str()).into())
+            })
+    }
+    /// A native group column with its original keys, validity and units.
+    pub fn axis(&self, role: DataRole) -> Result<AxisValues> {
+        Ok(match self.input(role)?.axis()? {
+            AxisValues::Numeric(v) => AxisValues::Numeric(v.select(self.slots)?),
+            AxisValues::Category(v) => AxisValues::Category(v.select(self.slots)?),
+            AxisValues::Keys(v) => AxisValues::Keys(v.select(self.slots)?),
+            AxisValues::Date(v) => AxisValues::Date(v.select(self.slots)?),
+            AxisValues::Instant(v) => AxisValues::Instant(v.select(self.slots)?),
+            AxisValues::Duration(v) => AxisValues::Duration(v.select(self.slots)?),
+        })
+    }
+    /// Numeric inputs, retaining nulls and physical measurements.
+    pub fn numeric(&self, role: DataRole) -> Result<NumericValues> {
+        self.input(role)?.numeric()?.select(self.slots)
+    }
+    /// Categorical inputs, retaining original keys and display labels.
+    pub fn category(&self, role: DataRole) -> Result<CategoryValues> {
+        self.input(role)?.category()?.select(self.slots)
+    }
+    /// Capture a result row's actual contributors by group-local indices.
+    /// An empty selection is a known empty relation; `None` denotes unknown.
+    pub fn take(&self, indices: impl IntoIterator<Item = usize>) -> Result<SourceMembers> {
+        let slots = collect_source(indices.into_iter().map(|index| {
+            self.slots.get(index).copied().ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "statistical group index {index} out of bounds for {} rows",
+                        self.slots.len()
+                    )
+                    .into(),
+                )
+            })
+        }))?;
+        let mut members = SourceMembers::from_slots(self.sources, slots)?;
+        members.stat_call = Some(self.call.clone());
+        Ok(members)
+    }
+    /// Begin the result with the current group identity and declared schema.
+    pub fn result(&self) -> StatResultBuilder<'_> {
+        StatResultBuilder {
+            group: self,
+            columns: Vec::new(),
+        }
+    }
+}
+
+/// A result under construction. Calling [`Self::members`] validates the complete
+/// declaration and creates the owning [`StatResult`].
+pub struct StatResultBuilder<'a> {
+    group: &'a StatGroup<'a>,
+    columns: Vec<(StatField, DataPayload)>,
+}
+
+macro_rules! setters {
+    ($($method:ident($ty:ty) => $variant:ident),+ $(,)?) => {$(
+        #[doc = concat!("Supply the `", stringify!($variant), "` values for one declared column.")]
+        pub fn $method(self,field:impl Into<StatField>, values:$ty)->Result<Self> {
+            self.column(field.into(),DataPayload::$variant(values))
+        }
+    )+};
+}
+
+impl StatResultBuilder<'_> {
+    setters!(
+        numeric(NumericValues)=>Numeric, category(CategoryValues)=>Category,
+        integer(IntegerValues)=>Integer, boolean(BooleanValues)=>Boolean,
+        raw_keys(RawKeyValues)=>RawKeys,date(DateValues)=>Date,
+        instant(TimeValues)=>Instant,duration(DurationValues)=>Duration,
+    );
+
+    fn column(mut self, field: StatField, payload: DataPayload) -> Result<Self> {
+        if !self.group.outputs.iter().any(|info| info.field() == field) {
+            return Err(Error::Data(
+                format!("undeclared statistical output {}", field.name()).into(),
+            ));
+        }
+        if self
+            .columns
+            .iter()
+            .any(|(candidate, _)| candidate == &field)
+        {
+            return Err(Error::Data(
+                format!("duplicate statistical output {}", field.name()).into(),
+            ));
+        }
+        let payload = field.custom()?.bind(payload)?;
+        reserve_source(&mut self.columns, 1)?;
+        self.columns.push((field, payload));
+        Ok(self)
+    }
+
+    /// Provide exactly one explicit relation per row, in output order.
+    pub fn members(
+        mut self,
+        members: impl IntoIterator<Item = Option<SourceMembers>>,
+    ) -> Result<StatResult> {
+        let columns = collect_source(self.group.outputs.iter().map(|info| {
+            let index = self
+                .columns
+                .iter()
+                .position(|(field, _)| field == &info.field())
+                .ok_or_else(|| {
+                    Error::Data(format!("missing statistical output {}", info.name()).into())
+                })?;
+            Ok(self.columns.swap_remove(index))
+        }))?;
+        let members = collect_source(members.into_iter().map(|mut relation| {
+            if let Some(value) = &mut relation {
+                if value.stat_call.take().as_ref() != Some(&self.group.call) {
+                    return Err(Error::Data(
+                        "statistical members must come from this group".into(),
+                    ));
+                }
+            }
+            Ok(relation)
+        }))?;
+        StatResult::from_assigned([(
+            self.group.domain.clone(),
+            StatDomainInput {
+                columns,
+                members,
+                group: self.group.key().cloned(),
+                keys: None,
+                rows: None,
+            },
+        )])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{operation::CancelToken, stats::SummaryField, Element};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    };
+
+    #[test]
+    fn declared_fields_keep_identity_and_bind_compatible_units() -> Result<()> {
+        let field = StatField::numeric("estimate")?;
+        let measured = field.clone().unit("mm")?;
+        assert_ne!(measured, field);
+        assert_ne!(measured, StatField::numeric("estimate")?.unit("mm")?);
+        assert_ne!(field, SummaryField::Estimate.into());
+        assert!(Stat::function([field.clone(), measured.clone()], |_| unreachable!()).is_err());
+        assert!(Stat::function([SummaryField::Estimate.into()], |_| unreachable!()).is_err());
+        let output = measured.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let stat = Stat::function([measured.clone()], move |group| {
+            seen.fetch_add(1, Ordering::Relaxed);
+            assert!(group
+                .result()
+                .numeric(&field, NumericValues::new("estimate", [2.]))
+                .is_err());
+            assert!(group
+                .result()
+                .numeric(&output, NumericValues::new("estimate", [2.]).unit("s")?)
+                .is_err());
+            assert!(group
+                .result()
+                .category(&output, CategoryValues::new("estimate", ["v"])?)
+                .is_err());
+            group
+                .result()
+                .numeric(&output, group.numeric(DataRole::Y)?)?
+                .members([Some(group.take([0])?), None])
+        })?;
+        assert_eq!(stat.outputs()[0].field(), measured);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let layer = Layer::new([Element::point()]).y(NumericValues::nullable(
+            "sample",
+            [Some(2.), None],
+        )
+        .unit("cm")?)?;
+        let results = stat.compute(&layer)?;
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        let DataPayload::Numeric(values) = results[0].values(&measured)? else {
+            panic!("numeric output")
+        };
+        assert_eq!(values.iter().collect::<Vec<_>>(), [Some(20.), None]);
+        assert_eq!(
+            results[0].fields()[0].get_unit().unwrap().expression(),
+            "mm"
+        );
+        assert!(results[0].values(SummaryField::Estimate).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn observed_groups_keep_order_explicit_members_and_row_ids() -> Result<()> {
+        let layer = Layer::new([Element::point()])
+            .x(NumericValues::new("x", [10., 20., 30., 40.]))?
+            .group(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?
+            .hue(CategoryValues::new("arm", ["red", "red", "red", "blue"])?)?
+            .source_rows(SourceRows::new([90, 13, 57, 9])?)?;
+        let n = StatField::integer("n")?;
+        let output = n.clone();
+        let stat = Stat::function([n.clone()], move |group| {
+            let values = group.numeric(DataRole::X)?;
+            let ids = group.source_rows()?.unwrap();
+            assert_eq!(ids.len(), values.len());
+            if group.slots() == [0, 2] {
+                assert_eq!(ids.iter().collect::<Vec<_>>(), [90, 57]);
+                assert_eq!(values.iter().collect::<Vec<_>>(), [Some(10.), Some(30.)]);
+            }
+            assert!(group.take([values.len()]).is_err());
+            group
+                .result()
+                .integer(
+                    &output,
+                    IntegerValues::new(
+                        "count",
+                        [values.len().into(), 0_usize.into(), 0_usize.into()],
+                    )?,
+                )?
+                .members([
+                    Some(group.take((0..values.len()).rev())?),
+                    Some(group.take([])?),
+                    None,
+                ])
+        })?;
+        let results = stat.compute(&layer)?;
+        assert_eq!(results.len(), 3);
+        let keys = results
+            .iter()
+            .map(|result| result.domains()[0].reference().group_key().unwrap().clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            [("red", "b"), ("red", "a"), ("blue", "b")]
+                .map(|(h, g)| GroupKey::tuple([h.into(), g.into()]))
+        );
+        let relations = results[0].get_members(&n)?;
+        let entries = relations[0].as_ref().unwrap().entries();
+        assert!(!entries.is_empty());
+        for relation in entries {
+            assert_eq!(
+                relation
+                    .members()
+                    .unwrap()
+                    .iter()
+                    .map(crate::data::SourceMember::row_id)
+                    .collect::<Vec<_>>(),
+                [Some(57), Some(90)]
+            );
+        }
+        assert!(relations[1].as_ref().unwrap().entries().is_empty());
+        assert!(relations[2].is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_or_foreign_results_are_rejected_before_return() -> Result<()> {
+        let field = StatField::numeric("x")?;
+        let layer = Layer::new([Element::point()]).x(NumericValues::new("x", [1.]))?;
+        let cached = Mutex::new(None);
+        let stat = Stat::function([field.clone()], move |group| {
+            let mut cache = cached.lock().unwrap();
+            let input = group.numeric(DataRole::X)?;
+            if let Some((members, output)) = cache.take() {
+                assert!(group
+                    .result()
+                    .numeric(&field, input)?
+                    .members([Some(members)])
+                    .is_err());
+                return Ok(output);
+            }
+            assert!(group.result().members([]).is_err());
+            assert!(group
+                .result()
+                .numeric(&field, input.clone())?
+                .members([])
+                .is_err());
+            let members = group.take([0])?;
+            let output = group
+                .result()
+                .numeric(&field, input)?
+                .members([Some(members.clone())])?;
+            *cache = Some((members, output.clone()));
+            Ok(output)
+        })?;
+        let first = stat.compute(&layer)?;
+        assert!(stat.compute(&layer).is_err());
+        let retry = stat.compute(&layer)?;
+        assert_ne!(
+            first[0].domains()[0].reference(),
+            retry[0].domains()[0].reference()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn callback_cancellation_discards_a_completed_group() -> Result<()> {
+        let field = StatField::numeric("value")?;
+        let token = CancelToken::new();
+        let cancel = token.clone();
+        let stat = Stat::function([field.clone()], move |group| {
+            cancel.cancel();
+            group
+                .result()
+                .numeric(&field, NumericValues::new("value", Vec::new()))?
+                .members([])
+        })?;
+        let layer = Layer::new([Element::point()]).x(NumericValues::new("x", [1.]))?;
+        assert!(stat
+            .compute_with_operation(&layer, &OperationOptions::default().cancellation(token))
+            .is_err());
+        let result = stat.compute(&layer)?;
+        assert_eq!(result[0].domains()[0].shape(), [0]);
+        Ok(())
+    }
+}
