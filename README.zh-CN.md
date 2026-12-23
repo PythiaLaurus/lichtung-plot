@@ -11,19 +11,38 @@
 
 ## 示例图库
 
-以下图形均使用合成演示数据。点击图片可查看对应的完整可运行 Rust 示例。
+以下示例均使用合成数据。点击图片查看大图，点击语言名称查看可运行的示例。
 
-| 响应曲线与给定包络 | 分布、摘要与独立观测 |
+[![左侧为校准数据点和拟合直线，右侧为相对生成模型的残差直方图与密度曲线][calibration]][calibration]
+
+**校准与残差。** 左图展示拟合直线，右图展示观测值相对数据生成模型的偏差分布。[Rust 示例][calibration-code]
+
+| 响应随时间的变化 | 各组完成时间 |
 | --- | --- |
-| [![带给定包络的三条时间响应曲线](docs/readme-images/time-response.svg)](crates/lichtung-plot/examples/16_time_response.rs) | [![同时显示分布及每个观测值的雨云图](docs/readme-images/distributions.svg)](crates/lichtung-plot/examples/13_distributions.rs) |
+| [![三条响应曲线在 24 小时内逐渐分开，阴影表示给定的上下界][time-response]][time-response] | [![雨云图同时展示三种条件下完成时间的密度、四分位数和每次观测][distributions]][distributions] |
+| 曲线与区间带 · [Rust][time-response-code] | 雨云图 · [Rust][distributions-code] |
 
-[![并排显示校准关系及其残差分布](docs/readme-images/calibration.svg)](crates/lichtung-plot/examples/17_calibration.rs)
+| 基因表达变化 | 不同脑区的效应 |
+| --- | --- |
+| [![八组响应随时间变化的热图，红色表示上调，蓝色表示下调][expression-heatmap]][expression-heatmap] | [![森林图展示七个脑区的效应估计、给定区间和零值参考线][effect-intervals]][effect-intervals] |
+| 发散色阶热图 · [Rust][expression-heatmap-code] | 森林图 · [Rust][effect-intervals-code] |
 
-**Canvas · 校准与残差。** 在同一张图中安排各自独立的科学视图。
+[![四个面板分别展示两条趋势线、带区间的柱图、含缺失估计的森林图和突出两个单元格的热图][scientific-composition]][scientific-composition]
 
-查看原图：[响应曲线](docs/readme-images/time-response.svg) ·
-[分布](docs/readme-images/distributions.svg) ·
-[校准与残差](docs/readme-images/calibration.svg)。
+**一项实验的四个视图。** 左下图列出三个指标，标明其中一个无法估计。[Python 示例][scientific-composition-code]
+
+[calibration]: docs/readme-images/calibration.svg
+[calibration-code]: crates/lichtung-plot/examples/17_calibration.rs
+[time-response]: docs/readme-images/time-response.svg
+[time-response-code]: crates/lichtung-plot/examples/16_time_response.rs
+[distributions]: docs/readme-images/distributions.svg
+[distributions-code]: crates/lichtung-plot/examples/13_distributions.rs
+[expression-heatmap]: docs/readme-images/expression-heatmap.svg
+[expression-heatmap-code]: crates/lichtung-plot/examples/14_expression_heatmap.rs
+[effect-intervals]: docs/readme-images/effect-intervals.svg
+[effect-intervals-code]: crates/lichtung-plot/examples/15_effect_intervals.rs
+[scientific-composition]: docs/readme-images/scientific-composition.svg
+[scientific-composition-code]: bindings/python/examples/scientific_composition.py
 
 阅读[中文指南](docs/zh-CN/src/sections)或 [English guide](docs/en/src/sections)；
 指南构建说明见 [docs/README.md](docs/README.md)。

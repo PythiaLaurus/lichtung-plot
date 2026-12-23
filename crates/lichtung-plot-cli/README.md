@@ -4,11 +4,43 @@ Turn a CSV file into a scientific figure from the command line. Save the column
 choices, labels and output settings in a TOML recipe. When the next batch
 arrives, replace the data and run the same command.
 
-[![A response curve rising to 74 percent at four hours and then falling](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/response.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-cli/examples/response/response.toml)
+## Gallery
 
-**When does the response peak?** Recreate this figure from ten synthetic
-measurements with the [recipe and CSV](https://github.com/PythiaLaurus/lichtung-plot/tree/main/crates/lichtung-plot-cli/examples/response)
-below.
+These examples use synthetic data. Select a figure to enlarge it. The
+Rust and Python links open the complete examples.
+
+[![Calibration points and fitted line beside a histogram and density curve of errors from the generating model][calibration]][calibration]
+
+**Calibration and residuals.** Compare the fitted response with the spread of
+errors around the known generating line. [Rust example][calibration-code]
+
+| Response over time | Completion times |
+| --- | --- |
+| [![Three response curves with supplied bounds, separating over 24 hours][time-response]][time-response] | [![Rainclouds showing densities, quartiles and individual times for three conditions][distributions]][distributions] |
+| Line + band · [Rust][time-response-code] | Raincloud · [Rust][distributions-code] |
+
+| Gene expression | Regional effects |
+| --- | --- |
+| [![Heatmap of eight response programs over time, with red for increases and blue for decreases][expression-heatmap]][expression-heatmap] | [![Forest plot of seven effect estimates with supplied intervals and a reference line at zero][effect-intervals]][effect-intervals] |
+| Heatmap · [Rust][expression-heatmap-code] | Forest plot · [Rust][effect-intervals-code] |
+
+[![Four panels showing two trends, bars with intervals, a missing estimate and a heatmap with two highlighted cells][scientific-composition]][scientific-composition]
+
+**Four views of an experiment.** The lower-left panel keeps the missing
+estimate visible alongside two measured outcomes. [Python example][scientific-composition-code]
+
+[calibration]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/calibration.svg
+[calibration-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/17_calibration.rs
+[time-response]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/time-response.svg
+[time-response-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/16_time_response.rs
+[distributions]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/distributions.svg
+[distributions-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/13_distributions.rs
+[expression-heatmap]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/expression-heatmap.svg
+[expression-heatmap-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/14_expression_heatmap.rs
+[effect-intervals]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/effect-intervals.svg
+[effect-intervals-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/15_effect_intervals.rs
+[scientific-composition]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/scientific-composition.svg
+[scientific-composition-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/examples/scientific_composition.py
 
 ## Install
 
@@ -30,7 +62,11 @@ without an external FFmpeg executable. Prebuilt archives do not need these tools
 Before redistribution, see the
 [build and distribution notes](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md).
 
-## Recreate the figure
+## Plot the response to a single dose
+
+The [response curve](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/response.svg)
+peaks at four hours. Download the [recipe and CSV](https://github.com/PythiaLaurus/lichtung-plot/tree/main/crates/lichtung-plot-cli/examples/response)
+or copy the ten synthetic measurements and recipe below.
 
 Save these two files in one directory. The column names in the recipe match the
 CSV header. Here `(h)` and `(%)` are part of the names; to convert measured

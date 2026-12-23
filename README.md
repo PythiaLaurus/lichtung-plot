@@ -12,20 +12,41 @@ axis. Add mathematical labels and reuse the recipe with new observations.
 
 ## Gallery
 
-These figures use synthetic data. Select a figure to open its complete runnable
-Rust example.
+These examples use synthetic data. Select a figure to enlarge it. The
+Rust and Python links open the complete examples.
 
-| Response curves and supplied envelopes | Distribution, summary and observations |
+[![Calibration points and fitted line beside a histogram and density curve of errors from the generating model][calibration]][calibration]
+
+**Calibration and residuals.** Compare the fitted response with the spread of
+errors around the known generating line. [Rust example][calibration-code]
+
+| Response over time | Completion times |
 | --- | --- |
-| [![Three time-response curves with supplied envelopes](docs/readme-images/time-response.svg)](crates/lichtung-plot/examples/16_time_response.rs) | [![Raincloud plot showing distributions and individual observations](docs/readme-images/distributions.svg)](crates/lichtung-plot/examples/13_distributions.rs) |
+| [![Three response curves with supplied bounds, separating over 24 hours][time-response]][time-response] | [![Rainclouds showing densities, quartiles and individual times for three conditions][distributions]][distributions] |
+| Line + band · [Rust][time-response-code] | Raincloud · [Rust][distributions-code] |
 
-[![Calibration relationship beside its residual distribution](docs/readme-images/calibration.svg)](crates/lichtung-plot/examples/17_calibration.rs)
+| Gene expression | Regional effects |
+| --- | --- |
+| [![Heatmap of eight response programs over time, with red for increases and blue for decreases][expression-heatmap]][expression-heatmap] | [![Forest plot of seven effect estimates with supplied intervals and a reference line at zero][effect-intervals]][effect-intervals] |
+| Heatmap · [Rust][expression-heatmap-code] | Forest plot · [Rust][effect-intervals-code] |
 
-**Canvas · Calibration and residuals.** Arrange distinct scientific views in one figure.
+[![Four panels showing two trends, bars with intervals, a missing estimate and a heatmap with two highlighted cells][scientific-composition]][scientific-composition]
 
-Full-size figures: [response curves](docs/readme-images/time-response.svg) ·
-[distributions](docs/readme-images/distributions.svg) ·
-[calibration](docs/readme-images/calibration.svg).
+**Four views of an experiment.** The lower-left panel keeps the missing
+estimate visible alongside two measured outcomes. [Python example][scientific-composition-code]
+
+[calibration]: docs/readme-images/calibration.svg
+[calibration-code]: crates/lichtung-plot/examples/17_calibration.rs
+[time-response]: docs/readme-images/time-response.svg
+[time-response-code]: crates/lichtung-plot/examples/16_time_response.rs
+[distributions]: docs/readme-images/distributions.svg
+[distributions-code]: crates/lichtung-plot/examples/13_distributions.rs
+[expression-heatmap]: docs/readme-images/expression-heatmap.svg
+[expression-heatmap-code]: crates/lichtung-plot/examples/14_expression_heatmap.rs
+[effect-intervals]: docs/readme-images/effect-intervals.svg
+[effect-intervals-code]: crates/lichtung-plot/examples/15_effect_intervals.rs
+[scientific-composition]: docs/readme-images/scientific-composition.svg
+[scientific-composition-code]: bindings/python/examples/scientific_composition.py
 
 Browse the [English](docs/en/src/sections) or [Chinese](docs/zh-CN/src/sections)
 guide; guide build instructions are in [docs/README.md](docs/README.md).

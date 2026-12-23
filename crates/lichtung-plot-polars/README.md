@@ -4,13 +4,43 @@ Plot named columns from a Rust Polars `DataFrame`. Use one column for each axis
 and a third to distinguish groups. The adapter reads eager frames, `Series` and
 `Column` values, including sliced and multi-chunk data.
 
-[![Scatter plot comparing baseline and stimulated responses across concentrations](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/grouped_observations.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-polars/examples/grouped_observations.rs)
+## Gallery
 
-**Does stimulation change the response?** The orange points sit above the blue
-points at matched concentrations. The
-[complete example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-polars/examples/grouped_observations.rs)
-shows how to keep sample IDs when a baseline measurement is missing at 1.2 µM.
-The shorter example below uses six complete observations.
+These examples use synthetic data. Select a figure to enlarge it. The
+Rust and Python links open the complete examples.
+
+[![Calibration points and fitted line beside a histogram and density curve of errors from the generating model][calibration]][calibration]
+
+**Calibration and residuals.** Compare the fitted response with the spread of
+errors around the known generating line. [Rust example][calibration-code]
+
+| Response over time | Completion times |
+| --- | --- |
+| [![Three response curves with supplied bounds, separating over 24 hours][time-response]][time-response] | [![Rainclouds showing densities, quartiles and individual times for three conditions][distributions]][distributions] |
+| Line + band · [Rust][time-response-code] | Raincloud · [Rust][distributions-code] |
+
+| Gene expression | Regional effects |
+| --- | --- |
+| [![Heatmap of eight response programs over time, with red for increases and blue for decreases][expression-heatmap]][expression-heatmap] | [![Forest plot of seven effect estimates with supplied intervals and a reference line at zero][effect-intervals]][effect-intervals] |
+| Heatmap · [Rust][expression-heatmap-code] | Forest plot · [Rust][effect-intervals-code] |
+
+[![Four panels showing two trends, bars with intervals, a missing estimate and a heatmap with two highlighted cells][scientific-composition]][scientific-composition]
+
+**Four views of an experiment.** The lower-left panel keeps the missing
+estimate visible alongside two measured outcomes. [Python example][scientific-composition-code]
+
+[calibration]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/calibration.svg
+[calibration-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/17_calibration.rs
+[time-response]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/time-response.svg
+[time-response-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/16_time_response.rs
+[distributions]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/distributions.svg
+[distributions-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/13_distributions.rs
+[expression-heatmap]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/expression-heatmap.svg
+[expression-heatmap-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/14_expression_heatmap.rs
+[effect-intervals]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/effect-intervals.svg
+[effect-intervals-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/15_effect_intervals.rs
+[scientific-composition]: https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/scientific-composition.svg
+[scientific-composition-code]: https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/examples/scientific_composition.py
 
 ## Compare two groups
 
@@ -47,6 +77,11 @@ Open `response.svg` to compare the groups. `from_data` keeps the frame available
 for `.hue("Condition")`. If you already have two separate columns, use
 `Scatter::new(&time, &response)` instead. Convert with `.into()` to release the
 frame borrow and arrange the plot on a `Canvas`.
+
+The [full example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-polars/examples/grouped_observations.rs)
+keeps sample IDs when a baseline reading is missing at 1.2 µM. Compare
+[the two groups](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/grouped_observations.svg)
+at the remaining concentrations.
 
 ## Try another view
 
