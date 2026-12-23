@@ -107,7 +107,7 @@ impl Eq for PointOutlineTheme {}
 
 impl PointOutlineTheme {
     pub(crate) fn publication() -> Result<Self> {
-        Self::new(Color::rgb(255, 255, 255), RelativeSpacing::new(0.1)?)
+        Self::new(Color::rgb(255, 255, 255), RelativeSpacing::new(0.2)?)
     }
 
     /// Materialize the operational outline by sharing the same immutable ratio.

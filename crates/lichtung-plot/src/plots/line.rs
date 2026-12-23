@@ -664,7 +664,7 @@ impl PreparedLine {
             }
             if let Some(label) = source.legend_content() {
                 crate::data::source::reserve_source(&mut entries, 1)?;
-                let style = source.legend_point_style(
+                let style = source.point_style(
                     accent.color(self.primary_accent_slots + index)?,
                     theme.marks.get_points().get_supplemental(),
                 );

@@ -382,6 +382,16 @@ impl AlphaEncoding {
         matches!(self.binding, Binding::Theme)
     }
 
+    /// A discrete key mirrors a uniform mark. A separate alpha key explains
+    /// row-dependent opacity, leaving the category key at full strength.
+    pub(crate) fn discrete_key_alpha(&self, role: f64) -> f64 {
+        if self.is_theme() {
+            role
+        } else {
+            self.get_fixed().unwrap_or(1.0)
+        }
+    }
+
     /// Complete owned values, or None for Theme or Fixed.
     #[must_use]
     pub const fn values(&self) -> Option<&AlphaValues> {

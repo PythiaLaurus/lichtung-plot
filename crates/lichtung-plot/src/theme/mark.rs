@@ -312,13 +312,13 @@ impl MarkTheme {
             )
         };
         let primary_point = PointTheme::new(
-            1.0,
+            0.8,
             PointShape::Circle,
             Some(PointOutlineTheme::publication()?),
         )?;
         let overlay_point = || {
             PointTheme::new(
-                209.0 / 255.0,
+                0.65,
                 PointShape::Circle,
                 Some(PointOutlineTheme::publication()?),
             )
@@ -441,8 +441,10 @@ impl MarkTheme {
             Role::Supplemental,
             self.points.supplemental.origins.fill_alpha,
         );
-        self.points.raw_overlay.radius = dot;
-        self.points.mandatory_strip.radius = dot;
+        // At paper size the inherited 20% rim needs a two-pixel radius
+        // to stay above 0.25 pt. Keep smaller box fliers independent.
+        self.points.raw_overlay.radius = dot.max(2);
+        self.points.mandatory_strip.radius = dot.max(2);
         self.points.supplemental.radius = large;
         self.extents.point_interval_cap_half_height = large;
         let pen = sizes.pen;
@@ -723,15 +725,15 @@ mod tests {
     use crate::Theme;
 
     #[test]
-    fn preset_point_defaults_keep_primary_opaque_and_overlays_translucent() {
-        let overlay_alpha = (209.0_f64 / 255.0).to_bits();
+    fn preset_points_separate_observations_and_keep_raw_samples_lighter() {
+        let overlay_alpha = 0.65_f64.to_bits();
         let check = |name: &str, theme: Theme, expect_outline: bool| {
             let points = theme.marks().get_points();
             let primary = points.get_primary();
             assert_eq!(
                 primary.get_fill_alpha().to_bits(),
-                1.0_f64.to_bits(),
-                "{name} primary point must default to opaque 1.0"
+                0.8_f64.to_bits(),
+                "{name} primary point opacity"
             );
             assert_eq!(
                 primary.get_outline().is_some(),
@@ -750,7 +752,7 @@ mod tests {
                     .get_fill_alpha()
                     .to_bits(),
                 overlay_alpha,
-                "{name} raw_overlay must remain 209/255"
+                "{name} raw overlay opacity"
             );
             assert_eq!(
                 points
@@ -759,7 +761,7 @@ mod tests {
                     .get_fill_alpha()
                     .to_bits(),
                 overlay_alpha,
-                "{name} mandatory_strip must remain 209/255"
+                "{name} mandatory strip opacity"
             );
         };
         check("publication", Theme::publication(), true);

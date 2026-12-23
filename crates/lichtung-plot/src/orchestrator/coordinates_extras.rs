@@ -18,8 +18,7 @@ use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
 };
 use crate::orchestrator::registration::{
-    local_category_count, CategoryRows, LocalCategoryEntry, PlotRegistration,
-    PreparedCategoryChannel,
+    local_category_count, CategoryRows, PlotRegistration, PreparedCategoryChannel,
 };
 use crate::orchestrator::shared_ticks::{
     SecondaryTickPlan as GeneratedSecondaryTicks, SharedMinorPlan, SharedMinorView, SharedTickView,
@@ -4047,9 +4046,7 @@ fn emit_plot_source_channel_guides(
                 );
             emit_categorical_color_block(
                 binding.owner.layer_slot,
-                channel.entries(),
-                channel.labels(),
-                channel.colors_arc().as_ref(),
+                channel,
                 use_auxiliary_point_shape,
                 &title,
                 layout_cursor,
@@ -4276,9 +4273,7 @@ fn emit_authored_layer_channel_guides(
                 {
                     emit_categorical_color_block(
                         slot,
-                        channel.entries(),
-                        channel.labels(),
-                        channel.colors_arc().as_ref(),
+                        channel,
                         false,
                         &title,
                         layout_cursor,
@@ -4575,9 +4570,7 @@ fn emit_numeric_colorbar_block(
 )]
 fn emit_categorical_color_block(
     layer: crate::elements::LayerSlot,
-    entries: &[LocalCategoryEntry],
-    resolved_cat_labels: &[String],
-    colors: &CategoryColors,
+    channel: &PreparedCategoryChannel,
     use_auxiliary_point_shape: bool,
     title: &crate::Text,
     layout_cursor: &mut GuideColumnCursor,
@@ -4587,6 +4580,8 @@ fn emit_categorical_color_block(
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
     let guide = ScaleGuide::new(layer, ScaleChannel::PointColor);
+    let entries = channel.entries();
+    let resolved_cat_labels = channel.labels();
     if entries.is_empty() {
         return Ok(());
     }
@@ -4631,8 +4626,8 @@ fn emit_categorical_color_block(
         base_x += body_dx;
     }
     for (entry, (offset, placed)) in entries.iter().zip(rows) {
-        let (red, green, blue) = colors.color_at(entry.slot)?;
-        let col = Color::rgb(red, green, blue);
+        let (red, green, blue) = channel.colors_arc().color_at(entry.slot)?;
+        let col = Color::rgb(red, green, blue).with_alpha(channel.key_alpha);
         let cy = cursor_y - offset;
         let half = 0.5 * swatch;
         if use_auxiliary_point_shape {

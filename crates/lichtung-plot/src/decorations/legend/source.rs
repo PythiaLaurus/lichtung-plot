@@ -815,12 +815,11 @@ fn bind_alpha(
     };
     if let Some((target, unit)) = selected {
         let input = plot.alpha_inputs().get(target);
-        if let Some(alpha) = input.get_fixed() {
-            let paint = paint.ok_or_else(|| invalid("fixed alpha has no actual paint"))?;
-            *paint = paint.with_alpha(alpha);
-        } else if input.values().is_some() {
-            let paint = paint.ok_or_else(|| invalid("data-alpha binding has no actual paint"))?;
-            *paint = paint.with_alpha(1.0);
+        if !input.is_theme() {
+            let paint = paint.ok_or_else(|| invalid("alpha binding has no actual paint"))?;
+            *paint = paint.with_alpha(input.discrete_key_alpha(paint.get_alpha()));
+        }
+        if input.values().is_some() {
             *binding = AlphaBinding::Data {
                 target,
                 unit,

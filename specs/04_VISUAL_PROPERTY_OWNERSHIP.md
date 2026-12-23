@@ -64,9 +64,11 @@ constraints before deciding colors: conflicting explicit declarations still
 fail atomically, an explicit categorical scale or authored theme qualitative
 palette locks the group without reselection, and fully inherited compatible
 groups jointly select one order-invariant palette over the union of member
-conditions. Primary points default to opaque fill (`alpha = 1.0`) on a single
-resolution path; authored theme `fill_alpha` and explicit `point_alpha` are
-honored verbatim without silent opacity overrides. `ScaleShare::Domain` shares
+conditions. Categorical Scatter points use the same primary role
+opacity for hue and `point_color`. Palette selection evaluates the composited
+marks and keys at their actual uniform alpha on each known surface. Authored
+theme `fill_alpha` and explicit `point_alpha` retain their precedence.
+`ScaleShare::Domain` shares
 only the raw-key order while allowing each member to select its own local
 automatic palette. When an automatic categorical palette of two or more
 categories has a grayscale or 6-observer CVD separation below its screen
@@ -233,9 +235,11 @@ Guide entries retain complete Text, and repeated raw identities require exact
 display/style/layout-presence equality in addition to complete mark-key equality.
 Local legend-label appearance is independent of point annotation/mark paint;
 shared guide-label metric relationships use the maximum actual selected label size.
-Ordinary point legend keys use opaque fill paint by default, independent of the
-mark point fill_alpha, while explicit authored Color alpha, fixed point alpha and
-data-bound alpha sections keep their own semantics.
+Discrete point keys use the resolved point role fill alpha. An exact authored
+color or fixed alpha replaces it; a data binding uses a full-strength category
+key with a separate alpha section. An independent categorical `point_color`
+key includes its resolved opacity when deduplicating shared scales. Authored
+element layers keep their own opaque scale swatches.
 
 ## Automatic mark properties
 
@@ -356,8 +360,8 @@ and radius. Automatic marks use MarkTheme supplemental radius/alpha and stable
 accent slots. The complete point-layer-label text role remains unchanged by
 automatic accent/mark alpha; explicit layer Color replaces text RGBA, explicit
 alpha replaces text alpha, and radius affects only point geometry. Keys use the
-final mark style, not label paint, with the same opaque-default point key rule
-unless the layer declares an explicit Color alpha or alpha. Every layer consumes
+final mark style, including its role, explicit color or explicit alpha.
+Every layer consumes
 its append position even with an exact paint. An unkeyed primary uses accent slot 0, first layer slot 1;
 a categorically mapped primary uses no accent slot, first layer slot 0. Extension
 does not cycle.

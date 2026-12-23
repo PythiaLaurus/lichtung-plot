@@ -737,10 +737,8 @@ fn compare_categorical_guide_same_backdrop(
     guide_bg: Background,
     stats: &mut GuideMatchSampleStats,
 ) -> Result<()> {
-    // Ordinary categorical point legends intentionally use opaque keys while
-    // default scatter points stay slightly translucent for overplotting. On a
-    // shared backdrop, flag only shifts that risk confusion with another
-    // category key or exceed the large-shift cap.
+    // Compare the actual resolved mark and key paints. Retain the confusion
+    // and large-shift checks for channels with different compositing policies.
     let mut mark_labs = Vec::new();
     let mut guide_labs = Vec::new();
     crate::layout::fit::reserve_growth(

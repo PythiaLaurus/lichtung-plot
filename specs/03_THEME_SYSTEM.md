@@ -442,23 +442,25 @@ without FMA or replacing b by high-low. Positive ink with zero available room
 misses; zero ink does not evaluate 0/0. All consuming edges/intrinsics/connectors
 use that same prepared breadth.
 
-Publication, Nature and CHI primary points use opaque fill (`alpha = 1.0`),
-`Circle` shape, and an inherited outline with width ratio `new(0.1)`. When a
+All presets use `Circle` and `alpha = 0.8` for ordinary primary points.
+Publication, Nature and CHI include an inherited outline with a width of
+`0.2` times the final radius. Science omits the primary outline. When a
 point role's outline is inherited (presence, paint, and width ratio all
 automatic), its rendered color adapts to the known opaque mounted backdrop
 (panel surface for marks; canvas or panel surface plus any legend frame for
 legend point glyphs), falling back to white only when the backdrop is
 transparent or unknown. Any authored `PointOutlineTheme` (even when set to
-white) retains the author's exact color. Science uses solid, opaque primary
-circles (`alpha = 1.0`) without an outline.
+white) retains the author's exact color. Numeric RGB lookups follow the
+separate [color mapping policy](04_VISUAL_PROPERTY_OWNERSHIP.md#paint-and-geometry).
 Nature, Science and CHI apply the reading-size rules with (pen, scatter
 radius, tick length) of (0.8, 3, 4), (1, 6, 4) and (1, 3, 5) respectively.
 For Publication, independent raw/mandatory-strip roles start at radius 2
-with translucent fill (`alpha = 209/255`), `Circle` shape, and the same
-adaptive inherited outline policy;
-supplemental is radius 4/alpha 0.8. Ordinary legend point keys use an opaque fill
-instead of those mark fill alphas; explicit Color alpha, fixed alpha and data-alpha
-semantics remain unchanged. Radii in the table's order are
+with translucent fill (`alpha = 0.65`), `Circle` shape and the same
+adaptive inherited outline. Reading presets keep raw and mandatory-strip
+radii at least 2 CSS px so the paper rim is at least 0.25 pt.
+Supplemental points use radius 4 and alpha 0.8. Discrete point keys use
+the corresponding role alpha unless exact or independent paint applies.
+Radii in the table's order are
 3,3,4,3,3,3,2,4,4,4,3,2. Body alpha is 1 for bars/boxes/Waterfall, 178/255 for violins,
 209/255 for Histogram; band coefficients are 46/255 and 64/255 and density areas
 56/255, 115/255 and 102/255 in their listed order.

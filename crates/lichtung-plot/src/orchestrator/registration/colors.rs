@@ -50,6 +50,7 @@ pub(crate) struct PreparedCategoryChannel {
     colors: Arc<CategoryColors>,
     entries: Vec<LocalCategoryEntry>,
     labels: Vec<String>,
+    pub(crate) key_alpha: f64,
 }
 
 impl PreparedCategoryChannel {
@@ -67,8 +68,9 @@ impl PreparedCategoryChannel {
 
     pub(crate) fn dedup_signature(&self) -> String {
         format!(
-            "{}|{:?}|{:?}",
+            "{}|{}|{:?}|{:?}",
             self.colors.mapping_signature(),
+            self.key_alpha,
             self.entries,
             self.labels
         )
@@ -628,7 +630,7 @@ fn primary_category_rows<'a>(panel: &'a PlotRegistrationBuild<'_>) -> CategoryRo
         .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots))
 }
 
-/// The opaque RGB lookup default belongs to the native Scatter. Do not train
+/// Categorical point colors use the same role alpha as hue. Do not train
 /// on row-dependent alpha, data-sized marks, or exact style edits.
 fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
     if !matches!(panel.family, Some(PreparedFamily::Scatter(_)))
@@ -642,8 +644,7 @@ fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
         .marks
         .get_points()
         .get_primary()
-        .lookup_rgb_alpha()
-        .unwrap_or(1.0);
+        .get_fill_alpha();
     uniform_alpha(panel, crate::alpha::AlphaTarget::Point, role)
 }
 
@@ -700,6 +701,11 @@ fn channel_automatic_conditions(
         alternate_key: None,
         usage: CategoricalUse::Point {
             alpha,
+            legend_alpha: if slot == LayerSlot::Primary {
+                alpha
+            } else {
+                1.0
+            },
             radius,
             aux_period,
         },
@@ -800,6 +806,21 @@ fn prepare_category_channel(
         colors: Arc::new(colors),
         entries,
         labels,
+        key_alpha: match slot {
+            LayerSlot::Primary => panel
+                .source
+                .alpha_inputs()
+                .get(crate::alpha::AlphaTarget::Point)
+                .discrete_key_alpha(
+                    panel
+                        .appearance
+                        .marks
+                        .get_points()
+                        .get_primary()
+                        .get_fill_alpha(),
+                ),
+            LayerSlot::Added(_) => 1.0,
+        },
     }))
 }
 
@@ -893,6 +914,7 @@ fn desc_hue_usage(
                 .then_some(CategoryColors::AUXILIARY_POINT_SHAPE_COUNT);
             Some(CategoricalUse::Point {
                 alpha,
+                legend_alpha: alpha,
                 radius,
                 aux_period,
             })
@@ -1004,8 +1026,7 @@ fn primary_member_conditions(
             .marks
             .get_points()
             .get_primary()
-            .lookup_rgb_alpha()
-            .unwrap_or(1.0);
+            .get_fill_alpha();
         let alpha = uniform_alpha_for(host_plot, AlphaTarget::Point, role)?;
         let radius = host_plot
             .point_size_fixed_spec()
@@ -1029,6 +1050,7 @@ fn primary_member_conditions(
             alternate_key: None,
             usage: CategoricalUse::Point {
                 alpha,
+                legend_alpha: alpha,
                 radius,
                 aux_period,
             },
@@ -1141,6 +1163,7 @@ pub(crate) fn member_categorical_conditions(
                         alternate_key: None,
                         usage: CategoricalUse::Point {
                             alpha,
+                            legend_alpha: 1.0,
                             radius,
                             aux_period: None,
                         },
@@ -1978,9 +2001,7 @@ mod tests {
             .legend(crate::guides::LegendPolicy::Hidden)
         };
 
-        // Default primary points are opaque (alpha = 1.0) on a single path, so dual
-        // white + mid-dark backgrounds select one order-invariant opaque palette while
-        // author-explicit fill_alpha and explicit .point_alpha(...) stay translucent.
+        // Shared scale selection must not silently strengthen either panel's paint.
         let mid_dark = solid_surface_theme(crate::Color::rgb(40, 56, 78))?;
         let forward = render_full_scatter_pair(make_plot(&white_theme), make_plot(&mid_dark))?;
         let reversed = render_full_scatter_pair(make_plot(&mid_dark), make_plot(&white_theme))?;
@@ -1989,22 +2010,20 @@ mod tests {
         assert_eq!(forward[..6], forward[6..]);
         assert_eq!(forward[..6], reversed[..6]);
         assert_eq!(reversed[..6], reversed[6..]);
-        for (_, opacity) in &forward {
-            assert!(
-                opacity.as_deref().is_none_or(|v| v == "1"),
-                "expected opaque default points on dual white+mid-dark backgrounds, got {opacity:?}"
-            );
-        }
+        assert!(forward
+            .iter()
+            .all(|(_, opacity)| opacity.as_deref() == Some("0.8")));
 
-        let explicit_alpha_dark = theme_with_explicit_point_alpha(&mid_dark, 209.0 / 255.0)?;
+        let explicit_alpha_dark = theme_with_explicit_point_alpha(&mid_dark, 1.0)?;
         let locked_alpha =
             render_full_scatter_pair(make_plot(&white_theme), make_plot(&explicit_alpha_dark))?;
-        assert!(
-            locked_alpha
-                .iter()
-                .any(|(_, opacity)| opacity.as_deref().is_some_and(|v| v != "1")),
-            "author-explicit fill_alpha must not be silently overridden to opaque"
-        );
+        assert_eq!(locked_alpha.len(), 12);
+        assert!(locked_alpha[..6]
+            .iter()
+            .all(|(_, a)| a.as_deref() == Some("0.8")));
+        assert!(locked_alpha[6..]
+            .iter()
+            .all(|(_, a)| a.as_deref().is_none_or(|v| v == "1")));
         let explicit_setter = render_full_scatter_pair(
             make_plot(&white_theme).point_alpha(crate::scales::AlphaEncoding::fixed(0.6)?)?,
             make_plot(&mid_dark).point_alpha(crate::scales::AlphaEncoding::fixed(0.6)?)?,
@@ -2488,23 +2507,50 @@ mod tests {
     }
 
     #[test]
-    fn scatter_auxiliary_shapes_apply_and_respect_size_and_explicit_shape_locks() -> Result<()> {
-        let xy4 = || {
-            Plot::scatter(
-                NumericValues::new("x", [1., 2., 3., 4.]),
-                NumericValues::new("y", [1., 2., 3., 4.]),
-            )
-            .size(640, 440)
+    fn scatter_category_keys_match_the_uniform_point_paint() -> Result<()> {
+        use crate::scales::{AlphaEncoding, ColorChannel};
+        let sample = Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            NumericValues::new("y", [1., 2.]),
+        );
+        let groups = CategoryValues::new("zone", ["river", "sea"])?;
+        let by_hue = sample.clone().hue(groups.clone());
+        let by_channel = sample.point_color(ColorChannel::Categorical(groups));
+        let assert_key = |plot: Plot<crate::kind::Scatter>, opacity: &str| -> Result<()> {
+            let fills = extract_circle_fills(&svg_text(&plot.render()?)?);
+            assert_eq!(fills.len(), 4);
+            assert_eq!(fills[..2], fills[2..]);
+            assert!(
+                fills.iter().all(|(_, a)| a.as_deref() == Some(opacity)),
+                "{fills:?}"
+            );
+            Ok(())
         };
-        // 4 well-separated opaque categories stay clean circles for both hue and point_color.
+        assert_key(by_hue.clone(), "0.8")?;
+        assert_key(by_channel.clone(), "0.8")?;
+        let theme = theme_with_explicit_point_alpha(&crate::Theme::publication(), 0.55)?;
+        assert_key(by_hue.theme(theme), "0.55")?;
+        assert_key(by_channel.point_alpha(AlphaEncoding::fixed(0.35)?)?, "0.35")
+    }
+
+    #[test]
+    fn scatter_auxiliary_shapes_apply_and_respect_size_and_explicit_shape_locks() -> Result<()> {
+        let xy4 = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3., 4.]),
+            NumericValues::new("y", [1., 2., 3., 4.]),
+        )
+        .size(640, 440)
+        .point_alpha(crate::scales::AlphaEncoding::fixed(1.)?)?;
+        // Opaque points retain the four well-separated seeds through both color routes.
         for (check_legend_circles, plot) in [
             (
                 true,
-                xy4().hue(CategoryValues::new("cat", ["A", "B", "C", "D"])?),
+                xy4.clone()
+                    .hue(CategoryValues::new("cat", ["A", "B", "C", "D"])?),
             ),
             (
                 false,
-                xy4().point_color(crate::scales::ColorChannel::Categorical(
+                xy4.point_color(crate::scales::ColorChannel::Categorical(
                     CategoryValues::new("cat", ["A", "B", "C", "D"])?,
                 )),
             ),

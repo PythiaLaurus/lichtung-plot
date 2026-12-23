@@ -714,11 +714,8 @@ impl PreparedScatter {
                                     )
                                 })?;
                                 let (red, green, blue) = colors.color_key(&key)?;
-                                let mut color = crate::Color::rgb(red, green, blue);
-                                if let Some(alpha) = lookup_rgb_alpha {
-                                    color = color.with_alpha(alpha);
-                                }
-                                pt_style.color = color;
+                                pt_style.color = crate::Color::rgb(red, green, blue)
+                                    .with_alpha(pt_style.color.get_alpha());
                                 if use_aux_cat {
                                     if let Some(slot) = colors.index_of_key(&key) {
                                         pt_style.shape =

@@ -183,12 +183,12 @@ shared scope). Built-in OKLab-interpolated candidates for sequential, diverging
 and cyclic scales are selected for surface contrast, grayscale separation and
 simulated color-vision deficiency (protan, deutan and tritan), while preserving
 the full area gradient on standalone heatmaps and keeping diverging neutral
-stops exact at `0.5`. Default primary points paint opaque (`alpha = 1.0`) with
-adaptive backdrop-colored outlines on `Publication`, `Nature` and `CHI` (and
-solid opaque circles without an outline on `Science`), so both categorical and
-RGB-only numeric points match their guides without translucent blending shifts;
-explicit point alpha overrides, authored point outlines and RGBA color mappings
-keep their declared appearance.
+stops exact at `0.5`. Ordinary points use 80% opacity. Raw observations alongside a
+distribution use 65%, so overlapping samples appear darker. `Publication`,
+`Nature` and `CHI` draw a thin rim in the panel background color. `Science`
+omits this rim on primary points. Categorical point keys use the same opacity
+as the marks. Numeric color scales keep the original RGB colors for comparison
+with the color bar. You can set your own point opacity, outline or RGBA colors.
 
 When colors are close under grayscale or CVD simulation, categorical plots
 assign unused auxiliary encodings unless the channel is already occupied by
@@ -380,8 +380,8 @@ units, and an authored string or `Text` replaces the title on every color key.
 `LegendSpacing.section_gap`
 separates sections by 1.5 label em, including adjacent size and color scales
 in one column. `title_gap` sets the space below each heading. For horizontal
-entries, `key_label_gap` defaults to 0.4 em and the column gap to 1.6 em. Ordinary point keys default
-to opaque. Explicit alpha values and opacity mappings remain visible.
+entries, `key_label_gap` defaults to 0.4 em and the column gap to 1.6 em. When opacity
+encodes data, the category key stays opaque and the alpha key shows the mapped values.
 
 Use `Shared` to give panels a common legend. The Canvas determines its layout
 and frame; the plots supply the symbols. Repeated categories need matching

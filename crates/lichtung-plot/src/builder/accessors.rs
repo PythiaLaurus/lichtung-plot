@@ -2490,14 +2490,12 @@ impl PlotDescription {
         color: (u8, u8, u8),
         radius: u32,
     ) -> PointStyle {
-        let mut style = theme.marks.get_points().get_primary().backend_style(
+        theme.marks.get_points().get_primary().backend_style(
             color,
             radius,
             self.payload.point_outline_visible,
             theme.known_legend_background(self.legend_uses_panel_backdrop()),
-        );
-        style.color = crate::Color::rgb(color.0, color.1, color.2);
-        style
+        )
     }
 
     pub(crate) fn distribution_point_style(
@@ -2519,13 +2517,11 @@ impl PlotDescription {
         role: &crate::theme::mark::SizedPointTheme,
         color: (u8, u8, u8),
     ) -> PointStyle {
-        let mut style = role.backend_style(
+        role.backend_style(
             color,
             self.payload.point_outline_visible,
             theme.known_legend_background(self.legend_uses_panel_backdrop()),
-        );
-        style.color = crate::Color::rgb(color.0, color.1, color.2);
-        style
+        )
     }
 
     pub(crate) fn legend_policy_spec(&self) -> LegendPolicy {

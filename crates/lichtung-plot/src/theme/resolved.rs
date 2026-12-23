@@ -1727,7 +1727,7 @@ pub(super) fn science_theme() -> Result<Theme, Error> {
         None,
     )?;
     let points = base.marks.get_points();
-    let primary = points.get_primary().clone().fill_alpha(1.)?.outline(None)?;
+    let primary = points.get_primary().clone().outline(None)?;
     base.marks = base
         .marks
         .clone()

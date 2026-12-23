@@ -16,7 +16,7 @@ pub(crate) use colors::{
     local_category_count, member_categorical_conditions, prepare_panel_categorical_colors,
     prepare_panel_categorical_colors_over, prepare_scope_categorical_colors,
     prepare_shared_legend_categorical_colors, scatter_auxiliary_shape_allowed, CategoricalBinding,
-    CategoricalDomainSource, CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
+    CategoricalDomainSource, CategoryRows, PreparedCategoryChannel,
 };
 pub(crate) use policy::{
     ContinuousMaterialization, FacetEdges, GutterOwner, LinkedAxis, PlotScopePolicy,
@@ -676,19 +676,19 @@ impl PlotRegistration<'_> {
         }
     }
 
-    fn categorical_hue_alphas(registered: &Self) -> (Option<f64>, Option<f64>, bool) {
+    fn categorical_alphas(registered: &Self) -> (Option<f64>, Option<f64>, bool) {
         use crate::alpha::AlphaTarget;
         use crate::plots::PlotKind;
 
         let marks = &registered.appearance.marks;
-        let (target, theme_mark_alpha, guide_alpha) = match registered.source.kind() {
+        let (target, role) = match registered.source.kind() {
             PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => {
                 let mark = marks.get_points().get_primary().get_fill_alpha();
-                (AlphaTarget::Point, mark, 1.0)
+                (AlphaTarget::Point, mark)
             }
             PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
                 let a = marks.get_data_lines().get_series_line().get_alpha();
-                (AlphaTarget::Line, a, a)
+                (AlphaTarget::Line, a)
             }
             PlotKind::Boxplot => {
                 let a = marks
@@ -696,7 +696,7 @@ impl PlotRegistration<'_> {
                     .get_bodies()
                     .get_box_body()
                     .get_fill_alpha();
-                (AlphaTarget::Fill, a, a)
+                (AlphaTarget::Fill, a)
             }
             PlotKind::Violin | PlotKind::Raincloud => {
                 let a = marks
@@ -704,7 +704,7 @@ impl PlotRegistration<'_> {
                     .get_bodies()
                     .get_violin_body()
                     .get_fill_alpha();
-                (AlphaTarget::Fill, a, a)
+                (AlphaTarget::Fill, a)
             }
             PlotKind::Density => {
                 let a = marks
@@ -712,7 +712,7 @@ impl PlotRegistration<'_> {
                     .get_densities()
                     .get_density_area()
                     .get_fill_alpha();
-                (AlphaTarget::Fill, a, a)
+                (AlphaTarget::Fill, a)
             }
             _ => {
                 let a = marks
@@ -720,18 +720,13 @@ impl PlotRegistration<'_> {
                     .get_bodies()
                     .get_bar_body()
                     .get_fill_alpha();
-                (AlphaTarget::Fill, a, a)
+                (AlphaTarget::Fill, a)
             }
         };
         let encoding = registered.source.alpha_inputs().get(target);
-        if !encoding.is_theme() && encoding.get_fixed().is_none() {
-            (None, Some(guide_alpha), true)
-        } else if let Some(fixed) = encoding.get_fixed() {
-            // Discrete guides mirror explicit fixed alpha (`decorations/legend/source.rs`).
-            (Some(fixed), Some(fixed), false)
-        } else {
-            (Some(theme_mark_alpha), Some(guide_alpha), false)
-        }
+        let key = encoding.discrete_key_alpha(role);
+        let independent = encoding.values().is_some();
+        ((!independent).then_some(key), Some(key), independent)
     }
 
     fn categorical_auxiliary_cues(
@@ -928,25 +923,7 @@ impl PlotRegistration<'_> {
                     let (r, g, b) = channel.colors_arc().color_at(entry.slot)?;
                     colors.push(crate::style::OpaqueColor::rgb(r, g, b));
                 }
-                let encoding = registered
-                    .source
-                    .alpha_inputs()
-                    .get(crate::alpha::AlphaTarget::Point);
-                let (mark_alpha, has_independent_alpha) =
-                    if !encoding.is_theme() && encoding.get_fixed().is_none() {
-                        (None, true)
-                    } else if let Some(fixed) = encoding.get_fixed() {
-                        (Some(fixed), false)
-                    } else {
-                        let role = registered
-                            .appearance
-                            .marks
-                            .get_points()
-                            .get_primary()
-                            .lookup_rgb_alpha()
-                            .unwrap_or(1.0);
-                        (Some(role), false)
-                    };
+                let (mark_alpha, _, has_independent_alpha) = Self::categorical_alphas(registered);
                 let use_aux = channel.colors_arc().uses_auxiliary_cue()
                     && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
                 return Ok(Some((
@@ -955,7 +932,7 @@ impl PlotRegistration<'_> {
                         surfaces: host.surface_stack(false),
                         has_guide: guide_allowed && !colors.is_empty(),
                         mark_alpha,
-                        guide_alpha: Some(1.0),
+                        guide_alpha: Some(channel.key_alpha),
                         has_independent_alpha,
                         kind: FrozenColorKind::Categorical {
                             colors,
@@ -991,7 +968,7 @@ impl PlotRegistration<'_> {
                 return Ok(None);
             }
             let (mark_alpha, guide_alpha, has_independent_alpha) =
-                Self::categorical_hue_alphas(registered);
+                Self::categorical_alphas(registered);
             let (has_auxiliary_cue, auxiliary_cue_count) =
                 Self::categorical_auxiliary_cues(registered, cat_colors);
             let has_guide = guide_allowed

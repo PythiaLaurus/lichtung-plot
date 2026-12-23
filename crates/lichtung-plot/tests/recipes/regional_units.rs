@@ -382,9 +382,7 @@ fn extracted_pair_overlay_retains_the_original_variable_units() -> Result<()> {
     );
     let frame = plot.render_for_picking()?;
     let point = frame.project_in(&PanelPath::root(), (2., 2.))?.unwrap();
-    // Primary scatter points default to opaque (1.0), so the overlaid matrix
-    // marker occludes the identical primary circle at the aligned coordinate;
-    // hitting LayerSlot::Added(0) proves 20 mm projected onto 2 cm.
+    // The matrix point at 20 mm and the primary point at 2 cm coincide.
     let hits = frame.hit_test(point)?;
     assert!(hits
         .iter()

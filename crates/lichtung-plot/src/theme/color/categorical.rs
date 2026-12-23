@@ -518,6 +518,7 @@ impl CategoricalBackgrounds {
 pub(crate) enum CategoricalUse {
     Point {
         alpha: f64,
+        legend_alpha: f64,
         radius: f64,
         aux_period: Option<usize>,
     },
@@ -551,10 +552,12 @@ impl CategoricalUse {
         match self {
             Self::Point {
                 alpha,
+                legend_alpha,
                 radius,
                 aux_period,
             } => Self::Point {
                 alpha: norm_f64(alpha),
+                legend_alpha: norm_f64(legend_alpha),
                 radius: norm_f64(radius),
                 aux_period: norm_aux_period(aux_period),
             },
@@ -604,16 +607,19 @@ impl CategoricalUse {
                 (
                     Self::Point {
                         alpha: a0,
+                        legend_alpha: la0,
                         radius: r0,
                         aux_period: p0,
                     },
                     Self::Point {
                         alpha: a1,
+                        legend_alpha: la1,
                         radius: r1,
                         aux_period: p1,
                     },
                 ) => norm_f64(a0)
                     .total_cmp(&norm_f64(a1))
+                    .then_with(|| norm_f64(la0).total_cmp(&norm_f64(la1)))
                     .then_with(|| norm_f64(r0).total_cmp(&norm_f64(r1)))
                     .then_with(|| norm_aux_period(p0).cmp(&norm_aux_period(p1))),
                 (
@@ -707,8 +713,8 @@ impl CategoricalConditions {
             .flatten()
         {
             let key_ratio = match self.usage {
-                CategoricalUse::Point { .. } => key.encoded_mark_sample(color, 1.0)?.0,
-                CategoricalUse::Area { legend_alpha, .. } => {
+                CategoricalUse::Point { legend_alpha, .. }
+                | CategoricalUse::Area { legend_alpha, .. } => {
                     key.encoded_mark_sample(color, legend_alpha)?.0
                 }
                 CategoricalUse::Line {
@@ -722,7 +728,7 @@ impl CategoricalConditions {
                         color,
                         legend_alpha,
                         legend_band_alpha,
-                        marker.map(|_| 1.0),
+                        marker.map(|m| m.0),
                     )?
                     .0
                 }
@@ -1257,6 +1263,7 @@ mod tests {
             alternate_key: None,
             usage: CategoricalUse::Point {
                 alpha,
+                legend_alpha: alpha,
                 radius: 3.0,
                 aux_period,
             },
@@ -1367,15 +1374,14 @@ mod tests {
     }
 
     #[test]
-    fn single_path_selection_uses_opaque_default_and_honors_explicit_translucent_alpha(
-    ) -> Result<()> {
+    fn single_path_selection_honors_opaque_and_translucent_alpha() -> Result<()> {
         let theme = Theme::publication();
         let seeds = theme.color_scales().get_qualitative().colors();
         let operation = crate::font::canonical::OperationContext::new();
         let white_opaque = point_condition(Color::rgb(255, 255, 255), 1.0);
         let dark_opaque = point_condition(Color::rgb(20, 32, 51), 1.0);
 
-        // Opaque default reaches 3:1 across dual white + dark backgrounds with prefix stability.
+        // Opaque paint reaches 3:1 across dual white + dark backgrounds with prefix stability.
         let (opaque, _) = select_adaptive(seeds, 12, &[white_opaque, dark_opaque], &operation)?;
         assert!(worst_visibility(&opaque, &[white_opaque, dark_opaque])? >= 1.0);
         for n in [2, 4, 8, 12] {

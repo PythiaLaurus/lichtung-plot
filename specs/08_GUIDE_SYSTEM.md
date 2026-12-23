@@ -1107,8 +1107,9 @@ RGB key merely from their marks; Heatmap/Beeswarm instead have continuous color.
 Declared alpha is independent of those symbol contribution conditions and can
 explain every exact family through its admitted actual components.
 
-Ordinary point keys use opaque fill paint by default instead of the Theme mark
-point fill_alpha. Authored Color alpha and fixed point alpha remain explicit;
+Ordinary discrete point keys inherit their mark role's fill alpha, including
+mandatory strips and supplemental point layers. Native categorical `point_color`
+swatches follow the same rule. Authored Color alpha and fixed alpha take precedence;
 data-bound target alpha is neutralized to 1 in the symbol/context key and retains
 its actual ordered, numeric and zero-value members in the alpha sections.
 

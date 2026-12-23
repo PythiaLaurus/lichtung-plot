@@ -1037,18 +1037,6 @@ impl PointLayer {
         }
     }
 
-    pub(crate) fn legend_point_style(
-        &self,
-        automatic_color: (u8, u8, u8),
-        defaults: &crate::theme::mark::SupplementalPointTheme,
-    ) -> crate::render::backend::PointStyle {
-        let mut style = self.point_style(automatic_color, defaults);
-        if self.color.is_none() && self.alpha.is_none() {
-            style.color = crate::theme::color_from_rgb(automatic_color);
-        }
-        style
-    }
-
     pub(crate) fn label_appearance(
         &self,
         role: &crate::theme::TextTheme,
