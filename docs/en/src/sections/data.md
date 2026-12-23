@@ -153,6 +153,23 @@ memory bypasses the file's reading options, file units and key map.
   three values explicitly; the plot draws the estimate at 20 and the interval
   from 1 to 3 without changing either. Interval endpoints inherit the estimate's
   unit unless they declare their own compatible unit.
+- Keep every estimate and show alternating intervals with
+  `.interval_selection(every=2, start=1)` in Python or
+  `.interval_selection(IntervalSelection::every(2)?.start(1))` in Rust
+  (`elements::IntervalSelection`). This draws arms at slots 1, 3, 5, …
+  in the original order. With supplied bounds, `mask="show"` selects true
+  entries in a Boolean column and `source_rows=[42]` selects record ID 42.
+  In the Rust adapters use `.interval_selection_mask(...)?` with a column
+  selector or Boolean vector.
+- Sample bars count summary cells in first-seen order. Use
+  `.interval_selection(cells=[("North", "A", "treated")])` to select one
+  facet, category and series by their original keys. Omit dimensions you
+  have not bound. For a stride within each series, add `by="series"`.
+  `center=(1., 2.)` tests the estimate and `intersects=(1., 2.)` tests
+  the interval, in the input unit. All bounds still contribute to automatic
+  limits unless you specify `domain="drawn"`. Read the rule with
+  `get_interval_selection()` and restore all arms with
+  `.interval_selection(None)` or Rust `.clear_interval_selection()`.
 - `HistogramInput` and `RaincloudInput` choose raw samples or supplied geometry
   at construction. `HistogramGeometry::bins(lower, upper, height, stat)` keeps
   the supplied bin heights; optional `.kde(...)` and `.rug(...)` supply their

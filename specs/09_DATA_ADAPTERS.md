@@ -168,6 +168,21 @@ setter. Histogram/Raincloud geometry constructors preserve native geometry order
 and preflight restrictions, including unsupported faceting and supplied Raincloud
 series/significance combinations.
 
+`interval_selection` and `get_interval_selection` retain the native rule.
+Both Rust adapters expose `interval_selection_mask` on eligible families. It
+binds one Boolean column from the retained source or a direct vector, including
+the original validity. Python uses `interval_selection(mask=...)` and reads the
+same binding through `get_interval_selection().mask`. Full recipes capture
+`plot.interval_selection` with one of `every` (optional `start`), `slice`
+(start, exclusive stop, stride), `indices`, `source_rows`, `cells`, `mask`,
+`center` or `intersects`. `mask` uses a Boolean data reference in the original
+row domain and follows replacement data. Cell keys are ordered component
+arrays. For `center` and `intersects`, `reference_unit` preserves the original
+physical range across a change of the measured source unit. Convert that range
+into the current input unit before applying the estimate transformation.
+`by="series"` is positional only. `domain` is `full` or `drawn`.
+Style application leaves the selection and data binding in place.
+
 Native closed inputs remain directly available through root Plot. Adapter Line
 binds `.band(lower, upper)?`; native Line still takes `.band(Bounds)`. There is no
 `band_bounds` compatibility method. Regression's same-name setter remains its

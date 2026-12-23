@@ -12,6 +12,73 @@ use crate::{
     Result,
 };
 
+fn source_roles(originals: &[crate::data::DataValue]) -> Vec<&crate::data::DataValue> {
+    originals
+        .iter()
+        .filter(|value| {
+            matches!(
+                value.info().role(),
+                Some(
+                    DataRole::Category
+                        | DataRole::Series
+                        | DataRole::Samples
+                        | DataRole::Estimate
+                        | DataRole::Value
+                        | DataRole::Lower
+                        | DataRole::Upper
+                        | DataRole::Weights
+                        | DataRole::SamplingUnits
+                )
+            )
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+pub(crate) struct BarMembers {
+    pub(super) rows: Option<std::sync::Arc<crate::data::SourceRows>>,
+    pub(super) members: std::sync::Arc<SourceMembers>,
+}
+
+impl PreparedBars {
+    pub(crate) fn pick_members(
+        &self,
+        context: &crate::spec::PlotMeasureContext<'_, '_>,
+    ) -> Result<Vec<BarMembers>> {
+        let registered = context.registered;
+        let chart = registered.source;
+        if context.operation.pick_collector.is_none()
+            || !chart.primary_present_spec()
+            || !chart
+                .bar_input()
+                .is_some_and(crate::plots::BarInput::is_samples)
+        {
+            return Ok(Vec::new());
+        }
+        let owner =
+            crate::orchestrator::science::primary(registered, &registered.scope.panel_path())?;
+        let originals = chart.primary_layer_data(&owner.declaration());
+        let roles = source_roles(&originals);
+        let data = context.data()?;
+        crate::data::source::collect_source(self.bars.iter().map(|bar| {
+            let capture = bar
+                .scientific
+                .as_ref()
+                .expect("sample pick captures the reduction");
+            let slots = crate::data::source::collect_source(
+                capture.slots.iter().map(|&i| Ok(data.row_index(i))),
+            )?;
+            let rows = chart
+                .source_row_map()
+                .map(|ids| crate::data::source::source_arc(ids.select(&slots)?))
+                .transpose()?;
+            let members =
+                crate::data::source::source_arc(SourceMembers::from_slots(&roles, slots)?)?;
+            Ok(BarMembers { rows, members })
+        }))
+    }
+}
+
 impl PreparedBars {
     #[expect(
         clippy::too_many_lines,
@@ -62,25 +129,7 @@ impl PreparedBars {
                 )?,
             ));
         }
-        let source_roles = originals
-            .iter()
-            .filter(|value| {
-                matches!(
-                    value.info().role(),
-                    Some(
-                        DataRole::Category
-                            | DataRole::Series
-                            | DataRole::Samples
-                            | DataRole::Estimate
-                            | DataRole::Value
-                            | DataRole::Lower
-                            | DataRole::Upper
-                            | DataRole::Weights
-                            | DataRole::SamplingUnits
-                    )
-                )
-            })
-            .collect::<Vec<_>>();
+        let source_roles = source_roles(&originals);
         columns.push((
             SummaryField::Estimate.into(),
             DataPayload::Numeric(numeric_column(

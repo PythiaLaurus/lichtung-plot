@@ -260,6 +260,12 @@ impl PlotDescription {
     }
 
     pub(super) fn capture_axis_config(&mut self, side: usize) {
+        if self.payload.interval_selection.is_some() {
+            let unit = self.interval_source_unit().cloned();
+            if let Some(selection) = &mut self.payload_mut().interval_selection {
+                selection.bind_range(unit.as_ref());
+            }
+        }
         // The default density reference follows its position target, even
         // when supplied heights retained a different original inverse unit.
         let reference = self

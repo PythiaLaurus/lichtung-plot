@@ -49,6 +49,10 @@ panel_fields!(
 pub(crate) struct PanelRows {
     alignment: DataSourceRef,
     pub(crate) slots: Arc<[usize]>,
+    /// Complete observation space, when known, for declarations addressed
+    /// before projection. A standalone list of slots proves no upper bound.
+    pub(crate) original_len: Option<usize>,
+    pub(crate) original_ids: Option<SourceRows>,
     pub(crate) ids: Option<SourceRows>,
 }
 
@@ -77,6 +81,8 @@ impl PanelRows {
         }
         source_arc(Self {
             alignment: DataSourceRef::capture(),
+            original_len: None,
+            original_ids: None,
             slots: slots.into(),
             ids: None,
         })
@@ -85,6 +91,10 @@ impl PanelRows {
     pub(crate) fn with_ids(&self, ids: &SourceRows) -> Arc<Self> {
         Arc::new(Self {
             alignment: DataSourceRef::capture(),
+            original_len: self.original_len,
+            original_ids: (self.ids.as_ref() == Some(ids))
+                .then(|| self.original_ids.clone())
+                .flatten(),
             slots: Arc::clone(&self.slots),
             ids: (ids.len() == self.slots.len()).then(|| ids.clone()),
         })
@@ -93,6 +103,8 @@ impl PanelRows {
     pub(super) fn select(&self, indices: &[usize]) -> Result<Arc<Self>> {
         source_arc(Self {
             alignment: self.alignment.clone(),
+            original_len: self.original_len,
+            original_ids: self.original_ids.clone(),
             slots: collect_source(indices.iter().map(|&i| Ok(self.slots[i])))?.into(),
             ids: self
                 .ids
@@ -774,6 +786,8 @@ impl PanelInputs {
         let rows = match (parent, &base.ids) {
             (Some(parent), None) => parent.select(slots)?,
             _ => source_arc(PanelRows {
+                original_len: parent.map_or(Some(length), |p| p.original_len),
+                original_ids: base.ids.clone(),
                 alignment: base.alignment.clone(),
                 slots: collect_source(slots.iter().map(|&i| Ok(parent.map_or(i, |p| p.slots[i]))))?
                     .into(),
@@ -860,6 +874,8 @@ impl PanelInputs {
         let length = if schema_only { 0 } else { self.len() };
         let rows = source_arc(PanelRows {
             alignment: self.alignment.clone(),
+            original_len: Some(length),
+            original_ids: None,
             slots: collect_source((0..length).map(Ok))?.into(),
             ids: None,
         })?;

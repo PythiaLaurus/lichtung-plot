@@ -3411,6 +3411,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     );
     module.add_class::<PyColorChannel>()?;
     module.add_class::<PyMemberKey>()?;
+    module.add_class::<super::intervals::PyIntervalSelection>()?;
     module.add_class::<PyElementSelection>()?;
     module.add_class::<PyElementInfo>()?;
     module.add_class::<PyElementProperties>()?;

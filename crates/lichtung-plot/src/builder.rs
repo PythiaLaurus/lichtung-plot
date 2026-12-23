@@ -16,6 +16,7 @@ pub(crate) mod alpha;
 mod configuration;
 mod facets;
 mod inset;
+mod intervals;
 mod layout;
 mod local_axis;
 mod marginal;

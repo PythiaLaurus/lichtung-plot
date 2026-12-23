@@ -362,6 +362,9 @@ macro_rules! prepare_capability {
     (Group, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Density, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
+    (IntervalArms, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
+    };
     (SampleWeights, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar], $config => $body)
     };
@@ -1608,6 +1611,8 @@ owner_api! {
         fn x_labels(labels: &Bound<'_, PyAny>): Heatmap => input::x_labels(config, roots, labels);
         fn y_labels(labels: &Bound<'_, PyAny>): Heatmap => input::y_labels(config, roots, labels);
 
+        fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
+            input::panel::interval_selection(config, roots, rule, value, by_series, drawn);
         fn sample_weights(values: &Bound<'_, PyAny>, kind: &str): SampleWeights =>
             input::panel::sample_weights(config,roots,values,kind,|plot,binding| match binding{
                 Some((values,kind))=>plot.weights(values,kind),
@@ -3350,6 +3355,12 @@ owner_api! {
             Some(core::AnnotationValues::Text(native))=>Ok(Some(Py::new(py,values::data::PyTextValues{native})?.into_any())),
             _=>Err(PyTypeError::new_err("unsupported heatmap annotation source")),
         }
+    }
+
+    fn get_interval_selection(&self) -> PyResult<Option<values::intervals::PyIntervalSelection>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_interval_selection().cloned().map(|native| values::intervals::PyIntervalSelection { native })))
     }
 
     fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {

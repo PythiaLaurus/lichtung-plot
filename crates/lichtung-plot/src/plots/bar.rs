@@ -58,7 +58,7 @@ pub(crate) fn measure_marks(
         }))?;
     for bar in &prepared.bars {
         let maximum = bar
-            .interval
+            .drawn_interval()
             .map_or(bar.start.max(bar.end), |(_, upper)| bar.start.max(upper));
         rendered_maxima[bar.category_index] = rendered_maxima[bar.category_index].max(maximum);
         let anchor = bar.series_index.unwrap_or(0);
@@ -176,6 +176,7 @@ pub(crate) fn measure_marks(
             .get_references()
             .get_bar_zero()
             .backend_style(),
+        members: prepared.pick_members(context)?,
         bars: Vec::new(),
         text: Vec::new(),
         points: Vec::new(),
@@ -198,6 +199,7 @@ pub(crate) fn measure_marks(
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
         let polygon = project_bar(&layout.projection, x_center, width, bar)?;
         payload.bars.push(bar_data::BarShape {
+            observation: bar.observation(chart, data),
             polygon,
             interval_style: crate::alpha::marks::line_style(
                 bar.line_alpha,
@@ -220,7 +222,7 @@ pub(crate) fn measure_marks(
                 )?,
             ),
             interval: bar
-                .interval
+                .drawn_interval()
                 .map(|(lower, upper)| {
                     project_error_bar(
                         &layout.projection,

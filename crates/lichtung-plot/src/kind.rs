@@ -186,6 +186,9 @@ capabilities! {
     ZeroLine, "Plots that consume an explicit zero reference line." => [
         PointInterval, HorizontalBar, StackedHorizontalBar, Beeswarm,
     ];
+    IntervalArms, "Plots with selectable discrete interval strokes." => [
+        PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar,
+    ];
     EstimateStatus, "Estimate displays that accept availability status." => [
         PointInterval, Coefficient, Forest,
     ];

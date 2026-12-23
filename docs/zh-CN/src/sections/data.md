@@ -123,6 +123,20 @@ Rust 中把 `BindingSelector::index(-1)` 传给 `BindingSource::schema` 和
   下方。Python 可写 `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`，
   同时传入三个显式值；图形按 20 画估计值、按 1 到 3 画区间，不修改其中任何一个。
   区间端点默认继承估计值的单位，除非它们各自声明了相容的单位。
+- 若要保留全部估计值、隔一个画一组误差线，Python 用
+  `.interval_selection(every=2, start=1)`，Rust 用
+  `.interval_selection(IntervalSelection::every(2)?.start(1))`
+  （`elements::IntervalSelection`）。按输入原序从零计数，选中第 1、3、5… 槽。
+  给定区间时，`mask="show"` 选中布尔列为真的记录，`source_rows=[42]` 选中
+  ID 为 42 的记录。两个 Rust 适配器用 `.interval_selection_mask(...)?`
+  绑定列选择器或布尔向量。
+- 样本柱按汇总单元首次出现的顺序计数。例如
+  `.interval_selection(cells=[("North", "A", "treated")])` 按分面、类别和系列
+  的原键选中一个单元，未绑定的维度省去。按系列分别计步时加 `by="series"`。
+  `center=(1., 2.)` 选择中心落在闭区间内的记录，`intersects=(1., 2.)`
+  选择误差线与该区间相交的记录，均按输入单位判断。默认全部端点参与自动定域；
+  加 `domain="drawn"` 可排除未绘制的端点。用 `get_interval_selection()` 读回规则，
+  用 `.interval_selection(None)` 或 Rust `.clear_interval_selection()` 恢复全选。
 - `HistogramInput` 和 `RaincloudInput` 在构造时选择原始样本或给定几何。
   `HistogramGeometry::bins(lower, upper, height, stat)` 保留给定箱高；可选的
   `.kde(...)` 和 `.rug(...)` 使用各自对齐的列，省略的组件不会补算。雨云图的

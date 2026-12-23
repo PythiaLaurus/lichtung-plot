@@ -352,16 +352,29 @@ impl PreparedEstimate {
             return prepare_model(chart, data, annotations, numeric)
                 .map_err(crate::layout::fit::PlanError::into_error);
         }
-        let rows = crate::plots::point_interval::prepare(chart, data)?;
-
-        let range = estimate_data_range(rows.iter().map(|row| &row.estimate));
-        let range = match (
-            data.primary_input(0)
-                .window
-                .map(crate::layout::RawWindow::pair),
-            range,
-        ) {
+        let mut rows = crate::plots::point_interval::prepare(chart, data)?;
+        let plan = chart.arm_plan()?;
+        let full = estimate_data_range(rows.iter().map(|row| &row.estimate));
+        for row in &mut rows {
+            if let Some(tuple) = &mut row.estimate {
+                if let Some(bounds) = tuple.lower.zip(tuple.upper) {
+                    if !plan.shows(row.alpha.slot, tuple.estimate, bounds) {
+                        tuple.hide_arm();
+                    }
+                }
+            }
+        }
+        let range = if plan.drawn_domain {
+            estimate_data_range(rows.iter().map(|row| &row.estimate))
+        } else {
+            full
+        };
+        let axis = data.primary_input(0);
+        let range = match (axis.window.map(crate::layout::RawWindow::pair), range) {
             (Some(limits), _) => Some(limits),
+            (_, Some(range)) if axis.spec.scale.is_nonlinear() => {
+                Some(axis.physical_range(range, "x-axis")?)
+            }
             (_, Some(range)) => Some(crate::plots::point_interval::point_interval_display_range(
                 range,
             )?),
@@ -539,6 +552,16 @@ pub(crate) struct EstimateTuple {
     pub(crate) upper: Option<f64>,
     /// Preserve raw bound distinction through correctly rounded scale transforms.
     pub(crate) nonzero_interval: bool,
+}
+
+impl EstimateTuple {
+    // Only the drawing view is pruned. Scientific results use the original
+    // columns and source slots, including unavailable rows.
+    fn hide_arm(&mut self) {
+        self.lower = None;
+        self.upper = None;
+        self.nonzero_interval = false;
+    }
 }
 
 #[expect(
@@ -957,8 +980,8 @@ fn prepare_model<'a>(
     let scale = chart.axis_scale_spec();
     let transform = |value: f64| -> Result<f64, Error> {
         match &scale {
-            AxisScale::Log10 if value > 0.0 => crate::numeric::log10(value),
-            AxisScale::Log10 => Err(Error::Data(format!(
+            AxisScale::Log10 if require_intervals && value > 0.0 => crate::numeric::log10(value),
+            AxisScale::Log10 if require_intervals => Err(Error::Data(format!(
                 "{family}: logarithmic scale requires strictly positive estimates, bounds, and reference values"
             ).into())),
             _ => {
@@ -967,7 +990,7 @@ fn prepare_model<'a>(
             }
         }
     };
-    let transformed_estimates =
+    let mut transformed_estimates =
         crate::data::source::collect_source(estimates.iter().map(|estimate| {
             estimate
                 .map(|tuple| {
@@ -981,6 +1004,26 @@ fn prepare_model<'a>(
                 .transpose()
         }))?;
     let transformed_reference = transform(reference)?;
+    let plan = chart.arm_plan()?;
+    let full = estimate_data_range(&transformed_estimates);
+    for ((source, view), alpha) in estimates
+        .iter()
+        .zip(&mut transformed_estimates)
+        .zip(&alphas)
+    {
+        if let (Some(source), Some(view)) = (source, view) {
+            if let Some(bounds) = source.lower.zip(source.upper) {
+                if !plan.shows(alpha.slot, source.estimate, bounds) {
+                    view.hide_arm();
+                }
+            }
+        }
+    }
+    let selected_range = if plan.drawn_domain {
+        estimate_data_range(&transformed_estimates)
+    } else {
+        full
+    };
 
     let range = if let Some((lower, upper)) = data
         .primary_input(0)
@@ -993,15 +1036,18 @@ fn prepare_model<'a>(
         }
         Some(limits)
     } else {
-        estimate_data_range(&transformed_estimates)
+        selected_range
             .map(|(lower, upper)| {
-                crate::layout::continuous_auto_range(
-                    (
-                        lower.min(transformed_reference),
-                        upper.max(transformed_reference),
-                    ),
-                    None,
-                )
+                let extent = (
+                    lower.min(transformed_reference),
+                    upper.max(transformed_reference),
+                );
+                if require_intervals && scale.is_log10() {
+                    // Only the forest log10 layout stores exponents.
+                    crate::layout::continuous_auto_range(extent, None)
+                } else {
+                    data.primary_input(0).physical_range(extent, "x-axis")
+                }
             })
             .transpose()?
     };
@@ -1240,9 +1286,7 @@ fn project(
     for (index, adjacent) in adjacent_label_plans.into_iter().enumerate() {
         let y = row_count - index as f64 - 0.5;
         let alpha = prepared.alphas[index];
-        let row_id = source_rows
-            .and_then(|sr| sr.get(alpha.slot))
-            .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row));
+        let row_id = source_rows.and_then(|sr| sr.get(alpha.slot));
         let mut row = EstimateRowPayload {
             row_slot: alpha.slot,
             row_id,

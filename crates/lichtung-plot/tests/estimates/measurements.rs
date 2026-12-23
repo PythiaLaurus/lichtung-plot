@@ -345,7 +345,15 @@ fn supplied_estimates_keep_absolute_endpoint_sources() -> Result<()> {
     );
     let point = Plot::point_interval(terms.clone(), estimates.clone(), bounds.clone());
     assert!(point.stat_result().is_err());
-    let point = point.x_unit("°C")?.x_target_unit("°F")?;
+    let point = point.x_unit("°C")?.x_target_unit("°F")?.interval_selection(
+        lichtung_plot::elements::IntervalSelection::center(20., 20.)?,
+    );
+    let frame = point.render_for_picking()?;
+    let selected = frame
+        .elements()
+        .iter()
+        .filter(|e| e.role() == lichtung_plot::elements::ElementRole::ErrorBar);
+    assert_eq!(selected.count(), 1);
     measured(&point.data(DataRole::Lower)?.numeric()?, "°C");
     measured(&point.data(DataRole::Upper)?.numeric()?, "°F");
     let results = [

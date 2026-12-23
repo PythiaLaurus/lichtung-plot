@@ -10,6 +10,8 @@ fn interaction_duplicate_identity_includes_condition_group_and_hue() {
     let upper = NumericValues::new("upper", [1.2, 2.2, 3.2]);
     let error = Plot::interaction(condition, estimate, group, Bounds::new(lower, upper))
         .hue(hue)
+        // The excluded duplicate still belongs to its original trace.
+        .interval_selection(lichtung_plot::elements::IntervalSelection::indices([0, 1]))
         .preflight()
         .unwrap_err()
         .to_string();

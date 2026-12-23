@@ -39,6 +39,7 @@ mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
 mod insets;
+mod intervals;
 mod marginal;
 mod matrix;
 mod matrix_numbers;
@@ -469,6 +470,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("point_layers", false, extras::point_layers_schema),
     grammar::custom("bar_point_layers", false, extras::bar_points_schema),
     grammar::custom("estimate_status", false, extras::status_schema),
+    grammar::custom("interval_selection", false, intervals::schema),
     grammar::custom("point_alpha", false, opacity::schema),
     grammar::custom("line_alpha", false, opacity::schema),
     grammar::custom("fill_alpha", false, opacity::schema),
@@ -641,6 +643,7 @@ impl Blueprint {
         let mut series = CategoryRequest::optional(&mut group, "series")?;
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
         let mut groups = CategoryRequest::optional(&mut group, "group")?;
+        let intervals = intervals::Request::read(&mut group)?;
         let highlight = group.optional("highlight_cells", BindingValueType::Boolean)?;
         let display_mask = group.optional("display_mask", BindingValueType::Boolean)?;
         let annotation = group.optional("annotation_values", annotation_type)?;
@@ -875,6 +878,8 @@ impl Blueprint {
                 payload.hue = hue.map(|value| value.category(resolver)).transpose()?;
                 payload.series = series.map(|value| value.category(resolver)).transpose()?;
                 payload.group = groups.map(|value| value.category(resolver)).transpose()?;
+                payload.interval_selection =
+                    intervals.map(|rule| rule.build(resolver)).transpose()?;
                 payload.highlight_cells =
                     highlight.map(|value| value.boolean(resolver)).transpose()?;
                 let mask = if let Some(table) = keyed_mask {
@@ -1896,6 +1901,12 @@ impl PlotDescription {
             fields.insert(
                 "highlight_cells",
                 context.boolean(value, "highlight_cells", &format!("{path}.highlight_cells"))?,
+            );
+        }
+        if let Some(selection) = &payload.interval_selection {
+            fields.insert(
+                "interval_selection",
+                intervals::capture(selection, context, path, self.interval_source_unit())?,
             );
         }
         if let Some(value) = &payload.display_mask {

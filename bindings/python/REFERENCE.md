@@ -221,6 +221,41 @@ Use the separate `lower=` and `upper=` keywords for error bars that must
 enclose the estimate. Both forms preserve the supplied values and member
 rows in `stat_result()` and omit sample counts.
 
+### Select interval strokes
+
+Use `interval_selection` on point intervals, forest plots, coefficients
+with bounds, interactions and ordinary bars in either orientation. Choose
+one rule per call. All observations and calculated intervals remain in the
+scientific result, including bounds omitted from the drawing.
+
+```python
+from lichtung_plot import point_interval
+
+p = point_interval(category=list("abcdef"), estimate=[10.] * 6,
+                   lower=[9.] * 6, upper=[13.] * 6)
+p.interval_selection(every=2, start=1)
+saved = p.get_interval_selection()
+p.interval_selection(intersects=(11., 12.), domain="drawn")
+p.interval_selection(saved)
+p.interval_selection(None)
+```
+
+- `every=2, start=1`, `slice=slice(1, 6, 2)`, and `indices=[1, 3, 5]` select
+  the same three slots here. Counting starts at zero in input order, before
+  facet and category ordering. Add `by="series"` for a separate count per
+  series. In an interaction, each observed group and hue pair forms a trace.
+- For supplied bounds, `source_rows=[42]` matches an explicit ID.
+  `mask="show"` or a Boolean vector selects the true entries. A mask must
+  have one non-null entry per observation.
+- Sample bars count summary cells in order of first occurrence. Pass
+  `cells=[("A", "treated")]` for category A and series treated. Prepend
+  the original facet keys when faceted.
+- `center=(lo, hi)` tests the estimate. `intersects=(lo, hi)` tests whether
+  any part of the arm touches this closed range in the input unit.
+  Automatic limits include every valid bound by default. Choose
+  `domain="drawn"` to exclude the omitted bounds, or `indices=[]` to hide
+  every arm.
+
 ### Read R² for a constant response
 
 `FitDiagnostics.r_squared` is `float | None`. Equal responses have zero

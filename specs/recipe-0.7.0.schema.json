@@ -32798,6 +32798,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "line_alpha",
                         "fill_alpha",
                         "significance",
@@ -34139,6 +34140,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_alpha",
                         "significance",
                         "point_size_label",
@@ -35382,6 +35384,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_alpha",
                         "significance",
                         "point_size_label",
@@ -36538,6 +36541,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "fill_alpha",
                         "significance",
                         "point_size_label",
@@ -38376,6 +38380,7 @@
                         "histogram_composite",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "significance",
                         "point_size_label"
                       ]
@@ -39716,6 +39721,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "fill_alpha",
                         "significance",
                         "point_size_label",
@@ -40963,6 +40969,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "fill_alpha",
                         "significance",
                         "point_size_label",
@@ -44310,6 +44317,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "fill_alpha",
                         "significance",
                         "point_size_label",
@@ -44995,6 +45003,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_alpha",
                         "line_alpha",
                         "significance",
@@ -46884,6 +46893,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_alpha",
                         "line_alpha",
                         "point_size_label",
@@ -47560,6 +47570,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_alpha",
                         "line_alpha",
                         "point_size_label",
@@ -48233,6 +48244,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -48958,6 +48970,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -49683,6 +49696,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -50592,6 +50606,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "significance",
                         "point_size_label",
                         "line_width_label"
@@ -51751,6 +51766,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "line_alpha",
                         "significance",
                         "point_size_label",
@@ -52921,6 +52937,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "line_alpha",
                         "significance",
                         "point_size_label",
@@ -53135,6 +53152,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "line_alpha",
                         "fill_alpha",
                         "significance",
@@ -53836,6 +53854,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_alpha",
                         "line_alpha",
                         "significance",
@@ -54504,6 +54523,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "significance",
                         "point_size_label",
                         "line_width_label"
@@ -55679,6 +55699,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
+                        "interval_selection",
                         "point_alpha",
                         "line_alpha",
                         "fill_alpha",
@@ -60254,6 +60275,181 @@
               "type": "array"
             }
           ]
+        },
+        "interval_selection": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "source_rows"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "cells"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "mask"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "dependentRequired": {
+                "binding": [
+                  "mask"
+                ],
+                "start": [
+                  "every"
+                ]
+              },
+              "dependentSchemas": {
+                "by": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    }
+                  ]
+                },
+                "reference_unit": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "by": {
+              "const": "series"
+            },
+            "cells": {
+              "$ref": "#/$defs/Vec_Vec_RawKey"
+            },
+            "center": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "domain": {
+              "enum": [
+                "full",
+                "drawn"
+              ]
+            },
+            "every": {
+              "$ref": "#/$defs/usize",
+              "allOf": [
+                {
+                  "minimum": 1
+                }
+              ]
+            },
+            "indices": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "intersects": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "mask": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "reference_unit": {
+              "$ref": "#/$defs/ScientificUnit"
+            },
+            "slice": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize",
+                  "allOf": [
+                    {
+                      "minimum": 1
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "source_rows": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "start": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
         "keyed_annotation_values": {
           "additionalProperties": false,
@@ -79442,6 +79638,12 @@
     "Vec_TextRotation": {
       "items": {
         "$ref": "#/$defs/TextRotation"
+      },
+      "type": "array"
+    },
+    "Vec_Vec_RawKey": {
+      "items": {
+        "$ref": "#/$defs/Vec_RawKey"
       },
       "type": "array"
     },

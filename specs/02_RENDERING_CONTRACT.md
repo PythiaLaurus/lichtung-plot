@@ -198,6 +198,26 @@ estimates or estimates_with_intervals. Validate aligned finite drawable endpoint
 and `lower<=estimate<=upper`; unavailable rows retain explicit status semantics.
 Ordinary Line alone accepts optional band geometry via `Plot::band`.
 
+PointInterval, Forest, Coefficient with bounds, Interaction and ordinary Bar
+and HorizontalBar accept an `elements::IntervalSelection`. Validate the entire
+scientific input and compute every estimate and interval before selecting arms.
+Preserve every center, connector, reference, status, result field and member.
+Exclude omitted arms and caps from ink, picking, clearance and alpha guides.
+The default `IntervalDomain::Full` retains all finite bounds in automatic
+position training. `Drawn` trains on selected arms and the remaining visible
+marks. Explicit windows apply after selection. Clipping does not create caps.
+
+Observation indices, positive strides and half-open slices count original
+logical slots before display sorting, faceting or clipping. A Boolean mask is
+aligned to observations, true for selected rows, with no nulls. Source IDs
+refer to an explicit `SourceRows` binding. Sample bars count observed result
+cells in first-occurrence order over original facet dimensions, category and
+optional series. They accept complete `GroupKey` cells, and reject observation
+masks and IDs. `by_series()` counts slots separately per series. `center`
+and `intersects` compare closed numeric ranges on the estimate axis in the
+input unit before nonlinear axis transforms. A supplied independent bar
+interval can intersect such a range while its center lies outside.
+
 HistogramInput and RaincloudInput select samples or supplied geometry
 at construction. Supplied geometry is self-contained and rejects sample-only
 facets/source-row channels at preflight. Supplied KDE over sample-owned Histogram

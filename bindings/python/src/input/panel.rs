@@ -469,6 +469,98 @@ fn capture_fields(
     Ok(inputs)
 }
 
+pub(crate) fn interval_selection<K: lichtung_plot::kind::IntervalArms>(
+    config: &super::Config<K>,
+    roots: &InputRoots,
+    rule: &str,
+    value: &Bound<'_, PyAny>,
+    by_series: bool,
+    drawn: bool,
+) -> PyResult<super::Prepared<K>> {
+    use lichtung_plot::elements::{IntervalDomain, IntervalSelection};
+    let mut staged = roots.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    let domain = if drawn {
+        IntervalDomain::Drawn
+    } else {
+        IntervalDomain::Full
+    };
+    let mut selection = match rule {
+        "clear" => {
+            next.native = next.native.clear_interval_selection();
+            return Ok(super::families::finish(next, staged, aliases));
+        }
+        "selection" => {
+            let selected =
+                value.extract::<PyRef<'_, crate::values::intervals::PyIntervalSelection>>()?;
+            if let lichtung_plot::elements::IntervalRule::Mask(mask) = selected.native.get_rule() {
+                next.native = next
+                    .native
+                    .interval_selection_mask(mask.clone())
+                    .map_err(crate::native_error)?;
+            }
+            next.native = next.native.interval_selection(selected.native.clone());
+            return Ok(super::families::finish(next, staged, aliases));
+        }
+        "mask" => {
+            let source = retained_source(&staged, value.py())?;
+            let mask = capture_boolean(
+                source.as_ref(),
+                value,
+                "interval_mask",
+                "interval_selection mask",
+                &mut staged,
+                &mut aliases,
+            )?;
+            next.native = next
+                .native
+                .interval_selection_mask(mask)
+                .map_err(crate::native_error)?;
+            next.native
+                .get_interval_selection()
+                .expect("assigned mask")
+                .clone()
+        }
+        "every" => {
+            let (step, start) = value.extract::<(usize, usize)>()?;
+            IntervalSelection::every(step)
+                .map_err(crate::native_error)?
+                .start(start)
+        }
+        "slice" => {
+            let (start, end, step) = value.extract::<(usize, usize, usize)>()?;
+            IntervalSelection::slice(start, end, step).map_err(crate::native_error)?
+        }
+        "indices" => IntervalSelection::indices(value.extract::<Vec<usize>>()?),
+        "source_rows" => IntervalSelection::source_rows(value.extract::<Vec<usize>>()?),
+        "cells" => {
+            let keys = super::entries(value, "interval_selection cells")?
+                .iter()
+                .map(crate::values::object_model::extract_group_key)
+                .collect::<PyResult<Vec<_>>>()?;
+            IntervalSelection::cells(keys)
+        }
+        "center" | "intersects" => {
+            let (lower, upper) = value.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+            let lo = super::numeric_argument(&lower)?;
+            let hi = super::numeric_argument(&upper)?;
+            if rule == "center" {
+                IntervalSelection::center(lo, hi)
+            } else {
+                IntervalSelection::intersects(lo, hi)
+            }
+            .map_err(crate::native_error)?
+        }
+        _ => return Err(PyTypeError::new_err("unknown interval_selection rule")),
+    };
+    if by_series {
+        selection = selection.by_series().map_err(crate::native_error)?;
+    }
+    next.native = next.native.interval_selection(selection.domain(domain));
+    Ok(super::families::finish(next, staged, aliases))
+}
+
 pub(crate) fn sample_weights<K: lichtung_plot::kind::Marker>(
     config: &super::Config<K>,
     roots: &InputRoots,

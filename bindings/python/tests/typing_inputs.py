@@ -416,6 +416,13 @@ def role_boundaries(
     plot.point_alpha(frame)  # type: ignore[call-overload]
     from lichtung_plot.stats import SampleView
     sample_bar = bar(frame, category="category", samples="value", statistic="median")
+    from lichtung_plot.elements import IntervalSelection
+    assert_type(sample_bar.interval_selection(every=2, start=1, domain="drawn"), Bar)
+    assert_type(sample_bar.interval_selection(cells=[("A", "treated")]), Bar)
+    assert_type(sample_bar.get_interval_selection(), IntervalSelection | None)
+    assert_type(sample_bar.interval_selection(None), Bar)
+    sample_bar.interval_selection(domain="window", indices=[])  # type: ignore[arg-type]
+    plot.interval_selection(every=2)  # type: ignore[attr-defined]
     assert_type(sample_bar.weights("n", kind="frequency"), Bar)
     assert_type(sample_bar.weights(None), Bar)
     assert_type(sample_bar.weights([1, 2], kind="frequency"), Bar)

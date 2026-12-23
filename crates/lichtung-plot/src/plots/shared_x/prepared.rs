@@ -1769,13 +1769,7 @@ fn prepare(
             );
             let slots = (0.0, levels.len() as f64);
             categories[0] = Some(levels);
-            [
-                slots,
-                crate::layout::continuous_auto_range(
-                    marks.range,
-                    windows[1],
-                )?,
-            ]
+            [slots, inputs[1].physical_range(marks.range, "y-axis")?]
         }
         PlotKind::Beeswarm => {
             let marks = marks!(reference, PreparedFamily::Beeswarm(marks) => marks, "beeswarm axes require retained semantics");

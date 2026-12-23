@@ -10,6 +10,7 @@ pub(crate) mod elements;
 mod font;
 mod guides;
 mod histogram;
+pub(crate) mod intervals;
 mod labels;
 pub(crate) mod layout_report;
 pub(crate) mod layout_values;

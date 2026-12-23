@@ -215,7 +215,7 @@ pub(crate) fn intrinsic_body_minimum(
                 right_room,
             )?);
         }
-        if bar.interval.is_some() && interval > 0.0 {
+        if bar.drawn_interval().is_some() && interval > 0.0 {
             let cap = thickness
                 * theme
                     .marks
@@ -344,9 +344,30 @@ pub(crate) struct PreparedBar {
     pub(crate) nonzero: bool,
     /// Optional explicit lower and upper interval endpoints around `end`.
     pub(crate) interval: Option<(f64, f64)>,
+    first_row: Option<usize>,
+    draw_interval: bool,
     scientific: Option<BarScientific>,
     pub(crate) line_alpha: Option<ResolvedAlpha>,
     pub(crate) fill_alpha: Option<ResolvedAlpha>,
+}
+
+impl PreparedBar {
+    pub(crate) fn observation(
+        &self,
+        chart: &PlotDescription,
+        data: PlotData<'_, '_>,
+    ) -> Option<(usize, Option<usize>)> {
+        let row = self.first_row?;
+        if chart.bar_input()?.is_samples() {
+            return None;
+        }
+        let slot = data.row_index(row);
+        Some((slot, chart.source_row_map().and_then(|ids| ids.get(slot))))
+    }
+
+    pub(crate) fn drawn_interval(&self) -> Option<(f64, f64)> {
+        self.interval.filter(|_| self.draw_interval)
+    }
 }
 
 /// One attached significance label resolved to a rendered bar or category cluster.
@@ -447,7 +468,7 @@ impl PreparedBars {
                 fill.get_outline()
                     .is_some_and(|outline| outline.mapped_width().is_some()),
             )?;
-            if bar.interval.is_some()
+            if bar.drawn_interval().is_some()
                 && !matches!(
                     chart.kind(),
                     crate::plots::PlotKind::StackedBar
@@ -666,6 +687,7 @@ pub(crate) fn bar_color_and_slot(
 
 #[derive(Debug)]
 pub(crate) struct BarShape {
+    pub(crate) observation: Option<(usize, Option<usize>)>,
     pub(crate) polygon: [crate::render::backend::Point2D; 4],
     pub(crate) fill: FillStyle,
     pub(crate) interval: Option<[[crate::render::backend::Point2D; 2]; 3]>,
@@ -686,6 +708,7 @@ pub(crate) struct BarPayload {
     pub(crate) domain_expansion: Option<crate::layout::interior::DomainExpansion>,
     pub(crate) zero: Option<[crate::render::backend::Point2D; 2]>,
     pub(crate) zero_style: crate::render::backend::LineStyle,
+    pub(super) members: Vec<result::BarMembers>,
     pub(crate) bars: Vec<BarShape>,
     pub(crate) text: Vec<(usize, crate::render::backend::PlacedText)>,
     pub(crate) points: Vec<BarPointPayload>,
@@ -777,27 +800,25 @@ impl BarPayload {
             )?;
         }
         for (idx, bar) in self.bars.iter().enumerate() {
-            let mk = MemberKey::index(vec![idx])?;
-            with_mark_tag(
-                backend,
-                &PrimaryMarkTag::role(ElementRole::Bar)
-                    .with_row(idx, None)
-                    .with_member(mk.clone()),
-                |b| b.draw_polygon(&bar.polygon, &bar.fill),
-            )?;
+            let mut mark = PrimaryMarkTag::role(ElementRole::Bar);
+            if let Some((slot, id)) = bar.observation {
+                mark = mark.with_row(slot, id);
+            } else {
+                mark = mark.with_member(MemberKey::index([idx])?);
+                if let Some(source) = self.members.get(idx) {
+                    mark.member_rows.clone_from(&source.rows);
+                    mark.source_members = Some(source.members.clone());
+                }
+            }
+            with_mark_tag(backend, &mark, |b| b.draw_polygon(&bar.polygon, &bar.fill))?;
             for (seg_idx, line) in bar.interval.iter().flatten().enumerate() {
                 let role = if seg_idx == 0 {
                     ElementRole::ErrorBar
                 } else {
                     ElementRole::ErrorCap
                 };
-                with_mark_tag(
-                    backend,
-                    &PrimaryMarkTag::role(role)
-                        .with_row(idx, None)
-                        .with_member(mk.clone()),
-                    |b| b.draw_line(line, &bar.interval_style),
-                )?;
+                mark.role = role;
+                with_mark_tag(backend, &mark, |b| b.draw_line(line, &bar.interval_style))?;
             }
         }
         for (index, text) in &self.text {
@@ -1138,6 +1159,7 @@ struct BarSummaryInput<'a> {
 struct FacetIdentity(Vec<(RawKey, RawKey)>);
 
 struct SingleBarCell<'a> {
+    first_row: usize,
     slots: Vec<usize>,
     category_index: usize,
     hue_key: Option<CategoryKey>,
@@ -1146,6 +1168,7 @@ struct SingleBarCell<'a> {
 }
 
 struct GroupedBarCell<'a> {
+    first_row: usize,
     slots: Vec<usize>,
     category_index: usize,
     series_index: usize,
@@ -1213,7 +1236,10 @@ pub(crate) fn prepare_scoped<'a>(
         let key = (category, categories[bar.category_index].as_str());
         let series = series_values.zip(bar.series_index.map(|index| series[index].as_str()));
         bar.fill_alpha = fill_alpha.aggregate(key, series)?;
-        if let Some(alpha) = line_alpha.as_ref().filter(|_| bar.interval.is_some()) {
+        if let Some(alpha) = line_alpha
+            .as_ref()
+            .filter(|_| bar.drawn_interval().is_some())
+        {
             bar.line_alpha = alpha.aggregate(key, series)?;
         }
     }
@@ -1235,6 +1261,14 @@ pub(crate) fn prepare_scoped<'a>(
     chart.validate_categorical_colors(keys.iter().map(String::as_str))?;
     prepared.series = series;
     Ok((prepared, categories, hues))
+}
+
+fn copy_level_order(levels: &[String]) -> crate::Result<Vec<String>> {
+    crate::data::source::collect_source(
+        levels
+            .iter()
+            .map(|s| crate::data::source::copy_source_string(s)),
+    )
 }
 
 #[expect(
@@ -1266,20 +1300,12 @@ fn prepare_core(
         Some(&categories),
         "bar",
     )?;
-    let group_order = crate::data::source::collect_source(
+    let group_order = copy_level_order(
         facet
-            .and_then(|sources| sources.groups)
-            .unwrap_or(&channels.group_levels)
-            .iter()
-            .map(|s| crate::data::source::copy_source_string(s)),
+            .and_then(|f| f.groups)
+            .unwrap_or(&channels.group_levels),
     )?;
-    let hue_order = crate::data::source::collect_source(
-        facet
-            .and_then(|sources| sources.hues)
-            .unwrap_or(&channels.hue_levels)
-            .iter()
-            .map(|s| crate::data::source::copy_source_string(s)),
-    )?;
+    let hue_order = copy_level_order(facet.and_then(|f| f.hues).unwrap_or(&channels.hue_levels))?;
     let hues = chart.legend_hue_values().zip(channels.hues.as_deref());
     let units = chart
         .bar_units_col()
@@ -1295,7 +1321,9 @@ fn prepare_core(
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
             callback_rows: callback_rows.as_ref(),
-            capture: data.source_resources().captures_results(),
+            capture: data.source_resources().captures_results()
+                || (data.source_resources().pick_collector.is_some()
+                    && chart.bar_input().is_some_and(BarInput::is_samples)),
             units: units.as_deref(),
             input: chart
                 .bar_input()
@@ -1348,7 +1376,25 @@ fn prepare_core(
     if let Some(bounds) = chart.bar_bound_cols() {
         apply_precomputed_bounds(chart, data, &mut prepared, &categories, &series, bounds)?;
     }
+    select_intervals(chart, data, &mut prepared)?;
     Ok((prepared, categories, series, hues))
+}
+
+fn select_intervals(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    prepared: &mut PreparedBars,
+) -> crate::Result<()> {
+    let plan = chart.arm_plan()?;
+    for bar in &mut prepared.bars {
+        if let (Some(row), Some(bounds)) = (bar.first_row, bar.interval) {
+            bar.draw_interval = plan.shows(data.row_index(row), bar.end, bounds);
+        }
+    }
+    if plan.drawn_domain {
+        prepared.value_range = value_range(&prepared.bars)?;
+    }
+    Ok(())
 }
 
 fn callback_rows(
@@ -1546,12 +1592,12 @@ fn apply_attached_significance<'a>(
         for bar in bars {
             if bar.end >= bar.start {
                 let edge = bar
-                    .interval
+                    .drawn_interval()
                     .map_or(bar.end, |(_, upper)| upper.max(bar.end));
                 positive_edge = Some(positive_edge.map_or(edge, |current| current.max(edge)));
             } else {
                 let edge = bar
-                    .interval
+                    .drawn_interval()
                     .map_or(bar.end, |(lower, _)| lower.min(bar.end));
                 negative_edge = Some(negative_edge.map_or(edge, |current| current.min(edge)));
             }
@@ -2074,6 +2120,7 @@ fn prepare_single(
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(SingleBarCell {
+                first_row: row,
                 slots: first_scientific_slot(
                     summary.capture || summary.callback_rows.is_some(),
                     row,
@@ -2118,6 +2165,8 @@ fn prepare_single(
             end: value,
             nonzero: value != 0.0,
             interval,
+            first_row: Some(cell.first_row),
+            draw_interval: true,
             scientific: summary.capture.then(|| BarScientific {
                 value,
                 slots: cell.slots.into(),
@@ -2182,6 +2231,7 @@ fn prepare_grouped(
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(GroupedBarCell {
+                first_row: row,
                 slots: first_scientific_slot(
                     summary.capture || summary.callback_rows.is_some(),
                     row,
@@ -2232,6 +2282,8 @@ fn prepare_grouped(
             end: value,
             nonzero: value != 0.0,
             interval,
+            first_row: Some(cell.first_row),
+            draw_interval: true,
             scientific: summary.capture.then(|| BarScientific {
                 value,
                 slots: cell.slots.into(),
@@ -2292,6 +2344,7 @@ fn prepare_stacked(
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(GroupedBarCell {
+                first_row: row,
                 slots: first_scientific_slot(capture, row)?,
                 category_index,
                 series_index,
@@ -2390,6 +2443,8 @@ fn prepare_stacked(
                 end,
                 nonzero: *value != 0.0,
                 interval: None,
+                first_row: None,
+                draw_interval: false,
                 scientific: scientific.clone(),
                 line_alpha: None,
                 fill_alpha: None,
@@ -2885,7 +2940,7 @@ fn sample_range(
 fn value_range(bars: &[PreparedBar]) -> Result<(f64, f64), Error> {
     let mut range = (f64::INFINITY, f64::NEG_INFINITY);
     for bar in bars {
-        let (low, high) = bar.interval.unwrap_or((bar.end, bar.end));
+        let (low, high) = bar.drawn_interval().unwrap_or((bar.end, bar.end));
         if [bar.start, bar.end, low, high]
             .iter()
             .any(|value| !value.is_finite())

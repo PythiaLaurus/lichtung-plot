@@ -12,6 +12,8 @@ pub use crate::significance::{
 };
 pub use crate::spec::{PanelTagOptions, PlotTextAnnotation, SignificanceMarkStyle};
 
+mod interval;
+pub use interval::{IntervalDomain, IntervalRule, IntervalSelection, IntervalStride};
 mod bracket;
 mod mapping;
 pub use mapping::{after_stat, ElementMapping, MappingExpression};

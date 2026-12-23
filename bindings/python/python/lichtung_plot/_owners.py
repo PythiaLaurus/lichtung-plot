@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta
 from decimal import Decimal as _Decimal
+from builtins import slice as _Slice
 from numbers import Integral
 from os import PathLike
 from typing import (
@@ -2523,6 +2524,71 @@ class _CategoricalY(_Handle):
         return self
 
 
+class _IntervalSelection(_Handle):
+    __slots__ = ()
+
+    def interval_selection(
+        self: _H, selection: _native.IntervalSelection | None = None, /, *,
+        every: int | None = None, start: int | None = None,
+        slice: _Slice | tuple[int, int, int] | None = None,
+        indices: Sequence[int] | None = None, mask: _BooleanColumnInput | None = None,
+        source_rows: Sequence[int] | None = None,
+        cells: Sequence[GroupKey | RawKey | tuple[RawKey, ...]] | None = None,
+        center: tuple[float, float] | None = None,
+        intersects: tuple[float, float] | None = None,
+        by: Literal["series"] | None = None,
+        domain: Literal["full", "drawn"] = "full",
+    ) -> _H:
+        """Select interval strokes by original slot, ID, cell or input coordinate.
+
+        A true mask entry draws an arm. Only domain="drawn" removes omitted
+        endpoints from automatic limits. Pass None to restore all arms.
+        """
+        rules: list[tuple[str, object]] = [
+            ("selection", selection), ("every", every), ("slice", slice),
+            ("indices", indices), ("mask", mask), ("source_rows", source_rows),
+            ("cells", cells), ("center", center), ("intersects", intersects),
+        ]
+        selected = [(name, arg) for name, arg in rules if arg is not None]
+        if len(selected) > 1:
+            raise TypeError("interval_selection requires one rule at a time")
+        rule, value = selected[0] if selected else ("clear", None)
+        if start is not None and rule != "every":
+            raise TypeError("interval_selection start requires every")
+        if by not in (None, "series") or domain not in ("full", "drawn"):
+            raise ValueError("interval_selection accepts by='series' and domain='full' or 'drawn'")
+        if rule in ("clear", "selection") and (by is not None or domain != "full"):
+            raise TypeError("interval_selection modifiers require an explicit rule")
+
+        def slot(item: object) -> int:
+            if isinstance(item, bool) or not isinstance(item, Integral) or item < 0:
+                raise ValueError(f"interval_selection requires nonnegative integer slots, got {item!r}")
+            return int(item)
+
+        if every is not None:
+            value = slot(every), slot(0 if start is None else start)
+        elif slice is not None:
+            if isinstance(slice, _Slice):
+                first = slot(0 if slice.start is None else slice.start)
+                step = slot(1 if slice.step is None else slice.step)
+                if slice.stop is None:
+                    rule, value = "every", (step, first)
+                else:
+                    value = first, slot(slice.stop), step
+            else:
+                value = tuple(slot(i) for i in slice)
+        elif indices is not None or source_rows is not None:
+            value = tuple(slot(i) for i in (indices if indices is not None else cast(Sequence[int], source_rows)))
+        elif cells is not None:
+            value = tuple(cells)
+        self._owner.interval_selection(rule, value, by == "series", domain == "drawn")
+        return self
+
+    def get_interval_selection(self) -> _native.IntervalSelection | None:
+        """Return the declared rule and any captured mask."""
+        return self._owner.get_interval_selection()
+
+
 class _EstimateStatusMethods(_Handle):
     __slots__ = ()
 
@@ -3275,7 +3341,7 @@ class Qq(
 
 
 class PointInterval(
-    _StatResult,
+    _IntervalSelection, _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _CategoryOrder, _ZeroLine, _EstimateDetails, _EstimateStatusMethods,
     _PointAlpha, _LineAlpha, Plot,
@@ -3442,7 +3508,7 @@ class LinePath(
 
 
 class Interaction(
-    _StatResult,
+    _IntervalSelection, _StatResult,
     _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
@@ -3459,7 +3525,7 @@ class Interaction(
 
 
 class Coefficient(
-    _StatResult,
+    _IntervalSelection, _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _EstimateDetails, _EstimateStatusMethods, _SignificanceStyle, _AttachedSignificance,
     _PointAlpha, _LineAlpha, Plot,
@@ -3486,7 +3552,7 @@ class Coefficient(
 
 
 class Forest(
-    _StatResult,
+    _IntervalSelection, _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _EstimateDetails, _EstimateStatusMethods, _PointAlpha, _LineAlpha, Plot,
 ):
@@ -3649,7 +3715,7 @@ class _WeightedSamples(_Handle):
 
 
 class Bar(
-    _StatResult, _WeightedSamples,
+    _IntervalSelection, _StatResult, _WeightedSamples,
     _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -3679,7 +3745,7 @@ class Bar(
 
 
 class HorizontalBar(
-    _StatResult, _WeightedSamples,
+    _IntervalSelection, _StatResult, _WeightedSamples,
     _NumericX, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,

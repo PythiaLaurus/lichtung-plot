@@ -242,6 +242,7 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::CategoryOrder, &["category_order"]),
         (Cap::SignedBars, &["color_by_sign"]),
         (Cap::ZeroLine, &["zero_line"]),
+        (Cap::IntervalArms, &["interval_selection"]),
         (Cap::EstimateStatus, &["estimate_status"]),
         (Cap::Markers, &["markers_visible"]),
         (Cap::CategoricalScale, &["categorical_color_scale"]),

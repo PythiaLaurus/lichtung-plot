@@ -94,6 +94,30 @@ fn forest(data: &StatusData, status: bool) -> Plot<lichtung_plot::kind::Forest> 
     .size(480, 300)
 }
 
+fn assert_unavailable_selection(frame: &StatusData) {
+    use lichtung_plot::elements::ElementRole;
+    // The unavailable slot remains in the stride, even when it is the only
+    // selected slot. It contributes neither a center nor an interval.
+    let unavailable = point_interval(frame, true)
+        .interval_selection(
+            lichtung_plot::elements::IntervalSelection::every(2)
+                .unwrap()
+                .start(1),
+        )
+        .render_for_picking()
+        .unwrap();
+    let count = |role| {
+        unavailable
+            .elements()
+            .iter()
+            .filter(|e| e.role() == role)
+            .count()
+    };
+    assert_eq!(count(ElementRole::Point), 2);
+    assert_eq!(count(ElementRole::ErrorBar), 0);
+    assert_eq!(count(ElementRole::ErrorCap), 0);
+}
+
 #[test]
 fn estimate_status_keeps_unavailable_rows_visible_without_numeric_marks() {
     use lichtung_plot::{
@@ -104,6 +128,7 @@ fn estimate_status_keeps_unavailable_rows_visible_without_numeric_marks() {
         Color, Theme,
     };
     let frame = mixed_data();
+    assert_unavailable_selection(&frame);
     for (kind, plot) in [
         ("point_interval", point_interval(&frame, true).erase()),
         ("coefficient", coefficient(&frame, true).erase()),

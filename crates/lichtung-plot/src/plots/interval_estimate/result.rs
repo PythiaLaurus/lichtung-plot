@@ -129,6 +129,8 @@ fn prepare_result(
         let _ = super::model_values(chart, data, family, require_intervals)?;
         crate::data::source::collect_source((0..data.height()).map(|row| Ok(data.row_index(row))))?
     };
+    // Reading the science directly must not silently accept a malformed selector.
+    chart.arm_plan()?;
     result_for_slots(chart, owner, &slots)
 }
 

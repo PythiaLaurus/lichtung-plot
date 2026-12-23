@@ -402,6 +402,26 @@ def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
     assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
     assert F.N not in [info.field for info in result.fields()]
     assert all(result.members(f)[0].entries for f in fields)
+    from lichtung_plot.elements import ElementRole
+
+    plot.source_rows([42]).interval_selection(intersects=(2., 3.))
+    arms = [e for e in plot.render_for_picking().elements if e.role == ElementRole.ERROR_BAR]
+    assert [e.source_rows for e in arms] == [(42,)]
+    rule = plot.get_interval_selection()
+    assert rule.intersects == (2., 3.)
+    with pytest.raises(TypeError, match="Boolean"):
+        plot.interval_selection(center=(False, 2.))
+    assert plot.get_interval_selection() == rule
+    plot.interval_selection(center=(2., 3.), domain="drawn")
+    frozen = plot.render_with_results()
+    assert [frozen.results[0].value.values(f)[0] for f in fields] == [20., 1., 3.]
+    assert not any(e.role in (ElementRole.ERROR_CAP, ElementRole.ERROR_BAR)
+                   for e in plot.render_for_picking().elements)
+    with pytest.raises((ValueError, lp.DataError), match="mask"):
+        plot.interval_selection(mask=[True, False])
+    assert plot.get_interval_selection().domain == "drawn"
+    assert plot.interval_selection(rule).get_interval_selection() == rule
+    assert plot.interval_selection(None).get_interval_selection() is None
     restored = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
                        interval=(result.values(F.LOWER), result.values(F.UPPER)))
     assert [restored.stat_result().values(f)[0] for f in fields] == [20., 1., 3.]

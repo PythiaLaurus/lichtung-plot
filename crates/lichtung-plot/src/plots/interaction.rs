@@ -1,7 +1,7 @@
 //! Root-prepared interaction cells and immutable selected trace operands.
 
 use crate::alpha::{
-    marks::{line_style, point_ink, push_point, ObservationAlpha},
+    marks::{line_style, point_ink, ObservationAlpha},
     AlphaTarget, AlphaUnitKind, ResolvedAlpha,
 };
 use crate::builder::PlotDescription;
@@ -27,6 +27,7 @@ struct Cell {
     estimate: f64,
     lower: f64,
     upper: f64,
+    draw_interval: bool,
     alpha: ObservationAlpha,
 }
 
@@ -114,7 +115,11 @@ pub(crate) fn intrinsic_body_minimum(
         } else {
             0.0
         };
-        let stroke = interval.max(connector);
+        let stroke = if trace.cells.iter().any(|c| c.draw_interval) {
+            interval.max(connector)
+        } else {
+            connector
+        };
         numeric = numeric.max(stroke);
         pitch = pitch.max(stroke);
         for cell in &trace.cells {
@@ -174,18 +179,20 @@ impl PreparedInteraction {
                     )?;
                 }
             }
-            guide.line(
-                AlphaGlyphRole::Summary,
-                AlphaUnitKind::Series,
-                unit.clone(),
-                trace.line_alpha,
-                theme
-                    .marks
-                    .get_data_lines()
-                    .get_interaction_interval()
-                    .backend_style((0, 0, 0)),
-                false,
-            )?;
+            if trace.cells.iter().any(|cell| cell.draw_interval) {
+                guide.line(
+                    AlphaGlyphRole::Summary,
+                    AlphaUnitKind::Series,
+                    unit.clone(),
+                    trace.line_alpha,
+                    theme
+                        .marks
+                        .get_data_lines()
+                        .get_interaction_interval()
+                        .backend_style((0, 0, 0)),
+                    false,
+                )?;
+            }
             if chart.interaction_connectors_visible() && trace.cells.len() > 1 {
                 let mut line = theme
                     .marks
@@ -371,7 +378,15 @@ pub(crate) fn prepare(
         data.facet_selector()?,
     )?;
 
+    let axis = data.primary_input(1);
     for row in 0..x.len() {
+        if axis.spec.scale.is_nonlinear() {
+            for value in [lower[row], estimate[row], upper[row]] {
+                axis.spec.scale.forward(value).map_err(|e| {
+                    e.with_prefix(&format!("interaction: source row {}", data.source_row(row)))
+                })?;
+            }
+        }
         if lower[row] > estimate[row] || estimate[row] > upper[row] {
             return Err(Error::Data(
                 format!(
@@ -386,6 +401,7 @@ pub(crate) fn prepare(
             return Err(Error::Data(format!("interaction: duplicate (condition, group, hue) cell ({:?}, {:?}, {:?}) at source row {}", x[row], channels.rows[row].group, channels.rows[row].hue, data.source_row(row)).into()));
         }
     }
+    let plan = chart.arm_plan()?;
     let mut traces = Vec::new();
     crate::data::source::reserve_source(&mut traces, identities.len())?;
     for identity in identities {
@@ -427,6 +443,11 @@ pub(crate) fn prepare(
                     estimate: estimate[row],
                     lower: lower[row],
                     upper: upper[row],
+                    draw_interval: plan.shows(
+                        data.row_index(row),
+                        estimate[row],
+                        (lower[row], upper[row]),
+                    ),
                     alpha: ObservationAlpha::resolve(data, &alpha, row)?,
                 });
             }
@@ -448,13 +469,27 @@ pub(crate) fn prepare(
             .or(trace.identity.group.as_deref())
     }))?;
 
-    Ok((
-        PreparedInteraction {
-            range: crate::data::min_max(lower.into_iter().chain(upper), "interaction")?,
-            traces,
-        },
-        conditions,
-    ))
+    let range = if plan.drawn_domain {
+        crate::data::min_max(
+            traces.iter().flat_map(|trace| {
+                let centers = chart.markers_visible()
+                    || chart.interaction_connectors_visible() && trace.cells.len() > 1;
+                trace.cells.iter().flat_map(move |cell| {
+                    [
+                        centers.then_some(cell.estimate),
+                        cell.draw_interval.then_some(cell.lower),
+                        cell.draw_interval.then_some(cell.upper),
+                    ]
+                    .into_iter()
+                    .flatten()
+                })
+            }),
+            "interaction drawn domain",
+        )?
+    } else {
+        crate::data::min_max(lower.into_iter().chain(upper), "interaction")?
+    };
+    Ok((PreparedInteraction { range, traces }, conditions))
 }
 
 #[derive(Debug)]
@@ -467,11 +502,11 @@ pub(crate) struct InteractionPayload {
 #[derive(Debug)]
 struct TracePayload {
     group_key: Option<crate::data::GroupKey>,
-    intervals: Vec<[Point2D; 2]>,
+    intervals: Vec<([Point2D; 2], usize, Option<usize>)>,
     points: Vec<Point2D>,
     interval: LineStyle,
     connector: Option<LineStyle>,
-    markers: Vec<(Vec<Point2D>, PointStyle)>,
+    markers: Vec<(Point2D, PointStyle, usize, Option<usize>)>,
 }
 
 impl InteractionPayload {
@@ -484,14 +519,14 @@ impl InteractionPayload {
         let mut full = crate::render::geometry::GeometrySnapshot::new();
 
         for trace in &self.traces {
-            for interval in &trace.intervals {
+            for (interval, _, _) in &trace.intervals {
                 full.line(interval, &trace.interval, None)?;
             }
             if let Some(style) = &trace.connector {
                 full.line(&trace.points, style, None)?;
             }
-            for (points, style) in &trace.markers {
-                full.scatter_with_clip(points, style, None)?;
+            for (point, style, _, _) in &trace.markers {
+                full.scatter_with_clip(std::slice::from_ref(point), style, None)?;
             }
         }
         if let Some(bounds) = full
@@ -540,10 +575,11 @@ impl InteractionPayload {
         use crate::elements::ElementRole;
         crate::render::backend::with_clip(backend, self.clip, |backend| {
             for trace in &self.traces {
-                for interval in &trace.intervals {
+                for (interval, slot, id) in &trace.intervals {
                     with_mark_tag(
                         backend,
                         &PrimaryMarkTag::role(ElementRole::ErrorBar)
+                            .with_row(*slot, *id)
                             .with_group(trace.group_key.clone()),
                         |b| b.draw_line(interval, &trace.interval),
                     )?;
@@ -556,12 +592,13 @@ impl InteractionPayload {
                         |b| b.draw_line(&trace.points, style),
                     )?;
                 }
-                for (points, style) in &trace.markers {
+                for (point, style, slot, id) in &trace.markers {
                     with_mark_tag(
                         backend,
                         &PrimaryMarkTag::role(ElementRole::Point)
+                            .with_row(*slot, *id)
                             .with_group(trace.group_key.clone()),
-                        |b| b.draw_scatter(points, style),
+                        |b| b.draw_scatter(std::slice::from_ref(point), style),
                     )?;
                 }
             }
@@ -630,7 +667,7 @@ pub(crate) fn measure_marks(
         line.pattern = trace.style.line_pattern.clone();
         let line = line_style(trace.line_alpha, line);
         let mut selected = TracePayload {
-            group_key: chart.resolve_mark_group_key(Some(key), Some(key), None),
+            group_key: crate::data::group_key::CollectiveKeys::new(chart, &trace.identity)?.key(),
             intervals: Vec::new(),
             points: Vec::new(),
             interval: line_style(
@@ -647,35 +684,43 @@ pub(crate) fn measure_marks(
         };
         crate::data::source::reserve_source(&mut selected.intervals, trace.cells.len())?;
         crate::data::source::reserve_source(&mut selected.points, trace.cells.len())?;
+        if chart.markers_visible() {
+            crate::data::source::reserve_source(&mut selected.markers, trace.cells.len())?;
+        }
         for cell in &trace.cells {
+            let slot = cell.alpha.slot;
+            let id = chart.source_row_map().and_then(|ids| ids.get(slot));
             let x = cell.condition as f64 + 0.5;
             let (px, py) = layout.projection.project(x, cell.estimate);
-            let (_, low) = layout.projection.project(x, cell.lower);
-            let (_, high) = layout.projection.project(x, cell.upper);
-            layout.projection.validate_span(
-                crate::layout::AxisSide::Left,
-                (cell.lower, cell.upper),
-                (low, high),
-                cell.lower < cell.upper,
-                "interaction interval",
-            )?;
-            let interval = [Point2D::new(px, low), Point2D::new(px, high)];
-            geometry.line(&interval, &selected.interval, Some(clip))?;
-            selected.intervals.push(interval);
+            if cell.draw_interval {
+                let (_, low) = layout.projection.project(x, cell.lower);
+                let (_, high) = layout.projection.project(x, cell.upper);
+                layout.projection.validate_span(
+                    crate::layout::AxisSide::Left,
+                    (cell.lower, cell.upper),
+                    (low, high),
+                    cell.lower < cell.upper,
+                    "interaction interval",
+                )?;
+                let interval = [Point2D::new(px, low), Point2D::new(px, high)];
+                geometry.line(&interval, &selected.interval, Some(clip))?;
+                selected.intervals.push((interval, slot, id));
+            }
             selected.points.push(Point2D::new(px, py));
             if chart.markers_visible() {
-                push_point(
-                    &mut selected.markers,
+                selected.markers.push((
                     Point2D::new(px, py),
                     cell.alpha.point(point.clone()),
-                )?;
+                    slot,
+                    id,
+                ));
             }
         }
         if let Some(style) = &selected.connector {
             geometry.line(&selected.points, style, Some(clip))?;
         }
-        for (points, style) in &selected.markers {
-            geometry.scatter(points, style, clip)?;
+        for (point, style, _, _) in &selected.markers {
+            geometry.scatter(std::slice::from_ref(point), style, clip)?;
         }
         payload.traces.push(selected);
     }

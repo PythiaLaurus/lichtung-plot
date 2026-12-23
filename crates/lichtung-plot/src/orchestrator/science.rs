@@ -15,7 +15,7 @@ use crate::{
 
 use super::registration::{PlotRegistration, RowSelection, Scope};
 
-fn primary(registered: &PlotRegistration<'_>, panel: &PanelPath) -> Result<ElementRef> {
+pub(crate) fn primary(registered: &PlotRegistration<'_>, panel: &PanelPath) -> Result<ElementRef> {
     let occurrence = &registered.scope.occurrence;
     let rel = panel
         .steps()
