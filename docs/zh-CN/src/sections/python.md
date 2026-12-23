@@ -150,6 +150,10 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 用 `.stat("percent")` 可按百分数显示份额。`BinField.COUNT` 仍为 1 和 3，
 `BinField.MASS` 读回 1 和 5。
 
+分面时，`.bin_scope("plot")` 让各面板共用箱界；默认的 `.bin_scope("panel")`
+在各面板单独定箱。`.bin_scope(by=["site"]).normalization(by=["period"])`
+按站点共用箱界，按采样时段的总质量计算份额。两项设置相互独立。
+
 同一组权重下，`.stat("density").cumulative("reverse")` 给出
 `[1., 5/6]`，最右箱包含自身的质量。改用 `.cumulative(True)`，高度为
 `[1/6, 1.]`。两个方向都按实际箱宽积分，`.cumulative(False)` 恢复密度高度。

@@ -4,7 +4,7 @@ use crate::{
     data::{GroupDimension, GroupDimensionRef, RawKey},
     Error, Result,
 };
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// Group dimensions whose original keys must agree within one population.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,5 +241,32 @@ impl<'a> PopulationKeys<'a> {
                 })
             })
             .collect()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Partition {
+    classes: HashMap<Vec<RawKey>, usize>,
+    dimensions: Vec<usize>,
+}
+
+pub(crate) fn reserve_key<V>(map: &mut HashMap<Vec<RawKey>, V>) -> Result<()> {
+    map.try_reserve(1)
+        .map_err(|err| Error::Render(format!("distribution group storage: {err}").into()))
+}
+
+impl Partition {
+    pub(crate) fn new(keys: &PopulationKeys<'_>, scope: &DistributionScope) -> Result<Self> {
+        Ok(Self {
+            dimensions: keys.resolve(scope)?,
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn index(&mut self, row: &[RawKey]) -> Result<usize> {
+        reserve_key(&mut self.classes)?;
+        let key = self.dimensions.iter().map(|&i| row[i].clone()).collect();
+        let next = self.classes.len();
+        Ok(*self.classes.entry(key).or_insert(next))
     }
 }

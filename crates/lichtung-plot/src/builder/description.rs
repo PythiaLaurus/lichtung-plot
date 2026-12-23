@@ -1457,8 +1457,10 @@ impl SharedPayload {
         self.density_bandwidth.clone_from(&src.density_bandwidth);
         self.density_adjust = src.density_adjust;
         self.density_grid_scope.clone_from(&src.density_grid_scope);
-        self.density_normalization
-            .clone_from(&src.density_normalization);
+        self.histogram_bin_scope
+            .clone_from(&src.histogram_bin_scope);
+        self.distribution_normalization
+            .clone_from(&src.distribution_normalization);
         self.density_domain = src.density_domain;
     }
 
@@ -1785,8 +1787,9 @@ pub(crate) struct SharedPayload {
     pub(super) density_kernel: Kernel,
     pub(super) density_bandwidth: Bandwidth,
     pub(super) density_adjust: f64,
+    pub(crate) histogram_bin_scope: crate::stats::DistributionScope,
     pub(crate) density_grid_scope: crate::stats::DistributionScope,
-    pub(crate) density_normalization: crate::stats::DistributionNormalization,
+    pub(crate) distribution_normalization: crate::stats::DistributionNormalization,
     pub(crate) density_domain: crate::stats::DensityDomain,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
@@ -2219,7 +2222,8 @@ impl PlotDescription {
                 density_bandwidth: Bandwidth::default(),
                 density_adjust: 1.0,
                 density_grid_scope: crate::stats::DistributionScope::Group,
-                density_normalization: crate::stats::DistributionNormalization::WithinGroup,
+                histogram_bin_scope: crate::stats::DistributionScope::Panel,
+                distribution_normalization: crate::stats::DistributionNormalization::WithinGroup,
                 density_domain: crate::stats::DensityDomain::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,

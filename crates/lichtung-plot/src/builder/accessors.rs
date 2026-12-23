@@ -2128,9 +2128,17 @@ impl PlotDescription {
                                 .unwrap_or(&self.payload.labels)
                                 .resolve(raw)
                                 .map(crate::Text::from)
-                        } else if self.kind == PlotKind::Density {
+                        } else if self.kind == PlotKind::Density
+                            || (self.kind == PlotKind::Histogram
+                                && matches!(
+                                    self.histogram_stat_spec(),
+                                    HistogramStat::Percent
+                                        | HistogramStat::Probability
+                                        | HistogramStat::Density
+                                ))
+                        {
                             self.payload
-                                .density_normalization
+                                .distribution_normalization
                                 .axis_title(raw, policy.unwrap_or(&self.payload.labels))
                                 .map(crate::Text::from)
                         } else {

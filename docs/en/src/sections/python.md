@@ -181,6 +181,12 @@ mass per unit of the measurement, 1 and 5/3. Use `.stat("percent")`
 to report the shares as percentages. `BinField.COUNT` still returns 1 and 3;
 `BinField.MASS` returns 1 and 5.
 
+For faceted samples, `.bin_scope("plot")` uses one set of bin edges. The
+default `.bin_scope("panel")` estimates them separately in each panel.
+`.bin_scope(by=["site"]).normalization(by=["period"])` compares sampling
+periods on each site's bins while reporting shares of the total mass for
+each period. The two choices are independent.
+
 With the same weights, `.stat("density").cumulative("reverse")` gives
 `[1., 5/6]`: the rightmost bin includes its own mass. With
 `.cumulative(True)`, the heights are `[1/6, 1.]`. Both use the actual bin

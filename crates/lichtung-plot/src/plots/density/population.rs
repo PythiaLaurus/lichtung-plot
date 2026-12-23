@@ -3,12 +3,9 @@
 use super::{density_support, supplied_grid, DensityPolicy, DensitySample};
 use crate::{
     builder::PlotDescription,
-    data::{
-        source::{collect_source, push_source as push, reserve_source},
-        RawKey,
-    },
+    data::source::{collect_source, push_source as push, reserve_source},
     numeric::binary::{signed_ratio, BinarySum},
-    stats::{DistributionNormalization, DistributionScope, PopulationKeys},
+    stats::{reserve_key, DistributionNormalization, DistributionScope, Partition, PopulationKeys},
     Error, Result,
 };
 use num_bigint::BigUint;
@@ -114,26 +111,6 @@ impl Pool {
             count: self.count,
             weight,
         })
-    }
-}
-
-#[derive(Default)]
-struct Partition {
-    classes: HashMap<Vec<RawKey>, usize>,
-    dimensions: Vec<usize>,
-}
-
-fn reserve_key<V>(map: &mut HashMap<Vec<RawKey>, V>) -> Result<()> {
-    map.try_reserve(1)
-        .map_err(|err| Error::Render(format!("density group storage: {err}").into()))
-}
-
-impl Partition {
-    fn index(&mut self, row: &[RawKey]) -> Result<usize> {
-        reserve_key(&mut self.classes)?;
-        let key = self.dimensions.iter().map(|&i| row[i].clone()).collect();
-        let next = self.classes.len();
-        Ok(*self.classes.entry(key).or_insert(next))
     }
 }
 
@@ -251,7 +228,7 @@ impl Plan {
     ) -> Result<Option<Self>> {
         let payload = &chart.payload;
         if payload.density_grid_scope == DistributionScope::Group
-            && payload.density_normalization == DistributionNormalization::WithinGroup
+            && payload.distribution_normalization == DistributionNormalization::WithinGroup
         {
             return Ok(None);
         }
@@ -264,14 +241,9 @@ impl Plan {
         let grid = supplied_grid(chart)?;
         let policy = DensityPolicy::from_chart(chart, grid.as_deref());
         let keys = PopulationKeys::new(chart);
-        let mut grid_partition = Partition {
-            dimensions: keys.resolve(&payload.density_grid_scope)?,
-            ..Partition::default()
-        };
-        let mut denominator_partition = Partition {
-            dimensions: keys.resolve(&payload.density_normalization.scope())?,
-            ..Partition::default()
-        };
+        let mut grid_partition = Partition::new(&keys, &payload.density_grid_scope)?;
+        let mut denominator_partition =
+            Partition::new(&keys, &payload.distribution_normalization.scope())?;
         let values = crate::data::strict_source_f64(values, chart.source_row_map(), "density")?;
         let mut row_groups = Vec::new();
         reserve_source(&mut row_groups, values.len())?;

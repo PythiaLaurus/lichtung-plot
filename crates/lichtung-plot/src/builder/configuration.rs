@@ -2926,6 +2926,19 @@ impl Plot<crate::kind::Raincloud> {
 }
 
 impl<K: crate::kind::DistributionSamples> Plot<K> {
+    /// Choose the population whose mass normalizes probability statistics.
+    #[must_use]
+    pub fn normalization(mut self, policy: crate::stats::DistributionNormalization) -> Self {
+        self.description.payload_mut().distribution_normalization = policy;
+        self
+    }
+
+    /// Read the denominator policy before fitting.
+    #[must_use]
+    pub fn get_normalization(&self) -> &crate::stats::DistributionNormalization {
+        &self.description.payload.distribution_normalization
+    }
+
     /// Assign nonnegative mass to each original observation. Histogram mass
     /// may carry an additive unit. Standalone density weights are relative.
     pub fn weights(mut self, column: crate::NumericValues) -> crate::Result<Self> {
@@ -2979,19 +2992,6 @@ impl Plot<crate::kind::Density> {
     #[must_use]
     pub fn get_grid_scope(&self) -> &crate::stats::DistributionScope {
         &self.description.payload.density_grid_scope
-    }
-
-    /// Choose the population whose mass normalizes each curve and integral.
-    #[must_use]
-    pub fn normalization(mut self, policy: crate::stats::DistributionNormalization) -> Self {
-        self.description.payload_mut().density_normalization = policy;
-        self
-    }
-
-    /// Read the denominator policy before fitting.
-    #[must_use]
-    pub fn get_normalization(&self) -> &crate::stats::DistributionNormalization {
-        &self.description.payload.density_normalization
     }
 
     /// Evaluate at these exact numeric points, independent of observation rows.
@@ -3131,6 +3131,19 @@ impl<K: crate::kind::KernelDensity> Plot<K> {
 }
 
 impl Plot<crate::kind::Histogram> {
+    /// Choose which observed groups share bin boundaries.
+    #[must_use]
+    pub fn bin_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().histogram_bin_scope = scope;
+        self
+    }
+
+    /// Read the bin sharing scope, independent of the normalization.
+    #[must_use]
+    pub fn get_bin_scope(&self) -> &crate::stats::DistributionScope {
+        &self.description.payload.histogram_bin_scope
+    }
+
     /// Set the histogram bin-selection strategy.
     #[must_use]
     pub fn bins(mut self, bins: HistogramBins) -> Self {

@@ -55,7 +55,7 @@ impl HistogramResult {
     pub fn bin_stat(&self) -> HistogramStat {
         self.0.geometry.get_bins().bin_stat()
     }
-    /// Admitted observation count or sum of mass weights, if known.
+    /// Admitted count or sum of weights in the normalization population, if known.
     pub fn denominator(&self) -> Option<&DistributionMass> {
         self.0.denominator.as_ref()
     }
@@ -482,7 +482,10 @@ impl HistogramSemantics {
             let members = if let Some(supplied) = supplied {
                 // Actual geometry declaration order: bins, optional KDE, optional rug.
                 supplied_members(&supplied.info().domains()[1], self.decreasing())?
-            } else if self.kde_bandwidth.is_some() {
+            } else if matches!(
+                source.histogram_composite_spec(),
+                crate::plots::HistogramComposite::KdeAndRug(crate::plots::HistogramKde::Internal)
+            ) {
                 let whole =
                     SourceMembers::from_slots(&inputs, self.composite_slots.iter().copied())?;
                 crate::data::source::collect_source((0..x.len()).map(|_| Ok(Some(whole.clone()))))?

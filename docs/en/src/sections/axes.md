@@ -173,6 +173,12 @@ If the weights are in kg and the displayed coordinate is in ms,
 reports the mass share as a percentage. Use `get_weights()` to borrow the
 bound column and `clear_weights()` to restore equal contributions.
 
+For a grid of sites by period, `.bin_scope(DistributionScope::by(["site"])?)`
+trains one set of edges per site. Add `.normalization(DistributionNormalization::Pooled)`
+to report each bin's share of the whole sample with `HistogramStat::Probability`.
+The same declarations work with ndarray and Polars. Select
+`GroupDimension::FacetRow` to refer to the row variable by role.
+
 `Cumulative::Forward` and `Cumulative::Reverse` sum from opposite ends,
 including the current bin. For example, `.stat(HistogramStat::Frequency).cumulative(Cumulative::Reverse)` gives the mass from each bin to the right
 edge. `get_stat()` returns `Frequency`, while the result geometry records

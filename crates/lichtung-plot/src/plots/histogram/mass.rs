@@ -9,19 +9,62 @@ use crate::{
 };
 use num_bigint::BigUint;
 
-#[derive(Debug)]
-struct Weights {
-    bins: Vec<BigUint>,
-    total: BigUint,
+/// A denominator is trained independently of the groups sharing edges.
+/// Preserve its integer representation through every per-bin ratio.
+#[derive(Debug, Clone)]
+pub(super) struct Total {
+    pub count: usize,
+    weight: Option<BigUint>,
+}
+
+impl Total {
+    pub(super) fn new(weighted: bool) -> Self {
+        Self {
+            count: 0,
+            weight: weighted.then_some(BigUint::ZERO),
+        }
+    }
+
+    pub(super) fn add(&mut self, weight: Option<f64>) -> Result<Option<BigUint>> {
+        self.count += 1;
+        if let Some(total) = &mut self.weight {
+            let amount = units(weight.expect("validated sample mass"))?
+                .into_parts()
+                .1;
+            *total += &amount;
+            return Ok(Some(amount));
+        }
+        Ok(None)
+    }
+
+    fn sum(&self) -> Result<Option<f64>> {
+        self.weight
+            .as_ref()
+            .map(|w| {
+                signed_ratio(w.clone().into(), BigUint::from(1_u8) << 1074).map_err(|_| {
+                    Error::Data("histogram: weight sum exceeds finite binary64".into())
+                })
+            })
+            .transpose()
+    }
+    fn value(&self) -> Result<f64> {
+        Ok(self.sum()?.unwrap_or(self.count as f64))
+    }
+
+    fn denominator(&self) -> Result<DistributionMass> {
+        Ok(match self.sum()? {
+            Some(w) => DistributionMass::Weight(w),
+            None => DistributionMass::Count(ExactInteger::from(self.count)),
+        })
+    }
 }
 
 #[derive(Debug)]
 pub(super) struct Masses {
     pub(super) counts: Vec<usize>,
-    pub(super) admitted: usize,
-    weights: Option<Weights>,
+    pub(super) total: Total,
+    weights: Option<Vec<BigUint>>,
 }
-
 impl Masses {
     pub(super) fn new(len: usize, weighted: bool) -> Result<Self> {
         let mut counts = Vec::new();
@@ -31,47 +74,44 @@ impl Masses {
             let mut bins = Vec::new();
             reserve_source(&mut bins, len)?;
             bins.resize(len, BigUint::ZERO);
-            Some(Weights {
-                bins,
-                total: BigUint::ZERO,
-            })
+            Some(bins)
         } else {
             None
         };
         Ok(Self {
             counts,
+            total: Total::new(weighted),
             weights,
-            admitted: 0,
         })
     }
-
     pub(super) fn add(&mut self, index: usize, weight: Option<f64>) -> Result<()> {
         self.counts[index] += 1;
-        self.admitted += 1;
-        if let Some(w) = &mut self.weights {
-            let added = units(weight.expect("validated histogram weight"))?
-                .into_parts()
-                .1;
-            w.bins[index] += &added;
-            w.total += added;
+        if let Some(added) = self.total.add(weight)? {
+            self.weights.as_mut().expect("weighted bins")[index] += added;
         }
         Ok(())
+    }
+
+    /// Keep the actual group numerator for the internal conditional KDE.
+    /// Source counts, mass columns and members continue to belong to the group.
+    pub(super) fn normalize(&mut self, pool: Option<&Total>) -> Result<Option<(f64, f64)>> {
+        let group = self.total.value()?;
+        if let Some(pool) = pool {
+            self.total.clone_from(pool);
+        }
+        let denominator = self.total.value()?;
+        Ok((group.to_bits() != denominator.to_bits()).then_some((group, denominator)))
     }
 
     pub(super) fn reverse(&mut self) {
         self.counts.reverse();
         if let Some(w) = &mut self.weights {
-            w.bins.reverse();
+            w.reverse();
         }
     }
 
     pub(super) fn denominator(&self) -> Result<DistributionMass> {
-        match &self.weights {
-            Some(w) => signed_ratio(w.total.clone().into(), BigUint::from(1_u8) << 1074)
-                .map(DistributionMass::Weight)
-                .map_err(|_| Error::Data("histogram: weight sum exceeds finite binary64".into())),
-            None => Ok(DistributionMass::Count(ExactInteger::from(self.admitted))),
-        }
+        self.total.denominator()
     }
 
     pub(super) fn weighted(&self) -> bool {
@@ -79,9 +119,10 @@ impl Masses {
     }
 
     pub(super) fn has_mass(&self) -> bool {
-        self.weights
+        self.total
+            .weight
             .as_ref()
-            .map_or(self.admitted > 0, |w| w.total != BigUint::ZERO)
+            .map_or(self.total.count > 0, |w| w.bits() > 0)
     }
 
     /// Two finite edges can have a difference larger than f64::MAX.
@@ -100,11 +141,14 @@ impl Masses {
             .into_parts()
             .1;
         let (amount, denominator) = if let Some(weights) = &self.weights {
-            (weights.bins[i].clone(), weights.total.clone())
+            (
+                weights[i].clone(),
+                self.total.weight.clone().expect("weighted population"),
+            )
         } else {
             (
                 BigUint::from(self.counts[i]) << 1074_usize,
-                BigUint::from(self.admitted) << 1074_usize,
+                BigUint::from(self.total.count) << 1074_usize,
             )
         };
         if stat == HistogramStat::Frequency {
@@ -126,7 +170,7 @@ impl Masses {
     }
 
     pub(super) fn weight(&self, index: usize) -> Option<&BigUint> {
-        self.weights.as_ref().map(|w| &w.bins[index])
+        self.weights.as_ref().map(|w| &w[index])
     }
 
     pub(super) fn amount(
@@ -137,8 +181,8 @@ impl Masses {
         width: f64,
     ) -> Option<f64> {
         use HistogramStat::{Count, Density, Frequency, Percent, Probability};
-        if let Some(w) = &self.weights {
-            if matches!(stat, Probability | Percent | Density) && w.total == BigUint::ZERO {
+        if let Some(w) = &self.total.weight {
+            if matches!(stat, Probability | Percent | Density) && w.bits() == 0 {
                 return None;
             }
             if m.bits() == 0 {
@@ -147,15 +191,15 @@ impl Masses {
             let d = || units(width).ok().map(|v| v.into_parts().1);
             let (top, bottom) = match stat {
                 Count => (m.clone(), BigUint::from(1_u8) << 1074),
-                Probability => (m.clone(), w.total.clone()),
-                Percent => (m * 100_u8, w.total.clone()),
+                Probability => (m.clone(), w.clone()),
+                Percent => (m * 100_u8, w.clone()),
                 Frequency => (m.clone(), d()?),
-                Density => (m << 1074_usize, &w.total * d()?),
+                Density => (m << 1074_usize, w * d()?),
             };
             return signed_ratio(top.into(), bottom).ok();
         }
         let m = count as f64;
-        let n = self.admitted as f64;
+        let n = self.total.count as f64;
         let v = match stat {
             Count => m,
             Probability => m / n,
@@ -170,6 +214,26 @@ impl Masses {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_denominator_preserves_mass_below_one_ulp_of_the_total() -> Result<()> {
+        let mut population = Total::new(true);
+        let _ = population.add(Some(1.0))?;
+        let _ = population.add(Some(f64::EPSILON / 2.0))?;
+        let mut local = Masses::new(1, true)?;
+        local.add(0, Some(1.0))?;
+        local.normalize(Some(&population))?;
+
+        // The public denominator rounds to 1. Its exact value still matters
+        // when the local bin's mass is divided by it.
+        assert_eq!(local.denominator()?, DistributionMass::Weight(1.0));
+        assert_eq!(local.value(0, HistogramStat::Count, 1.), Some(1.0));
+        assert_eq!(
+            local.value(0, HistogramStat::Probability, 1.),
+            Some(1.0_f64.next_down())
+        );
+        Ok(())
+    }
+
     #[test]
     fn finite_edges_can_yield_a_subnormal_density_even_when_width_overflows() -> Result<()> {
         let bounds = (-1e308, 1e308);

@@ -1070,6 +1070,17 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
     }
 }
 impl PlotAdapter<'_, kind::Histogram> {
+    /// Read the bin sharing policy.
+    #[must_use]
+    pub fn get_bin_scope(&self) -> &lichtung_plot::stats::DistributionScope {
+        self.plot.get_bin_scope()
+    }
+    /// Read the normalization policy.
+    #[must_use]
+    pub fn get_normalization(&self) -> &lichtung_plot::stats::DistributionNormalization {
+        self.plot.get_normalization()
+    }
+
     /// Original height statistic, before accumulation.
     #[must_use]
     pub fn get_stat(&self) -> HistogramStat {
@@ -1095,6 +1106,8 @@ family_forward!(Density, clear_support());
 family_forward!(Density, boundary(boundary: lichtung_plot::stats::DensityBoundary));
 family_forward!(Density, support_norm(norm: lichtung_plot::stats::SupportNorm));
 family_forward!(Density, cumulative(enabled: bool));
+family_forward!(Histogram, bin_scope(scope: lichtung_plot::stats::DistributionScope));
+family_forward!(Histogram, normalization(policy: lichtung_plot::stats::DistributionNormalization));
 family_forward!(Density, grid_scope(scope: lichtung_plot::stats::DistributionScope));
 family_forward!(Density, normalization(policy: lichtung_plot::stats::DistributionNormalization));
 family_forward!(Qq,reference_line(line:QqLine));

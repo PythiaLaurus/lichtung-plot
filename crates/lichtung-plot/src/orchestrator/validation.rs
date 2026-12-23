@@ -727,6 +727,14 @@ impl PlotDescription {
                     "histogram: supplied bin heights cannot change their declared statistic".into(),
                 ));
             }
+            if self.payload.histogram_bin_scope != crate::stats::DistributionScope::Panel
+                || self.payload.distribution_normalization
+                    != crate::stats::DistributionNormalization::WithinGroup
+            {
+                return Err(Error::Data(
+                    "histogram: pooling requires sample observations".into(),
+                ));
+            }
             if self.histogram_bins_spec() != &HistogramBins::Auto
                 || self.histogram_composite_spec() != &HistogramComposite::HistogramOnly
             {

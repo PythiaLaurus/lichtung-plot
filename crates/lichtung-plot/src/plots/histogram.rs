@@ -28,6 +28,8 @@ use crate::plots::{distribution_units::Measure, HistogramGeometry};
 mod accumulate;
 mod mass;
 mod measure;
+mod population;
+pub(crate) use population::Plan;
 mod result;
 pub use result::HistogramResult;
 
@@ -180,14 +182,24 @@ impl HistogramSemantics {
         self.bins.len() as u128
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "preserve the original bin, KDE, rug and seed production order"
-    )]
     pub(crate) fn new(
         source: &crate::builder::PlotDescription,
         data: PlotData<'_, '_>,
         owner: &crate::theme::Theme,
+    ) -> Result<(Self, [(f64, f64); 2]), Error> {
+        let plan = Plan::train(source)?;
+        Self::with_plan(source, data, owner, plan.as_ref())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "preserve the original bin, KDE, rug and seed production order"
+    )]
+    pub(crate) fn with_plan(
+        source: &crate::builder::PlotDescription,
+        data: PlotData<'_, '_>,
+        owner: &crate::theme::Theme,
+        plan: Option<&Plan>,
     ) -> Result<(Self, [(f64, f64); 2]), Error> {
         data.validate_row_source()?;
         let curve_alpha = source
@@ -265,6 +277,8 @@ impl HistogramSemantics {
                 source.histogram_stat_spec(),
                 cumulative,
                 data.source_resources().captures_results() || pick_ids.is_some(),
+                plan.filter(|_| !values.is_empty())
+                    .map(|p| p.resolve(data.row_index(0))),
             )?;
             if let (Some(ids), Some(membership)) = (pick_ids, &prepared.contributions) {
                 // Consume the actual bin reducer's row partition, before display
@@ -308,6 +322,7 @@ impl HistogramSemantics {
                 &values,
                 range,
                 measure.as_deref(),
+                prepared.share,
             )?;
             kde_bandwidth = bandwidth;
             let bins = crate::data::source::collect_source(
@@ -678,6 +693,7 @@ fn project(
 
 #[derive(Debug)]
 struct PreparedHistogram {
+    share: Option<(f64, f64)>,
     edges: Vec<f64>,
     heights: Vec<f64>,
     contributions: Option<HistogramContributions>,
@@ -695,12 +711,19 @@ fn prepare_density_curve(
     values: &[f64],
     x_range: (f64, f64),
     measure: Option<&Measure>,
+    share: Option<(f64, f64)>,
 ) -> Result<(Option<Vec<KdePoint>>, Option<f64>), Error> {
     let HistogramComposite::KdeAndRug(kde) = chart.histogram_composite_spec() else {
         return Ok((None, None));
     };
     let mut actual_bandwidth = None;
     let curve = match kde {
+        HistogramKde::Internal if share.is_some_and(|(mass, _)| mass == 0.) => {
+            let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
+            crate::data::source::collect_source(
+                grid.into_iter().map(|x| Ok(KdePoint { x, y: 0. })),
+            )?
+        }
         HistogramKde::Internal => {
             let fit = super::kde::WidthFit::axis(chart, 0);
             // A zero mass still contributes a row to a bin and to the rug.
@@ -727,6 +750,7 @@ fn prepare_density_curve(
             let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
             let densities = crate::stats::distribution::probability::Distribution {
                 weights,
+                share,
                 ..Default::default()
             }
             .evaluate(sample, &grid, bandwidth, chart.density_kernel_spec())
@@ -780,6 +804,13 @@ fn supplied_rugs(input: &crate::plots::HistogramRugData) -> Result<Vec<RugSegmen
     }))
 }
 
+struct Reduction<'a> {
+    stat: HistogramStat,
+    cumulative: Cumulative,
+    capture: bool,
+    explicit: bool,
+    pool: Option<&'a mass::Total>,
+}
 fn prepare_histogram(
     values: &[f64],
     weights: Option<&[f64]>,
@@ -787,16 +818,21 @@ fn prepare_histogram(
     stat: HistogramStat,
     cumulative: Cumulative,
     capture: bool,
+    population: Option<population::Population<'_>>,
 ) -> Result<PreparedHistogram, Error> {
-    finish_histogram(
-        values,
-        weights,
-        prepare_edges(values, bins)?,
+    let edges = if let Some(part) = population {
+        crate::data::source::collect_source(part.edges.iter().copied().map(Ok))?
+    } else {
+        prepare_edges(values, bins)?
+    };
+    let reduction = Reduction {
         stat,
         cumulative,
         capture,
-        matches!(bins, HistogramBins::Edges(_)),
-    )
+        explicit: matches!(bins, HistogramBins::Edges(_)),
+        pool: population.map(|p| p.denominator),
+    };
+    finish_histogram(values, weights, edges, reduction)
 }
 
 fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error> {
@@ -1047,10 +1083,13 @@ fn finish_histogram(
     values: &[f64],
     weights: Option<&[f64]>,
     edges: Vec<f64>,
-    stat: HistogramStat,
-    cumulative: Cumulative,
-    capture: bool,
-    explicit: bool,
+    Reduction {
+        stat,
+        cumulative,
+        capture,
+        explicit,
+        pool,
+    }: Reduction<'_>,
 ) -> Result<PreparedHistogram, Error> {
     if !valid_edges(&edges) {
         return Err(Error::Data(
@@ -1093,12 +1132,12 @@ fn finish_histogram(
         }
     }
 
+    let share = mass.normalize(pool)?;
     if !mass.has_mass() && !matches!(stat, HistogramStat::Count | HistogramStat::Frequency) {
         return Err(Error::Data(
             "histogram: normalization requires positive mass inside the bin edges".into(),
         ));
     }
-    mass.denominator()?;
     let heights = if cumulative == Cumulative::Off {
         crate::data::source::collect_source(edges.windows(2).enumerate().map(|(i, edge)| {
             let width = edge[1] - edge[0];
@@ -1117,6 +1156,7 @@ fn finish_histogram(
     };
     let contributions = members.map(|members| HistogramContributions { mass, members });
     Ok(PreparedHistogram {
+        share,
         edges,
         heights,
         contributions,
@@ -1132,7 +1172,7 @@ mod tests {
         bins: &HistogramBins,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::prepare_histogram(values, None, bins, stat, Cumulative::Off, false)
+        super::prepare_histogram(values, None, bins, stat, Cumulative::Off, false, None)
     }
 
     fn finish_histogram(
@@ -1140,7 +1180,18 @@ mod tests {
         edges: Vec<f64>,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::finish_histogram(values, None, edges, stat, Cumulative::Off, false, false)
+        super::finish_histogram(
+            values,
+            None,
+            edges,
+            Reduction {
+                stat,
+                cumulative: Cumulative::Off,
+                capture: false,
+                explicit: false,
+                pool: None,
+            },
+        )
     }
 
     #[test]
@@ -1308,9 +1359,10 @@ mod tests {
             HistogramStat::Density,
             Cumulative::Off,
             true,
+            None,
         )?;
         let parts = result.contributions.unwrap();
-        assert_eq!(parts.mass.admitted, 4);
+        assert_eq!(parts.mass.total.count, 4);
         assert_eq!(parts.members, [vec![1], vec![2, 3, 4]]);
         assert_eq!(result.heights, [0.25, 0.25]);
         assert!(super::prepare_histogram(
@@ -1319,7 +1371,8 @@ mod tests {
             &fixed,
             HistogramStat::Probability,
             Cumulative::Off,
-            true
+            true,
+            None
         )
         .is_err());
         assert!(super::prepare_histogram(
@@ -1328,7 +1381,8 @@ mod tests {
             &fixed,
             HistogramStat::Count,
             Cumulative::Off,
-            false
+            false,
+            None
         )
         .is_err());
         Ok(())

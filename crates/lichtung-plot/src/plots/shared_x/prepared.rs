@@ -910,6 +910,7 @@ pub(crate) fn prepare_registered(
         // Train before preparing any panel, so even stateful width selectors
         // are called once per observed group within this facet occurrence.
         let density = crate::plots::density::Plan::train(source, None)?;
+        let histogram = crate::plots::histogram::Plan::train(source)?;
         let interaction_parent = (source.kind() == PlotKind::Interaction)
             .then(|| crate::data::observed_source_collectives(source, "interaction"))
             .transpose()?;
@@ -1095,10 +1096,11 @@ pub(crate) fn prepare_registered(
                     }
                 }
                 PlotKind::Histogram => {
-                    let (marks, ranges) = crate::plots::histogram::HistogramSemantics::new(
+                    let (marks, ranges) = crate::plots::histogram::HistogramSemantics::with_plan(
                         source,
                         data,
                         &panel.appearance,
+                        histogram.as_ref(),
                     )?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
                     PreparedFamily::Histogram(marks)

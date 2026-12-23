@@ -2803,6 +2803,19 @@ zero-weight observations. The internal KDE uses the admitted positive
 weights for both bandwidth and density, with the same estimator as Density.
 The supplied KDE keeps its own domain, values and membership.
 
+Sample histograms share automatic bin edges within a panel by default.
+`bin_scope` may select individual groups, the entire plot, or the groups
+that agree on chosen facet and grouping keys. Train the edges once from
+the original values in that population. Explicit edges take precedence.
+`normalization` independently selects the mass D of the current group
+(default), the panel, the plot, or groups matching chosen dimensions.
+Exclude observations outside explicit edges from every denominator. The
+unscaled count and frequency fields are independent of the normalization.
+An internal KDE uses the same population share W/D as the histogram, with
+W the local admitted mass. A zero contribution to a positive population
+requires no fit. Each supplied KDE retains its original ordinate.
+Supplied bin geometry cannot train shared bins or denominators.
+
 Histogram accumulation is opt-in. `Cumulative::Forward` includes the current
 bin and all preceding bins in the original coordinate. `Reverse` includes
 the current bin and all following bins. Both directions leave bin members,

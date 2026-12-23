@@ -113,6 +113,15 @@ an integer without them and `None` for supplied geometry. Zero-weight rows
 still affect automatic edges and appear in the rug. Only admitted rows of
 positive weight enter the internal density estimate.
 
+`.bin_scope("panel")` estimates edges within each panel, the default.
+Use `"plot"` for one set of edges, or `.bin_scope(by=["site"])` to train
+separate edges at each site across all sampling periods. The normalization
+is independent: `.normalization("pooled")` divides probabilities by the
+admitted mass across the plot; `.normalization(by=["period"])` uses all
+sites in the same period. `"within_group"` is the default, and
+`"within_panel"` pools within a panel. `get_bin_scope()` and
+`get_normalization()` return the selected name or dimension tuple.
+
 Use `.cumulative(True)` to include each bin and the bins to its left, or
 `.cumulative("reverse")` to include the bin and those to its right. A display
 axis reversal leaves these sums unchanged. `.cumulative(False)` restores

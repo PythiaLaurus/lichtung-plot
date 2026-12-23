@@ -3264,6 +3264,18 @@ class _KernelDensity(_Handle):
 class _DistributionSamples(_Handle):
     __slots__ = ()
 
+    def normalization(
+        self: _H, scope: Literal["within_group", "within_panel", "pooled"] | None = None, *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> _H:
+        """Choose the mass used to normalize probabilities and densities."""
+        self._owner.distribution_normalization(scope, by)
+        return self
+
+    def get_normalization(self) -> Literal["within_group", "within_panel", "pooled"] | tuple[GroupDimension | str, ...]:
+        """Return the denominator rule or the ordered grouping dimensions."""
+        return self._owner.get_distribution_normalization()
+
     def weights(self: _H, values: _NumericInput | None) -> _H:
         """Assign nonnegative mass. None restores equal weights."""
         self._owner.distribution_weights(values)
@@ -3316,6 +3328,18 @@ class Histogram(
     def stat(self, stat: Literal["count", "frequency", "probability", "percent", "density"]) -> Histogram:
         self._owner.stat(stat)
         return self
+
+    def bin_scope(
+        self, scope: Literal["group", "panel", "plot"] | None = None, *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> Histogram:
+        """Train bin boundaries from the selected population."""
+        self._owner.distribution_scope(scope, by)
+        return self
+
+    def get_bin_scope(self) -> Literal["group", "panel", "plot"] | tuple[GroupDimension | str, ...]:
+        """Return the chosen scope or the ordered grouping dimensions."""
+        return self._owner.get_distribution_scope()
 
     def get_stat(self) -> Literal["count", "frequency", "probability", "percent", "density"]:
         """Return the original statistic before accumulation."""
@@ -3374,24 +3398,12 @@ class Density(
         by: Sequence[GroupDimension | str] | None = None,
     ) -> Density:
         """Share evaluation points among groups with matching keys, retaining each fit."""
-        self._owner.density_grid_scope(scope, by)
+        self._owner.distribution_scope(scope, by)
         return self
 
     def get_grid_scope(self) -> Literal["group", "panel", "plot"] | tuple[GroupDimension | str, ...]:
         """Return the chosen scope or the ordered grouping dimensions."""
-        return self._owner.get_density_grid_scope()
-
-    def normalization(
-        self, scope: Literal["within_group", "within_panel", "pooled"] | None = None, *,
-        by: Sequence[GroupDimension | str] | None = None,
-    ) -> Density:
-        """Choose the mass used to normalize each group's density and integral."""
-        self._owner.density_normalization(scope, by)
-        return self
-
-    def get_normalization(self) -> Literal["within_group", "within_panel", "pooled"] | tuple[GroupDimension | str, ...]:
-        """Return the denominator rule or the ordered grouping dimensions."""
-        return self._owner.get_density_normalization()
+        return self._owner.get_distribution_scope()
 
     def get_grid(self) -> _native.EvaluationGrid | None:
         """Return the original explicit grid, if any."""
@@ -4469,6 +4481,8 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    bin_scope: Literal["group", "panel", "plot"] = "panel",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
@@ -4509,6 +4523,8 @@ def histogram(
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
+    bin_scope: Literal["group", "panel", "plot"] = "panel",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
@@ -4522,6 +4538,7 @@ def histogram(
     ))
     if weights is not None:
         plot.weights(weights)
+    plot.bin_scope(bin_scope).normalization(normalization)
     return plot.cumulative(cumulative).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 

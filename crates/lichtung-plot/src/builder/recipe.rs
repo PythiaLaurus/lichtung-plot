@@ -464,6 +464,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<DensityBoundary>("density_boundary"),
     grammar::optional::<SupportNorm>("density_support_norm"),
     grammar::optional::<DistributionScope>("density_grid_scope"),
+    grammar::optional::<DistributionScope>("histogram_bin_scope"),
+    grammar::optional::<DistributionNormalization>("histogram_normalization"),
     grammar::optional::<DistributionNormalization>("density_normalization"),
     grammar::optional::<bool>("density_cumulative"),
     grammar::optional::<QqLine>("qq_line"),
@@ -787,11 +789,20 @@ impl Blueprint {
         let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
         let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
         let density_adjust = field(fields, "density_adjust", Some(1.0))?;
+        let histogram_bin_scope = field(
+            fields,
+            "histogram_bin_scope",
+            Some(DistributionScope::Panel),
+        )?;
         let density_grid_scope =
             field(fields, "density_grid_scope", Some(DistributionScope::Group))?;
-        let density_normalization = field(
+        let distribution_normalization = field(
             fields,
-            "density_normalization",
+            if kind == PlotKind::Histogram {
+                "histogram_normalization"
+            } else {
+                "density_normalization"
+            },
             Some(DistributionNormalization::WithinGroup),
         )?;
         let density_domain = DensityDomain {
@@ -995,7 +1006,8 @@ impl Blueprint {
                 payload.density_bandwidth = density_bandwidth;
                 payload.density_adjust = density_adjust;
                 payload.density_grid_scope = density_grid_scope;
-                payload.density_normalization = density_normalization;
+                payload.distribution_normalization = distribution_normalization;
+                payload.histogram_bin_scope = histogram_bin_scope;
                 payload.density_domain = density_domain;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
@@ -2091,6 +2103,12 @@ impl PlotDescription {
             &payload.histogram_cumulative,
             &crate::stats::Cumulative::Off,
         );
+        authored(
+            &mut fields,
+            "histogram_bin_scope",
+            &payload.histogram_bin_scope,
+            &DistributionScope::Panel,
+        );
         if let Some(value) = payload.histogram_stat {
             fields.insert("histogram_stat", value.encode());
         }
@@ -2119,8 +2137,12 @@ impl PlotDescription {
         );
         authored(
             &mut fields,
-            "density_normalization",
-            &payload.density_normalization,
+            if self.kind() == PlotKind::Histogram {
+                "histogram_normalization"
+            } else {
+                "density_normalization"
+            },
+            &payload.distribution_normalization,
             &DistributionNormalization::WithinGroup,
         );
         let domain = payload.density_domain;

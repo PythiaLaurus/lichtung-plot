@@ -155,6 +155,11 @@ print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 `Density` 的单位为 1/ms，`Percent` 用百分数表示质量份额。
 用 `get_weights()` 借用绑定列，`clear_weights()` 恢复等权。
 
+按站点和时段分面时，`.bin_scope(DistributionScope::by(["site"])?)` 每站定一套箱界。
+使用 `HistogramStat::Probability` 时，加上 `.normalization(DistributionNormalization::Pooled)`
+可读出每箱占全图入箱质量的比例。ndarray 和 Polars 使用相同声明；
+按角色指定分面行变量时可用 `GroupDimension::FacetRow`。
+
 `Cumulative::Forward` 和 `Cumulative::Reverse` 分别从两端开始累计，都包含本箱。
 例如，`.stat(HistogramStat::Frequency).cumulative(Cumulative::Reverse)`
 给出每箱到右端的质量。`get_stat()` 读回 `Frequency`，结果几何记录 `Count`。

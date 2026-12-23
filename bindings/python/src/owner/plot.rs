@@ -3376,7 +3376,7 @@ owner_api! {
             None=>Ok(None),
             Some(core::AnnotationValues::Numeric(native))=>Ok(Some(Py::new(py,values::data::PyNumericValues{native})?.into_any())),
             Some(core::AnnotationValues::Text(native))=>Ok(Some(Py::new(py,values::data::PyTextValues{native})?.into_any())),
-            _=>Err(PyTypeError::new_err("unsupported heatmap annotation source")),
+            _ => Err(PyTypeError::new_err("unsupported heatmap annotation source")),
         }
     }
 
@@ -3469,29 +3469,33 @@ owner_api! {
         })
     }
 
-    fn get_density_grid_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    fn get_distribution_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         use core::stats::DistributionScope as Scope;
         let native = native_snapshot(self.native.as_ref())?;
-        let NativePlot::Density(config) = native.as_ref() else {
-            return Err(PyTypeError::new_err("grid scope requires a Density"));
+        let scope = match native.as_ref() {
+            NativePlot::Density(config) => config.native.get_grid_scope(),
+            NativePlot::Histogram(config) => config.native.get_bin_scope(),
+            _ => return Err(PyTypeError::new_err("scope requires a sample distribution")),
         };
-        let name = match config.native.get_grid_scope() {
+        let name = match scope {
             Scope::Group => "group",
             Scope::Panel => "panel",
             Scope::Plot => "plot",
             Scope::By(by) => return Ok(values::data::access::dimension_tuple(py, by.dimensions())?.into_any().unbind()),
-            _ => return Err(PyValueError::new_err("unsupported grid scope")),
+            _ => return Err(PyValueError::new_err("unsupported distribution scope")),
         };
         Ok(PyString::new(py, name).into_any().unbind())
     }
 
-    fn get_density_normalization(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    fn get_distribution_normalization(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         use core::stats::DistributionNormalization as Norm;
         let native = native_snapshot(self.native.as_ref())?;
-        let NativePlot::Density(config) = native.as_ref() else {
-            return Err(PyTypeError::new_err("normalization requires a Density"));
+        let policy = match native.as_ref() {
+            NativePlot::Density(config) => config.native.get_normalization(),
+            NativePlot::Histogram(config) => config.native.get_normalization(),
+            _ => return Err(PyTypeError::new_err("normalization requires a sample distribution")),
         };
-        let name = match config.native.get_normalization() {
+        let name = match policy {
             Norm::WithinGroup => "within_group",
             Norm::WithinPanel => "within_panel",
             Norm::Pooled => "pooled",
@@ -3502,31 +3506,34 @@ owner_api! {
     }
 
     #[pyo3(signature = (scope, by))]
-    fn density_grid_scope(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    fn distribution_scope(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         use core::stats::DistributionScope as Scope;
         Self::update(slf, |native| {
-            let NativePlot::Density(mut config) = native else {
-                return Err(PyTypeError::new_err("grid scope requires a Density"));
-            };
             let policy = match (scope, by) {
                 (Some("group"), None) => Scope::Group,
                 (Some("panel"), None) => Scope::Panel,
                 (Some("plot"), None) => Scope::Plot,
                 (None, Some(by)) => Scope::by(values::data::access::group_dimensions(by)?).map_err(crate::native_error)?,
-                _ => return Err(PyValueError::new_err("grid_scope requires group, panel, plot, or by alone")),
+                _ => return Err(PyValueError::new_err("distribution scope requires group, panel, plot, or by alone")),
             };
-            config.native = config.native.grid_scope(policy);
-            Ok(NativePlot::Density(config))
+            match native {
+                NativePlot::Density(mut config) => {
+                    config.native = config.native.grid_scope(policy);
+                    Ok(NativePlot::Density(config))
+                }
+                NativePlot::Histogram(mut config) => {
+                    config.native = config.native.bin_scope(policy);
+                    Ok(NativePlot::Histogram(config))
+                }
+                _ => Err(PyTypeError::new_err("scope requires a sample distribution")),
+            }
         })
     }
 
     #[pyo3(signature = (scope, by))]
-    fn density_normalization(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    fn distribution_normalization(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         use core::stats::DistributionNormalization as Norm;
         Self::update(slf, |native| {
-            let NativePlot::Density(mut config) = native else {
-                return Err(PyTypeError::new_err("normalization requires a Density"));
-            };
             let policy = match (scope, by) {
                 (Some("within_group"), None) => Norm::WithinGroup,
                 (Some("within_panel"), None) => Norm::WithinPanel,
@@ -3534,8 +3541,17 @@ owner_api! {
                 (None, Some(by)) => Norm::by(values::data::access::group_dimensions(by)?).map_err(crate::native_error)?,
                 _ => return Err(PyValueError::new_err("normalization requires within_group, within_panel, pooled, or by alone")),
             };
-            config.native = config.native.normalization(policy);
-            Ok(NativePlot::Density(config))
+            match native {
+                NativePlot::Density(mut config) => {
+                    config.native = config.native.normalization(policy);
+                    Ok(NativePlot::Density(config))
+                }
+                NativePlot::Histogram(mut config) => {
+                    config.native = config.native.normalization(policy);
+                    Ok(NativePlot::Histogram(config))
+                }
+                _ => Err(PyTypeError::new_err("normalization requires a sample distribution")),
+            }
         })
     }
 
@@ -4503,7 +4519,7 @@ owner_api! {
             ($native:expr,[$($kind:ident),+],$getter:ident)=>{
                 match $native {
                     $(NativePlot::$kind(config)=>Ok(values::policy::PyColorRange{native:config.native.$getter()})),+,
-                    _=>Err(PyTypeError::new_err("this family has no continuous color scale")),
+                    _ => Err(PyTypeError::new_err("this family has no continuous color scale")),
                 }
             }
         }
@@ -4568,15 +4584,15 @@ owner_api! {
     fn get_sample_weights(&self,py:Python<'_>)->PyResult<Option<Py<PyAny>>>{
         let native=native_snapshot(self.native.as_ref())?;
         let weights=match native.as_ref(){
-            NativePlot::Bar(config)=>config.native.get_weights(),
-            NativePlot::HorizontalBar(config)=>config.native.get_weights(),
-            _=>return Err(PyTypeError::new_err("sample weights require an ordinary bar plot")),
+            NativePlot::Bar(config) => config.native.get_weights(),
+            NativePlot::HorizontalBar(config) => config.native.get_weights(),
+            _ => return Err(PyTypeError::new_err("sample weights require an ordinary bar plot")),
         };
         match weights{
             None=>Ok(None),
             Some(core::stats::FitWeights::Frequency(w))=>Ok(Some(Py::new(py,values::data::PyIntegerValues{native:w.clone()})?.into_any())),
             Some(core::stats::FitWeights::Numeric(w))=>Ok(Some(Py::new(py,values::data::PyNumericValues{native:w.clone()})?.into_any())),
-            _=>Err(PyTypeError::new_err("unsupported weight type")),
+            _ => Err(PyTypeError::new_err("unsupported weight type")),
         }
     }
     fn statistic(slf: &Bound<'_, Self>, statistic: &Bound<'_, PyAny>) -> PyResult<()> {
