@@ -1458,8 +1458,8 @@ impl PlotDescription {
 
     /// Requested standalone density kernel.
     #[must_use]
-    pub(crate) fn density_kernel_spec(&self) -> Kernel {
-        self.payload.density_kernel
+    pub(crate) fn density_kernel_spec(&self) -> &Kernel {
+        &self.payload.density_kernel
     }
 
     /// Requested standalone density bandwidth policy.

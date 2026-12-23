@@ -3090,10 +3090,10 @@ impl Plot<crate::kind::Density> {
         self.description.payload.density_domain.cumulative
     }
 
-    /// Select the built-in one-dimensional density kernel.
+    /// Select a one-dimensional kernel or an author-supplied shape.
     #[must_use]
-    pub fn kernel(mut self, kernel: Kernel) -> Self {
-        self.description.payload_mut().density_kernel = kernel;
+    pub fn kernel(mut self, kernel: impl Into<Kernel>) -> Self {
+        self.description.payload_mut().density_kernel = kernel.into();
         self
     }
 
@@ -3113,7 +3113,7 @@ impl Plot<crate::kind::Density> {
 
     /// Read the configured density kernel.
     #[must_use]
-    pub fn get_kernel(&self) -> Kernel {
+    pub fn get_kernel(&self) -> &Kernel {
         self.description.density_kernel_spec()
     }
 

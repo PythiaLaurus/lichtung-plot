@@ -3398,7 +3398,11 @@ owner_api! {
         let NativePlot::Density(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("density kernel requires a Density"));
         };
-        values::kernel_object(py, config.native.get_kernel())
+        values::kernel_config(
+            py,
+            config.native.get_kernel(),
+            self.roots.for_slot(&CallbackSlot::Kernel),
+        )
     }
 
     fn get_bandwidth(&self, py: Python<'_>) -> PyResult<values::PyBandwidth> {
@@ -4643,14 +4647,18 @@ owner_api! {
         })
     }
 
-    fn kernel(slf: &Bound<'_, Self>, kernel: &str) -> PyResult<()> {
-        let kernel = policy::kernel(kernel)?;
-        Self::update(slf, |native| {
-            let NativePlot::Density(mut config) = native else {
+    fn kernel(slf: &Bound<'_, Self>, kernel: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            let (kernel, roots) = if let Ok(f) = kernel.extract::<PyRef<'_, values::PyKernelFunction>>() {
+                f.snapshot(kernel.py())?
+            } else {
+                (policy::kernel(kernel.extract()?)?, Vec::new())
+            };
+            let NativePlot::Density(mut config) = native.clone() else {
                 return Err(PyTypeError::new_err("density kernel requires a Density"));
             };
             config.native = config.native.kernel(kernel);
-            Ok(NativePlot::Density(config))
+            Ok((CallbackSlot::Kernel, roots, NativePlot::Density(config)))
         })
     }
 

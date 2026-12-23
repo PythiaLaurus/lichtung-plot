@@ -66,9 +66,9 @@ impl DensityResult {
     pub fn denominator(&self) -> Option<&DistributionMass> {
         self.0.denominator.as_ref()
     }
-    /// The actual built-in kernel used to evaluate the curve.
-    pub const fn kernel(&self) -> Kernel {
-        self.1
+    /// The kernel used to evaluate the curve.
+    pub const fn kernel(&self) -> &Kernel {
+        &self.1
     }
     /// The first and last evaluated coordinates, independent of clipping.
     pub fn support(&self) -> (f64, f64) {
@@ -254,7 +254,6 @@ impl DensityResult {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct DensityValues<'a> {
     pub(crate) measure: Option<&'a crate::plots::distribution_units::Measure>,
     pub(crate) name: &'a str,
@@ -315,7 +314,7 @@ impl super::PreparedDensity {
                         .as_deref()
                         .zip(self.probability_unit.as_ref()),
                     bandwidth: capture.bandwidth,
-                    kernel: capture.kernel,
+                    kernel: capture.kernel.clone(),
                     denominator: capture.denominator.count,
                     weight_sum: capture.denominator.weight,
                     display: None,

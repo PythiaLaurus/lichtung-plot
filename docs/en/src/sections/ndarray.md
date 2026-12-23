@@ -107,6 +107,9 @@ Sample `Density` forwards `.kernel(Kernel)`, `.bandwidth(Bandwidth)` and
 readback. Built-in kernels are Gaussian, Epanechnikov, Triangular and Uniform;
 bandwidth policies are Scott, Silverman and `Absolute(h)` in source units.
 
+Use `.kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))`
+to supply a triangular shape. `get_kernel()` borrows the declaration.
+
 Pass `.bandwidth(Bandwidth::function(|_| Ok(2.0)))` to supply a rule
 in input units. The callback receives the same `SampleView` as in the core.
 

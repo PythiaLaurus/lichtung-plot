@@ -151,6 +151,11 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 `Bandwidth.absolute(h)`。显式绝对带宽允许单点或常数样本组；`stat_result()` 和
 冻结结果报告实际使用的核与带宽。
 
+`from lichtung_plot.stats import Kernel` 后，可用
+`k = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))` 定义三角核。
+`density(value=[0.], kernel=k, bandwidth=2.)` 在 `x=0` 处的密度为 0.5。
+`get_kernel()` 读回声明及其 `shape` 函数，结果的 `kernel` 为 `Kernel.FUNCTION`。
+
 `density(value=[0.], bandwidth=lambda g: 2.0)` 的函数按输入单位给出绝对带宽。
 样本有变异时，用 `Bandwidth.factor_function(lambda g: 0.5)` 取样本标准差的一半。
 函数能读取组内正质量观测的原值以及对齐的 `slots`、`row_ids` 和 `weights`。

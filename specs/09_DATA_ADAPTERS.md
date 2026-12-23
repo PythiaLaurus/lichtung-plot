@@ -489,6 +489,17 @@ Both Rust adapters and Python forward standalone Density `.kernel(Kernel)`,
 `kernel`, `bandwidth` and `adjust` on the `density` constructor; `bandwidth`
 accepts `"scott"`, `"silverman"`, a positive absolute width, or `Bandwidth`.
 
+Rust and both adapters accept `.kernel(Kernel::function(k).support((a,b)))`.
+The optional `integral`, `cdf`, `tolerance(atol, rtol)` and `max_evals`
+methods describe the law and quadrature. Python accepts
+`Kernel.function(k, support=(a,b), integral=..., cdf=..., atol=..., rtol=..., max_evals=...)`.
+Only the shape is required. Python `get_kernel()` returns the configured
+enum or a `KernelFunction` with the original `shape` and `cdf` callables.
+`DensityResult.kernel` identifies a custom law as `Kernel.FUNCTION` without
+keeping its Python functions alive. Rust `get_kernel()` and `kernel()` on
+the result borrow the declaration. Full recipes reject callable kernels at
+`density_kernel`; style recipes leave kernel selection alone.
+
 Both Rust adapters forward `support(lower,upper)`, `clear_support()`,
 `boundary(DensityBoundary)`, `support_norm(SupportNorm)` and `cumulative(bool)`.
 Python accepts the corresponding `support=(lower,upper)`, `boundary`,

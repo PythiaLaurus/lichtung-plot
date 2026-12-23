@@ -38,7 +38,7 @@ fn measured_sample_columns_retain_keys_and_estimator_units(
         .x_target_unit("ms")?
         .into_parts();
     let density = Density::from_parts(plot, metadata).stat_result()?;
-    assert_eq!(density.kernel(), Kernel::Triangular);
+    assert_eq!(density.kernel(), &Kernel::Triangular);
     assert_eq!(density.bandwidth(), Some(750.));
     assert_eq!(density.bandwidth_unit(), Some(&Unit::parse("ms")?));
     let summary = Boxplot::from_data(&frame, "group", seconds()?)?

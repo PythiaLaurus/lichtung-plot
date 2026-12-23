@@ -213,6 +213,26 @@ fn call<'py>(callback: &Bound<'py, PyAny>, view: &SampleView<'_>) -> PyResult<Bo
     },))
 }
 
+pub(crate) fn kernel_function(
+    callback: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut CallbackRoots,
+) -> PyResult<
+    impl Fn(f64) -> lichtung_plot::Result<f64> + Send + Sync + std::panic::RefUnwindSafe + 'static,
+> {
+    let (target, pins) = gc::holder(callback.py(), callback)?;
+    roots.extend(pins);
+    let target = std::panic::AssertUnwindSafe(target);
+    Ok(move |x| {
+        invoke(
+            &target,
+            CallbackKind::Kernel,
+            CallbackSite::kernel(role, x),
+            |_, cb| numeric_argument(&cb.call1((x,))?),
+        )
+    })
+}
+
 pub(crate) fn bandwidth_function(
     callback: &Bound<'_, PyAny>,
     factor: bool,

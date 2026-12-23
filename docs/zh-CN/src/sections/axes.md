@@ -182,6 +182,12 @@ fn main() -> lichtung_plot::Result<()> {
 `get_adjust()` 读取配置；科学结果和冻结的 `render_with_results()` 条目保留实际
 使用的核与带宽。其他产出密度的图种保持 Gaussian 与 Scott 默认。
 
+`Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.))` 定义三角核。
+这里的支撑取标准化偏移量 `u = (x − 样本值) / h`；省略支撑时在全实线上求积。
+形状值必须有限且非负。已知面积时可以加 `.integral(1.)`，也可用 `.cdf(f)`
+提供归一后的累计概率。数值积分默认采用 `.tolerance(1e-11, 1e-9)`，
+每次积分最多求值 16,384 次；达到上限仍未收敛会报错。
+
 `Bandwidth::function(|_| Ok(2.0))` 为每组选取两个输入单位的带宽，也可用于单点组。
 `Bandwidth::factor_function(|_| Ok(0.5))` 取样本标准差的一半，要求组内有变异。
 两种函数都接收按原序排列的正质量观测 `SampleView`。在函数内可用

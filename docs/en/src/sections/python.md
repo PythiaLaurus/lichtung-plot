@@ -182,6 +182,12 @@ positive absolute width in source units, or `Bandwidth.absolute(h)`. Explicit
 absolute bandwidth allows a singleton or constant group; `stat_result()` and
 frozen results report the actual kernel and bandwidth.
 
+After `from lichtung_plot.stats import Kernel`, define a triangular shape
+with `k = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))`.
+`density(value=[0.], kernel=k, bandwidth=2.)` has density 0.5 at `x=0`.
+`get_kernel()` returns the declaration including `shape`. The result
+identifies the kernel as `Kernel.FUNCTION`.
+
 With `density(value=[0.], bandwidth=lambda g: 2.0)`, the callable returns
 a width in input units. Use `Bandwidth.factor_function(lambda g: 0.5)`
 for half the sample standard deviation on data with nonzero spread.

@@ -112,6 +112,14 @@ positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
 `.bandwidth` and frozen results retain the actual computation; an explicit
 positive absolute bandwidth allows singleton and constant samples.
 
+`Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))` declares a
+triangular shape on standardized offsets. Omit `support` for the real line.
+Optional keywords are `integral` (positive area), `cdf` (normalized cumulative
+probability), `atol=1e-11`, `rtol=1e-9`, and `max_evals=16384` per integral.
+Read `.get_kernel().shape` and `.cdf` on a custom `KernelFunction`.
+`DensityResult.kernel` reports `Kernel.FUNCTION` for such a law. A full
+recipe requires a built-in kernel.
+
 `bandwidth=lambda g: 2.0` and `Bandwidth.function(f)` choose an absolute
 width in input units. `Bandwidth.factor_function(f)` returns a multiplier
 of the sample standard deviation. `adjust` applies afterwards. Each

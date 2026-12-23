@@ -78,7 +78,7 @@ from .style import (
 from ._panel_options import prepare as _prepare_panel_options
 from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
-from .stats import Bandwidth, Kernel, SampleView, Stat
+from .stats import Bandwidth, Kernel, KernelFunction, SampleView, Stat
 from ._native import (
     AxisInterval,
     AxisRef,
@@ -380,7 +380,7 @@ _BarStatistic: TypeAlias = (
     | Callable[[SampleView], float]
 )
 _KernelName: TypeAlias = Literal["gaussian", "epanechnikov", "triangular", "uniform"]
-_KernelInput: TypeAlias = _KernelName | Kernel
+_KernelInput: TypeAlias = _KernelName | Kernel | KernelFunction
 _BandwidthInput: TypeAlias = Literal["scott", "silverman"] | float | Bandwidth | Callable[[SampleView], float]
 _EstimateStatus: TypeAlias = Literal["estimated"] | Literal["not_estimable"]
 _StatusMapping: TypeAlias = (
@@ -3370,7 +3370,7 @@ class Density(
         return self._owner.get_density_cumulative()
 
     def kernel(self, kernel: _KernelInput) -> Density:
-        """Select the built-in kernel used to evaluate the density."""
+        """Select a built-in or custom kernel for the density."""
         name = kernel.value if isinstance(kernel, Kernel) else kernel
         self._owner.kernel(name)
         return self
@@ -3385,7 +3385,7 @@ class Density(
         self._owner.adjust(adjust)
         return self
 
-    def get_kernel(self) -> Kernel:
+    def get_kernel(self) -> Kernel | KernelFunction:
         """Read the configured density kernel without fitting."""
         return self._owner.get_kernel()
 

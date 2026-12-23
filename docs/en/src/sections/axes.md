@@ -203,6 +203,14 @@ declarations with `get_kernel()`, `get_bandwidth()` and `get_adjust()`;
 scientific results and frozen `render_with_results()` entries retain the actual
 kernel and bandwidth. Other density-producing plots keep Gaussian Scott defaults.
 
+`Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.))` defines a
+triangular kernel. These limits apply to the standardized offset
+`u = (x − sample) / h`. Omit them to integrate on the whole real line.
+Shapes must be finite and nonnegative. Supply `.integral(1.)` for a known
+area or `.cdf(f)` for a normalized cumulative probability. The default
+`.tolerance(1e-11, 1e-9)` allows 16,384 evaluations per integral. Failure
+to converge within this limit raises an error.
+
 `Bandwidth::function(|_| Ok(2.0))` selects two input units per group,
 including singleton groups. `Bandwidth::factor_function(|_| Ok(0.5))`
 selects half the sample standard deviation and requires nonzero spread.

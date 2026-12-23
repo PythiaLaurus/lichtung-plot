@@ -1081,7 +1081,6 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
 family_forward!(Histogram, bins(bins: HistogramBins));
 family_forward!(Histogram, stat(stat: HistogramStat));
 family_forward!(Histogram, composite(composite: HistogramComposite));
-family_forward!(Density, kernel(kernel: Kernel));
 family_forward!(Density, bandwidth(bandwidth: Bandwidth));
 family_forward!(Density, adjust(adjust: f64));
 family_forward!(Density, support(lower: f64, upper: f64));
@@ -1138,9 +1137,16 @@ impl PlotAdapter<'_, kind::Density> {
         self.plot.get_cumulative()
     }
 
+    /// Select the kernel for the standalone density.
+    #[must_use]
+    pub fn kernel(mut self, kernel: impl Into<Kernel>) -> Self {
+        self.plot = self.plot.kernel(kernel);
+        self
+    }
+
     /// Read the configured standalone density kernel.
     #[must_use]
-    pub fn get_kernel(&self) -> Kernel {
+    pub fn get_kernel(&self) -> &Kernel {
         self.plot.get_kernel()
     }
 

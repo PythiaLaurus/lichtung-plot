@@ -115,6 +115,9 @@ Raincloud 的 `geometry` 接收摘要（`category`、`q1`、`median`、`q3`）�
 Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silverman 及按源
 单位给出的 `Absolute(h)`。
 
+用 `.kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))`
+传入自定义三角核。`get_kernel()` 借用原声明。
+
 用 `.bandwidth(Bandwidth::function(|_| Ok(2.0)))` 按输入单位指定带宽。
 函数接收与核心相同的 `SampleView`。
 

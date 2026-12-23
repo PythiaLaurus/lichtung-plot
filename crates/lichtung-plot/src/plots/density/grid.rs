@@ -22,7 +22,7 @@ pub(super) fn density_grid(
     low: f64,
     high: f64,
     bandwidth: f64,
-    kernel: Kernel,
+    kernel: &Kernel,
 ) -> Result<Vec<f64>> {
     shared_grid(std::iter::once((samples, bandwidth)), low, high, kernel)
 }
@@ -31,7 +31,7 @@ pub(super) fn shared_grid<'a>(
     groups: impl Iterator<Item = (&'a [f64], f64)> + Clone,
     low: f64,
     high: f64,
-    kernel: Kernel,
+    kernel: &Kernel,
 ) -> Result<Vec<f64>> {
     let Some(bandwidth) = groups.clone().map(|(_, h)| h).min_by(f64::total_cmp) else {
         // A zero-mass grid class has no width to estimate.
@@ -81,17 +81,26 @@ fn occupied<'a>(
     groups: impl Iterator<Item = (&'a [f64], f64)>,
     low: f64,
     high: f64,
-    kernel: Kernel,
+    kernel: &Kernel,
 ) -> Result<Vec<Region>> {
     let mut regions = Vec::new();
+    // exp(-40²/2) underflows to zero; a custom law may have heavier tails.
+    let radius = match kernel {
+        Kernel::Gaussian => 40.,
+        Kernel::Function(f) => {
+            f.validate()?;
+            let Some((a, b)) = f.get_support() else {
+                return Err(Error::Data(
+                    "an unbounded custom kernel needs explicit evaluation points on a sparse grid"
+                        .into(),
+                ));
+            };
+            a.abs().max(b.abs()).max(SUPPORT_BANDWIDTHS)
+        }
+        Kernel::Triangular | Kernel::Epanechnikov | Kernel::Uniform => SUPPORT_BANDWIDTHS,
+    };
     for (samples, width) in groups {
-        // exp(-40²/2) underflows to zero. Compact kernels already vanish
-        // at the usual three-bandwidth padding.
-        let pad = if kernel == Kernel::Gaussian {
-            40.
-        } else {
-            SUPPORT_BANDWIDTHS
-        } * width;
+        let pad = radius * width;
         if regions.capacity() - regions.len() < samples.len() {
             let additional = samples.len().max(regions.len());
             reserve_source(&mut regions, additional)?;
@@ -209,10 +218,10 @@ mod tests {
         let narrow = [0.];
         let groups = std::iter::once((broad.as_slice(), 1.))
             .chain(std::iter::repeat_n((narrow.as_slice(), 0.0001), 200));
-        let grid = shared_grid(groups, -5., 5., Kernel::Gaussian)?;
+        let grid = shared_grid(groups, -5., 5., &Kernel::Gaussian)?;
         for (samples, h) in [(broad.as_slice(), 1.), (narrow.as_slice(), 0.0001)] {
             let curve =
-                crate::stats::distribution::density_kde(samples, &grid, h, Kernel::Gaussian)?;
+                crate::stats::distribution::density_kde(samples, &grid, h, &Kernel::Gaussian)?;
             let integral: f64 = grid
                 .windows(2)
                 .zip(curve.windows(2))

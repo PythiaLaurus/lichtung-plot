@@ -1452,7 +1452,7 @@ impl SharedPayload {
         self.histogram_stat = src.histogram_stat;
         self.histogram_composite
             .clone_from(&src.histogram_composite);
-        self.density_kernel = src.density_kernel;
+        self.density_kernel.clone_from(&src.density_kernel);
         self.density_bandwidth.clone_from(&src.density_bandwidth);
         self.density_adjust = src.density_adjust;
         self.density_grid_scope.clone_from(&src.density_grid_scope);

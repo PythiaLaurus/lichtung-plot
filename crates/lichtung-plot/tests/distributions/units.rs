@@ -378,8 +378,8 @@ fn mixed_overlay_densities_share_the_physical_measure_but_keep_independent_input
                 .same_representation(&Unit::parse(unit)?));
         }
     }
-    assert_eq!(curves[0].kernel(), Kernel::Gaussian);
-    assert_eq!(curves[1].kernel(), Kernel::Triangular);
+    assert_eq!(curves[0].kernel(), &Kernel::Gaussian);
+    assert_eq!(curves[1].kernel(), &Kernel::Triangular);
     close(
         curves[0].bandwidth().unwrap(),
         curves[1].bandwidth().unwrap(),

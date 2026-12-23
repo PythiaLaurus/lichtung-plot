@@ -89,53 +89,77 @@ pub(crate) fn gaussian_kde(
         samples,
         grid_points,
         bandwidth,
-        crate::stats::Kernel::Gaussian,
+        &crate::stats::Kernel::Gaussian,
     )
+}
+
+#[derive(Clone, Copy)]
+enum Evaluator<'a> {
+    Gaussian,
+    Epanechnikov,
+    Triangular,
+    Uniform,
+    Function(super::kernel::Law<'a>),
+}
+impl<'a> Evaluator<'a> {
+    fn prepare(kernel: &'a super::Kernel) -> crate::Result<Self> {
+        use super::Kernel;
+        Ok(match kernel {
+            Kernel::Gaussian => Self::Gaussian,
+            Kernel::Triangular => Self::Triangular,
+            Kernel::Epanechnikov => Self::Epanechnikov,
+            Kernel::Uniform => Self::Uniform,
+            Kernel::Function(shape) => Self::Function(shape.prepare()?),
+        })
+    }
+    fn normalizer(self) -> f64 {
+        if matches!(self, Self::Gaussian) {
+            std::f64::consts::TAU.sqrt()
+        } else {
+            1.
+        }
+    }
 }
 
 // Keep the Gaussian normalization outside the sum to preserve existing
 // evaluation order and rounding across all Gaussian density consumers.
-fn kernel_shape(kernel: crate::stats::Kernel, z: f64) -> f64 {
+fn kernel_shape(kernel: Evaluator<'_>, z: f64, reflected: bool) -> crate::Result<f64> {
     let distance = z.abs();
-    match kernel {
-        crate::stats::Kernel::Gaussian => (-0.5 * z * z).exp(),
-        crate::stats::Kernel::Epanechnikov => {
+    Ok(match kernel {
+        Evaluator::Function(law) => return law.value(if reflected { -z } else { z }),
+        Evaluator::Gaussian => (-0.5 * z * z).exp(),
+        Evaluator::Epanechnikov => {
             if distance < 1.0 {
                 0.75 * (1.0 - z * z)
             } else {
                 0.0
             }
         }
-        crate::stats::Kernel::Triangular => {
+        Evaluator::Triangular => {
             if distance < 1.0 {
                 1.0 - distance
             } else {
                 0.0
             }
         }
-        crate::stats::Kernel::Uniform => {
+        Evaluator::Uniform => {
             if distance <= 1.0 {
                 0.5
             } else {
                 0.0
             }
         }
-    }
+    })
 }
 
-/// Evaluate the selected built-in one-dimensional kernel at every grid point.
+/// Evaluate the selected one-dimensional kernel at every grid point.
 pub(crate) fn density_kde(
     samples: &[f64],
     grid_points: &[f64],
     bandwidth: f64,
-    kernel: crate::stats::Kernel,
+    kernel: &crate::stats::Kernel,
 ) -> Result<Vec<f64>, crate::Error> {
     use crate::Error;
-    let normalizer = if kernel == crate::stats::Kernel::Gaussian {
-        (2.0 * std::f64::consts::PI).sqrt()
-    } else {
-        1.0
-    };
     #[cfg(test)]
     KDE_CALLS.with(|count| count.set(count.get() + 1));
     if samples.is_empty() || !bandwidth.is_finite() || bandwidth <= 0.0 {
@@ -153,6 +177,8 @@ pub(crate) fn density_kde(
     }
     #[allow(clippy::cast_precision_loss)]
     let n = samples.len() as f64;
+    let kernel = Evaluator::prepare(kernel)?;
+    let normalizer = kernel.normalizer();
     let mut densities = Vec::new();
     crate::data::source::reserve_source(&mut densities, grid_points.len())?;
     for &x in grid_points {
@@ -166,7 +192,7 @@ pub(crate) fn density_kde(
                 } else {
                     x / bandwidth - s / bandwidth
                 };
-                sum += kernel_shape(kernel, z);
+                sum += kernel_shape(kernel, z, false)?;
             }
         }
         let density = ((sum / n) / normalizer) / bandwidth;
@@ -654,28 +680,28 @@ mod tests {
     fn built_in_kernels_match_normalized_shapes_and_integrate() {
         use crate::stats::Kernel;
         let grid = [-2., -1., 0., 1., 2., 3.];
-        let triangular = density_kde(&[0.], &grid, 2., Kernel::Triangular).unwrap();
+        let triangular = density_kde(&[0.], &grid, 2., &Kernel::Triangular).unwrap();
         for (actual, expected) in triangular.iter().zip([0., 0.25, 0.5, 0.25, 0., 0.]) {
             assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
         }
-        let epanechnikov = density_kde(&[0.], &grid, 2., Kernel::Epanechnikov).unwrap();
+        let epanechnikov = density_kde(&[0.], &grid, 2., &Kernel::Epanechnikov).unwrap();
         for (actual, expected) in epanechnikov
             .iter()
             .zip([0., 0.28125, 0.375, 0.28125, 0., 0.])
         {
             assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
         }
-        let uniform = density_kde(&[0.], &grid, 2., Kernel::Uniform).unwrap();
+        let uniform = density_kde(&[0.], &grid, 2., &Kernel::Uniform).unwrap();
         for (actual, expected) in uniform.iter().zip([0.25, 0.25, 0.25, 0.25, 0.25, 0.]) {
             assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
         }
-        let gaussian = density_kde(&[0.], &[0.], 2., Kernel::Gaussian).unwrap();
+        let gaussian = density_kde(&[0.], &[0.], 2., &Kernel::Gaussian).unwrap();
         let expected = 1.0 / (2.0 * (2.0 * std::f64::consts::PI).sqrt());
         assert!((gaussian[0] - expected).abs() < 1e-14);
 
         let fine: Vec<f64> = (-1000..=1000).map(|i| f64::from(i) / 1000.0).collect();
         for kernel in [Kernel::Epanechnikov, Kernel::Triangular, Kernel::Uniform] {
-            let values = density_kde(&[0.], &fine, 1., kernel).unwrap();
+            let values = density_kde(&[0.], &fine, 1., &kernel).unwrap();
             let integral: f64 = values
                 .windows(2)
                 .zip(fine.windows(2))
@@ -689,8 +715,9 @@ mod tests {
     fn compact_kernels_preserve_scale_and_observe_cancellation() {
         use crate::stats::Kernel;
         let grid = [0., 1., 2.];
-        let reference = density_kde(&[0., 2.], &grid, 2., Kernel::Triangular).unwrap();
-        let scaled = density_kde(&[0., 2e-9], &[0., 1e-9, 2e-9], 2e-9, Kernel::Triangular).unwrap();
+        let reference = density_kde(&[0., 2.], &grid, 2., &Kernel::Triangular).unwrap();
+        let scaled =
+            density_kde(&[0., 2e-9], &[0., 1e-9, 2e-9], 2e-9, &Kernel::Triangular).unwrap();
         for (actual, expected) in scaled.iter().zip(&reference) {
             assert!((actual * 1e-9 - expected).abs() < 1e-14);
         }
@@ -699,18 +726,18 @@ mod tests {
             &[offset, offset + 2.],
             &[offset, offset + 1., offset + 2.],
             2.,
-            Kernel::Triangular,
+            &Kernel::Triangular,
         )
         .unwrap();
         for (actual, expected) in shifted.iter().zip(&reference) {
             assert!((actual - expected).abs() < 1e-12);
         }
-        assert!(density_kde(&[0.], &[0.], 0., Kernel::Triangular).is_err());
+        assert!(density_kde(&[0.], &[0.], 0., &Kernel::Triangular).is_err());
         let token = crate::operation::CancelToken::new();
         token.cancel();
         let options = crate::operation::OperationOptions::default().cancellation(token);
         let cancelled = crate::operation::run(&options, || {
-            density_kde(&[0., 1.], &[0., 1.], 1., Kernel::Triangular)
+            density_kde(&[0., 1.], &[0., 1.], 1., &Kernel::Triangular)
         });
         assert!(matches!(cancelled, Err(crate::Error::Cancelled)));
     }

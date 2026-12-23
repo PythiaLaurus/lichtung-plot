@@ -63,7 +63,7 @@ struct DensityPolicy<'a> {
     weights: Option<&'a crate::NumericValues>,
     grid: Option<&'a [f64]>,
     plan: Option<&'a Plan>,
-    kernel: Kernel,
+    kernel: &'a Kernel,
     bandwidth: &'a Bandwidth,
     chart: Option<&'a crate::builder::PlotDescription>,
     adjust: f64,
@@ -158,7 +158,7 @@ impl<'a> DensityPolicy<'a> {
 impl Default for DensityPolicy<'_> {
     fn default() -> Self {
         Self {
-            kernel: Kernel::Gaussian,
+            kernel: &Kernel::Gaussian,
             bandwidth: &Bandwidth::Scott,
             chart: None,
             adjust: 1.0,
@@ -1001,7 +1001,7 @@ impl DensitySample {
             capture: slots.map(|slots| DensityCapture {
                 denominator,
                 bandwidth,
-                kernel: policy.kernel,
+                kernel: policy.kernel.clone(),
                 slots,
             }),
         })
@@ -1464,13 +1464,13 @@ mod tests {
         let h = 0.01;
         // An authored interval may begin in a gap or extend far beyond
         // the observed data. Excluded observations must not extend its grid.
-        let clipped = density_grid(&values, 50., 3000., h, Kernel::Triangular)?;
+        let clipped = density_grid(&values, 50., 3000., h, &Kernel::Triangular)?;
         assert_eq!((clipped[0], clipped.last().copied()), (50., Some(3000.)));
         assert!(clipped.iter().any(|v| (*v - 1000.).abs() < h / 10.));
         for kernel in [Kernel::Triangular, Kernel::Gaussian] {
-            let grid = density_grid(&values, -0.03, 1000.03, h, kernel)?;
+            let grid = density_grid(&values, -0.03, 1000.03, h, &kernel)?;
             assert!((MIN_GRID_POINTS..=MAX_GRID_POINTS).contains(&grid.len()));
-            let y = crate::stats::distribution::density_kde(&values, &grid, h, kernel)?;
+            let y = crate::stats::distribution::density_kde(&values, &grid, h, &kernel)?;
             let mut masses = [0., 0.];
             for (x, d) in grid.windows(2).zip(y.windows(2)) {
                 let area = (x[1] - x[0]) * (d[0] + d[1]) * 0.5;

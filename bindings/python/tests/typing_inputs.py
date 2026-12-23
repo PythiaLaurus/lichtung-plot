@@ -209,7 +209,7 @@ def distribution_measurements() -> None:
     from lichtung_plot import density, histogram, raincloud
     from lichtung_plot.plots import Density
     from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, NumericValues
-    from lichtung_plot.stats import Bandwidth, Kernel, SampleView
+    from lichtung_plot.stats import Bandwidth, Kernel, KernelFunction, SampleView
     from lichtung_plot.units import Equivalency
 
     sample = histogram(samples=[10., 11., 12.]).x_unit("s")
@@ -247,7 +247,10 @@ def distribution_measurements() -> None:
     assert_type(configured.bandwidth(rule), Density)
     assert_type(Bandwidth.function(lambda g: max(g) - min(g)), Bandwidth)
     assert_type(configured.adjust(1.5), Density)
-    assert_type(configured.get_kernel(), Kernel)
+    shape = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))
+    assert_type(shape, KernelFunction)
+    assert_type(configured.kernel(shape), Density)
+    assert_type(configured.get_kernel(), Kernel | KernelFunction)
     assert_type(configured.get_bandwidth(), Bandwidth)
     assert_type(configured.get_adjust(), float)
     assert_type(configured.get_support(), tuple[float, float] | None)

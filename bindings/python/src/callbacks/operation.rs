@@ -41,11 +41,16 @@ pub(super) enum CallbackKind {
     SampleSummary,
     SampleInterval,
     Bandwidth,
+    Kernel,
 }
 
 pub(super) struct CallbackSite(String);
 
 impl CallbackSite {
+    pub(super) fn kernel(role: &str, x: f64) -> Self {
+        Self(format!("kernel {role} at {x}"))
+    }
+
     pub(super) fn bandwidth(view: &core::stats::SampleView<'_>) -> Self {
         use core::data::GroupDimension::{FacetColumn, FacetRow, Group, Hue};
         Self(format!(

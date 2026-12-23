@@ -65,7 +65,30 @@ choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
 choice!(DensityBoundary {Truncate=>"truncate",Reflect=>"reflect"});
 choice!(SupportNorm {WholeDensity=>"whole_density",WithinSupport=>"within_support"});
-choice!(Kernel {Gaussian=>"gaussian",Epanechnikov=>"epanechnikov",Triangular=>"triangular",Uniform=>"uniform"});
+impl TryEncode for Kernel {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
+        if matches!(self, Self::Function(_)) {
+            return Err(invalid("a kernel function cannot be exported to a recipe"));
+        }
+        Ok(Value::from(self.name()))
+    }
+}
+impl Codec for Kernel {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        grammar::choices(&["gaussian", "epanechnikov", "triangular", "uniform"])
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        match item.as_str() {
+            Some("gaussian") => Ok(Self::Gaussian),
+            Some("epanechnikov") => Ok(Self::Epanechnikov),
+            Some("triangular") => Ok(Self::Triangular),
+            Some("uniform") => Ok(Self::Uniform),
+            _ => Err(invalid(
+                "expected one of: gaussian, epanechnikov, triangular, uniform",
+            )),
+        }
+    }
+}
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
@@ -2046,12 +2069,14 @@ impl PlotDescription {
         if let Some(value) = payload.histogram_stat {
             fields.insert("histogram_stat", value.encode());
         }
-        authored(
-            &mut fields,
-            "density_kernel",
-            &payload.density_kernel,
-            &Kernel::Gaussian,
-        );
+        if payload.density_kernel != Kernel::Gaussian {
+            fields.insert(
+                "density_kernel",
+                payload
+                    .density_kernel
+                    .encode_field(None, "density_kernel")?,
+            );
+        }
         if payload.density_bandwidth != Bandwidth::default() {
             fields.insert(
                 "density_bandwidth",

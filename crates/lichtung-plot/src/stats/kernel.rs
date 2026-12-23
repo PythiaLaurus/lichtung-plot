@@ -1,9 +1,13 @@
 //! One-dimensional density kernels and bandwidth policies.
 
+mod function;
+pub use function::KernelFunction;
+pub(crate) use function::Law;
+
 /// Kernel of the actual density computation.
 ///
 /// Each built-in shape is a normalized probability density on its support.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Kernel {
     /// Standard Gaussian kernel on the whole real line.
@@ -14,16 +18,19 @@ pub enum Kernel {
     Triangular,
     /// Uniform kernel `1/2` on `[-1, 1]`.
     Uniform,
+    /// A process-local, nonnegative shape normalized by its integral.
+    Function(std::sync::Arc<KernelFunction>),
 }
 
 impl Kernel {
     /// Canonical scientific name of the kernel.
-    pub const fn name(self) -> &'static str {
+    pub const fn name(&self) -> &'static str {
         match self {
             Self::Gaussian => "gaussian",
             Self::Epanechnikov => "epanechnikov",
             Self::Triangular => "triangular",
             Self::Uniform => "uniform",
+            Self::Function(_) => "function",
         }
     }
 }

@@ -2818,6 +2818,30 @@ original finite responses without a tolerance; raw squared deviations can
 underflow. The coefficients, predictions, residuals, leverage and applicable
 mean band remain available. A constant predictor still fails the fit.
 
+Standalone sample Density accepts a dimensionless shape `k(u)` through
+`Kernel::function`. Its optional finite, strictly increasing `support`
+is expressed in standardized offsets `u=(x−sample)/h`. Outside those
+limits density is zero and the shape is never called. Without limits the
+domain is the real line. Shape values must be finite and nonnegative.
+Normalize by the declared positive finite integral or estimate it once
+per fitted group. Mirroring an asymmetric law about either physical
+boundary reverses its offset as well as reflecting the sample location.
+An unbounded custom shape has no assumed tail cutoff: where a uniform
+automatic grid cannot resolve the requested widths, supply explicit nodes.
+
+Numerical integrals use adaptive Gauss–Kronrod 7/15 quadrature and a
+rational change of variable on infinite tails. Stop when the sum of
+local absolute differences is at most `atol + rtol * abs(integral)`.
+Defaults are `atol=1e-11`, `rtol=1e-9` and `max_evals=16384` shape
+evaluations per numerical integral. Tolerances are finite, nonnegative
+and not both zero. The limit is positive. Reaching the limit without
+convergence fails the operation. The estimate gives no rigorous error
+bound for arbitrary functions. A supplied CDF describes the normalized
+law. Check its range, monotonicity along each evaluated component and
+agreement with integrated mass at sampled points. Compute short intervals
+and upper tails directly to preserve probabilities lost by subtraction.
+These checks cannot establish the behavior of code between evaluations.
+
 A standalone sample density can select a width using a process-local
 `Bandwidth::function` or `Bandwidth::factor_function`. Each receives a
 short-lived `SampleView` of the group's positive-mass observations in input

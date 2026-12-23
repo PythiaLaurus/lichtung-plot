@@ -1,5 +1,6 @@
 """Native statistical policies and owning scientific results."""
 
+from collections.abc import Callable as _Callable
 from enum import Enum as _Enum
 from typing import TypeAlias as _TypeAlias
 from .data import DataRole as _DataRole
@@ -7,6 +8,7 @@ from .data import DataRole as _DataRole
 
 from ._native import (
     Bandwidth,
+    KernelFunction,
     Bootstrap,
     ConfidenceInterval,
     PercentileInterval,
@@ -98,6 +100,19 @@ class Kernel(_Enum):
     EPANECHNIKOV = "epanechnikov"
     TRIANGULAR = "triangular"
     UNIFORM = "uniform"
+    FUNCTION = "function"
+
+    @staticmethod
+    def function(
+        shape: _Callable[[float], float], *,
+        support: tuple[float, float] | None = None,
+        integral: float | None = None,
+        cdf: _Callable[[float], float] | None = None,
+        atol: float = 1e-11, rtol: float = 1e-9, max_evals: int = 16_384,
+    ) -> KernelFunction:
+        """Declare a nonnegative shape and optionally its normalized CDF."""
+        return KernelFunction(shape, support=support, integral=integral, cdf=cdf,
+                              atol=atol, rtol=rtol, max_evals=max_evals)
 
 
 StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
@@ -111,6 +126,7 @@ __all__ = [
     "DensityField",
     "FitField",
     "Kernel",
+    "KernelFunction",
     "Bandwidth",
     "Fit",
     "FitResult",

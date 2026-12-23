@@ -21,7 +21,7 @@ fn measured_sample_views_and_native_raincloud_reuse() -> Result<(), Box<dyn std:
     let (plot, metadata) = density.into_parts();
     let density = Density::from_parts(plot, metadata);
     let result = density.stat_result()?;
-    assert_eq!(result.kernel(), Kernel::Epanechnikov);
+    assert_eq!(result.kernel(), &Kernel::Epanechnikov);
     assert_eq!(result.bandwidth(), Some(1.));
     assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("s")?));
     assert!(result.support().0 < result.support().1);

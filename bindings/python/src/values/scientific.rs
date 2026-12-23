@@ -398,16 +398,12 @@ pub(crate) fn bandwidth(
     Ok((native, Vec::new()))
 }
 
-/// Return the public Python Kernel enum value for one native kernel.
-pub(crate) fn kernel_object(py: Python<'_>, kernel: core::stats::Kernel) -> PyResult<Py<PyAny>> {
-    let name = match kernel {
-        core::stats::Kernel::Gaussian => "gaussian",
-        core::stats::Kernel::Epanechnikov => "epanechnikov",
-        core::stats::Kernel::Triangular => "triangular",
-        core::stats::Kernel::Uniform => "uniform",
-        _ => return Err(PyTypeError::new_err("unsupported native density kernel")),
-    };
-    super::data::enum_member(py, "lichtung_plot.stats", "Kernel", name)
+mod kernel;
+pub(crate) use kernel::{kernel_config, PyKernelFunction};
+
+/// A frozen result reports the kind without retaining a Python callable.
+pub(crate) fn kernel_object(py: Python<'_>, kernel: &core::stats::Kernel) -> PyResult<Py<PyAny>> {
+    super::data::enum_member(py, "lichtung_plot.stats", "Kernel", kernel.name())
 }
 
 /// Snapshot one complete sample-only policy before its consumer borrows an owner.
@@ -549,6 +545,7 @@ pub(crate) fn summary_value(
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBandwidth>()?;
+    m.add_class::<PyKernelFunction>()?;
     m.add_class::<super::PyStandardDeviation>()?;
     m.add_class::<super::PyStandardError>()?;
     m.add_class::<super::PyPercentileInterval>()?;
