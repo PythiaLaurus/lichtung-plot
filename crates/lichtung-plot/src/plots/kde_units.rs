@@ -34,6 +34,7 @@ impl KdeUnits {
                 relation,
                 HistogramStat::Density,
                 None,
+                None,
             )?)
         } else {
             None

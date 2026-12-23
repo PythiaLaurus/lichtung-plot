@@ -3261,8 +3261,21 @@ class _KernelDensity(_Handle):
         return self._owner.get_adjust()
 
 
+class _DistributionSamples(_Handle):
+    __slots__ = ()
+
+    def weights(self: _H, values: _NumericInput | None) -> _H:
+        """Assign nonnegative mass. None restores equal weights."""
+        self._owner.distribution_weights(values)
+        return self
+
+    def get_weights(self) -> _native.NumericValues | None:
+        """Return the bound mass column, including zero weights."""
+        return self._owner.get_distribution_weights()
+
+
 class Histogram(
-    _KernelDensity, _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+    _KernelDensity, _DistributionSamples, _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
@@ -3300,7 +3313,7 @@ class Histogram(
         """Return 'auto', an integer count, a float width, or the fixed edges."""
         return self._owner.get_histogram_bins()
 
-    def stat(self, stat: Literal["count", "probability", "density"]) -> Histogram:
+    def stat(self, stat: Literal["count", "frequency", "probability", "percent", "density"]) -> Histogram:
         self._owner.stat(stat)
         return self
 
@@ -3325,7 +3338,7 @@ class Histogram(
 
 
 class Density(
-    _KernelDensity, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _KernelDensity, _DistributionSamples, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3368,15 +3381,6 @@ class Density(
     def get_grid(self) -> _native.EvaluationGrid | None:
         """Return the original explicit grid, if any."""
         return self._owner.get_density_grid()
-
-    def weights(self, values: _NumericInput | None) -> Density:
-        """Assign nonnegative probability mass. None restores equal weights."""
-        self._owner.density_weights(values)
-        return self
-
-    def get_weights(self) -> _native.NumericValues | None:
-        """Return the bound mass column, including zero weights."""
-        return self._owner.get_density_weights()
 
     def support(self, bounds: tuple[float, float] | None) -> Density:
         """Evaluate on an interval in source units. None restores the natural support."""
@@ -4448,6 +4452,7 @@ def histogram(
 @overload
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
+    weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
 ) -> Histogram: ...
@@ -4457,7 +4462,7 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *,
     bin_lower: _NumericInput, bin_upper: _NumericInput, bin_height: _NumericInput,
-    bin_stat: Literal["count", "probability", "density"],
+    bin_stat: Literal["count", "frequency", "probability", "percent", "density"],
     kde_x: _NumericInput = ..., kde_y: _NumericInput = ...,
     rug_x: _NumericInput = ..., rug_baseline: _NumericInput = ..., rug_top: _NumericInput = ...,
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
@@ -4473,8 +4478,8 @@ def histogram(
     bin_lower: _NumericInput = cast("_NumericInput", _UNSET),
     bin_upper: _NumericInput = cast("_NumericInput", _UNSET),
     bin_height: _NumericInput = cast("_NumericInput", _UNSET),
-    bin_stat: Literal["count", "probability", "density"] = cast(
-        'Literal["count", "probability", "density"]', _UNSET
+    bin_stat: Literal["count", "frequency", "probability", "percent", "density"] = cast(
+        'Literal["count", "frequency", "probability", "percent", "density"]', _UNSET
     ),
     kde_x: _NumericInput = cast("_NumericInput", _UNSET),
     kde_y: _NumericInput = cast("_NumericInput", _UNSET),
@@ -4485,16 +4490,20 @@ def histogram(
     value_dimension: str | None = None, height_dimension: str | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
+    weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
 ) -> Histogram:
-    return Histogram._from_owner(_native._PlotOwner.histogram(
+    plot = Histogram._from_owner(_native._PlotOwner.histogram(
         data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
         bin_height=bin_height, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
         rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
         rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
         value_label=value_label, density_label=density_label, unset=_UNSET,
-    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    ))
+    if weights is not None:
+        plot.weights(weights)
+    return plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 def density(

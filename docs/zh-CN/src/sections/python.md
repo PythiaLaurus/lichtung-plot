@@ -144,6 +144,12 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 只使用入箱的四个样本。若要保留所有样本并放大局部，可设置坐标轴显示窗。
 `get_bins()` 读回原声明，`.bins()` 恢复自动分箱。
 
+为上面的样本直方图添加 `weights=[100., 1., 2., 1., 2., 100.]`，
+两箱质量变为 1 和 5。`.stat("density")` 给出高度 1/6 和 5/18，
+两箱面积之和为 1。`.stat("frequency")` 给出每单位测量值上的质量 1 和 5/3。
+用 `.stat("percent")` 可按百分数显示份额。`BinField.COUNT` 仍为 1 和 3，
+`BinField.MASS` 读回 1 和 5。
+
 给定直方图使用
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`。
 可选的核密度和 rug 组件分别使用自己的 `kde_data` 与 `rug_data` 来源；不提供

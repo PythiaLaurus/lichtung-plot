@@ -115,6 +115,12 @@ markers! {
     Drawing => "Blank authorable 2D drawing area marker (`01`).",
 }
 
+/// Sample distributions that accept nonnegative mass weights.
+pub trait DistributionSamples: Marker {}
+
+impl DistributionSamples for Histogram {}
+impl DistributionSamples for Density {}
+
 macro_rules! capabilities {
     ($($name:ident, $documentation:literal => [$($marker:ident),* $(,)?]);+ $(;)?) => {
         $(

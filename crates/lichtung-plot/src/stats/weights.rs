@@ -109,13 +109,22 @@ impl FitWeights {
                 .into(),
             ));
         }
+        if self.get_numeric().is_some_and(|v| v.get_unit().is_some()) {
+            return Err(Error::Data("relative weights must be dimensionless".into()));
+        }
+        self.validate_rows(kind, len, rows)
+    }
+
+    pub(crate) fn validate_rows(
+        &self,
+        kind: WeightKind,
+        len: usize,
+        rows: Option<&crate::data::SourceRows>,
+    ) -> Result<()> {
         if self.len() != len {
             return Err(Error::Data(
                 format!("weights: expected {len} values, got {}", self.len()).into(),
             ));
-        }
-        if self.get_numeric().is_some_and(|v| v.get_unit().is_some()) {
-            return Err(Error::Data("relative weights must be dimensionless".into()));
         }
         for slot in 0..len {
             crate::operation::check()?;

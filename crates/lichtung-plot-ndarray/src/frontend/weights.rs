@@ -102,24 +102,30 @@ macro_rules! forward {
 forward!(Bar);
 forward!(HorizontalBar);
 
-impl PlotAdapter<'_, kind::Density> {
-    /// Capture row-aligned nonnegative mass weights.
-    pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
-        let weights = self
-            .capture()
-            .bind(values, 1, |v, s| v.bind_numeric(s, "weights"))?;
-        self.plot = self.plot.weights(weights)?;
-        Ok(self)
-    }
-    /// Restore equal mass for all observations.
-    #[must_use]
-    pub fn clear_weights(mut self) -> Self {
-        self.plot = self.plot.clear_weights();
-        self
-    }
-    /// Borrow the actual bound mass column.
-    #[must_use]
-    pub fn get_weights(&self) -> Option<&NumericValues> {
-        self.plot.get_weights()
-    }
+macro_rules! distribution {
+    ($kind:ident) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Capture row-aligned nonnegative mass weights.
+            pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
+                let weights = self
+                    .capture()
+                    .bind(values, 1, |v, s| v.bind_numeric(s, "weights"))?;
+                self.plot = self.plot.weights(weights)?;
+                Ok(self)
+            }
+            /// Restore equal mass for all observations.
+            #[must_use]
+            pub fn clear_weights(mut self) -> Self {
+                self.plot = self.plot.clear_weights();
+                self
+            }
+            /// Borrow the actual bound mass column.
+            #[must_use]
+            pub fn get_weights(&self) -> Option<&NumericValues> {
+                self.plot.get_weights()
+            }
+        }
+    };
 }
+distribution!(Density);
+distribution!(Histogram);

@@ -149,6 +149,12 @@ print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 `density` 是每单位概率。带单位的直方图保留精确整数计数，`get_unit()` 可读出
 其单位 `count`；组键等没有单位的字段返回 `None`。
 
+调用 `.weights(mass)?` 后，`HistogramStat::Count` 对权重求和。
+`BinField::Count` 保留精确的记录数，包含零权行。若权重单位为 kg，
+显示坐标单位为 ms，`HistogramStat::Frequency` 的单位为 kg/ms，
+`Density` 的单位为 1/ms，`Percent` 用百分数表示质量份额。
+用 `get_weights()` 借用绑定列，`clear_weights()` 恢复等权。
+
 Rust 样本直方图及 ndarray、Polars 适配器均可用
 `.bins(HistogramBins::edges(vec![0., 1., 4.])?)` 按样本原单位指定箱界。
 各箱含左端点，末箱另含右端点。`get_bins()` 读回所选规则，

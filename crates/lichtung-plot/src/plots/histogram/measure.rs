@@ -66,7 +66,8 @@ pub(super) fn author_geometry(
             );
         }
     } else if bins.bin_upper().get_unit().is_some()
-        || bins.bin_height().get_unit().is_some()
+        || (bins.bin_height().get_unit().is_some()
+            && bins.bin_stat() != crate::stats::HistogramStat::Count)
         || input.get_rug().is_some_and(|r| {
             [r.rug_x(), r.rug_baseline(), r.rug_top()]
                 .iter()
@@ -82,6 +83,35 @@ pub(super) fn author_geometry(
         geometry.set_kde(x, y);
     }
     Ok(geometry)
+}
+
+/// A mass axis can be measured even when positions are plain numbers.
+pub(super) fn convert_mass(
+    chart: &PlotDescription,
+    mass: Option<&crate::units::Unit>,
+    bins: &mut [Bin],
+    rugs: &mut [RugSegment],
+) -> Result<Option<crate::units::Unit>> {
+    let Some(mass) = mass else { return Ok(None) };
+    let side = chart.payload.axis_order.pair([0, 1])[1];
+    if chart
+        .source_unit(side)
+        .is_some_and(|u| !u.same_representation(mass))
+    {
+        return Err(Error::Data(
+            "histogram: declared height conflicts with mass unit".into(),
+        ));
+    }
+    let target = chart.payload.axes[side].effective_unit().unwrap_or(mass);
+    let converter = mass.converter_to(target)?;
+    for bin in bins {
+        bin.height = converter.convert(bin.height)?;
+    }
+    for rug in rugs {
+        rug.baseline = converter.convert(rug.baseline)?;
+        rug.top = converter.convert(rug.top)?;
+    }
+    Ok(Some(target.clone()))
 }
 
 impl Measure {

@@ -37,10 +37,7 @@ impl<'a> WidthFit<'a> {
             unit,
             bandwidth: chart.density_bandwidth_spec(),
             adjust: chart.density_adjust_spec(),
-            weights: match chart.payload.input.as_ref() {
-                crate::input::PlotInput::Density { weights, .. } => weights.as_ref(),
-                _ => None,
-            },
+            weights: chart.payload.input.distribution_weights(),
         }
     }
     pub(super) fn axis(chart: &'a PlotDescription, side: usize) -> Self {
@@ -48,6 +45,15 @@ impl<'a> WidthFit<'a> {
             chart,
             chart.source_unit(chart.payload.axis_order.pair([0, 1])[side]),
         )
+    }
+    pub(super) fn weight(self, slot: usize) -> crate::Result<Option<f64>> {
+        self.weights
+            .map(|column| {
+                column.get(slot).flatten().ok_or_else(|| {
+                    Error::Data(format!("distribution weights: missing mass at slot {slot}").into())
+                })
+            })
+            .transpose()
     }
     fn rule(self, values: &[f64], slots: impl Iterator<Item = usize>) -> Result<WidthRule> {
         let function = match self.bandwidth {
@@ -166,6 +172,50 @@ impl<'a> WidthFit<'a> {
         slots: impl Iterator<Item = usize>,
     ) -> Result<f64> {
         self.estimate(values, None, slots).map(|(_, h)| h)
+    }
+}
+
+// Keep every original member. Only positive-mass observations participate
+// in the support, bandwidth and kernel mixture.
+pub(super) struct DensitySample {
+    pub(super) values: Vec<f64>,
+    pub(super) weights: Option<Vec<f64>>,
+    pub(super) callback_slots: Vec<usize>,
+}
+
+impl DensitySample {
+    pub(super) fn new(len: usize, weighted: bool) -> crate::Result<Self> {
+        let mut values = Vec::new();
+        crate::data::source::reserve_source(&mut values, len)?;
+        let mut weights = weighted.then(Vec::new);
+        if let Some(w) = &mut weights {
+            crate::data::source::reserve_source(w, len)?;
+        }
+        Ok(Self {
+            values,
+            weights,
+            callback_slots: Vec::new(),
+        })
+    }
+
+    pub(super) fn include(
+        &mut self,
+        value: f64,
+        slot: usize,
+        weight: Option<f64>,
+        capture_slot: bool,
+    ) -> crate::Result<()> {
+        if let Some(w) = weight {
+            if w == 0. {
+                return Ok(());
+            }
+            crate::data::source::push_source(self.weights.as_mut().expect("weighted sample"), w)?;
+        }
+        crate::data::source::push_source(&mut self.values, value)?;
+        if capture_slot {
+            crate::data::source::push_source(&mut self.callback_slots, slot)?;
+        }
+        Ok(())
     }
 }
 

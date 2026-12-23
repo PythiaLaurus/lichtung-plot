@@ -9,7 +9,7 @@ use crate::alpha::{
 use crate::data::PlotData;
 use crate::Error;
 
-use super::kde::WidthFit;
+use super::kde::{DensitySample, WidthFit};
 use crate::decorations::legend::source::{FillRole, LineRole};
 use crate::decorations::legend::GuideSourceKey;
 use crate::layout::interior::MeasuredCoordinateMarks;
@@ -80,15 +80,8 @@ impl<'a> DensityPolicy<'a> {
         }
     }
 
-    fn weight(self, slot: usize) -> crate::Result<Option<f64>> {
-        self.fit
-            .weights
-            .map(|column| {
-                column.get(slot).flatten().ok_or_else(|| {
-                    Error::Data(format!("density weights: missing mass at slot {slot}").into())
-                })
-            })
-            .transpose()
+    fn capture_slots(self) -> bool {
+        self.plan.is_none() && self.fit.bandwidth.custom()
     }
 }
 
@@ -799,49 +792,7 @@ fn prepare_density_for_chart(
     )
 }
 
-// Keep every original member. Only positive-mass observations participate
-// in the support, bandwidth and kernel mixture.
-struct DensitySample {
-    values: Vec<f64>,
-    weights: Option<Vec<f64>>,
-    callback_slots: Vec<usize>,
-}
-
 impl DensitySample {
-    fn new(len: usize, weighted: bool) -> crate::Result<Self> {
-        let mut values = Vec::new();
-        crate::data::source::reserve_source(&mut values, len)?;
-        let mut weights = weighted.then(Vec::new);
-        if let Some(w) = &mut weights {
-            crate::data::source::reserve_source(w, len)?;
-        }
-        Ok(Self {
-            values,
-            weights,
-            callback_slots: Vec::new(),
-        })
-    }
-
-    fn include(
-        &mut self,
-        value: f64,
-        slot: usize,
-        weight: Option<f64>,
-        policy: DensityPolicy<'_>,
-    ) -> crate::Result<()> {
-        if let Some(w) = weight {
-            if w == 0. {
-                return Ok(());
-            }
-            population::push(self.weights.as_mut().expect("weighted sample"), w)?;
-        }
-        population::push(&mut self.values, value)?;
-        if policy.plan.is_none() && policy.fit.bandwidth.custom() {
-            population::push(&mut self.callback_slots, slot)?;
-        }
-        Ok(())
-    }
-
     fn evaluate(
         &self,
         identity: &crate::data::CollectivePair,
@@ -943,7 +894,12 @@ impl DensitySample {
                 }
                 slots.push(slot);
             }
-            self.include(value, slot, policy.weight(slot)?, policy)?;
+            self.include(
+                value,
+                slot,
+                policy.fit.weight(slot)?,
+                policy.capture_slots(),
+            )?;
         }
         Ok(observed)
     }
@@ -1355,7 +1311,7 @@ mod tests {
         let policy = DensityPolicy::from_chart(plot.description(), None);
         let mut sample = DensitySample::new(3, true)?;
         for (i, v) in [2., 300., 6.].into_iter().enumerate() {
-            sample.include(v, i, policy.weight(i)?, policy)?;
+            sample.include(v, i, policy.fit.weight(i)?, policy.capture_slots())?;
         }
         let (_, _, h, mass) = density_support(
             &sample.values,

@@ -76,6 +76,8 @@ choice!(spacing, core::plots::BarSpacing, {
 });
 choice!(histogram_stat, core::stats::HistogramStat, {
     "count" => core::stats::HistogramStat::Count,
+    "frequency" => core::stats::HistogramStat::Frequency,
+    "percent" => core::stats::HistogramStat::Percent,
     "probability" => core::stats::HistogramStat::Probability,
     "density" => core::stats::HistogramStat::Density,
 });

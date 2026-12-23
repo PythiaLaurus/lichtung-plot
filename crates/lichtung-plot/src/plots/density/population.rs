@@ -4,7 +4,7 @@ use super::{density_support, supplied_grid, DensityPolicy, DensitySample};
 use crate::{
     builder::PlotDescription,
     data::{
-        source::{collect_source, reserve_source},
+        source::{collect_source, push_source as push, reserve_source},
         RawKey,
     },
     numeric::binary::{signed_ratio, BinarySum},
@@ -121,14 +121,6 @@ impl Pool {
 struct Partition {
     classes: HashMap<Vec<RawKey>, usize>,
     dimensions: Vec<usize>,
-}
-
-pub(super) fn push<T>(values: &mut Vec<T>, value: T) -> Result<()> {
-    if values.len() == values.capacity() {
-        reserve_source(values, values.len().max(1))?;
-    }
-    values.push(value);
-    Ok(())
 }
 
 fn reserve_key<V>(map: &mut HashMap<Vec<RawKey>, V>) -> Result<()> {
@@ -325,9 +317,11 @@ impl Plan {
             row_groups.push(index);
             let group = &mut groups[index];
             group.count += 1;
-            let weight = policy.weight(slot)?;
+            let weight = policy.fit.weight(slot)?;
             pools[group.denominator].add(weight);
-            group.sample.include(x, slot, weight, policy)?;
+            group
+                .sample
+                .include(x, slot, weight, policy.capture_slots())?;
         }
         select(
             query,

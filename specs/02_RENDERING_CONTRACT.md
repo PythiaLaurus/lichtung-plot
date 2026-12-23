@@ -2789,6 +2789,20 @@ do not alter membership or mass. Full recipes store the ordered coordinates
 as `histogram_bins = { edges = [...] }`, mutually exclusive with `count`
 and `width`. Rebinding recomputes the partition.
 
+Histogram weights are finite, nonnegative, aligned sample masses. Validate
+every row and any additive weight unit before selecting a support. The
+automatic edge estimator uses the original sample, including zero-weight
+observations. Each admitted row contributes one record to `BinField::Count`
+and its weight to `Mass`. Unweighted mass is an exact integer. Weighted mass
+and its denominator use the original weight unit. For bin mass m, total D
+and bin width d, the heights `count`, `frequency`, `probability`, `percent`
+and `density` are m, m/d, m/D, 100m/D and m/(D d), respectively. Only the
+last three require D > 0. Under a change of position units, frequency and
+density preserve the mass or probability in the bin. Sampled rugs retain
+zero-weight observations. The internal KDE uses the admitted positive
+weights for both bandwidth and density, with the same estimator as Density.
+The supplied KDE keeps its own domain, values and membership.
+
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
 shares bin fields and the native geometry, retains the actual KDE bandwidth

@@ -15,7 +15,10 @@ pub struct HistogramInput {
 
 #[derive(Debug, Clone)]
 enum HistogramSource {
-    Samples(NumericValues),
+    Samples {
+        values: NumericValues,
+        weights: Option<NumericValues>,
+    },
     Geometry(std::sync::Arc<HistogramGeometry>),
 }
 
@@ -24,7 +27,10 @@ impl HistogramInput {
     #[must_use]
     pub fn samples(values: NumericValues) -> Self {
         Self {
-            source: HistogramSource::Samples(values),
+            source: HistogramSource::Samples {
+                values,
+                weights: None,
+            },
         }
     }
 
@@ -38,22 +44,63 @@ impl HistogramInput {
 
     pub(crate) const fn samples_input(&self) -> Option<&NumericValues> {
         match &self.source {
-            HistogramSource::Samples(values) => Some(values),
+            HistogramSource::Samples { values, .. } => Some(values),
             HistogramSource::Geometry(_) => None,
+        }
+    }
+
+    pub(crate) fn weights(&self) -> Option<&NumericValues> {
+        match &self.source {
+            HistogramSource::Samples { weights, .. } => weights.as_ref(),
+            HistogramSource::Geometry(_) => None,
+        }
+    }
+
+    pub(crate) fn bind_weights(
+        &mut self,
+        column: NumericValues,
+        rows: Option<&crate::data::SourceRows>,
+    ) -> crate::Result<()> {
+        let HistogramSource::Samples { values, weights } = &mut self.source else {
+            return Err(crate::Error::Data(
+                "histogram: mass weights require samples; supplied geometry has its own heights"
+                    .into(),
+            ));
+        };
+        if column
+            .get_unit()
+            .is_some_and(|u| u.is_log_position() || u.may_be_temperature_point())
+        {
+            return Err(crate::Error::Data(
+                "histogram: weights must have additive units".into(),
+            ));
+        }
+        crate::stats::FitWeights::Numeric(column.clone()).validate_rows(
+            crate::stats::WeightKind::Case,
+            values.len(),
+            rows,
+        )?;
+        *weights = Some(column);
+        Ok(())
+    }
+
+    pub(crate) fn clear_weights(&mut self) {
+        if let HistogramSource::Samples { weights, .. } = &mut self.source {
+            *weights = None;
         }
     }
 
     /// Borrow the original supplied geometry, if this is a geometry input.
     pub fn get_geometry(&self) -> Option<&HistogramGeometry> {
         match &self.source {
-            HistogramSource::Samples(_) => None,
+            HistogramSource::Samples { .. } => None,
             HistogramSource::Geometry(input) => Some(input),
         }
     }
 
     pub(crate) fn geometry_mut(&mut self) -> Option<&mut HistogramGeometry> {
         match &mut self.source {
-            HistogramSource::Samples(_) => None,
+            HistogramSource::Samples { .. } => None,
             HistogramSource::Geometry(input) => Some(std::sync::Arc::make_mut(input)),
         }
     }
@@ -427,6 +474,14 @@ pub(crate) enum PlotInput {
 }
 
 impl PlotInput {
+    pub(crate) fn distribution_weights(&self) -> Option<&NumericValues> {
+        match self {
+            Self::Density { weights, .. } => weights.as_ref(),
+            Self::Histogram { input } => input.weights(),
+            _ => None,
+        }
+    }
+
     /// Samples whose statistical reduction precedes display conversion.
     pub(crate) fn reduction_samples(&mut self, logical: usize) -> Option<&mut NumericValues> {
         use crate::spec::BarSource;
@@ -441,7 +496,7 @@ impl PlotInput {
             | Self::StackedBar { value: values, .. }
             | Self::StackedHorizontalBar { value: values, .. } => Some(values),
             Self::Histogram { input } => match &mut input.source {
-                HistogramSource::Samples(v) => Some(v),
+                HistogramSource::Samples { values, .. } => Some(values),
                 HistogramSource::Geometry(_) => None,
             },
             Self::Raincloud { input } => match &mut input.source {

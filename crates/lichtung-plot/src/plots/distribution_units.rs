@@ -39,15 +39,53 @@ pub(super) fn measured(values: NumericValues, unit: Option<&Unit>) -> Result<Num
     }
 }
 
-pub(super) fn height_unit(stat: HistogramStat, position: &Unit) -> Result<Unit> {
+fn height_unit(stat: HistogramStat, position: &Unit, mass: Option<&Unit>) -> Result<Unit> {
+    let mass = || mass.cloned().map_or_else(|| Unit::parse("count"), Ok);
     match stat {
-        HistogramStat::Count => Unit::parse("count"),
+        HistogramStat::Count => mass(),
+        HistogramStat::Frequency => mass()?.div(&position.difference()?),
+        HistogramStat::Percent => Unit::parse("%"),
         HistogramStat::Probability => Unit::parse("1"),
         HistogramStat::Density => position.difference()?.pow(-1),
     }
 }
 
 impl PlotDescription {
+    /// Unweighted bins count records. A supplied mass or frequency may also
+    /// carry the additive unit of a previously weighted histogram.
+    pub(super) fn histogram_mass_unit(&self) -> Result<Option<Unit>> {
+        if let Some(w) = self.payload.input.distribution_weights() {
+            return w
+                .get_unit()
+                .cloned()
+                .map_or_else(|| Unit::parse("1"), Ok)
+                .map(Some);
+        }
+        if let Some(input) = self.histogram_geometry_input() {
+            let bins = input.get_bins();
+            if let Some(unit) = bins.bin_height().get_unit() {
+                let mass = match bins.bin_stat() {
+                    HistogramStat::Count => unit.clone(),
+                    HistogramStat::Frequency => {
+                        let side = self.payload.axis_order.pair([0, 1])[0];
+                        let Some(position) = self.source_unit(side) else {
+                            return Ok(None);
+                        };
+                        unit.mul(&position.difference()?)?
+                    }
+                    _ => return Ok(None),
+                };
+                if mass.is_log_position() || mass.may_be_temperature_point() {
+                    return Err(Error::Data(
+                        "histogram mass must have an additive unit".into(),
+                    ));
+                }
+                return Ok(Some(mass));
+            }
+        }
+        Ok(None)
+    }
+
     /// Logical ordinate of the scientific result for a given abscissa unit.
     /// Resolve the position first, including axis transposition and inheritance.
     pub(crate) fn distribution_height_unit(&self, position: Option<&Unit>) -> Result<Option<Unit>> {
@@ -59,7 +97,26 @@ impl PlotDescription {
             PlotKind::Density => HistogramStat::Density,
             _ => return Ok(None),
         };
-        position.map(|unit| height_unit(stat, unit)).transpose()
+        let mass = self.histogram_mass_unit()?;
+        if let Some(unit) = position {
+            return height_unit(stat, unit, mass.as_ref()).map(Some);
+        }
+        if stat == HistogramStat::Count && self.histogram_has_mass_unit() {
+            return Ok(mass);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn histogram_has_mass_unit(&self) -> bool {
+        self.payload
+            .input
+            .distribution_weights()
+            .and_then(NumericValues::get_unit)
+            .is_some()
+            || self
+                .histogram_geometry_input()
+                .and_then(|g| g.get_bins().bin_height().get_unit())
+                .is_some()
     }
 
     pub(super) fn distribution_position(&self, logical: usize) -> Result<Option<Converter>> {
@@ -103,6 +160,7 @@ impl Measure {
         } else {
             HistogramStat::Density
         };
+        let mass = chart.histogram_mass_unit()?;
         let target = if chart.kind() == PlotKind::Density && chart.payload.density_domain.cumulative
         {
             // The ordinate target belongs to probability. The companion
@@ -111,7 +169,11 @@ impl Measure {
         } else if logical == 0 {
             if let Some(declared) = chart.source_unit(y) {
                 if chart.histogram_geometry_input().is_none()
-                    && !declared.same_representation(&height_unit(stat, position.source())?)
+                    && !declared.same_representation(&height_unit(
+                        stat,
+                        position.source(),
+                        mass.as_ref(),
+                    )?)
                 {
                     return Err(Error::Data("computed distribution height has a derived unit; use a target to change it".into()));
                 }
@@ -125,6 +187,7 @@ impl Measure {
             chart.axis_equivalency([x, y][logical]),
             stat,
             target,
+            mass.as_ref(),
         )
         .map(Box::new)
         .map(Some)
@@ -135,6 +198,7 @@ impl Measure {
         relation: Option<crate::units::Equivalency>,
         stat: HistogramStat,
         target: Option<&Unit>,
+        mass: Option<&Unit>,
     ) -> Result<Self> {
         let source_width = position.source().difference()?;
         let width = position.target().difference()?;
@@ -143,9 +207,9 @@ impl Measure {
         } else {
             source_width.converter_to(&source_width)?
         };
-        let density = stat == HistogramStat::Density;
-        let author_height = height_unit(stat, position.source())?;
-        let natural = height_unit(stat, position.target())?;
+        let density = matches!(stat, HistogramStat::Density | HistogramStat::Frequency);
+        let author_height = height_unit(stat, position.source(), mass)?;
+        let natural = height_unit(stat, position.target(), mass)?;
         let target = target.unwrap_or(&natural);
         // Ordinary inverse units already include the exact affine factor.
         // Physical equivalencies instead change the measure itself first.

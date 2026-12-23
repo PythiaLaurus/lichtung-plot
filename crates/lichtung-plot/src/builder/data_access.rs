@@ -996,6 +996,9 @@ impl<'a> RoleInventory<'a> {
             PlotInput::Histogram { input } => {
                 if let Some(values) = input.samples_input() {
                     self.numeric(Role::Samples, values);
+                    if let Some(w) = input.weights() {
+                        self.numeric(Role::Weights, w);
+                    }
                     if let HistogramComposite::KdeAndRug(kde) =
                         plot.payload.histogram_composite.as_ref()
                     {

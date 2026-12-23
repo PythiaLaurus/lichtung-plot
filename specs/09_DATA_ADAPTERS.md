@@ -121,7 +121,7 @@ from lengths or a similar upstream plotting signature.
 | Family | Arguments | Additional meaning/modes |
 | --- | --- | --- |
 | Scatter | x, y-or-ys | Actual numeric coordinates; explicit indexed modes. |
-| Histogram | samples | Native samples; geometry binds supplied bins and optional KDE/rug columns. |
+| Histogram | samples | Native samples with optional numeric mass weights; geometry binds supplied bins and optional KDE/rug columns. |
 | Density | value | Native sample density with built-in kernel, bandwidth and adjustment configuration readback. |
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
@@ -476,6 +476,12 @@ slot or declared member identity to its captured original source
 relations. Wide expansion preserves the original column identities and
 row slots; supplied histogram and raincloud components retain independent
 domains rather than acquiring a common domain from equal lengths.
+
+Sample Histogram `.weights(values)` binds `DataRole::Weights` in the sample
+domain, including source slots and optional IDs. The ndarray and Polars
+adapters accept the same numeric sources as the sample. Full recipes bind
+`samples.weights` separately from `samples.values`. A supplied geometry
+already owns bin heights and rejects sample weights.
 
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source

@@ -14,7 +14,7 @@ use crate::{
     plots::HistogramGeometry,
     stats::{
         results::{nullable_column, numeric_column as numeric, ResultDomains},
-        BinField, HistogramStat, StatResult,
+        BinField, DistributionMass, HistogramStat, StatResult,
     },
     Error, NumericValues, Result,
 };
@@ -30,7 +30,7 @@ pub struct HistogramResult(Arc<HistogramData>);
 struct HistogramData {
     geometry: HistogramGeometry,
     bins: StatResult,
-    denominator: Option<ExactInteger>,
+    denominator: Option<DistributionMass>,
     kde_bandwidth: Option<f64>,
     kde_bandwidth_unit: Option<crate::units::Unit>,
     domains: ResultDomains,
@@ -49,8 +49,8 @@ impl HistogramResult {
     pub fn bin_stat(&self) -> HistogramStat {
         self.0.geometry.get_bins().bin_stat()
     }
-    /// Number of observations used by the generated histogram, if known.
-    pub fn denominator(&self) -> Option<&ExactInteger> {
+    /// Admitted observation count or sum of mass weights, if known.
+    pub fn denominator(&self) -> Option<&DistributionMass> {
         self.0.denominator.as_ref()
     }
     /// Fitted bandwidth of the internally computed KDE, if any.
@@ -85,6 +85,13 @@ fn finite(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+fn sample_inputs(originals: &[DataValue]) -> Vec<&DataValue> {
+    originals
+        .iter()
+        .filter(|v| matches!(v.info().role(), Some(DataRole::Samples | DataRole::Weights)))
+        .collect()
+}
+
 fn supplied_members(domain: &DataDomainInfo, reverse: bool) -> Result<Vec<Option<SourceMembers>>> {
     crate::data::source::collect_source((0..domain.shape()[0]).map(|slot| {
         let source = if reverse {
@@ -99,6 +106,8 @@ fn supplied_members(domain: &DataDomainInfo, reverse: bool) -> Result<Vec<Option
 fn stat_field(stat: HistogramStat) -> BinField {
     match stat {
         HistogramStat::Count => BinField::Mass,
+        HistogramStat::Frequency => BinField::Frequency,
+        HistogramStat::Percent => BinField::Percent,
         HistogramStat::Probability => BinField::Probability,
         HistogramStat::Density => BinField::Density,
     }
@@ -128,6 +137,29 @@ impl HistogramSemantics {
             .is_some_and(|m| m.position.is_decreasing())
     }
 
+    fn geometry_without_position(&self, input: &HistogramGeometry) -> Result<HistogramGeometry> {
+        let mut geometry = input.clone();
+        if let Some(unit) = &self.height_unit {
+            let bins = input.get_bins();
+            geometry.replace_bins(
+                bins.bin_lower().clone(),
+                bins.bin_upper().clone(),
+                bins.bin_height()
+                    .measured_result(self.bins.iter().map(|b| b.height), unit)?,
+            );
+            if let Some(rug) = input.get_rug() {
+                geometry.set_rug(
+                    rug.rug_x().clone(),
+                    rug.rug_baseline()
+                        .measured_result(self.rugs.iter().map(|r| r.baseline), unit)?,
+                    rug.rug_top()
+                        .measured_result(self.rugs.iter().map(|r| r.top), unit)?,
+                );
+            }
+        }
+        Ok(geometry)
+    }
+
     fn result_geometry(
         &self,
         source: &PlotDescription,
@@ -136,10 +168,10 @@ impl HistogramSemantics {
         let supplied = source.histogram_geometry_input();
         let units = self.measure.as_deref();
         let position = units.map(|m| m.position.target());
-        let height = units.map(|m| m.height.target());
+        let height = self.height_unit.as_ref();
         let (mut geometry, name, kde) = if let Some(input) = supplied {
             let Some(m) = units else {
-                return Ok(input.clone());
+                return self.geometry_without_position(input);
             };
             let geometry = m.bin_geometry(input, &self.bins)?;
             (geometry, input.get_value_dimension(), input.get_kde())
@@ -237,10 +269,17 @@ impl HistogramSemantics {
                         units.position.target().clone()
                     }
                     BinField::Width => units.width.clone(),
-                    BinField::Count | BinField::Mass => crate::units::Unit::parse("count")?,
+                    BinField::Count | BinField::Mass => self
+                        .mass_unit
+                        .clone()
+                        .unwrap_or(crate::units::Unit::parse("count")?),
                     BinField::Probability => crate::units::Unit::parse("1")?,
                     BinField::Percent => crate::units::Unit::parse("%")?,
-                    BinField::Frequency => crate::units::Unit::parse("count")?.div(&units.width)?,
+                    BinField::Frequency => self
+                        .mass_unit
+                        .clone()
+                        .unwrap_or(crate::units::Unit::parse("count")?)
+                        .div(&units.width)?,
                     BinField::Density => units.width.pow(-1)?,
                 };
                 *value = value.with_default_unit(&unit);
@@ -263,7 +302,7 @@ impl HistogramSemantics {
         originals: &[DataValue],
         data: crate::data::PlotData<'_, '_>,
         owner: &ElementRef,
-    ) -> Result<(StatResult, Option<ExactInteger>)> {
+    ) -> Result<(StatResult, Option<DistributionMass>)> {
         let bins = geometry.get_bins();
         let stat = bins.bin_stat();
         let mut columns = Vec::new();
@@ -286,70 +325,52 @@ impl HistogramSemantics {
         );
 
         let (members, denominator) = if let Some(contributions) = &self.contributions {
-            let samples = crate::data::select_value(originals, DataRole::Samples.into())?;
+            let inputs = sample_inputs(originals);
             let members =
                 crate::data::source::collect_source(contributions.members.iter().map(|slots| {
                     Ok(Some(SourceMembers::from_slots(
-                        &[&samples],
+                        &inputs,
                         slots.iter().map(|&row| data.row_index(row)),
                     )?))
                 }))?;
-            let n = contributions.total;
-            let counts = IntegerValues::new(
-                "count",
-                contributions.counts.iter().copied().map(ExactInteger::from),
-            )?;
-            let fraction = |count: usize| (n > 0).then(|| count as f64 / n as f64);
-            push_numeric(
-                BinField::Probability,
-                if stat == HistogramStat::Probability {
+            let mass = &contributions.mass;
+            let counts =
+                IntegerValues::new("count", mass.counts.iter().copied().map(ExactInteger::from))?;
+            for field in [
+                HistogramStat::Probability,
+                HistogramStat::Percent,
+                HistogramStat::Frequency,
+                HistogramStat::Density,
+            ] {
+                let column = if stat == field {
                     bins.bin_height().clone()
                 } else {
                     nullable_column(
-                        "probability",
-                        contributions.counts.iter().map(|&count| fraction(count)),
+                        field.name(),
+                        self.widths().enumerate().map(|(i, width)| {
+                            mass.bin_value(
+                                i,
+                                field,
+                                width,
+                                (self.bins[i].lower, self.bins[i].upper),
+                            )
+                        }),
                     )?
-                },
-            );
-            push_numeric(
-                BinField::Percent,
-                nullable_column(
-                    "percent",
-                    contributions
-                        .counts
-                        .iter()
-                        .map(|&count| fraction(count).map(|p| 100. * p)),
-                )?,
-            );
-            push_numeric(
-                BinField::Frequency,
-                nullable_column(
-                    "frequency",
-                    contributions
-                        .counts
-                        .iter()
-                        .zip(self.widths())
-                        .map(|(&count, width)| finite(count as f64 / width)),
-                )?,
-            );
-            push_numeric(
-                BinField::Density,
-                if stat == HistogramStat::Density {
-                    bins.bin_height().clone()
-                } else {
-                    nullable_column(
-                        "density",
-                        contributions
-                            .counts
-                            .iter()
-                            .zip(self.widths())
-                            .map(|(&count, width)| fraction(count).and_then(|p| finite(p / width))),
-                    )?
-                },
-            );
+                };
+                push_numeric(stat_field(field), column);
+            }
             columns.push((BinField::Count.into(), DataPayload::Integer(counts.clone())));
-            columns.push((BinField::Mass.into(), DataPayload::Integer(counts)));
-            (members, Some(ExactInteger::from(n)))
+            let mass_field = if mass.weighted() {
+                let values = nullable_column(
+                    "mass",
+                    (0..self.bins.len()).map(|i| mass.value(i, HistogramStat::Count, 1.)),
+                )?;
+                DataPayload::Numeric(measured(values, self.mass_unit.as_ref())?)
+            } else {
+                DataPayload::Integer(counts)
+            };
+            columns.push((BinField::Mass.into(), mass_field));
+            (members, Some(mass.denominator()?))
         } else {
             let supplied = crate::data::select_value(originals, DataRole::Geometry.into())?;
             let domain = &supplied.info().domains()[0];
@@ -377,9 +398,7 @@ impl HistogramSemantics {
         let supplied = originals
             .iter()
             .find(|value| value.info().role() == Some(DataRole::Geometry));
-        let samples = originals
-            .iter()
-            .find(|value| value.info().role() == Some(DataRole::Samples));
+        let inputs = sample_inputs(&originals);
 
         if let Some((x, y)) = geometry
             .get_kde()
@@ -389,10 +408,8 @@ impl HistogramSemantics {
                 // Actual geometry declaration order: bins, optional KDE, optional rug.
                 supplied_members(&supplied.info().domains()[1], self.decreasing())?
             } else if self.kde_bandwidth.is_some() {
-                let whole = SourceMembers::from_slots(
-                    &[samples.expect("actual internal KDE sample role")],
-                    self.composite_slots.iter().copied(),
-                )?;
+                let whole =
+                    SourceMembers::from_slots(&inputs, self.composite_slots.iter().copied())?;
                 crate::data::source::collect_source((0..x.len()).map(|_| Ok(Some(whole.clone()))))?
             } else {
                 let kde = crate::data::select_value(&originals, DataRole::Kde.into())?;
@@ -416,11 +433,10 @@ impl HistogramSemantics {
                     false,
                 )?
             } else {
-                let samples = samples.expect("actual generated rug sample role");
                 crate::data::source::collect_source(
                     self.composite_slots
                         .iter()
-                        .map(|&slot| Ok(Some(SourceMembers::from_slots(&[samples], [slot])?))),
+                        .map(|&slot| Ok(Some(SourceMembers::from_slots(&inputs, [slot])?))),
                 )?
             };
             push_numeric_domain(

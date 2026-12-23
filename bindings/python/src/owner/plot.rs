@@ -365,6 +365,9 @@ macro_rules! prepare_capability {
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
     };
+    (DistributionSamples, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [Histogram, Density], $config => $body)
+    };
     (SampleWeights, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar], $config => $body)
     };
@@ -1631,8 +1634,8 @@ owner_api! {
 
         fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
             input::panel::interval_selection(config, roots, rule, value, by_series, drawn);
-        fn density_weights(values: &Bound<'_, PyAny>): Density =>
-            input::panel::density_weights(config,roots,values);
+        fn distribution_weights(values: &Bound<'_, PyAny>): DistributionSamples =>
+            input::panel::distribution_weights(config,roots,values);
         fn sample_weights(values: &Bound<'_, PyAny>, kind: &str): SampleWeights =>
             input::panel::sample_weights(config,roots,values,kind,|plot,binding| match binding{
                 Some((values,kind))=>plot.weights(values,kind),
@@ -3427,12 +3430,14 @@ owner_api! {
         values::PyBandwidth::from_native(py, value, self.roots.for_slot(&CallbackSlot::Bandwidth))
     }
 
-    fn get_density_weights(&self) -> PyResult<Option<values::data::PyNumericValues>> {
+    fn get_distribution_weights(&self) -> PyResult<Option<values::data::PyNumericValues>> {
         let native = native_snapshot(self.native.as_ref())?;
-        let NativePlot::Density(config) = native.as_ref() else {
-            return Err(PyTypeError::new_err("density weights require a Density"));
+        let weights = match native.as_ref() {
+            NativePlot::Density(config) => config.native.get_weights(),
+            NativePlot::Histogram(config) => config.native.get_weights(),
+            _ => return Err(PyTypeError::new_err("weights require a sample distribution")),
         };
-        Ok(config.native.get_weights().map(|v| values::data::PyNumericValues{native:v.clone()}))
+        Ok(weights.cloned().map(|native| values::data::PyNumericValues {native}))
     }
 
     fn get_density_grid(&self) -> PyResult<Option<values::data::access::PyEvaluationGrid>> {

@@ -102,6 +102,17 @@ observations inside the outer edges enter the denominator, internal KDE
 and rug. Interior edges belong to the bin on their right; the last bin
 includes its upper edge. `x_limits` only clips the view.
 
+`histogram(data, samples="x", weights="w")` adds each finite, nonnegative
+weight to its bin. `.weights(None)` restores equal weights. `get_weights()`
+returns the original column. For mass m in a bin of width d and total
+admitted mass D, `.stat(...)` selects `"count"` (m), `"frequency"` (m/d),
+`"probability"` (m/D), `"percent"` (100m/D) or `"density"` (m/(D d)).
+`result.bins.values(BinField.COUNT)` always counts rows. `BinField.MASS`
+contains sums of weights, and `result.denominator` is a float with weights,
+an integer without them and `None` for supplied geometry. Zero-weight rows
+still affect automatic edges and appear in the rug. Only admitted rows of
+positive weight enter the internal density estimate.
+
 For already computed histograms, supply `bin_lower`, `bin_upper`,
 `bin_height` and `bin_stat` (count, probability or density). KDE and rug
 are independent optional components: use `kde_x/kde_y` and

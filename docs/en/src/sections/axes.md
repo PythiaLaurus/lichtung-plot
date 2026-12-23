@@ -166,6 +166,13 @@ Read `width` in the target difference unit, `frequency` in counts per unit and
 integer counts in a measured histogram, and `None` for fields without a unit,
 such as a group key.
 
+With `.weights(mass)?`, `HistogramStat::Count` sums the weights.
+`BinField::Count` retains exact record counts, including zero-weight rows.
+If the weights are in kg and the displayed coordinate is in ms,
+`HistogramStat::Frequency` yields kg/ms, `Density` yields 1/ms, and `Percent`
+reports the mass share as a percentage. Use `get_weights()` to borrow the
+bound column and `clear_weights()` to restore equal contributions.
+
 Rust sample histograms, including the ndarray and Polars adapters, accept
 `.bins(HistogramBins::edges(vec![0., 1., 4.])?)`. These coordinates use the
 sample unit. The bins include the left edge and only the final right edge.

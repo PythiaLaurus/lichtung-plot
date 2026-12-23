@@ -956,7 +956,10 @@ impl PlotDescription {
             }
             PlotInput::Histogram { input } => input
                 .samples_input()
-                .map_or_else(Vec::new, |values| vec![DataColumn::Numeric(values)]),
+                .into_iter()
+                .chain(input.weights())
+                .map(DataColumn::Numeric)
+                .collect(),
             PlotInput::Density {
                 values, weights, ..
             } => std::iter::once(values)
@@ -2169,7 +2172,12 @@ impl PlotDescription {
             | PlotKind::Qq => x_name,
             PlotKind::Histogram => self.histogram_geometry_input().map_or_else(
                 || match self.histogram_stat_spec() {
+                    HistogramStat::Count if self.payload.input.distribution_weights().is_some() => {
+                        Some(("Mass", false))
+                    }
                     HistogramStat::Count => Some(("Count", false)),
+                    HistogramStat::Frequency => Some(("Frequency", false)),
+                    HistogramStat::Percent => Some(("Percent", false)),
                     HistogramStat::Probability => Some(("Probability", false)),
                     HistogramStat::Density => Some(("Density", false)),
                 },

@@ -17822,7 +17822,9 @@
     "HistogramStat": {
       "enum": [
         "count",
+        "frequency",
         "probability",
+        "percent",
         "density"
       ]
     },
@@ -35292,6 +35294,9 @@
                               "$ref": "#/$defs/String"
                             },
                             "values": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "weights": {
                               "$ref": "#/$defs/VectorReference"
                             }
                           },

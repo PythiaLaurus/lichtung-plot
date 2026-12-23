@@ -561,11 +561,11 @@ pub(crate) fn interval_selection<K: lichtung_plot::kind::IntervalArms>(
     Ok(super::families::finish(next, staged, aliases))
 }
 
-pub(crate) fn density_weights(
-    config: &super::Config<lichtung_plot::kind::Density>,
+pub(crate) fn distribution_weights<K: lichtung_plot::kind::DistributionSamples>(
+    config: &super::Config<K>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
-) -> PyResult<super::Prepared<lichtung_plot::kind::Density>> {
+) -> PyResult<super::Prepared<K>> {
     let mut staged = roots.stage(values.py())?;
     let mut aliases = Vec::new();
     let mut next = config.clone();

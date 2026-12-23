@@ -24,6 +24,7 @@ use crate::Plot;
 
 use crate::plots::{distribution_units::Measure, HistogramGeometry};
 
+mod mass;
 mod measure;
 mod result;
 pub use result::HistogramResult;
@@ -67,6 +68,8 @@ pub(crate) struct HistogramSemantics {
     bin_rows: Option<BinRows>,
     kde_bandwidth: Option<f64>,
     measure: Option<Box<Measure>>,
+    mass_unit: Option<crate::units::Unit>,
+    height_unit: Option<crate::units::Unit>,
     // Preserve the scaled difference independently of the rounded endpoints.
     measured_widths: Option<Vec<f64>>,
 }
@@ -191,6 +194,10 @@ impl HistogramSemantics {
         let mut kde_bandwidth = None;
         let mut composite_slots = Vec::new();
         let measure = Measure::new(source, 0)?;
+        let mass_unit = source
+            .histogram_mass_unit()?
+            .filter(|_| measure.is_some() || source.histogram_has_mass_unit());
+        let mut height_unit = measure.as_ref().map(|m| m.height.target().clone());
         let (mut range, mut bins, mut curve, mut rugs) = if let Some(input) =
             source.histogram_geometry_input()
         {
@@ -221,8 +228,22 @@ impl HistogramSemantics {
             let pick_ids = source
                 .source_row_map()
                 .filter(|_| data.source_resources().pick_collector.is_some());
+            let weights = source
+                .payload
+                .input
+                .distribution_weights()
+                .map(|w| {
+                    crate::data::source::collect_source((0..values.len()).map(|i| {
+                        let slot = data.row_index(i);
+                        w.get(slot).flatten().ok_or_else(|| {
+                            Error::Data(format!("histogram: missing weight at slot {slot}").into())
+                        })
+                    }))
+                })
+                .transpose()?;
             let prepared = prepare_histogram(
                 &values,
+                weights.as_deref(),
                 source.histogram_bins_spec(),
                 source.histogram_stat_spec(),
                 data.source_resources().captures_results() || pick_ids.is_some(),
@@ -351,11 +372,13 @@ impl HistogramSemantics {
                     std::sync::Arc::make_mut(rows).reverse();
                 }
                 if let Some(parts) = &mut contributions {
-                    parts.counts.reverse();
+                    parts.mass.reverse();
                     parts.members.reverse();
                 }
             }
             range = (bins[0].lower, bins[bins.len() - 1].upper);
+        } else if source.histogram_stat_spec() == HistogramStat::Count {
+            height_unit = measure::convert_mass(source, mass_unit.as_ref(), &mut bins, &mut rugs)?;
         }
         let maximum = bins
             .iter()
@@ -386,6 +409,8 @@ impl HistogramSemantics {
                 bin_rows,
                 kde_bandwidth,
                 measure,
+                mass_unit,
+                height_unit,
                 measured_widths,
             },
             ranges,
@@ -640,9 +665,8 @@ struct PreparedHistogram {
 
 #[derive(Debug)]
 struct HistogramContributions {
-    counts: Vec<usize>,
+    mass: mass::Masses,
     members: Vec<Vec<usize>>,
-    total: usize,
 }
 
 fn prepare_density_curve(
@@ -658,15 +682,36 @@ fn prepare_density_curve(
     let mut actual_bandwidth = None;
     let curve = match kde {
         HistogramKde::Internal => {
-            let bandwidth = super::kde::WidthFit::axis(chart, 0)
-                .unweighted(values, slots.iter().copied())
+            let fit = super::kde::WidthFit::axis(chart, 0);
+            // A zero mass still contributes a row to a bin and to the rug.
+            // Exclude it from both fitting and evaluation, including callbacks.
+            let mut positive;
+            let (sample, weights, rows) = if fit.weights.is_some() {
+                positive = super::kde::DensitySample::new(values.len(), true)?;
+                for (&x, &slot) in values.iter().zip(slots) {
+                    crate::operation::check()?;
+                    positive.include(x, slot, fit.weight(slot)?, fit.bandwidth.custom())?;
+                }
+                (
+                    positive.values.as_slice(),
+                    positive.weights.as_deref(),
+                    positive.callback_slots.as_slice(),
+                )
+            } else {
+                (values, None, slots)
+            };
+            let (_, bandwidth) = fit
+                .estimate(sample, weights, rows.iter().copied())
                 .map_err(|error| error.with_prefix("histogram KDE"))?;
             actual_bandwidth = Some(bandwidth);
-
             let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
-            let densities =
-                super::kde::evaluate(chart.density_kernel_spec(), values, &grid, bandwidth)
-                    .map_err(|error| error.with_prefix("histogram KDE"))?;
+            let densities = crate::stats::distribution::probability::Distribution {
+                weights,
+                ..Default::default()
+            }
+            .evaluate(sample, &grid, bandwidth, chart.density_kernel_spec())
+            .map_err(|error| error.with_prefix("histogram KDE"))?
+            .density;
             let mut curve = Vec::new();
             crate::data::source::reserve_source(&mut curve, grid.len())?;
 
@@ -717,12 +762,14 @@ fn supplied_rugs(input: &crate::plots::HistogramRugData) -> Result<Vec<RugSegmen
 
 fn prepare_histogram(
     values: &[f64],
+    weights: Option<&[f64]>,
     bins: &HistogramBins,
     stat: HistogramStat,
     capture: bool,
 ) -> Result<PreparedHistogram, Error> {
     finish_histogram(
         values,
+        weights,
         prepare_edges(values, bins)?,
         stat,
         capture,
@@ -976,6 +1023,7 @@ fn valid_edges(edges: &[f64]) -> bool {
 
 fn finish_histogram(
     values: &[f64],
+    weights: Option<&[f64]>,
     edges: Vec<f64>,
     stat: HistogramStat,
     capture: bool,
@@ -990,9 +1038,7 @@ fn finish_histogram(
     let lower = edges[0];
     let upper = edges[count];
 
-    let mut counts = Vec::new();
-    crate::data::source::reserve_source(&mut counts, count)?;
-    counts.resize(count, 0_usize);
+    let mut mass = mass::Masses::new(count, weights.is_some())?;
     let mut members = if capture {
         let mut slots = Vec::new();
         crate::data::source::reserve_source(&mut slots, count)?;
@@ -1002,7 +1048,6 @@ fn finish_histogram(
         None
     };
 
-    let mut admitted = 0_usize;
     for (index, value) in values.iter().enumerate() {
         if index.is_multiple_of(1024) {
             crate::operation::checkpoint()?;
@@ -1017,49 +1062,30 @@ fn finish_histogram(
                     .into(),
             ));
         }
-        admitted += 1;
         let insertion = edges.partition_point(|edge| edge <= value);
         let bin = insertion.saturating_sub(1).min(count - 1);
-        counts[bin] += 1;
+        mass.add(bin, weights.map(|w| w[index]))?;
         if let Some(members) = &mut members {
-            crate::data::source::reserve_source(&mut members[bin], 1)?;
-            members[bin].push(index);
+            crate::data::source::push_source(&mut members[bin], index)?;
         }
     }
 
-    if admitted == 0 && stat != HistogramStat::Count {
+    if !mass.has_mass() && !matches!(stat, HistogramStat::Count | HistogramStat::Frequency) {
         return Err(Error::Data(
             "histogram: normalization requires positive mass inside the bin edges".into(),
         ));
     }
-    let sample_count = admitted as f64;
-    let mut heights = Vec::new();
-    crate::data::source::reserve_source(&mut heights, count)?;
-    for (index, count) in counts.iter().copied().enumerate() {
-        let actual_width = edges[index + 1] - edges[index];
-        let height = match stat {
-            HistogramStat::Count => count as f64,
-            HistogramStat::Probability => count as f64 / sample_count,
-            HistogramStat::Density => (count as f64 / sample_count) / actual_width,
-        };
-        if !height.is_finite() {
-            let message = match stat {
-                HistogramStat::Density => format!(
-                    "histogram: density overflow for representable bin width {actual_width}; use wider or fewer bins"
-                ),
-                HistogramStat::Count | HistogramStat::Probability => {
-                    "histogram: normalized bin height is not finite".to_string()
-                }
-            };
-            return Err(Error::Data(message.into()));
-        }
-        heights.push(height);
-    }
-    let contributions = members.map(|members| HistogramContributions {
-        counts,
-        members,
-        total: admitted,
-    });
+    mass.denominator()?;
+    let heights = crate::data::source::collect_source(edges.windows(2).enumerate().map(|(i, edge)| {
+        let width = edge[1] - edge[0];
+        mass.bin_value(i, stat, width, (edge[0],edge[1])).ok_or_else(|| {
+            Error::Data(format!(
+                "histogram: {} overflow for representable bin width {width}; use wider or fewer bins",
+                stat.name()
+            ).into())
+        })
+    }))?;
+    let contributions = members.map(|members| HistogramContributions { mass, members });
     Ok(PreparedHistogram {
         edges,
         heights,
@@ -1076,7 +1102,7 @@ mod tests {
         bins: &HistogramBins,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::prepare_histogram(values, bins, stat, false)
+        super::prepare_histogram(values, None, bins, stat, false)
     }
 
     fn finish_histogram(
@@ -1084,7 +1110,7 @@ mod tests {
         edges: Vec<f64>,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::finish_histogram(values, edges, stat, false, false)
+        super::finish_histogram(values, None, edges, stat, false, false)
     }
 
     #[test]
@@ -1247,17 +1273,22 @@ mod tests {
         let fixed = HistogramBins::edges(vec![0., 1., 4.])?;
         let result = super::prepare_histogram(
             &[-1., 0., 1., 2., 4., 5.],
+            None,
             &fixed,
             HistogramStat::Density,
             true,
         )?;
         let parts = result.contributions.unwrap();
-        assert_eq!(parts.total, 4);
+        assert_eq!(parts.mass.admitted, 4);
         assert_eq!(parts.members, [vec![1], vec![2, 3, 4]]);
         assert_eq!(result.heights, [0.25, 0.25]);
-        assert!(super::prepare_histogram(&[5.], &fixed, HistogramStat::Probability, true).is_err());
+        assert!(
+            super::prepare_histogram(&[5.], None, &fixed, HistogramStat::Probability, true)
+                .is_err()
+        );
         assert!(super::prepare_histogram(
             &[0., f64::INFINITY],
+            None,
             &fixed,
             HistogramStat::Count,
             false

@@ -111,10 +111,14 @@ impl HistogramBins {
 /// Histogram vertical-axis normalization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistogramStat {
-    /// Raw observations per bin.
+    /// Mass per bin; each unweighted row has mass one.
     #[default]
     Count,
-    /// Fraction of all observations per bin.
+    /// Mass per unit of the sample coordinate.
+    Frequency,
+    /// Percentage of the admitted mass per bin.
+    Percent,
+    /// Fraction of the admitted mass per bin.
     Probability,
     /// Probability density; bin area integrates to one.
     Density,
@@ -125,6 +129,8 @@ impl HistogramStat {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Count => "count",
+            Self::Frequency => "frequency",
+            Self::Percent => "percent",
             Self::Probability => "probability",
             Self::Density => "density",
         }

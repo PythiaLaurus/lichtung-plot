@@ -3,7 +3,7 @@
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import DataRole
+from lichtung_plot.data import DataRole, NumericValues
 from lichtung_plot.stats import Bandwidth, BinField, DensityField, Kernel
 from lichtung_plot.units import Equivalency, Unit
 
@@ -48,6 +48,16 @@ def test_histogram_count_metadata_and_nonlinear_kernel_survive_render():
     for domain, ids in zip(result.domains(), ([27, 34], [18, 27, 34], [18]), strict=True):
         rows = result.members(0, domain=domain.reference).entries[0].members
         assert [row.row_id for row in rows] == ids
+
+    weights = NumericValues.measured([100., 1., 2., 3.], "kg")
+    weighted = plot.weights(weights).render_with_results().results[0].value
+    assert weighted.denominator == 6.
+    assert list(weighted.bins.values(BinField.COUNT)) == [2, 1]
+    assert list(weighted.bins.values(BinField.MASS)) == [5., 1.]
+    assert list(weighted.bins.values(BinField.FREQUENCY)) == pytest.approx([20., 6.])
+    assert field_units(weighted.bins)[BinField.FREQUENCY].same_representation("kg/Hz")
+    assert field_units(weighted.bins)[BinField.COUNT] == Unit("count")
+    assert list(weighted.bins.values(BinField.DENSITY)) == pytest.approx([10/3, 1.])
 
 
 def test_supplied_histogram_maps_each_domain_and_rebinds_owned_columns():

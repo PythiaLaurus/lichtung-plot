@@ -55,7 +55,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
         "lower": "numeric", "upper": "numeric", "series": "category",
     },
     "histogram": {
-        "samples": "numeric", "bin_lower": "numeric", "bin_upper": "numeric",
+        "samples": "numeric", "weights": "numeric", "bin_lower": "numeric", "bin_upper": "numeric",
         "bin_height": "numeric",
     },
     "stacked_bar": {"category": "category", "value": "numeric", "series": "category"},

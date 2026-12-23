@@ -174,6 +174,13 @@ four admitted samples enter the internal KDE and rug. To zoom while keeping
 all samples, set an axis window instead. `get_bins()` reads back the original
 selection. `.bins()` restores automatic binning.
 
+Add `weights=[100., 1., 2., 1., 2., 100.]` to that sample histogram.
+The two bins now have masses 1 and 5. `.stat("density")` gives heights
+1/6 and 5/18, with areas summing to one. `.stat("frequency")` gives the
+mass per unit of the measurement, 1 and 5/3. Use `.stat("percent")`
+to report the shares as percentages. `BinField.COUNT` still returns 1 and 3;
+`BinField.MASS` returns 1 and 5.
+
 For supplied histograms, use
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`.
 Optional kernel-density and rug components take their own `kde_data` and

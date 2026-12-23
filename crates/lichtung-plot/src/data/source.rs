@@ -172,6 +172,14 @@ pub(crate) fn copy_source_pair(
     })
 }
 
+pub(crate) fn push_source<T>(values: &mut Vec<T>, value: T) -> Result<(), Error> {
+    if values.len() == values.capacity() {
+        reserve_source(values, values.len().max(1))?;
+    }
+    values.push(value);
+    Ok(())
+}
+
 pub(crate) fn reserve_source<T>(values: &mut Vec<T>, additional: usize) -> Result<(), Error> {
     values
         .len()
@@ -193,11 +201,7 @@ pub(crate) fn collect_source<T>(
     for value in values {
         let value = value?;
         crate::operation::check()?;
-        if retained.len() == retained.capacity() {
-            let additional = retained.len().max(1);
-            reserve_source(&mut retained, additional)?;
-        }
-        retained.push(value);
+        push_source(&mut retained, value)?;
     }
     Ok(retained)
 }

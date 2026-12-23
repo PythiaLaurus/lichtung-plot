@@ -35,7 +35,7 @@ pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInp
 
 use BindingValueType::{Category, Numeric, NumericVariables};
 
-choice!(HistogramStat {Count=>"count",Probability=>"probability",Density=>"density"});
+choice!(HistogramStat {Count=>"count",Frequency=>"frequency",Probability=>"probability",Percent=>"percent",Density=>"density"});
 
 fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a Item> {
     item.get(name)
@@ -458,10 +458,13 @@ pub(crate) fn read(
         (PlotKind::Histogram, "samples") => {
             let mut group = group!()?;
             let values = group.required("values", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
             Ok(Box::new(move |resolver| {
-                Ok(PlotInput::Histogram {
-                    input: HistogramInput::samples(values.numeric(resolver)?),
-                })
+                let mut input = HistogramInput::samples(values.numeric(resolver)?);
+                if let Some(w) = weights {
+                    input.bind_weights(w.numeric(resolver)?, None)?;
+                }
+                Ok(PlotInput::Histogram { input })
             }))
         }
         (PlotKind::Histogram, "geometry") => {
@@ -1175,7 +1178,11 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         }
         PlotInput::Histogram { input } => {
             if let Some(values) = input.samples_input() {
-                return group!("samples",values:values=>numeric);
+                put!("samples", "values", values, numeric);
+                if let Some(weights) = input.weights() {
+                    put!("samples", "weights", weights, numeric);
+                }
+                return Ok(group_record("samples", fields));
             }
             capture_histogram(input.get_geometry().expect("histogram mode"), context, path)
         }
