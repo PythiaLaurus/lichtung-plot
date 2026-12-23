@@ -1294,6 +1294,140 @@ impl ColorDomain {
     }
 }
 
+/// How an automatic continuous-color domain is trained from active finite
+/// observations. A rule selects the candidate endpoints (the observed
+/// minimum/maximum, or unweighted Type-7 quantiles); optional fixed endpoints
+/// pin one or both actual bounds. Pinning both endpoints is equivalent to an
+/// exact color domain, and uses that same representation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorRange {
+    rule: ColorRangeRule,
+    lower: Option<f64>,
+    upper: Option<f64>,
+}
+impl Eq for ColorRange {}
+
+/// The automatic candidate-endpoint rule of a color range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum ColorRangeRule {
+    /// Minimum/maximum of the active finite observations.
+    Auto,
+    /// Unweighted Type-7 quantiles at q = 0.02 and q = 0.98.
+    Robust,
+    /// Unweighted Type-7 quantiles at custom probabilities.
+    Quantiles {
+        /// Lower probability, 0 <= lower < upper.
+        lower: f64,
+        /// Upper probability, lower < upper <= 1.
+        upper: f64,
+    },
+}
+
+impl Default for ColorRange {
+    fn default() -> Self {
+        Self::auto()
+    }
+}
+
+impl ColorRange {
+    /// Minimum/maximum over the active finite observations.
+    #[must_use]
+    pub fn auto() -> Self {
+        Self {
+            rule: ColorRangeRule::Auto,
+            lower: None,
+            upper: None,
+        }
+    }
+    /// Robust q = 0.02 / q = 0.98 unweighted Type-7 quantiles.
+    #[must_use]
+    pub fn robust() -> Self {
+        Self {
+            rule: ColorRangeRule::Robust,
+            lower: None,
+            upper: None,
+        }
+    }
+    /// Custom unweighted Type-7 quantiles with 0 <= lower < upper <= 1.
+    pub fn quantiles(lower: f64, upper: f64) -> Result<Self> {
+        if !lower.is_finite()
+            || !upper.is_finite()
+            || !(0.0..=1.0).contains(&lower)
+            || !(0.0..=1.0).contains(&upper)
+            || lower >= upper
+        {
+            return Err(invalid(
+                "color range quantiles require 0 <= lower < upper <= 1",
+            ));
+        }
+        Ok(Self {
+            rule: ColorRangeRule::Quantiles { lower, upper },
+            lower: None,
+            upper: None,
+        })
+    }
+    /// Pin the lower endpoint without moving it during automatic training.
+    pub fn lower(mut self, value: f64) -> Result<Self> {
+        if !value.is_finite() {
+            return Err(invalid("color range lower endpoint must be finite"));
+        }
+        if self.upper.is_some_and(|hi| hi < value) {
+            return Err(invalid("color range lower endpoint exceeds upper endpoint"));
+        }
+        self.lower = Some(zero(value));
+        Ok(self)
+    }
+    /// Pin the upper endpoint without moving it during automatic training.
+    pub fn upper(mut self, value: f64) -> Result<Self> {
+        if !value.is_finite() {
+            return Err(invalid("color range upper endpoint must be finite"));
+        }
+        if self.lower.is_some_and(|lo| lo > value) {
+            return Err(invalid(
+                "color range upper endpoint is below lower endpoint",
+            ));
+        }
+        self.upper = Some(zero(value));
+        Ok(self)
+    }
+    /// The automatic candidate-endpoint rule.
+    #[must_use]
+    pub const fn rule(&self) -> ColorRangeRule {
+        self.rule
+    }
+    /// The pinned lower endpoint, if any.
+    #[must_use]
+    pub const fn get_lower(&self) -> Option<f64> {
+        self.lower
+    }
+    /// The pinned upper endpoint, if any.
+    #[must_use]
+    pub const fn get_upper(&self) -> Option<f64> {
+        self.upper
+    }
+    /// The unweighted Type-7 probabilities this rule probes, if any.
+    #[must_use]
+    pub const fn quantile_probes(&self) -> Option<(f64, f64)> {
+        match self.rule {
+            ColorRangeRule::Auto => None,
+            ColorRangeRule::Robust => Some((0.02, 0.98)),
+            ColorRangeRule::Quantiles { lower, upper } => Some((lower, upper)),
+        }
+    }
+    /// Whether this is the default with no pinned endpoints.
+    #[must_use]
+    pub const fn is_auto(&self) -> bool {
+        matches!(self.rule, ColorRangeRule::Auto) && self.lower.is_none() && self.upper.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DomainPolicy {
+    Exact(ColorDomain),
+    Trained(ColorRange),
+}
+
 /// Closed kind of a complete continuous-color selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1338,7 +1472,7 @@ pub struct ContinuousColorScale {
     pub(crate) reference: Option<crate::units::Unit>,
     pub(crate) reference_relation: Option<crate::units::Equivalency>,
     selection: ContinuousSelection,
-    domain: Option<std::sync::Arc<ColorDomain>>,
+    domain: Option<Arc<DomainPolicy>>,
     normalization: Normalization,
     extremes: ColorExtremes,
     alpha_range: Option<(f64, f64)>,
@@ -1372,6 +1506,9 @@ impl From<SequentialGradient> for ContinuousColorScale {
 }
 
 impl ContinuousColorScale {
+    pub(super) fn inherit_domain(&mut self, source: &Self) {
+        self.domain.clone_from(&source.domain);
+    }
     /// Set strictly increasing colorbar positions in the scale's reference unit.
     /// This replaces any requested tick count. A binned bar accepts boundaries only.
     pub fn tick_positions(mut self, values: impl IntoIterator<Item = f64>) -> Result<Self> {
@@ -1428,7 +1565,7 @@ impl ContinuousColorScale {
             reference_relation: None,
             reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Sequential(gradient),
-            domain: domain.map(std::sync::Arc::new),
+            domain: domain.map(DomainPolicy::Exact).map(Arc::new),
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1454,7 +1591,7 @@ impl ContinuousColorScale {
                 center: zero(center),
                 gradient,
             },
-            domain: domain.map(std::sync::Arc::new),
+            domain: domain.map(DomainPolicy::Exact).map(Arc::new),
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1479,7 +1616,7 @@ impl ContinuousColorScale {
             reference_relation: None,
             reference: None,
             selection: ContinuousSelection::Cyclic(grad),
-            domain: domain.map(std::sync::Arc::new),
+            domain: domain.map(DomainPolicy::Exact).map(Arc::new),
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1507,7 +1644,7 @@ impl ContinuousColorScale {
             reference_relation: None,
             reference: None,
             selection: ContinuousSelection::Binned(gradient.into()),
-            domain: Some(std::sync::Arc::new(ColorDomain::exact(lo, hi)?)),
+            domain: Some(Arc::new(DomainPolicy::Exact(ColorDomain::exact(lo, hi)?))),
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1558,17 +1695,15 @@ impl ContinuousColorScale {
         self.validate_ticks()?;
         if let Some(center) = self.get_center() {
             if !center.is_finite()
-                || self
-                    .domain
-                    .as_ref()
-                    .is_some_and(|domain| center < domain.minimum || center > domain.maximum)
+                || self.get_color_range().lower.is_some_and(|v| v > center)
+                || self.get_color_range().upper.is_some_and(|v| v < center)
             {
                 return Err(invalid(
                     "diverging center must be finite and the exact domain must contain center",
                 ));
             }
         }
-        if let Some(domain) = &self.domain {
+        if let Some(domain) = self.get_domain() {
             self.normalization.validate_domain(domain.as_pair())?;
         }
         if let Some((a0, a1)) = self.alpha_range {
@@ -1598,7 +1733,46 @@ impl ContinuousColorScale {
     }
     /// Borrow the optional exact domain; None means automatic from active finite values.
     pub fn get_domain(&self) -> Option<&ColorDomain> {
-        self.domain.as_deref()
+        match self.domain.as_deref() {
+            Some(DomainPolicy::Exact(domain)) => Some(domain),
+            _ => None,
+        }
+    }
+    /// Replace the domain policy while preserving the color mapping. Two
+    /// fixed endpoints set an exact domain; a single endpoint pins that side.
+    pub fn color_range(mut self, range: ColorRange) -> Result<Self> {
+        if matches!(
+            self.kind(),
+            ContinuousScaleKind::Cyclic | ContinuousScaleKind::Binned
+        ) {
+            return Err(invalid(
+                "cyclic and binned scales determine their own color domain",
+            ));
+        }
+        if let (Some(lo), Some(hi)) = (range.lower, range.upper) {
+            return self.domain(ColorDomain::exact(lo, hi)?);
+        }
+        self.domain = (!range.is_auto()).then(|| Arc::new(DomainPolicy::Trained(range)));
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Inspect the declared policy, including fixed bounds of an exact domain.
+    #[must_use]
+    pub fn get_color_range(&self) -> ColorRange {
+        match self.domain.as_deref() {
+            None => ColorRange::auto(),
+            Some(DomainPolicy::Trained(range)) => *range,
+            Some(DomainPolicy::Exact(domain)) => ColorRange {
+                lower: Some(domain.minimum()),
+                upper: Some(domain.maximum()),
+                ..ColorRange::auto()
+            },
+        }
     }
     /// Borrow a supplied sequential/cyclic/binned gradient, if applicable.
     pub fn get_sequential_gradient(&self) -> Option<&SequentialGradient> {
@@ -1665,7 +1839,7 @@ impl ContinuousColorScale {
             }
             self.reference = Some(unit.clone());
         }
-        self.domain = domain.map(std::sync::Arc::new);
+        self.domain = domain.map(DomainPolicy::Exact).map(Arc::new);
         if !self.has_physical_parameters() {
             self.reference = None;
             self.reference_relation = None;
@@ -1891,7 +2065,7 @@ impl ContinuousColorScale {
     }
     /// Direct lookup when both an explicit gradient and an explicit domain are attached.
     pub fn map_value(&self, value: Option<f64>) -> Result<Color> {
-        let Some(dom) = self.domain.as_ref() else {
+        let Some(dom) = self.get_domain() else {
             return Err(invalid(
                 "ContinuousColorScale::map_value requires an explicit domain",
             ));

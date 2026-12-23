@@ -957,6 +957,19 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
 }
 forward!(guide(guide:GuideSpec)=>Guides);
 forward!(categorical_color_scale(scale:impl Into<CategoricalColorScale>)=>CategoricalScale);
+impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
+    /// Select the domain policy while keeping the continuous mapping.
+    pub fn color_range(mut self, range: crate::scales::ColorRange) -> crate::Result<Self> {
+        self.plot = self.plot.color_range(range)?;
+        Ok(self)
+    }
+
+    /// Read the declared range policy without training a scale.
+    pub fn get_color_range(&self) -> crate::scales::ColorRange {
+        self.plot.get_color_range()
+    }
+}
+
 forward!(continuous_color_scale(scale:impl Into<ContinuousColorScale>)=>ContinuousColor);
 forward!(color_by_sign()=>SignedBars);
 forward!(zero_line()=>ZeroLine);

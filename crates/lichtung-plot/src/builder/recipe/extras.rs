@@ -164,6 +164,74 @@ impl Codec for crate::scales::ColorExtremes {
     }
 }
 
+const SIMPLE_RANGE: &[grammar::Field] = &[
+    grammar::custom("rule", true, |_| grammar::choices(&["auto", "robust"])),
+    grammar::optional::<f64>("fixed_lower"),
+    grammar::optional::<f64>("fixed_upper"),
+];
+const QUANTILE_RANGE: &[grammar::Field] = &[
+    grammar::custom("rule", true, |_| grammar::literal("quantiles")),
+    grammar::mandatory::<f64>("lower"),
+    grammar::mandatory::<f64>("upper"),
+    grammar::optional::<f64>("fixed_lower"),
+    grammar::optional::<f64>("fixed_upper"),
+];
+
+impl Encode for crate::scales::ColorRange {
+    fn encode(&self) -> Value {
+        let mut t = InlineTable::new();
+        let rule = match self.rule() {
+            crate::scales::ColorRangeRule::Auto => "auto",
+            crate::scales::ColorRangeRule::Robust => "robust",
+            crate::scales::ColorRangeRule::Quantiles { lower, upper } => {
+                t.insert("lower", lower.encode());
+                t.insert("upper", upper.encode());
+                "quantiles"
+            }
+        };
+        t.insert("rule", Value::from(rule));
+        if let Some(lower) = self.get_lower() {
+            t.insert("fixed_lower", lower.encode());
+        }
+        if let Some(upper) = self.get_upper() {
+            t.insert("fixed_upper", upper.encode());
+        }
+        t.into()
+    }
+}
+
+impl Codec for crate::scales::ColorRange {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::record(ctx, SIMPLE_RANGE),
+            grammar::record(ctx, QUANTILE_RANGE),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, QUANTILE_RANGE)?;
+        let rule = field::<String>(fields, "rule", None)?;
+        if rule != "quantiles" {
+            grammar::record_fields(item, SIMPLE_RANGE)?;
+        }
+        let mut range = match rule.as_str() {
+            "auto" => Self::auto(),
+            "robust" => Self::robust(),
+            "quantiles" => {
+                Self::quantiles(field(fields, "lower", None)?, field(fields, "upper", None)?)?
+            }
+            other => return Err(invalid(format!("unknown color_range rule {other:?}"))),
+        };
+        if let Some(lower) = field::<Option<f64>>(fields, "fixed_lower", Some(None))? {
+            range = range.lower(lower)?;
+        }
+        if let Some(upper) = field::<Option<f64>>(fields, "fixed_upper", Some(None))? {
+            range = range.upper(upper)?;
+        }
+        Ok(range)
+    }
+}
+
 fn norm_schema(_ctx: &mut Schema) -> serde_json::Value {
     serde_json::json!({
         "type": "object",
@@ -321,6 +389,7 @@ const CONTINUOUS_SEQUENTIAL: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| grammar::literal("sequential")),
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<Option<ColorDomain>>("domain"),
+    grammar::optional::<crate::scales::ColorRange>("color_range"),
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
@@ -335,6 +404,7 @@ const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
     grammar::mandatory::<f64>("center"),
     grammar::optional::<Option<crate::scales::DivergingGradient>>("gradient"),
     grammar::optional::<Option<ColorDomain>>("domain"),
+    grammar::optional::<crate::scales::ColorRange>("color_range"),
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
@@ -377,6 +447,9 @@ impl TryEncode for ContinuousColorScale {
         }
         if let Some(count) = self.get_tick_count() {
             fields.insert("tick_count", count.encode());
+        }
+        if self.get_domain().is_none() && !self.get_color_range().is_auto() {
+            fields.insert("color_range", self.get_color_range().encode());
         }
         if let Some(unit) = self.get_reference_unit() {
             fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
@@ -452,10 +525,16 @@ impl TryEncode for ContinuousColorScale {
     }
 }
 
-fn decode_colorbar_ticks(
+fn decode_colorbar_options(
     fields: &dyn toml_edit::TableLike,
-    scale: ContinuousColorScale,
+    mut scale: ContinuousColorScale,
 ) -> Result<ContinuousColorScale> {
+    if let Some(item) = fields.get("color_range") {
+        if fields.contains_key("domain") {
+            return Err(invalid("choose either domain or color_range"));
+        }
+        scale = scale.color_range(crate::scales::ColorRange::decode(item, None)?)?;
+    }
     match (fields.get("tick_positions"), fields.get("tick_count")) {
         (Some(_), Some(_)) => Err(invalid("choose either tick_positions or tick_count")),
         (Some(values), None) => scale.tick_positions(Vec::<f64>::decode(values, None)?),
@@ -466,9 +545,14 @@ fn decode_colorbar_ticks(
 
 impl Codec for ContinuousColorScale {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
+        fn with_range(ctx: &mut Schema, fields: &[grammar::Field]) -> serde_json::Value {
+            let mut schema = grammar::record(ctx, fields);
+            schema["not"] = serde_json::json!({"required":["domain","color_range"]});
+            schema
+        }
         grammar::one_of([
-            grammar::record(ctx, CONTINUOUS_SEQUENTIAL),
-            grammar::record(ctx, CONTINUOUS_DIVERGING),
+            with_range(ctx, CONTINUOUS_SEQUENTIAL),
+            with_range(ctx, CONTINUOUS_DIVERGING),
             grammar::record(ctx, CONTINUOUS_CYCLIC),
             grammar::record(ctx, CONTINUOUS_BINNED),
         ])
@@ -482,6 +566,7 @@ impl Codec for ContinuousColorScale {
                 "center",
                 "gradient",
                 "domain",
+                "color_range",
                 "normalization",
                 "extremes",
                 "alpha_range",
@@ -556,7 +641,7 @@ impl Codec for ContinuousColorScale {
             _ => return Err(invalid("unknown continuous color scale")),
         };
         scale = scale.extremes(extremes).alpha_range(alpha_pair)?;
-        scale = decode_colorbar_ticks(fields, scale)?;
+        scale = decode_colorbar_options(fields, scale)?;
         if let Some(item) = fields.get("reference_unit") {
             scale = scale.reference_unit(crate::recipe::units::decode_unit(item)?)?;
         }
@@ -1932,4 +2017,24 @@ pub(super) fn capture(
         fields.insert("bar_point_layers", values.into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_range_codec_roundtrips_rules_and_pinned_endpoints() {
+        for range in [
+            crate::scales::ColorRange::robust(),
+            crate::scales::ColorRange::quantiles(0.05, 0.95).unwrap(),
+            crate::scales::ColorRange::robust().lower(-1.0).unwrap(),
+            crate::scales::ColorRange::auto().upper(2.0).unwrap(),
+        ] {
+            let encoded = range.encode();
+            let item = Item::Value(encoded);
+            let decoded = crate::scales::ColorRange::decode(&item, None).unwrap();
+            assert_eq!(decoded, range);
+        }
+    }
 }

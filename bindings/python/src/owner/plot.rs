@@ -4266,6 +4266,25 @@ owner_api! {
         })
     }
 
+    fn color_range(slf: &Bound<'_,Self>,range:PyRef<'_,values::policy::PyColorRange>)->PyResult<()>{
+        let policy=range.native;
+        drop(range);
+        Self::update(slf,|native|continuous_color!(try_map_kinds,native,plot=>plot.color_range(policy)))
+    }
+
+    fn get_color_range(&self)->PyResult<values::policy::PyColorRange>{
+        macro_rules! read_range {
+            ($native:expr,[$($kind:ident),+],$getter:ident)=>{
+                match $native {
+                    $(NativePlot::$kind(config)=>Ok(values::policy::PyColorRange{native:config.native.$getter()})),+,
+                    _=>Err(PyTypeError::new_err("this family has no continuous color scale")),
+                }
+            }
+        }
+        let native=native_snapshot(self.native.as_ref())?;
+        continuous_color!(read_range,native.as_ref(),get_color_range)
+    }
+
     fn continuous_color_scale(
         slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>,
     ) -> PyResult<()> {

@@ -1700,7 +1700,7 @@ impl PlotDescription {
             .shared_channel_domains
             .get(&resolved.key)
             .copied()
-            .or_else(|| resolved.descriptor.scalar_domain().map(|(d, _)| d))
+            .or_else(|| resolved.descriptor.local_domain().ok().flatten())
     }
 
     pub(crate) const fn interaction_connectors_spec(&self) -> Option<bool> {

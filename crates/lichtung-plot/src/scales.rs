@@ -43,9 +43,9 @@ pub use crate::theme::color_spaces::{
 pub use crate::theme::cvd::{contrast_ratio, contrast_ratio_with_backdrop, CvdSpec};
 pub use crate::theme::normalization::{ColorExtremes, CustomNormalization, Normalization};
 pub use crate::theme::scale_values::{
-    AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,
-    ContinuousScaleKind, DivergingGradient, PaletteCapacity, QualitativePalette,
-    SequentialGradient,
+    AccentPalette, CategoricalColorScale, ColorDomain, ColorRange, ColorRangeRule, ColorStop,
+    ContinuousColorScale, ContinuousScaleKind, DivergingGradient, PaletteCapacity,
+    QualitativePalette, SequentialGradient,
 };
 pub use channels::{
     ColorChannel, RangeShare, ScaleChannel, ScaleGroup, ScaleRef, ScaleShare, SizeMode, SizeScale,

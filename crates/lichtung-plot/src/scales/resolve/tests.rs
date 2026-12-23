@@ -26,6 +26,10 @@ fn member(
                 key: (slot, channel, component),
                 scoped_key: key,
                 descriptor: ScaleDescriptor::ContinuousColor {
+                    observations: std::sync::Arc::new(crate::NumericValues::new(
+                        "value",
+                        [observations.0, observations.1],
+                    )),
                     domain: Some(exact.map_or(observations, ColorDomain::as_pair)),
                     explicit: exact.is_some(),
                     scale: selection.clone(),
@@ -247,5 +251,33 @@ fn continuous_graph_propagates_domains_and_mappings_by_scoped_identity() -> Resu
             ));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn overlapping_range_groups_train_each_observation_once() -> Result<()> {
+    use crate::scales::ColorRange;
+    let key = primary(ScaleChannel::FillColor);
+    let default = ContinuousColorScale::sequential(None, None)?;
+    let robust = default.clone().color_range(ColorRange::robust())?;
+    let a = member(0, key.clone(), (0., 100.), &robust, "g")?;
+    let b = member(1, key.clone(), (50., 50.), &default, "g")?;
+    let c = member(2, key.clone(), (0.05, 0.05), &default, "kg")?;
+    let linked = |third| {
+        reconcile_resolved_groups(vec![
+            (ScaleShare::Full, vec![a.clone(), b.clone()]),
+            (ScaleShare::Domain, vec![b.clone(), third]),
+        ])
+    };
+    let trained = linked(c)?;
+    for (panel, unit) in [(0, 1.), (1, 1.), (2, 1000.)] {
+        let (lo, hi) = trained.numeric_domain(panel, &key).unwrap();
+        assert!(
+            (lo * unit - 5.).abs() < 1e-10 && (hi * unit - 95.).abs() < 1e-10,
+            "{lo} {hi}"
+        );
+    }
+    let conflicting = default.color_range(ColorRange::quantiles(0.1, 0.9)?)?;
+    assert!(linked(member(2, key, (50., 50.), &conflicting, "g")?).is_err());
     Ok(())
 }

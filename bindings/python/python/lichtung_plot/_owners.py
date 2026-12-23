@@ -88,6 +88,7 @@ from ._native import (
     ColumnSelector,
     ColumnsSelector,
     ConfidenceInterval,
+    ColorRange,
     ContinuousColorScale,
     Coordinates,
     Element,
@@ -2391,6 +2392,32 @@ class _CategoricalScale(_Handle):
 
 class _ContinuousColor(_Handle):
     __slots__ = ()
+
+    def color_range(
+        self: _H,
+        rule: Literal["auto", "robust", "quantiles"] | ColorRange = "auto",
+        *,
+        quantiles: tuple[float, float] | None = None,
+        lower: float | None = None,
+        upper: float | None = None,
+    ) -> _H:
+        """Set automatic color limits or pin either endpoint in the scale unit.
+
+        Robust limits use the 2nd and 98th percentiles of the active sample.
+        Pass ``"quantiles"`` and a probability pair for other percentiles.
+        """
+        if isinstance(rule, ColorRange):
+            if quantiles is not None or lower is not None or upper is not None:
+                raise ValueError("a complete ColorRange takes no additional bounds")
+            policy = rule
+        else:
+            policy = ColorRange(rule, quantiles=quantiles, lower=lower, upper=upper)
+        self._owner.color_range(policy)
+        return self
+
+    def get_color_range(self) -> ColorRange:
+        """Return the declared rule and fixed endpoints before training."""
+        return self._owner.get_color_range()
 
     def continuous_color_scale(
         self: _H,

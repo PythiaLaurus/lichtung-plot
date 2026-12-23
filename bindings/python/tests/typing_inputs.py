@@ -512,9 +512,12 @@ def round7_contracts(
 
 def measured_scales_contract(plot: Scatter, canvas: Canvas) -> None:
     from lichtung_plot.data import NumericValues
-    from lichtung_plot.scales import ColorDomain, ScaleChannel, ScaleRef, SizeScale
+    from lichtung_plot.scales import ColorDomain, ColorRange, ScaleChannel, ScaleRef, SizeScale
     from lichtung_plot.units import Equivalency, UnitTarget
 
+    assert_type(plot.color_range("robust", lower=0.), Scatter)
+    assert_type(plot.get_color_range(), ColorRange)
+    assert_type(plot.color_range(ColorRange("quantiles", quantiles=(0.1, 0.9))), Scatter)
     color = ScaleChannel.POINT_COLOR
     size = ScaleChannel.SIZE
     mounted = ScaleRef.at((0, 1), channel=color)

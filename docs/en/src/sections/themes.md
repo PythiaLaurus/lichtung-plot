@@ -177,6 +177,16 @@ endpoints 0 and 1, and diverging scales also need a 0.5 neutral stop. Built-in
 ColorScales sequential gradients use `#F7FBFF → #08306B` and diverging uses
 `#3182BD → #F7F7F7 → #DE2D26`.
 
+To keep outliers from dominating a continuous color scale, use
+`plot.color_range("robust")` in Python or `plot.color_range(ColorRange::robust())?`
+in Rust. The 2nd and 98th percentiles set the candidate limits. To keep zero
+as the lower bound, use `plot.color_range("robust", lower=0)` or
+`plot.color_range(ColorRange::robust().lower(0.)?)?`. The data retain their
+original values. For different percentiles, use `"quantiles", quantiles=(0.05, 0.95)`
+or `ColorRange::quantiles(0.05, 0.95)?`. A `scale_group` pools observations
+before computing percentiles. `get_color_range()` returns the policy; `get_scale`
+returns the trained limits.
+
 Automatic continuous and categorical color scales are chosen for their mounted
 role and resolved panel surface (light or dark, point/line or area, or mixed
 shared scope). Built-in OKLab-interpolated candidates for sequential, diverging

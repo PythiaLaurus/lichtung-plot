@@ -156,6 +156,14 @@ Heatmap、Beeswarm 和数值型 Scatter 的 `point_color` 共用
 节点。内置 `ColorScales` 顺序梯度为 `#F7FBFF → #08306B`，发散梯度为
 `#3182BD → #F7F7F7 → #DE2D26`。
 
+少数极端值挤占色阶时，Python 用 `plot.color_range("robust")`，Rust 用
+`plot.color_range(ColorRange::robust())?`，以第 2 和第 98 百分位数作为候选端点。
+要把下界固定为零，可用 `plot.color_range("robust", lower=0)` 或
+`plot.color_range(ColorRange::robust().lower(0.)?)?`。原始数据保持不变。
+自选分位数用 `"quantiles", quantiles=(0.05, 0.95)` 或
+`ColorRange::quantiles(0.05, 0.95)?`。`scale_group` 先汇集各成员的观测再算分位数。
+`get_color_range()` 读取规则，`get_scale` 读取训练后的实际范围。
+
 自动连续色标与分类色标按实际挂载的角色和解析后的面板底色（浅底或深底、点／线
 或面积、或混合共享作用域）统一选择。顺序、发散与周期色标的内置 OKLab 插值候选
 综合核对表面对比度、灰度区分及红、绿、蓝三类色觉缺陷模拟，同时在独立热力图上保留

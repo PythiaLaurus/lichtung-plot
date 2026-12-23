@@ -268,6 +268,75 @@ impl PyCategoricalColorScale {
     }
 }
 
+/// Rule and optional fixed endpoints used to train a continuous color domain.
+#[pyclass(
+    name = "ColorRange",
+    module = "lichtung_plot.scales",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyColorRange {
+    pub(crate) native: core::scales::ColorRange,
+}
+
+#[pymethods]
+impl PyColorRange {
+    #[new]
+    #[pyo3(signature=(rule="auto",*,quantiles=None,lower=None,upper=None))]
+    fn new(
+        rule: &str,
+        quantiles: Option<(f64, f64)>,
+        lower: Option<f64>,
+        upper: Option<f64>,
+    ) -> PyResult<Self> {
+        use core::scales::ColorRange;
+        let mut range =
+            match (rule, quantiles) {
+                ("auto", None) => ColorRange::auto(),
+                ("robust", None) => ColorRange::robust(),
+                ("quantiles", Some((lo, hi))) => {
+                    ColorRange::quantiles(lo, hi).map_err(crate::native_error)?
+                }
+                _ => return Err(PyValueError::new_err(
+                    "color range expects 'auto', 'robust' or 'quantiles' with a probability pair",
+                )),
+            };
+        if let Some(value) = lower {
+            range = range.lower(value).map_err(crate::native_error)?;
+        }
+        if let Some(value) = upper {
+            range = range.upper(value).map_err(crate::native_error)?;
+        }
+        Ok(Self { native: range })
+    }
+
+    #[getter]
+    fn rule(&self) -> PyResult<&'static str> {
+        use core::scales::ColorRangeRule;
+        Ok(match self.native.rule() {
+            ColorRangeRule::Auto => "auto",
+            ColorRangeRule::Robust => "robust",
+            ColorRangeRule::Quantiles { .. } => "quantiles",
+            _ => return Err(PyValueError::new_err("unsupported color range rule")),
+        })
+    }
+
+    #[getter]
+    fn quantiles(&self) -> Option<(f64, f64)> {
+        self.native.quantile_probes()
+    }
+    #[getter]
+    fn lower(&self) -> Option<f64> {
+        self.native.get_lower()
+    }
+    #[getter]
+    fn upper(&self) -> Option<f64> {
+        self.native.get_upper()
+    }
+}
+
 #[pyclass(
     name = "ColorDomain",
     module = "lichtung_plot.scales",
@@ -1099,6 +1168,7 @@ impl PySignificanceMarkStyle {
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<super::PyCategoricalColorMap>()?;
     m.add_class::<super::PyCategoricalColorScale>()?;
+    m.add_class::<PyColorRange>()?;
     m.add_class::<super::PyColorDomain>()?;
     m.add_class::<super::PyContinuousColorScale>()?;
     m.add_class::<super::PyInteractionStyle>()?;

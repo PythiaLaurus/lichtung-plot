@@ -77,6 +77,7 @@ impl ContinuousColorScale {
         resolved = resolved.normalization(self.get_normalization().clone())?;
         resolved = resolved.extremes(self.get_extremes());
         resolved = resolved.alpha_range(self.get_alpha_range())?;
+        resolved.inherit_domain(self);
         Ok(resolved.with_resolved_default(resolved_default))
     }
 
@@ -92,7 +93,19 @@ impl ContinuousColorScale {
             self.get_normalization().validate_domain(domain.as_pair())?;
             return Ok(domain.clone());
         }
-        let bounds = crate::data::min_max(values.iter().copied(), family)?;
+        if values.is_empty() {
+            return Err(Error::Data(format!("{family}: no finite observations for the automatic color domain; supply an exact domain").into()));
+        }
+        let bounds = if let Some((lower, upper)) = self.get_color_range().quantile_probes() {
+            let mut sorted = crate::data::source::collect_source(values.iter().copied().map(Ok))?;
+            crate::data::source::sort_numeric_source(&mut sorted)?;
+            (
+                crate::stats::distribution::sorted_quantile(&sorted, lower),
+                crate::stats::distribution::sorted_quantile(&sorted, upper),
+            )
+        } else {
+            crate::data::min_max(values.iter().copied(), family)?
+        };
         self.automatic_domain(bounds, family)
     }
 
@@ -101,28 +114,29 @@ impl ContinuousColorScale {
         bounds: (f64, f64),
         family: &str,
     ) -> Result<ColorDomain, Error> {
-        let (minimum, maximum) = bounds;
-        self.get_normalization().validate_input(minimum)?;
-        self.get_normalization().validate_input(maximum)?;
-        let Some(center) = self.get_center() else {
-            let dom = ColorDomain::exact(minimum, maximum)?;
-            self.get_normalization().validate_domain(dom.as_pair())?;
-            return Ok(dom);
+        let (lo, hi) = bounds;
+        self.get_normalization().validate_input(lo)?;
+        self.get_normalization().validate_input(hi)?;
+        let range = self.get_color_range();
+        let (minimum, maximum) = match (self.get_center(), range.get_lower(), range.get_upper()) {
+            (None, lower, upper) => (lower.unwrap_or(lo), upper.unwrap_or(hi)),
+            (Some(c), Some(lower), upper) => (lower, upper.unwrap_or_else(|| hi.max(c))),
+            (Some(c), None, Some(upper)) => (lo.min(c), upper),
+            (Some(center), None, None) => {
+                let radius = (lo - center).abs().max((hi - center).abs());
+                let (lower, upper) = (center - radius, center + radius);
+                if !radius.is_finite() {
+                    return Err(Error::Data(format!("{family}: cannot form a finite symmetric diverging domain around center {center}; set explicit color limits containing the center").into()));
+                }
+                if !lower.is_finite()
+                    || !upper.is_finite()
+                    || (radius > 0. && (lower >= center || upper <= center))
+                {
+                    return Err(Error::Data(format!("{family}: symmetric diverging domain around center {center} exceeds finite f64 bounds; set explicit color limits containing the center").into()));
+                }
+                (lower, upper)
+            }
         };
-        let radius = (minimum - center).abs().max((maximum - center).abs());
-        if !radius.is_finite() {
-            return Err(Error::Data(format!("{family}: cannot form a finite symmetric diverging domain around center {center}; set explicit color limits containing the center").into()));
-        }
-        if radius == 0.0 {
-            let dom = ColorDomain::exact(center, center)?;
-            self.get_normalization().validate_domain(dom.as_pair())?;
-            return Ok(dom);
-        }
-        let minimum = center - radius;
-        let maximum = center + radius;
-        if !minimum.is_finite() || !maximum.is_finite() || minimum >= center || maximum <= center {
-            return Err(Error::Data(format!("{family}: symmetric diverging domain around center {center} exceeds finite f64 bounds; set explicit color limits containing the center").into()));
-        }
         let dom = ColorDomain::exact(minimum, maximum)?;
         self.get_normalization().validate_domain(dom.as_pair())?;
         Ok(dom)
@@ -1499,6 +1513,57 @@ mod tests {
         let complete = base.alpha_range(Some((1.0, 1.0)))?;
         let scale = ContinuousColors::selected((0.0, 1.0), &complete)?;
         assert_eq!(scale.color_with_rgb_alpha(Some(0.0), Some(0.37))?, red);
+        Ok(())
+    }
+
+    #[test]
+    fn robust_color_range_trains_type7_quantiles_and_pinned_endpoints() -> crate::Result<()> {
+        let values = [0.0, 1.0, 2.0, 3.0];
+        let robust = ContinuousColorScale::sequential(None, None)?
+            .color_range(crate::scales::ColorRange::robust())?;
+        let domain = robust.prepared_domain(&values, "heatmap")?;
+        assert!(
+            (domain.minimum() - 0.06).abs() < 1e-12,
+            "{}",
+            domain.minimum()
+        );
+        assert!(
+            (domain.maximum() - 2.94).abs() < 1e-12,
+            "{}",
+            domain.maximum()
+        );
+
+        let pinned = ContinuousColorScale::sequential(None, None)?
+            .color_range(crate::scales::ColorRange::robust().lower(-1.0)?)?;
+        let domain = pinned.prepared_domain(&values, "heatmap")?;
+        assert_eq!(domain.minimum().to_bits(), (-1.0_f64).to_bits());
+        assert!(
+            (domain.maximum() - 2.94).abs() < 1e-12,
+            "{}",
+            domain.maximum()
+        );
+
+        let full = ContinuousColorScale::sequential(None, None)?
+            .color_range(crate::scales::ColorRange::quantiles(0.0, 1.0)?)?;
+        let domain = full.prepared_domain(&values, "heatmap")?;
+        assert_eq!(domain.minimum().to_bits(), 0.0_f64.to_bits());
+        assert_eq!(domain.maximum().to_bits(), 3.0_f64.to_bits());
+
+        let diverging = ContinuousColorScale::diverging(0.0, None, None)?
+            .color_range(crate::scales::ColorRange::robust())?;
+        let domain = diverging.prepared_domain(&[-1.0, 1.0], "heatmap")?;
+        // Candidate robust bounds are symmetric; the radius is the type-7
+        // q=0.98 of [-1, 1], so the domain expands to [-0.96, 0.96].
+        assert!(
+            (domain.minimum() + 0.96).abs() < 1e-9,
+            "{}",
+            domain.minimum()
+        );
+        assert!(
+            (domain.maximum() - 0.96).abs() < 1e-9,
+            "{}",
+            domain.maximum()
+        );
         Ok(())
     }
 

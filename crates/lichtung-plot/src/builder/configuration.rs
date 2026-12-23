@@ -986,6 +986,35 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Select the domain policy without replacing the current gradient,
+    /// center, normalization, colorbar ticks or out-of-range colors.
+    pub fn color_range(mut self, range: crate::scales::ColorRange) -> crate::Result<Self>
+    where
+        K: crate::kind::ContinuousColor,
+    {
+        let scale = self
+            .description
+            .payload_mut()
+            .continuous_color_scale
+            .take()
+            .unwrap_or_else(|| {
+                crate::scales::ContinuousColorScale::sequential(None, None)
+                    .expect("default sequential scale")
+            });
+        Ok(self.continuous_color_scale(scale.color_range(range)?))
+    }
+
+    /// Return the declared color domain policy, independent of the current sample.
+    pub fn get_color_range(&self) -> crate::scales::ColorRange
+    where
+        K: crate::kind::ContinuousColor,
+    {
+        self.description.continuous_color_scale_spec().map_or_else(
+            crate::scales::ColorRange::auto,
+            crate::scales::ContinuousColorScale::get_color_range,
+        )
+    }
+
     /// Attach an explicit top-left panel identifier, even when automatic tags are off.
     pub fn panel_tag(self, text: impl Into<crate::Text>) -> crate::Result<Self>
     where

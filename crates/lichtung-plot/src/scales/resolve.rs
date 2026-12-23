@@ -40,6 +40,7 @@ pub(crate) type ScopedScaleKey = (
 #[derive(Debug, Clone)]
 pub(crate) enum ScaleDescriptor {
     ContinuousColor {
+        observations: std::sync::Arc<crate::NumericValues>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         scale: ContinuousColorScale,
@@ -113,6 +114,37 @@ impl ScaleDescriptor {
             } => Some((*d, *explicit)),
             _ => None,
         }
+    }
+
+    /// Resolve a scale that has no shared domain. Grouped channels train
+    /// together in `color_range::train` instead.
+    pub(crate) fn local_domain(&self) -> Result<Option<(f64, f64)>> {
+        if let Self::ContinuousColor {
+            scale,
+            observations,
+            ..
+        } = self
+        {
+            if scale.get_domain().is_none() && !scale.get_color_range().is_auto() {
+                let finite = crate::data::source::collect_source(
+                    observations
+                        .iter()
+                        .flatten()
+                        .filter(|v| v.is_finite())
+                        .map(Ok),
+                )?;
+                return if finite.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(
+                        scale
+                            .prepared_domain(&finite, "continuous color channel")?
+                            .as_pair(),
+                    ))
+                };
+            }
+        }
+        Ok(self.scalar_domain().map(|(domain, _)| domain))
     }
 
     fn unit(&self) -> Option<&Unit> {
@@ -193,15 +225,27 @@ fn continuous_descriptor(
     rows: Option<&[usize]>,
     scale: ContinuousColorScale,
 ) -> Result<ScaleDescriptor> {
+    let observations = crate::data::source::source_arc(match rows {
+        Some(rows) => values.select(rows)?,
+        None => values.clone(),
+    })?;
     let (domain, explicit) = if let Some(domain) = scale.get_domain() {
         (Some(domain.as_pair()), true)
     } else {
-        let domain = finite_numeric_domain_rows(values, rows)
-            .map(|bounds| scale.automatic_domain(bounds, "continuous color channel"))
-            .transpose()?;
+        // Quantiles and one-sided bounds depend on the complete population.
+        // Computing them here would validate a partial domain before discovering
+        // the other members of a scale group.
+        let domain = if scale.get_color_range().is_auto() {
+            finite_numeric_domain(&observations)
+                .map(|bounds| scale.automatic_domain(bounds, "continuous color channel"))
+                .transpose()?
+        } else {
+            None
+        };
         (domain.map(|domain| domain.as_pair()), false)
     };
     Ok(ScaleDescriptor::ContinuousColor {
+        observations,
         domain,
         explicit,
         scale,
@@ -468,9 +512,9 @@ pub(crate) fn install_facet_channels(
                     }
                 }
             }
-            ScaleDescriptor::ContinuousColor { domain, .. } => {
+            descriptor @ ScaleDescriptor::ContinuousColor { .. } => {
                 if let Entry::Vacant(entry) = scales.numeric_domains.entry(key) {
-                    entry.insert(domain.ok_or_else(|| {
+                    entry.insert(descriptor.local_domain()?.ok_or_else(|| {
                         Error::Data(
                             "facet has no finite point colors; provide an explicit color domain"
                                 .into(),
@@ -1422,12 +1466,16 @@ pub(crate) fn reconcile_mounted_groups(
     reconcile_groups(groups, guides, true)
 }
 
+type GlobalKey = (usize, ScopedScaleKey);
+mod color_range;
+
 fn reconcile_groups(
     groups: Vec<ResolvedScaleGroup>,
     guides: Vec<ResolvedScaleGroup>,
     mounted: bool,
 ) -> Result<ReconciledScales> {
-    type GlobalKey = (usize, ScopedScaleKey);
+    let mut training = HashMap::new();
+    let mut guide_edges = Vec::new();
     let mut node_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut node_keys: Vec<GlobalKey> = Vec::new();
     let mut node_descs: Vec<ScaleDescriptor> = Vec::new();
@@ -1509,7 +1557,17 @@ fn reconcile_groups(
             if guide {
                 guide_keys.insert(gkey.clone());
             }
-            if let ScaleDescriptor::ContinuousColor { scale, .. } = &res.descriptor {
+            if let ScaleDescriptor::ContinuousColor {
+                scale,
+                observations,
+                ..
+            } = &res.descriptor
+            {
+                // A guide-only member is a singleton until the guide edges
+                // are joined. Its local domain must still be validated.
+                training
+                    .entry(gkey.clone())
+                    .or_insert_with(|| (scale.clone(), observations.clone()));
                 if mounted || (share == ScaleShare::Full && scale.has_gradient()) {
                     continuous
                         .entry(gkey.clone())
@@ -1611,7 +1669,11 @@ fn reconcile_groups(
                 )?;
                 for (gk, d) in resolved_members.into_iter().skip(1) {
                     let b = intern_scalar(gk, d.scalar_domain(), d.unit().cloned())?;
-                    scalar_edges.push((a, b));
+                    if guide {
+                        guide_edges.push((a, b));
+                    } else {
+                        scalar_edges.push((a, b));
+                    }
                 }
             }
         }
@@ -1634,7 +1696,7 @@ fn reconcile_groups(
             ),
         );
         if let Some(&parent_index) = scalar_key_index.get(&parent) {
-            scalar_edges.push((parent_index, index));
+            guide_edges.push((parent_index, index));
             if let (Some(&parent_full), Some(&facet_full)) =
                 (full_key_index.get(&parent), full_key_index.get(key))
             {
@@ -1756,6 +1818,18 @@ fn reconcile_groups(
     if !scalar_keys.is_empty() {
         let mut dsu = DisjointSet::new(scalar_keys.len());
         for &(a, b) in &scalar_edges {
+            dsu.union(a, b);
+        }
+        // A guide-only relationship must still check the envelope of each
+        // trained domain. It must never add observations to a quantile group.
+        color_range::train(
+            &mut dsu,
+            &scalar_keys,
+            &scalar_units,
+            &mut scalar_vals,
+            &training,
+        )?;
+        for (a, b) in guide_edges {
             dsu.union(a, b);
         }
         let mut buckets: HashMap<usize, Vec<usize>> = HashMap::new();

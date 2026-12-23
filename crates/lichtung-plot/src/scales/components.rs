@@ -323,6 +323,12 @@ impl ComponentColorScale {
                 .into(),
             ));
         }
+        if vec
+            .iter()
+            .any(|scale| scale.get_domain().is_none() && !scale.get_color_range().is_auto())
+        {
+            return Err(Error::Data("color_range requires a scalar color channel; combined components use joint bounds or exact domains".into()));
+        }
         let labels = vec![None; vec.len()];
         Ok(Self {
             kind: Box::new(ComponentScaleKind::Combine {

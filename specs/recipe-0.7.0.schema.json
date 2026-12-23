@@ -8003,6 +8003,57 @@
       "required": [],
       "type": "object"
     },
+    "ColorRange": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fixed_lower": {
+              "$ref": "#/$defs/f64"
+            },
+            "fixed_upper": {
+              "$ref": "#/$defs/f64"
+            },
+            "rule": {
+              "enum": [
+                "auto",
+                "robust"
+              ]
+            }
+          },
+          "required": [
+            "rule"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fixed_lower": {
+              "$ref": "#/$defs/f64"
+            },
+            "fixed_upper": {
+              "$ref": "#/$defs/f64"
+            },
+            "lower": {
+              "$ref": "#/$defs/f64"
+            },
+            "rule": {
+              "const": "quantiles"
+            },
+            "upper": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "rule",
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ColorSpace": {
       "enum": [
         "srgb",
@@ -8552,9 +8603,18 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "not": {
+            "required": [
+              "domain",
+              "color_range"
+            ]
+          },
           "properties": {
             "alpha_range": {
               "$ref": "#/$defs/Vec_f64"
+            },
+            "color_range": {
+              "$ref": "#/$defs/ColorRange"
             },
             "domain": {
               "$ref": "#/$defs/Option_ColorDomain"
@@ -8591,12 +8651,21 @@
         },
         {
           "additionalProperties": false,
+          "not": {
+            "required": [
+              "domain",
+              "color_range"
+            ]
+          },
           "properties": {
             "alpha_range": {
               "$ref": "#/$defs/Vec_f64"
             },
             "center": {
               "$ref": "#/$defs/f64"
+            },
+            "color_range": {
+              "$ref": "#/$defs/ColorRange"
             },
             "domain": {
               "$ref": "#/$defs/Option_ColorDomain"

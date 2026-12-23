@@ -14,8 +14,7 @@ impl ContinuousColorScale {
         }
         let unit = unit.into_unit()?;
         if self
-            .domain
-            .as_deref()
+            .get_domain()
             .and_then(ColorDomain::get_unit)
             .is_some_and(|domain| !domain.same_representation(&unit))
         {
@@ -36,7 +35,8 @@ impl ContinuousColorScale {
 
     pub(crate) fn has_physical_parameters(&self) -> bool {
         self.get_tick_positions().is_some()
-            || self.domain.is_some()
+            || self.get_color_range().lower.is_some()
+            || self.get_color_range().upper.is_some()
             || self.get_center().is_some()
             || !matches!(
                 self.normalization,
@@ -73,9 +73,25 @@ impl ContinuousColorScale {
                 super::ColorbarTicks::Positions(positions),
             )?);
         }
-        if let Some(domain) = &mut self.domain {
-            let (a, b) = convert.convert_interval(domain.as_pair())?;
-            *domain = std::sync::Arc::new(ColorDomain::exact(a, b)?);
+        match self.domain.as_mut().map(std::sync::Arc::make_mut) {
+            Some(super::DomainPolicy::Trained(range)) => {
+                range.lower = range.lower.map(|v| convert.convert(v)).transpose()?;
+                range.upper = range.upper.map(|v| convert.convert(v)).transpose()?;
+                if convert.is_decreasing() {
+                    std::mem::swap(&mut range.lower, &mut range.upper);
+                    if let super::ColorRangeRule::Quantiles { lower, upper } = range.rule {
+                        range.rule = super::ColorRangeRule::Quantiles {
+                            lower: 1. - upper,
+                            upper: 1. - lower,
+                        };
+                    }
+                }
+            }
+            Some(super::DomainPolicy::Exact(domain)) => {
+                let (a, b) = convert.convert_interval(domain.as_pair())?;
+                *domain = ColorDomain::exact(a, b)?;
+            }
+            None => {}
         }
         if let ContinuousSelection::Diverging { center, .. } = &mut self.selection {
             *center = convert.convert(*center)?;

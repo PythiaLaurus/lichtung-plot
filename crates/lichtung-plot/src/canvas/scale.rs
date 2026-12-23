@@ -936,7 +936,7 @@ pub(super) fn get_canvas_scale(canvas: &Canvas, reference: &ScaleRef) -> Option<
         }
     }
     if hit.owner_canvas.scale_groups.is_empty() && hit.plot.scale_groups_spec().is_empty() {
-        return hit.resolved.descriptor.scalar_domain().map(|(d, _)| d);
+        return hit.resolved.descriptor.local_domain().ok().flatten();
     }
     fallback_scale_domain(hit.plot, reference, &hit.resolved)
 }

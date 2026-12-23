@@ -793,6 +793,25 @@ are symmetric about center when representable; otherwise reject with the explici
 domain remedy. Exact domains saturate outside values and need not contain every
 observation. Constant-at-center paints neutral.
 
+`ColorRange` sets the domain policy of a scalar sequential or diverging mapping.
+`auto()` uses the extrema; `robust()` uses unweighted type-7 quantiles at 0.02
+and 0.98; `quantiles(lo, hi)` requires 0 ≤ lo < hi ≤ 1. Keep duplicate samples.
+The domain is trained from the active finite values in the scale unit. One
+explicit lower or upper endpoint pins that side; for a diverging mapping,
+extend the other side to the center if necessary. Reject an explicit endpoint
+on the wrong side of the center or a reversed interval. With no fixed endpoint,
+apply symmetric expansion to the candidate quantiles. Two fixed endpoints
+select an exact `ColorDomain`, including when the sample is empty. Otherwise
+automatic training requires a nonempty sample. Keep observations outside the
+domain in the data, annotations and picking; only the mapped paint saturates
+or uses the configured under/over colors.
+
+`color_range` replaces the domain policy alone. A new domain or complete
+scale replaces the previous policy. `get_color_range()` reports the declaration,
+with both endpoints set for an exact domain. Fixed endpoints have the same
+physical reference as other scale parameters. Cyclic and binned scales
+determine their domains from the period or boundaries.
+
 For an interior center fraction c in the final domain, semantic stop offsets
 0/0.5/1 map exactly to 0/c/1; u<0.5 maps `(u*2)*c`, u>0.5 maps
 `c+((u-0.5)*2)*(1-c)` in that binary64 order without FMA. Exact center returns

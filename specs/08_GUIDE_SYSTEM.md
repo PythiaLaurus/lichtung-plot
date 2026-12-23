@@ -1290,6 +1290,15 @@ Its contributors join the existing Full mapping and numeric domain constraints
 before any guide or mark paint is prepared. Domain-only receivers get the
 common scientific interval in their own units and keep their own mapping.
 Only native scientific colorbar sources form this relationship.
+
+Explicit `scale_group` edges train scalar color ranges before guide edges
+combine their envelopes. Pool active finite observations in a common unit
+across the connected group, counting each resolved member once and retaining
+duplicate observations within each member. An unconfigured member can use
+the group's quantile rule. Conflicting probabilities or fixed endpoints on
+the same side are errors. A complete exact domain takes precedence over
+automatic bounds. A shared guide alone leaves local quantile training intact
+and checks exact coverage against those trained domains.
 Same-role built-in point or area defaults resolve
 identically; mixed built-in point/area contributors resolve both marks and the
 shared guide to the point-contrast mapping. Differing explicit mappings remain
