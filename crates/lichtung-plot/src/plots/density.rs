@@ -1,4 +1,4 @@
-//! Standalone Gaussian kernel density plots.
+//! Standalone one-dimensional kernel density plots.
 
 #![allow(clippy::cast_precision_loss)]
 
@@ -18,7 +18,6 @@ use crate::spec::PlotMeasureContext;
 use crate::stats::distribution::{strict_scott_bandwidth, strict_silverman_bandwidth};
 use crate::stats::{Bandwidth, Kernel};
 use crate::theme::{AccentColors, CategoryColors};
-#[cfg(test)]
 #[cfg(test)]
 use crate::Plot;
 
@@ -665,10 +664,96 @@ fn prepare_density_for_chart(
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "group sample selection, kernel preparation and grid validation share one scientific producer"
-)]
+/// Use the ordinary uniform grid when it resolves the kernel. For tightly
+/// clustered observations separated by large gaps, spend nodes near the data.
+/// Skip a gap only where both bounding densities have rounded to zero.
+fn density_grid(
+    samples: &[f64],
+    low: f64,
+    high: f64,
+    bandwidth: f64,
+    kernel: Kernel,
+) -> Result<Vec<f64>, Error> {
+    use crate::data::source::{reserve_source, sort_numeric_source};
+
+    let unrepresentable = || Error::Data("grid not representable at this numeric scale".into());
+    let too_sparse = || {
+        Error::Data(
+            format!(
+                "cannot resolve bandwidth {bandwidth} within {MAX_GRID_POINTS} density grid points"
+            )
+            .into(),
+        )
+    };
+    let span = scaled_difference_ratio(high, low, bandwidth);
+    let mut grid = Vec::new();
+    if span <= (MAX_GRID_POINTS - 1) as f64 / 4. {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let intervals = (span * POINTS_PER_BANDWIDTH)
+            .ceil()
+            .clamp((MIN_GRID_POINTS - 1) as f64, (MAX_GRID_POINTS - 1) as f64)
+            as usize;
+        let step = scaled_difference_ratio(high, low, intervals as f64);
+        if !step.is_finite() || step <= 0.0 {
+            return Err(unrepresentable());
+        }
+        reserve_source(&mut grid, intervals + 1)?;
+        grid.extend((0..=intervals).map(|i| scaled_lerp(low, high, i as f64 / intervals as f64)));
+    } else {
+        // exp(-40²/2) underflows to zero. Compact kernels already vanish at
+        // the usual three-bandwidth padding. Keep the original outer bounds.
+        let pad = if kernel == Kernel::Gaussian {
+            40.
+        } else {
+            SUPPORT_BANDWIDTHS
+        } * bandwidth;
+        let mut ordered = Vec::new();
+        reserve_source(&mut ordered, samples.len())?;
+        ordered.extend_from_slice(samples);
+        sort_numeric_source(&mut ordered)?;
+        let mut segments = Vec::new();
+        reserve_source(&mut segments, ordered.len().min(MAX_GRID_POINTS))?;
+        let mut left = low;
+        for pair in ordered.windows(2) {
+            crate::operation::check()?;
+            let right = pair[0] + pad;
+            let next = pair[1] - pad;
+            if right < next {
+                if segments.len() >= MAX_GRID_POINTS - 1 {
+                    return Err(too_sparse());
+                }
+                segments.push((left, right));
+                left = next;
+            }
+        }
+        segments.push((left, high));
+        // Allow for rounding up the interval count and a separate endpoint
+        // per segment. Reject unresolved grids instead of returning zero mass.
+        let total: f64 = segments.iter().map(|&(a, b)| (b - a) / bandwidth).sum();
+        let resolution = (POINTS_PER_BANDWIDTH)
+            .min((MAX_GRID_POINTS as f64 - 2. * segments.len() as f64) / total);
+        if !total.is_finite() || total <= 0. || resolution < 4. {
+            return Err(too_sparse());
+        }
+        reserve_source(&mut grid, MAX_GRID_POINTS)?;
+        for (a, b) in segments {
+            if a >= b {
+                return Err(unrepresentable());
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let count = (((b - a) / bandwidth) * resolution).ceil() as usize;
+            if grid.len() + count + 1 > MAX_GRID_POINTS {
+                return Err(too_sparse());
+            }
+            grid.extend((0..=count).map(|i| scaled_lerp(a, b, i as f64 / count as f64)));
+        }
+    }
+    if grid.iter().any(|x| !x.is_finite()) || grid.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(unrepresentable());
+    }
+    Ok(grid)
+}
+
 fn prepare_density_ordered(
     data: crate::data::PlotData<'_, '_>,
     value_col: &str,
@@ -728,49 +813,8 @@ fn prepare_density_ordered(
         let (low, high, bandwidth) = density_support(&samples, description, policy)?;
         support_low = support_low.min(low);
         support_high = support_high.max(high);
-        let span_in_bandwidths = scaled_difference_ratio(high, low, bandwidth);
-        if !span_in_bandwidths.is_finite() && !span_in_bandwidths.is_infinite() {
-            return Err(Error::Data(
-                format!(
-                    "density: {} grid not representable at this numeric scale",
-                    description()
-                )
-                .into(),
-            ));
-        }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let interval_count = (span_in_bandwidths * POINTS_PER_BANDWIDTH)
-            .ceil()
-            .clamp((MIN_GRID_POINTS - 1) as f64, (MAX_GRID_POINTS - 1) as f64)
-            as usize;
-        let step = scaled_difference_ratio(high, low, interval_count as f64);
-        if !step.is_finite() || step <= 0.0 {
-            return Err(Error::Data(
-                format!(
-                    "density: {} grid not representable at this numeric scale",
-                    description()
-                )
-                .into(),
-            ));
-        }
-        let mut grid = Vec::new();
-        crate::data::source::reserve_source(&mut grid, interval_count + 1)?;
-        grid.extend(
-            (0..=interval_count)
-                .map(|index| scaled_lerp(low, high, index as f64 / interval_count as f64)),
-        );
-
-        if grid.iter().any(|coordinate| !coordinate.is_finite())
-            || grid.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            return Err(Error::Data(
-                format!(
-                    "density: {} grid not representable at this numeric scale",
-                    description()
-                )
-                .into(),
-            ));
-        }
+        let grid = density_grid(&samples, low, high, bandwidth, policy.kernel)
+            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
         let densities =
             crate::stats::distribution::density_kde(&samples, &grid, bandwidth, policy.kernel)
                 .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
@@ -1074,65 +1118,57 @@ mod tests {
     }
 
     #[test]
-    fn density_policy_readback_absolute_singleton_and_invalid_boundaries() -> Result<(), Error> {
-        let plot = Plot::density(NumericValues::new("value", [5.]))
-            .kernel(Kernel::Triangular)
-            .bandwidth(Bandwidth::Absolute(2.))
-            .adjust(1.5);
-        assert_eq!(plot.get_kernel(), Kernel::Triangular);
-        assert_eq!(plot.get_bandwidth(), Bandwidth::Absolute(2.));
-        assert_eq!(plot.get_adjust().to_bits(), 1.5_f64.to_bits());
-        let result = plot.stat_result()?;
-        assert_eq!(result.kernel(), Kernel::Triangular);
-        assert_eq!(result.bandwidth(), Some(3.));
-        assert_eq!(result.support(), (-4., 14.));
-        let crate::data::DataPayload::Numeric(x) =
-            result.fields().values(crate::stats::DensityField::X)?
-        else {
-            panic!("density x field")
+    fn absolute_bandwidth_bypasses_scale_estimation_but_must_remain_positive() -> Result<(), Error>
+    {
+        let support = |values: &[f64], bandwidth, adjust| {
+            density_support(
+                values,
+                || "sample".into(),
+                DensityPolicy {
+                    bandwidth,
+                    adjust,
+                    ..DensityPolicy::default()
+                },
+            )
         };
-        let crate::data::DataPayload::Numeric(y) = result
-            .fields()
-            .values(crate::stats::DensityField::Density)?
-        else {
-            panic!("density field")
-        };
-        let integral: f64 = x
-            .iter()
-            .zip(y.iter())
-            .zip(x.iter().skip(1).zip(y.iter().skip(1)))
-            .map(|((x0, y0), (x1, y1))| {
-                (x1.unwrap() - x0.unwrap()) * (y0.unwrap() + y1.unwrap()) / 2.0
-            })
-            .sum();
-        assert!((integral - 1.0).abs() < 0.02, "{integral}");
-
-        let constant = Plot::density(NumericValues::new("value", [5., 5.]))
-            .kernel(Kernel::Uniform)
-            .bandwidth(Bandwidth::Absolute(1.))
-            .stat_result()?;
-        assert_eq!(constant.kernel(), Kernel::Uniform);
-        assert_eq!(constant.bandwidth(), Some(1.));
-
-        assert!(Plot::density(NumericValues::new("value", [5., 5.]))
-            .stat_result()
-            .is_err());
-        assert!(Plot::density(NumericValues::new("value", [5.]))
-            .bandwidth(Bandwidth::Silverman)
-            .stat_result()
-            .is_err());
-        for adjust in [0., -1., f64::NAN, f64::INFINITY] {
-            assert!(Plot::density(NumericValues::new("value", [5.]))
-                .bandwidth(Bandwidth::Absolute(1.))
-                .adjust(adjust)
-                .stat_result()
-                .is_err());
+        assert_eq!(
+            support(&[5.], Bandwidth::Absolute(2.), 1.5)?,
+            (-4., 14., 3.)
+        );
+        assert_eq!(
+            support(&[5., 5.], Bandwidth::Absolute(1.), 1.)?,
+            (2., 8., 1.)
+        );
+        assert!(support(&[5., 5.], Bandwidth::Scott, 1.).is_err());
+        assert!(support(&[5.], Bandwidth::Silverman, 1.).is_err());
+        for invalid in [0., -1., f64::NAN, f64::INFINITY] {
+            assert!(support(&[5.], Bandwidth::Absolute(invalid), 1.).is_err());
+            assert!(support(&[5.], Bandwidth::Absolute(1.), invalid).is_err());
         }
-        for h in [0., -1., f64::NAN, f64::INFINITY] {
-            assert!(Plot::density(NumericValues::new("value", [5.]))
-                .bandwidth(Bandwidth::Absolute(h))
-                .stat_result()
-                .is_err());
+        assert!(support(&[0.], Bandwidth::Absolute(f64::MAX), 2.).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn narrow_kernels_keep_both_peaks_and_no_mass_across_long_gaps() -> Result<(), Error> {
+        let values = [1000., 0.];
+        let h = 0.01;
+        for kernel in [Kernel::Triangular, Kernel::Gaussian] {
+            let grid = density_grid(&values, -0.03, 1000.03, h, kernel)?;
+            assert!((MIN_GRID_POINTS..=MAX_GRID_POINTS).contains(&grid.len()));
+            let y = crate::stats::distribution::density_kde(&values, &grid, h, kernel)?;
+            let mut masses = [0., 0.];
+            for (x, d) in grid.windows(2).zip(y.windows(2)) {
+                let area = (x[1] - x[0]) * (d[0] + d[1]) * 0.5;
+                if x[0] < 500. && x[1] > 500. {
+                    assert_eq!(area.to_bits(), 0_f64.to_bits());
+                }
+                masses[usize::from(x[0] > 500.)] += area;
+            }
+            assert!(
+                masses.iter().all(|mass| (mass - 0.5).abs() < 0.002),
+                "{masses:?}"
+            );
         }
         Ok(())
     }

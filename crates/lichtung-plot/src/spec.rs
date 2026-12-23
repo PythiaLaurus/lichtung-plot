@@ -778,7 +778,7 @@ macro_rules! define_plot_kinds {
 define_plot_kinds! {
     Scatter => "Scatter plot.",
     Histogram => "Single-series numeric histogram with an optional KDE-and-rug density composite.",
-    Density => "Gaussian kernel density estimate.",
+    Density => "One-dimensional kernel density estimate.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",

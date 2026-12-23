@@ -3181,9 +3181,8 @@ class Density(
 
     def kernel(self, kernel: _KernelInput) -> Density:
         """Select the built-in kernel used to evaluate the density."""
-        if isinstance(kernel, Kernel):
-            kernel = cast(_KernelName, kernel.value)
-        self._owner.kernel(kernel)
+        name = kernel.value if isinstance(kernel, Kernel) else kernel
+        self._owner.kernel(name)
         return self
 
     def bandwidth(self, bandwidth: _BandwidthInput) -> Density:

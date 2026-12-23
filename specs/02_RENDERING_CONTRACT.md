@@ -2638,7 +2638,12 @@ Epanechnikov, Triangular or Uniform uses its normalized compact shape; selecting
 Silverman uses `sd * (3 n / 4)^(-1/5)`; `Absolute(h)` uses `h` in the original
 measurement unit; `adjust` multiplies the selected width by a positive finite
 factor. Explicit positive absolute widths permit singleton and constant groups,
-while automatic Scott and Silverman still reject them. Violin, Raincloud,
+while automatic Scott and Silverman still reject them. The automatic grid
+uses 128–2,048 nodes over the three-bandwidth outer extension. If a uniform
+grid would leave fewer than four intervals per bandwidth, resolve the occupied
+regions separately, skipping only gaps whose endpoint kernel values round to
+zero. If that resolution cannot fit, preparation fails for the affected group.
+Violin, Raincloud,
 Histogram internal KDE, Marginal and Matrix retain their Gaussian Scott defaults.
 Frozen scientific results keep the actual bandwidth and kernel. Q-Q results retain the original plotting
 positions, paired theoretical and observed values, sorted member slots and

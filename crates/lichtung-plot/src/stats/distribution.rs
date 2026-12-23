@@ -81,57 +81,20 @@ pub(crate) fn gaussian_kde(
     grid_points: &[f64],
     bandwidth: f64,
 ) -> Result<Vec<f64>, crate::Error> {
-    use crate::Error;
-    #[cfg(test)]
-    KDE_CALLS.with(|count| count.set(count.get() + 1));
-    if samples.is_empty() || !bandwidth.is_finite() || bandwidth <= 0.0 {
-        return Err(Error::Data(
-            "kde: samples and a positive finite bandwidth are required".into(),
-        ));
-    }
-
-    for chunk in samples.chunks(1024).chain(grid_points.chunks(1024)) {
-        crate::operation::checkpoint()?;
-        if chunk.iter().any(|value| !value.is_finite()) {
-            return Err(Error::Data(
-                "kde: samples and grid points must be finite".into(),
-            ));
-        }
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let n = samples.len() as f64;
-    let normal_factor = (2.0 * std::f64::consts::PI).sqrt();
-    let mut densities = Vec::new();
-    crate::data::source::reserve_source(&mut densities, grid_points.len())?;
-    for &x in grid_points {
-        let mut sum = 0.0;
-        for chunk in samples.chunks(1024) {
-            crate::operation::checkpoint()?;
-            for &s in chunk {
-                let difference = x - s;
-                let z = if difference.is_finite() {
-                    difference / bandwidth
-                } else {
-                    x / bandwidth - s / bandwidth
-                };
-                sum += (-0.5 * z * z).exp();
-            }
-        }
-        let density = ((sum / n) / normal_factor) / bandwidth;
-        if !density.is_finite() {
-            return Err(Error::Data("kde: computed a non-finite density".into()));
-        }
-        densities.push(density);
-    }
-    Ok(densities)
+    density_kde(
+        samples,
+        grid_points,
+        bandwidth,
+        crate::stats::Kernel::Gaussian,
+    )
 }
 
+// Keep the Gaussian normalization outside the sum to preserve existing
+// evaluation order and rounding across all Gaussian density consumers.
 fn kernel_shape(kernel: crate::stats::Kernel, z: f64) -> f64 {
     let distance = z.abs();
     match kernel {
-        crate::stats::Kernel::Gaussian => {
-            (-0.5 * z * z).exp() / (2.0 * std::f64::consts::PI).sqrt()
-        }
+        crate::stats::Kernel::Gaussian => (-0.5 * z * z).exp(),
         crate::stats::Kernel::Epanechnikov => {
             if distance < 1.0 {
                 0.75 * (1.0 - z * z)
@@ -164,9 +127,11 @@ pub(crate) fn density_kde(
     kernel: crate::stats::Kernel,
 ) -> Result<Vec<f64>, crate::Error> {
     use crate::Error;
-    if kernel == crate::stats::Kernel::Gaussian {
-        return gaussian_kde(samples, grid_points, bandwidth);
-    }
+    let normalizer = if kernel == crate::stats::Kernel::Gaussian {
+        (2.0 * std::f64::consts::PI).sqrt()
+    } else {
+        1.0
+    };
     #[cfg(test)]
     KDE_CALLS.with(|count| count.set(count.get() + 1));
     if samples.is_empty() || !bandwidth.is_finite() || bandwidth <= 0.0 {
@@ -200,7 +165,7 @@ pub(crate) fn density_kde(
                 sum += kernel_shape(kernel, z);
             }
         }
-        let density = (sum / n) / bandwidth;
+        let density = ((sum / n) / normalizer) / bandwidth;
         if !density.is_finite() || density < 0.0 {
             return Err(Error::Data(
                 "kde: computed a non-finite or negative density".into(),
@@ -226,22 +191,28 @@ pub(crate) fn closed_density(
 
 /// Strict, scale-robust Scott bandwidth for standalone density plots.
 pub(crate) fn strict_scott_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
-    strict_rule_bandwidth(samples, "Scott", |n| n.powf(-0.2))
+    rule_bandwidth(samples, "Scott", |n| n.powf(-0.2), None)
 }
 
 /// Strict, scale-robust Silverman bandwidth for standalone density plots.
 pub(crate) fn strict_silverman_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
-    strict_rule_bandwidth(samples, "Silverman", |n| (3.0 * n / 4.0).powf(-0.2))
+    rule_bandwidth(samples, "Silverman", |n| (3.0 * n / 4.0).powf(-0.2), None)
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn strict_rule_bandwidth(
+fn rule_bandwidth(
     samples: &[f64],
     rule: &str,
     factor: impl Fn(f64) -> f64,
+    constant: Option<f64>,
 ) -> Result<f64, crate::Error> {
     use crate::Error;
-    if samples.len() < 2 {
+    if constant.is_some() && samples.is_empty() {
+        return Err(Error::Data(
+            "kde: samples is empty; bandwidth is undefined".into(),
+        ));
+    }
+    if constant.is_none() && samples.len() < 2 {
         return Err(Error::Data(
             format!("requires at least 2 observations for {rule} bandwidth").into(),
         ));
@@ -259,6 +230,9 @@ fn strict_rule_bandwidth(
         }
     }
     if minimum >= maximum {
+        if let Some(width) = constant {
+            return Ok(width);
+        }
         return Err(Error::Data(
             format!("has constant values; {rule} bandwidth requires nonzero scale").into(),
         ));
@@ -293,71 +267,9 @@ fn strict_rule_bandwidth(
 /// Public KDE and individual violin/raincloud groups admit zero spread.
 /// The fallback applies only when all finite observations coincide.
 pub(crate) fn kde_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
-    scott_bandwidth(samples, false)
+    rule_bandwidth(samples, "Scott", |n| n.powf(-0.2), Some(1e-6))
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn scott_bandwidth(samples: &[f64], reject_degenerate: bool) -> Result<f64, crate::Error> {
-    use crate::Error;
-    if samples.is_empty() || (reject_degenerate && samples.len() < 2) {
-        return Err(Error::Data(
-            if reject_degenerate {
-                "requires at least 2 observations for Scott bandwidth"
-            } else {
-                "kde: samples is empty; bandwidth is undefined"
-            }
-            .into(),
-        ));
-    }
-    let mut minimum = f64::INFINITY;
-    let mut maximum = f64::NEG_INFINITY;
-    for chunk in samples.chunks(1024) {
-        crate::operation::checkpoint()?;
-        for &value in chunk {
-            if !value.is_finite() {
-                return Err(Error::Data("kde: samples must be finite".into()));
-            }
-            minimum = minimum.min(value);
-            maximum = maximum.max(value);
-        }
-    }
-    if minimum >= maximum {
-        return if reject_degenerate {
-            Err(Error::Data(
-                "has constant values; Scott bandwidth requires nonzero scale".into(),
-            ))
-        } else {
-            Ok(1e-6)
-        };
-    }
-    // Center before scaling: adjacent finite observations at a large offset
-    // must not lose their variance when divided by the offset itself.
-    let center = minimum.midpoint(maximum);
-    let scale = (maximum - center).max(center - minimum);
-    let mut mean = 0.0;
-    let mut sum_squared_deviations = 0.0;
-    for (index, value) in samples.iter().copied().enumerate() {
-        if index.is_multiple_of(1024) {
-            crate::operation::checkpoint()?;
-        }
-        crate::operation::check()?;
-        let normalized = (value - center) / scale;
-        let count = (index + 1) as f64;
-        let delta = normalized - mean;
-        mean += delta / count;
-        sum_squared_deviations += delta * (normalized - mean);
-    }
-    let variance = sum_squared_deviations / (samples.len() - 1) as f64;
-    let bandwidth = variance.sqrt() * (samples.len() as f64).powf(-0.2) * scale;
-    if !bandwidth.is_finite() || bandwidth <= 0.0 {
-        return Err(Error::Data(
-            "has nonzero scale but Scott bandwidth is not representable".into(),
-        ));
-    }
-    Ok(bandwidth)
-}
-
-/// Union KDE support for one or more sample groups.
 pub(crate) fn kde_support_range<'a>(
     groups: impl IntoIterator<Item = &'a [f64]>,
     cut: f64,

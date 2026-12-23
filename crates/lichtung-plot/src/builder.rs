@@ -607,7 +607,7 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Histogram { input })
     }
 
-    /// Construct a Gaussian density plot.
+    /// Construct a kernel density plot, defaulting to Gaussian with Scott bandwidth.
     #[must_use]
     pub fn density(values: NumericValues) -> Plot<crate::kind::Density> {
         Self::new(PlotInput::Density { values })
