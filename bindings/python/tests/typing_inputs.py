@@ -239,6 +239,24 @@ def distribution_measurements() -> None:
     cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()
     assert_type(raincloud(geometry=cloud).stat_result().point_y.unit, Unit | None)
 
+    from lichtung_plot import Element, Layer
+    from lichtung_plot.data import DataRole, SourceMembers
+    from lichtung_plot.stats import Stat, StatField, StatFieldRef, StatResult
+
+    position = StatField.numeric("position", unit="Hz")
+    producer = Stat.function(
+        [position],
+        lambda group: group.result(
+            {position: group.values(DataRole.X)},
+            members=[group.take([i]) for i in range(len(group.slots))],
+        ),
+    )
+    assert_type(producer.outputs()[0].field, StatFieldRef)
+    computed = producer.compute(Layer(Element.point(), x=bins.bin_lower))
+    assert_type(computed, tuple[StatResult, ...])
+    assert_type(computed[0].members(position), tuple[SourceMembers | None, ...])
+    computed[0].values("position")  # type: ignore[arg-type]
+
 
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:
     extended = Date.fromisoformat("10000-01-01")

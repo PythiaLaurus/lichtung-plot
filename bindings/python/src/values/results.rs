@@ -27,6 +27,8 @@ use super::{
 };
 use crate::{native_error, output::PyOutput};
 
+pub(crate) mod function;
+
 const STATS: &str = "lichtung_plot.stats";
 
 macro_rules! record {
@@ -65,12 +67,30 @@ record!(
     "lichtung_plot.stats",
     StatResult
 );
-record!(
-    PyStatFieldInfo,
-    "StatFieldInfo",
-    "lichtung_plot.stats",
-    StatFieldInfo
-);
+#[pyclass(name = "StatFieldInfo", module = "lichtung_plot.stats", frozen)]
+struct PyStatFieldInfo {
+    field: StatField,
+    unit: Option<lichtung_plot::units::Unit>,
+    value_type: lichtung_plot::data::DataValueType,
+    domain: Option<lichtung_plot::data::DataDomainRef>,
+}
+
+impl PyStatFieldInfo {
+    fn declared<D>(native: &StatFieldInfo<D>) -> Self {
+        Self {
+            field: native.field(),
+            unit: native.get_unit().cloned(),
+            value_type: native.value_type(),
+            domain: None,
+        }
+    }
+    fn actual(native: &StatFieldInfo) -> Self {
+        Self {
+            domain: Some(native.domain().clone()),
+            ..Self::declared(native)
+        }
+    }
+}
 record!(
     PyHistogramResult,
     "HistogramResult",
@@ -195,6 +215,9 @@ grouped_result!(PyGroupedObservations, values => PyNumericValues;
 
 fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
     type FieldParser = fn(&str) -> Option<StatField>;
+    if let Ok(field) = value.cast::<function::PyStatField>() {
+        return Ok(field.get().native.clone());
+    }
     let module = PyModule::import(value.py(), STATS)?;
     let parsers: [(&str, FieldParser); 5] = [
         ("BinField", |name| BinField::from_name(name).map(Into::into)),
@@ -231,6 +254,13 @@ fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
 
 fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyAny>> {
     match field {
+        StatField::Custom(_) => Ok(Py::new(
+            py,
+            function::PyStatField {
+                native: field.clone(),
+            },
+        )?
+        .into_any()),
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
@@ -398,24 +428,22 @@ impl PyScientificResultEntry {
 impl PyStatFieldInfo {
     /// Physical unit of the actual result field, including exact counts when measured.
     fn get_unit(&self) -> Option<PyUnit> {
-        self.native.get_unit().map(Into::into)
+        self.unit.as_ref().map(Into::into)
     }
 
     #[getter]
     fn field(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        field_object(py, &self.native.field())
+        field_object(py, &self.field)
     }
 
     #[getter]
     fn name(&self) -> &str {
-        self.native.name()
+        self.field.name()
     }
 
     #[getter]
-    fn domain(&self) -> PyDataDomainRef {
-        PyDataDomainRef {
-            native: self.native.domain().clone(),
-        }
+    fn domain(&self) -> Option<PyDataDomainRef> {
+        self.domain.clone().map(|native| PyDataDomainRef { native })
     }
 
     #[getter]
@@ -424,7 +452,7 @@ impl PyStatFieldInfo {
             py,
             "lichtung_plot.data",
             "DataValueType",
-            self.native.value_type().as_str(),
+            self.value_type.as_str(),
         )
     }
 }
@@ -432,14 +460,7 @@ impl PyStatFieldInfo {
 #[pymethods]
 impl PyStatResult {
     fn fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.native
-                .fields()
-                .iter()
-                .cloned()
-                .map(|native| PyStatFieldInfo { native }),
-        )
+        PyTuple::new(py, self.native.fields().iter().map(PyStatFieldInfo::actual))
     }
 
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
@@ -987,6 +1008,7 @@ impl PyFitDiagnostics {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRenderWithResults>()?;
     module.add_class::<PyScientificResultEntry>()?;
+    function::register(module)?;
     module.add_class::<PyStatResult>()?;
     module.add_class::<PyBoxSummary>()?;
     module.add_class::<PyDensityProfiles>()?;

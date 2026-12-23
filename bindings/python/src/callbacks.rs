@@ -392,6 +392,54 @@ fn invoke<T>(
     })
 }
 
+/// Keep an escaped view inert after the callback returns, including on unwind.
+pub(crate) struct ScopedGroup {
+    token: operation::OperationToken,
+    group: Weak<core::stats::StatGroup>,
+}
+
+impl ScopedGroup {
+    pub(crate) fn new(group: &Arc<core::stats::StatGroup>) -> PyResult<Self> {
+        Ok(Self {
+            token: operation::current_token().ok_or_else(|| {
+                PyRuntimeError::new_err("statistical group requires an active operation")
+            })?,
+            group: Arc::downgrade(group),
+        })
+    }
+
+    pub(crate) fn live(&self, py: Python<'_>) -> PyResult<Arc<core::stats::StatGroup>> {
+        if self.token.thread != std::thread::current().id() {
+            return Err(PyRuntimeError::new_err(
+                "statistical group belongs to another thread",
+            ));
+        }
+        let expired = || PyRuntimeError::new_err("statistical group is no longer active");
+        if self.token.interpreter != interpreter::current(py)? || !operation::is_active(&self.token)
+        {
+            return Err(expired());
+        }
+        self.group.upgrade().ok_or_else(expired)
+    }
+}
+
+pub(crate) fn stat_function(
+    fields: impl IntoIterator<Item = core::stats::StatField>,
+    callable: &Bound<'_, PyAny>,
+) -> PyResult<(core::stats::Stat, CallbackRoots)> {
+    let (target, roots) = gc::holder(callable.py(), callable)?;
+    let native = core::stats::Stat::function(fields, move |group| {
+        invoke(
+            &target,
+            CallbackKind::Stat,
+            CallbackSite::stat(group.key()),
+            |_, callback| crate::values::results::function::call(callback, group),
+        )
+    })
+    .map_err(crate::native_error)?;
+    Ok((native, roots))
+}
+
 pub(crate) fn value_function(
     py: Python<'_>,
     format: core::NumericFormat,

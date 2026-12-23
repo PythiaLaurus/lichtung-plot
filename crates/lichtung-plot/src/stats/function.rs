@@ -14,7 +14,7 @@ use crate::{
     BooleanValues, CategoryValues, Error, Layer, NumericValues, Result,
 };
 
-type Compute = dyn Fn(&StatGroup<'_>) -> Result<StatResult> + Send + Sync;
+type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync;
 
 /// A reusable statistical producer. Inspecting its output declarations never
 /// runs the computation or fabricates an output domain.
@@ -37,7 +37,7 @@ impl Stat {
     /// author-defined field, also unique by name within this declaration.
     pub fn function(
         outputs: impl IntoIterator<Item = StatField>,
-        compute: impl Fn(&StatGroup<'_>) -> Result<StatResult> + Send + Sync + 'static,
+        compute: impl Fn(&StatGroup) -> Result<StatResult> + Send + Sync + 'static,
     ) -> Result<Self> {
         let outputs = collect_source(outputs.into_iter().map(StatFieldInfo::declared))?;
         if outputs.is_empty() {
@@ -91,7 +91,7 @@ impl Stat {
                     "a faceted statistical input requires its panel context".into(),
                 ));
             }
-            self.prepare(authored, &layer.reference, &layer.data_values())
+            self.prepare(authored, &layer.reference, layer.data_values())
         })
     }
 
@@ -99,7 +99,7 @@ impl Stat {
         &self,
         layer: &AuthoredLayer,
         owner: &ElementRef,
-        inputs: &[DataValue],
+        inputs: Vec<DataValue>,
     ) -> Result<Vec<StatResult>> {
         layer.validate_alignment()?;
         let rows = layer.row_count().ok_or_else(|| {
@@ -110,23 +110,23 @@ impl Stat {
                 "no accessible input columns for statistical function".into(),
             ));
         }
-        let sources = collect_source(inputs.iter().map(|input| {
+        for input in &inputs {
             if !matches!(input.info().domains(), [domain] if domain.shape()==[rows]) {
                 return Err(Error::Data(
                     "statistical input requires one aligned row domain per role".into(),
                 ));
             }
-            Ok(input)
-        }))?;
+        }
+        let sources: Arc<[DataValue]> = inputs.into();
         let groups = partition(layer, rows)?;
-        collect_source(groups.iter().map(|(key, slots)| {
+        collect_source(groups.into_iter().map(|(key, slots)| {
             operation::checkpoint()?;
             let domain = DataDomainRef::scientific(owner, key.as_ref());
             let group = StatGroup {
-                sources: &sources,
-                slots,
-                domain: &domain,
-                outputs: &self.outputs,
+                sources: Arc::clone(&sources),
+                slots: slots.into(),
+                domain: domain.clone(),
+                outputs: Arc::clone(&self.outputs),
                 call: InstanceId::new(),
             };
             let result = operation::external(|| (self.compute)(&group))?;
@@ -184,18 +184,19 @@ fn partition(layer: &AuthoredLayer, rows: usize) -> Result<Vec<(Option<GroupKey>
 }
 
 /// Read-only data for a single invocation of a statistical function.
-pub struct StatGroup<'a> {
-    sources: &'a [&'a DataValue],
-    slots: &'a [usize],
-    domain: &'a DataDomainRef,
-    outputs: &'a [StatFieldInfo<()>],
+#[derive(Clone)]
+pub struct StatGroup {
+    sources: Arc<[DataValue]>,
+    slots: Arc<[usize]>,
+    domain: DataDomainRef,
+    outputs: Arc<[StatFieldInfo<()>]>,
     call: InstanceId,
 }
 
-impl StatGroup<'_> {
+impl StatGroup {
     /// Original logical slots in group order.
     pub fn slots(&self) -> &[usize] {
-        self.slots
+        &self.slots
     }
     /// Original hue and grouping keys; absent for an ungrouped sample.
     pub fn key(&self) -> Option<&GroupKey> {
@@ -206,13 +207,12 @@ impl StatGroup<'_> {
         self.sources
             .iter()
             .find_map(|input| input.source_rows())
-            .map(|rows| rows.select(self.slots))
+            .map(|rows| rows.select(&self.slots))
             .transpose()
     }
     fn input(&self, role: DataRole) -> Result<&DataValue> {
         self.sources
             .iter()
-            .copied()
             .find(|v| v.info().role() == Some(role))
             .ok_or_else(|| {
                 Error::Data(format!("unbound statistical input role {}", role.as_str()).into())
@@ -221,21 +221,21 @@ impl StatGroup<'_> {
     /// A native group column with its original keys, validity and units.
     pub fn axis(&self, role: DataRole) -> Result<AxisValues> {
         Ok(match self.input(role)?.axis()? {
-            AxisValues::Numeric(v) => AxisValues::Numeric(v.select(self.slots)?),
-            AxisValues::Category(v) => AxisValues::Category(v.select(self.slots)?),
-            AxisValues::Keys(v) => AxisValues::Keys(v.select(self.slots)?),
-            AxisValues::Date(v) => AxisValues::Date(v.select(self.slots)?),
-            AxisValues::Instant(v) => AxisValues::Instant(v.select(self.slots)?),
-            AxisValues::Duration(v) => AxisValues::Duration(v.select(self.slots)?),
+            AxisValues::Numeric(v) => AxisValues::Numeric(v.select(&self.slots)?),
+            AxisValues::Category(v) => AxisValues::Category(v.select(&self.slots)?),
+            AxisValues::Keys(v) => AxisValues::Keys(v.select(&self.slots)?),
+            AxisValues::Date(v) => AxisValues::Date(v.select(&self.slots)?),
+            AxisValues::Instant(v) => AxisValues::Instant(v.select(&self.slots)?),
+            AxisValues::Duration(v) => AxisValues::Duration(v.select(&self.slots)?),
         })
     }
     /// Numeric inputs, retaining nulls and physical measurements.
     pub fn numeric(&self, role: DataRole) -> Result<NumericValues> {
-        self.input(role)?.numeric()?.select(self.slots)
+        self.input(role)?.numeric()?.select(&self.slots)
     }
     /// Categorical inputs, retaining original keys and display labels.
     pub fn category(&self, role: DataRole) -> Result<CategoryValues> {
-        self.input(role)?.category()?.select(self.slots)
+        self.input(role)?.category()?.select(&self.slots)
     }
     /// Capture a result row's actual contributors by group-local indices.
     /// An empty selection is a known empty relation; `None` denotes unknown.
@@ -251,10 +251,16 @@ impl StatGroup<'_> {
                 )
             })
         }))?;
-        let mut members = SourceMembers::from_slots(self.sources, slots)?;
+        let columns = collect_source(self.sources.iter().map(Ok))?;
+        let mut members = SourceMembers::from_slots(&columns, slots)?;
         members.stat_call = Some(self.call.clone());
         Ok(members)
     }
+    /// The fields required in this group's result.
+    pub fn outputs(&self) -> &[StatFieldInfo<()>] {
+        &self.outputs
+    }
+
     /// Begin the result with the current group identity and declared schema.
     pub fn result(&self) -> StatResultBuilder<'_> {
         StatResultBuilder {
@@ -267,7 +273,7 @@ impl StatGroup<'_> {
 /// A result under construction. Calling [`Self::members`] validates the complete
 /// declaration and creates the owning [`StatResult`].
 pub struct StatResultBuilder<'a> {
-    group: &'a StatGroup<'a>,
+    group: &'a StatGroup,
     columns: Vec<(StatField, DataPayload)>,
 }
 

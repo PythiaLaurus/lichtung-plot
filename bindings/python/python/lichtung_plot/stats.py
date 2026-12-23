@@ -14,6 +14,9 @@ from ._native import (
     StandardError,
     RenderWithResults,
     ScientificResultEntry,
+    Stat,
+    StatGroup,
+    StatField,
     StatFieldInfo,
     StatResult,
     HistogramResult as _HistogramResult,
@@ -84,7 +87,7 @@ class Kernel(_Enum):
     UNIFORM = "uniform"
 
 
-StatField: _TypeAlias = BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
+StatFieldRef: _TypeAlias = StatField | BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
 ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
@@ -107,7 +110,10 @@ __all__ = [
     "FitDiagnostics",
 
     "BinField",
+    "Stat",
+    "StatGroup",
     "StatField",
+    "StatFieldRef",
     "StatFieldInfo",
     "StatResult",
     "ScientificResult",

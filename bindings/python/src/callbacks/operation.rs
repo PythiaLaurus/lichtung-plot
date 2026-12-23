@@ -37,11 +37,16 @@ pub(super) enum CallbackKind {
     Normalization,
     ComponentLayout,
     PanelDraw,
+    Stat,
 }
 
 pub(super) struct CallbackSite(String);
 
 impl CallbackSite {
+    pub(super) fn stat(key: Option<&core::data::GroupKey>) -> Self {
+        Self(format!("statistical group {key:?}"))
+    }
+
     pub(super) fn numeric(context: &core::formatting::NumericSetContext<'_>) -> Self {
         let owner = context.owner();
         Self(format!(
