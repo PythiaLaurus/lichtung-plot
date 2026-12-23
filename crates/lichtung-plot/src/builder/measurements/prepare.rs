@@ -1071,6 +1071,10 @@ fn convert_bounds(
 }
 
 impl PlotInput {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive measurement conversion dispatch across all native plot inputs"
+    )]
     fn convert_measurement(
         &mut self,
         side: usize,
@@ -1112,8 +1116,14 @@ impl PlotInput {
             }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
-                    BarSource::Samples { values, .. } => {
-                        Self::retain_samples(values, source);
+                    BarSource::Samples {
+                        values, statistic, ..
+                    } => {
+                        if matches!(statistic, crate::stats::Summary::Sum) {
+                            Self::retain_addends(values, source, target, relation)?;
+                        } else {
+                            Self::retain_samples(values, source);
+                        }
                     }
                     BarSource::Estimates {
                         values,

@@ -20,7 +20,7 @@ use crate::{
         LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
     },
     scales::{CategoricalColorScale, ContinuousColorScale},
-    stats::{HistogramBins, HistogramStat, RegressionBand},
+    stats::{HistogramBins, HistogramStat, RegressionBand, Summary},
     text::{TextAlignment, TextLayout},
     NumericFormat, Output, Plot, Text, Theme,
 };
@@ -1017,6 +1017,32 @@ family_forward!(Heatmap, value_text_layout(layout: TextLayout));
 family_forward!(Heatmap, null_row_text_layout(layout: TextLayout));
 family_forward!(Bar, spacing(spacing: BarSpacing));
 family_forward!(HorizontalBar, spacing(spacing: BarSpacing));
+
+impl PlotAdapter<'_, kind::Bar> {
+    /// Select the built-in summary statistic for raw-sample cells.
+    pub fn statistic(mut self, statistic: Summary) -> crate::Result<Self> {
+        self.plot = self.plot.statistic(statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured sample statistic without preparing the plot.
+    pub fn get_statistic(&self) -> Option<&Summary> {
+        self.plot.get_statistic()
+    }
+}
+
+impl PlotAdapter<'_, kind::HorizontalBar> {
+    /// Select the built-in summary statistic for raw-sample cells.
+    pub fn statistic(mut self, statistic: Summary) -> crate::Result<Self> {
+        self.plot = self.plot.statistic(statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured sample statistic without preparing the plot.
+    pub fn get_statistic(&self) -> Option<&Summary> {
+        self.plot.get_statistic()
+    }
+}
 family_forward!(Histogram, bins(bins: HistogramBins));
 family_forward!(Histogram, stat(stat: HistogramStat));
 family_forward!(Histogram, composite(composite: HistogramComposite));

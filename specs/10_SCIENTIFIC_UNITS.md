@@ -111,19 +111,22 @@ requested coordinate. The positive domain of a spectral observation does
 not restrict the sign of a residual. A reciprocal mapping cannot retain
 the straight-line model. A Q–Q reference line follows the same rule.
 
-A sample bar estimates the mean and interval in the supplied coordinates.
-Transform their positions, including the original baseline, for display.
-For 0 and 20 dBm, the mean level is 10 dBm, displayed as 10 mW. A mean
-computed after converting the observations to milliwatts is 50.5 mW.
-Reject a transformation when its domain excludes the baseline or an
-interval endpoint. In a Q–Q plot without a line, a decreasing relation
-reverses the rank order while keeping equal observations in source order.
+A sample bar reduces observations with the selected summary statistic (default
+mean) and interval in the supplied coordinates. Transform their positions,
+including the original baseline, for display. For 0 and 20 dBm, the mean level
+is 10 dBm, displayed as 10 mW. A mean computed after converting the observations
+to milliwatts is 50.5 mW. Reject a transformation when its domain excludes the
+baseline or an interval endpoint. In a Q–Q plot without a line, a decreasing
+relation reverses the rank order while keeping equal observations in source
+order.
 
 Stacked bars sum additive contributions. Convert readings of independent
 powers to a common linear unit before grouping or stacking them. A change
 of logarithmic reference can be affine while the readings remain levels:
 the zero point in dBm represents 1 mW. Temperature points also require a
-distinct, additive difference quantity for a stack.
+distinct, additive difference quantity for a stack. Sample bars selecting
+`Summary::Sum` apply the same additive-unit validation, rejecting logarithm
+levels and temperature points rather than summing those coordinates.
 
 ## Logarithmic coordinate differences and densities
 

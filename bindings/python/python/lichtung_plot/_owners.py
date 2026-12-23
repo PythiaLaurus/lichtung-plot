@@ -370,6 +370,9 @@ _ErrorBar: TypeAlias = (
     StandardDeviation | StandardError | PercentileInterval | ConfidenceInterval
     | Literal["hidden"]
 )
+_BarStatistic: TypeAlias = (
+    Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
+)
 _EstimateStatus: TypeAlias = Literal["estimated"] | Literal["not_estimable"]
 _StatusMapping: TypeAlias = (
     Mapping[str, _EstimateStatus]
@@ -3511,6 +3514,13 @@ class Bar(
         self._owner.spacing(spacing)
         return self
 
+    def statistic(self, statistic: _BarStatistic) -> Bar:
+        self._owner.statistic(statistic)
+        return self
+
+    def get_statistic(self) -> _BarStatistic | None:
+        return cast(_BarStatistic | None, self._owner.get_statistic())
+
 
 class HorizontalBar(
     _StatResult,
@@ -3524,6 +3534,13 @@ class HorizontalBar(
     def spacing(self, spacing: Literal["comfort", "compact"]) -> HorizontalBar:
         self._owner.spacing(spacing)
         return self
+
+    def statistic(self, statistic: _BarStatistic) -> HorizontalBar:
+        self._owner.statistic(statistic)
+        return self
+
+    def get_statistic(self) -> _BarStatistic | None:
+        return cast(_BarStatistic | None, self._owner.get_statistic())
 
     def color_by_sign(self) -> HorizontalBar:
         self._owner.color_by_sign()
@@ -4333,6 +4350,7 @@ def heatmap(
 def bar(
     data: _DataSource | None = None, *, category: _CategoryInput,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
     series: _CategoryInput | None = None,
 ) -> Bar: ...
 
@@ -4368,11 +4386,13 @@ def bar(
     upper: _NumericInput = cast("_NumericInput", _UNSET),
     interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
+    statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
     series: _CategoryInput | None = None,
 ) -> Bar:
     return Bar._from_owner(_native._PlotOwner.bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, interval=interval, error_bar=error_bar, series=series, unset=_UNSET,
+        upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
+        series=series, unset=_UNSET,
     ))
 
 
@@ -4380,6 +4400,7 @@ def bar(
 def horizontal_bar(
     data: _DataSource | None = None, *, category: _CategoryInput,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
     series: _CategoryInput | None = None,
 ) -> HorizontalBar: ...
 
@@ -4415,11 +4436,13 @@ def horizontal_bar(
     upper: _NumericInput = cast("_NumericInput", _UNSET),
     interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
+    statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
     series: _CategoryInput | None = None,
 ) -> HorizontalBar:
     return HorizontalBar._from_owner(_native._PlotOwner.horizontal_bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, interval=interval, error_bar=error_bar, series=series, unset=_UNSET,
+        upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
+        series=series, unset=_UNSET,
     ))
 
 

@@ -9,6 +9,7 @@ use crate::{
         schema::{self as grammar, Example, Field, Schema},
     },
     spec::{ErrorBar, HistogramStat, PlotKind},
+    stats::Summary,
     Color, Result,
 };
 
@@ -201,6 +202,7 @@ const DUMBBELL: &[Field] = &[
 const BAR_SAMPLES: &[Field] = &[
     category("category", true),
     numeric("value", true),
+    optional::<Summary>("statistic").example(Example::Literal(r#""median""#)),
     optional::<ErrorBar>("error_bar").example(Example::Literal(
         r#"{kind="confidence_interval",algorithm="bootstrap",resamples=1000,seed=0}"#,
     )),

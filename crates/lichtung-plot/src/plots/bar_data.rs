@@ -25,6 +25,7 @@ use crate::spec::{
     BarInput, BarSource, BarSpacing, ConfidenceIntervalAlgorithm, ErrorBarKind, PercentileInterval,
     StandardDeviation, StandardError,
 };
+use crate::stats::{stable_sum, Summary};
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
@@ -1777,6 +1778,13 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
     let input = chart
         .bar_input()
         .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?;
+    if let Some(statistic) = input.statistic() {
+        if let Some(error_bar) = input.error_bar() {
+            validate_sample_statistic(*statistic, error_bar.kind())?;
+        } else {
+            statistic.validate()?;
+        }
+    }
     if let Some(units_column) = chart.bar_units_col() {
         strings(units_column, "bar sampling units")?;
     }
@@ -2328,6 +2336,24 @@ fn level_index(levels: &mut Vec<String>, label: String) -> Result<usize, Error> 
     }
 }
 
+fn validate_sample_statistic(statistic: Summary, error_bar: &ErrorBarKind) -> Result<(), Error> {
+    statistic.validate()?;
+    match error_bar {
+        ErrorBarKind::StandardError(_) if !matches!(statistic, Summary::Mean) => {
+            Err(stat_error("standard error requires the mean statistic"))
+        }
+        ErrorBarKind::ConfidenceInterval(interval)
+            if matches!(interval.algorithm, ConfidenceIntervalAlgorithm::StudentT)
+                && !matches!(statistic, Summary::Mean) =>
+        {
+            Err(stat_error(
+                "Student-t confidence interval requires the mean statistic",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn summarize(
     values: &[f64],
     units: Option<&[&[u8]]>,
@@ -2341,19 +2367,25 @@ fn summarize(
         error => error,
     };
     match &summary.input.source {
-        BarSource::Samples { error_bar, .. } => {
-            let mean = stable_mean(values).map_err(&contextualize)?;
+        BarSource::Samples {
+            error_bar,
+            statistic,
+            ..
+        } => {
+            validate_sample_statistic(*statistic, error_bar.kind()).map_err(&contextualize)?;
+            let value = statistic.reduce(values).map_err(&contextualize)?;
             let interval = generated_interval(
                 values,
                 units,
-                mean,
+                value,
+                *statistic,
                 error_bar.kind(),
                 summary,
                 category,
                 series,
             )
             .map_err(contextualize)?;
-            Ok((mean, interval))
+            Ok((value, interval))
         }
         BarSource::Estimates { .. } | BarSource::Intervals { .. } => match values {
             [value] if value.is_finite() => Ok((*value, None)),
@@ -2369,28 +2401,38 @@ fn summarize(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "generated uncertainty needs cell observations, sampling units, selected statistic and key context"
+)]
 fn generated_interval(
     values: &[f64],
     units: Option<&[&[u8]]>,
-    mean: f64,
+    estimate: f64,
+    statistic: Summary,
     error_bar: &ErrorBarKind,
     summary: BarSummaryInput<'_>,
     category: &str,
     series: Option<&str>,
 ) -> Result<Option<(f64, f64)>, Error> {
-    if values.len() == 1 || matches!(error_bar, ErrorBarKind::Hidden) {
+    if matches!(error_bar, ErrorBarKind::Hidden) {
+        return Ok(None);
+    }
+    validate_sample_statistic(statistic, error_bar)?;
+    if values.len() == 1 {
         return Ok(None);
     }
     match error_bar {
         ErrorBarKind::Hidden => Ok(None),
         ErrorBarKind::StandardDeviation(StandardDeviation { scale }) => {
-            symmetric_interval(mean, sample_standard_deviation(values)? * scale).map_err(stat_error)
+            symmetric_interval(estimate, sample_standard_deviation(values)? * scale)
+                .map_err(stat_error)
         }
         ErrorBarKind::PercentileInterval(PercentileInterval { level }) => {
             central_quantiles(values, *level).map(Some)
         }
         ErrorBarKind::StandardError(StandardError { scale }) => symmetric_interval(
-            mean,
+            estimate,
             sample_standard_deviation(values)? / (values.len() as f64).sqrt() * scale,
         )
         .map_err(stat_error),
@@ -2422,14 +2464,21 @@ fn generated_interval(
                     &category,
                     series.as_ref(),
                 )?;
-                percentile_bootstrap(values, units, interval.level, bootstrap.resamples, seed)
-                    .map(Some)
+                percentile_bootstrap(
+                    values,
+                    units,
+                    interval.level,
+                    bootstrap.resamples,
+                    seed,
+                    statistic,
+                )
+                .map(Some)
             }
             ConfidenceIntervalAlgorithm::StudentT => {
                 let critical = crate::stats::student_t_critical(values.len() - 1, interval.level)
                     .map_err(stat_error)?;
                 symmetric_interval(
-                    mean,
+                    estimate,
                     critical * sample_standard_deviation(values)? / (values.len() as f64).sqrt(),
                 )
                 .map_err(stat_error)
@@ -2518,27 +2567,29 @@ fn percentile_bootstrap(
     level: f64,
     resamples: usize,
     seed: u64,
+    statistic: Summary,
 ) -> Result<(f64, f64), Error> {
     if units.is_some_and(|units| units.len() != values.len()) {
         return Err(stat_error("sampling units must align with observations"));
     }
+    statistic.validate()?;
     let mut rng = SplitMix64::new(seed);
-    let mut means = Vec::new();
-    crate::data::source::reserve_source(&mut means, resamples)?;
+    let mut estimates = Vec::new();
+    crate::data::source::reserve_source(&mut estimates, resamples)?;
     if let Some(units) = units {
         let grouped = grouped_unit_values(values, units)?;
         let mut sample = Vec::new();
+        crate::data::source::reserve_source(&mut sample, values.len())?;
         for _ in 0..resamples {
             crate::operation::checkpoint()?;
             sample.clear();
             for _ in 0..grouped.len() {
                 let unit = &grouped[rng.index(grouped.len())?].1;
-                crate::data::source::reserve_source(&mut sample, unit.len())?;
                 for _ in 0..unit.len() {
                     sample.push(unit[rng.index(unit.len())?]);
                 }
             }
-            means.push(stable_mean(&sample)?);
+            estimates.push(statistic.reduce_in_place(&mut sample)?);
         }
     } else {
         let mut sorted = Vec::new();
@@ -2553,10 +2604,10 @@ fn percentile_bootstrap(
             for value in &mut sample {
                 *value = sorted[rng.index(sorted.len())?];
             }
-            means.push(stable_mean(&sample)?);
+            estimates.push(statistic.reduce_in_place(&mut sample)?);
         }
     }
-    central_quantiles(&means, level)
+    central_quantiles(&estimates, level)
 }
 
 type UnitObservations<'a> = (&'a [u8], Vec<f64>);
@@ -2689,87 +2740,7 @@ fn value_range(bars: &[PreparedBar]) -> Result<(f64, f64), Error> {
     Ok(range)
 }
 
-fn stable_mean(values: &[f64]) -> Result<f64, Error> {
-    if values.is_empty() {
-        return Err(stat_error("cannot compute a mean from no observations"));
-    }
-
-    let scale = values.iter().map(|value| value.abs()).fold(0.0, f64::max);
-    if !scale.is_finite() {
-        return Err(stat_error("contains non-finite observations"));
-    }
-    if scale == 0.0 {
-        return Ok(0.0);
-    }
-    let mut sum = 0.0;
-    let mut correction = 0.0;
-
-    for value in values {
-        let normalized = value / scale;
-        let next = sum + normalized;
-        correction += if sum.abs() >= normalized.abs() {
-            (sum - next) + normalized
-        } else {
-            (normalized - next) + sum
-        };
-        sum = next;
-    }
-    let mean = ((sum + correction) / values.len() as f64) * scale;
-    if mean.is_finite() {
-        Ok(mean)
-    } else {
-        Err(stat_error("mean is not numerically representable"))
-    }
-}
-
-fn stable_sum(values: &[f64]) -> Result<f64, Error> {
-    if values.is_empty() {
-        return Err(stat_error("cannot compute a sum from no observations"));
-    }
-
-    if values.iter().any(|value| !value.is_finite()) {
-        return Err(stat_error("contains non-finite observations"));
-    }
-    if let Some(sum) = compensated_sum(values.iter().copied()) {
-        return Ok(sum);
-    }
-
-    let scale = values.iter().map(|value| value.abs()).fold(0.0, f64::max);
-    if scale == 0.0 {
-        return Ok(0.0);
-    }
-    let sum = compensated_sum(values.iter().map(|value| value / scale))
-        .ok_or_else(|| stat_error("sum is not numerically representable"))?
-        * scale;
-    if sum.is_finite() {
-        Ok(sum)
-    } else {
-        Err(stat_error("sum is not numerically representable"))
-    }
-}
-
-fn compensated_sum(mut values: impl ExactSizeIterator<Item = f64>) -> Option<f64> {
-    let mut sum: f64 = 0.0;
-    let mut correction: f64 = 0.0;
-    for _ in 0..values.len() {
-        let value = values.next().expect("exact sample length");
-        let next = sum + value;
-        if !next.is_finite() {
-            return None;
-        }
-        correction += if sum.abs() >= value.abs() {
-            (sum - next) + value
-        } else {
-            (value - next) + sum
-        };
-        if !correction.is_finite() {
-            return None;
-        }
-        sum = next;
-    }
-    let result = sum + correction;
-    result.is_finite().then_some(result)
-}
-
 #[cfg(test)]
 mod alpha_tests;
+#[cfg(test)]
+mod summary_tests;

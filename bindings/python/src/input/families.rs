@@ -77,13 +77,15 @@ arguments!(BarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
     upper: &'a Bound<'py, PyAny>, interval: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
-    series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
+    statistic: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
+    unset: &'a Bound<'py, PyAny>,
 });
 arguments!(HorizontalBarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
     upper: &'a Bound<'py, PyAny>, interval: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
-    series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
+    statistic: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
+    unset: &'a Bound<'py, PyAny>,
 });
 arguments!(StackedBarArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
@@ -691,10 +693,21 @@ macro_rules! bar {
                     "error_bar is sample-only; endpoints are estimate-only",
                 ));
             }
+            let statistic_present = present(args.statistic, args.unset);
+            if statistic_present && !samples {
+                return Err(PyTypeError::new_err(
+                    "statistic is sample-only; supplied estimates and intervals retain their values",
+                ));
+            }
             let value = if samples { args.samples } else { args.estimate };
             required(&[("value", value)])?;
             let policy = if policy {
                 Some(crate::values::error_bar(args.error_bar)?)
+            } else {
+                None
+            };
+            let statistic = if statistic_present {
+                Some(crate::values::summary(args.statistic)?)
             } else {
                 None
             };
@@ -730,28 +743,35 @@ macro_rules! bar {
                     if let Some(policy) = policy {
                         input = input.error_bar(policy);
                     }
+                    if let Some(statistic) = statistic {
+                        input = input.statistic(statistic);
+                    }
                     Config {
                         native: Plot::$native(category, input),
                         origin: Origin::Core,
                     }
                 } else if polars {
-                    from_pl(
-                        if let Some(policy) = policy {
-                            pl::$kind::with_error_bar(category, value, policy)
-                        } else {
-                            pl::$kind::new(category, value)
-                        }
-                        .map_err(super::pl_error)?,
-                    )
+                    let mut adapted = if let Some(policy) = policy {
+                        pl::$kind::with_error_bar(category, value, policy)
+                    } else {
+                        pl::$kind::new(category, value)
+                    }
+                    .map_err(super::pl_error)?;
+                    if let Some(statistic) = statistic {
+                        adapted = adapted.statistic(statistic).map_err(crate::native_error)?;
+                    }
+                    from_pl(adapted)
                 } else {
-                    from_nd(
-                        if let Some(policy) = policy {
-                            nd::$kind::with_error_bar(category, value, policy)
-                        } else {
-                            nd::$kind::new(category, value)
-                        }
-                        .map_err(super::nd_error)?,
-                    )
+                    let mut adapted = if let Some(policy) = policy {
+                        nd::$kind::with_error_bar(category, value, policy)
+                    } else {
+                        nd::$kind::new(category, value)
+                    }
+                    .map_err(super::nd_error)?;
+                    if let Some(statistic) = statistic {
+                        adapted = adapted.statistic(statistic).map_err(crate::native_error)?;
+                    }
+                    from_nd(adapted)
                 }
             } else if intervals {
                 let lower = bind_role!(

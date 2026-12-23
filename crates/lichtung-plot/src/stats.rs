@@ -7,10 +7,14 @@ pub mod distribution;
 /// OLS regression and related fit-line primitives.
 pub mod regression;
 pub(crate) mod results;
+/// Built-in sample summary statistics and reusable reductions.
+mod summary;
 pub use results::{
     BinField, DensityField, FitField, Kernel, RenderWithResults, ScientificResult,
     ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
 };
+pub(crate) use summary::stable_sum;
+pub use summary::Summary;
 
 pub(crate) fn student_t_critical_975(df: usize) -> Result<f64, &'static str> {
     student_t_critical(df, 0.95)

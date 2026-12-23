@@ -1,9 +1,9 @@
 //! Complete native statistical policies, without retained Python input context.
 
 use lichtung_plot as core;
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyString;
+use pyo3::types::{PyFloat, PyString, PyTuple};
 
 use super::{is_omitted, omitted};
 use crate::native_error;
@@ -265,6 +265,59 @@ pub(crate) fn error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Error
     Err(PyTypeError::new_err(
         "error_bar must be StandardDeviation, StandardError, PercentileInterval, ConfidenceInterval, or 'hidden'",
     ))
+}
+
+/// Parse a sample summary statistic from its literal or quantile tuple form.
+pub(crate) fn summary(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Summary> {
+    if let Ok(name) = value.extract::<&str>() {
+        return match name {
+            "mean" => Ok(core::stats::Summary::Mean),
+            "median" => Ok(core::stats::Summary::Median),
+            "sum" => Ok(core::stats::Summary::Sum),
+            _ => Err(PyValueError::new_err(
+                "statistic must be 'mean', 'median', 'sum', or ('quantile', q)",
+            )),
+        };
+    }
+    let wrapper = value.cast::<PyTuple>().map_err(|_| {
+        PyTypeError::new_err("statistic must be 'mean', 'median', 'sum', or ('quantile', q)")
+    })?;
+    if wrapper.len() != 2 {
+        return Err(PyValueError::new_err(
+            "statistic tuple must have exactly 2 elements ('quantile', q)",
+        ));
+    }
+    let name: String = wrapper.get_item(0)?.extract()?;
+    if name != "quantile" {
+        return Err(PyValueError::new_err(
+            "statistic tuple must be ('quantile', q)",
+        ));
+    }
+    let q: f64 = crate::input::numeric_argument(&wrapper.get_item(1)?)?;
+    if !q.is_finite() || !(0.0..=1.0).contains(&q) {
+        return Err(crate::native_error(core::Error::Data(
+            format!("statistic quantile must be finite and in [0, 1], got {q}").into(),
+        )));
+    }
+    Ok(core::stats::Summary::Quantile(q))
+}
+
+/// Project one configured native summary statistic back to its Python spelling.
+pub(crate) fn summary_value(py: Python<'_>, summary: &core::stats::Summary) -> PyResult<Py<PyAny>> {
+    Ok(match summary {
+        core::stats::Summary::Mean => PyString::new(py, "mean").into_any().unbind(),
+        core::stats::Summary::Median => PyString::new(py, "median").into_any().unbind(),
+        core::stats::Summary::Sum => PyString::new(py, "sum").into_any().unbind(),
+        core::stats::Summary::Quantile(q) => PyTuple::new(
+            py,
+            [
+                PyString::new(py, "quantile").into_any(),
+                PyFloat::new(py, *q).into_any(),
+            ],
+        )?
+        .into_any()
+        .unbind(),
+    })
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

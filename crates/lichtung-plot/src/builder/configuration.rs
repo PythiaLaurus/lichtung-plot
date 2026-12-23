@@ -2508,12 +2508,55 @@ impl Plot<crate::kind::Line> {
     }
 }
 
+fn set_bar_statistic(
+    description: &mut super::PlotDescription,
+    statistic: crate::stats::Summary,
+) -> crate::Result<()> {
+    statistic.validate()?;
+    let payload = description.payload_mut();
+    let input = std::sync::Arc::make_mut(&mut payload.input);
+    match input {
+        PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
+            match &mut input.source {
+                crate::spec::BarSource::Samples {
+                    statistic: selected,
+                    ..
+                } => {
+                    *selected = statistic;
+                    Ok(())
+                }
+                crate::spec::BarSource::Estimates { .. }
+                | crate::spec::BarSource::Intervals { .. } => Err(crate::Error::Data(
+                    "bar statistic is sample-only; supplied estimates and intervals retain their supplied values".into(),
+                )),
+            }
+        }
+        _ => Err(crate::Error::Data(
+            "bar statistic is supported only on Bar and HorizontalBar".into(),
+        )),
+    }
+}
+
 impl Plot<crate::kind::Bar> {
     /// Set spacing between series inside each category.
     #[must_use]
     pub fn spacing(mut self, spacing: BarSpacing) -> Self {
         self.description.payload_mut().bar_spacing = spacing;
         self
+    }
+
+    /// Select the built-in summary statistic for raw-sample cells.
+    ///
+    /// Supplied estimates and intervals reject sample-only statistics.
+    pub fn statistic(mut self, statistic: crate::stats::Summary) -> crate::Result<Self> {
+        set_bar_statistic(&mut self.description, statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured sample statistic without preparing the plot.
+    #[must_use]
+    pub fn get_statistic(&self) -> Option<&crate::stats::Summary> {
+        self.description.bar_input()?.statistic()
     }
 
     /// Append a strict point layer positioned at prepared bar centers.
@@ -2531,6 +2574,20 @@ impl Plot<crate::kind::HorizontalBar> {
     pub fn spacing(mut self, spacing: BarSpacing) -> Self {
         self.description.payload_mut().bar_spacing = spacing;
         self
+    }
+
+    /// Select the built-in summary statistic for raw-sample cells.
+    ///
+    /// Supplied estimates and intervals reject sample-only statistics.
+    pub fn statistic(mut self, statistic: crate::stats::Summary) -> crate::Result<Self> {
+        set_bar_statistic(&mut self.description, statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured sample statistic without preparing the plot.
+    #[must_use]
+    pub fn get_statistic(&self) -> Option<&crate::stats::Summary> {
+        self.description.bar_input()?.statistic()
     }
 
     /// Append a strict point layer positioned at prepared bar centers.

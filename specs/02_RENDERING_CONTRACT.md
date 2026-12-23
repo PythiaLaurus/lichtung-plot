@@ -130,15 +130,28 @@ requires `category`, `value`, `lower` and `upper`; `input.estimates` with endpoi
 continues to require containment. Supplied results retain their members and
 actual endpoints without estimating a level, sample count or new interval.
 
-Samples render arithmetic cell means; the default error
-bar is deterministic two-sided 95% percentile bootstrap with 1,000 resamples and
-seed zero. Sampling units select multilevel resampling within category/group/facet
-cells. The deterministic cell stream uses original complete facet field and
-level keys, category keys and series keys. Sampling-unit grouping and ordering
-also use the original keys. Display aliases, private renderer projections and
-independent captures of the same portable key do not change the scientific
-resampling. A singleton observation/unit renders its mean without error bar.
-Stacked bars retain separate sum semantics.
+Samples render one selected built-in summary per cell in observation space:
+`Summary::{Mean,Median,Quantile(q),Sum}`, default Mean, with type-7 quantiles
+for `0<=q<=1`. The typed policy is stored only in samples; `BarSamples` and
+the vertical/horizontal `Plot` accept `.statistic(summary)`, the latter
+rejecting supplied estimates and intervals, while `get_statistic()` reads the
+configuration without running a reduction. The default error bar is
+deterministic two-sided 95% percentile bootstrap with 1,000 resamples and seed
+zero; both ordinary and sampling-unit bootstrap paths recompute the selected
+statistic on every resample. Sampling units select multilevel resampling within
+category/group/facet cells. The deterministic cell stream uses original complete
+facet field and level keys, category keys and series keys. Sampling-unit
+grouping and ordering also use the original keys. Display aliases, private
+renderer projections and independent captures of the same portable key do not
+change the scientific resampling. `StandardDeviation` remains observation
+spread, `PercentileInterval` remains the original observation distribution, and
+`StandardError` and Student-t intervals require the mean statistic (rejecting
+other statistics even for singleton cells). A singleton cell otherwise renders
+its selected statistic without error bar. `Sum` reuses stacked-bar additive unit
+validation, rejecting temperature points and logarithmic levels. Stacked bars
+retain separate supplied sum semantics. Recipe `input.samples` optionally stores
+`statistic` as `"mean"`, `"median"`, `"sum"`, or `{quantile=...}` (omitted
+defaults to mean).
 
 Bounds represents enclosing error bars and drawable bounds; it carries no inferred
 classification, level, scale or statistical provenance. PointInterval and

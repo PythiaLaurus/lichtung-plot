@@ -45470,6 +45470,9 @@
                             "error_bar": {
                               "$ref": "#/$defs/ErrorBar"
                             },
+                            "statistic": {
+                              "$ref": "#/$defs/Summary"
+                            },
                             "units": {
                               "$ref": "#/$defs/VectorReference"
                             },
@@ -46227,6 +46230,9 @@
                             },
                             "error_bar": {
                               "$ref": "#/$defs/ErrorBar"
+                            },
+                            "statistic": {
+                              "$ref": "#/$defs/Summary"
                             },
                             "units": {
                               "$ref": "#/$defs/VectorReference"
@@ -75914,6 +75920,31 @@
         "width"
       ],
       "type": "object"
+    },
+    "Summary": {
+      "oneOf": [
+        {
+          "enum": [
+            "mean",
+            "median",
+            "sum"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "quantile": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "quantile"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "SymbolPart": {
       "oneOf": [

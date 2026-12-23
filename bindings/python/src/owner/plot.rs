@@ -1503,24 +1503,26 @@ owner_api! {
             fill: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
         ) => Heatmap, HeatmapArgs { grid, x, y, fill, unset };
         #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
-            error_bar, series=None, unset))]
+            error_bar, statistic, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate Bar alternatives")]
         fn bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
             upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
-            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
-        ) => Bar, BarArgs { category, samples, estimate, lower, upper, interval, error_bar, series, unset };
+            statistic: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
+            unset: &Bound<'_, PyAny>,
+        ) => Bar, BarArgs { category, samples, estimate, lower, upper, interval, error_bar, statistic, series, unset };
         #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
-            error_bar, series=None, unset))]
+            error_bar, statistic, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate HorizontalBar alternatives")]
         fn horizontal_bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
             upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
-            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+            statistic: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
+            unset: &Bound<'_, PyAny>,
         ) => HorizontalBar, HorizontalBarArgs {
-            category, samples, estimate, lower, upper, interval, error_bar, series, unset
+            category, samples, estimate, lower, upper, interval, error_bar, statistic, series, unset
         };
         #[pyo3(signature = (data=None, *, category, value, series))]
         fn stacked_bar(
@@ -4273,6 +4275,32 @@ owner_api! {
         Self::update(slf, |native| {
             map_capability!(BarSpacing, native, plot => plot.spacing(spacing))
         })
+    }
+
+    fn statistic(slf: &Bound<'_, Self>, statistic: &Bound<'_, PyAny>) -> PyResult<()> {
+        let statistic = crate::values::summary(statistic)?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Bar, HorizontalBar], plot => plot.statistic(statistic))
+        })
+    }
+
+    fn get_statistic(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Bar(config) => config
+                .native
+                .get_statistic()
+                .map(|statistic| crate::values::summary_value(py, statistic))
+                .transpose(),
+            NativePlot::HorizontalBar(config) => config
+                .native
+                .get_statistic()
+                .map(|statistic| crate::values::summary_value(py, statistic))
+                .transpose(),
+            _ => Err(PyTypeError::new_err(
+                "statistic is supported only on bar and horizontal_bar plots",
+            )),
+        }
     }
 
     fn bins(

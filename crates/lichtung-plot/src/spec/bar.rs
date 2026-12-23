@@ -1,6 +1,7 @@
 //! Typed ordinary-bar inputs and generated error-bar specifications.
 
 use super::estimate::Bounds;
+use crate::stats::Summary;
 use crate::{CategoryValues, Error, NumericValues};
 
 const DEFAULT_LEVEL: f64 = 0.95;
@@ -18,6 +19,7 @@ pub(crate) enum BarSource {
     Samples {
         values: NumericValues,
         error_bar: ErrorBar,
+        statistic: Summary,
     },
     Estimates {
         values: NumericValues,
@@ -30,15 +32,17 @@ pub(crate) enum BarSource {
 }
 
 impl BarInput {
-    /// Use raw observations, rendering each cell's arithmetic mean.
+    /// Use raw observations, rendering each cell's selected summary statistic.
     ///
-    /// The default error bar is a deterministic two-sided 95% percentile
-    /// bootstrap confidence interval with 1,000 resamples and seed zero.
+    /// The default statistic is the arithmetic mean. The default error bar is a
+    /// deterministic two-sided 95% percentile bootstrap confidence interval with
+    /// 1,000 resamples and seed zero.
     #[must_use]
     pub fn samples(values: NumericValues) -> BarSamples {
         BarSamples {
             values,
             error_bar: ErrorBar::confidence_interval().into(),
+            statistic: Summary::Mean,
         }
     }
 
@@ -115,6 +119,13 @@ impl BarInput {
         }
     }
 
+    pub(crate) const fn statistic(&self) -> Option<&Summary> {
+        match &self.source {
+            BarSource::Samples { statistic, .. } => Some(statistic),
+            BarSource::Estimates { .. } | BarSource::Intervals { .. } => None,
+        }
+    }
+
     pub(crate) const fn is_samples(&self) -> bool {
         matches!(&self.source, BarSource::Samples { .. })
     }
@@ -125,6 +136,7 @@ impl BarInput {
 pub struct BarSamples {
     values: NumericValues,
     error_bar: ErrorBar,
+    statistic: Summary,
 }
 
 impl BarSamples {
@@ -132,6 +144,13 @@ impl BarSamples {
     #[must_use]
     pub fn error_bar(mut self, error_bar: impl Into<ErrorBar>) -> Self {
         self.error_bar = error_bar.into();
+        self
+    }
+
+    /// Select the built-in summary statistic computed from each sample cell.
+    #[must_use]
+    pub fn statistic(mut self, statistic: Summary) -> Self {
+        self.statistic = statistic;
         self
     }
 }
@@ -142,6 +161,7 @@ impl From<BarSamples> for BarInput {
             source: BarSource::Samples {
                 values: samples.values,
                 error_bar: samples.error_bar,
+                statistic: samples.statistic,
             },
         }
     }

@@ -12,6 +12,7 @@ use crate::{
     },
     scales::ColorSource,
     spec::{Bootstrap, Bounds, ErrorBar, ErrorBarKind, HistogramKde, HistogramStat},
+    stats::Summary,
     Result,
 };
 
@@ -327,6 +328,13 @@ pub(crate) fn read(
             } else {
                 None
             };
+            let statistic = if samples {
+                let statistic: Summary = field(group.fields, "statistic", Some(Summary::Mean))?;
+                statistic.validate()?;
+                Some(statistic)
+            } else {
+                None
+            };
             let units = group.optional("units", Category)?;
             Ok(Box::new(move |resolver| {
                 let values = value.numeric(resolver)?;
@@ -344,7 +352,11 @@ pub(crate) fn read(
                             return Err(invalid("sampling units require bootstrap"));
                         }
                     }
-                    BarInput::samples(values).error_bar(error_bar).into()
+                    let mut samples = BarInput::samples(values).error_bar(error_bar);
+                    if let Some(statistic) = statistic {
+                        samples = samples.statistic(statistic);
+                    }
+                    samples.into()
                 } else if let Some((lower, upper)) = bounds {
                     if independent {
                         BarInput::estimates_with_intervals(
@@ -472,6 +484,53 @@ pub(crate) fn read(
 const ERROR_HIDDEN: &[grammar::Field] = &[grammar::custom("kind", true, |_| {
     grammar::literal("hidden")
 })];
+
+impl Encode for Summary {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Mean => Value::from("mean"),
+            Self::Median => Value::from("median"),
+            Self::Sum => Value::from("sum"),
+            Self::Quantile(q) => {
+                let mut fields = InlineTable::new();
+                fields.insert("quantile", q.encode());
+                fields.into()
+            }
+        }
+    }
+}
+
+impl Codec for Summary {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let quantile = grammar::record(
+            ctx,
+            &[grammar::custom(
+                "quantile",
+                true,
+                |_| serde_json::json!({"type":"number","minimum":0.0,"maximum":1.0}),
+            )],
+        );
+        grammar::one_of([grammar::choices(&["mean", "median", "sum"]), quantile])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(name) = item.as_str() {
+            return match name {
+                "mean" => Ok(Self::Mean),
+                "median" => Ok(Self::Median),
+                "sum" => Ok(Self::Sum),
+                _ => Err(invalid(
+                    "expected summary statistic mean, median, sum, or {quantile=...}",
+                )),
+            };
+        }
+        let fields = table(item, &["quantile"])?;
+        let q: f64 = field(fields, "quantile", None)?;
+        let statistic = Self::Quantile(q);
+        statistic.validate()?;
+        Ok(statistic)
+    }
+}
 
 const ERROR_SCALE: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| {
@@ -965,6 +1024,9 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!(mode, "value", input.values(), numeric);
             if let Some(bounds) = input.bounds() {
                 put_bounds!(mode, bounds);
+            }
+            if let Some(statistic) = input.statistic() {
+                fields.insert("statistic", statistic.encode());
             }
             if let Some(error) = input.error_bar() {
                 fields.insert("error_bar", error.encode());

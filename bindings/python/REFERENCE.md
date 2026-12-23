@@ -188,6 +188,20 @@ supplied `ns` marks while preserving the records. `step_px` and
 to reset. Each layout node's `significance` records retain the original
 `source_index`, level, line and tips. See [supplied_results.py](examples/supplied_results.py).
 
+### Sample bar statistics
+
+`bar` and `horizontal_bar` with `samples=` accept
+`statistic="mean"`, `"median"`, `"sum"`, or `("quantile", q)` with
+`0 <= q <= 1`; omission keeps the arithmetic mean. Read the configured value
+without running a reduction with `get_statistic()` (or from the recipe).
+Standard error and Student-t error bars require the mean statistic; standard
+deviation remains observation spread and percentile intervals remain the
+original observation distribution. Bootstrap intervals recompute the selected
+statistic on every resample, including sampling-unit bootstrap. A `sum` statistic
+uses the same additive-unit validation as stacked bars, rejecting temperature
+points and logarithmic levels. Supplied estimates and intervals reject
+`statistic=`. Sample `stat_result()` fields report the selected estimate.
+
 ### Supplied bar intervals
 
 `bar` and `horizontal_bar` accept `estimate` with `interval=(lower, upper)`.

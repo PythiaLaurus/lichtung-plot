@@ -133,8 +133,8 @@ from lengths or a similar upstream plotting signature.
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |
 | Dumbbell | category, left, right, endpoints | Native DumbbellEndpoints policy. |
 | Heatmap | grid / selected columns | Rectangle; records(x, y, fill) explicitly binds categorical cell records. |
-| Bar | category, samples | Native raw-sample mean/default error-bar policy; explicit modes below. |
-| HorizontalBar | category, samples | Same sample/estimate distinctions and native sign/reference capabilities. |
+| Bar | category, samples | Native raw-sample summary statistic/default error-bar policy; explicit modes below. |
+| HorizontalBar | category, samples | Same sample/estimate distinctions, sample statistics and native sign/reference capabilities. |
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
 | StackedHorizontalBar | category, value, series | Same stack semantics and exact native family. |
 | Boxplot | category, value-or-values | Native samples and positioned-series expansion; explicit columns modes. |
@@ -147,7 +147,15 @@ from lengths or a similar upstream plotting signature.
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
 
 Bar/HorizontalBar `with_error_bar(category, samples, policy)` takes native
-`impl Into<ErrorBar>`. `estimates(category, estimate)` uses supplied values without
+`impl Into<ErrorBar>`. Native samples accept
+`.statistic(Summary::{Mean,Median,Quantile(q),Sum})` (default Mean); vertical and
+horizontal `Plot` `.statistic(summary) -> Result<Self>` rejects supplied values,
+and `get_statistic() -> Option<&Summary>` reads samples without computing.
+ndarray/Polars adapters forward `.statistic` and `.get_statistic`; Python
+`bar`/`horizontal_bar` samples mode accepts `statistic="mean"`, `"median"`,
+`"sum"`, or `("quantile", q)` with `0<=q<=1`, and configuration readback via
+`get_statistic()`/recipes. Recipe `input.samples` stores optional `statistic`
+(`"mean"|"median"|"sum"` or `{quantile=...}`); omission defaults to mean. `estimates(category, estimate)` uses supplied values without
 generating intervals; `estimates_with_error_bars(category, estimate, lower, upper)`
 requires endpoints that enclose the estimate. For independent supplied positions
 use `estimates_with_intervals(category, estimate, lower, upper)` or
