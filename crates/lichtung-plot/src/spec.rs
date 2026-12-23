@@ -45,7 +45,7 @@ pub enum BarSpacing {
 }
 
 /// Histogram bin-selection strategy.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum HistogramBins {
     /// Select a width with the Freedman-Diaconis rule, falling back to Sturges.
     /// Automatic selection is capped at 512 bins; constant data uses one
@@ -59,6 +59,53 @@ pub enum HistogramBins {
     /// does not exceed the 1,000,000-bin safety limit. Constant data uses one
     /// bin centered on the value and rejects widths that are not representable.
     Width(f64),
+    /// Fixed increasing edges, in the sample unit. See [`HistogramBins::edges`].
+    Edges(HistogramEdges),
+}
+
+/// Validated numeric edges in the original sample unit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistogramEdges(std::sync::Arc<Vec<f64>>);
+
+impl HistogramEdges {
+    /// Borrow the authored edges, including the last upper endpoint.
+    #[must_use]
+    pub fn as_slice(&self) -> &[f64] {
+        self.0.as_slice()
+    }
+}
+
+impl HistogramBins {
+    /// Maximum number of bins for an explicit selection.
+    pub const MAX_BINS: usize = 1_000_000;
+
+    /// Fixed bin edges in the original unit. The last bin includes its
+    /// upper endpoint. Samples outside these limits do not contribute.
+    pub fn edges(edges: Vec<f64>) -> crate::Result<Self> {
+        if !(2..=Self::MAX_BINS + 1).contains(&edges.len()) {
+            return Err(crate::Error::Data(
+                format!(
+                    "histogram: expected between 2 and {} edges, got {}",
+                    Self::MAX_BINS + 1,
+                    edges.len()
+                )
+                .into(),
+            ));
+        }
+        for (i, pair) in edges.windows(2).enumerate() {
+            if !pair[0].is_finite() || !pair[1].is_finite() || pair[0] >= pair[1] {
+                return Err(crate::Error::Data(
+                    format!(
+                        "histogram: edges must be finite and strictly increasing; bin {i} has endpoints {} and {}",
+                        pair[0], pair[1]
+                    ).into(),
+                ));
+            }
+        }
+        Ok(Self::Edges(HistogramEdges(
+            crate::data::source::source_arc(edges)?,
+        )))
+    }
 }
 
 /// Histogram vertical-axis normalization.
@@ -143,7 +190,7 @@ pub enum HistogramComposite {
     /// Draw only histogram bars. This is the byte-inert default.
     #[default]
     HistogramOnly,
-    /// Draw a thin KDE density curve and one rug mark per source observation.
+    /// Draw a thin KDE density curve and one rug mark per admitted observation.
     KdeAndRug(HistogramKde),
 }
 

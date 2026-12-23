@@ -74,8 +74,8 @@ pub(crate) fn student_t_critical(
 }
 
 pub use crate::spec::{
-    Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind, HistogramBins, HistogramStat,
-    PercentileInterval, RegressionBand, StandardDeviation, StandardError,
+    Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind, HistogramBins, HistogramEdges,
+    HistogramStat, PercentileInterval, RegressionBand, StandardDeviation, StandardError,
 };
 
 pub use crate::plots::regression::result::{

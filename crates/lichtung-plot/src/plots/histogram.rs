@@ -29,7 +29,7 @@ mod result;
 pub use result::HistogramResult;
 
 const MAX_AUTO_BINS: usize = 512;
-const MAX_EXPLICIT_BINS: usize = 1_000_000;
+const MAX_EXPLICIT_BINS: usize = HistogramBins::MAX_BINS;
 const KDE_GRID_POINTS: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,6 +62,7 @@ pub(crate) struct HistogramSemantics {
     curve: Option<Vec<KdePoint>>,
     curve_alpha: Option<ResolvedAlpha>,
     rugs: Vec<RugSegment>,
+    composite_slots: Vec<usize>,
     contributions: Option<HistogramContributions>,
     bin_rows: Option<BinRows>,
     kde_bandwidth: Option<f64>,
@@ -188,6 +189,7 @@ impl HistogramSemantics {
         let mut contributions = None;
         let mut bin_rows: Option<BinRows> = None;
         let mut kde_bandwidth = None;
+        let mut composite_slots = Vec::new();
         let measure = Measure::new(source, 0)?;
         let (mut range, mut bins, mut curve, mut rugs) = if let Some(input) =
             source.histogram_geometry_input()
@@ -215,7 +217,7 @@ impl HistogramSemantics {
             let column = source
                 .x_col()
                 .ok_or_else(|| Error::Data("histogram: value column not set".into()))?;
-            let values = crate::data::strict_finite_f64(data, column, "histogram")?;
+            let mut values = crate::data::strict_finite_f64(data, column, "histogram")?;
             let pick_ids = source
                 .source_row_map()
                 .filter(|_| data.source_resources().pick_collector.is_some());
@@ -247,8 +249,27 @@ impl HistogramSemantics {
                 contributions = prepared.contributions;
             }
             let range = (prepared.edges[0], prepared.edges[prepared.edges.len() - 1]);
-            let (curve, bandwidth) =
-                prepare_density_curve(source, data, &values, range, measure.as_deref())?;
+            // A histogram's own KDE and rug use just the admitted sample,
+            // in input order. Keep the original declaration slots for both.
+            if source.histogram_composite_spec().is_enabled() {
+                crate::data::source::reserve_source(&mut composite_slots, values.len())?;
+                let mut row = 0;
+                values.retain(|&x| {
+                    let inside = (range.0..=range.1).contains(&x);
+                    if inside {
+                        composite_slots.push(data.row_index(row));
+                    }
+                    row += 1;
+                    inside
+                });
+            }
+            let (curve, bandwidth) = prepare_density_curve(
+                source,
+                &composite_slots,
+                &values,
+                range,
+                measure.as_deref(),
+            )?;
             kde_bandwidth = bandwidth;
             let bins = crate::data::source::collect_source(
                 prepared.heights.iter().enumerate().map(|(i, height)| {
@@ -360,6 +381,7 @@ impl HistogramSemantics {
                 curve,
                 curve_alpha,
                 rugs,
+                composite_slots,
                 contributions,
                 bin_rows,
                 kde_bandwidth,
@@ -372,13 +394,20 @@ impl HistogramSemantics {
 }
 
 #[derive(Debug)]
+struct ProjectedRug {
+    points: [Point2D; 2],
+    slot: usize,
+    id: Option<usize>,
+}
+
+#[derive(Debug)]
 pub(crate) struct HistogramPayload {
     clip: crate::layout::PixelRect,
     pub(crate) bins: Vec<([Point2D; 4], FillStyle)>,
     bin_bounds: Vec<(f64, f64)>,
     bin_rows: Option<BinRows>,
     curve: Option<Vec<Point2D>>,
-    rugs: Vec<[Point2D; 2]>,
+    rugs: Vec<ProjectedRug>,
     curve_style: LineStyle,
     rug_style: LineStyle,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
@@ -397,7 +426,7 @@ impl HistogramPayload {
             geometry.line(curve, &self.curve_style, clip)?;
         }
         for rug in &self.rugs {
-            geometry.line(rug, &self.rug_style, clip)?;
+            geometry.line(&rug.points, &self.rug_style, clip)?;
         }
         Ok(geometry)
     }
@@ -422,9 +451,9 @@ impl HistogramPayload {
                     |b| b.draw_line(curve, &self.curve_style),
                 )?;
             }
-            for (idx, rug) in self.rugs.iter().enumerate() {
-                let tag = PrimaryMarkTag::role(ElementRole::Rug).with_row(idx, None);
-                with_mark_tag(backend, &tag, |b| b.draw_line(rug, &self.rug_style))?;
+            for rug in &self.rugs {
+                let tag = PrimaryMarkTag::role(ElementRole::Rug).with_row(rug.slot, rug.id);
+                with_mark_tag(backend, &tag, |b| b.draw_line(&rug.points, &self.rug_style))?;
             }
             Ok(())
         })
@@ -448,12 +477,7 @@ pub(crate) fn measure_marks(
     let theme = request;
 
     let projection = layout.projection.clone();
-    let mut result = project(
-        prepared,
-        layout,
-        theme,
-        context.registered.source.payload.axis_order,
-    )?;
+    let mut result = project(prepared, layout, theme, context.registered.source)?;
     let crate::layout::interior::MarkPayload::Histogram(payload) = &result.marks.payload else {
         unreachable!("Histogram selected its own mark payload")
     };
@@ -482,12 +506,43 @@ pub(crate) fn measure_marks(
     Ok(result)
 }
 
+fn project_rugs(
+    prepared: &HistogramSemantics,
+    layout: &crate::layout::Layout,
+    source: &crate::builder::PlotDescription,
+) -> Result<Vec<ProjectedRug>, Error> {
+    let order = source.payload.axis_order;
+    let project = |x, y| {
+        let (x, y) = order.project(&layout.projection, x, y);
+        Point2D::new(x, y)
+    };
+    crate::data::source::collect_source(prepared.rugs.iter().enumerate().map(|(index, r)| {
+        let points = [project(r.x, r.baseline), project(r.x, r.top)];
+        let (axis, pixels) = order.span(1, &points[0], &points[1]);
+        layout.projection.validate_span(
+            axis,
+            (r.baseline, r.top),
+            pixels,
+            r.baseline < r.top,
+            "histogram rug interval",
+        )?;
+        let slot = prepared
+            .composite_slots
+            .get(index)
+            .copied()
+            .unwrap_or(index);
+        let id = source.source_row_map().and_then(|rows| rows.get(slot));
+        Ok(ProjectedRug { points, slot, id })
+    }))
+}
+
 fn project(
     prepared: &HistogramSemantics,
     layout: &crate::layout::Layout,
     theme: &crate::text::TextRequestContext<'_, '_>,
-    order: crate::builder::AxisOrder,
+    source: &crate::builder::PlotDescription,
 ) -> Result<MeasuredCoordinateMarks, Error> {
+    let order = source.payload.axis_order;
     let project = |x, y| {
         let (x, y) = order.project(&layout.projection, x, y);
         Point2D::new(x, y)
@@ -548,18 +603,7 @@ fn project(
                 crate::data::source::collect_source(curve.iter().map(|p| Ok(project(p.x, p.y))))
             })
             .transpose()?,
-        rugs: crate::data::source::collect_source(prepared.rugs.iter().map(|r| {
-            let points = [project(r.x, r.baseline), project(r.x, r.top)];
-            let (axis, pixels) = order.span(1, &points[0], &points[1]);
-            layout.projection.validate_span(
-                axis,
-                (r.baseline, r.top),
-                pixels,
-                r.baseline < r.top,
-                "histogram rug interval",
-            )?;
-            Ok(points)
-        }))?,
+        rugs: project_rugs(prepared, layout, source)?,
         curve_style: line_style(
             prepared.curve_alpha,
             theme
@@ -603,7 +647,7 @@ struct HistogramContributions {
 
 fn prepare_density_curve(
     chart: &crate::builder::PlotDescription,
-    data: PlotData<'_, '_>,
+    slots: &[usize],
     values: &[f64],
     x_range: (f64, f64),
     measure: Option<&Measure>,
@@ -615,7 +659,7 @@ fn prepare_density_curve(
     let curve = match kde {
         HistogramKde::Internal => {
             let bandwidth = super::kde::WidthFit::axis(chart, 0)
-                .unweighted(values, (0..values.len()).map(|row| data.row_index(row)))
+                .unweighted(values, slots.iter().copied())
                 .map_err(|error| error.with_prefix("histogram KDE"))?;
             actual_bandwidth = Some(bandwidth);
 
@@ -673,14 +717,20 @@ fn supplied_rugs(input: &crate::plots::HistogramRugData) -> Result<Vec<RugSegmen
 
 fn prepare_histogram(
     values: &[f64],
-    bins: HistogramBins,
+    bins: &HistogramBins,
     stat: HistogramStat,
     capture: bool,
 ) -> Result<PreparedHistogram, Error> {
-    finish_histogram(values, prepare_edges(values, bins)?, stat, capture)
+    finish_histogram(
+        values,
+        prepare_edges(values, bins)?,
+        stat,
+        capture,
+        matches!(bins, HistogramBins::Edges(_)),
+    )
 }
 
-fn prepare_edges(values: &[f64], bins: HistogramBins) -> Result<Vec<f64>, Error> {
+fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error> {
     if values.is_empty() {
         return Err(Error::Data(
             "histogram: value column contains no observations".into(),
@@ -693,6 +743,9 @@ fn prepare_edges(values: &[f64], bins: HistogramBins) -> Result<Vec<f64>, Error>
                 format!("histogram: non-finite value {value} at row {index}").into(),
             ));
         }
+    }
+    if let HistogramBins::Edges(edges) = bins {
+        return crate::data::source::collect_source(edges.as_slice().iter().copied().map(Ok));
     }
     validate_bins(bins)?;
 
@@ -713,24 +766,28 @@ fn prepare_edges(values: &[f64], bins: HistogramBins) -> Result<Vec<f64>, Error>
             let count = automatic_bin_count(values, range)?;
             equal_edges(minimum, maximum, count)
         }
-        HistogramBins::Count(count) => equal_edges(minimum, maximum, count),
-        HistogramBins::Width(width) => requested_width_edges(minimum, maximum, width),
+        HistogramBins::Count(count) => equal_edges(minimum, maximum, *count),
+        HistogramBins::Width(width) => requested_width_edges(minimum, maximum, *width),
+        HistogramBins::Edges(_) => unreachable!("fixed edges handled before data range"),
     }
 }
 
-fn validate_bins(bins: HistogramBins) -> Result<(), Error> {
+fn validate_bins(bins: &HistogramBins) -> Result<(), Error> {
     match bins {
         HistogramBins::Count(0) => Err(Error::Data(
             "histogram: bin count must be greater than zero".into(),
         )),
-        HistogramBins::Count(count) if count > MAX_EXPLICIT_BINS => Err(Error::Data(
+        HistogramBins::Count(count) if *count > MAX_EXPLICIT_BINS => Err(Error::Data(
             format!("histogram: bin count {count} exceeds the safety limit of {MAX_EXPLICIT_BINS}")
                 .into(),
         )),
-        HistogramBins::Width(width) if !width.is_finite() || width <= 0.0 => Err(Error::Data(
+        HistogramBins::Width(width) if !width.is_finite() || *width <= 0.0 => Err(Error::Data(
             format!("histogram: bin width must be positive and finite; got {width}").into(),
         )),
-        HistogramBins::Auto | HistogramBins::Count(_) | HistogramBins::Width(_) => Ok(()),
+        HistogramBins::Auto
+        | HistogramBins::Count(_)
+        | HistogramBins::Width(_)
+        | HistogramBins::Edges(_) => Ok(()),
     }
 }
 
@@ -759,11 +816,12 @@ fn sturges_bin_count(sample_count: usize) -> usize {
     ((sample_count as f64).log2() + 1.0).ceil().max(1.0) as usize
 }
 
-fn constant_edges(value: f64, bins: HistogramBins) -> Result<Vec<f64>, Error> {
+fn constant_edges(value: f64, bins: &HistogramBins) -> Result<Vec<f64>, Error> {
     match bins {
         HistogramBins::Auto => constant_auto_edges(value),
-        HistogramBins::Count(count) => constant_count_edges(value, count),
-        HistogramBins::Width(width) => constant_width_edges(value, width),
+        HistogramBins::Count(count) => constant_count_edges(value, *count),
+        HistogramBins::Width(width) => constant_width_edges(value, *width),
+        HistogramBins::Edges(_) => unreachable!("fixed edges handled before data range"),
     }
 }
 
@@ -921,6 +979,7 @@ fn finish_histogram(
     edges: Vec<f64>,
     stat: HistogramStat,
     capture: bool,
+    explicit: bool,
 ) -> Result<PreparedHistogram, Error> {
     if !valid_edges(&edges) {
         return Err(Error::Data(
@@ -943,28 +1002,23 @@ fn finish_histogram(
         None
     };
 
+    let mut admitted = 0_usize;
     for (index, value) in values.iter().enumerate() {
         if index.is_multiple_of(1024) {
             crate::operation::checkpoint()?;
         }
         crate::operation::check()?;
         if *value < lower || *value > upper {
+            if explicit {
+                continue;
+            }
             return Err(Error::Data(
                 format!("histogram: value {value} falls outside computed edges {lower}..{upper}")
                     .into(),
             ));
         }
-        let mut left = 0;
-        let mut right = edges.len();
-        while left < right {
-            let middle = left + (right - left) / 2;
-            if edges[middle] <= *value {
-                left = middle + 1;
-            } else {
-                right = middle;
-            }
-        }
-        let insertion = left;
+        admitted += 1;
+        let insertion = edges.partition_point(|edge| edge <= value);
         let bin = insertion.saturating_sub(1).min(count - 1);
         counts[bin] += 1;
         if let Some(members) = &mut members {
@@ -973,7 +1027,12 @@ fn finish_histogram(
         }
     }
 
-    let sample_count = values.len() as f64;
+    if admitted == 0 && stat != HistogramStat::Count {
+        return Err(Error::Data(
+            "histogram: normalization requires positive mass inside the bin edges".into(),
+        ));
+    }
+    let sample_count = admitted as f64;
     let mut heights = Vec::new();
     crate::data::source::reserve_source(&mut heights, count)?;
     for (index, count) in counts.iter().copied().enumerate() {
@@ -999,7 +1058,7 @@ fn finish_histogram(
     let contributions = members.map(|members| HistogramContributions {
         counts,
         members,
-        total: values.len(),
+        total: admitted,
     });
     Ok(PreparedHistogram {
         edges,
@@ -1014,7 +1073,7 @@ mod tests {
 
     fn prepare_histogram(
         values: &[f64],
-        bins: HistogramBins,
+        bins: &HistogramBins,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
         super::prepare_histogram(values, bins, stat, false)
@@ -1025,7 +1084,7 @@ mod tests {
         edges: Vec<f64>,
         stat: HistogramStat,
     ) -> Result<PreparedHistogram, Error> {
-        super::finish_histogram(values, edges, stat, false)
+        super::finish_histogram(values, edges, stat, false, false)
     }
 
     #[test]
@@ -1182,11 +1241,37 @@ mod tests {
     }
 
     #[test]
+    fn explicit_support_excludes_outside_rows_before_normalization() -> crate::Result<()> {
+        assert!(HistogramBins::edges(vec![0., 1., 1.]).is_err());
+        assert!(HistogramBins::edges(vec![0., f64::NAN]).is_err());
+        let fixed = HistogramBins::edges(vec![0., 1., 4.])?;
+        let result = super::prepare_histogram(
+            &[-1., 0., 1., 2., 4., 5.],
+            &fixed,
+            HistogramStat::Density,
+            true,
+        )?;
+        let parts = result.contributions.unwrap();
+        assert_eq!(parts.total, 4);
+        assert_eq!(parts.members, [vec![1], vec![2, 3, 4]]);
+        assert_eq!(result.heights, [0.25, 0.25]);
+        assert!(super::prepare_histogram(&[5.], &fixed, HistogramStat::Probability, true).is_err());
+        assert!(super::prepare_histogram(
+            &[0., f64::INFINITY],
+            &fixed,
+            HistogramStat::Count,
+            false
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
     fn density_uses_each_uneven_representable_width_at_large_scale() {
         let base = 1e16_f64;
         let histogram = prepare_histogram(
             &[base, base + 2.0, base + 4.0, base + 6.0, base + 8.0],
-            HistogramBins::Count(3),
+            &HistogramBins::Count(3),
             HistogramStat::Density,
         )
         .unwrap();
@@ -1204,19 +1289,19 @@ mod tests {
     fn unsafe_bin_allocations_and_extreme_ranges_are_rejected() {
         assert!(prepare_histogram(
             &[0.0, 1.0],
-            HistogramBins::Count(MAX_EXPLICIT_BINS + 1),
+            &HistogramBins::Count(MAX_EXPLICIT_BINS + 1),
             HistogramStat::Count
         )
         .is_err());
         assert!(prepare_histogram(
             &[0.0, 1.0],
-            HistogramBins::Width(f64::MIN_POSITIVE),
+            &HistogramBins::Width(f64::MIN_POSITIVE),
             HistogramStat::Count
         )
         .is_err());
         assert!(prepare_histogram(
             &[-f64::MAX, f64::MAX],
-            HistogramBins::Count(2),
+            &HistogramBins::Count(2),
             HistogramStat::Count
         )
         .is_err());

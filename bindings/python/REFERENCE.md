@@ -94,6 +94,14 @@ own names. Without a name the color key shows just the unit, if any.
 
 ### Supply computed geometry
 
+Sample histograms accept `.bins(count=5)`, `.bins(width=2.)` or
+`.bins(edges=[0., 1., 4.])`. Call `.bins()` to restore automatic selection.
+`get_bins()` returns an integer, float, tuple of edges or `"auto"`.
+Explicit edges are finite and strictly increasing in the sample unit. Only
+observations inside the outer edges enter the denominator, internal KDE
+and rug. Interior edges belong to the bin on their right; the last bin
+includes its upper edge. `x_limits` only clips the view.
+
 For already computed histograms, supply `bin_lower`, `bin_upper`,
 `bin_height` and `bin_stat` (count, probability or density). KDE and rug
 are independent optional components: use `kde_x/kde_y` and

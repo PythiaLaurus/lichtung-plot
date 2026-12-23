@@ -299,13 +299,13 @@ impl HistogramSemantics {
                 "count",
                 contributions.counts.iter().copied().map(ExactInteger::from),
             )?;
-            let fraction = |count: usize| count as f64 / n as f64;
+            let fraction = |count: usize| (n > 0).then(|| count as f64 / n as f64);
             push_numeric(
                 BinField::Probability,
                 if stat == HistogramStat::Probability {
                     bins.bin_height().clone()
                 } else {
-                    numeric(
+                    nullable_column(
                         "probability",
                         contributions.counts.iter().map(|&count| fraction(count)),
                     )?
@@ -313,12 +313,12 @@ impl HistogramSemantics {
             );
             push_numeric(
                 BinField::Percent,
-                numeric(
+                nullable_column(
                     "percent",
                     contributions
                         .counts
                         .iter()
-                        .map(|&count| 100.0 * fraction(count)),
+                        .map(|&count| fraction(count).map(|p| 100. * p)),
                 )?,
             );
             push_numeric(
@@ -343,7 +343,7 @@ impl HistogramSemantics {
                             .counts
                             .iter()
                             .zip(self.widths())
-                            .map(|(&count, width)| finite(fraction(count) / width)),
+                            .map(|(&count, width)| fraction(count).and_then(|p| finite(p / width))),
                     )?
                 },
             );
@@ -391,7 +391,7 @@ impl HistogramSemantics {
             } else if self.kde_bandwidth.is_some() {
                 let whole = SourceMembers::from_slots(
                     &[samples.expect("actual internal KDE sample role")],
-                    (0..data.height()).map(|row| data.row_index(row)),
+                    self.composite_slots.iter().copied(),
                 )?;
                 crate::data::source::collect_source((0..x.len()).map(|_| Ok(Some(whole.clone()))))?
             } else {
@@ -417,12 +417,11 @@ impl HistogramSemantics {
                 )?
             } else {
                 let samples = samples.expect("actual generated rug sample role");
-                crate::data::source::collect_source((0..rug.rug_x().len()).map(|row| {
-                    Ok(Some(SourceMembers::from_slots(
-                        &[samples],
-                        [data.row_index(row)],
-                    )?))
-                }))?
+                crate::data::source::collect_source(
+                    self.composite_slots
+                        .iter()
+                        .map(|&slot| Ok(Some(SourceMembers::from_slots(&[samples], [slot])?))),
+                )?
             };
             push_numeric_domain(
                 &mut domains,

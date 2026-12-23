@@ -2777,6 +2777,18 @@ ordered element mappings. Each `after_stat` selection names its producer
 family and exactly one dedicated `field` or retained input `role`. A size
 mapping includes its scale. Rebinding computes fresh cells and membership.
 
+Fixed histogram edges are finite, strictly increasing coordinates in the
+sample unit. They define left-closed, right-open intervals, with the last
+right endpoint included. Validate the full sample first. Only admitted rows
+contribute to bins, their denominator, the internal KDE and the sampled rug.
+Omitting a row from these domains preserves every other original slot and
+ID. Automatic edges must still cover all observations. A panel with zero
+admitted observations has zero counts and undefined normalized fields;
+requesting a normalized statistic requires positive mass. Display windows
+do not alter membership or mass. Full recipes store the ordered coordinates
+as `histogram_bins = { edges = [...] }`, mutually exclusive with `count`
+and `width`. Rebinding recomputes the partition.
+
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
 shares bin fields and the native geometry, retains the actual KDE bandwidth

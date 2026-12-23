@@ -4622,21 +4622,47 @@ owner_api! {
         slf: &Bound<'_, Self>,
         count: &Bound<'_, PyAny>,
         width: &Bound<'_, PyAny>,
+        edges: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let count_present = !count.is(unset);
-        let width_present = !width.is(unset);
-        let bins = match (count_present, width_present) {
-            (false, false) => core::stats::HistogramBins::Auto,
-            (true, false) => core::stats::HistogramBins::Count(crate::input::numeric_argument(count)?),
-            (false, true) => core::stats::HistogramBins::Width(crate::input::numeric_argument(width)?),
-            (true, true) => return Err(PyTypeError::new_err(
-                "histogram count and width are mutually exclusive",
+        use core::stats::HistogramBins;
+        let bins = match (!count.is(unset), !width.is(unset), !edges.is(unset)) {
+            (false, false, false) => HistogramBins::Auto,
+            (true, false, false) => HistogramBins::Count(crate::input::numeric_argument(count)?),
+            (false, true, false) => HistogramBins::Width(crate::input::numeric_argument(width)?),
+            (false, false, true) => {
+                let mut points = Vec::new();
+                for point in edges.try_iter()? {
+                    if points.len() > HistogramBins::MAX_BINS {
+                        return Err(PyValueError::new_err("histogram has too many bin edges"));
+                    }
+                    points.try_reserve(1).map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+                    points.push(crate::input::numeric_argument(&point?)?);
+                }
+                HistogramBins::edges(points).map_err(crate::native_error)?
+            }
+            _ => return Err(PyTypeError::new_err(
+                "histogram count, width and edges are mutually exclusive",
             )),
         };
         Self::update(slf, |native| {
             map_capability!(Histogram, native, plot => plot.bins(bins))
         })
+    }
+
+    fn get_histogram_bins(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use core::stats::HistogramBins;
+        use pyo3::IntoPyObjectExt;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin selection requires a Histogram"));
+        };
+        match config.native.get_bins() {
+            HistogramBins::Auto => "auto".into_py_any(py),
+            HistogramBins::Count(n) => (*n).into_py_any(py),
+            HistogramBins::Width(w) => (*w).into_py_any(py),
+            HistogramBins::Edges(e) => Ok(PyTuple::new(py, e.as_slice().iter())?.into_any().unbind()),
+        }
     }
 
     fn stat(slf: &Bound<'_, Self>, stat: &str) -> PyResult<()> {

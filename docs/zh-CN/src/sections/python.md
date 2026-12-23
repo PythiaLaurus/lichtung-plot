@@ -138,6 +138,12 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 `stat_result()` 读回。已有的 `NumericValues` 可以直接作为 `samples`、
 `value` 或给定几何的数值列传入，并保留原有单位。
 
+样本直方图的 `.bins(edges=[0., 1., 4.])` 按 `[0, 1)` 和 `[1, 4]` 分箱。
+对 `[-1., 0., 1., 2., 4., 5.]`，两箱计数分别为 1 和 3。
+选择 `.stat("density")` 时两箱高度均为 0.25。内部 KDE 和 rug
+只使用入箱的四个样本。若要保留所有样本并放大局部，可设置坐标轴显示窗。
+`get_bins()` 读回原声明，`.bins()` 恢复自动分箱。
+
 给定直方图使用
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`。
 可选的核密度和 rug 组件分别使用自己的 `kde_data` 与 `rug_data` 来源；不提供

@@ -17760,6 +17760,11 @@
                   "required": [
                     "width"
                   ]
+                },
+                {
+                  "required": [
+                    "edges"
+                  ]
                 }
               ]
             }
@@ -17767,6 +17772,14 @@
           "properties": {
             "count": {
               "$ref": "#/$defs/usize"
+            },
+            "edges": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 1000001,
+              "minItems": 2,
+              "type": "array"
             },
             "width": {
               "$ref": "#/$defs/f64"

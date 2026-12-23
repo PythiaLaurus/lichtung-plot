@@ -167,6 +167,12 @@ impl Codec for CategoryOrder {
 const BINS_FIELDS: &[grammar::Field] = &[
     grammar::optional::<usize>("count"),
     grammar::optional::<f64>("width"),
+    grammar::custom("edges", false, |ctx| {
+        let mut shape = grammar::array(ctx.reference::<f64>());
+        shape["minItems"] = 2.into();
+        shape["maxItems"] = (HistogramBins::MAX_BINS + 1).into();
+        shape
+    }),
 ];
 
 impl Encode for HistogramBins {
@@ -178,6 +184,10 @@ impl Encode for HistogramBins {
                 fields.insert("count", crate::data::ExactInteger::from(*value).encode())
             }
             Self::Width(value) => fields.insert("width", value.encode()),
+            Self::Edges(edges) => fields.insert(
+                "edges",
+                Value::Array(edges.as_slice().iter().map(Encode::encode).collect()),
+            ),
         };
         fields.into()
     }
@@ -189,7 +199,7 @@ impl Codec for HistogramBins {
             grammar::literal("auto"),
             grammar::with(
                 grammar::record(ctx, BINS_FIELDS),
-                grammar::exclusive(&["count", "width"]),
+                grammar::exclusive(&["count", "width", "edges"]),
             ),
         ])
     }
@@ -200,7 +210,7 @@ impl Codec for HistogramBins {
         }
         let fields = grammar::record_fields(item, BINS_FIELDS)?;
         if fields.len() != 1 {
-            return Err(invalid("bins require one count or width"));
+            return Err(invalid("bins require exactly one of count, width or edges"));
         }
         if let Some(count) = fields.get("count") {
             Ok(Self::Count(
@@ -208,6 +218,8 @@ impl Codec for HistogramBins {
                     .to_usize()
                     .ok_or_else(|| invalid("invalid bin count"))?,
             ))
+        } else if let Some(edges) = fields.get("edges") {
+            Self::edges(Vec::<f64>::decode(edges, None)?).map_err(|e| invalid(e.to_string()))
         } else {
             field(fields, "width", None).map(Self::Width)
         }

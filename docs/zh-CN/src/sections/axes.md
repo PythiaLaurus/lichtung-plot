@@ -149,6 +149,11 @@ print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 `density` 是每单位概率。带单位的直方图保留精确整数计数，`get_unit()` 可读出
 其单位 `count`；组键等没有单位的字段返回 `None`。
 
+Rust 样本直方图及 ndarray、Polars 适配器均可用
+`.bins(HistogramBins::edges(vec![0., 1., 4.])?)` 按样本原单位指定箱界。
+各箱含左端点，末箱另含右端点。`get_bins()` 读回所选规则，
+`result.geometry().get_bins()` 返回按显示单位换算后的实际分箱。
+
 ```rust
 use lichtung_plot::{
     plots::HistogramInput, stats::HistogramBins, units::Equivalency, NumericValues, Plot,

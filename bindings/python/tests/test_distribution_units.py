@@ -37,6 +37,18 @@ def test_histogram_count_metadata_and_nonlinear_kernel_survive_render():
         assert result.kde_bandwidth_unit == Unit("s")
     assert plot.data(DataRole.SAMPLES).numeric().unit == Unit("s")
 
+    # Subsetting the support precedes the decreasing conversion. The bin
+    # partition reverses; the rug still follows the accepted sample order.
+    plot.bins(edges=[1.5, 2., 4.])
+    assert plot.get_bins() == (1.5, 2., 4.)
+    result = plot.render_with_results().results[0].value
+    assert result.denominator == 3
+    assert list(result.bins.values(BinField.COUNT)) == [2, 1]
+    assert list(result.bins.values(BinField.DENSITY)) == pytest.approx([8/3, 2.])
+    for domain, ids in zip(result.domains(), ([27, 34], [18, 27, 34], [18]), strict=True):
+        rows = result.members(0, domain=domain.reference).entries[0].members
+        assert [row.row_id for row in rows] == ids
+
 
 def test_supplied_histogram_maps_each_domain_and_rebinds_owned_columns():
     plot = lp.histogram(

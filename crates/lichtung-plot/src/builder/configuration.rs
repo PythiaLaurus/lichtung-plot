@@ -3140,6 +3140,12 @@ impl Plot<crate::kind::Histogram> {
         self
     }
 
+    /// Borrow the requested strategy without estimating automatic edges.
+    #[must_use]
+    pub fn get_bins(&self) -> &HistogramBins {
+        self.description.histogram_bins_spec()
+    }
+
     /// Set sample-derived histogram normalization. Supplied heights retain
     /// their declared statistic; a conflicting request fails at preparation.
     #[must_use]
@@ -3148,7 +3154,7 @@ impl Plot<crate::kind::Histogram> {
         self
     }
 
-    /// Add a KDE density curve and complete source-observation rug.
+    /// Add a KDE density curve and a rug of all admitted samples.
     #[must_use]
     pub fn composite(mut self, composite: HistogramComposite) -> Self {
         self.description.payload_mut().histogram_composite = std::sync::Arc::new(composite);

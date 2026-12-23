@@ -1426,8 +1426,8 @@ impl PlotDescription {
 
     /// Requested histogram bin-selection strategy.
     #[must_use]
-    pub(crate) fn histogram_bins_spec(&self) -> HistogramBins {
-        self.payload.histogram_bins
+    pub(crate) fn histogram_bins_spec(&self) -> &HistogramBins {
+        &self.payload.histogram_bins
     }
 
     /// Requested histogram vertical-axis normalization.

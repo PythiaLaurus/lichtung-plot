@@ -166,6 +166,12 @@ Read `width` in the target difference unit, `frequency` in counts per unit and
 integer counts in a measured histogram, and `None` for fields without a unit,
 such as a group key.
 
+Rust sample histograms, including the ndarray and Polars adapters, accept
+`.bins(HistogramBins::edges(vec![0., 1., 4.])?)`. These coordinates use the
+sample unit. The bins include the left edge and only the final right edge.
+`get_bins()` returns the requested rule; `result.geometry().get_bins()`
+returns the evaluated bins in display units.
+
 ```rust
 use lichtung_plot::{
     plots::HistogramInput, stats::HistogramBins, units::Equivalency, NumericValues, Plot,

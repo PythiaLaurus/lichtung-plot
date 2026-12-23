@@ -3284,12 +3284,21 @@ class Histogram(
     @overload
     def bins(self, *, width: float) -> Histogram: ...
 
+    @overload
+    def bins(self, *, edges: Sequence[float]) -> Histogram: ...
+
     def bins(
         self, *, count: int = cast(int, _UNSET),
         width: float = cast(float, _UNSET),
+        edges: Sequence[float] = cast(Sequence[float], _UNSET),
     ) -> Histogram:
-        self._owner.bins(count, width, _UNSET)
+        """Select a count, width, or increasing edges in the sample unit."""
+        self._owner.bins(count, width, edges, _UNSET)
         return self
+
+    def get_bins(self) -> Literal["auto"] | int | float | tuple[float, ...]:
+        """Return 'auto', an integer count, a float width, or the fixed edges."""
+        return self._owner.get_histogram_bins()
 
     def stat(self, stat: Literal["count", "probability", "density"]) -> Histogram:
         self._owner.stat(stat)

@@ -167,6 +167,13 @@ samples and bin edges and how to read them back with `stat_result()`. Existing
 `NumericValues` can be passed as `samples`, `value` or numeric columns of
 supplied geometry and keep their units.
 
+For a sample histogram, `.bins(edges=[0., 1., 4.])` counts values in
+`[0, 1)` and `[1, 4]`. With samples `[-1., 0., 1., 2., 4., 5.]` the counts
+are 1 and 3, so `.stat("density")` gives both bins height 0.25. Only the
+four admitted samples enter the internal KDE and rug. To zoom while keeping
+all samples, set an axis window instead. `get_bins()` reads back the original
+selection. `.bins()` restores automatic binning.
+
 For supplied histograms, use
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`.
 Optional kernel-density and rug components take their own `kde_data` and

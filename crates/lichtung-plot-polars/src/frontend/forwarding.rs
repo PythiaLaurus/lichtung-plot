@@ -1078,6 +1078,13 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
         self.plot.get_error_bar()
     }
 }
+impl PlotAdapter<'_, kind::Histogram> {
+    /// Borrow the declared bin-selection rule or explicit edges.
+    #[must_use]
+    pub fn get_bins(&self) -> &HistogramBins {
+        self.plot.get_bins()
+    }
+}
 family_forward!(Histogram, bins(bins: HistogramBins));
 family_forward!(Histogram, stat(stat: HistogramStat));
 family_forward!(Histogram, composite(composite: HistogramComposite));

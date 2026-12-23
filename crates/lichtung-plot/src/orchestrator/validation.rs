@@ -717,7 +717,7 @@ impl PlotDescription {
                     "histogram: supplied bin heights cannot change their declared statistic".into(),
                 ));
             }
-            if self.histogram_bins_spec() != HistogramBins::Auto
+            if self.histogram_bins_spec() != &HistogramBins::Auto
                 || self.histogram_composite_spec() != &HistogramComposite::HistogramOnly
             {
                 return Err(Error::Data(
