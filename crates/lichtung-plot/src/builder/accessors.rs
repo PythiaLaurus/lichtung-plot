@@ -791,7 +791,7 @@ impl PlotDescription {
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
-            PlotInput::Density { values } | PlotInput::Qq { values } => {
+            PlotInput::Density { values, .. } | PlotInput::Qq { values } => {
                 Some(DataColumn::Numeric(values))
             }
             PlotInput::PointInterval { estimate, .. } | PlotInput::Forest { estimate, .. } => {
@@ -957,9 +957,11 @@ impl PlotDescription {
             PlotInput::Histogram { input } => input
                 .samples_input()
                 .map_or_else(Vec::new, |values| vec![DataColumn::Numeric(values)]),
-            PlotInput::Density { values } | PlotInput::Qq { values } => {
-                vec![DataColumn::Numeric(values)]
-            }
+            PlotInput::Density { values, weights } => std::iter::once(values)
+                .chain(weights)
+                .map(DataColumn::Numeric)
+                .collect(),
+            PlotInput::Qq { values } => vec![DataColumn::Numeric(values)],
             PlotInput::PointInterval {
                 estimate, category, ..
             }

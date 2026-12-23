@@ -76,6 +76,7 @@ fn diagonal_results(
                 densities: &curve.values,
                 bandwidth: group.bandwidths[sample_column].expect("active Matrix diagonal"),
                 kernel: crate::stats::Kernel::Gaussian,
+                weight_sum: None,
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
                     values: &display,

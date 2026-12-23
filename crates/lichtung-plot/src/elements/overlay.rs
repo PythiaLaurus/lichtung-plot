@@ -1003,8 +1003,20 @@ fn extract_marginal_source(
                 y: AxisValues::Numeric(y.clone()),
             },
         ),
-        MarginalRegion::Top => (PlotKind::Density, PlotInput::Density { values: x.clone() }),
-        MarginalRegion::Right => (PlotKind::Density, PlotInput::Density { values: y.clone() }),
+        MarginalRegion::Top => (
+            PlotKind::Density,
+            PlotInput::Density {
+                values: x.clone(),
+                weights: None,
+            },
+        ),
+        MarginalRegion::Right => (
+            PlotKind::Density,
+            PlotInput::Density {
+                values: y.clone(),
+                weights: None,
+            },
+        ),
     };
     extracted.kind = new_kind;
     let p = extracted.payload_mut();
@@ -1062,7 +1074,7 @@ pub(crate) fn extract_composite_source_view(
                 (
                     PlotKind::Density,
                     PlotInput::Density {
-                        values: x_var.values.clone(),
+                        values: x_var.values.clone(), weights: None,
                     },
                 )
             } else {

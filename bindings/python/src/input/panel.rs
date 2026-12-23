@@ -561,6 +561,31 @@ pub(crate) fn interval_selection<K: lichtung_plot::kind::IntervalArms>(
     Ok(super::families::finish(next, staged, aliases))
 }
 
+pub(crate) fn density_weights(
+    config: &super::Config<lichtung_plot::kind::Density>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<super::Prepared<lichtung_plot::kind::Density>> {
+    let mut staged = roots.stage(values.py())?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    next.native = if values.is_none() {
+        next.native.clear_weights()
+    } else {
+        let source = retained_source(&staged, values.py())?;
+        let column = capture_numeric(
+            source.as_ref(),
+            values,
+            "weights",
+            "weights",
+            &mut staged,
+            &mut aliases,
+        )?;
+        next.native.weights(column).map_err(crate::native_error)?
+    };
+    Ok(super::families::finish(next, staged, aliases))
+}
+
 pub(crate) fn sample_weights<K: lichtung_plot::kind::Marker>(
     config: &super::Config<K>,
     roots: &InputRoots,

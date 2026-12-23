@@ -23,7 +23,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "Drawing": {},
     "scatter": {"x": "axis", "y": "axis", "hue": "category"},
     "line": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
-    "density": {"value": "numeric", "hue": "category", "group": "category"},
+    "density": {"value": "numeric", "weights": "numeric", "hue": "category", "group": "category"},
     "qq": {"value": "numeric"},
     "point_interval": {
         "category": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",

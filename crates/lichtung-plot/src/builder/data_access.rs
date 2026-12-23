@@ -1021,9 +1021,13 @@ impl<'a> RoleInventory<'a> {
                     self.histogram(geometry);
                 }
             }
-            PlotInput::Density { values } | PlotInput::Qq { values } => {
+            PlotInput::Density { values, weights } => {
                 self.numeric(Role::Value, values);
+                if let Some(weights) = weights {
+                    self.numeric(Role::Weights, weights);
+                }
             }
+            PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,
                 category,

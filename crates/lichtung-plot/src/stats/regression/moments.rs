@@ -7,41 +7,7 @@
 use crate::{Error, Result};
 use num_bigint::BigInt;
 
-struct Sum([i128; 66]);
-
-impl Sum {
-    fn add(&mut self, mantissa: i128, shift: usize) {
-        // At most 106 significant bits, starting anywhere in the first
-        // digit. The signed high digit carries the sign of the whole term.
-        let slot = shift / 64;
-        let offset = shift % 64;
-        let mask = i128::from(u64::MAX);
-        let high = mantissa >> (64 - offset);
-        self.0[slot] += (mantissa << offset) & mask;
-        self.0[slot + 1] += high & mask;
-        self.0[slot + 2] += high >> 64;
-    }
-
-    fn finish(self) -> BigInt {
-        self.0
-            .into_iter()
-            .rev()
-            .fold(BigInt::ZERO, |sum, digit| (sum << 64) + digit)
-    }
-}
-
-fn parts(value: f64) -> (i128, usize) {
-    let bits = value.to_bits();
-    let exponent = usize::try_from((bits >> 52) & 0x7ff).expect("11 exponent bits");
-    let fraction = bits & ((1 << 52) - 1);
-    let significand = i128::from(fraction | (u64::from(exponent != 0) << 52));
-    let signed = if value.is_sign_negative() {
-        -significand
-    } else {
-        significand
-    };
-    (signed, exponent.saturating_sub(1))
-}
+use crate::numeric::binary::BinarySum;
 
 #[derive(Debug, Clone)]
 pub(super) struct Moments {
@@ -55,7 +21,7 @@ pub(super) struct Moments {
 
 impl Moments {
     pub(super) fn collect(x: &[f64], y: &[f64]) -> Result<Self> {
-        let [mut sx, mut sy, mut xx, mut xy, mut yy] = [const { Sum([0; 66]) }; 5];
+        let [mut sx, mut sy, mut xx, mut xy, mut yy] = [const { BinarySum::new() }; 5];
         let (mut min, mut max) = (x[0], x[0]);
         for (index, (&x_value, &y_value)) in x.iter().zip(y).enumerate() {
             super::check_row(index)?;
@@ -66,13 +32,11 @@ impl Moments {
             }
             min = min.min(x_value);
             max = max.max(x_value);
-            let (u, x_shift) = parts(x_value);
-            let (v, y_shift) = parts(y_value);
-            sx.add(u, x_shift);
-            sy.add(v, y_shift);
-            xx.add(u * u, 2 * x_shift);
-            xy.add(u * v, x_shift + y_shift);
-            yy.add(v * v, 2 * y_shift);
+            sx.add_value(x_value);
+            sy.add_value(y_value);
+            xx.add_product(x_value, x_value);
+            xy.add_product(x_value, y_value);
+            yy.add_product(y_value, y_value);
         }
         if min >= max {
             return Err(Error::Data(
@@ -80,7 +44,7 @@ impl Moments {
             ));
         }
         let n = x.len();
-        let [sx, sy, xx, xy, yy] = [sx, sy, xx, xy, yy].map(Sum::finish);
+        let [sx, sy, xx, xy, yy] = [sx, sy, xx, xy, yy].map(BinarySum::finish);
         // n times each centered product sum. Subtract before any rounding,
         // including when the mean lies between adjacent binary64 values.
         Ok(Self {

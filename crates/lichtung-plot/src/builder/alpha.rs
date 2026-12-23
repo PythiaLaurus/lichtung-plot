@@ -651,7 +651,7 @@ impl PlotDescription {
             PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
                 axis_ok(x) && axis_ok(y)
             }
-            PlotInput::Density { values } => num_ok(values),
+            PlotInput::Density { values, .. } => num_ok(values),
             PlotInput::Interaction {
                 condition,
                 estimate,

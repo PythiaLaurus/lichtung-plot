@@ -1613,6 +1613,8 @@ owner_api! {
 
         fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
             input::panel::interval_selection(config, roots, rule, value, by_series, drawn);
+        fn density_weights(values: &Bound<'_, PyAny>): Density =>
+            input::panel::density_weights(config,roots,values);
         fn sample_weights(values: &Bound<'_, PyAny>, kind: &str): SampleWeights =>
             input::panel::sample_weights(config,roots,values,kind,|plot,binding| match binding{
                 Some((values,kind))=>plot.weights(values,kind),
@@ -3407,6 +3409,14 @@ owner_api! {
         Ok(values::PyBandwidth::from_native(
             config.native.get_bandwidth(),
         ))
+    }
+
+    fn get_density_weights(&self) -> PyResult<Option<values::data::PyNumericValues>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density weights require a Density"));
+        };
+        Ok(config.native.get_weights().map(|v| values::data::PyNumericValues{native:v.clone()}))
     }
 
     fn get_density_support(&self) -> PyResult<Option<(f64, f64)>> {

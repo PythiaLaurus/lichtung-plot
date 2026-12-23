@@ -2926,6 +2926,50 @@ impl Plot<crate::kind::Raincloud> {
 }
 
 impl Plot<crate::kind::Density> {
+    /// Assign a nonnegative probability mass to each observation.
+    pub fn weights(mut self, values: crate::NumericValues) -> crate::Result<Self> {
+        let rows = self.description.configured_source_rows()?;
+        let PlotInput::Density {
+            values: samples, ..
+        } = self.description.payload.input.as_ref()
+        else {
+            unreachable!("density samples")
+        };
+        crate::stats::FitWeights::Numeric(values.clone()).validate(
+            crate::stats::WeightKind::Case,
+            samples.len(),
+            rows,
+        )?;
+        self.set_density_weights(Some(values));
+        Ok(self)
+    }
+
+    /// Restore equal mass for all observations.
+    #[must_use]
+    pub fn clear_weights(mut self) -> Self {
+        self.set_density_weights(None);
+        self
+    }
+
+    fn set_density_weights(&mut self, replacement: Option<crate::NumericValues>) {
+        let PlotInput::Density { weights, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!("density samples")
+        };
+        *weights = replacement;
+        self.description.renew_role(DataRole::Weights);
+    }
+
+    /// Borrow the original mass column, including zero weights.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::NumericValues> {
+        let PlotInput::Density { weights, .. } = self.description.payload.input.as_ref() else {
+            unreachable!("density samples")
+        };
+        weights.as_ref()
+    }
+
     /// Evaluate on a finite, increasing interval in the original measurement unit.
     #[must_use]
     pub fn support(mut self, lower: f64, upper: f64) -> Self {

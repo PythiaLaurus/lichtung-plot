@@ -155,8 +155,12 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 support=(-1., 1.), cumulative=True)` 保留全分布口径，
 `DensityField.CUMULATIVE` 从 0.125 到 0.875。设置
 `support_norm="within_support"` 后，条件累计概率从 0 到 1。
-当所有样本位于给定的物理边界内时，可用 `boundary="reflect"` 做边界修正。
+当所有正质量样本位于给定的物理边界内时，可用 `boundary="reflect"` 做边界修正。
 `.support(None)` 恢复自动评估域。
+
+`density(value=[2., 6.], weights=[1., 3.])` 在平滑前把四分之三的质量分给
+第二条观测。Scott 带宽使用有效样本数 1.6 和加权样本方差 8。
+`.get_weights()` 读回原权重列，`.weights(None)` 恢复等权。
 
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、

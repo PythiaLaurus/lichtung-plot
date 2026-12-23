@@ -10,7 +10,7 @@ use crate::{
     },
     elements::ElementRef,
     errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
-    stats::{results::numeric_column, DensityField, Kernel, StatResult},
+    stats::{results::numeric_column, DensityField, DistributionMass, Kernel, StatResult},
     Error, Result,
 };
 
@@ -25,7 +25,7 @@ struct DensityData {
     bandwidth_unit: Option<crate::units::Unit>,
     bandwidth_reference: Option<crate::units::Unit>,
     nonlinear: bool,
-    denominator: Option<ExactInteger>,
+    denominator: Option<DistributionMass>,
     support: (f64, f64),
     display: Option<DensityDisplayData>,
 }
@@ -62,8 +62,8 @@ impl DensityResult {
     pub fn display_bandwidth(&self) -> Option<f64> {
         self.bandwidth().filter(|_| !self.0.nonlinear)
     }
-    /// Actual normalizing observation count, when known.
-    pub fn denominator(&self) -> Option<&ExactInteger> {
+    /// Actual normalizing count or sum of probability weights, when known.
+    pub fn denominator(&self) -> Option<&DistributionMass> {
         self.0.denominator.as_ref()
     }
     /// The actual built-in kernel used to evaluate the curve.
@@ -200,7 +200,10 @@ impl DensityResult {
                     .clone()
                 }),
                 nonlinear: values.measure.is_some_and(|m| !m.position.is_affine()),
-                denominator: Some(values.denominator.into()),
+                denominator: Some(values.weight_sum.map_or_else(
+                    || DistributionMass::Count(values.denominator.into()),
+                    DistributionMass::Weight,
+                )),
                 support: (
                     *values.grid.first().expect("actual evaluated nodes"),
                     *values.grid.last().expect("actual evaluated nodes"),
@@ -258,6 +261,7 @@ pub(crate) struct DensityValues<'a> {
     pub(crate) bandwidth: f64,
     pub(crate) kernel: Kernel,
     pub(crate) denominator: usize,
+    pub(crate) weight_sum: Option<f64>,
     pub(crate) display: Option<DensityDisplay<'a>>,
 }
 
@@ -278,9 +282,25 @@ impl super::PreparedDensity {
         let originals = chart.primary_layer_data(&owner.declaration());
         let samples = crate::data::select_value(&originals, DataRole::Value.into())?;
         let name = samples.info().name().unwrap_or("value");
+        let weights = if matches!(
+            chart.payload.input.as_ref(),
+            crate::input::PlotInput::Density {
+                weights: Some(_),
+                ..
+            }
+        ) {
+            Some(crate::data::select_value(
+                &originals,
+                DataRole::Weights.into(),
+            )?)
+        } else {
+            None
+        };
+        let mut inputs = vec![&samples];
+        inputs.extend(weights.as_ref());
         crate::data::source::collect_source(self.curves.iter().map(|curve| {
             let capture = curve.capture.as_ref().expect("actual result capture");
-            let members = SourceMembers::from_slots(&[&samples], capture.slots.iter().copied())?;
+            let members = SourceMembers::from_slots(&inputs, capture.slots.iter().copied())?;
             DensityResult::from_curve(
                 DensityValues {
                     measure: self.measure.as_deref(),
@@ -294,6 +314,7 @@ impl super::PreparedDensity {
                     bandwidth: capture.bandwidth,
                     kernel: capture.kernel,
                     denominator: capture.slots.len(),
+                    weight_sum: capture.weight_sum,
                     display: None,
                 },
                 chart,

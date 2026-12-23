@@ -4,7 +4,9 @@
 //! quantiles support box, violin, and Q-Q reference geometry; standard-normal
 //! quantiles provide deterministic Q-Q theoretical positions.
 
+mod mass;
 pub(crate) mod probability;
+pub(crate) use mass::mass_bandwidth;
 
 /// Kernel density estimate using a Gaussian kernel and
 /// Scott's rule bandwidth.

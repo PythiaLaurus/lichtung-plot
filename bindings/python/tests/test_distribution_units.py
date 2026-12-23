@@ -118,6 +118,20 @@ def test_selected_spectral_density_uses_original_bandwidth_and_group_members():
     assert values[0] == 0. and values[-1] == 1.
     assert list(source)[0] > 0.
 
+    # The two wavelengths with positive mass set the bandwidth. The third
+    # remains an original group member, including after spectral conversion.
+    weighted = native.copy().weights([1., 2., 3., 2., 0., 1.]).bandwidth("scott")
+    result = weighted.stat_result(group="a")
+    assert result.bandwidth == pytest.approx(50.**0.5 * 1.6**-0.2)
+    assert result.denominator == 4.
+    assert list(weighted.data(DataRole.WEIGHTS).numeric()) == list(weighted.get_weights())
+    for entry in result.members(0).entries:
+        assert [m.address.value for m in entry.members] == [0, 2, 4]
+    with pytest.raises(lp.DataError):
+        weighted.weights([1., 2., 3., 2., -1., 1.])
+    assert weighted.stat_result(group="a").denominator == 4.
+    assert weighted.weights(None).stat_result(group="a").denominator == 3
+
 
 def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
     values = lp.histogram(samples=[10., 11., 12., 13.]).x_unit("s").data(DataRole.SAMPLES).numeric()

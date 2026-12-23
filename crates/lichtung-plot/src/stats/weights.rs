@@ -10,6 +10,16 @@ use crate::{
 };
 use num_bigint::{BigInt, BigUint};
 
+/// Denominator used for a probability distribution.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum DistributionMass {
+    /// Exact number of ordinary observations or frequency occurrences.
+    Count(ExactInteger),
+    /// Sum of the original nonnegative mass weights.
+    Weight(f64),
+}
+
 /// Scientific interpretation of an explicitly bound weight column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

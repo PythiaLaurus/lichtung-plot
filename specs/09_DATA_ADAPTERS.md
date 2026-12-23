@@ -498,6 +498,16 @@ restores the automatic interval. All four interfaces provide `get_support`,
 the evaluated `DensityResult.support` are distinct when the grid is automatic
 or the output measurement changes.
 
+Density `samples.weights` is an optional numeric binding in the original
+observation domain. Rust `weights(values)?`, Python `weights=values` and
+`.weights(values)` bind `DataRole::Weights`. Rust `clear_weights()` and Python
+`.weights(None)` restore equal mass; `get_weights()` returns the original
+column. Full recipes rebind it along with the samples. A style carries no
+weights. Density results expose the actual denominator as
+`DistributionMass::Count(ExactInteger)` for unweighted observations or
+`DistributionMass::Weight(f64)` for explicit masses (Python `int` or `float`).
+Each evaluation node retains the member relations of both bound columns.
+
 ## Foreign Input Grammar
 
 | Role | Polars | ndarray |

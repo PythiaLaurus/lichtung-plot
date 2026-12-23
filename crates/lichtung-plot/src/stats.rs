@@ -24,7 +24,7 @@ pub use results::{
 };
 pub(crate) use summary::{stable_sum, SampleRows};
 pub use summary::{IntervalFunction, SampleView, Summary, SummaryFunction};
-pub use weights::{FitWeights, WeightKind};
+pub use weights::{DistributionMass, FitWeights, WeightKind};
 
 pub(crate) fn student_t_critical_975(df: usize) -> Result<f64, &'static str> {
     student_t_critical(df, 0.95)

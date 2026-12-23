@@ -320,6 +320,7 @@ pub(crate) enum PlotInput {
     },
     Density {
         values: NumericValues,
+        weights: Option<NumericValues>,
     },
     Qq {
         values: NumericValues,
@@ -432,7 +433,7 @@ impl PlotInput {
             Self::Regression { x, y } | Self::Marginal { x, y } => {
                 Some(if logical == 0 { x } else { y })
             }
-            Self::Density { values }
+            Self::Density { values, .. }
             | Self::Qq { values }
             | Self::Boxplot { value: values, .. }
             | Self::Violin { value: values, .. }
@@ -460,7 +461,7 @@ impl PlotInput {
         match self {
             Self::Regression { x, .. } | Self::Marginal { x, .. } => x.len(),
             Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
-            Self::Density { values } | Self::Qq { values } => values.len(),
+            Self::Density { values, .. } | Self::Qq { values } => values.len(),
             Self::PointInterval { estimate, .. }
             | Self::Interaction { estimate, .. }
             | Self::Forest { estimate, .. } => estimate.len(),
@@ -494,7 +495,7 @@ impl PlotInput {
         match self {
             Self::Regression { x, .. } | Self::Marginal { x, .. } => Some(x.raw_name()),
             Self::Histogram { input } => input.samples_input().map(NumericValues::raw_name),
-            Self::Density { values } | Self::Qq { values } => Some(values.raw_name()),
+            Self::Density { values, .. } | Self::Qq { values } => Some(values.raw_name()),
             Self::PointInterval { estimate, .. } | Self::Forest { estimate, .. } => {
                 Some(estimate.raw_name())
             }

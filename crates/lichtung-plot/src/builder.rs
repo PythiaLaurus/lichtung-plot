@@ -611,7 +611,10 @@ impl Plot<crate::kind::Any> {
     /// Construct a kernel density plot, defaulting to Gaussian with Scott bandwidth.
     #[must_use]
     pub fn density(values: NumericValues) -> Plot<crate::kind::Density> {
-        Self::new(PlotInput::Density { values })
+        Self::new(PlotInput::Density {
+            values,
+            weights: None,
+        })
     }
 
     /// Construct a normal Q-Q plot.

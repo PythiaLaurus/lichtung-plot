@@ -405,7 +405,10 @@ fn replacing_joint_preserves_paired_kde_members_without_native_points() -> crate
     .source_rows(SourceRows::new([11, 12, 13, 14])?)
     .joint(|s: &PanelData| Ok(Plot::line_path(s.x()?, s.y()?)))?;
     let top = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Top))?;
-    assert_eq!(top.denominator().unwrap().to_usize(), Some(3));
+    assert_eq!(
+        top.denominator(),
+        Some(&crate::stats::DistributionMass::Count(3usize.into()))
+    );
     let members = top.members(0)?.unwrap();
     let ids = members.entries()[0]
         .members()

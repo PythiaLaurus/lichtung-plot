@@ -1,8 +1,10 @@
 //! Integrated mass and finite-domain boundary corrections for one-dimensional KDE.
 
 use super::kernel_shape;
+use crate::numeric::binary::{signed_ratio, units, BinarySum};
 use crate::stats::{DensityBoundary, Kernel, SupportNorm};
 use crate::{Error, Result};
+use num_bigint::BigUint;
 use std::f64::consts::{PI, SQRT_2};
 
 /// The actual probability curve and optional cumulative mass on the same grid.
@@ -12,7 +14,8 @@ pub(crate) struct Evaluation {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Distribution {
+pub(crate) struct Distribution<'a> {
+    pub(crate) weights: Option<&'a [f64]>,
     pub(crate) boundary: DensityBoundary,
     pub(crate) norm: SupportNorm,
     pub(crate) cumulative: bool,
@@ -86,6 +89,7 @@ fn probability(kernel: Kernel, lo: f64, hi: f64, width: f64) -> f64 {
 struct Component {
     sample: f64,
     image: Option<f64>,
+    weight: f64,
     left: f64,
     right: f64,
 }
@@ -104,6 +108,7 @@ impl Component {
         let mut component = Self {
             sample,
             image,
+            weight: 1.,
             left: f64::NEG_INFINITY,
             right: f64::INFINITY,
         };
@@ -115,14 +120,67 @@ impl Component {
     }
 }
 
-impl Distribution {
+// Keep the common unweighted summation order. When weights are supplied,
+// avoid forming rounded w / max(w) or w * p: either may underflow before
+// conditioning or dividing by a very narrow bandwidth.
+struct MixtureSum {
+    raw: f64,
+    weighted: Option<BinarySum>,
+}
+
+impl MixtureSum {
+    fn new(weighted: bool) -> Self {
+        Self {
+            raw: 0.,
+            weighted: weighted.then(BinarySum::new),
+        }
+    }
+    fn add(&mut self, weight: f64, value: f64) {
+        if let Some(sum) = &mut self.weighted {
+            sum.add_product(weight, value);
+        } else {
+            self.raw += value;
+        }
+    }
+    fn finish(self) -> MixtureMass {
+        MixtureMass {
+            raw: self.raw,
+            exact: self.weighted.map(|sum| sum.finish().into_parts().1),
+        }
+    }
+}
+
+struct MixtureMass {
+    raw: f64,
+    exact: Option<BigUint>,
+}
+
+impl MixtureMass {
+    fn ratio(self, total: &Self, normalizer: f64, h: f64) -> Result<f64> {
+        if let (Some(numerator), Some(denominator)) = (self.exact, &total.exact) {
+            return signed_ratio(
+                (numerator << 2148_usize).into(),
+                denominator * units(normalizer)?.magnitude() * units(h)?.magnitude(),
+            )
+            .map_err(|_| Error::Data("weighted density exceeds finite binary64".into()));
+        }
+        let ratio = self.raw / total.raw;
+        Ok(if ratio.is_finite() {
+            (ratio / normalizer) / h
+        } else {
+            (self.raw / (h * total.raw)) / normalizer
+        })
+    }
+}
+
+impl Distribution<'_> {
     fn components(
         self,
         samples: &[f64],
         range: (f64, f64),
         h: f64,
         kernel: Kernel,
-    ) -> Result<(Vec<Component>, f64, bool)> {
+    ) -> Result<(Vec<Component>, MixtureMass, bool)> {
         use crate::data::source::reserve_source;
         let reflect = self.boundary == DensityBoundary::Reflect;
         let finite = reflect || self.norm == SupportNorm::WithinSupport;
@@ -134,9 +192,9 @@ impl Distribution {
                 .checked_mul(if reflect { 3 } else { 1 })
                 .ok_or_else(|| Error::Data("density: too many reflected samples".into()))?,
         )?;
-        let mut mass = 0.;
+        let mut mass = MixtureSum::new(self.weights.is_some());
         let width = standardized(range.1, range.0, h);
-        for &sample in samples {
+        for (i, &sample) in samples.iter().enumerate() {
             crate::operation::check()?;
             if reflect && !(range.0..=range.1).contains(&sample) {
                 return Err(Error::Data(
@@ -146,16 +204,27 @@ impl Distribution {
             }
             let images = [None, Some(range.0), Some(range.1)];
             for &image in &images[..if reflect { 3 } else { 1 }] {
-                let component = Component::new(sample, image, range, h, finite);
-                mass += if finite {
-                    probability(kernel, component.left, component.right, width)
-                } else {
-                    1.
-                };
+                let mut component = Component::new(sample, image, range, h, finite);
+                if let Some(weights) = self.weights {
+                    component.weight = weights[i];
+                }
+                mass.add(
+                    component.weight,
+                    if finite {
+                        probability(kernel, component.left, component.right, width)
+                    } else {
+                        1.
+                    },
+                );
                 components.push(component);
             }
         }
-        if !mass.is_finite() || mass <= 0. {
+        let mass = mass.finish();
+        if mass
+            .exact
+            .as_ref()
+            .map_or(!mass.raw.is_finite() || mass.raw <= 0., |m| m.bits() == 0)
+        {
             return Err(Error::Data(
                 "density: support has no representable positive probability mass".into(),
             ));
@@ -171,7 +240,8 @@ impl Distribution {
         kernel: Kernel,
     ) -> Result<Evaluation> {
         use crate::data::source::reserve_source;
-        if !self.cumulative
+        if self.weights.is_none()
+            && !self.cumulative
             && self.boundary == DensityBoundary::Truncate
             && self.norm == SupportNorm::WholeDensity
         {
@@ -196,8 +266,8 @@ impl Distribution {
             reserve_source(values, grid.len())?;
         }
         for &x in grid {
-            let mut sum = 0.;
-            let mut integral = 0.;
+            let mut sum = MixtureSum::new(self.weights.is_some());
+            let mut integral = MixtureSum::new(self.cumulative && self.weights.is_some());
             let span = if !finite {
                 f64::INFINITY
             } else if self.decreasing {
@@ -209,30 +279,28 @@ impl Distribution {
                 crate::operation::checkpoint()?;
                 for &component in chunk {
                     let z = component.coordinate(x, h);
-                    sum += kernel_shape(kernel, z);
+                    sum.add(component.weight, kernel_shape(kernel, z));
                     if self.cumulative {
-                        integral += if self.decreasing {
-                            probability(kernel, z, component.right, span)
-                        } else {
-                            probability(kernel, component.left, z, span)
-                        };
+                        integral.add(
+                            component.weight,
+                            if self.decreasing {
+                                probability(kernel, z, component.right, span)
+                            } else {
+                                probability(kernel, component.left, z, span)
+                            },
+                        );
                     }
                 }
             }
-            let ratio = sum / mass;
-            let y = if ratio.is_finite() {
-                (ratio / normalizer) / h
-            } else {
-                (sum / (h * mass)) / normalizer
-            };
-            if !y.is_finite() || y < 0. || !integral.is_finite() {
+            let y = sum.finish().ratio(&mass, normalizer, h)?;
+            if !y.is_finite() || y < 0. || !integral.raw.is_finite() {
                 return Err(Error::Data(
                     format!("density: invalid estimate at {x}").into(),
                 ));
             }
             density.push(y);
             if let Some(values) = &mut cumulative {
-                values.push((integral / mass).clamp(0., 1.));
+                values.push(integral.finish().ratio(&mass, 1., 1.)?.clamp(0., 1.));
             }
         }
         Ok(Evaluation {
@@ -273,6 +341,13 @@ mod tests {
             cumulative: true,
             ..Distribution::default()
         };
+        let weighted = Distribution {
+            weights: Some(&[1e-240, 1e200]),
+            ..policy
+        };
+        let rare = weighted.evaluate(&[0., 10.], &[-1., 0., 1.], 2., Kernel::Triangular)?;
+        assert!((rare.density[0] - 1. / 3.).abs() < 1e-15);
+        assert_eq!(rare.cumulative.unwrap(), [0., 0.5, 1.]);
         let tiny = policy.evaluate(&[0.], &[-0.01, 0., 0.01], 1e308, Kernel::Gaussian)?;
         assert!((tiny.density[1] - 50.).abs() < 1e-10);
         let distant = policy.evaluate(&[1e150], &[-0.3, 0., 0.3], 1e155, Kernel::Triangular)?;

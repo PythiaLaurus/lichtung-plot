@@ -207,10 +207,17 @@ Use `.support(-1., 1.)` to evaluate an interval in sample units, or
 `.clear_support()` for the automatic limits. The default `DensityBoundary::Truncate`
 keeps observations outside this interval. For a physical boundary,
 `.boundary(DensityBoundary::Reflect)` reflects kernels at both ends and
-normalizes inside the declared support. All observations must lie inside.
+normalizes inside the declared support. All positive-mass observations must lie inside.
 `.support_norm(SupportNorm::WithinSupport)` conditions on the evaluated interval.
 With `.cumulative(true)`, read `DensityField::Cumulative` and `DensityField::Density`
 on the same grid. Changing the display limits has no effect on these values.
+
+Use `.weights(mass)?` with finite nonnegative `NumericValues`. A weight of
+zero retains the original member and contributes no kernel. For automatic
+bandwidths the effective sample size is `(Σw)² / Σw²`. For example, masses
+`[1., 3.]` give 1.6. `DensityResult::denominator()` reports
+`DistributionMass::Weight(4.)`; without weights it reports an exact
+`DistributionMass::Count`. Use `.clear_weights()` to return to equal mass.
 
 For box plots, violins and rainclouds, set the value axis with `y_unit` and
 `y_target_unit`. A decreasing conversion exchanges the lower and upper

@@ -3295,6 +3295,15 @@ class Density(
         key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
         return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
+    def weights(self, values: _NumericInput | None) -> Density:
+        """Assign nonnegative probability mass. None restores equal weights."""
+        self._owner.density_weights(values)
+        return self
+
+    def get_weights(self) -> _native.NumericValues | None:
+        """Return the bound mass column, including zero weights."""
+        return self._owner.get_density_weights()
+
     def support(self, bounds: tuple[float, float] | None) -> Density:
         """Evaluate on an interval in source units. None restores the natural support."""
         self._owner.density_support(bounds)
@@ -4441,6 +4450,7 @@ def histogram(
 def density(
     data: _DataSource | None = None, *, value: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian",
     bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
@@ -4452,6 +4462,8 @@ def density(
     plot = Density._from_owner(_native._PlotOwner.density(
         data, value=value, hue=hue, group=group,
     ))
+    if weights is not None:
+        plot.weights(weights)
     plot.kernel(kernel)
     plot.bandwidth(bandwidth)
     plot.adjust(adjust)

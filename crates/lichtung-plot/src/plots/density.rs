@@ -48,13 +48,15 @@ impl DensityCurve {
 
 #[derive(Debug)]
 struct DensityCapture {
+    weight_sum: Option<f64>,
     bandwidth: f64,
     kernel: Kernel,
     slots: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct DensityPolicy {
+struct DensityPolicy<'a> {
+    weights: Option<&'a crate::NumericValues>,
     kernel: Kernel,
     bandwidth: Bandwidth,
     adjust: f64,
@@ -62,12 +64,13 @@ struct DensityPolicy {
     decreasing: bool,
 }
 
-impl Default for DensityPolicy {
+impl Default for DensityPolicy<'_> {
     fn default() -> Self {
         Self {
             kernel: Kernel::Gaussian,
             bandwidth: Bandwidth::Scott,
             adjust: 1.0,
+            weights: None,
             domain: crate::stats::DensityDomain::default(),
             decreasing: false,
         }
@@ -625,9 +628,15 @@ fn prepare_density(
 
 fn density_support(
     samples: &[f64],
+    weights: Option<&[f64]>,
     description: impl Fn() -> String,
-    policy: DensityPolicy,
-) -> Result<(f64, f64, f64), Error> {
+    policy: DensityPolicy<'_>,
+) -> Result<(f64, f64, f64, Option<f64>), Error> {
+    if weights.is_some() && samples.is_empty() {
+        return Err(Error::Data(
+            format!("density: {} requires positive total weight", description()).into(),
+        ));
+    }
     if samples.is_empty()
         || (!matches!(policy.bandwidth, Bandwidth::Absolute(_)) && samples.len() < 2)
     {
@@ -648,19 +657,29 @@ fn density_support(
             policy.adjust
         )));
     }
-    let base = match policy.bandwidth {
-        Bandwidth::Scott => strict_scott_bandwidth(samples)
-            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?,
-        Bandwidth::Silverman => strict_silverman_bandwidth(samples)
-            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?,
-        Bandwidth::Absolute(h) => {
-            if !h.is_finite() || h <= 0.0 {
-                return Err(policy_error(format!(
-                    "absolute bandwidth must be positive and finite, got {h}"
-                )));
-            }
-            h
-        }
+    let (weight_sum, base) = if let Some(weights) = weights {
+        let (total, width) =
+            crate::stats::distribution::mass_bandwidth(samples, weights, policy.bandwidth)
+                .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
+        (Some(total), width)
+    } else {
+        (
+            None,
+            match policy.bandwidth {
+                Bandwidth::Scott => strict_scott_bandwidth(samples)
+                    .map_err(|error| error.with_prefix(&format!("density: {}", description())))?,
+                Bandwidth::Silverman => strict_silverman_bandwidth(samples)
+                    .map_err(|error| error.with_prefix(&format!("density: {}", description())))?,
+                Bandwidth::Absolute(h) => {
+                    if !h.is_finite() || h <= 0.0 {
+                        return Err(policy_error(format!(
+                            "absolute bandwidth must be positive and finite, got {h}"
+                        )));
+                    }
+                    h
+                }
+            },
+        )
     };
     let bandwidth = base * policy.adjust;
     if !bandwidth.is_finite() || bandwidth <= 0.0 {
@@ -674,7 +693,7 @@ fn density_support(
                 "support must be finite and increasing, got [{low}, {high}]"
             )));
         }
-        return Ok((low, high, bandwidth));
+        return Ok((low, high, bandwidth, weight_sum));
     }
     if policy.domain.boundary == crate::stats::DensityBoundary::Reflect {
         return Err(policy_error(
@@ -693,7 +712,7 @@ fn density_support(
             .into(),
         ));
     }
-    Ok((low, high, bandwidth))
+    Ok((low, high, bandwidth, weight_sum))
 }
 
 fn prepare_density_for_chart(
@@ -705,6 +724,10 @@ fn prepare_density_for_chart(
     decreasing: bool,
 ) -> Result<PreparedDensity, Error> {
     let policy = DensityPolicy {
+        weights: match chart.payload.input.as_ref() {
+            crate::input::PlotInput::Density { weights, .. } => weights.as_ref(),
+            _ => None,
+        },
         kernel: chart.density_kernel_spec(),
         bandwidth: chart.density_bandwidth_spec(),
         adjust: chart.density_adjust_spec(),
@@ -825,6 +848,66 @@ fn density_grid(
     Ok(grid)
 }
 
+// Keep every original member. Only positive-mass observations participate
+// in the support, bandwidth and kernel mixture.
+struct DensitySample {
+    values: Vec<f64>,
+    weights: Option<Vec<f64>>,
+}
+
+impl DensitySample {
+    fn new(len: usize, weighted: bool) -> crate::Result<Self> {
+        let mut values = Vec::new();
+        crate::data::source::reserve_source(&mut values, len)?;
+        let mut weights = weighted.then(Vec::new);
+        if let Some(w) = &mut weights {
+            crate::data::source::reserve_source(w, len)?;
+        }
+        Ok(Self { values, weights })
+    }
+
+    fn gather(
+        &mut self,
+        data: PlotData<'_, '_>,
+        rows: &[crate::data::CollectivePair],
+        values: &[f64],
+        identity: &crate::data::CollectivePair,
+        weights: Option<&crate::NumericValues>,
+        slots: &mut Option<Vec<usize>>,
+    ) -> crate::Result<bool> {
+        self.values.clear();
+        if let Some(w) = &mut self.weights {
+            w.clear();
+        }
+        let mut observed = false;
+        for (row, (pair, &value)) in rows.iter().zip(values).enumerate() {
+            crate::operation::check()?;
+            if pair != identity {
+                continue;
+            }
+            observed = true;
+            let slot = data.row_index(row);
+            if let Some(slots) = slots {
+                if slots.len() == slots.capacity() {
+                    crate::data::source::reserve_source(slots, slots.len().max(1))?;
+                }
+                slots.push(slot);
+            }
+            if let (Some(column), Some(target)) = (weights, &mut self.weights) {
+                let w = column.get(slot).flatten().ok_or_else(|| {
+                    Error::Data(format!("density weights: missing mass at slot {slot}").into())
+                })?;
+                if w == 0. {
+                    continue;
+                }
+                target.push(w);
+            }
+            self.values.push(value);
+        }
+        Ok(observed)
+    }
+}
+
 fn maximum_ordinate(curves: &[DensityCurve]) -> f64 {
     curves
         .iter()
@@ -840,7 +923,7 @@ fn prepare_density_ordered(
     hue_col: Option<&str>,
     identity_order: Option<&[crate::data::CollectivePair]>,
     selected: Option<(&crate::builder::PlotDescription, &crate::data::GroupKey)>,
-    policy: DensityPolicy,
+    policy: DensityPolicy<'_>,
 ) -> Result<PreparedDensity, Error> {
     let values = crate::data::strict_finite_f64(data, value_col, "density")?;
     let channels = crate::data::observed_collectives(data, group_col, hue_col, None, "density")?;
@@ -855,8 +938,7 @@ fn prepare_density_ordered(
     let mut support_high = f64::NEG_INFINITY;
     let mut curves = Vec::new();
     crate::data::source::reserve_source(&mut curves, ordered_identities.len())?;
-    let mut samples = Vec::new();
-    crate::data::source::reserve_source(&mut samples, values.len())?;
+    let mut sample = DensitySample::new(values.len(), policy.weights.is_some())?;
     for identity in ordered_identities {
         if let Some((chart, group)) = selected {
             if crate::data::group_key::CollectiveKeys::new(chart, identity)?
@@ -867,39 +949,34 @@ fn prepare_density_ordered(
                 continue;
             }
         }
-        samples.clear();
-
         let mut slots = data.source_resources().captures_results().then(Vec::new);
-        for (row, (observed, &value)) in channels.rows.iter().zip(&values).enumerate() {
-            crate::operation::check()?;
-            if observed != identity {
-                continue;
-            }
-            samples.push(value);
-            if let Some(slots) = &mut slots {
-                if slots.len() == slots.capacity() {
-                    crate::data::source::reserve_source(slots, slots.len().max(1))?;
-                }
-                slots.push(data.row_index(row));
-            }
-        }
-        if samples.is_empty() {
+        if !sample.gather(
+            data,
+            &channels.rows,
+            &values,
+            identity,
+            policy.weights,
+            &mut slots,
+        )? {
             continue;
         }
-
+        let samples = &sample.values;
+        let weights = sample.weights.as_deref();
         let description = || identity.description(channels.collapsed);
-        let (low, high, bandwidth) = density_support(&samples, description, policy)?;
+        let (low, high, bandwidth, weight_sum) =
+            density_support(samples, weights, description, policy)?;
         support_low = support_low.min(low);
         support_high = support_high.max(high);
-        let grid = density_grid(&samples, low, high, bandwidth, policy.kernel)
+        let grid = density_grid(samples, low, high, bandwidth, policy.kernel)
             .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
         let evaluation = crate::stats::distribution::probability::Distribution {
+            weights,
             boundary: policy.domain.boundary,
             norm: policy.domain.norm,
             cumulative: policy.domain.cumulative,
             decreasing: policy.decreasing,
         }
-        .evaluate(&samples, &grid, bandwidth, policy.kernel)
+        .evaluate(samples, &grid, bandwidth, policy.kernel)
         .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
 
         curves.push(DensityCurve {
@@ -910,6 +987,7 @@ fn prepare_density_ordered(
             line_alpha: None,
             fill_alpha: None,
             capture: slots.map(|slots| DensityCapture {
+                weight_sum,
                 bandwidth,
                 kernel: policy.kernel,
                 slots,
@@ -1213,6 +1291,7 @@ mod tests {
         let support = |values: &[f64], bandwidth, adjust| {
             density_support(
                 values,
+                None,
                 || "sample".into(),
                 DensityPolicy {
                     bandwidth,
@@ -1220,6 +1299,7 @@ mod tests {
                     ..DensityPolicy::default()
                 },
             )
+            .map(|(a, b, h, _)| (a, b, h))
         };
         assert_eq!(
             support(&[5.], Bandwidth::Absolute(2.), 1.5)?,

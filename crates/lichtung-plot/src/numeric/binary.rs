@@ -123,3 +123,60 @@ pub(super) fn rounded_ratio(mut numerator: BigUint, mut denominator: BigUint) ->
 fn arithmetic_error() -> Error {
     Error::Render("binary rational scratch arithmetic overflow".into())
 }
+
+/// Accumulator for finite binary64 values or products, in a common binary
+/// unit. Each of the 66 base-2^64 digits has room for the carried sum of
+/// every term in an addressable slice of f64 (fewer than 2^61 entries).
+pub(crate) struct BinarySum([i128; 66]);
+
+impl BinarySum {
+    pub(crate) const fn new() -> Self {
+        Self([0; 66])
+    }
+
+    /// Add a product in exact units of 2^-2148. Both operands must be finite.
+    pub(crate) fn add_product(&mut self, x: f64, y: f64) {
+        let (left, left_shift) = parts(x);
+        let (right, right_shift) = parts(y);
+        self.add(left * right, left_shift + right_shift);
+    }
+
+    /// Add a single value in exact units of 2^-1074. Do not mix units.
+    pub(crate) fn add_value(&mut self, x: f64) {
+        let (a, i) = parts(x);
+        self.add(a, i);
+    }
+
+    fn add(&mut self, mantissa: i128, shift: usize) {
+        // At most 106 significant bits, starting anywhere in the first
+        // digit. The signed high digit carries the sign of the whole term.
+        let slot = shift / 64;
+        let offset = shift % 64;
+        let mask = i128::from(u64::MAX);
+        let high = mantissa >> (64 - offset);
+        self.0[slot] += (mantissa << offset) & mask;
+        self.0[slot + 1] += high & mask;
+        self.0[slot + 2] += high >> 64;
+    }
+
+    pub(crate) fn finish(self) -> BigInt {
+        self.0
+            .into_iter()
+            .rev()
+            .fold(BigInt::ZERO, |sum, digit| (sum << 64) + digit)
+    }
+}
+
+fn parts(value: f64) -> (i128, usize) {
+    debug_assert!(value.is_finite());
+    let bits = value.to_bits();
+    let exponent = usize::try_from((bits >> 52) & 0x7ff).expect("11 exponent bits");
+    let fraction = bits & ((1 << 52) - 1);
+    let significand = i128::from(fraction | (u64::from(exponent != 0) << 52));
+    let signed = if value.is_sign_negative() {
+        -significand
+    } else {
+        significand
+    };
+    (signed, exponent.saturating_sub(1))
+}

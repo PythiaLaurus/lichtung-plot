@@ -187,7 +187,12 @@ support=(-1., 1.), cumulative=True)` retains the full distribution. Its
 `DensityField.CUMULATIVE` runs from 0.125 to 0.875. Set
 `support_norm="within_support"` to obtain conditional probabilities from
 zero to one. Use `boundary="reflect"` only for physical boundaries enclosing
-all observations. `.support(None)` restores automatic limits.
+all positive-mass observations. `.support(None)` restores automatic limits.
+
+`density(value=[2., 6.], weights=[1., 3.])` puts three quarters of the mass
+at the second observation before smoothing. Its Scott bandwidth uses an
+effective sample size of 1.6 and a weighted sample variance of 8. Inspect
+the column with `.get_weights()` and restore equal mass with `.weights(None)`.
 
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,

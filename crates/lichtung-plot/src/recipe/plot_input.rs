@@ -146,7 +146,23 @@ pub(crate) fn read(
         }
         (PlotKind::Regression, "xy") => simple!(Regression,x:Numeric=>numeric,y:Numeric=>numeric),
         (PlotKind::Marginal, "xy") => simple!(Marginal,x:Numeric=>numeric,y:Numeric=>numeric),
-        (PlotKind::Density, "samples") => simple!(Density,values:Numeric=>numeric),
+        (PlotKind::Density, "samples") => {
+            let mut group = group!()?;
+            let values = group.required("values", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let values = values.numeric(resolver)?;
+                let weights = weights.map(|w| w.numeric(resolver)).transpose()?;
+                if let Some(w) = &weights {
+                    crate::stats::FitWeights::Numeric(w.clone()).validate(
+                        crate::stats::WeightKind::Case,
+                        values.len(),
+                        None,
+                    )?;
+                }
+                Ok(PlotInput::Density { values, weights })
+            }))
+        }
         (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
         (PlotKind::Boxplot, "samples") => {
             simple!(Boxplot,category:Category=>category,value:Numeric=>numeric)
@@ -955,7 +971,14 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
             group!("xy",x:x=>numeric,y:y=>numeric)
         }
-        PlotInput::Density { values } | PlotInput::Qq { values } => {
+        PlotInput::Density { values, weights } => {
+            put!("samples", "values", values, numeric);
+            if let Some(weights) = weights {
+                put!("samples", "weights", weights, numeric);
+            }
+            Ok(group_record("samples", fields))
+        }
+        PlotInput::Qq { values } => {
             group!("samples",values:values=>numeric)
         }
         PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {

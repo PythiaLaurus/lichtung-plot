@@ -185,9 +185,15 @@ fn main() -> lichtung_plot::Result<()> {
 `.support(-1., 1.)` 按样本单位指定评估域，`.clear_support()` 恢复自动范围。
 默认 `DensityBoundary::Truncate` 保留域外观测。若两端是物理边界，
 `.boundary(DensityBoundary::Reflect)` 在两端加入镜像核并在域内归一，
-所有观测须位于域内。`.support_norm(SupportNorm::WithinSupport)` 按评估域内的
+所有正质量观测须位于域内。`.support_norm(SupportNorm::WithinSupport)` 按评估域内的
 概率质量归一。启用 `.cumulative(true)` 后可在同一网格读取
 `DensityField::Cumulative` 与 `DensityField::Density`。改变显示窗不影响这些值。
+
+用 `.weights(mass)?` 传入有限非负的 `NumericValues`。零权行保留原始成员，
+不贡献核。自动带宽的有效样本数为 `(Σw)² / Σw²`。例如质量 `[1., 3.]` 的
+有效样本数为 1.6，`DensityResult::denominator()` 返回
+`DistributionMass::Weight(4.)`；不传权重时返回精确的
+`DistributionMass::Count`。`.clear_weights()` 恢复等权。
 
 箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。递减变换会
 交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、`density` 和

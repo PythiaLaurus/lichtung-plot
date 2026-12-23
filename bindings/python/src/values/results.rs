@@ -684,10 +684,13 @@ impl PyDensityResult {
 
     #[getter]
     fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.native
-            .denominator()
-            .map(|value| integer_object(py, value))
-            .transpose()
+        use lichtung_plot::stats::DistributionMass;
+        match self.native.denominator() {
+            None => Ok(None),
+            Some(DistributionMass::Count(n)) => integer_object(py, n).map(Some),
+            Some(DistributionMass::Weight(w)) => Ok(Some(w.into_pyobject(py)?.into_any().unbind())),
+            _ => Err(PyTypeError::new_err("unsupported distribution mass")),
+        }
     }
 
     #[getter]

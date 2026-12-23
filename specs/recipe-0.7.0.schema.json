@@ -36423,6 +36423,9 @@
                             },
                             "values": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "weights": {
+                              "$ref": "#/$defs/VectorReference"
                             }
                           },
                           "required": [

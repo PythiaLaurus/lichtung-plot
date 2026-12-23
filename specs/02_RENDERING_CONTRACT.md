@@ -2787,7 +2787,7 @@ identifies the supplied rows. A returned HistogramGeometry can itself be
 supplied to another histogram without re-binning.
 
 Density results retain each actual group's evaluation grid, values, bandwidth,
-actual built-in kernel, normalizing count and complete original group/hue keys.
+actual built-in kernel, normalizing mass and complete original group/hue keys.
 An explicit group selection computes only that group. Standalone sample Density
 defaults to the Gaussian kernel and strict Scott bandwidth per group. Selecting
 Epanechnikov, Triangular or Uniform uses its normalized compact shape; selecting
@@ -2826,8 +2826,23 @@ evaluation interval and integrates from its lower bound. Reject zero or
 unrepresentable conditioning mass. No numerical integration of rendered
 segments or viewport truncation changes the scientific fields.
 
-`DensityBoundary::Reflect` requires explicit physical limits and observations
-inside them. Add one image of every observation about each bound. Normalize
+Standalone sample Density accepts one optional row-aligned numeric mass
+column. Validate all weights as finite, nonnegative and free of physical units.
+All sample values must still be finite. A zero-weight observation retains its
+membership and contributes neither a kernel nor an endpoint for automatic
+support. Reflection constrains positive-mass observations. A group normalized
+by its own mass needs a positive representable total `W = Σw`.
+
+For weights, use `Σwᵢ K((x−xᵢ)/h)/(Wh)` under whole-density normalization.
+Condition or reflect the weighted mixture before drawing or integrating.
+Scott and Silverman use `n_eff = W²/Σw²` and unbiased weighted variance
+`(W Σwx² − (Σwx)²)/(W² − Σw²)`. These rules require two positive weights
+and nonzero scale. Absolute bandwidth bypasses the scale estimate. Unweighted
+curves retain their existing evaluation order. An explicit mass column is
+never interpreted as a count of repeated observations.
+
+`DensityBoundary::Reflect` requires explicit physical limits and positive-mass
+observations inside them. Add one image of every observation about each bound. Normalize
 the resulting mixture on the physical interval under either mass convention.
 `cumulative(true)` draws `DensityField::Cumulative` on the same grid and
 retains `DensityField::Density`; the cumulative field is absent by default.

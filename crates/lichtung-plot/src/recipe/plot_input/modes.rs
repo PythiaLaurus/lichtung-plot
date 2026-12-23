@@ -94,6 +94,7 @@ const SCATTER_XY: &[Field] = &[
     }),
 ];
 const SAMPLES: &[Field] = &[numeric("values", true)];
+const DENSITY: &[Field] = &[numeric("values", true), numeric("weights", false)];
 const DISTRIBUTION: &[Field] = &[category("category", true), numeric("value", true)];
 const CELLS: &[Field] = &[
     category("x", true),
@@ -353,7 +354,8 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("indexed", INDEXED),
         ],
         K::Regression | K::Marginal => vec![group("xy", XY)],
-        K::Density | K::Qq => vec![group("samples", SAMPLES)],
+        K::Density => vec![group("samples", DENSITY)],
+        K::Qq => vec![group("samples", SAMPLES)],
         K::Histogram => vec![group("samples", SAMPLES), geometry(HISTOGRAM_GEOMETRY)],
         K::Boxplot | K::Violin => vec![
             group("samples", DISTRIBUTION),

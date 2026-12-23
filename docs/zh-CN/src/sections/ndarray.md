@@ -116,6 +116,9 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 通过 `get_support()`、`get_boundary()`、`get_support_norm()` 和
 `get_cumulative()` 在拟合前读取配置。
 
+用 `.weights(mass.view())?` 绑定与样本对齐的非负概率质量，
+`.get_weights()` 读取原权重列，`.clear_weights()` 恢复等权。
+
 ### 透明度、显著性与附加图层
 
 `estimate_status_boolean` 与 `estimate_status_categorical` 明确声明哪些估计
