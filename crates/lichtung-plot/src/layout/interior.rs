@@ -520,58 +520,14 @@ pub(crate) fn automatic_mark_ink_expansions(
 
     scope: &crate::layout::fit::FitScope,
 ) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
-    let mut expansions = [None; 2];
-    if !automatic.into_iter().any(|axis| axis) || projection.has_custom_coordinates() {
-        return Ok(expansions);
-    }
-
-    let low = projection.project(source[0].0, source[1].0);
-    let high = projection.project(source[0].1, source[1].1);
-    let panel = projection.panel_box();
-    let reversed = [projection.x_reversed(), projection.y_reversed()];
-    for (index, (axis, current, pixels, raw_projected, raw_painted)) in [
-        (
-            ClearanceAxis::X,
-            projection.x_range(),
-            (panel.x0, panel.x1),
-            (low.0, high.0),
-            (bounds.left, bounds.right),
-        ),
-        (
-            ClearanceAxis::Y,
-            projection.y_range(),
-            (panel.y0, panel.y1),
-            (low.1, high.1),
-            (bounds.bottom, bounds.top),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if automatic[index] {
-            let (projected, painted) = if reversed[index] || raw_projected.0 > raw_projected.1 {
-                (
-                    (
-                        pixels.0 + pixels.1 - raw_projected.0,
-                        pixels.0 + pixels.1 - raw_projected.1,
-                    ),
-                    (-raw_painted.1, -raw_painted.0),
-                )
-            } else {
-                (raw_projected, raw_painted)
-            };
-            expansions[index] = automatic_mark_ink_domain(
-                axis,
-                source[index],
-                current,
-                pixels,
-                projected,
-                painted,
-                scope,
-            )?;
-        }
-    }
-    Ok(expansions)
+    ink_expansions(
+        source,
+        projection,
+        bounds,
+        automatic,
+        InkSpace::Relative,
+        scope,
+    )
 }
 
 /// An already selected polygon/line has exact canonical *absolute* ink. Relate
@@ -585,65 +541,106 @@ pub(crate) fn automatic_absolute_ink_expansions(
 
     scope: &crate::layout::fit::FitScope,
 ) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
+    ink_expansions(
+        source,
+        projection,
+        bounds,
+        automatic,
+        InkSpace::Absolute,
+        scope,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum InkSpace {
+    Relative,
+    Absolute,
+}
+
+fn ink_expansions(
+    source: [(f64, f64); 2],
+    projection: &crate::layout::Projection,
+    bounds: crate::render::geometry::GeometryBox,
+    automatic: [bool; 2],
+    space: InkSpace,
+    scope: &crate::layout::fit::FitScope,
+) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
+    use crate::layout::AxisSide;
     let mut expansions = [None; 2];
     if !automatic.into_iter().any(|axis| axis) || projection.has_custom_coordinates() {
         return Ok(expansions);
     }
-
-    let low = projection.project(source[0].0, source[1].0);
-    let high = projection.project(source[0].1, source[1].1);
+    // Pixel distances are proportional to scaled coordinates. Reuse the
+    // projected operands, including those of user-defined scale functions.
+    let (low, start) = projection.project_with_scaled(source[0].0, source[1].0);
+    let (high, end) = projection.project_with_scaled(source[0].1, source[1].1);
     let panel = projection.panel_box();
     let reversed = [projection.x_reversed(), projection.y_reversed()];
-    for (index, (axis, current, pixels, raw_projected, abs_bounds)) in [
+    for (index, (axis, side, pixels, raw, scaled, ink)) in [
         (
             ClearanceAxis::X,
-            projection.x_range(),
+            AxisSide::Bottom,
             (panel.x0, panel.x1),
             (low.0, high.0),
+            (start.0, end.0),
             (bounds.left, bounds.right),
         ),
         (
             ClearanceAxis::Y,
-            projection.y_range(),
+            AxisSide::Left,
             (panel.y0, panel.y1),
             (low.1, high.1),
+            (start.1, end.1),
             (bounds.bottom, bounds.top),
         ),
     ]
     .into_iter()
     .enumerate()
     {
-        if automatic[index] {
-            let (projected, painted) = if reversed[index] || raw_projected.0 > raw_projected.1 {
-                (
-                    (
-                        pixels.0 + pixels.1 - raw_projected.0,
-                        pixels.0 + pixels.1 - raw_projected.1,
-                    ),
-                    (
-                        raw_projected.0 - abs_bounds.1,
-                        raw_projected.1 - abs_bounds.0,
-                    ),
-                )
-            } else {
-                (
-                    raw_projected,
-                    (
-                        abs_bounds.0 - raw_projected.0,
-                        abs_bounds.1 - raw_projected.1,
-                    ),
-                )
-            };
-            expansions[index] = automatic_mark_ink_domain(
-                axis,
-                source[index],
-                current,
-                pixels,
-                projected,
-                painted,
-                scope,
-            )?;
+        if !automatic[index] {
+            continue;
         }
+        let reverse = reversed[index] || raw.0 > raw.1;
+        let projected = if reverse {
+            (pixels.0 + pixels.1 - raw.0, pixels.0 + pixels.1 - raw.1)
+        } else {
+            raw
+        };
+        let painted = match (space, reverse) {
+            (InkSpace::Relative, false) => ink,
+            (InkSpace::Relative, true) => (-ink.1, -ink.0),
+            (InkSpace::Absolute, false) => (ink.0 - raw.0, ink.1 - raw.1),
+            (InkSpace::Absolute, true) => (raw.0 - ink.1, raw.1 - ink.0),
+        };
+        let mapping = projection.axis_mapping(side);
+        let extrema = scaled.0.zip(scaled.1).ok_or_else(|| {
+            Error::Render("automatic mark ink source/projection must be finite".into())
+        })?;
+        let current = mapping.scaled_range;
+        let Some(mut request) =
+            automatic_mark_ink_domain(axis, extrema, current, pixels, projected, painted, scope)?
+        else {
+            continue;
+        };
+        // Feedback is in the input coordinates of the projection. Preserve
+        // an untouched bound exactly, without an inverse round trip.
+        if mapping.scale.is_nonlinear() {
+            let original = [projection.x_range(), projection.y_range()][index];
+            let (lo, hi) = request.limits;
+            request.limits = (
+                if lo < current.0 {
+                    mapping.scale.inverse(lo)?.min(original.0)
+                } else {
+                    original.0
+                },
+                if hi > current.1 {
+                    mapping.scale.inverse(hi)?.max(original.1)
+                } else {
+                    original.1
+                },
+            );
+        }
+        expansions[index] = Some(request);
     }
     Ok(expansions)
 }
@@ -817,6 +814,49 @@ impl SelectedAnnotationPlan {
 mod automatic_ink_tests {
     use super::{automatic_mark_ink_domain, ClearanceAxis};
     use crate::layout::fit::{FitKind, PlanError, ROOT_SCOPE};
+
+    #[test]
+    fn nonlinear_clearance_uses_scaled_distances_and_returns_raw_limits() -> crate::Result<()> {
+        use crate::coordinates::{Aspect, AxisScale};
+        use crate::layout::Projection;
+        use crate::render::geometry::GeometryBox;
+        let project = |range| {
+            Projection::new(range, (0., 1.), (0., 100., 0., 100.)).with_axis_transforms(
+                AxisScale::Log10,
+                AxisScale::Linear,
+                true,
+                false,
+                vec![],
+                vec![],
+                Aspect::Auto,
+            )
+        };
+        let original = project((1., 100.))?;
+        let source = [(1., 100.), (0., 1.)];
+        // Reversed log axis: only the smallest observation overhangs.
+        let ink = GeometryBox {
+            left: 0.,
+            right: 120.,
+            bottom: 0.,
+            top: 100.,
+            weight: 1.,
+        };
+        let [Some(expanded), None] = super::automatic_absolute_ink_expansions(
+            source,
+            &original,
+            ink,
+            [true, false],
+            &ROOT_SCOPE,
+        )
+        .unwrap() else {
+            panic!("expected x clearance")
+        };
+        assert!(expanded.limits.0 > 0. && expanded.limits.0 < 1.);
+        let padded = project(expanded.limits)?;
+        assert!(padded.project(1., 0.).0 + 20. <= 100.);
+        assert!(padded.project(100., 0.).0 >= 0.);
+        Ok(())
+    }
 
     #[test]
     fn painted_extremes_request_one_finite_monotonic_domain_per_automatic_axis() {

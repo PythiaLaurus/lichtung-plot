@@ -1082,7 +1082,7 @@ impl Projection {
 
     /// Project a single data point while retaining the unquantized 1D forward-scaled
     /// coordinates produced along the same evaluation path.
-    pub(super) fn project_with_scaled(
+    pub(crate) fn project_with_scaled(
         &self,
         x: f64,
         y: f64,

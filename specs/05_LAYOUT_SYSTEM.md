@@ -423,6 +423,11 @@ provisional. Unbreakable oversized text, insufficient exact hard total or collis
 without a named remedy is terminal. Arithmetic, allocation, I/O, font and invariant
 failures are fatal, never fit alternatives.
 
+Automatic mark clearance is computed in the scale coordinates used by
+the projection, including on reversed axes. Domain feedback carries raw
+axis values. A forest axis that already projects exponents converts those
+limits back to raw values before submitting feedback.
+
 Where boxes can be constructed, siblings run canonically even after a miss: later
 fatal error wins, otherwise least terminal reason, otherwise aggregate provisional
 requests. Local alternatives continue only when the next declared choice can
