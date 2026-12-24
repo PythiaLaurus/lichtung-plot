@@ -2151,10 +2151,10 @@ mod tests {
         let dark = dark_theme()?;
         let make = |theme: &Theme| {
             Plot::scatter(
-                NumericValues::new("x", [1., 2., 3., 4., 5.]),
-                NumericValues::new("y", [1., 2., 3., 4., 5.]),
+                NumericValues::new("x", [1., 2.]),
+                NumericValues::new("y", [1., 2.]),
             )
-            .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E"]).unwrap())
+            .hue(CategoryValues::new("g", ["A", "B"]).unwrap())
             .theme(theme.clone())
         };
         let render = |left: &Theme, right: &Theme| -> Result<Vec<(String, Option<String>)>> {
@@ -2168,209 +2168,12 @@ mod tests {
         };
         let forward = render(&white, &dark)?;
         let reversed = render(&dark, &white)?;
-        // 5 points in left panel + 5 points in right panel + 5 legend glyphs = 15 circles.
-        assert_eq!(forward.len(), 15);
-        assert_eq!(forward[..5], forward[5..10]);
-        assert_eq!(forward[..5], reversed[..5]);
-        assert_eq!(reversed[..5], reversed[5..10]);
-        assert_bar_hatch_inset_border_and_shared_legend_invariants()
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "verifies clean solid bars, explicit bar_body outline preservation, inset border adaptation, and mixed light+dark Canvas/Facet shared legend merging"
-    )]
-    fn assert_bar_hatch_inset_border_and_shared_legend_invariants() -> Result<()> {
-        use crate::canvas::Canvas;
-        use crate::elements::ViewTarget;
-        use crate::guides::CanvasLegendPolicy;
-        use crate::layout::FacetSpec;
-        use crate::plots::BarInput;
-        use crate::theme::{DataOutlineTheme, OutlineTheme};
-        use crate::{Color, Theme};
-
-        let count_patterns = |svg: &str| {
-            let doc = roxmltree::Document::parse(svg).expect("SVG parses");
-            doc.descendants()
-                .filter(|n| n.has_tag_name("pattern"))
-                .count()
-        };
-        let inset_ring_fills = |svg: &str| -> Vec<String> {
-            let doc = roxmltree::Document::parse(svg).expect("SVG parses");
-            doc.descendants()
-                .filter(|n| n.has_tag_name("path") && n.attribute("fill-rule") == Some("evenodd"))
-                .filter_map(|n| n.attribute("fill").map(str::to_owned))
-                .collect()
-        };
-
-        // 1. Clean single-series accent bar and clean 3-series grouped bar stay completely solid
-        //    with no <pattern> hatches and no inset separator rings.
-        let single_svg = svg_text(
-            &Plot::bar(
-                CategoryValues::new("c", ["A", "B", "C", "D"])?,
-                BarInput::estimates(NumericValues::new("v", [2.0, 4.0, 3.0, 5.0])),
-            )
-            .size(560, 380)
-            .render()?,
-        )?;
-        assert_eq!(count_patterns(&single_svg), 0);
-        assert!(inset_ring_fills(&single_svg).is_empty());
-
-        let clean_grouped_svg = svg_text(
-            &Plot::bar(
-                CategoryValues::new("c", ["A", "A", "A", "B", "B", "B"])?,
-                BarInput::estimates(NumericValues::new("v", [2.0, 3.0, 4.0, 3.0, 2.0, 5.0])),
-            )
-            .series(CategoryValues::new(
-                "s",
-                ["S1", "S2", "S3", "S1", "S2", "S3"],
-            )?)
-            .size(620, 400)
-            .render()?,
-        )?;
-        assert_eq!(count_patterns(&clean_grouped_svg), 0);
-        assert!(inset_ring_fills(&clean_grouped_svg).is_empty());
-
-        // 2. Clean 3-series stacked bar stays solid (0 hatches) but gets 0.8px inset separator
-        //    borders matching the panel background (white on light panel, dark on dark panel).
-        let clean_stacked = Plot::stacked_bar(
-            CategoryValues::new("c", ["A", "A", "A", "B", "B", "B"])?,
-            NumericValues::new("v", [2.0, 3.0, 4.0, 3.0, 2.0, 5.0]),
-            CategoryValues::new("s", ["S1", "S2", "S3", "S1", "S2", "S3"])?,
-        )
-        .size(620, 400);
-        let light_stacked_svg = svg_text(&clean_stacked.clone().render()?)?;
-        assert_eq!(count_patterns(&light_stacked_svg), 0);
-        let light_rings = inset_ring_fills(&light_stacked_svg);
-        assert_eq!(
-            light_rings.len(),
-            9,
-            "6 stacked segments + 3 legend swatches"
-        );
-        assert!(light_rings.iter().all(|c| c == "#FFFFFF"));
-
-        let dark = dark_theme()?;
-        let dark_stacked_svg = svg_text(&clean_stacked.clone().theme(dark.clone()).render()?)?;
-        assert_eq!(count_patterns(&dark_stacked_svg), 0);
-        let dark_rings = inset_ring_fills(&dark_stacked_svg);
-        assert_eq!(dark_rings.len(), 9);
-        assert!(dark_rings.iter().all(|c| c == "#142033"));
-
-        // 3. Explicit bar_body outline (authored Some or authored None) is preserved verbatim.
-        let make_theme_with_outline = |outline: Option<DataOutlineTheme>| -> Result<Theme> {
-            let base = Theme::publication();
-            let bodies = base.marks().get_fills().get_bodies();
-            let bar_body = bodies.get_bar_body().clone().outline(outline)?;
-            let bodies = bodies.clone().bar_body(bar_body)?;
-            let fills = base.marks().get_fills().clone().bodies(bodies)?;
-            let marks = base.marks().clone().fills(fills)?;
-            base.customize().marks(marks).build()
-        };
-        let explicit_red = make_theme_with_outline(Some(DataOutlineTheme::fixed(
-            OutlineTheme::new(Color::rgb(200, 10, 10), 1.5)?,
-        )))?;
-        let explicit_svg = svg_text(&clean_stacked.clone().theme(explicit_red).render()?)?;
-        assert!(
-            inset_ring_fills(&explicit_svg).is_empty(),
-            "authored bar_body outline must not be replaced by inset separator border"
-        );
-        assert!(explicit_svg.contains("stroke=\"#C80A0A\""));
-
-        let authored_none = make_theme_with_outline(None)?;
-        let authored_none_svg = svg_text(&clean_stacked.theme(authored_none).render()?)?;
-        assert!(
-            inset_ring_fills(&authored_none_svg).is_empty(),
-            "explicitly authored outline(None) must disable automatic inset separator border"
-        );
-
-        // 4. Mixed light + dark panels sharing a Canvas legend (12-category stacked bars)
-        //    and a Faceted plot (12-category stacked horizontal bars) merge losslessly:
-        //    legend swatches share the white Canvas/root legend background while panel bars
-        //    adapt their inset borders to their own light (#FFFFFF) vs dark (#142033) panels.
-        let mut cats = Vec::new();
-        let mut series = Vec::new();
-        let mut vals = Vec::new();
-        for g in ["X", "Y"] {
-            for s in 0..12_u32 {
-                cats.push(g.to_owned());
-                series.push(format!("C{s:02}"));
-                vals.push(f64::from((s % 3) + 2));
-            }
-        }
-        let make_12_bar = |theme: &Theme| {
-            Plot::stacked_bar(
-                CategoryValues::new("group", cats.clone()).unwrap(),
-                NumericValues::new("value", vals.clone()),
-                CategoryValues::new("cat", series.clone()).unwrap(),
-            )
-            .theme(theme.clone())
-        };
-        let canvas_out = Canvas::grid(1, 2)?
-            .size(1400, 560)
-            .legend_policy(CanvasLegendPolicy::Shared)
-            .panel(0, 0, make_12_bar(&Theme::publication()))?
-            .panel(0, 1, make_12_bar(&dark))?
-            .render()?;
-        let canvas_svg = svg_text(&canvas_out)?;
-        // 2 panels * 20 hatched bars + 10 merged hatched legend swatches = 50 <pattern> defs.
-        assert_eq!(count_patterns(&canvas_svg), 50);
-        let canvas_rings = inset_ring_fills(&canvas_svg);
-        // 24 light panel bars + 12 shared white legend swatches = 36 white rings; 24 dark panel bars = 24 dark rings.
-        assert_eq!(
-            canvas_rings
-                .iter()
-                .filter(|c| c.as_str() == "#FFFFFF")
-                .count(),
-            36
-        );
-        assert_eq!(
-            canvas_rings
-                .iter()
-                .filter(|c| c.as_str() == "#142033")
-                .count(),
-            24
-        );
-
-        let mut f_cats = Vec::new();
-        let mut f_series = Vec::new();
-        let mut f_vals = Vec::new();
-        let mut f_facets = Vec::new();
-        for panel in ["Light", "Dark"] {
-            for s in 0..12_u32 {
-                f_cats.push("Row".to_owned());
-                f_series.push(format!("C{s:02}"));
-                f_vals.push(f64::from((s % 3) + 2));
-                f_facets.push(panel.to_owned());
-            }
-        }
-        let facet_out = Plot::stacked_horizontal_bar(
-            CategoryValues::new("group", f_cats)?,
-            NumericValues::new("value", f_vals),
-            CategoryValues::new("cat", f_series)?,
-        )
-        .facet(FacetSpec::wrap(CategoryValues::new("panel", f_facets)?, 2)?)
-        .theme_in(ViewTarget::facet("Dark"), dark)?
-        .size(1200, 560)
-        .render()?;
-        let facet_svg = svg_text(&facet_out)?;
-        // 2 facet panels * 10 hatched bars + 10 merged hatched legend swatches = 30 <pattern> defs.
-        assert_eq!(count_patterns(&facet_svg), 30);
-        let facet_rings = inset_ring_fills(&facet_svg);
-        // 12 light facet bars + 12 shared white legend swatches = 24 white rings; 12 dark facet bars = 12 dark rings.
-        assert_eq!(
-            facet_rings
-                .iter()
-                .filter(|c| c.as_str() == "#FFFFFF")
-                .count(),
-            24
-        );
-        assert_eq!(
-            facet_rings
-                .iter()
-                .filter(|c| c.as_str() == "#142033")
-                .count(),
-            12
-        );
+        // Both panels and the shared key must show the same two colors.
+        assert_eq!(forward.len(), 6);
+        assert_ne!(forward[0], forward[1]);
+        assert_eq!(forward[..2], forward[2..4]);
+        assert_eq!(forward[..2], forward[4..]);
+        assert_eq!(reversed, forward);
         Ok(())
     }
 

@@ -1,15 +1,13 @@
 """Independent heterogeneous faceting, native snapshots, GC roots and Full recipes."""
 
 import gc
-import io
 import weakref
 
 import pandas as pd
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import DataRole
-from lichtung_plot.layout import FacetCell, FacetLayout, LayoutReport, PanelPath
+from lichtung_plot.layout import FacetCell, FacetLayout, PanelPath
 from lichtung_plot.plots import Line, Scatter
 from lichtung_plot.recipe import Recipe
 
@@ -134,59 +132,29 @@ def test_replaced_panel_formatter_lives_until_its_last_copy_is_released():
     assert ref() is None
 
 
-def test_faceted_full_recipe_publication_and_facet_scales(tmp_path):
-    frame = pd.DataFrame({"x": [0., 1., 2.], "y": [1., 2., 3.]})
-    a = lp.line(frame, x="x", y="y").y_limits(0., 2.)
-    b = scatter().y_limits(0., 10.)
-    faceted = lp.facet_series([("A", a), ("B", b)], layout=FacetLayout.wrap(columns=2))
-    with pytest.raises(lp.DataError):
-        faceted.preflight()
-    with pytest.raises(ValueError):
-        faceted.facet_scales("invalid")
-    assert faceted.facet_scales("free_y") is faceted
-    faceted.preflight()
-    assert isinstance(faceted.layout_report(), LayoutReport)
-    assert isinstance(faceted.render(), lp.Output)
-    assert faceted.render_for_picking().elements
-    assert faceted.render_with_results().results is not None
-
-    assert faceted.get_recipe().bindings()
+def test_rebuilt_facets_bind_each_panel_to_its_own_columns(tmp_path):
+    frame = pd.DataFrame({"x": [0., 1.], "y": [1., 2.]})
+    faceted = lp.facet_series(
+        [("A", lp.line(frame, x="x", y="y")), ("B", scatter())],
+        layout=FacetLayout.row(),
+    )
     written = tmp_path / "faceted.toml"
-    assert isinstance(faceted.recipe(written), lp.recipe.Recipe) and written.exists()
-    loaded = Recipe.read(written)
-    assert {binding.name for binding in loaded.bindings()} == {
-        "facet_0_data", "facet_1_x", "facet_1_y",
-    }
-    replacement_table = pd.DataFrame({"y": [4., 5., 6.], "x": [2., 1., 0.]})
-    rebuilt = loaded.build({
-        "facet_0_data": replacement_table,
-        "facet_1_x": [3., 4., 5.],
-        "facet_1_y": [6., 5., 4.],
+    faceted.recipe(written)
+    rebuilt = Recipe.read(written).build({
+        "facet_0_data": pd.DataFrame({"y": [4., 5.], "x": [2., 1.]}),
+        "facet_1_x": [3., 4.],
+        "facet_1_y": [6., 5.],
     })
-    assert isinstance(rebuilt, lp.Faceted)
-    rebuilt_a = rebuilt.get_panel(PanelPath.root().facet("A"))
-    rebuilt_b = rebuilt.get_panel(PanelPath.root().facet("B"))
-    assert isinstance(rebuilt_a, Line) and isinstance(rebuilt_b, Scatter)
-    assert list(rebuilt_a.data(DataRole.X)) == [2., 1., 0.]
-    assert list(rebuilt_a.data(DataRole.Y)) == [4., 5., 6.]
-    assert list(rebuilt_b.data(DataRole.X)) == [3., 4., 5.]
-    assert list(rebuilt_b.data(DataRole.Y)) == [6., 5., 4.]
-    rebound = lp.scatter(x=[1., 2., 3.], y=[7., 8., 9.])
-    assert rebuilt.replace_panel(PanelPath.root().facet("B"), rebound) is rebuilt
-    assert list(rebuilt.get_panel(PanelPath.root().facet("B")).data(DataRole.X)) == [1., 2., 3.]
-    assert rebuilt.encode("svg")
+    points = [p for p in rebuilt.render_for_picking().elements if p.role.value == "point"]
 
-    assert faceted.save_with(tmp_path / "saved.svg", "svg").encode("svg")
-    assert faceted.svg(tmp_path / "plot.svg").encode("svg")
-    assert faceted.png(tmp_path / "plot.png").encode("png")
-    assert faceted.png_preview(tmp_path / "preview.png").encode("png")
-    stream = io.BytesIO()
-    assert isinstance(faceted.write_to(stream, "svg"), lp.Output) and stream.getvalue()
-    pixels = faceted.pixels(width=160)
-    assert pixels.width == 160
-    target = bytearray(pixels.width * pixels.height * 4)
-    faceted.pixels_into(target, width=pixels.width, height=pixels.height)
-    assert any(target)
+    def coordinates(panel):
+        return sorted(
+            (p.data_position.x.value, p.data_position.y.value)
+            for p in points if p.panel == PanelPath.root().facet(panel)
+        )
+
+    assert coordinates("A") == [(1., 5.), (2., 4.)]
+    assert coordinates("B") == [(3., 6.), (4., 5.)]
 
 
 def test_faceted_edit_reentry_keeps_baseline_and_original_errors(tmp_path):

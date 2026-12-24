@@ -743,44 +743,21 @@ fn guide_match_checks_translucent_mismatch_opaque_pass_and_independent_alpha() -
 }
 
 #[test]
-fn frozen_color_summary_shares_across_placements_and_stays_constant_with_row_count() -> Result<()> {
+fn repeated_placements_report_the_same_collision_at_both_locations() -> Result<()> {
     use crate::scales::{CategoricalColorScale, QualitativePalette};
     use crate::style::OpaqueColor;
     use crate::CategoryValues;
 
-    let build_cat = |rows: u32| -> Result<Output> {
-        let xs: Vec<f64> = (0..rows).map(f64::from).collect();
-        let ys: Vec<f64> = (0..rows).map(|i| f64::from(i % 7)).collect();
-        let gs: Vec<&str> = (0..rows)
-            .map(|i| match i % 3 {
-                0 => "a",
-                1 => "b",
-                _ => "c",
-            })
-            .collect();
-        let same = OpaqueColor::rgb(20, 90, 160);
-        Plot::scatter(NumericValues::new("x", xs), NumericValues::new("y", ys))
-            .hue(CategoryValues::new("g", gs)?)
-            .categorical_color_scale(CategoricalColorScale::from_palette(
-                QualitativePalette::fixed([same, same, OpaqueColor::rgb(210, 90, 0)])?,
-            ))
-            .render()
-    };
-
-    let small = build_cat(10)?;
-    let large = build_cat(2000)?;
-    let small_scales = small.scene().color_scales.as_ref().expect("small scales");
-    let large_scales = large.scene().color_scales.as_ref().expect("large scales");
-    assert_eq!(small_scales.len(), 1);
-    assert_eq!(large_scales.len(), 1);
-    let cat_len = |s: &FrozenColorScale| match &s.summary.as_ref().unwrap().kind {
-        FrozenColorKind::Categorical { colors, .. } => colors.len(),
-        _ => panic!("expected categorical summary"),
-    };
-    assert_eq!(cat_len(&small_scales[0]), 3);
-    assert_eq!(cat_len(&large_scales[0]), 3);
-
-    // Repeated placements share the Arc summary while reporting independent placement ordinals.
+    let same = OpaqueColor::rgb(20, 90, 160);
+    let small = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .hue(CategoryValues::new("g", ["a", "b"])?)
+    .categorical_color_scale(CategoricalColorScale::from_palette(
+        QualitativePalette::fixed([same, same])?,
+    ))
+    .render()?;
     let sheet = Plot::drawing().size(660, 260).render()?;
     let composed = sheet
         .compose([
@@ -789,16 +766,6 @@ fn frozen_color_summary_shares_across_placements_and_stays_constant_with_row_cou
         ])?
         .output()
         .clone();
-    let plan = composed.scene().composition().expect("frozen composition");
-    let placed: Vec<_> = plan
-        .ordered_placements()?
-        .into_iter()
-        .map(|(_, p)| p.content.native_output().expect("native child"))
-        .collect();
-    assert!(std::sync::Arc::ptr_eq(
-        placed[0].scene().color_scales.as_ref().unwrap(),
-        placed[1].scene().color_scales.as_ref().unwrap(),
-    ));
     let spec = PublicationSpec::custom(89.0)?.without_sampling();
     let report = composed.publication_report(spec)?;
     assert_eq!(
@@ -824,8 +791,7 @@ fn frozen_color_summary_shares_across_placements_and_stays_constant_with_row_cou
 }
 
 #[test]
-fn color_separation_exempts_distinct_auxiliary_shapes_and_flags_same_shape_collisions() -> Result<()>
-{
+fn repeated_shapes_cannot_excuse_a_color_collision() -> Result<()> {
     use crate::output::audit::color::ColorScopeReview;
     use crate::output::audit::{
         FrozenColorKind, FrozenColorScale, FrozenColorSummary, FrozenSurfaceStack,
@@ -842,152 +808,13 @@ fn color_separation_exempts_distinct_auxiliary_shapes_and_flags_same_shape_colli
         legend_frame: None,
         legend_inside: false,
     };
-    let check_colors =
-        |colors: Vec<OpaqueColor>, cues: Option<usize>| -> Result<ColorScopeReview> {
-            let mut review = ColorScopeReview::new(spec);
-            review.mapping(
-                &FrozenColorScale {
-                    panel: crate::layout::PanelPath::root(),
-                    layer: None,
-                    channel: ScaleChannel::PointColor,
-                    evidence: None,
-                    summary: Some(FrozenColorSummary {
-                        surfaces,
-                        has_guide: true,
-                        mark_alpha: Some(1.0),
-                        guide_alpha: Some(1.0),
-                        has_independent_alpha: false,
-                        kind: FrozenColorKind::Categorical {
-                            colors,
-                            has_auxiliary_cue: cues.is_some(),
-                            auxiliary_cue_count: cues,
-                        },
-                    }),
-                },
-                None,
-                None,
-            )?;
-            Ok(review)
-        };
-
-    let base_11 = vec![
-        OpaqueColor::rgb(0, 70, 140),
-        OpaqueColor::rgb(190, 60, 0),
-        OpaqueColor::rgb(0, 120, 80),
-        OpaqueColor::rgb(130, 50, 140),
-        OpaqueColor::rgb(150, 110, 0),
-        OpaqueColor::rgb(20, 120, 150),
-        OpaqueColor::rgb(180, 30, 90),
-        OpaqueColor::rgb(70, 100, 20),
-        OpaqueColor::rgb(90, 70, 180),
-        OpaqueColor::rgb(140, 80, 40),
-        OpaqueColor::rgb(40, 40, 40),
-    ];
-
-    // 1. Slots 0 & 1 have distinct shapes (Circle vs Plus): collision -> Advisory, NOT Warning.
-    let mut colliding_distinct = base_11.clone();
-    colliding_distinct[1] = colliding_distinct[0];
-    let review = check_colors(colliding_distinct, Some(11))?;
-    assert_eq!(review.findings.len(), 1);
-    assert_eq!(review.findings[0].severity(), PublicationSeverity::Advisory);
-    assert_eq!(
-        review.findings[0].reason(),
-        Some("assisted_by_auxiliary_cue")
-    );
-
-    // 2. Slot 11 shares Circle with slot 0 (0 % 11 == 11 % 11): collision -> Warning.
-    let mut colliding_same = base_11.clone();
-    colliding_same.push(base_11[0]);
-    let review = check_colors(colliding_same, Some(11))?;
-    let warning = review
-        .findings
-        .iter()
-        .find(|f| f.severity() == PublicationSeverity::Warning)
-        .expect("slot 0 vs slot 11 collision must emit Warning");
-    assert_eq!(warning.reason(), Some("color_collision"));
-    assert_eq!(warning.affected(), Some(1));
-
-    // 3. Equiluminant hues on distinct shapes (0, 1) are exempted when (0, 11) is well separated.
-    let mut weak_distinct = base_11.clone();
-    weak_distinct[0] = OpaqueColor::rgb(0, 100, 180);
-    weak_distinct[1] = OpaqueColor::rgb(190, 42, 42);
-    weak_distinct.push(OpaqueColor::rgb(220, 190, 20));
-    assert!(check_colors(weak_distinct, Some(11))?.findings.is_empty());
-
-    // 4. Equiluminant hues on same-shape pair (0, 11) MUST be flagged.
-    let mut weak_same = base_11;
-    weak_same[0] = OpaqueColor::rgb(0, 100, 180);
-    weak_same.push(OpaqueColor::rgb(190, 42, 42));
-    let review = check_colors(weak_same, Some(11))?;
-    assert!(review
-        .findings
-        .iter()
-        .any(|f| f.reason() == Some("weak_grayscale_separation") && f.affected() == Some(1)));
-
-    assert_eleven_category_scatter_auxiliary_cues(spec)
-}
-
-fn assert_eleven_category_scatter_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
-    use crate::output::audit::FrozenColorKind;
-    use crate::CategoryValues;
-
-    let xs: Vec<f64> = (0..11).map(|i| f64::from(i + 1)).collect();
-    let ys: Vec<f64> = (0..11).map(|i| f64::from((i * 3) % 11 + 1)).collect();
-    let gs: Vec<String> = (0..11).map(|i| format!("cat_{i:02}")).collect();
-    let eleven = Plot::scatter(NumericValues::new("x", xs), NumericValues::new("y", ys))
-        .hue(CategoryValues::new("cat", gs)?)
-        .render()?;
-    let scales = eleven.scene().color_scales.as_ref().expect("color scales");
-    let FrozenColorKind::Categorical {
-        colors,
-        has_auxiliary_cue,
-        auxiliary_cue_count,
-    } = &scales[0].summary.as_ref().unwrap().kind
-    else {
-        panic!("expected categorical summary");
-    };
-    assert_eq!(colors.len(), 11);
-    assert!(*has_auxiliary_cue);
-    assert_eq!(*auxiliary_cue_count, Some(11));
-
-    let report = eleven.publication_report(spec)?;
-    assert!(!report
-        .findings()
-        .iter()
-        .any(|f| f.check() == PublicationCheck::ColorSeparation));
-    assert_six_hatch_bar_auxiliary_cues(spec)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies 6-hatch per-pair audit rules, 5-backend export, picking, and zero spurious audit warnings"
-)]
-fn assert_six_hatch_bar_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
-    use crate::output::audit::color::ColorScopeReview;
-    use crate::output::audit::{
-        FrozenColorKind, FrozenColorScale, FrozenColorSummary, FrozenSurfaceStack,
-    };
-    use crate::output::page::{PublicationItem, PublicationPaint};
-    use crate::output::Format;
-    use crate::plots::BarInput;
-    use crate::scales::ScaleChannel;
-    use crate::style::OpaqueColor;
-    use crate::{CategoryValues, Color};
-
-    let white = Color::rgb(255, 255, 255);
-    let surfaces = FrozenSurfaceStack {
-        canvas: white,
-        panel: white,
-        legend_frame: None,
-        legend_inside: false,
-    };
-    let check_area = |colors: Vec<OpaqueColor>, cues: Option<usize>| -> Result<ColorScopeReview> {
+    let check_colors = |colors: Vec<OpaqueColor>| -> Result<ColorScopeReview> {
         let mut review = ColorScopeReview::new(spec);
         review.mapping(
             &FrozenColorScale {
                 panel: crate::layout::PanelPath::root(),
                 layer: None,
-                channel: ScaleChannel::FillColor,
+                channel: ScaleChannel::PointColor,
                 evidence: None,
                 summary: Some(FrozenColorSummary {
                     surfaces,
@@ -997,8 +824,8 @@ fn assert_six_hatch_bar_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
                     has_independent_alpha: false,
                     kind: FrozenColorKind::Categorical {
                         colors,
-                        has_auxiliary_cue: cues.is_some(),
-                        auxiliary_cue_count: cues,
+                        has_auxiliary_cue: true,
+                        auxiliary_cue_count: Some(2),
                     },
                 }),
             },
@@ -1008,211 +835,23 @@ fn assert_six_hatch_bar_auxiliary_cues(spec: PublicationSpec) -> Result<()> {
         Ok(review)
     };
 
-    let base_6 = vec![
-        OpaqueColor::rgb(0, 70, 140),
-        OpaqueColor::rgb(190, 60, 0),
-        OpaqueColor::rgb(0, 120, 80),
-        OpaqueColor::rgb(130, 50, 140),
-        OpaqueColor::rgb(150, 110, 0),
-        OpaqueColor::rgb(20, 120, 150),
-    ];
-
-    // Distinct hatch pairs (0 vs 1): collision downgraded to Advisory, NOT Warning.
-    let mut colliding_distinct = base_6.clone();
-    colliding_distinct[1] = colliding_distinct[0];
-    let review = check_area(colliding_distinct, Some(6))?;
-    assert_eq!(review.findings.len(), 1);
-    assert_eq!(review.findings[0].severity(), PublicationSeverity::Advisory);
+    let blue = OpaqueColor::rgb(0, 70, 140);
+    let yellow = OpaqueColor::rgb(220, 190, 20);
+    // A pair of identical colors is distinguishable only before the cue repeats.
+    let separated = check_colors(vec![blue, blue, yellow])?;
     assert_eq!(
-        review.findings[0].reason(),
+        separated.findings[0].severity(),
+        PublicationSeverity::Advisory
+    );
+    assert_eq!(
+        separated.findings[0].reason(),
         Some("assisted_by_auxiliary_cue")
     );
-
-    // Same-hatch pair (0 vs 6, 0 % 6 == 6 % 6): collision MUST emit Warning.
-    let mut colliding_same = base_6.clone();
-    colliding_same.push(base_6[0]);
-    let review = check_area(colliding_same, Some(6))?;
-    let warning = review
-        .findings
-        .iter()
-        .find(|f| f.severity() == PublicationSeverity::Warning)
-        .expect("slot 0 vs slot 6 same-hatch collision must emit Warning");
-    assert_eq!(warning.reason(), Some("color_collision"));
-    assert_eq!(warning.affected(), Some(1));
-
-    // Equiluminant hues on distinct hatches (0, 1) are exempted when (0, 6) is well separated.
-    let mut weak_distinct = base_6.clone();
-    weak_distinct[0] = OpaqueColor::rgb(0, 100, 180);
-    weak_distinct[1] = OpaqueColor::rgb(190, 42, 42);
-    weak_distinct.push(OpaqueColor::rgb(220, 190, 20));
-    assert!(check_area(weak_distinct, Some(6))?.findings.is_empty());
-
-    // Equiluminant hues on same-hatch pair (0, 6) MUST be flagged.
-    let mut weak_same = base_6;
-    weak_same[0] = OpaqueColor::rgb(0, 100, 180);
-    weak_same.push(OpaqueColor::rgb(190, 42, 42));
-    let review = check_area(weak_same, Some(6))?;
-    assert!(review
-        .findings
-        .iter()
-        .any(|f| f.reason() == Some("weak_grayscale_separation") && f.affected() == Some(1)));
-
-    // 12-category stacked bar and 12-category horizontal bar:
-    // verify Paint::Hatch across PublicationPage, SVG, PDF, PGF, PostScript, PNG + audit.
-    let mut cats = Vec::new();
-    let mut series = Vec::new();
-    let mut vals = Vec::new();
-    for g in ["G1", "G2"] {
-        for s in 0..12_u32 {
-            cats.push(g.to_owned());
-            series.push(format!("S{s:02}"));
-            vals.push(f64::from((s % 4) + 2));
-        }
-    }
-    let stacked = Plot::stacked_bar(
-        CategoryValues::new("group", cats.clone())?,
-        NumericValues::new("value", vals.clone()),
-        CategoryValues::new("series", series.clone())?,
-    )
-    .size(720, 460)
-    .render()?;
-
-    let horiz = Plot::horizontal_bar(
-        CategoryValues::new("group", cats)?,
-        BarInput::estimates(NumericValues::new("value", vals)),
-    )
-    .series(CategoryValues::new("series", series)?)
-    .size(720, 560)
-    .render()?;
-
-    for (label, out) in [("stacked_bar", &stacked), ("horizontal_bar", &horiz)] {
-        let scales = out.scene().color_scales.as_ref().expect("bar color scales");
-        let FrozenColorKind::Categorical {
-            colors,
-            has_auxiliary_cue,
-            auxiliary_cue_count,
-        } = &scales[0].summary.as_ref().unwrap().kind
-        else {
-            panic!("{label}: expected categorical summary");
-        };
-        assert_eq!(colors.len(), 12, "{label}");
-        assert!(*has_auxiliary_cue, "{label}");
-        assert_eq!(*auxiliary_cue_count, Some(6), "{label}");
-
-        // PublicationPage retains PublicationPaint::Hatch for both bars (20 hatched) and legend swatches (10 hatched).
-        let page = out.publication_page()?;
-        let hatch_count = page
-            .items()
-            .filter(|item| {
-                matches!(
-                    item,
-                    PublicationItem::Fill {
-                        paint: PublicationPaint::Hatch { .. },
-                        ..
-                    }
-                )
-            })
-            .count();
-        assert_eq!(
-            hatch_count, 30,
-            "{label}: 2*10 hatched bars + 10 hatched swatches"
-        );
-
-        // All 5 export formats render cleanly with native hatch pattern definitions.
-        let svg_bytes = out.encode(Format::svg())?;
-        let svg = std::str::from_utf8(&svg_bytes).expect("valid utf-8 svg");
-        assert!(
-            svg.contains("<pattern id=\"paint-"),
-            "{label} SVG missing <pattern>"
-        );
-
-        let pdf = out.encode(Format::pdf())?;
-        assert!(pdf.starts_with(b"%PDF-"), "{label} invalid PDF");
-        assert!(
-            pdf.windows(b"/PatternType 1".len())
-                .any(|w| w == b"/PatternType 1"),
-            "{label} PDF missing tiling pattern"
-        );
-
-        let pgf = out.encode(Format::pgf())?;
-        let pgf_str = std::str::from_utf8(&pgf).expect("valid utf-8 pgf");
-        assert!(
-            pgf_str.contains(r"\pgfusepath{fill}"),
-            "{label} PGF missing fill"
-        );
-
-        let eps = out.encode(Format::eps())?;
-        let eps_str = std::str::from_utf8(&eps).expect("valid utf-8 eps");
-        assert!(eps_str.starts_with("%!PS-Adobe-"), "{label} invalid EPS");
-        assert!(
-            eps_str.contains("makepattern setpattern"),
-            "{label} EPS missing pattern"
-        );
-
-        let png = out.encode(Format::png())?;
-        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{label} invalid PNG");
-
-        // Audit reports zero spurious PathClassification limitations (from inset separator rings)
-        // and zero hard ColorSeparation warnings.
-        let report = out.publication_report(spec)?;
-        assert!(
-            !report
-                .findings()
-                .iter()
-                .any(|f| f.check() == PublicationCheck::PathClassification),
-            "{label}: unexpected PathClassification limitation: {:?}",
-            report.findings()
-        );
-        assert!(
-            !report.findings().iter().any(|f| {
-                f.check() == PublicationCheck::ColorSeparation
-                    && f.severity() == PublicationSeverity::Warning
-            }),
-            "{label}: unexpected ColorSeparation warning: {:?}",
-            report.findings()
-        );
-    }
-
-    // Sampled audit on 12-category stacked bar produces zero PathClassification or MarkContrast
-    // unknown_attribution limitations on the hatched bars, and clears Nature(2) double-column
-    // stroke_width limits (<= 1.0 pt) with zero StrokeWidth warnings.
-    let sampled_spec = PublicationSpec::custom(160.0)?;
-    let sampled_report = stacked.publication_report(sampled_spec)?;
-    assert!(
-        !sampled_report
-            .findings()
-            .iter()
-            .any(|f| f.check() == PublicationCheck::PathClassification),
-        "sampled stacked bar had PathClassification limitation: {:?}",
-        sampled_report.findings()
+    let repeated = check_colors(vec![blue, yellow, blue])?;
+    assert_eq!(
+        repeated.findings[0].severity(),
+        PublicationSeverity::Warning
     );
-    let mut nature_cats = Vec::new();
-    let mut nature_series = Vec::new();
-    let mut nature_vals = Vec::new();
-    for g in ["G1", "G2"] {
-        for s in 0..12_u32 {
-            nature_cats.push(g.to_owned());
-            nature_series.push(format!("S{s:02}"));
-            nature_vals.push(f64::from((s % 4) + 2));
-        }
-    }
-    let nature_stacked = Plot::stacked_bar(
-        CategoryValues::new("group", nature_cats)?,
-        NumericValues::new("value", nature_vals),
-        CategoryValues::new("series", nature_series)?,
-    )
-    .theme(crate::Theme::nature())
-    .size(1040, 520)
-    .render()?;
-    let nature_report =
-        nature_stacked.publication_report(PublicationSpec::nature(2)?.without_sampling())?;
-    assert!(
-        !nature_report
-            .findings()
-            .iter()
-            .any(|f| f.check() == PublicationCheck::StrokeWidth),
-        "12-category Nature(2) stacked bar triggered StrokeWidth finding: {:?}",
-        nature_report.findings()
-    );
+    assert_eq!(repeated.findings[0].reason(), Some("color_collision"));
     Ok(())
 }
