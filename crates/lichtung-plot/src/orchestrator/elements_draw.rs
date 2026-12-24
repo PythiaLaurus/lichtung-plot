@@ -35,7 +35,9 @@ use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, Transform2D};
 use crate::data::{AxisValues, RawKey};
 use crate::elements::drawn::{measure_op_bounds, OpBounds};
-use crate::elements::ops::{authored_declarations, authored_row_group_key, path_text as label_ops};
+use crate::elements::ops::{
+    authored_declarations, authored_row_group_key, grouped_indices, path_text as label_ops,
+};
 use crate::elements::path::{ArcEnd, Path2D};
 use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
@@ -43,6 +45,7 @@ use crate::elements::scene::{
 };
 use crate::elements::{primary_emit::LineGaps, ElementMount, ElementScope, LayerSlot};
 use crate::font::canonical::FrozenFontRegistry;
+use crate::input::axis_value_present;
 use crate::layout::{fit, Anchor, PixelRect, Projection};
 use crate::render::backend::{Backend, PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
 use crate::render::geometry::GeometrySnapshot;
@@ -1871,17 +1874,6 @@ fn expand_custom_element(
         map.insert(cache_key, Arc::clone(&all_built));
     }
     Ok(all_built)
-}
-
-fn axis_value_present(values: &AxisValues, index: usize) -> bool {
-    match values {
-        AxisValues::Numeric(v) => v.get(index).flatten().is_some_and(f64::is_finite),
-        AxisValues::Category(v) => v.get(index).flatten().is_some(),
-        AxisValues::Keys(v) => v.get(index).flatten().is_some(),
-        AxisValues::Date(v) => v.get(index).flatten().is_some(),
-        AxisValues::Instant(v) => v.get(index).flatten().is_some(),
-        AxisValues::Duration(v) => v.get(index).flatten().is_some(),
-    }
 }
 
 struct AuthoredTextCensus<'a, 'st> {
@@ -4709,6 +4701,7 @@ fn emit_leaf_captured(
             wrapper_ops.extend(ops[start..inner_start].iter().cloned());
         }
 
+        let connections = std::mem::take(&mut recorder.connections);
         let (mut member_spans, group_palette, member_palette, hidden_members) =
             recorder.into_parts();
         let pick_spans: Option<Vec<PickSpan>> = if capturing_picks {
@@ -5042,7 +5035,7 @@ fn emit_leaf_captured(
                                                 |gk| decl_ref.group(gk.clone()),
                                             )
                                         };
-                                        let picked = crate::elements::PickedElement {
+                                        let mut picked = crate::elements::PickedElement {
                                             placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
@@ -5060,6 +5053,10 @@ fn emit_leaf_captured(
                                             visible_bounds: None,
                                             parts: Vec::new(),
                                         };
+                                        let group = gid.and_then(|i| gpal.get(i as usize)).cloned();
+                                        if let Some(members) = connections.get(&group) {
+                                            members.attach(&mut picked);
+                                        }
                                         let Some(id) =
                                             guard.register_authored_owner(panel_path, picked)
                                         else {
@@ -5079,12 +5076,15 @@ fn emit_leaf_captured(
                     }
                 }
                 if !spliced && (layer_scales.is_some() || (!invisible_opacity && end > start)) {
-                    let picked = crate::elements::PickedElement::authored(
+                    let mut picked = crate::elements::PickedElement::authored(
                         panel_path,
                         decl_ref,
                         geometry_kind_for_element(el),
                         layer.source_rows.clone(),
                     );
+                    if let Some(members) = connections.get(&None) {
+                        members.attach(&mut picked);
+                    }
                     if let Ok(mut guard) = pick_arc.lock() {
                         if let Some(oid) = guard.register_authored_owner(panel_path, picked) {
                             if !invisible_opacity && end > start && end <= ops.len() {
@@ -6219,7 +6219,8 @@ fn emit_leaf_element(
                 layer_scales,
                 row_mask,
                 frame,
-                |raw, rep_idx, key| {
+                &eff_tf,
+                |route, rep_idx, key| {
                     let edit = key.as_ref().and_then(|key| {
                         let ctx = layer_scales?;
                         ctx.lines
@@ -6325,15 +6326,34 @@ fn emit_leaf_element(
                     let gap = layer_scales
                         .zip(layer)
                         .and_then(|(ctx, layer)| ctx.lines.gaps.line(layer, el, key.as_ref()));
-                    let group_meta = key.map(crate::elements::drawn_store::ScatterPointMeta::group);
+
                     let mapped = match gap {
                         Some(route) => ShapePath::Carrier(route, "polyline"),
+                        None if route.projected => ShapePath::Plain(route.path.clone()),
                         None => ShapePath::Plain(
-                            project_native_path(raw, &eff_tf, frame, NativeInk::Path)
+                            project_native_path(&route.path, &eff_tf, frame, NativeInk::Path)
                                 .map_err(|e| e.with_prefix("native polyline"))?,
                         ),
                     };
                     if !mapped.original().is_empty() {
+                        if !route.endpoints.is_empty()
+                            && operation.is_some_and(|op| op.pick_collector.is_some())
+                        {
+                            if let (Some(recorder), Some(layer)) =
+                                (member_recorder.as_deref_mut(), layer)
+                            {
+                                let members = crate::elements::picking::ConnectionMembers::new(
+                                    route.endpoints.iter().copied(),
+                                    key.as_ref(),
+                                    layer.source_rows.as_ref(),
+                                    layer.mapped_result.as_ref(),
+                                    std::convert::identity,
+                                )?;
+                                recorder.connections.insert(key.clone(), members);
+                            }
+                        }
+                        let group_meta =
+                            key.map(crate::elements::drawn_store::ScatterPointMeta::group);
                         shapes.push(PreparedShape {
                             path_css: mapped,
                             base_fill: None,
@@ -7905,6 +7925,7 @@ fn collect_tile_leaf(
         ElementKind::Line {
             x: Some(xv),
             y: Some(yv),
+            ..
         } => {
             let pts: Vec<(f64, f64)> = xv
                 .iter()
@@ -9047,7 +9068,7 @@ fn element_has_numeric_axis_value(
 
     match &element.kind {
         ElementKind::Guide { guide } => Ok(guide.uses_axis(horizontal)),
-        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+        ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
             let column = if horizontal { x } else { y };
             optional_finite_values_have_kept_row(column.as_ref(), row_mask)
         }
@@ -9355,7 +9376,7 @@ pub(crate) fn validate_authored_projected_content(
                         validate_authored_axis_column(captured, selected, 1, "y", axis, y)?;
                     }
                 }
-                ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+                ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
                     if !(x.is_some() && y.is_some()) {
                         if let Some(axis) = axis_x {
                             if layer.x.is_some() {
@@ -9608,7 +9629,7 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         })
     };
     Ok(match &element.kind {
-        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+        ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
             match (x.as_deref(), y.as_deref()) {
                 (Some(x), Some(y)) => inline(&[x, y], 1)?,
                 _ => match layer.and_then(|l| l.x.as_ref().zip(l.y.as_ref())) {
@@ -9997,28 +10018,6 @@ fn group_indices_with_keys(
     mask: Option<&[bool]>,
 ) -> Result<Vec<(Vec<usize>, Option<RawKey>)>> {
     grouped_indices(n, mask, |i| row_group_key(layer, i))
-}
-
-fn grouped_indices<K: Clone + Eq + std::hash::Hash>(
-    n: usize,
-    mask: Option<&[bool]>,
-    key_at: impl Fn(usize) -> Option<K>,
-) -> Result<Vec<(Vec<usize>, Option<K>)>> {
-    let mut by_key = std::collections::HashMap::new();
-    let mut groups = Vec::new();
-    for i in 0..n {
-        crate::operation::check()?;
-        if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
-            continue;
-        }
-        let key = key_at(i);
-        let index = *by_key.entry(key.clone()).or_insert_with(|| {
-            groups.push((Vec::new(), key));
-            groups.len() - 1
-        });
-        groups[index].0.push(i);
-    }
-    Ok(groups)
 }
 
 fn build_custom_context(

@@ -16,8 +16,8 @@ use crate::{
     kind,
     output::PngOptions,
     plots::{
-        BarSpacing, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, InteractionStyle,
-        LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
+        BarSpacing, ConnectionTemplate, HeatmapLayout, HeatmapNullRowAnnotation,
+        HistogramComposite, InteractionStyle, LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
     },
     scales::{CategoricalColorScale, ContinuousColorScale},
     stats::{Bandwidth, ErrorBar, HistogramBins, HistogramStat, Kernel, RegressionBand, Summary},
@@ -1152,6 +1152,33 @@ family_forward!(Density, grid_scope(scope: lichtung_plot::stats::DistributionSco
 family_forward!(Density, normalization(policy: lichtung_plot::stats::DistributionNormalization));
 family_forward!(Qq, reference_line(line: QqLine));
 family_forward!(Regression, band(band: RegressionBand));
+impl PlotAdapter<'_, kind::Line> {
+    /// Set the shared dual-axis geometry template between adjacent sorted observations.
+    pub fn connection(mut self, template: ConnectionTemplate) -> crate::Result<Self> {
+        self.plot = self.plot.connection(template)?;
+        Ok(self)
+    }
+
+    /// Borrow the declared line connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&ConnectionTemplate> {
+        self.plot.get_connection()
+    }
+}
+
+impl PlotAdapter<'_, kind::LinePath> {
+    /// Set the shared dual-axis geometry template between adjacent source-order points.
+    pub fn connection(mut self, template: ConnectionTemplate) -> crate::Result<Self> {
+        self.plot = self.plot.connection(template)?;
+        Ok(self)
+    }
+
+    /// Borrow the declared line path connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&ConnectionTemplate> {
+        self.plot.get_connection()
+    }
+}
 family_forward!(LinePath, style(style: LinePathStyle));
 family_forward!(Raincloud, hue_label(label: impl Into<Text>));
 family_forward!(Raincloud, clear_hue_label_style());

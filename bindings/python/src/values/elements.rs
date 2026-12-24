@@ -3038,18 +3038,19 @@ impl PyElement {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (*, x=None, y=None, group=None, line_color=None, fill=None))]
+    #[pyo3(signature = (*, x=None, y=None, group=None, connection=None, line_color=None, fill=None))]
     fn line(
         py: Python<'_>,
         x: Option<&Bound<'_, PyAny>>,
         y: Option<&Bound<'_, PyAny>>,
         group: Option<&mapping::PyMappingExpression>,
+        connection: Option<&Bound<'_, PyAny>>,
         line_color: Option<&Bound<'_, PyAny>>,
         fill: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         use lichtung_plot::elements::LineGrouping;
         let template = mapping::template(Element::line(), [x, y])?;
-        let element =
+        let mut element =
             if let Some(group) = group {
                 if template.is_none() && (x.is_some() || y.is_some()) {
                     return Err(PyTypeError::new_err(
@@ -3083,6 +3084,11 @@ impl PyElement {
                     )),
                 }
             };
+        if let Some(connection) = connection {
+            let template = super::connection::extract(connection)?;
+            let line = element.native.take().expect("new line");
+            element.native = Some(line.connection(template).map_err(native_error)?);
+        }
         with_paint_template_args(py, element, fill, line_color)
     }
 
@@ -3510,6 +3516,24 @@ impl PyElement {
     }
 
     // ---- Immutable modifiers ----
+
+    fn connection(&self, py: Python<'_>, connection: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let template = super::connection::extract(connection)?;
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
+            native.connection(template).map_err(native_error)?,
+            roots,
+            layout_root,
+        ))
+    }
+
+    fn get_connection(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let (native, _) = self.snapshot(py)?;
+        native
+            .get_connection()
+            .map(|template| super::connection::to_object(py, template))
+            .transpose()
+    }
 
     fn layout(&self, py: Python<'_>, layout: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (native, roots, _old_layout_root) = self.snapshot_owned(py)?;

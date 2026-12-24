@@ -1692,6 +1692,7 @@ pub(crate) struct PlotDescription {
     /// None preserves the original per-family position training policy.
     pub(crate) facet_shrink: Option<bool>,
     pub(super) line_path_style: LinePathStyle,
+    pub(crate) line_connection: Option<Box<crate::plots::ConnectionTemplate>>,
     pub(crate) interaction_connectors: Option<bool>,
     pub(crate) payload: Arc<SharedPayload>,
 }
@@ -1987,6 +1988,7 @@ impl PlotDescription {
         primary.regression_band = self.regression_band;
         primary.facet_shrink = self.facet_shrink;
         primary.line_path_style = self.line_path_style;
+        primary.line_connection.clone_from(&self.line_connection);
         primary.interaction_connectors = self.interaction_connectors;
         primary.inherit_panel_projection(self);
 
@@ -2191,6 +2193,7 @@ impl PlotDescription {
             regression_band: RegressionBand::default(),
             facet_shrink: None,
             line_path_style: LinePathStyle::default(),
+            line_connection: None,
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {
                 input,

@@ -354,7 +354,7 @@ impl<'a> NativePath<'a> {
         match &leaf.kind {
             ElementKind::Path { .. } => {}
             _ if super::record::carrier(leaf) => {}
-            ElementKind::Line { x, y } => {
+            ElementKind::Line { x, y, .. } => {
                 if (x.is_none() || y.is_none()) && (layer.x.is_none() || layer.y.is_none()) {
                     return Err(Error::Data(
                         "pathtext Element::line requires both x and y columns on its layer".into(),

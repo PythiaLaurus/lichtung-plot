@@ -3371,7 +3371,38 @@ impl Plot<crate::kind::Regression> {
     }
 }
 
+impl Plot<crate::kind::Line> {
+    /// Set the dual-axis geometry template used between adjacent sorted observations.
+    ///
+    /// Without an explicit template the ordinary line keeps its straight projected
+    /// segment contract. Calling this method does not reorder or add observations.
+    pub fn connection(mut self, template: crate::plots::ConnectionTemplate) -> crate::Result<Self> {
+        self.description.line_connection = Some(Box::new(template));
+        Ok(self)
+    }
+
+    /// Borrow the declared dual-axis connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {
+        self.description.line_connection_spec()
+    }
+}
+
 impl Plot<crate::kind::LinePath> {
+    /// Set the dual-axis geometry template used between adjacent source-order observations.
+    ///
+    /// Without an explicit template the path keeps its straight projected segment
+    /// contract. Calling this method preserves source order and creates no observations.
+    pub fn connection(mut self, template: crate::plots::ConnectionTemplate) -> crate::Result<Self> {
+        self.description.line_connection = Some(Box::new(template));
+        Ok(self)
+    }
+
+    /// Borrow the declared dual-axis connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {
+        self.description.line_connection_spec()
+    }
     /// Select the complete-path color and legend policy.
     #[must_use]
     pub fn style(mut self, style: LinePathStyle) -> Self {

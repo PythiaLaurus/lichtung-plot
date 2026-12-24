@@ -81,6 +81,14 @@ current row positions rather than guessing original IDs.
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | Rectangle with separate row display labels; `records_from_data` binds categorical cell records instead. |
 | `Matrix::from_data(&frame, ["b", "a"])?.column_labels(["B", "A"])?` | Ordered scatter-matrix variables with independent display labels, not heatmap inference. |
 
+`Line::connection` and `LinePath::connection` forward the shared
+`plots::ConnectionTemplate`; for example
+`Line::from_data(&frame, "year", "rank")?.group("team")?.hue("team")?.connection(ConnectionTemplate::smoothstep())?`
+keeps each team's path and uses explicit smooth geometry between adjacent
+source rows. Explicit two-column templates use `ConnectionTemplate::new`.
+The adapter never reorders, drops or adds rows; sorting and source-order
+rules remain native.
+
 Empty, duplicate and missing selections fail at binding; selecting every column
 with `..` does not silently exclude metadata. Numeric discovery skips untyped
 Null columns, while an explicit numeric selection resolves them as all-null

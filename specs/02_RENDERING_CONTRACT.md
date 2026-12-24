@@ -289,13 +289,37 @@ multiple dimensions. Carry that key on the prepared route, its strokes,
 band and marker membership for editing, picking and frozen extraction.
 Neither color nor presentation order identifies a route.
 
-Ordinary Line and LinePath connect the actual projected vertices by
-straight screen segments, including on logarithmic axes. Retain the
-producer's break intersections and, for joint coordinates, its selected
-subdivision runs. Omit markers inside open breaks. A change of stroke
-width or paint batch is not a break. Consecutive fragments join only
-through a retained common vertex, even if an excursion into a break
-returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#path-labels)
+Ordinary Line and LinePath default to connecting the actual projected
+vertices by straight screen segments, including on logarithmic axes.
+When Line, LinePath or a line Element declares a `connection` template, each adjacent valid endpoint
+pair `P, Q` in a contiguous run of one group uses the template in
+declaration order. Each finite row `(u, v)` produces
+`(Px + u(Qx - Px), Py + v(Qy - Py))` in
+the original scientific coordinate space before axis scales, reversal or
+joint coordinates project it; the connection endpoints are retained, and
+smoothstep is the continuous `u in [0, 1]`, `v = 3u^2 - 2u^3` curve
+sampled adaptively against actual projected CSS curvature within the
+geometric tolerance and work budget. Built-in linear/hv/vh/mid templates
+and finite two-column templates share this kernel. Numeric automatic
+limits include extrapolated vertices from valid pairs within each group.
+A segment entirely removed by an open break contributes no endpoint pair
+to the picked line. A partially visible segment keeps both real endpoints.
+Temporal interpolation
+subtracts exact local endpoints before using the prepared temporal
+display divisor; categorical x uses the display path between actual slots
+rather than treating generated slot positions as time. Templates add no
+rows, markers, source keys or members: generated vertices and segments
+belong to the original group and endpoint pair. Line keeps its x-sorted
+contract; LinePath keeps source order and repeated x. Invalid explicit
+templates (missing column, non-finite or non-interpolable axis) report the
+row and axis and never silently become linear; complete precomputed paths
+are not re-templated. Gaps, group boundaries, facets and open breaks are
+never bridged. Retain the producer's break intersections and, for joint
+coordinates, its selected subdivision runs. Omit markers inside open
+breaks. A change of stroke width or paint batch is not a break.
+Consecutive fragments join only through a retained common vertex, even if
+an excursion into a break returns to the same display point. Clipping,
+member edits, picking, frozen paths and [path labels](05_LAYOUT_SYSTEM.md#path-labels)
 consume these same operands and connectivity, without another scientific
 preparation or projection callback.
 

@@ -782,6 +782,110 @@ column to y and use `Stat::rank(RankTies::Average)` with a `Layer` or
 either `LayerAdapter`. For ranks you have already computed, plot them
 directly as y on an ordinary grouped line.
 
+### Connect adjacent observations with a template
+
+By default, `line` sorts by x and `line_path` follows the input order.
+Both draw straight segments between projected observations. Choose
+`linear`, `hv`, `vh`, `mid` or `smoothstep` to interpolate before
+projection. `smoothstep` follows `v = 3u² − 2u³`, with adaptive
+subdivision to bound the error on screen.
+
+In a two-column template, `u` controls the x displacement and `v` controls
+the y displacement. Between `(0, 0)` and `(4, 8)`, `(.25, .75)` gives
+`(1, 6)`. Coefficients outside `[0, 1]` extrapolate; numeric axes include
+these vertices when computing automatic limits. Use finite values within
+the axis domain. An invalid coefficient is reported with its row and axis.
+
+The curve retains the original endpoints. Picking reports the original
+endpoint pairs, including their group, without creating observations for
+the new vertices. Gaps, group boundaries, facets and axis breaks separate
+the visible runs. Time interpolation uses exact local differences;
+categorical x positions use the distance between displayed slots.
+
+In Python, configure a line, a path, or an Element directly:
+
+```python
+from lichtung_plot import line_path
+
+plot = line_path(x=[0.0, 4.0], y=[0.0, 8.0]).connection([[0.25, 0.75]])
+assert plot.get_connection() == ((0.25, 0.75),)
+```
+
+In a rank chart, connect each team across periods and use color to show its division:
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import RankField as F, Stat
+
+path = Element.line(group=after_stat(F.GROUP), line_color=after_stat(DataRole.HUE),
+                    connection="smoothstep")
+layer = Layer([path], stat=Stat.rank(), x=[1, 1, 1, 2, 2, 2],
+              y=[10, 9, 8, 11, 8, 9], group=["A", "B", "C", "A", "B", "C"],
+              hue=["East", "East", "West", "East", "East", "West"])
+plot = Drawing(axes=("x", "y")).add(layer).y_reversed(True)
+```
+
+Core Rust uses the same geometry kernel:
+
+```rust
+use lichtung_plot::{plots::ConnectionTemplate, CategoryValues, NumericValues, Plot};
+
+let path = Plot::line_path(
+    NumericValues::new("x", [0., 4.]),
+    NumericValues::new("y", [0., 8.]),
+)
+.connection(ConnectionTemplate::new([[0.25, 0.75]])?)?
+.show_markers(false);
+path.render()?;
+
+let period = NumericValues::new("period", [1., 1., 2., 2.]);
+let rank = NumericValues::new("rank", [1., 2., 2., 1.]);
+let team = CategoryValues::new("team", ["A", "B", "A", "B"])?;
+let bump = Plot::line(period, rank)
+    .group(team.clone())
+    .hue(team)
+    .y_reversed(true)
+    .connection(ConnectionTemplate::smoothstep())?;
+bump.render()?;
+```
+
+Both Rust adapters forward the same setting:
+
+```rust
+use lichtung_plot_ndarray as nd;
+use lichtung_plot_polars as pl;
+use ndarray::array;
+use polars_core::prelude::df;
+
+let a = array![[0., 0.], [4., 8.]];
+let path = nd::LinePath::from_data(a.view(), 0, 1)?
+    .connection(nd::plots::ConnectionTemplate::new([[0.25, 0.75]])?)?;
+path.render()?;
+let source = array![[1., 1.], [1., 2.], [2., 2.], [2., 1.]];
+let team = array!["A", "B", "A", "B"];
+let bump = nd::Line::from_data(source.view(), 0, 1)?
+    .group(team.view())?
+    .hue(team.view())?
+    .y_reversed(true)
+    .connection(nd::plots::ConnectionTemplate::smoothstep())?;
+bump.render()?;
+
+let frame = df!("x" => [0., 4.], "y" => [0., 8.])?;
+let path = pl::LinePath::from_data(&frame, "x", "y")?
+    .connection(pl::plots::ConnectionTemplate::new([[0.25, 0.75]])?)?;
+path.render()?;
+let frame = df!("year" => [1., 1., 2., 2.], "rank" => [1., 2., 2., 1.],
+                "team" => ["A", "B", "A", "B"])?;
+let bump = pl::Line::from_data(&frame, "year", "rank")?
+    .group("team")?
+    .hue("team")?
+    .y_reversed(true)
+    .connection(pl::plots::ConnectionTemplate::smoothstep())?;
+bump.render()?;
+```
+
 ### Compare bin counts and density
 
 The first bin has one record and the second has three. Their masses are

@@ -59,6 +59,13 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Heatmap::new(view2)` or `records(x, y, fill)` | Explicit rectangle or categorical cell records; no implicit binning. |
 | `Matrix::new(view2)` | Columns are scatter-matrix variables, not heatmap cells; `column_labels` changes display metadata only. |
 
+`Line::connection` and `LinePath::connection` forward the shared
+`plots::ConnectionTemplate` used by the core, for example
+`Line::from_data(a.view(), 0, 1)?.connection(ConnectionTemplate::smoothstep())?`
+or an explicit `ConnectionTemplate::new([[0.25, 0.75]])?`. The adapter does
+not reorder, filter, or add rows; sorting and source-order contracts stay in
+the native renderer.
+
 Empty, duplicate and out-of-range selections fail at binding. `..` means all
 columns; when a homogeneous source needs numeric discovery, use the named
 methods such as `indexed_numeric_from_data`. An ndarray has one element type,

@@ -46,6 +46,7 @@ use crate::elements::{
 };
 use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
+use crate::plots::ConnectionTemplate;
 use crate::recipe::capture::{portable_key, Capture};
 use crate::recipe::codec::{
     array_items, choice, field, invalid, table, table_checked, Codec, Encode, TryEncode, Writer,
@@ -2374,13 +2375,16 @@ fn capture_element_body(
                 t.insert("y", vec_f64_encode(ys));
             }
         }
-        ElementKind::Line { x, y } => {
+        ElementKind::Line { x, y, connection } => {
             t.insert("kind", Value::from("line"));
             if let Some(xs) = x {
                 t.insert("x", vec_f64_encode(xs));
             }
             if let Some(ys) = y {
                 t.insert("y", vec_f64_encode(ys));
+            }
+            if let Some(connection) = connection {
+                t.insert("connection", connection.try_encode(None)?);
             }
         }
         ElementKind::Bracket { spec } => {
@@ -3293,6 +3297,9 @@ fn read_element_template(
             if matches!(k, "line_color" | "fill_color" | "point_color") {
                 return matches!(kind_str, "point" | "line" | "ribbon");
             }
+            if k == "connection" {
+                return kind_str == "line";
+            }
             if k == "text_position" {
                 return matches!(kind_str, "text" | "panel_tag") && allow_data_bindings;
             }
@@ -3412,6 +3419,11 @@ fn read_element_template(
         "line" => {
             let mut e = Element::line();
             e.kind = ElementKind::Line {
+                connection: t
+                    .get("connection")
+                    .map(|item| ConnectionTemplate::decode(item, None))
+                    .transpose()
+                    .map_err(|e| e.with_prefix(&format!("{path}.connection")))?,
                 x: t.get("x")
                     .filter(|v| !statistical::expression_like(v))
                     .map(|v| vec_f64_decode(v, "x"))
@@ -4677,6 +4689,7 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
             variant(
                 "line",
                 vec![
+                    ("connection", ctx.reference::<ConnectionTemplate>()),
                     ("x", grammar::any_of([num_arr.clone(), expression.clone()])),
                     ("y", grammar::any_of([num_arr.clone(), expression.clone()])),
                 ],

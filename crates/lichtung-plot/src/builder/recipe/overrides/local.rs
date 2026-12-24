@@ -207,6 +207,7 @@ pub(super) fn admits(kind: &str, field: &str) -> bool {
         "path" => matches!(kind, "path" | "polygon"),
         "width" | "height" => matches!(kind, "rect" | "image_asset"),
         "asset" | "rendering" => kind == "image_asset",
+        "connection" => kind == "line",
         "lower" | "upper" => kind == "ribbon",
         "text" => kind == "text",
         _ => APPEARANCE.iter().any(|f| f.name == field),

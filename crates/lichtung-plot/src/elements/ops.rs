@@ -1123,6 +1123,28 @@ pub(crate) fn authored_layer_data(
     crate::builder::data_access::authored_layer_data(layer, owner, host)
 }
 
+pub(crate) fn grouped_indices<K: Clone + Eq + std::hash::Hash>(
+    n: usize,
+    mask: Option<&[bool]>,
+    key_at: impl Fn(usize) -> Option<K>,
+) -> crate::Result<Vec<(Vec<usize>, Option<K>)>> {
+    let mut by_key = std::collections::HashMap::new();
+    let mut groups = Vec::new();
+    for i in 0..n {
+        crate::operation::check()?;
+        if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
+            continue;
+        }
+        let key = key_at(i);
+        let index = *by_key.entry(key.clone()).or_insert_with(|| {
+            groups.push((Vec::new(), key));
+            groups.len() - 1
+        });
+        groups[index].0.push(i);
+    }
+    Ok(groups)
+}
+
 // ── Resolved declaration node descriptor ─────────────────────────────────────
 
 #[derive(Clone)]
@@ -4359,7 +4381,13 @@ fn build_closed_primary_child(
                     .as_ref()
                     .and_then(LineWidthDeclaration::mapped)
                     .map(|(v, s)| (v.clone(), s.clone()));
-                Element::line()
+                let mut el = Element::line();
+                if let Some(connection) = desc.line_connection_spec() {
+                    el = el
+                        .connection(connection.clone())
+                        .map_err(|error| error.to_string())?;
+                }
+                el
             } else {
                 Element::point()
             };
@@ -4400,7 +4428,13 @@ fn build_closed_primary_child(
             l.hue.clone_from(&p.hue);
             l.group.clone_from(group);
             let el = if role == ElementRole::Line {
-                Element::line()
+                let mut el = Element::line();
+                if let Some(connection) = desc.line_connection_spec() {
+                    el = el
+                        .connection(connection.clone())
+                        .map_err(|error| error.to_string())?;
+                }
+                el
             } else {
                 Element::point()
             };

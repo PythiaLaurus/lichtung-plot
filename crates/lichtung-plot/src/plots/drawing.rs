@@ -76,7 +76,7 @@ pub(crate) fn declares_projection(
                 continue;
             }
             let (mut x, mut y) = (None, None);
-            layer.data_bounds(&mut x, &mut y)?;
+            layer.data_bounds([None; 2], &mut x, &mut y)?;
             for (side, (axis, bounds)) in [(AxisRef::X, x), (AxisRef::Y, y)].into_iter().enumerate()
             {
                 present[side] |= bounds.is_some();
@@ -129,7 +129,11 @@ pub(crate) fn prepare(
                     entry.slot,
                     layer,
                 ) {
-                    layer.data_bounds(&mut x_acc, &mut y_acc)?;
+                    layer.data_bounds(
+                        inputs.map(|input| Some(&input.spec.scale)),
+                        &mut x_acc,
+                        &mut y_acc,
+                    )?;
                     layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
                         if include_bounds
                             && matches!(

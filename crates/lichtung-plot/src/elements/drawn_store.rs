@@ -342,6 +342,7 @@ pub(crate) struct MemberSpanRecorder {
     groups: PaletteInterner<GroupKey>,
     members: PaletteInterner<MemberKey>,
     pub(crate) hidden_members: Vec<HiddenMember>,
+    pub(crate) connections: HashMap<Option<GroupKey>, super::picking::ConnectionMembers>,
 }
 
 impl MemberSpanRecorder {

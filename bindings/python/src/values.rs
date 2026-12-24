@@ -5,6 +5,7 @@ pub(crate) mod bins;
 pub(crate) mod color_scales;
 pub(crate) mod component;
 pub(crate) mod composition;
+pub(crate) mod connection;
 pub(crate) mod cvd;
 pub(crate) mod data;
 pub(crate) mod distribution;

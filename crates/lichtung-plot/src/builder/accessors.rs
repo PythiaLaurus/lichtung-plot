@@ -1614,6 +1614,10 @@ impl PlotDescription {
         self.line_path_style
     }
 
+    pub(crate) fn line_connection_spec(&self) -> Option<&crate::plots::ConnectionTemplate> {
+        self.line_connection.as_deref()
+    }
+
     /// Configured original-observation overlay.
     #[must_use]
     pub(crate) const fn raw_overlay_spec(&self) -> RawOverlay {

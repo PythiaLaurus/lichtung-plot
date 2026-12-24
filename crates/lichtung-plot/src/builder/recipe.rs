@@ -5,6 +5,7 @@ use toml_edit::{InlineTable, Item, Value};
 use crate::{
     elements::LayerKey,
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
+    plots::ConnectionTemplate,
     recipe::{
         capture::Capture,
         codec::{
@@ -92,6 +93,87 @@ impl Codec for Kernel {
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
+impl Encode for ConnectionTemplate {
+    fn encode(&self) -> Value {
+        if let Some(name) = self.name() {
+            return Value::from(name);
+        }
+        let mut rows = toml_edit::Array::new();
+        for row in self.columns().expect("explicit template columns") {
+            let mut pair = toml_edit::Array::new();
+            pair.push(row[0]);
+            pair.push(row[1]);
+            rows.push(Value::from(pair));
+        }
+        Value::from(rows)
+    }
+}
+impl Codec for ConnectionTemplate {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::choices(&["linear", "hv", "vh", "mid", "smoothstep"]),
+            serde_json::json!({
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"type": "number"}
+                }
+            }),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(name) = item.as_str() {
+            return name.parse();
+        }
+        let array = item.as_array().ok_or_else(|| {
+            invalid(
+                "connection must be a named template or an explicit array of [u, v] coefficient rows",
+            )
+        })?;
+        let mut columns = Vec::new();
+        columns
+            .try_reserve(array.len())
+            .map_err(|error| invalid(format!("connection template allocation failed: {error}")))?;
+        for (row, entry) in array.iter().enumerate() {
+            let cells = entry.as_array().ok_or_else(|| {
+                invalid(format!(
+                    "connection template row {row}, x-axis and y-axis: expected a two-column [u, v] coefficient row"
+                ))
+            })?;
+            if cells.len() != 2 {
+                let axis = match cells.len() {
+                    0 => "x-axis and y-axis columns are missing",
+                    1 => "y-axis column is missing",
+                    _ => "extra column beyond the x-axis and y-axis columns",
+                };
+                return Err(invalid(format!(
+                    "connection template row {row}: {axis}; expected exactly two finite coefficients"
+                )));
+            }
+            let mut pair = [0.0_f64; 2];
+            for (index, (axis, value)) in ["x", "y"].into_iter().zip(pair.iter_mut()).enumerate() {
+                let cell = cells.get(index).expect("checked two columns");
+                let parsed = f64::decode(&Item::Value(cell.clone()), None).map_err(|error| {
+                    invalid(format!(
+                        "connection template row {row}, {axis}-axis: {error}"
+                    ))
+                })?;
+                if !parsed.is_finite() {
+                    return Err(invalid(format!(
+                        "connection template row {row}, {axis}-axis: expected a finite coefficient"
+                    )));
+                }
+                *value = parsed;
+            }
+            columns.push(pair);
+        }
+        ConnectionTemplate::new(columns)
+    }
+}
 choice!(RawOverlay {Hidden=>"hidden",Points=>"points",Jittered=>"jittered"});
 choice!(LegendComposition {Combined=>"combined",Separate=>"separate"});
 choice!(ValueSort {Ascending=>"ascending",Descending=>"descending"});
@@ -553,6 +635,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
     grammar::optional::<LinePathStyle>("line_path_style"),
+    grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<bool>("interaction_connectors"),
     grammar::optional::<bool>("point_outline_visible"),
     grammar::optional::<LegendPolicy>("legend"),
@@ -851,6 +934,7 @@ impl Blueprint {
         let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
         let regression_band = field(fields, "regression_band", Some(RegressionBand::default()))?;
         let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+        let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let interaction_connectors = fields
             .get("interaction_connectors")
             .map(|value| bool::decode(value, None))
@@ -1047,6 +1131,7 @@ impl Blueprint {
                 description.raw_overlay = raw_overlay;
                 description.regression_band = regression_band;
                 description.line_path_style = line_path_style;
+                description.line_connection = connection.map(Box::new);
                 description.interaction_connectors = interaction_connectors;
                 description.legend_composition = legend_composition;
                 matrix_numbers::install(description, matrix_tick_formats)?;
@@ -2175,6 +2260,9 @@ impl PlotDescription {
             &self.line_path_style,
             &LinePathStyle::default(),
         );
+        if let Some(connection) = &self.line_connection {
+            fields.insert("connection", connection.encode());
+        }
         authored(
             &mut fields,
             "legend_composition",

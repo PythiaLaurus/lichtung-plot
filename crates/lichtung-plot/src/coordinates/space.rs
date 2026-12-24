@@ -546,7 +546,7 @@ impl Transform2D {
                 return None;
             }
         }
-        let mut css = match &self.kind {
+        let css = match &self.kind {
             TransformKind::Space(CoordSpace::Data) => {
                 frame.project_data_css(p, self.x_axis.as_ref(), self.y_axis.as_ref())?
             }
@@ -583,6 +583,14 @@ impl Transform2D {
                 (rx, ry)
             }
         };
+        self.finish_css(css, frame)
+    }
+
+    pub(crate) fn finish_css(
+        &self,
+        mut css: (f64, f64),
+        frame: &FrameContext<'_>,
+    ) -> Option<(f64, f64)> {
         for a in &self.after {
             css = a.apply(css);
         }

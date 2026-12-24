@@ -79,6 +79,92 @@ impl PickedPart {
     }
 }
 
+/// A path remains a single paint and pick owner. Its scientific parts are
+/// adjacent observations, independent of stroke batching and tessellation.
+#[derive(Debug)]
+pub(crate) struct ConnectionMembers {
+    rows: Option<SourceRows>,
+    members: Option<crate::data::SourceMembers>,
+    parts: Vec<PickedPart>,
+}
+
+impl ConnectionMembers {
+    pub(crate) fn new(
+        pairs: impl IntoIterator<Item = [usize; 2]>,
+        group: Option<&crate::data::GroupKey>,
+        ids: Option<&SourceRows>,
+        domain: Option<&crate::stats::results::MappedDomain>,
+        original_slot: impl Fn(usize) -> usize,
+    ) -> Result<Self> {
+        use crate::data::source::{collect_source, push_source};
+        let keys = domain.and_then(|d| d.info().keys());
+        let key = |row| {
+            keys.and_then(|column| column.get(row).flatten())
+                .cloned()
+                .unwrap_or_else(|| {
+                    ids.and_then(|ids| ids.get(row))
+                        .unwrap_or_else(|| original_slot(row))
+                        .into()
+                })
+        };
+        let mut slots = Vec::new();
+        let mut parts = Vec::new();
+        for [a, b] in pairs {
+            crate::operation::check()?;
+            if slots.last() != Some(&a) {
+                push_source(&mut slots, a)?;
+            }
+            push_source(&mut slots, b)?;
+            let mut segment = MemberKey::segment(key(a), key(b))?;
+            if let Some(group) = group {
+                segment = segment.group(group.clone());
+            }
+            push_source(
+                &mut parts,
+                PickedPart {
+                    kind: GeometryKind::Segment,
+                    member_key: Some(segment),
+                    axis: None,
+                    side: None,
+                    ink_bounds: None,
+                    visible_bounds: None,
+                },
+            )?;
+        }
+        let members = if let Some(domain) = domain {
+            let cells = collect_source(slots.iter().map(|&slot| domain.members(slot)))?;
+            crate::data::SourceMembers::concatenate(&cells)?
+        } else {
+            None
+        };
+        let rows = if let Some(relation) = &members {
+            relation.aligned_row_ids()?
+        } else if let Some(ids) = ids {
+            let rows = collect_source(slots.iter().map(|&slot| {
+                ids.get(slot)
+                    .ok_or_else(|| Error::Render("connection endpoint outside source rows".into()))
+            }))?;
+            match SourceRows::index(rows)? {
+                crate::values::RowIndex::Unique(rows) => Some(rows),
+                crate::values::RowIndex::Duplicate(_) => None,
+            }
+        } else {
+            None
+        };
+        Ok(Self {
+            rows,
+            members,
+            parts,
+        })
+    }
+
+    pub(crate) fn attach(&self, element: &mut PickedElement) {
+        element.parts.clone_from(&self.parts);
+        element.source_rows.clone_from(&self.rows);
+        element.source_members.clone_from(&self.members);
+    }
+}
+
 /// One owned semantic record captured inside a [`PickFrame`].
 #[derive(Debug, Clone)]
 pub struct PickedElement {

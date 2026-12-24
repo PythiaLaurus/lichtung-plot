@@ -9,6 +9,7 @@ use crate::{
     alpha::{AlphaInputs, AlphaTarget},
     input::PlotInput,
     kind::{Capability, Marker},
+    plots::ConnectionTemplate,
     recipe::{
         codec::{field, invalid, table, Codec, Encode, TryEncode},
         figure::plot_kind,
@@ -64,6 +65,7 @@ const FIELDS: &[&str] = &[
     "added_layers",
     "raw_overlay",
     "line_path_style",
+    "connection",
     "interaction_connectors",
     "legend",
     "legend_content",
@@ -156,6 +158,9 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &description.line_path_style,
         &LinePathStyle::default(),
     );
+    if let Some(connection) = &description.line_connection {
+        fields.insert("connection", connection.encode());
+    }
     if let Some(value) = description.interaction_connectors {
         fields.insert("interaction_connectors", value.encode());
     }
@@ -627,6 +632,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .transpose()?;
     let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
     let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+    let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
     let interaction_connectors = fields
         .get("interaction_connectors")
         .map(|item| bool::decode(item, None))
@@ -671,6 +677,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         v04_style(description)?;
         description.raw_overlay = raw_overlay;
         description.line_path_style = line_path_style;
+        description.line_connection = connection.map(Box::new);
         description.interaction_connectors = interaction_connectors;
         description.legend_composition = legend_composition;
         description.significance_mark_style = significance;
@@ -1008,6 +1015,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "panel_themes",
             "raw_overlay",
             "line_path_style",
+            "connection",
             "interaction_connectors",
             "legend",
             "legend_composition",

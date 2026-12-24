@@ -4833,6 +4833,25 @@ owner_api! {
         })
     }
 
+    fn connection(slf: &Bound<'_, Self>, connection: &Bound<'_, PyAny>) -> PyResult<()> {
+        let template = crate::values::connection::extract(connection)?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Line, LinePath], plot => plot.connection(template.clone()))
+        })
+    }
+
+    fn get_connection(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let declared = match native.as_ref() {
+            NativePlot::Line(config) => config.native.get_connection(),
+            NativePlot::LinePath(config) => config.native.get_connection(),
+            _ => None,
+        };
+        declared
+            .map(|template| crate::values::connection::to_object(py, template))
+            .transpose()
+    }
+
     fn x_scale(slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>) -> PyResult<()> {
         let (scale, roots) = extract_axis_scale(slf.py(), scale)?;
         Self::update_callback(slf, move |native| {

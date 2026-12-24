@@ -51,6 +51,12 @@
 | `Heatmap::new(view2)` 或 `records(x, y, fill)` | 明确表示矩形或分类坐标的单元格记录，不隐式分箱。 |
 | `Matrix::new(view2)` | 列是散点矩阵变量，不是热图单元；`column_labels` 只改变显示文字。 |
 
+`Line::connection` 与 `LinePath::connection` 转发核心共用的
+`plots::ConnectionTemplate`，例如
+`Line::from_data(a.view(), 0, 1)?.connection(ConnectionTemplate::smoothstep())?`
+或显式 `ConnectionTemplate::new([[0.25, 0.75]])?`。适配器不重排、筛选或增加行；
+排序与原序合同仍由原生渲染器负责。
+
 空选择、重复选择和越界选择会在绑定时报错。`..` 表示全部列；同质数组源需要
 自动发现数值列时，请使用 `indexed_numeric_from_data` 这类具名方法。单个
 ndarray 只有一种元素类型，所以数值列不会自动变成分类色；请为 `.hue(...)`、

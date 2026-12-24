@@ -73,6 +73,7 @@ pub(crate) struct PrimaryMarkTag {
     /// A selected text occurrence, bound by observation or scientific member.
     label: bool,
     connector: Option<usize>,
+    connection_members: Option<Arc<super::picking::ConnectionMembers>>,
     pub(crate) row_slot: Option<usize>,
     pub(crate) row_id: Option<usize>,
     /// Original IDs contributing to an aggregate, distinct from a single row selection.
@@ -249,6 +250,7 @@ impl PrimaryMarkTag {
             side: None,
             label: false,
             connector: None,
+            connection_members: None,
             row_slot: None,
             row_id: None,
             member_rows: None,
@@ -291,7 +293,12 @@ impl PrimaryMarkTag {
     }
 
     #[must_use]
-    pub(crate) const fn with_connector(mut self, index: usize) -> Self {
+    pub(crate) fn with_connector(
+        mut self,
+        index: usize,
+        members: Option<&Arc<super::picking::ConnectionMembers>>,
+    ) -> Self {
+        self.connection_members = members.cloned();
         self.connector = Some(index);
         self
     }
@@ -325,6 +332,7 @@ impl PrimaryMarkTag {
             side: None,
             label: false,
             connector: None,
+            connection_members: None,
             row_slot: None,
             row_id: None,
             member_rows: None,
@@ -345,6 +353,7 @@ impl PrimaryMarkTag {
             side: None,
             label: false,
             connector: None,
+            connection_members: None,
             row_slot: None,
             row_id: None,
             member_rows: None,
@@ -1457,7 +1466,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         } else {
             resolve_exact_tag_data_position(self.source, tag.row_slot, tag.data_pos.as_ref())
         };
-        let el = PickedElement {
+        let mut el = PickedElement {
             placement_index: None,
             frame_id: FrameId::new(),
             panel: panel.clone(),
@@ -1475,6 +1484,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             visible_bounds: None,
             parts: Vec::new(),
         };
+        if let Some(members) = &tag.connection_members {
+            members.attach(&mut el);
+        }
         let owner_id = if self.ctx.is_overlay() {
             pick_arc.lock().ok()?.register_authored_owner(&panel, el)?
         } else {

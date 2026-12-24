@@ -684,6 +684,105 @@ Rust 导入 `lichtung_plot::elements::LineGrouping` 后可写
 两种 `LayerAdapter` 上将分数列绑定到 y，用 `Stat::rank(RankTies::Average)`
 计算名次。若手中已有名次，直接将它作为普通分组折线的 y 即可。
 
+### 用模板连接相邻观测
+
+默认情况下，`line` 按 x 排序，`line_path` 保留输入顺序，二者都在投影后直连。
+选用 `linear`、`hv`、`vh`、`mid` 或 `smoothstep` 可在投影前插值。
+`smoothstep` 沿 `v = 3u² − 2u³` 连接，按屏幕上的误差自适应细分。
+
+双列模板中，`u` 控制 x 方向的位移，`v` 控制 y 方向的位移。例如从 `(0, 0)`
+到 `(4, 8)`，`(.25, .75)` 给出 `(1, 6)`。系数超出 `[0, 1]` 时会外推，
+数值轴自动定界时会纳入外推顶点。系数必须有限，生成的坐标必须满足轴的定义域。
+系数错误会标出所在行和轴。
+
+曲线保留原端点，拾取时可读回原端点对及所属组，生成的顶点不增加观测。
+缺失值、组界、分面和断轴会将可见路径分开。时间插值采用精确的局部差值，
+分类 x 轴则按实际显示的槽位间距连接。
+
+Python 可直接在线、路径或 Element 上设置：
+
+```python
+from lichtung_plot import line_path
+
+plot = line_path(x=[0.0, 4.0], y=[0.0, 8.0]).connection([[0.25, 0.75]])
+assert plot.get_connection() == ((0.25, 0.75),)
+```
+
+在位次图中，按队伍连接各期的名次，用颜色区分赛区：
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import RankField as F, Stat
+
+path = Element.line(group=after_stat(F.GROUP), line_color=after_stat(DataRole.HUE),
+                    connection="smoothstep")
+layer = Layer([path], stat=Stat.rank(), x=[1, 1, 1, 2, 2, 2],
+              y=[10, 9, 8, 11, 8, 9], group=["A", "B", "C", "A", "B", "C"],
+              hue=["East", "East", "West", "East", "East", "West"])
+plot = Drawing(axes=("x", "y")).add(layer).y_reversed(True)
+```
+
+核心 Rust 共用同一几何内核：
+
+```rust
+use lichtung_plot::{plots::ConnectionTemplate, CategoryValues, NumericValues, Plot};
+
+let path = Plot::line_path(
+    NumericValues::new("x", [0., 4.]),
+    NumericValues::new("y", [0., 8.]),
+)
+.connection(ConnectionTemplate::new([[0.25, 0.75]])?)?
+.show_markers(false);
+path.render()?;
+
+let period = NumericValues::new("period", [1., 1., 2., 2.]);
+let rank = NumericValues::new("rank", [1., 2., 2., 1.]);
+let team = CategoryValues::new("team", ["A", "B", "A", "B"])?;
+let bump = Plot::line(period, rank)
+    .group(team.clone())
+    .hue(team)
+    .y_reversed(true)
+    .connection(ConnectionTemplate::smoothstep())?;
+bump.render()?;
+```
+
+两个 Rust 适配器同样转发该设置：
+
+```rust
+use lichtung_plot_ndarray as nd;
+use lichtung_plot_polars as pl;
+use ndarray::array;
+use polars_core::prelude::df;
+
+let a = array![[0., 0.], [4., 8.]];
+let path = nd::LinePath::from_data(a.view(), 0, 1)?
+    .connection(nd::plots::ConnectionTemplate::new([[0.25, 0.75]])?)?;
+path.render()?;
+let source = array![[1., 1.], [1., 2.], [2., 2.], [2., 1.]];
+let team = array!["A", "B", "A", "B"];
+let bump = nd::Line::from_data(source.view(), 0, 1)?
+    .group(team.view())?
+    .hue(team.view())?
+    .y_reversed(true)
+    .connection(nd::plots::ConnectionTemplate::smoothstep())?;
+bump.render()?;
+
+let frame = df!("x" => [0., 4.], "y" => [0., 8.])?;
+let path = pl::LinePath::from_data(&frame, "x", "y")?
+    .connection(pl::plots::ConnectionTemplate::new([[0.25, 0.75]])?)?;
+path.render()?;
+let frame = df!("year" => [1., 1., 2., 2.], "rank" => [1., 2., 2., 1.],
+                "team" => ["A", "B", "A", "B"])?;
+let bump = pl::Line::from_data(&frame, "year", "rank")?
+    .group("team")?
+    .hue("team")?
+    .y_reversed(true)
+    .connection(pl::plots::ConnectionTemplate::smoothstep())?;
+bump.render()?;
+```
+
 ### 比较分箱计数与密度
 
 第一箱有一条记录，第二箱有三条，质量分别是 2 和 4。第二箱的宽度

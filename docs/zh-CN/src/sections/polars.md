@@ -72,6 +72,12 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | 矩形数据加上独立的行显示标签；`records_from_data` 则绑定分类坐标的单元格记录。 |
 | `Matrix::from_data(&frame, ["b", "a"])?.column_labels(["B", "A"])?` | 有序散点矩阵变量及独立显示标签，不从矩形数据推断热图。 |
 
+`Line::connection` 与 `LinePath::connection` 转发核心共用的
+`plots::ConnectionTemplate`；例如
+`Line::from_data(&frame, "year", "rank")?.group("team")?.hue("team")?.connection(ConnectionTemplate::smoothstep())?`
+保留各组路径，并在相邻原记录之间按显式平滑模板连接。显式双列模板使用
+`ConnectionTemplate::new`。适配器不重排、丢弃或增加行，排序和原序规则由原生核心负责。
+
 空选择、重复选择和缺失列在绑定时报错；用 `..` 选择全部字段不会悄悄跳过元数据。
 自动发现数值列时跳过未指定类型的 Null 列，显式按数值选择时则把它读成全空值。
 源字段名始终代表数据本身；直接集合中的条目按局部位置区分，提供的名称只作为显示

@@ -171,6 +171,11 @@ _SizeEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | No
 _WidthEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | None], WidthScale] | None
 _TransformEdit: TypeAlias = Transform2D | Literal["data", "panel", "figure"] | None
 _ClipEdit: TypeAlias = DataClip | Literal["panel", "visible"] | None
+_ConnectionNamed: TypeAlias = Literal["linear", "hv", "vh", "mid", "smoothstep"]
+_ConnectionInput: TypeAlias = _ConnectionNamed | Sequence[Sequence[float]]
+_ConnectionReadback: TypeAlias = (
+    _ConnectionNamed | tuple[tuple[float, float], ...] | None
+)
 
 
 def _pack_edits(entries: Sequence[tuple[str, object]]) -> dict[str, object]:
@@ -3580,6 +3585,13 @@ class Line(
         self._owner.line_width_label(label)
         return self
 
+    def connection(self, connection: _ConnectionInput) -> Line:
+        self._owner.connection(connection)
+        return self
+
+    def get_connection(self) -> _ConnectionReadback:
+        return self._owner.get_connection()
+
     def line_width_label_format(self, format: _NumericFormatInput | None) -> Line:
         """Set or clear numeric formatting on line-width legend labels.
 
@@ -3700,6 +3712,13 @@ class LinePath(
     def style(self, style: Literal["neutral", "hue"]) -> LinePath:
         self._owner.style(style)
         return self
+
+    def connection(self, connection: _ConnectionInput) -> LinePath:
+        self._owner.connection(connection)
+        return self
+
+    def get_connection(self) -> _ConnectionReadback:
+        return self._owner.get_connection()
 
 
 class Interaction(

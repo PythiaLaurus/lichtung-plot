@@ -1250,6 +1250,8 @@ pub enum ElementKind {
         x: Option<Vec<f64>>,
         /// Optional inline `y` coordinates.
         y: Option<Vec<f64>>,
+        /// Optional dual-axis template for adjacent bound layer vertices.
+        connection: Option<crate::plots::ConnectionTemplate>,
     },
     /// Directed pair with a screen-space bracket.
     Bracket {
@@ -1783,7 +1785,33 @@ impl Element {
     /// Unbound open polyline template (reads `x`/`y` from its owning `Layer`).
     #[must_use]
     pub fn line() -> Self {
-        Self::new(ElementKind::Line { x: None, y: None })
+        Self::new(ElementKind::Line {
+            x: None,
+            y: None,
+            connection: None,
+        })
+    }
+
+    /// Set the dual-axis connection template for this line element.
+    ///
+    /// The template applies to adjacent retained layer endpoints; a complete
+    /// inline `line_xy` path is not re-templated. Non-line elements reject the
+    /// declaration.
+    pub fn connection(mut self, template: crate::plots::ConnectionTemplate) -> Result<Self> {
+        let ElementKind::Line { connection, .. } = &mut self.kind else {
+            return Err(Error::Data("connection requires a line element".into()));
+        };
+        *connection = Some(template);
+        Ok(self)
+    }
+
+    /// Borrow the declared line connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {
+        match &self.kind {
+            ElementKind::Line { connection, .. } => connection.as_ref(),
+            _ => None,
+        }
     }
 
     /// Open polyline with explicit `(x, y)` vertices.
@@ -1806,6 +1834,7 @@ impl Element {
         Ok(Self::new(ElementKind::Line {
             x: Some(xv),
             y: Some(yv),
+            connection: None,
         }))
     }
 
@@ -3132,6 +3161,7 @@ impl Element {
             ElementKind::Line {
                 x: Some(xv),
                 y: Some(yv),
+                ..
             } => {
                 let path = Path2D::from_points(
                     xv.iter()
@@ -3450,10 +3480,21 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
         (ElementKind::Bracket { spec: a }, ElementKind::Bracket { spec: b }) => a == b,
         (ElementKind::Connector { spec: a }, ElementKind::Connector { spec: b }) => a == b,
         (ElementKind::Guide { guide: a }, ElementKind::Guide { guide: b }) => a == b,
-        (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 })
-        | (ElementKind::Line { x: x1, y: y1 }, ElementKind::Line { x: x2, y: y2 }) => {
+        (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 }) => {
             opt_vec_eq(x1, x2) && opt_vec_eq(y1, y2)
         }
+        (
+            ElementKind::Line {
+                x: x1,
+                y: y1,
+                connection: c1,
+            },
+            ElementKind::Line {
+                x: x2,
+                y: y2,
+                connection: c2,
+            },
+        ) => opt_vec_eq(x1, x2) && opt_vec_eq(y1, y2) && c1 == c2,
         (
             ElementKind::Segment {
                 x0: a1,
@@ -3666,6 +3707,9 @@ fn axis_values_eq(a: &AxisValues, b: &AxisValues) -> bool {
 /// `lower`, `upper`, `text`, `arc_stop`/`arc_sweep`, aesthetic channels) (`01`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredLayer {
+    // Regional factories exchange the bound columns at acquisition. Interpolation
+    // parameters still refer to the original logical predictor and response.
+    pub(crate) axis_order: crate::builder::AxisOrder,
     pub(crate) stat: Option<crate::stats::Stat>,
     // Present only on a transient projection. Retains the actual output
     // domain for picking and translates edits to representative input rows.
@@ -3791,6 +3835,7 @@ impl AuthoredLayer {
 
     pub(crate) fn new(elements: Vec<Element>) -> Self {
         Self {
+            axis_order: crate::builder::AxisOrder::Direct,
             stat: None,
             mapped_result: None,
             paint_columns: std::collections::HashMap::new(),
@@ -3843,6 +3888,7 @@ impl AuthoredLayer {
     /// sibling tree or its attachment. Even a cold read must not clone it.
     pub(crate) fn closed_bindings(&self) -> Self {
         Self {
+            axis_order: self.axis_order,
             stat: self.stat.clone(),
             mapped_result: self.mapped_result.clone(),
             paint_columns: self.paint_columns.clone(),
@@ -4321,6 +4367,7 @@ impl AuthoredLayer {
     /// Accumulate finite numeric `(x, y)` data bounds contributed by this layer.
     pub(crate) fn data_bounds(
         &self,
+        scales: [Option<&crate::coordinates::AxisScale>; 2],
         x_acc: &mut Option<(f64, f64)>,
         y_acc: &mut Option<(f64, f64)>,
     ) -> Result<()> {
@@ -4328,10 +4375,10 @@ impl AuthoredLayer {
             return Ok(());
         }
         if self.domain_use.includes_x() {
-            self.axis_numeric_bounds_for_axis(true, Some(&AxisRef::X), None, x_acc)?;
+            self.axis_numeric_bounds_for_axis(true, Some(&AxisRef::X), None, scales[0], x_acc)?;
         }
         if self.domain_use.includes_y() {
-            self.axis_numeric_bounds_for_axis(false, Some(&AxisRef::Y), None, y_acc)?;
+            self.axis_numeric_bounds_for_axis(false, Some(&AxisRef::Y), None, scales[1], y_acc)?;
         }
         Ok(())
     }
@@ -4343,6 +4390,7 @@ impl AuthoredLayer {
         horizontal: bool,
         target_axis: Option<&AxisRef>,
         row_mask: Option<&[bool]>,
+        scale: Option<&crate::coordinates::AxisScale>,
         acc: &mut Option<(f64, f64)>,
     ) -> Result<()> {
         let row_mask = row_mask.or(self.overlay_row_mask.as_deref());
@@ -4386,6 +4434,21 @@ impl AuthoredLayer {
         self.visit_axis_leaves(horizontal, target_axis, true, |el, include| {
             if include {
                 extend_element_bounds(el, horizontal, row_mask, acc);
+                if let ElementKind::Line {
+                    x: None,
+                    y: None,
+                    connection: Some(template),
+                } = &el.kind
+                {
+                    super::ops::polyline::extend_connection(
+                        self,
+                        template,
+                        horizontal,
+                        row_mask,
+                        scale,
+                        |v| include_bound(acc, v),
+                    )?;
+                }
             }
             Ok(())
         })
@@ -4429,7 +4492,7 @@ fn extend_element_bounds(
         }
     };
     match &el.kind {
-        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+        ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
             series(if horizontal { x } else { y });
         }
         ElementKind::Guide { guide } => {

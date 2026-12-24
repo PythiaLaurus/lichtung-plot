@@ -718,6 +718,50 @@ impl Projection {
         }
     }
 
+    /// Fit across a removed strip with the same pixel scale as the retained
+    /// pieces. The continuous ordinate is for curvature only. Compute the
+    /// drawable ordinate from the same scale evaluation, if it survives.
+    pub(crate) fn connection_axis(
+        &self,
+        side: AxisSide,
+        value: f64,
+    ) -> crate::Result<(f64, Option<f64>)> {
+        let axis = self.native_axis(side);
+        let value = self.remap_axis_value(axis.slot, value)?;
+        let mapping = self.axis_mapping(side);
+        let scaled = mapping
+            .scale
+            .forward(value)
+            .map_err(|e| e.with_prefix(axis.name))?;
+        let actual = mapping.project_scaled(
+            scaled,
+            axis.start,
+            axis.end,
+            self.category_counts[axis.slot],
+        );
+        let continuous = match mapping.map {
+            Some(map) => {
+                let span = (axis.end - axis.start) / map.visible_span();
+                (scaled - mapping.scaled_range.0) * if mapping.reversed { -span } else { span }
+            }
+            None => actual,
+        };
+        let visible = if mapping.in_break(value) {
+            None
+        } else if actual.is_finite() {
+            Some(actual)
+        } else {
+            return Err(crate::Error::Data(
+                format!(
+                    "{} coordinate {value} cannot be projected into the panel domain",
+                    axis.name
+                )
+                .into(),
+            ));
+        };
+        Ok((continuous, visible))
+    }
+
     pub(crate) fn x_reversed(&self) -> bool {
         self.transforms.as_ref().is_some_and(|t| t.x_reversed)
     }
@@ -1096,8 +1140,14 @@ impl Projection {
                 format!("y-axis coordinate {y} lies inside an open axis break").into(),
             ));
         }
-        let sx = t.x_scale.forward(x)?;
-        let sy = t.y_scale.forward(y)?;
+        let sx = t
+            .x_scale
+            .forward(x)
+            .map_err(|err| err.with_prefix("x-axis"))?;
+        let sy = t
+            .y_scale
+            .forward(y)
+            .map_err(|err| err.with_prefix("y-axis"))?;
         let [cx, cy] = coords.forward([sx, sy])?;
         self.project_plane_point(cx, cy)
             .filter(|(px, py)| px.is_finite() && py.is_finite())
@@ -1554,7 +1604,10 @@ impl AxisMapping<'_> {
                 format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
             ));
         }
-        let scaled = self.scale.forward(value)?;
+        let scaled = self
+            .scale
+            .forward(value)
+            .map_err(|error| error.with_prefix(axis_name))?;
         let px = self.project_scaled(scaled, start, end, categories);
         if !px.is_finite() {
             return Err(crate::Error::Data(

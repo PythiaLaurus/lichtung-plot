@@ -110,6 +110,7 @@ impl PlotDescription {
                     side == 0,
                     Some(&owner),
                     mask.as_deref(),
+                    None,
                     &mut bounds,
                 )?;
             }

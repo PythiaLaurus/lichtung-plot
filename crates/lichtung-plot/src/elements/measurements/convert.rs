@@ -370,7 +370,7 @@ impl Plan<'_> {
             }
         }
         match kind {
-            Kind::Point { x, y } | Kind::Line { x, y } => {
+            Kind::Point { x, y } | Kind::Line { x, y, .. } => {
                 vector(at[0].as_ref(), x)?;
                 vector(at[1].as_ref(), y)?;
             }

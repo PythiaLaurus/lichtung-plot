@@ -616,9 +616,10 @@ impl Element {
 
     fn required_roles(&self) -> Result<&'static [DataRole]> {
         match &self.kind {
-            ElementKind::Point { x: None, y: None } | ElementKind::Line { x: None, y: None } => {
-                Ok(&[DataRole::X, DataRole::Y])
-            }
+            ElementKind::Point { x: None, y: None }
+            | ElementKind::Line {
+                x: None, y: None, ..
+            } => Ok(&[DataRole::X, DataRole::Y]),
             ElementKind::Ribbon {
                 x: None,
                 lower: None,

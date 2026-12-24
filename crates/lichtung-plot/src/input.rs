@@ -178,6 +178,17 @@ pub enum AxisValues {
     Duration(crate::data::DurationValues),
 }
 
+pub(crate) fn axis_value_present(values: &AxisValues, index: usize) -> bool {
+    match values {
+        AxisValues::Numeric(v) => v.get(index).flatten().is_some_and(f64::is_finite),
+        AxisValues::Category(v) => v.get(index).flatten().is_some(),
+        AxisValues::Keys(v) => v.get(index).flatten().is_some(),
+        AxisValues::Date(v) => v.get(index).flatten().is_some(),
+        AxisValues::Instant(v) => v.get(index).flatten().is_some(),
+        AxisValues::Duration(v) => v.get(index).flatten().is_some(),
+    }
+}
+
 impl AxisValues {
     pub(crate) const fn as_numeric(&self) -> Option<&NumericValues> {
         match self {

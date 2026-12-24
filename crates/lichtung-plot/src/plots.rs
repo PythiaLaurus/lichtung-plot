@@ -2,6 +2,8 @@
 
 pub(crate) mod bar;
 pub(crate) mod bar_data;
+pub(crate) mod connection;
+pub use connection::ConnectionTemplate;
 pub(crate) mod beeswarm;
 pub(crate) mod boxplot;
 pub(crate) mod categorical_distribution;

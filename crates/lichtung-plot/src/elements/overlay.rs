@@ -1565,6 +1565,7 @@ pub(crate) fn independent_secondary_bounds(
                                 horizontal,
                                 Some(&target),
                                 None,
+                                None,
                                 &mut acc,
                             )?;
                         }
@@ -1576,6 +1577,7 @@ pub(crate) fn independent_secondary_bounds(
                     horizontal,
                     Some(&target),
                     row_mask.as_deref(),
+                    None,
                     &mut acc,
                 )?;
             }

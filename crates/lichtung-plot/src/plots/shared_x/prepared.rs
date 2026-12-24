@@ -2235,7 +2235,18 @@ fn collect_added_layer_numeric_bounds(
                     layer,
                 ) {
                     let row_mask = layer.row_mask(facet_cell);
-                    layer.axis_numeric_bounds_for_axis(is_x, None, row_mask.as_deref(), acc)?;
+                    let axis = if is_x {
+                        chart.x_axis_spec()
+                    } else {
+                        chart.y_axis_spec()
+                    };
+                    layer.axis_numeric_bounds_for_axis(
+                        is_x,
+                        None,
+                        row_mask.as_deref(),
+                        Some(&axis.scale),
+                        acc,
+                    )?;
                 }
             }
             crate::builder::AddedLayerContent::Scientific(_) => {

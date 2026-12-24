@@ -23,6 +23,13 @@ pub(crate) enum AxisOrder {
 }
 
 impl AxisOrder {
+    fn transpose(&mut self) {
+        *self = match self {
+            Self::Direct => Self::Transposed,
+            Self::Transposed => Self::Direct,
+        };
+    }
+
     /// Strip factories can exchange the axes of an XY or univariate
     /// producer. A continuous grouping axis still owns a family-specific
     /// orientation and is not an XY producer.
@@ -145,10 +152,7 @@ impl PlotDescription {
     fn transpose_primary(&mut self) -> Result<()> {
         self.validate_transposition()?;
         let p = self.payload_mut();
-        p.axis_order = match p.axis_order {
-            AxisOrder::Direct => AxisOrder::Transposed,
-            AxisOrder::Transposed => AxisOrder::Direct,
-        };
+        p.axis_order.transpose();
         if let Aspect::Ratio(ratio) = p.aspect {
             p.aspect = Aspect::ratio(ratio.recip())?;
         }
@@ -188,6 +192,7 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
     };
     use std::mem::swap;
     check_clip(Some(&layer.clip))?;
+    layer.axis_order.transpose();
     layer.coordinate_refs.clip.swap(0, 1);
     layer.coordinate_refs.clip_relations.swap(0, 1);
     layer.coordinate_refs.relations.swap(0, 1);
@@ -226,7 +231,7 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
         }
         check_transform(element.transform.as_ref())?;
         match &mut element.kind {
-            ElementKind::Point { x, y } | ElementKind::Line { x, y } => swap(x, y),
+            ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => swap(x, y),
             ElementKind::Bracket { spec } => {
                 if let Some(pair) = &mut spec.endpoints {
                     for position in pair {

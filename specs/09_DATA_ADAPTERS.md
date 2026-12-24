@@ -125,9 +125,9 @@ from lengths or a similar upstream plotting signature.
 | Density | value | Native sample density with built-in kernel, bandwidth and adjustment configuration readback. |
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
-| Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper) and independent PointLayer. |
+| Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper), independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |
-| LinePath | x, y, group | Numeric x and original source-order paths. |
+| LinePath | x, y, group | Numeric x and original source-order paths; optional shared connection template between adjacent retained endpoints. |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |
 | Coefficient | term, estimate | Point-only; with_intervals chooses supplied bounds. |
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |
