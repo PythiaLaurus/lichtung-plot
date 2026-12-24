@@ -257,7 +257,7 @@ pub(crate) mod geometry;
 mod measurements;
 mod result;
 pub(crate) use extent::{ResolvedBaseline, ResolvedGap, ResolvedWidth};
-pub(crate) use geometry::{aligned_edges, prepare_entities};
+pub(crate) use geometry::prepare_entities;
 
 #[derive(Debug, Clone)]
 struct BarScientific {
@@ -1192,6 +1192,66 @@ pub(crate) fn attached_significance_text_plans(
     Ok(plans)
 }
 
+/// Maximum rendered value at each comparison target, including the overhang
+/// of supplemental points and attached labels along the response axis.
+pub(crate) fn comparison_maxima(
+    prepared: &PreparedBars,
+    count: usize,
+    mode: BarMode,
+    value_per_pixel: f64,
+    attached: &BarSignificance,
+    attached_label_plans: &[crate::layout::ResolvedTextPlan],
+    horizontal: bool,
+) -> Result<Vec<Vec<f64>>, Error> {
+    let anchor_count = prepared.series.len().max(1);
+    let mut rendered_maxima = crate::data::source::collect_source((0..count).map(|_| {
+        crate::data::source::collect_source((0..anchor_count).map(|_| Ok(f64::NEG_INFINITY)))
+    }))?;
+    for bar in &prepared.bars {
+        let anchor = bar.series_index.unwrap_or(0);
+        rendered_maxima[bar.category_index][anchor] = rendered_maxima[bar.category_index][anchor]
+            .max(
+                bar.drawn_interval()
+                    .map_or(bar.start.max(bar.end), |(_, upper)| bar.start.max(upper)),
+            );
+    }
+    for point in &prepared.points {
+        let clearance = point.value + f64::from(point.style.radius) * value_per_pixel;
+        rendered_maxima[point.category_index][point.series_index.unwrap_or(0)] =
+            rendered_maxima[point.category_index][point.series_index.unwrap_or(0)].max(clearance);
+    }
+    for (mark, text_plan) in prepared
+        .significance
+        .iter()
+        .zip(attached_label_plans)
+        .filter(|(mark, _)| mark.positive)
+    {
+        let width = if horizontal {
+            text_plan.width()
+        } else {
+            text_plan.height()
+        };
+        let clearance = mark.edge + attached.appearance.attached_reserve(width)? * value_per_pixel;
+        if let Some(series_index) = mark.series_index {
+            rendered_maxima[mark.category_index][series_index] =
+                rendered_maxima[mark.category_index][series_index].max(clearance);
+        } else {
+            for maximum in &mut rendered_maxima[mark.category_index] {
+                if maximum.is_finite() {
+                    *maximum = maximum.max(clearance);
+                }
+            }
+        }
+    }
+    if mode != BarMode::Grouped {
+        for maxima in &mut rendered_maxima {
+            let maximum = maxima.iter().copied().fold(0.0_f64, f64::max);
+            maxima.fill(maximum);
+        }
+    }
+    Ok(rendered_maxima)
+}
+
 pub(crate) fn validate_attached_text(
     marks: &[PreparedBarSignificance],
     plans: &mut [crate::layout::ResolvedTextPlan],
@@ -1890,7 +1950,7 @@ fn prepare_point_layers(
         categories,
     )?;
     let series_keys = crate::significance::series_keys(source, series_order)?;
-    let cells = geometry::bar_index(prepared, 0..prepared.bars.len())?;
+    let cells = geometry::bar_index(prepared, 0..prepared.bars.len(), |_, _| {})?;
     let series_keys = index_keys(&series_keys)?;
     let mut points = Vec::new();
     let panel = data.source_facet_path();

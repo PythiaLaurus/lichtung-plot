@@ -15,8 +15,6 @@ use crate::{Error, Result};
 /// One prepared entity's category-axis geometry and value-axis endpoints.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BarEntity {
-    /// Slot coordinate at the category/series anchor before alignment.
-    pub(crate) anchor: f64,
     /// Slot coordinate of the actual body center/error anchor.
     pub(crate) center: f64,
     /// Slot coordinate of the low-coordinate body edge.
@@ -39,12 +37,22 @@ pub(crate) fn measured_centers(
     prepared: &PreparedBars,
     entities: &[BarEntity],
 ) -> Result<BarCenters> {
-    bar_index(prepared, entities.iter().map(|entity| entity.center))
+    let centers = bar_index(
+        prepared,
+        entities.iter().map(|entity| Some(entity.center)),
+        |first, next| {
+            if first.map(f64::to_bits) != next.map(f64::to_bits) {
+                *first = None;
+            }
+        },
+    )?;
+    Ok(BarCenters(centers))
 }
 
-pub(super) fn bar_index<T>(
+pub(super) fn bar_index<T: Copy>(
     prepared: &PreparedBars,
     values: impl IntoIterator<Item = T>,
+    duplicate: impl Fn(&mut T, T),
 ) -> Result<std::collections::HashMap<(usize, Option<usize>), T>> {
     let mut centers = std::collections::HashMap::new();
     centers
@@ -54,12 +62,41 @@ pub(super) fn bar_index<T>(
         crate::operation::check()?;
         centers
             .entry((bar.category_index, bar.series_index))
+            .and_modify(|previous| duplicate(previous, value))
             .or_insert(value);
     }
     Ok(centers)
 }
 
-pub(crate) type BarCenters = std::collections::HashMap<(usize, Option<usize>), f64>;
+#[derive(Debug)]
+pub(crate) struct BarCenters(std::collections::HashMap<(usize, Option<usize>), Option<f64>>);
+
+impl BarCenters {
+    pub(crate) fn get(&self, category: usize, series: Option<usize>) -> Option<f64> {
+        self.0.get(&(category, series)).copied().flatten()
+    }
+
+    pub(crate) fn require(&self, category: usize, series: Option<usize>) -> Result<f64> {
+        match self.0.get(&(category, series)) {
+            Some(Some(value)) => Ok(*value),
+            Some(None) => Err(error(
+                "ambiguous bar anchor: repeated records have distinct centers",
+            )),
+            None => Err(error("category-series pair has no occupied bar")),
+        }
+    }
+
+    pub(crate) fn attached(
+        &self,
+        mark: &bar_data::PreparedBarSignificance,
+        mode: BarMode,
+    ) -> Result<f64> {
+        if mode != BarMode::Single && mark.series_index.is_none() {
+            return Ok(mark.category_index as f64 + 0.5);
+        }
+        self.require(mark.category_index, mark.series_index)
+    }
+}
 
 pub(crate) fn positioned_centers(
     registered: &PlotRegistration<'_>,
@@ -134,7 +171,6 @@ impl SlotAffine {
 /// Shared category-axis slot geometry for one prepared bar before projection.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SlotBarGeometry {
-    pub(crate) anchor: SlotAffine,
     pub(crate) reference_anchor: f64,
     pub(crate) left: SlotAffine,
     pub(crate) right: SlotAffine,
@@ -549,6 +585,7 @@ impl Axis<'_> {
     ) -> Result<BarWidthShape> {
         let category = bar.category_index;
         let width = match bar.width {
+            Some(ResolvedWidth::AxisSlot(width)) => SlotAffine::fixed(width),
             Some(ResolvedWidth::Slot(fraction)) => slot.span.scale(fraction),
             Some(ResolvedWidth::Px(pixels)) => SlotAffine::pixels(pixels),
             Some(ResolvedWidth::Data(width)) => {
@@ -801,7 +838,6 @@ impl Axis<'_> {
                     slot.anchor
                 };
                 geometries[index] = Some(SlotBarGeometry {
-                    anchor: base,
                     reference_anchor: category as f64 + 0.5,
                     left: base.add(shape.left),
                     right: base.add(shape.right),
@@ -834,7 +870,6 @@ fn center_packed(group: &[usize], geometries: &mut [Option<SlotBarGeometry>], ca
             total = total.add(half_gap);
         }
         let shift = total.sub(g.left);
-        g.anchor = shift;
         g.center = shift.add(g.center);
         g.left = total;
         total = total.add(g.width);
@@ -846,7 +881,6 @@ fn center_packed(group: &[usize], geometries: &mut [Option<SlotBarGeometry>], ca
     let start = SlotAffine::fixed(category as f64 + 0.5).sub(total.scale(0.5));
     for &index in group {
         let g = geometries[index].as_mut().expect("occupied bar");
-        g.anchor = g.anchor.add(start);
         g.center = g.center.add(start);
         g.left = g.left.add(start);
         g.right = g.right.add(start);
@@ -916,12 +950,10 @@ pub(crate) fn prepare_entities(
                 )));
             }
         }
-        let anchor = slots.anchor.evaluate(pixels_per_slot, "width", &label)?;
         let left = slots.left.evaluate(pixels_per_slot, "width", &label)?;
         let right = slots.right.evaluate(pixels_per_slot, "width", &label)?;
         let center = slots.center.evaluate(pixels_per_slot, "width", &label)?;
         entities.push(BarEntity {
-            anchor,
             center,
             left,
             right,
@@ -934,7 +966,7 @@ pub(crate) fn prepare_entities(
     Ok(entities)
 }
 
-pub(crate) fn aligned_edges(anchor: f64, width: f64, align: BarAlign) -> (f64, f64, f64) {
+fn aligned_edges(anchor: f64, width: f64, align: BarAlign) -> (f64, f64, f64) {
     match align {
         BarAlign::Center => (anchor - width / 2.0, anchor + width / 2.0, anchor),
         BarAlign::Start => (anchor, anchor + width, anchor + width / 2.0),

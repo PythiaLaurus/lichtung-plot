@@ -791,7 +791,7 @@ fn label_footprint(
 #[derive(Clone, Copy)]
 pub(crate) enum GroupAnchors<'a> {
     Uniform(f64),
-    Bars(&'a dyn Fn(usize, Option<usize>) -> Option<f64>),
+    Bars(&'a crate::plots::bar_data::geometry::BarCenters),
 }
 
 /// Plan exact grouped dodge anchors for a vertical categorical plot.
@@ -933,7 +933,14 @@ fn plan_grouped_oriented<'a>(
                 .copied()
                 .fold(f64::NEG_INFINITY, f64::max),
         );
-        positions.push((category_index, category_index as f64 + 0.5));
+        let cluster = category_index as f64 + 0.5;
+        let position = match group_width {
+            GroupAnchors::Bars(centers) if groups.is_empty() => {
+                centers.get(category_index, None).unwrap_or(cluster)
+            }
+            _ => cluster,
+        };
+        positions.push((category_index, position));
         if stacked {
             continue;
         }
@@ -941,23 +948,23 @@ fn plan_grouped_oriented<'a>(
             if !rendered_maxima[category_index][group_index].is_finite() {
                 continue;
             }
+            let center = match group_width {
+                GroupAnchors::Uniform(span) => {
+                    cluster + ((group_index as f64 + 0.5) / group_count as f64 - 0.5) * span
+                }
+                GroupAnchors::Bars(centers) => {
+                    let Some(center) = centers.get(category_index, Some(group_index)) else {
+                        continue;
+                    };
+                    center
+                }
+            };
             labels.push(format!("{category_index}-series-{group_index}"));
             targets.push(SignificanceTarget::category_series(
                 category.clone(),
                 group.clone(),
             ));
             maxima.push(rendered_maxima[category_index][group_index]);
-            let center = match group_width {
-                GroupAnchors::Uniform(span) => {
-                    category_index as f64
-                        + 0.5
-                        + ((group_index as f64 + 0.5) / group_count as f64 - 0.5) * span
-                }
-                GroupAnchors::Bars(center) => center(category_index, Some(group_index))
-                    .ok_or_else(|| {
-                        render_error("bar significance target has no measured entity")
-                    })?,
-            };
             positions.push((category_index, center));
         }
     }
@@ -989,8 +996,20 @@ fn plan_grouped_oriented<'a>(
                 )
                 .into());
             }
-            resolve_grouped_endpoint(endpoint_a, &category_keys, &group_keys, rendered_maxima)?;
-            resolve_grouped_endpoint(endpoint_b, &category_keys, &group_keys, rendered_maxima)?;
+            resolve_grouped_endpoint(
+                endpoint_a,
+                &category_keys,
+                &group_keys,
+                rendered_maxima,
+                group_width,
+            )?;
+            resolve_grouped_endpoint(
+                endpoint_b,
+                &category_keys,
+                &group_keys,
+                rendered_maxima,
+                group_width,
+            )?;
         }
     }
     let effective =
@@ -1031,6 +1050,7 @@ fn resolve_grouped_endpoint(
     categories: &[RawKey],
     groups: &[RawKey],
     rendered_maxima: &[Vec<f64>],
+    anchors: GroupAnchors<'_>,
 ) -> Result<(), Error> {
     let category_index = categories
         .iter()
@@ -1055,6 +1075,11 @@ fn resolve_grouped_endpoint(
     } else {
         None
     };
+    if let GroupAnchors::Bars(centers) = anchors {
+        if groups.is_empty() || group_index.is_some() {
+            centers.require(category_index, group_index)?;
+        }
+    }
     if let Some(index) = group_index {
         if !rendered_maxima[category_index][index].is_finite() {
             return Err(Error::Data(

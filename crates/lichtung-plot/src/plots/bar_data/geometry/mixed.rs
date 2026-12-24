@@ -3,7 +3,7 @@
 //! advanced in turn, at the actual edges of each bar.
 
 use super::{
-    error, BarAlign, CategoryMapping, PreparedBars, ResolvedGap, ResolvedWidth, Result, SlotAffine,
+    error, CategoryMapping, PreparedBars, ResolvedGap, ResolvedWidth, Result, SlotAffine,
     SlotBarGeometry,
 };
 
@@ -172,11 +172,6 @@ impl super::Axis<'_> {
             g.right = SlotAffine::fixed(start.max(end));
             g.width = SlotAffine::fixed(width);
             g.center = SlotAffine::fixed(track.advance(start, step.width, 0.5)?);
-            g.anchor = match self.align {
-                BarAlign::Center => g.center,
-                BarAlign::Start => SlotAffine::fixed(start),
-                BarAlign::End => SlotAffine::fixed(end),
-            };
             Ok(())
         })?;
         Ok(true)

@@ -745,9 +745,7 @@ impl CategoryProjectionMetadata {
                         "projected category-series coordinate references an absent series".into(),
                     ));
                 };
-                centers.get(&(category_index, Some(series_index))).copied().ok_or_else(|| Error::Data(
-                    "projected category-series coordinate has no occupied bar".into(),
-                ))
+                centers.require(category_index, Some(series_index))
             }
             CategorySeriesProjection::Distribution { centers } => centers
                 .get(&category_index)

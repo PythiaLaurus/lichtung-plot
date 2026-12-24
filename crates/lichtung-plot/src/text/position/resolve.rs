@@ -290,11 +290,7 @@ pub(crate) fn data(
                 projection,
                 side == 1,
             )?
-            .get(&(cat_index, Some(series_idx)))
-            .copied()
-            .ok_or_else(|| {
-                Error::Data("annotation category-series pair has no occupied bar".into())
-            })
+            .require(cat_index, Some(series_idx))
         }
     }
 }

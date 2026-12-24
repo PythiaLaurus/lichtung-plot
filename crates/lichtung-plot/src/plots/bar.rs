@@ -50,11 +50,6 @@ pub(crate) fn measure_marks(
         &layout.projection,
     )?;
     let centers = bar_data::geometry::measured_centers(prepared, &entities)?;
-    let entity_center = |category, series| centers.get(&(category, series)).copied();
-    let significance_center = |mark: &PreparedBarSignificance| -> f64 {
-        entity_center(mark.category_index, mark.series_index)
-            .unwrap_or(mark.category_index as f64 + 0.5)
-    };
     let (colors, accents) = bar_data::resolved_colors(
         chart,
         &context.registered.axes,
@@ -62,33 +57,6 @@ pub(crate) fn measure_marks(
         theme,
         data.source_resources(),
     )?;
-    let mut rendered_maxima =
-        crate::data::source::collect_source((0..categories.len()).map(|_| Ok(0.0_f64)))?;
-    let anchor_count = series.len().max(1);
-    let mut grouped_maxima =
-        crate::data::source::collect_source((0..categories.len()).map(|_| {
-            crate::data::source::collect_source((0..anchor_count).map(|_| Ok(f64::NEG_INFINITY)))
-        }))?;
-    for bar in &prepared.bars {
-        let maximum = bar
-            .drawn_interval()
-            .map_or(bar.start.max(bar.end), |(_, upper)| bar.start.max(upper));
-        rendered_maxima[bar.category_index] = rendered_maxima[bar.category_index].max(maximum);
-        let anchor = bar.series_index.unwrap_or(0);
-        grouped_maxima[bar.category_index][anchor] =
-            grouped_maxima[bar.category_index][anchor].max(maximum);
-    }
-    for point in &prepared.points {
-        rendered_maxima[point.category_index] =
-            rendered_maxima[point.category_index].max(point.value);
-        grouped_maxima[point.category_index][point.series_index.unwrap_or(0)] =
-            grouped_maxima[point.category_index][point.series_index.unwrap_or(0)].max(point.value);
-    }
-    if mode == BarMode::Stacked {
-        for (category_index, maximum) in rendered_maxima.iter().enumerate() {
-            grouped_maxima[category_index].fill(*maximum);
-        }
-    }
     let panel = context.assignment.local.body;
     let attached = bar_data::BarSignificance::new(chart, theme, false)?;
     let mut attached_label_plans = bar_data::attached_significance_text_plans(
@@ -109,60 +77,28 @@ pub(crate) fn measure_marks(
         &attached_label_plans,
         &attached,
     )?;
-    let value_per_pixel = (base_y_range.1 - base_y_range.0) / panel.height();
-    for point in &prepared.points {
-        let clearance = point.value + f64::from(point.style.radius) * value_per_pixel;
-        rendered_maxima[point.category_index] =
-            rendered_maxima[point.category_index].max(clearance);
-        grouped_maxima[point.category_index][point.series_index.unwrap_or(0)] =
-            grouped_maxima[point.category_index][point.series_index.unwrap_or(0)].max(clearance);
-    }
-    for (mark, text_plan) in prepared
-        .significance
-        .iter()
-        .zip(&attached_label_plans)
-        .filter(|(mark, _)| mark.positive)
-    {
-        let clearance =
-            mark.edge + attached.appearance.attached_reserve(text_plan.height())? * value_per_pixel;
-        rendered_maxima[mark.category_index] = rendered_maxima[mark.category_index].max(clearance);
-        if let Some(series_index) = mark.series_index {
-            grouped_maxima[mark.category_index][series_index] =
-                grouped_maxima[mark.category_index][series_index].max(clearance);
-        } else {
-            for maximum in &mut grouped_maxima[mark.category_index] {
-                if maximum.is_finite() {
-                    *maximum = maximum.max(clearance);
-                }
-            }
-        }
-    }
-    let significance = if series.is_empty() {
-        crate::significance::plan(
-            context.registered,
-            context.registered.significance_annotations(),
-            categories,
-            &rendered_maxima,
-            base_y_range,
-            &layout.projection,
-            theme,
-            context.fit_scope(),
-        )?
-    } else {
-        crate::significance::plan_grouped(
-            context.registered,
-            context.registered.significance_annotations(),
-            categories,
-            series,
-            &grouped_maxima,
-            crate::significance::GroupAnchors::Bars(&entity_center),
-            base_y_range,
-            &layout.projection,
-            mode == BarMode::Stacked,
-            theme,
-            context.fit_scope(),
-        )?
-    };
+    let rendered_maxima = bar_data::comparison_maxima(
+        prepared,
+        categories.len(),
+        mode,
+        (base_y_range.1 - base_y_range.0) / panel.height(),
+        &attached,
+        &attached_label_plans,
+        false,
+    )?;
+    let significance = crate::significance::plan_grouped(
+        context.registered,
+        context.registered.significance_annotations(),
+        categories,
+        series,
+        &rendered_maxima,
+        crate::significance::GroupAnchors::Bars(&centers),
+        base_y_range,
+        &layout.projection,
+        mode == BarMode::Stacked,
+        theme,
+        context.fit_scope(),
+    )?;
     let domain_expansion = bar_data::domain_expansion(
         base_y_range,
         mark_range,
@@ -177,7 +113,7 @@ pub(crate) fn measure_marks(
         false,
         domain_expansion.is_some(),
         |mark, plan| {
-            let center = significance_center(mark);
+            let center = centers.attached(mark, mode)?;
             place_bar_significance(&attached, mark, plan, center, layout)
         },
     )?;
@@ -201,12 +137,7 @@ pub(crate) fn measure_marks(
     crate::data::source::reserve_source(&mut payload.text, prepared.significance.len())?;
     crate::data::source::reserve_source(&mut payload.points, prepared.points.len())?;
     for (bar, entity) in prepared.bars.iter().zip(&entities) {
-        let (left, right, center) =
-            if let Some(width) = crate::elements::primary_emit::resolve_bar_width_override(chart) {
-                bar_data::aligned_edges(entity.anchor, width, chart.bar_align_spec())
-            } else {
-                (entity.left, entity.right, entity.center)
-            };
+        let (left, right, center) = (entity.left, entity.right, entity.center);
         let (color, slot) =
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
         let projection = layout.projection.for_mark_slot(bar.category_index);
@@ -268,14 +199,14 @@ pub(crate) fn measure_marks(
     }
     for (mark, text_plan) in prepared.significance.iter().zip(&attached_label_plans) {
         let index = context.registered.policy.significance_indices[mark.source_index];
-        let center = significance_center(mark);
+        let center = centers.attached(mark, mode)?;
         payload.text.push((
             index,
             place_bar_significance(&attached, mark, text_plan, center, layout)?,
         ));
     }
     for point in &prepared.points {
-        let x_center = entities[point.entity_index].center;
+        let x_center = centers.require(point.category_index, point.series_index)?;
         let projected = layout
             .projection
             .for_mark_slot(point.category_index)

@@ -13,6 +13,8 @@ use crate::{Error, Result};
 /// Resolved full entity width for one prepared bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ResolvedWidth {
+    /// Whole-mark edits express the full width in category-axis slots.
+    AxisSlot(f64),
     /// Fraction of the assigned slot in scale space.
     Slot(f64),
     /// Original numeric category-axis difference.
@@ -1401,8 +1403,10 @@ pub(crate) fn resolve(ctx: &ExtentContext<'_, '_>, prepared: &mut PreparedBars) 
             }
         }
     }
+    let edited_width = crate::elements::primary_emit::resolve_bar_width_override(chart)
+        .map(ResolvedWidth::AxisSlot);
     for (index, bar) in prepared.bars.iter_mut().enumerate() {
-        bar.width = widths[index];
+        bar.width = edited_width.or(widths[index]);
         bar.gap = gaps[index];
         bar.baseline = baselines.get(index).copied();
     }

@@ -168,7 +168,11 @@ integers, temporal values and explicit raw keys) across source binding,
 rebinding, recipes, results, legend, positioning, adapters and picking. Each
 matrix axis requires unique original keys by raw-key equality; duplicate keys
 reject with the axis and key named. Long-form height/span records may repeat
-original anchors. Bound width/gap/baseline payloads are exposed under their
+original anchors. A point or label targeting one cell requires a unique measured
+center. Repeated rows with the same center share that anchor; distinct centers
+make the cell target ambiguous. A whole-mark width edit sets the full width in
+category-axis slots before alignment and anchor resolution. Bound width, gap
+and baseline payloads are exposed under their
 roles; scalar/getter-only configuration remains declaration readback. Recipe
 modes `heights`, `spans`, `heights_matrix` and `estimates_matrix` and the
 `bar_width`, `baseline`, `bar_align`, `bar_spacing` fields preserve
