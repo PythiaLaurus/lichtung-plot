@@ -40,10 +40,7 @@ impl Group<'_> {
     ) -> Result<Option<(RawKey, f64)>> {
         let location = ObservationLocation::new(
             y.row_slot(slot).unwrap_or(slot),
-            self.layer
-                .source_rows
-                .as_ref()
-                .and_then(|ids| ids.get(slot)),
+            self.input.source_rows.and_then(|ids| ids.get(slot)),
         );
         let position = x.position_key(slot);
         let value = y.get(slot).flatten();
@@ -58,7 +55,7 @@ impl Group<'_> {
                 format!("summary: non-finite y at {location}").into(),
             ));
         }
-        let valid_weight = match self.weights {
+        let valid_weight = match self.input.weights {
             None => Some(true),
             Some(FitWeights::Numeric(v)) => v.get(slot).flatten().map(|w| w.is_finite() && w >= 0.),
             Some(FitWeights::Frequency(v)) => v.get(slot).flatten().map(|w| !w.is_negative()),
@@ -68,7 +65,7 @@ impl Group<'_> {
                 format!("summary: expected a finite nonnegative weight at {location}").into(),
             ));
         }
-        if let Some(units) = self.sampling_units {
+        if let Some(units) = self.input.sampling_units {
             match units.key_at(slot) {
                 None => {
                     return Err(Error::Data(
@@ -148,8 +145,9 @@ impl Group<'_> {
 
     fn rows(&self, cell: &Cell, y: &NumericValues) -> Result<SampleRows> {
         let selected = |slot: usize| y.row_slot(slot).unwrap_or(slot);
-        let rows = self.layer.source_rows.as_ref();
+        let rows = self.input.source_rows;
         let units = self
+            .input
             .sampling_units
             .map(|keys| {
                 collect_source(cell.slots.iter().map(|&slot| {
@@ -163,7 +161,11 @@ impl Group<'_> {
                 }))
             })
             .transpose()?;
-        let weights = self.weights.map(|w| w.select(&cell.slots)).transpose()?;
+        let weights = self
+            .input
+            .weights
+            .map(|w| w.select(&cell.slots))
+            .transpose()?;
         Ok(SampleRows {
             weights,
             units,
@@ -198,9 +200,8 @@ impl Group<'_> {
         let normalized;
         let position = if sampling {
             normalized = self
-                .layer
+                .input
                 .x
-                .as_ref()
                 .expect("summary x")
                 .position_identity(position)?;
             &normalized

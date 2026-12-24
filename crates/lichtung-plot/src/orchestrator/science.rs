@@ -132,6 +132,7 @@ const fn family_produces_result(family: &super::registration::PreparedFamily) ->
             | PreparedFamily::Density(_)
             | PreparedFamily::Ecdf(_)
             | PreparedFamily::Stackplot(_)
+            | PreparedFamily::SummaryLine(_)
             | PreparedFamily::Qq(_)
             | PreparedFamily::Regression(_)
             | PreparedFamily::Bars { .. }
@@ -189,6 +190,11 @@ pub(crate) fn collect_family_results(
             None,
             ScientificResult::Stackplot(marks.result.bind(registered.source, layer)?),
         )?,
+        PreparedFamily::SummaryLine(marks) => {
+            for (group, value) in marks.scientific_results() {
+                push_result(results, layer.clone(), group, ScientificResult::Stat(value))?;
+            }
+        }
         PreparedFamily::Qq(marks) => {
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(

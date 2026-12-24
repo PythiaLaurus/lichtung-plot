@@ -725,6 +725,10 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("ecdf_complementary"),
     grammar::optional::<EcdfTail>("ecdf_tail"),
     grammar::optional::<EcdfStat>("ecdf_stat"),
+    grammar::optional::<crate::stats::Summary>("summary_statistic"),
+    grammar::optional::<crate::stats::DisplayInterval>("summary_interval"),
+    grammar::optional::<bool>("summary_omit_null"),
+    grammar::optional::<String>("summary_output_unit"),
     grammar::optional::<bool>("density_cumulative"),
     grammar::optional::<crate::plots::ViolinSide>("violin_side"),
     grammar::optional::<crate::plots::ViolinInner>("violin_inner"),
@@ -1239,6 +1243,26 @@ impl Blueprint {
             ));
         }
         let ecdf_stat = field(fields, "ecdf_stat", Some(EcdfStat::Proportion))?;
+        let summary_line_spec = crate::stats::grouped::SummarySpec {
+            statistic: field(
+                fields,
+                "summary_statistic",
+                Some(crate::stats::Summary::Mean),
+            )?,
+            interval: field(
+                fields,
+                "summary_interval",
+                Some(crate::stats::DisplayInterval::None),
+            )?,
+            omit_null: field(fields, "summary_omit_null", Some(false))?,
+            output_unit: fields
+                .get("summary_output_unit")
+                .map(|item| {
+                    let text = String::decode(item, None)?;
+                    crate::units::Unit::parse(&text)
+                })
+                .transpose()?,
+        };
         let density_domain = DensityDomain {
             support: fields
                 .get("density_support")
@@ -1531,6 +1555,7 @@ impl Blueprint {
                 payload.ecdf_complementary = ecdf_complementary;
                 payload.ecdf_stat = ecdf_stat;
                 payload.violin = violin_spec;
+                payload.summary_line_spec = summary_line_spec;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
                 payload.legend_policy = legend_policy;
@@ -2738,6 +2763,21 @@ impl PlotDescription {
                 &payload.ecdf_stat,
                 &EcdfStat::Proportion,
             );
+        }
+        if self.kind() == PlotKind::SummaryLine {
+            let spec = &payload.summary_line_spec;
+            if spec.statistic != crate::stats::Summary::Mean {
+                fields.insert("summary_statistic", spec.statistic.try_encode(None)?);
+            }
+            if !matches!(spec.interval, crate::stats::DisplayInterval::None) {
+                fields.insert("summary_interval", spec.interval.try_encode(None)?);
+            }
+            if spec.omit_null {
+                fields.insert("summary_omit_null", true.encode());
+            }
+            if let Some(unit) = &spec.output_unit {
+                fields.insert("summary_output_unit", unit.expression().to_owned().encode());
+            }
         }
         let domain = payload.density_domain;
         if let Some((lo, hi)) = domain.support {

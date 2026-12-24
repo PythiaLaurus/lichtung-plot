@@ -147,6 +147,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Line => "line",
         core::plots::PlotKind::Step => "step",
         core::plots::PlotKind::Stairs => "stairs",
+        core::plots::PlotKind::SummaryLine => "summary_line",
         core::plots::PlotKind::Trajectory => "trajectory",
         core::plots::PlotKind::LinePath => "line_path",
         core::plots::PlotKind::Stem => "stem",

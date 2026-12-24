@@ -347,7 +347,24 @@ of length `n`) shares the value axis's unit and target conversion; mismatched ba
 lengths report the required `n` interval count. Filling (`fill(true)`) emits
 `ElementRole::Area` and requires either a baseline or explicit `close_chord(true)`.
 The closing chord is cut at open axis breaks; each retained face belongs to its original interval.
-`coordinates::Orientation::Horizontal` swaps display axes only without altering `DataRole::{Edges, Value, Baseline}`. Trajectory requires
+`coordinates::Orientation::Horizontal` swaps display axes only without altering `DataRole::{Edges, Value, Baseline}`.
+
+SummaryLine accepts
+repeated observations at each `(group, hue, x)` cell (with numeric, exact
+temporal, or categorical/key `x` and numeric `value`) and reuses
+`Stat::summary` directly for reduction, grouping, optional case or exact
+frequency weights, independent sampling units, sample callbacks, and
+`StatResult` readback without altering ordinary Line's unique-x or gap
+contract. SummaryLine defaults to `Summary::Mean` with `DisplayInterval::None`;
+single-level intervals (`SD`, `SE`, `Percentile`, `Bootstrap`, `Function`)
+split bands across cells without bounds (such as singletons) while keeping the
+center line continuous. Multi-level intervals (`DisplayInterval::Levels`) emit
+one `IntervalField` domain alongside the single center domain, draw wider
+probability levels underneath narrower levels, preserve non-nested HDI bounds
+without clamping, and address individual level bands by `MemberKey::level`
+(qualified with the actual `GroupKey` when grouped).
+
+Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
 conditions may be numeric or categorical. LinePath takes quantitative x/y, optionally
 an explicit group, and preserves source order/repeated x. With neither a group

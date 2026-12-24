@@ -253,6 +253,7 @@ impl PlotDescription {
                 | K::PointInterval
                 | K::Line
                 | K::Step
+                | K::SummaryLine
                 | K::Trajectory
                 | K::LinePath
                 | K::Interaction
@@ -289,9 +290,13 @@ impl PlotDescription {
             AlphaTarget::Line => match self.kind {
                 K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
                 K::Qq => AlphaRoleOwnership::SingleRole(R::ReferenceLine),
-                K::Ecdf | K::Line | K::Step | K::Stairs | K::Trajectory | K::LinePath => {
-                    AlphaRoleOwnership::SingleRole(R::Line)
-                }
+                K::Ecdf
+                | K::Line
+                | K::SummaryLine
+                | K::Step
+                | K::Stairs
+                | K::Trajectory
+                | K::LinePath => AlphaRoleOwnership::SingleRole(R::Line),
                 K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
                 K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
                 K::Stem => AlphaRoleOwnership::SingleRole(R::Stem),
@@ -325,7 +330,7 @@ impl PlotDescription {
         match self.kind {
             K::Histogram => AlphaRoleOwnership::SingleRole(R::Bin),
             K::Density | K::Marginal | K::Matrix => AlphaRoleOwnership::SingleRole(R::DensityFill),
-            K::Line | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
+            K::Line | K::SummaryLine | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
             K::Stairs => AlphaRoleOwnership::SingleRole(R::Area),
             K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
@@ -401,7 +406,7 @@ impl PlotDescription {
                 K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell | K::Stem => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
-                K::Density | K::Ecdf | K::Line | K::Step | K::Interaction => {
+                K::Density | K::Ecdf | K::Line | K::SummaryLine | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
                 K::Trajectory => Some((AlphaUnitKind::Series, collective(false))),
@@ -428,7 +433,7 @@ impl PlotDescription {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
                 K::Heatmap | K::Waterfall => Some((AlphaUnitKind::Observation, Vec::new())),
-                K::Density | K::Line | K::Marginal | K::Matrix => {
+                K::Density | K::Line | K::SummaryLine | K::Marginal | K::Matrix => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
                 K::Bar
@@ -678,6 +683,7 @@ impl PlotDescription {
             PlotInput::Stem {
                 position, value, ..
             } => axis_ok(position) && num_ok(value),
+            PlotInput::SummaryLine { x, value, .. } => axis_ok(x) && num_ok(value),
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),

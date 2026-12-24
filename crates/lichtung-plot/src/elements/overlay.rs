@@ -879,6 +879,9 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
                 crate::coordinates::Orientation::Horizontal => [AxisDomainKind::Numeric, pos],
             }
         }
+        PlotInput::SummaryLine { x, .. } => {
+            [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
+        }
         PlotInput::Histogram { .. }
         | PlotInput::Density { .. }
         | PlotInput::DensityCurve { .. }

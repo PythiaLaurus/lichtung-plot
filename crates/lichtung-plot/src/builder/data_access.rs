@@ -1214,6 +1214,29 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::X, x);
                 self.numeric(Role::Y, y);
             }
+            PlotInput::SummaryLine {
+                x,
+                value,
+                weights,
+                sampling_units,
+            } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Value, value);
+                if let Some(weights) = weights {
+                    match weights {
+                        crate::stats::FitWeights::Numeric(v) => self.numeric(Role::Weights, v),
+                        crate::stats::FitWeights::Frequency(v) => self.simple(
+                            Role::Weights,
+                            DataPayload::Integer(v.clone()),
+                            DataComponentInfo::integer(vec![], v),
+                            v.len(),
+                        ),
+                    }
+                }
+                if let Some(units) = sampling_units {
+                    self.category(Role::SamplingUnits, units);
+                }
+            }
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 self.numeric(Role::X, x);
                 self.numeric(Role::Y, y);

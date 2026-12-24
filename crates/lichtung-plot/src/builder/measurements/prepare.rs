@@ -1307,6 +1307,15 @@ impl PlotInput {
                     convert(pos, source, target, relation)?;
                 }
             }
+            Self::SummaryLine { x, value, .. } => {
+                if side == 0 {
+                    if let AxisValues::Numeric(xv) = x {
+                        Self::retain_samples(xv, source);
+                    }
+                } else {
+                    Self::retain_samples(value, source);
+                }
+            }
             Self::Regression { x, y } => {
                 Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }

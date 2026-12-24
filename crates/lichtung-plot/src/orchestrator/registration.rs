@@ -691,6 +691,7 @@ impl PlotRegistration<'_> {
             PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => ScaleChannel::PointColor,
             PlotKind::Line
             | PlotKind::Step
+            | PlotKind::SummaryLine
             | PlotKind::Trajectory
             | PlotKind::LinePath
             | PlotKind::Stem
@@ -712,6 +713,7 @@ impl PlotRegistration<'_> {
             }
             PlotKind::Line
             | PlotKind::Step
+            | PlotKind::SummaryLine
             | PlotKind::Trajectory
             | PlotKind::LinePath
             | PlotKind::Stem
@@ -1736,6 +1738,7 @@ pub(crate) enum PreparedFamily {
     },
     Stem(crate::plots::stem::PreparedStem),
     Histogram(crate::plots::histogram::HistogramSemantics),
+    SummaryLine(crate::plots::summary_line::PreparedSummaryLine),
     Density(crate::plots::density::PreparedDensity),
     Ecdf(crate::plots::ecdf::PreparedEcdf),
     Stackplot(crate::plots::stackplot::PreparedStack),
@@ -1774,6 +1777,7 @@ impl PreparedFamily {
         use crate::plots::PlotKind;
         match self {
             Self::Histogram(marks) => Some(marks.source_ranges[side]),
+            Self::SummaryLine(marks) => Some(marks.mark_ranges()[side]),
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
             Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
             Self::Stackplot(marks) => Some(marks.ranges[side]),
@@ -1800,6 +1804,7 @@ impl PreparedFamily {
             Self::Line { kind, marks } => FamilyRef::Line { kind: *kind, marks },
             Self::Stem(marks) => FamilyRef::Stem(marks),
             Self::Histogram(marks) => FamilyRef::Histogram(marks),
+            Self::SummaryLine(marks) => FamilyRef::SummaryLine(marks),
             Self::Density(marks) => FamilyRef::Density(marks),
             Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
             Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
@@ -1834,6 +1839,7 @@ pub(crate) enum FamilyRef<'v> {
     },
     Stem(&'v crate::plots::stem::PreparedStem),
     Histogram(&'v crate::plots::histogram::HistogramSemantics),
+    SummaryLine(&'v crate::plots::summary_line::PreparedSummaryLine),
     Density(&'v crate::plots::density::PreparedDensity),
     Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
     Stackplot(&'v crate::plots::stackplot::PreparedStack),
@@ -1875,6 +1881,7 @@ impl<'v> FamilyRef<'v> {
         match self {
             Self::Scatter(_) => crate::plots::PlotKind::Scatter,
             Self::Histogram(_) => crate::plots::PlotKind::Histogram,
+            Self::SummaryLine(_) => crate::plots::PlotKind::SummaryLine,
             Self::Density(_) => crate::plots::PlotKind::Density,
             Self::Ecdf(_) => crate::plots::PlotKind::Ecdf,
             Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,

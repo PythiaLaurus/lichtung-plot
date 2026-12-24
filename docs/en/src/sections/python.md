@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [30 families](#families), add labels and export it. The same plot can serve
+the [31 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -409,6 +409,29 @@ nonlinear value axes (such as `log10`) require an explicit in-domain baseline.
 `head="none"` draws stem segments only (`ElementRole.STEM`) without emitting
 `ElementRole.STEM_HEAD`; `orientation="horizontal"` swaps the displayed axes.
 Use `.get_baseline()`, `.get_head()`, and `.get_orientation()` for readback.
+
+`summary_line(data, x=..., value=...)` summarizes repeated observations per
+actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without
+changing ordinary `line`'s unique-x contract. It defaults to `statistic="mean"`
+and no interval band; pass `interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile")`
+(or `method="hdi"`) for sample-derived multi-level bands drawn widest-first,
+with non-nested HDI bounds preserved and individual bands addressable by
+`MemberKey.level(...)`. Optional `weights` (case or exact integer
+`weight_kind="frequency"`), `units` (independent sampling units), `missing`,
+and `output_unit` follow `Stat.summary`; `stat_result()` and
+`render_with_results()` expose the center (`SummaryField`) and multi-level
+(`IntervalField`) domains directly:
+
+```python
+from lichtung_plot import summary_line
+from lichtung_plot.stats import DisplayInterval
+
+plot = summary_line(
+    draws, x="day", value="pred", hue="arm",
+    statistic="median",
+    interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
+)
+```
 
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,

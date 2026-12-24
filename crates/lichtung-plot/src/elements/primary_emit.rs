@@ -317,6 +317,15 @@ impl PrimaryMarkTag {
     }
 
     #[must_use]
+    pub(crate) fn with_source_members(
+        mut self,
+        source_members: Arc<crate::data::SourceMembers>,
+    ) -> Self {
+        self.source_members = Some(source_members);
+        self
+    }
+
+    #[must_use]
     #[allow(
         dead_code,
         reason = "used by composite families carrying sub-panel paths"

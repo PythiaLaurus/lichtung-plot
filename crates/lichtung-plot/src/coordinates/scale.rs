@@ -1166,6 +1166,44 @@ pub(crate) struct SegmentPiece<T> {
     pub to_end: bool,
 }
 
+pub(crate) fn clip_polygon_axis(
+    points: &[[f64; 2]],
+    side: usize,
+    bound: f64,
+    lower: bool,
+) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    let Some(mut a) = points.last().copied() else {
+        return out;
+    };
+    for &b in points {
+        let inside = |p: [f64; 2]| {
+            if lower {
+                p[side] >= bound
+            } else {
+                p[side] <= bound
+            }
+        };
+        if inside(a) != inside(b) {
+            let mut p = a;
+            p[side] = bound;
+            let width = b[side] - a[side];
+            let t = if width.is_finite() {
+                (bound - a[side]) / width
+            } else {
+                (bound * 0.5 - a[side] * 0.5) / (b[side] * 0.5 - a[side] * 0.5)
+            };
+            p[1 - side] = crate::numeric::binary::lerp(a[1 - side], b[1 - side], t);
+            out.push(p);
+        }
+        if inside(b) {
+            out.push(b);
+        }
+        a = b;
+    }
+    out
+}
+
 struct BreakCrossing {
     parameter: SegmentParameter,
     axis: usize,

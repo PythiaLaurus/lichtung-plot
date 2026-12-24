@@ -653,11 +653,9 @@ impl Stat {
             let first = slots[0];
             if let Producer::Summary(spec) = &self.producer {
                 let group = super::grouped::Group {
-                    layer,
+                    input: super::grouped::SummaryInput::from_layer(layer),
                     owner,
                     inputs: &sources,
-                    weights: layer.weights.as_ref(),
-                    sampling_units: layer.sampling_units.as_ref(),
                     slots: &slots,
                     key: key.as_ref(),
                     facet,

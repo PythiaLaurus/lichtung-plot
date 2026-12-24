@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use super::{MatrixMark, PlotAdapter};
+use crate::error::BindingResult;
+use crate::input::CategoryInput;
 use crate::{
     coordinates::{
         Aspect, AxisInterval, AxisScale, CategoryLabelSelection, CategoryOrder, MinorTicks,
@@ -1557,6 +1559,89 @@ impl PlotAdapter<'_, kind::Stem> {
     }
 }
 
+impl PlotAdapter<'_, kind::SummaryLine> {
+    /// Select the per-position summary statistic.
+    pub fn statistic(mut self, statistic: lichtung_plot::stats::Summary) -> BindingResult<Self> {
+        self.plot = self.plot.statistic(statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured summary statistic.
+    #[must_use]
+    pub fn get_statistic(&self) -> &lichtung_plot::stats::Summary {
+        self.plot.get_statistic()
+    }
+
+    /// Select the single- or multi-level interval policy.
+    pub fn interval(
+        mut self,
+        interval: lichtung_plot::stats::DisplayInterval,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.interval(interval)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured interval policy.
+    #[must_use]
+    pub fn get_interval(&self) -> &lichtung_plot::stats::DisplayInterval {
+        self.plot.get_interval()
+    }
+
+    /// Omit rows with null numeric inputs.
+    #[must_use]
+    pub fn omit_null(mut self, omit: bool) -> Self {
+        self.plot = self.plot.omit_null(omit);
+        self
+    }
+
+    /// Whether rows with null numeric inputs are omitted.
+    #[must_use]
+    pub fn get_omit_null(&self) -> bool {
+        self.plot.get_omit_null()
+    }
+
+    /// Declare a custom estimator's output unit.
+    pub fn output_unit(mut self, unit: impl lichtung_plot::units::IntoUnit) -> BindingResult<Self> {
+        self.plot = self.plot.output_unit(unit)?;
+        Ok(self)
+    }
+
+    /// Clear a previously declared custom estimator output unit.
+    #[must_use]
+    pub fn clear_output_unit(mut self) -> Self {
+        self.plot = self.plot.clear_output_unit();
+        self
+    }
+
+    /// Borrow the declared custom estimator output unit, if any.
+    #[must_use]
+    pub fn get_output_unit(&self) -> Option<&lichtung_plot::units::Unit> {
+        self.plot.get_output_unit()
+    }
+
+    /// Bind independent sampling-unit keys for clustered bootstrap resampling.
+    pub fn sampling_units(mut self, units: impl CategoryInput) -> BindingResult<Self> {
+        let units = self
+            .capture()
+            .bind(units, 1, |u, s| u.bind_category(s, "sampling_units"))?;
+        self.plot = self.plot.sampling_units(units)?;
+        Ok(self)
+    }
+
+    /// Remove independent sampling-unit keys.
+    #[must_use]
+    pub fn clear_sampling_units(mut self) -> Self {
+        self.plot = self.plot.clear_sampling_units();
+        self
+    }
+
+    /// Borrow the bound independent sampling-unit keys, if any.
+    #[must_use]
+    pub fn get_sampling_units(&self) -> Option<&lichtung_plot::CategoryValues> {
+        self.plot.get_sampling_units()
+    }
+}
+
 impl<K: kind::KernelDensity> PlotAdapter<'_, K> {
     /// Select a width rule or an absolute bandwidth in the sample unit.
     #[must_use]
@@ -2260,6 +2345,7 @@ stat_result!(Drawing, crate::stats::StatResult);
 stat_result!(Histogram, crate::plots::HistogramResult);
 stat_result!(Density, crate::plots::DensityResult);
 stat_result!(Ecdf, crate::plots::EcdfResult);
+stat_result!(SummaryLine, lichtung_plot::stats::StatResult);
 stat_result!(Qq, crate::plots::ProbabilityPlotResult);
 stat_result!(Regression, crate::stats::FitResult);
 stat_result!(Bar, crate::stats::StatResult);
@@ -2456,6 +2542,27 @@ distribution_group_result!(MappedMatrix, DensityResult);
 distribution_group_result!(MappedMarginal, DensityResult);
 distribution_group_result!(Histogram, HistogramResult);
 distribution_group_result!(Ecdf, EcdfResult);
+impl PlotAdapter<'_, kind::SummaryLine> {
+    /// Compute the summary result for one actual group in the selected panel.
+    pub fn stat_result_group(
+        &self,
+        panel: &lichtung_plot::layout::PanelPath,
+        group: &lichtung_plot::data::GroupKey,
+    ) -> lichtung_plot::Result<lichtung_plot::stats::StatResult> {
+        self.plot.stat_result_group(panel, group)
+    }
+
+    /// Compute one group's summary result with explicit operation options.
+    pub fn stat_result_group_with_operation(
+        &self,
+        panel: &lichtung_plot::layout::PanelPath,
+        group: &lichtung_plot::data::GroupKey,
+        options: &lichtung_plot::operation::OperationOptions,
+    ) -> lichtung_plot::Result<lichtung_plot::stats::StatResult> {
+        self.plot
+            .stat_result_group_with_operation(panel, group, options)
+    }
+}
 
 macro_rules! regional_density_result {
     ($kind:ident) => {

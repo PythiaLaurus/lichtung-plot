@@ -66,6 +66,7 @@ from ._owners import (
     Step,
     Stairs,
     Stem,
+    SummaryLine,
     Table,
     Trajectory,
     Violin,
@@ -109,6 +110,7 @@ class PlotKind(_Enum):
     LINE = "line"
     STEP = "step"
     STAIRS = "stairs"
+    SUMMARY_LINE = "summary_line"
     TRAJECTORY = "trajectory"
     STACKPLOT = "stackplot"
     LINE_PATH = "line_path"
@@ -200,6 +202,7 @@ __all__ = [
     "Step",
     "Stairs",
     "Stem",
+    "SummaryLine",
     "Table",
     "Trajectory",
     "Violin",

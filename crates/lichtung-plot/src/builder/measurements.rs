@@ -146,6 +146,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => [position.as_numeric(), Some(value)],
                 crate::coordinates::Orientation::Horizontal => [Some(value), position.as_numeric()],
             },
+            P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
@@ -204,6 +205,10 @@ impl PlotDescription {
             (PlotInput::HorizontalBar { input, .. }, 0) | (PlotInput::Bar { input, .. }, 1) => {
                 input.custom_summary()
             }
+            (PlotInput::SummaryLine { .. }, 1) => matches!(
+                self.payload.summary_line_spec.statistic,
+                crate::stats::Summary::Function(_)
+            ),
             _ => false,
         }
     }

@@ -944,6 +944,7 @@ impl PlotDescription {
                 | PlotKind::Ecdf
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
@@ -970,6 +971,7 @@ impl PlotDescription {
             PlotKind::Scatter
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath

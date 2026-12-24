@@ -101,6 +101,7 @@ macro_rules! forward {
 }
 forward!(Bar);
 forward!(HorizontalBar);
+forward!(SummaryLine);
 
 macro_rules! distribution {
     ($kind:ident) => {

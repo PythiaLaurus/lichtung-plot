@@ -413,7 +413,9 @@ impl InteriorRoute {
                     && (inputs.categories(0).is_none()
                         || matches!(
                             family,
-                            StandardCoordinate::Trajectory | StandardCoordinate::Step
+                            StandardCoordinate::Trajectory
+                                | StandardCoordinate::Step
+                                | StandardCoordinate::SummaryLine
                         ))
             }
             Self::OneCategoricalAxis(family) => {

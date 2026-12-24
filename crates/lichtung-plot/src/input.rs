@@ -560,6 +560,12 @@ pub(crate) enum PlotInput {
         values: NumericValues,
         indexed: bool,
     },
+    SummaryLine {
+        x: AxisValues,
+        value: NumericValues,
+        weights: Option<crate::stats::FitWeights>,
+        sampling_units: Option<CategoryValues>,
+    },
     Trajectory {
         x: AxisValues,
         y: AxisValues,
@@ -709,6 +715,7 @@ impl PlotInput {
             | Self::Violin { value: values, .. }
             | Self::StackedBar { value: values, .. }
             | Self::StackedHorizontalBar { value: values, .. } => Some(values),
+            Self::SummaryLine { value, .. } if logical == 1 => Some(value),
             Self::Histogram { input } => match &mut input.source {
                 HistogramSource::Samples { values, .. } => Some(values),
                 HistogramSource::Geometry(_) => None,
@@ -748,6 +755,7 @@ impl PlotInput {
             Self::Scatter { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
+            | Self::SummaryLine { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => x.len(),
             Self::Stem { position, .. } => position.len(),
@@ -790,6 +798,7 @@ impl PlotInput {
             Self::Scatter { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
+            | Self::SummaryLine { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => Some(x.raw_name()),
             Self::Stairs { edges, .. } => Some(edges.raw_name()),
@@ -872,6 +881,9 @@ impl PlotInput {
                 Some(category.name())
             }
             Self::Interaction { estimate, .. }
+            | Self::SummaryLine {
+                value: estimate, ..
+            }
             | Self::Dumbbell { left: estimate, .. }
             | Self::StackedBar {
                 value: estimate, ..

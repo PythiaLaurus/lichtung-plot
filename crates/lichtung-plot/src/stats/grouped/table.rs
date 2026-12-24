@@ -36,7 +36,7 @@ impl Group<'_> {
     ) -> Result<Columns> {
         let [x_field, g, h] = fields;
         let mut columns = vec![(x_field, crate::stats::axis::select(x, slots)?)];
-        for (key, field) in [(&self.layer.group, g), (&self.layer.hue, h)] {
+        for (key, field) in [(self.input.group, g), (self.input.hue, h)] {
             if let Some(key) = key {
                 columns.push((
                     field,
@@ -88,7 +88,7 @@ impl Group<'_> {
                 estimates.iter().map(|v| v.n.into()),
             )?),
         ));
-        if let Some(weights) = self.weights {
+        if let Some(weights) = self.input.weights {
             let sums = match weights {
                 FitWeights::Numeric(_) => DataPayload::Numeric(numeric_column(
                     "weight_sum",

@@ -18,7 +18,7 @@ use std::sync::Arc;
 mod sample;
 mod table;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct SummarySpec {
     pub(crate) statistic: Summary,
     pub(crate) interval: DisplayInterval,
@@ -26,8 +26,33 @@ pub(crate) struct SummarySpec {
     pub(crate) output_unit: Option<Unit>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SummaryInput<'a> {
+    pub(crate) x: Option<&'a AxisValues>,
+    pub(crate) y: Option<&'a NumericValues>,
+    pub(crate) group: Option<&'a crate::CategoryValues>,
+    pub(crate) hue: Option<&'a crate::CategoryValues>,
+    pub(crate) weights: Option<&'a FitWeights>,
+    pub(crate) sampling_units: Option<&'a crate::CategoryValues>,
+    pub(crate) source_rows: Option<&'a crate::data::SourceRows>,
+}
+
+impl<'a> SummaryInput<'a> {
+    pub(crate) fn from_layer(layer: &'a AuthoredLayer) -> Self {
+        Self {
+            x: layer.x.as_ref(),
+            y: layer.y.as_ref().and_then(AxisValues::as_numeric),
+            group: layer.group.as_ref(),
+            hue: layer.hue.as_ref(),
+            weights: layer.weights.as_ref(),
+            sampling_units: layer.sampling_units.as_ref(),
+            source_rows: layer.source_rows.as_ref(),
+        }
+    }
+}
+
 impl SummarySpec {
-    pub(super) fn single_interval(&self) -> bool {
+    pub(crate) fn single_interval(&self) -> bool {
         !matches!(
             self.interval,
             DisplayInterval::None | DisplayInterval::Levels(_)
@@ -39,7 +64,7 @@ impl SummarySpec {
             || matches!(self.interval, DisplayInterval::Function(_))
     }
 
-    fn unit<'a>(&'a self, y: Option<&'a NumericValues>) -> Option<&'a Unit> {
+    pub(crate) fn unit<'a>(&'a self, y: Option<&'a NumericValues>) -> Option<&'a Unit> {
         if matches!(self.statistic, Summary::Function(_)) {
             self.output_unit.as_ref()
         } else {
@@ -107,14 +132,18 @@ impl SummarySpec {
     }
 
     pub(super) fn validate(&self, layer: &AuthoredLayer) -> Result<()> {
-        let Some(y) = layer.y.as_ref().and_then(AxisValues::as_numeric) else {
-            return Err(Error::Data("summary requires a numeric y response".into()));
-        };
-        if layer.x.is_none() {
-            return Err(Error::Data("summary requires x positions".into()));
-        }
         if layer.compare_key.is_some() {
             return Err(Error::Data("compare_key requires unique_rows".into()));
+        }
+        self.validate_input(&SummaryInput::from_layer(layer))
+    }
+
+    pub(crate) fn validate_input(&self, input: &SummaryInput<'_>) -> Result<()> {
+        let Some(y) = input.y else {
+            return Err(Error::Data("summary requires a numeric y response".into()));
+        };
+        if input.x.is_none() {
+            return Err(Error::Data("summary requires x positions".into()));
         }
         if matches!(self.statistic, Summary::Sum) && y.get_unit().is_some_and(|u| !u.is_additive())
         {
@@ -138,15 +167,14 @@ impl SummarySpec {
                     .into(),
             ));
         }
-        if layer
+        if input
             .weights
-            .as_ref()
             .and_then(FitWeights::get_numeric)
             .is_some_and(|w| w.get_unit().is_some())
         {
             return Err(Error::Data("summary weights must be dimensionless".into()));
         }
-        if matches!(layer.weights, Some(FitWeights::Numeric(_)))
+        if matches!(input.weights, Some(FitWeights::Numeric(_)))
             && matches!(
                 self.interval,
                 DisplayInterval::SD(_) | DisplayInterval::SE(_)
@@ -159,15 +187,13 @@ impl SummarySpec {
     }
 }
 
-pub(super) struct Group<'a> {
-    pub(super) layer: &'a AuthoredLayer,
-    pub(super) owner: &'a ElementRef,
-    pub(super) inputs: &'a [DataValue],
-    pub(super) weights: Option<&'a FitWeights>,
-    pub(super) sampling_units: Option<&'a crate::CategoryValues>,
-    pub(super) slots: &'a [usize],
-    pub(super) key: Option<&'a GroupKey>,
-    pub(super) facet: Option<(&'a crate::layout::FacetCell, &'a crate::layout::FacetSpec)>,
+pub(crate) struct Group<'a> {
+    pub(crate) input: SummaryInput<'a>,
+    pub(crate) owner: &'a ElementRef,
+    pub(crate) inputs: &'a [DataValue],
+    pub(crate) slots: &'a [usize],
+    pub(crate) key: Option<&'a GroupKey>,
+    pub(crate) facet: Option<(&'a crate::layout::FacetCell, &'a crate::layout::FacetSpec)>,
 }
 
 impl Group<'_> {
@@ -193,8 +219,8 @@ impl Group<'_> {
             }
         }
         for (column, role) in [
-            (&self.layer.group, GroupDimension::Group),
-            (&self.layer.hue, GroupDimension::Hue),
+            (self.input.group, GroupDimension::Group),
+            (self.input.hue, GroupDimension::Hue),
         ] {
             if let Some(column) = column {
                 let key = column
@@ -206,14 +232,9 @@ impl Group<'_> {
         Ok((FacetIdentity(facets), dimensions))
     }
 
-    pub(super) fn compute(&self, spec: &SummarySpec) -> Result<StatResult> {
-        let x = self.layer.x.as_ref().expect("validated summary position");
-        let y = self
-            .layer
-            .y
-            .as_ref()
-            .and_then(AxisValues::as_numeric)
-            .expect("validated summary response");
+    pub(crate) fn compute(&self, spec: &SummarySpec) -> Result<StatResult> {
+        let x = self.input.x.expect("validated summary position");
+        let y = self.input.y.expect("validated summary response");
         let policy = spec.interval.policy(&spec.statistic)?;
         let cells = self.partition(spec, x, y)?;
         let sources = collect_source(self.inputs.iter().map(Ok))?;

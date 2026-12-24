@@ -13,9 +13,9 @@ use pyo3::{
 };
 
 #[pyclass(name = "DisplayInterval", module = "lichtung_plot.stats", weakref)]
-pub(super) struct PyDisplayInterval {
-    native: DisplayInterval,
-    roots: CallbackRoots,
+pub(crate) struct PyDisplayInterval {
+    pub(crate) native: DisplayInterval,
+    pub(crate) roots: CallbackRoots,
 }
 
 impl PyDisplayInterval {
@@ -27,7 +27,10 @@ impl PyDisplayInterval {
         })
     }
 
-    fn extract(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+    pub(crate) fn extract(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if value.is_none() {
+            return Self::builtin(DisplayInterval::None);
+        }
         if let Ok(interval) = value.cast::<Self>() {
             let this = interval.try_borrow()?;
             return Ok(Self {
@@ -39,13 +42,33 @@ impl PyDisplayInterval {
             return Self::function(value);
         }
         match value.extract::<&str>()? {
+            "none" => Self::builtin(DisplayInterval::None),
             "sd" => Self::builtin(DisplayInterval::SD(1.)),
             "se" => Self::builtin(DisplayInterval::SE(1.)),
             "bootstrap" => Self::bootstrap(0.95, 1000, 0),
             _ => Err(PyValueError::new_err(
-                "expected 'sd', 'se', 'bootstrap', a DisplayInterval, a callable or None",
+                "expected 'none', 'sd', 'se', 'bootstrap', a DisplayInterval, a callable or None",
             )),
         }
+    }
+
+    pub(crate) fn from_native_and_roots(
+        py: Python<'_>,
+        native: &DisplayInterval,
+        roots: &[Py<callbacks::CallbackHolder>],
+    ) -> PyResult<Option<Self>> {
+        if matches!(native, DisplayInterval::None) {
+            return Ok(None);
+        }
+        let cloned_roots = if matches!(native, DisplayInterval::Function(_)) {
+            callbacks::clone_live_roots(py, roots)?
+        } else {
+            Vec::new()
+        };
+        Ok(Some(Self {
+            native: native.clone(),
+            roots: cloned_roots,
+        }))
     }
 }
 

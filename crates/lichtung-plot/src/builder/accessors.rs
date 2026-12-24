@@ -423,6 +423,7 @@ impl PlotDescription {
                 PlotInput::Scatter { x, .. }
                 | PlotInput::Line { x, .. }
                 | PlotInput::Step { x, .. }
+                | PlotInput::SummaryLine { x, .. }
                 | PlotInput::Trajectory { x, .. }
                 | PlotInput::LinePath { x, .. },
                 true,
@@ -1283,6 +1284,7 @@ impl PlotDescription {
             PlotInput::Scatter { x, .. }
             | PlotInput::Line { x, .. }
             | PlotInput::Step { x, .. }
+            | PlotInput::SummaryLine { x, .. }
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
@@ -1386,6 +1388,9 @@ impl PlotDescription {
             PlotInput::Coefficient { term: category, .. }
             | PlotInput::Forest { term: category, .. } => Some(DataColumn::Category(category)),
             PlotInput::Interaction { estimate, .. }
+            | PlotInput::SummaryLine {
+                value: estimate, ..
+            }
             | PlotInput::Dumbbell { left: estimate, .. }
             | PlotInput::StackedBar {
                 value: estimate, ..
@@ -1447,6 +1452,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Stem => self.x_data_column(),
@@ -1571,6 +1577,24 @@ impl PlotDescription {
                 .into_iter()
                 .chain(std::iter::once(DataColumn::Numeric(y)))
                 .collect(),
+            PlotInput::SummaryLine {
+                x,
+                value,
+                weights,
+                sampling_units,
+            } => {
+                let mut columns: Vec<DataColumn<'_>> = Self::axis_column(x)
+                    .into_iter()
+                    .chain(std::iter::once(DataColumn::Numeric(value)))
+                    .collect();
+                if let Some(crate::stats::FitWeights::Numeric(w)) = weights {
+                    columns.push(DataColumn::Numeric(w));
+                }
+                if let Some(u) = sampling_units {
+                    columns.push(DataColumn::Category(u));
+                }
+                columns
+            }
             PlotInput::LinePath { x, y, group } => {
                 let mut columns: Vec<DataColumn<'_>> = Self::axis_column(x)
                     .into_iter()

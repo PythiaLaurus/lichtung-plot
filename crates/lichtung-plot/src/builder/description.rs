@@ -1482,6 +1482,7 @@ impl SharedPayload {
         self.ecdf_complementary = src.ecdf_complementary;
         self.ecdf_stat = src.ecdf_stat;
         self.violin.clone_from(&src.violin);
+        self.summary_line_spec.clone_from(&src.summary_line_spec);
     }
 
     // Dense slots are the common case. Imports, point additions and deletions
@@ -1866,6 +1867,7 @@ pub(crate) struct SharedPayload {
     pub(crate) ecdf_complementary: Option<bool>,
     pub(crate) ecdf_stat: crate::spec::EcdfStat,
     pub(crate) violin: crate::spec::ViolinSpec,
+    pub(crate) summary_line_spec: crate::stats::grouped::SummarySpec,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
     pub(super) legend_policy: LegendPolicy,
@@ -2346,6 +2348,7 @@ impl PlotDescription {
                 ecdf_complementary: None,
                 ecdf_stat: crate::spec::EcdfStat::Proportion,
                 violin: crate::spec::ViolinSpec::default(),
+                summary_line_spec: crate::stats::grouped::SummarySpec::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
                 legend_policy: LegendPolicy::Automatic,
@@ -3545,6 +3548,10 @@ impl PlotDescription {
     pub(crate) fn ecdf_stat_spec(&self) -> crate::spec::EcdfStat {
         self.payload.ecdf_stat
     }
+
+    pub(crate) fn summary_line_spec(&self) -> &crate::stats::grouped::SummarySpec {
+        &self.payload.summary_line_spec
+    }
 }
 
 /// Unique primary point-mark role directly owned by single-point scientific families.
@@ -3561,6 +3568,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::PointInterval
         | PlotKind::Line
         | PlotKind::Step
+        | PlotKind::SummaryLine
         | PlotKind::Trajectory
         | PlotKind::LinePath
         | PlotKind::Interaction

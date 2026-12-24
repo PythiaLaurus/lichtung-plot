@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[30 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[31 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -339,6 +339,28 @@ output = profiles.render()
 对数等非线性值轴必须显式指定域内基线。`head="none"` 仅绘制杆段（`ElementRole.STEM`）
 而不生成 `ElementRole.STEM_HEAD`；`orientation="horizontal"` 交换显示轴方向。
 可通过 `.get_baseline()`、`.get_head()` 与 `.get_orientation()` 读回配置。
+
+`summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
+在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x
+契约。默认计算均值且不绘制区间带；传入
+`interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile")`（或
+`method="hdi"`）即可由样本直接推导多级区间带，按宽级在下、窄级在上的顺序绘制，
+保留非嵌套 HDI 的真实重叠，并可通过 `MemberKey.level(...)` 选定单个级别。
+可选的 `weights`（普通权重或 `weight_kind="frequency"` 精确整数频数）、
+`units`（独立抽样单位）、`missing` 与 `output_unit` 均沿用 `Stat.summary`；
+`stat_result()` 与 `render_with_results()` 直接返回中心域（`SummaryField`）和
+多级区间域（`IntervalField`）：
+
+```python
+from lichtung_plot import summary_line
+from lichtung_plot.stats import DisplayInterval
+
+plot = summary_line(
+    draws, x="day", value="pred", hue="arm",
+    statistic="median",
+    interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
+)
+```
 
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、

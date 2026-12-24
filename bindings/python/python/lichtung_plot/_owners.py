@@ -101,6 +101,7 @@ from ._native import (
     BoxSummary,
     RaincloudGeometry,
     DensityProfiles,
+    DisplayInterval,
     HistogramResult,
     DensityResult,
     EcdfResult,
@@ -400,6 +401,10 @@ _ErrorBar: TypeAlias = (
 _BarStatistic: TypeAlias = (
     Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
     | Callable[[SampleView], float]
+)
+_SummaryInterval: TypeAlias = (
+    DisplayInterval | Literal["none", "sd", "se", "bootstrap"]
+    | Callable[[SampleView], tuple[float, float] | None] | None
 )
 _KernelName: TypeAlias = Literal["gaussian", "epanechnikov", "triangular", "uniform"]
 _KernelInput: TypeAlias = _KernelName | Kernel | KernelFunction
@@ -4210,6 +4215,68 @@ class _WeightedSamples(_Handle):
         return "frequency" if isinstance(weights, _native.IntegerValues) else "case"
 
 
+class SummaryLine(
+    _WeightedSamples, _NumericX, _NumericY, _CategoricalX, _Hue, _Group, _Facet, _SeriesKey,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _Markers, _PointAlpha, _LineAlpha,
+    _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None,
+        cancel: CancelToken | None = None,
+    ) -> StatResult:
+        """Compute the actual grouped summary result without rendering."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(StatResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
+
+    def statistic(self, statistic: _BarStatistic) -> SummaryLine:
+        """Select the per-position summary statistic."""
+        self._owner.statistic(statistic)
+        return self
+
+    def get_statistic(self) -> _BarStatistic:
+        return cast(_BarStatistic, self._owner.get_statistic())
+
+    def interval(self, interval: _SummaryInterval) -> SummaryLine:
+        """Select a single- or multi-level interval policy, or None to hide bands."""
+        self._owner.summary_interval(interval)
+        return self
+
+    def get_interval(self) -> DisplayInterval | None:
+        return self._owner.get_summary_interval()
+
+    def missing(self, policy: Literal["error", "omit_null"]) -> SummaryLine:
+        """Select whether rows with null numeric inputs error or are omitted."""
+        if policy == "omit_null":
+            self._owner.summary_omit_null(True)
+        elif policy == "error":
+            self._owner.summary_omit_null(False)
+        else:
+            raise ValueError("missing must be 'error' or 'omit_null'")
+        return self
+
+    def get_omit_null(self) -> bool:
+        return self._owner.get_summary_omit_null()
+
+    def output_unit(self, unit: str | Unit | None) -> SummaryLine:
+        """Declare or clear a custom estimator's output unit."""
+        self._owner.summary_output_unit(unit)
+        return self
+
+    def get_output_unit(self) -> Unit | None:
+        return self._owner.get_summary_output_unit()
+
+    def sampling_units(self, units: _CategoryInput | None) -> SummaryLine:
+        """Bind or clear independent sampling-unit keys for clustered bootstrap."""
+        self._owner.summary_sampling_units(units)
+        return self
+
+    def get_sampling_units(self) -> _native.CategoryValues | None:
+        return self._owner.get_summary_sampling_units()
+
+
 _NO_BAR_QUANTITY = cast("_BarQuantityInput", _UNSET)
 _NO_BAR_VALUE = cast("_NumericInput", _UNSET)
 _NO_SERIES_KEYS = cast("_PositionColumn", _UNSET)
@@ -5414,6 +5481,71 @@ def stairs(
         fill=fill, close_chord=close_chord, orientation=orientation,
         indexed=indexed, unset=_UNSET,
     ))
+
+
+@overload
+def summary_line(
+    data: _DataSource | None = None, *,
+    x: _NumericInput | _CategoryInput, value: _NumericInput,
+    statistic: _BarStatistic = "mean",
+    interval: _SummaryInterval = None,
+    group: _CategoryInput | None = None,
+    hue: _CategoryInput | None = None,
+    units: _CategoryInput | None = None,
+    weights: _NumericColumnInput | None = None,
+    weight_kind: Literal["case"] = "case",
+    missing: Literal["error", "omit_null"] = "error",
+    output_unit: str | Unit | None = None,
+) -> SummaryLine: ...
+
+
+@overload
+def summary_line(
+    data: _DataSource | None = None, *,
+    x: _NumericInput | _CategoryInput, value: _NumericInput,
+    statistic: _BarStatistic = "mean",
+    interval: _SummaryInterval = None,
+    group: _CategoryInput | None = None,
+    hue: _CategoryInput | None = None,
+    units: _CategoryInput | None = None,
+    weights: _Frequencies,
+    weight_kind: Literal["frequency"],
+    missing: Literal["error", "omit_null"] = "error",
+    output_unit: str | Unit | None = None,
+) -> SummaryLine: ...
+
+
+def summary_line(
+    data: _DataSource | None = None, *,
+    x: _NumericInput | _CategoryInput, value: _NumericInput,
+    statistic: _BarStatistic = "mean",
+    interval: _SummaryInterval = None,
+    group: _CategoryInput | None = None,
+    hue: _CategoryInput | None = None,
+    units: _CategoryInput | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] = "case",
+    missing: Literal["error", "omit_null"] = "error",
+    output_unit: str | Unit | None = None,
+) -> SummaryLine:
+    plot = SummaryLine._from_owner(
+        _native._PlotOwner.summary_line(data, x=x, value=value, hue=hue, group=group)
+    )
+    if statistic != "mean":
+        plot.statistic(statistic)
+    if interval is not None and interval != "none":
+        plot.interval(interval)
+    if units is not None:
+        plot.sampling_units(units)
+    if weights is not None:
+        plot._owner.sample_weights(weights, weight_kind)
+    elif weight_kind != "case":
+        raise ValueError("weight_kind requires weights")
+    if missing != "error":
+        plot.missing(missing)
+    if output_unit is not None:
+        plot.output_unit(output_unit)
+    return plot
 
 
 def trajectory(

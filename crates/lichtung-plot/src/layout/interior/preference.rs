@@ -329,6 +329,22 @@ pub(crate) fn mark_preference(
             };
             (marks.checked_primary_mark_count()?, line.max(marker))
         }
+        PlotKind::SummaryLine => {
+            let marks = standard!("SummaryLine", F::SummaryLine(marks) => marks);
+            let line = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_data_lines()
+                    .get_series_line()
+                    .backend_style((0, 0, 0)),
+            )?;
+            let marker = if plot.markers_visible() {
+                point_ink(theme.marks.get_points().get_radii().get_path())?
+            } else {
+                0.0
+            };
+            (marks.primary_mark_count(), line.max(marker))
+        }
         PlotKind::Histogram => {
             let marks = standard!("Histogram", F::Histogram(marks) => marks);
             let element = registered.map_or(crate::spec::HistogramElement::Bars, |r| {

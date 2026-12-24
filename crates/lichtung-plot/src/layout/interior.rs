@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -182,6 +182,9 @@ pub(crate) fn measure_selected_interior(
             crate::plots::line::measure_marks(plot, context, request, layout)
         }
         PlotKind::Stem => crate::plots::stem::measure_marks(plot, context, request, layout),
+        PlotKind::SummaryLine => {
+            crate::plots::summary_line::measure_marks(context, request, layout)
+        }
         PlotKind::Histogram => crate::plots::histogram::measure_marks(context, request, layout),
         PlotKind::Density => crate::plots::density::measure_marks(context, request, layout),
         PlotKind::Ecdf => crate::plots::ecdf::measure_marks(context, request, layout),
@@ -348,6 +351,9 @@ impl PlotDescription {
             PlotKind::Stem => Some(crate::plots::stem::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
+            PlotKind::SummaryLine => Some(crate::plots::summary_line::intrinsic_body_minimum(
+                registered, theme,
+            )?),
             PlotKind::Density => Some(crate::plots::density::intrinsic_body_minimum(
                 registered, theme,
             )?),
@@ -361,29 +367,21 @@ impl PlotDescription {
                 registered, theme,
             )?),
             PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
-                let prepared = registered
-                    .map(|registered| registered.family.as_ref())
-                    .and_then(|family| match family {
-                        crate::orchestrator::registration::FamilyRef::Estimate {
-                            marks, ..
-                        } => Some(marks),
-                        _ => None,
-                    })
-                    .ok_or_else(|| {
-                        Error::Render("estimate intrinsic requires root-prepared rows".into())
-                    })?;
-                Some(
-                    prepared.mark_intrinsic(
-                        registered.expect("prepared Estimate occurrence"),
-                        &registered
-                            .expect("prepared Estimate occurrence")
-                            .axes
-                            .groups(1)
-                            .expect("prepared Estimate categories")
-                            .raw,
-                        theme,
-                    )?,
-                )
+                let registered = registered.ok_or_else(|| {
+                    Error::Render("estimate intrinsic requires root-prepared rows".into())
+                })?;
+                let crate::orchestrator::registration::FamilyRef::Estimate { marks, .. } =
+                    registered.family.as_ref()
+                else {
+                    return Err(Error::Render(
+                        "estimate intrinsic requires prepared estimates".into(),
+                    ));
+                };
+                let categories = registered
+                    .axes
+                    .groups(1)
+                    .expect("prepared Estimate categories");
+                Some(marks.mark_intrinsic(registered, &categories.raw, theme)?)
             }
             PlotKind::Dumbbell => Some(crate::plots::dumbbell::intrinsic_body_minimum(
                 self, registered, theme,
@@ -714,6 +712,7 @@ pub(crate) enum MarkPayload {
     Scatter(crate::plots::scatter::ScatterPayload),
     Line(crate::plots::line::LinePayload),
     Stem(crate::plots::stem::StemPayload),
+    SummaryLine(crate::plots::summary_line::SummaryLinePayload),
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
     Ecdf(crate::plots::ecdf::EcdfPayload),
@@ -783,6 +782,7 @@ impl SelectedMarkPlan {
             MarkPayload::Ecdf(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
             MarkPayload::Stairs(payload) => payload.draw(backend),
+            MarkPayload::SummaryLine(payload) => payload.draw(backend),
             MarkPayload::Qq(payload) => payload.draw(backend),
             MarkPayload::Regression(payload) => payload.draw(backend),
             MarkPayload::Line(_)

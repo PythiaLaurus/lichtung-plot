@@ -9,7 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table below lists all 30 families and links each one to a worked figure and
+The table below lists all 31 families and links each one to a worked figure and
 source walkthrough in this guide:
 
 | Constructor | Use and required input | Figure and code walkthrough |
@@ -23,6 +23,7 @@ source walkthrough in this guide:
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
 | `step` | Ordered observation step series (`pre`, `post`, or `mid`) | [Response over time](#time-response) |
 | `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Response over time](#time-response) |
+| `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#python) |
 | `trajectory` | Repeated trajectories kept separate by an explicit group | [Ordered processes](#ordered-processes) |
 | `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
 | `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
@@ -95,7 +96,7 @@ afterward. Configure the exact plot before erasing it or placing it in a Canvas.
 used as whole plots in `facet_series`; `facet_map` builds a composite from a
 table grouped by rows. See [facets and Canvas](#composition).
 
-The [Python interface](#python) provides the same 30 families as exact classes
+The [Python interface](#python) provides the same 31 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
 

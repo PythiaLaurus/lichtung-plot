@@ -287,6 +287,23 @@ const DUMBBELL: &[Field] = &[
     mandatory::<String>("right_label").example(Example::Literal(r#""After""#)),
     mandatory::<Color>("right_color").example(Example::Literal(r##""#A14D35""##)),
 ];
+const SUMMARY_LINE: &[Field] = &[
+    numeric("x", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("value", true),
+    numeric("weights", false),
+    custom("weight_kind", false, |_| {
+        grammar::choices(&["case", "frequency"])
+    })
+    .example(Example::Literal(r#""case""#)),
+    category("sampling_units", false),
+];
 const BAR_SAMPLES: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -707,6 +724,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("edges", STAIRS_EDGES),
             group("indexed", STAIRS_INDEXED),
         ],
+        K::SummaryLine => vec![group("samples", SUMMARY_LINE)],
         K::Trajectory => vec![group("xy", TRAJECTORY)],
         K::Stackplot => vec![
             group("long", STACK_LONG),

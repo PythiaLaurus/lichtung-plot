@@ -1150,42 +1150,69 @@ impl<'py> LayerBinder<'py> {
         value: &Bound<'py, PyAny>,
         role: &'static str,
     ) -> PyResult<core::CategoryValues> {
-        use crate::values::data::{PyCategoryValues, PyRawKeyValues};
-        if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
-            return Ok(values.native.clone());
-        }
-        if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
-            return values
-                .native
-                .clone()
-                .to_categories()
-                .map_err(crate::native_error);
-        }
-        let selected = self.source.resolve(value)?;
-        let keys = super::columns::key_values_with_source(
+        capture_sampling_units_with_role(
+            Some(&self.source),
             value,
             role,
-            selected,
-            Some(&self.source),
             &mut self.roots,
             &mut self.aliases,
-        )?;
-        match keys {
-            core::data::KeyValues::Strings(values) => Ok(values),
-            core::data::KeyValues::Raw(values) => {
-                let field = values.get_source().field(0);
-                let categories = values.to_categories().map_err(crate::native_error)?;
-                Ok(match field {
-                    Some((key, name)) => categories.with_field_key(key, name),
-                    None => categories,
-                })
-            }
-            _ => Err(PyTypeError::new_err(format!(
-                "{role}: unsupported sampling-unit key representation"
-            ))),
-        }
+        )
     }
+}
 
+pub(crate) fn capture_sampling_units<'py>(
+    source: Option<&super::binding::Source<'py>>,
+    value: &Bound<'py, PyAny>,
+    roots: &mut super::InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::CategoryValues> {
+    capture_sampling_units_with_role(source, value, "sampling_units", roots, aliases)
+}
+
+fn capture_sampling_units_with_role<'py>(
+    source: Option<&super::binding::Source<'py>>,
+    value: &Bound<'py, PyAny>,
+    role: &'static str,
+    roots: &mut super::InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::CategoryValues> {
+    use crate::values::data::{PyCategoryValues, PyRawKeyValues};
+    if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(values.native.clone());
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return values
+            .native
+            .clone()
+            .to_categories()
+            .map_err(crate::native_error);
+    }
+    let selected = source.map(|src| src.resolve(value)).transpose()?;
+    let keys = super::columns::key_values_with_source(
+        value,
+        role,
+        selected.flatten(),
+        source,
+        roots,
+        aliases,
+    )?;
+    match keys {
+        core::data::KeyValues::Strings(values) => Ok(values),
+        core::data::KeyValues::Raw(values) => {
+            let field = values.get_source().field(0);
+            let categories = values.to_categories().map_err(crate::native_error)?;
+            Ok(match field {
+                Some((key, name)) => categories.with_field_key(key, name),
+                None => categories,
+            })
+        }
+        _ => Err(PyTypeError::new_err(format!(
+            "{role}: unsupported sampling-unit key representation"
+        ))),
+    }
+}
+
+impl<'py> LayerBinder<'py> {
     pub(crate) fn axis(
         &mut self,
         value: &Bound<'py, PyAny>,

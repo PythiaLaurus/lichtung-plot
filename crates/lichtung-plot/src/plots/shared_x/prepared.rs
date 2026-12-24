@@ -331,6 +331,45 @@ fn waterfall_pair(
     Ok((axes, PreparedFamily::Waterfall(marks)))
 }
 
+fn prepare_summary_line(
+    panel: &mut PlotRegistrationBuild<'_>,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<PreparedFamily, Error> {
+    let data = panel.data(operation)?;
+    let source = panel.source;
+    let occurrence = &panel.scope.occurrence;
+    let owner = crate::elements::ElementRef::layer(
+        &occurrence.root,
+        &occurrence.ancestors,
+        &occurrence.placement,
+        &source.identity,
+        crate::elements::ElementMount::Scientific(crate::elements::LayerSlot::Primary),
+        &panel.scope.panel_path(),
+        &occurrence.declaring_panel,
+    );
+    let (marks, ranges, conditions, hues) = crate::plots::summary_line::PreparedSummaryLine::new(
+        source,
+        data,
+        panel
+            .parent_orders
+            .collectives
+            .as_deref()
+            .map(Vec::as_slice),
+        &owner,
+    )?;
+    panel
+        .categorical
+        .as_mut()
+        .expect("prepared color binding")
+        .set_local_keys(hues)?;
+    panel.axes = Some(prepare_category_pair(
+        panel,
+        ranges.map(Some),
+        [conditions, None],
+    )?);
+    Ok(PreparedFamily::SummaryLine(marks))
+}
+
 fn prepare_category_pair(
     build: &PlotRegistrationBuild<'_>,
     ranges: [Option<(f64, f64)>; 2],
@@ -688,6 +727,7 @@ pub(crate) fn prepare_plot_registration(
             panel,
             crate::plots::stackplot::PreparedStack::new(source, data)?,
         ),
+        PlotKind::SummaryLine => prepare_summary_line(panel, operation),
         PlotKind::Qq => Ok(PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(
             source, data,
         )?)),
@@ -845,6 +885,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Ecdf
             | PlotKind::Stackplot
             | PlotKind::Stairs
+            | PlotKind::SummaryLine
             | PlotKind::Qq
             | PlotKind::Regression
             | PlotKind::Dumbbell
@@ -1265,6 +1306,7 @@ pub(crate) fn prepare_registered(
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Stem(marks)
                 }
+                PlotKind::SummaryLine => prepare_summary_line(panel, resources)?,
                 PlotKind::Histogram => {
                     let (marks, ranges) = crate::plots::histogram::HistogramSemantics::with_plan(
                         source,
@@ -1829,7 +1871,7 @@ fn prepare(
         PlotKind::Ecdf => marks!(family, PreparedFamily::Ecdf(marks) => marks, "Ecdf axes require prepared semantics").ranges(windows)?,
         PlotKind::Stairs => marks!(family, PreparedFamily::Stairs(marks) => marks, "Stairs axes require prepared semantics").ranges(windows)?,
         PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
-        PlotKind::Stackplot | PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Stackplot | PlotKind::Line | PlotKind::Step | PlotKind::SummaryLine | PlotKind::Trajectory | PlotKind::LinePath => {
             let axes = prepared_axes.as_mut().expect("prepared line axes");
             categories[0] = axes.sources_mut()[0]
                 .categories

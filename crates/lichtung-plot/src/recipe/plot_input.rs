@@ -399,6 +399,66 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::SummaryLine, "samples") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let value = group.required("value", Numeric)?;
+            let weight_kind =
+                match field::<String>(group.fields, "weight_kind", Some("case".into()))?.as_str() {
+                    "case" => crate::stats::WeightKind::Case,
+                    "frequency" => crate::stats::WeightKind::Frequency,
+                    _ => {
+                        return Err(invalid(
+                            "summary_line weight_kind must be case or frequency",
+                        ))
+                    }
+                };
+            let weights = group.optional(
+                "weights",
+                if weight_kind == crate::stats::WeightKind::Frequency {
+                    BindingValueType::Frequency
+                } else {
+                    Numeric
+                },
+            )?;
+            if weights.is_none() && group.fields.contains_key("weight_kind") {
+                return Err(invalid("summary_line weight_kind requires weights"));
+            }
+            let sampling_units = group.optional("sampling_units", Category)?;
+            Ok(Box::new(move |resolver| {
+                let x = resolve_axis(&x, &x_type, x_dur, resolver)?;
+                let value = value.numeric(resolver)?;
+                let weights = weights
+                    .as_ref()
+                    .map(|w| {
+                        Ok::<_, crate::Error>(
+                            if weight_kind == crate::stats::WeightKind::Frequency {
+                                crate::stats::FitWeights::Frequency(
+                                    resolver
+                                        .integer(&w.reference)
+                                        .map_err(|error| w.context(error))?,
+                                )
+                            } else {
+                                crate::stats::FitWeights::Numeric(w.numeric(resolver)?)
+                            },
+                        )
+                    })
+                    .transpose()?;
+                let sampling_units = sampling_units
+                    .as_ref()
+                    .map(|u| u.category(resolver))
+                    .transpose()?;
+                Ok(PlotInput::SummaryLine {
+                    x,
+                    value,
+                    weights,
+                    sampling_units,
+                })
+            }))
+        }
         (PlotKind::LinePath, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -1485,6 +1545,30 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             put!("xy", "y", y, numeric);
             Ok(group_record("xy", fields))
+        }
+        PlotInput::SummaryLine {
+            x,
+            value,
+            weights,
+            sampling_units,
+        } => {
+            capture_axis(x, "x", "x_type", &mut fields, context, path)?;
+            put!("samples", "value", value, numeric);
+            if let Some(weights) = weights {
+                match weights {
+                    crate::stats::FitWeights::Numeric(v) => {
+                        put!("samples", "weights", v, numeric);
+                    }
+                    crate::stats::FitWeights::Frequency(v) => {
+                        put!("samples", "weights", v, integer);
+                        fields.insert("weight_kind", Value::from("frequency"));
+                    }
+                }
+            }
+            if let Some(units) = sampling_units {
+                put!("samples", "sampling_units", units, category);
+            }
+            Ok(group_record("samples", fields))
         }
         PlotInput::LinePath { x, y, group } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;

@@ -643,6 +643,32 @@ pub(crate) fn sample_weights<K: lichtung_plot::kind::Marker>(
     Ok(super::families::finish(next, staged, aliases))
 }
 
+pub(crate) fn summary_sampling_units(
+    config: &super::Config<lichtung_plot::kind::SummaryLine>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<super::Prepared<lichtung_plot::kind::SummaryLine>> {
+    let mut staged = roots.stage(values.py())?;
+    let mut aliases = Vec::new();
+    let source = retained_source(&staged, values.py())?;
+    let mut next = config.clone();
+    if values.is_none() {
+        next.native = next.native.clear_sampling_units();
+    } else {
+        let units = super::channels::capture_sampling_units(
+            source.as_ref(),
+            values,
+            &mut staged,
+            &mut aliases,
+        )?;
+        next.native = next
+            .native
+            .sampling_units(units)
+            .map_err(crate::native_error)?;
+    }
+    Ok(super::families::finish(next, staged, aliases))
+}
+
 fn capture_numeric(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,

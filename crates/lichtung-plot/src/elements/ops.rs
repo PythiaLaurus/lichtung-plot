@@ -182,6 +182,18 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Band, None, 0));
             }
         }
+        PlotKind::SummaryLine => {
+            out.push((R::Line, None, 0));
+            if p.markers_visible {
+                out.push((R::Point, None, 0));
+            }
+            if !matches!(
+                p.summary_line_spec.interval,
+                crate::stats::DisplayInterval::None
+            ) {
+                out.push((R::Band, None, 0));
+            }
+        }
         PlotKind::Stairs => {
             out.push((R::Line, None, 0));
             if p.stairs_fill {
@@ -859,10 +871,18 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         ) => {
             vec![M::Interval, M::Index]
         }
-        (PlotKind::Line | PlotKind::Step | PlotKind::LinePath | PlotKind::Trajectory, R::Line) => {
+        (
+            PlotKind::Line
+            | PlotKind::SummaryLine
+            | PlotKind::Step
+            | PlotKind::LinePath
+            | PlotKind::Trajectory,
+            R::Line,
+        ) => {
             vec![M::Path, M::Segment]
         }
         (PlotKind::Line | PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
+        (PlotKind::SummaryLine, R::Band) => vec![M::Level, M::Interval],
         (PlotKind::Heatmap, R::MissingRow) => vec![M::Level, M::Index],
         (PlotKind::Interaction, R::Line) => vec![M::Path, M::Segment],
         (PlotKind::Waterfall, R::DataLabel) | (_, R::ReferenceLine | R::ReferenceBand) => {
@@ -972,7 +992,11 @@ fn primary_group_columns(
 fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
     matches!(
         desc.kind(),
-        PlotKind::Scatter | PlotKind::Histogram | PlotKind::Density | PlotKind::Ecdf
+        PlotKind::Scatter
+            | PlotKind::Histogram
+            | PlotKind::Density
+            | PlotKind::Ecdf
+            | PlotKind::SummaryLine
     )
     .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
 }
@@ -1163,7 +1187,35 @@ pub(crate) fn validate_member_key_payload(
                 )));
             }
         }
-        V::Interval(_, _) | V::Segment(_, _) | V::Level(_) => {}
+        V::Level(lv) => {
+            let src_desc = match target {
+                ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::PrimaryRoot => Some(desc),
+                ResolvedTarget::ScientificChild { vec_index, .. }
+                | ResolvedTarget::ScientificRoot { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::SummaryLine) {
+                let crate::stats::DisplayInterval::Levels(levels) =
+                    &src.summary_line_spec().interval
+                else {
+                    return Err(unknown_key_error(
+                        "level member selection requires multi-level intervals",
+                    ));
+                };
+                if !matches!(lv, RawKey::Float(p) if levels.levels().contains(p)) {
+                    return Err(unknown_key_error("select an actual interval level"));
+                }
+                if !group_keys.is_empty() && mk.group_key().is_none() {
+                    return Err(unknown_key_error(
+                        "qualify the interval level with the actual group key",
+                    ));
+                }
+            }
+        }
+        V::Interval(_, _) | V::Segment(_, _) => {}
     }
     Ok(())
 }
@@ -1600,7 +1652,7 @@ pub(crate) fn stale_ref_error(reference: &ElementRef) -> Error {
     )
 }
 
-fn unknown_key_error(msg: impl Into<String>) -> Error {
+pub(crate) fn unknown_key_error(msg: impl Into<String>) -> Error {
     Error::Data(
         Diagnostic::new(DiagnosticKind::UnknownKey { key: None }, msg.into())
             .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
@@ -4287,6 +4339,18 @@ fn scope_primary_child_data(
                     | R::FillAlpha
                     | R::FacetRow
                     | R::FacetColumn
+            ),
+            (PlotKind::SummaryLine, ElementRole::Band) => matches!(
+                r,
+                R::X | R::Value
+                    | R::Weights
+                    | R::SamplingUnits
+                    | R::Hue
+                    | R::Group
+                    | R::FillAlpha
+                    | R::FacetRow
+                    | R::FacetColumn
+                    | R::FacetWrap
             ),
             (PlotKind::Dumbbell, ElementRole::Endpoint) => match side {
                 Some(ElementSide::Left) => {

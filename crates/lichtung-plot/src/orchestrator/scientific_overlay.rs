@@ -938,6 +938,7 @@ fn extract_raw_bounds(
         let pair: Option<(f64, f64)> = match panel.family.as_ref() {
             Some(PreparedFamily::Density(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             Some(PreparedFamily::Ecdf(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
+            Some(PreparedFamily::SummaryLine(marks)) => Some(marks.mark_ranges()[side]),
             Some(PreparedFamily::Qq(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             _ => panel
                 .axes

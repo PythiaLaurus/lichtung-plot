@@ -167,6 +167,7 @@ families!(
     Line,
     Step,
     Stairs,
+    SummaryLine,
     Trajectory,
     LinePath,
     Stem,

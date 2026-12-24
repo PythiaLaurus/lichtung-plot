@@ -29,7 +29,7 @@ use super::{
 use crate::{native_error, output::PyOutput};
 
 pub(crate) mod function;
-mod interval;
+pub(crate) mod interval;
 
 const STATS: &str = "lichtung_plot.stats";
 

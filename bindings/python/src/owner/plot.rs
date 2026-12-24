@@ -195,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Trajectory, LinePath, Stem,
+            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -356,11 +356,11 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
@@ -369,14 +369,14 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Histogram, Density, Ecdf], $config => $body)
     };
     (SampleWeights, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Bar, HorizontalBar], $config => $body)
+        prepare_kinds!($native, [Bar, HorizontalBar, SummaryLine], $config => $body)
     };
     (Series, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
-            Line, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
+            Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
@@ -391,17 +391,17 @@ macro_rules! prepare_capability {
             Boxplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, Step, Stairs, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Line, Stairs, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall], $config => $body)
     };
@@ -1515,6 +1515,11 @@ owner_api! {
             x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,
             series_keys: &Bound<'_, PyAny>, thickness: &Bound<'_, PyAny>,
         ) => Stackplot, StackplotArgs { x, value, series, series_keys, thickness };
+        #[pyo3(signature = (data=None, *, x, value, hue=None, group=None))]
+        fn summary_line(
+            x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => SummaryLine, SummaryLineArgs { x, value, hue, group };
         #[pyo3(signature = (data=None, *, value))]
         fn qq(value: &Bound<'_, PyAny>) => Qq, QqArgs { value };
         #[pyo3(signature = (data=None, *, category, estimate, lower, upper))]
@@ -1708,6 +1713,8 @@ owner_api! {
                 Some((values,kind))=>plot.weights(values,kind),
                 None=>plot.clear_weights(),
             });
+        fn summary_sampling_units(values: &Bound<'_, PyAny>): SummaryLine =>
+            input::panel::summary_sampling_units(config, roots, values);
         fn highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::highlight_cells(config, roots, values);
         fn display_mask(values: &Bound<'_, PyAny>): Heatmap => input::display_mask(config, roots, values);
         fn annotation_values(values: &Bound<'_, PyAny>): Heatmap => input::annotation_values(config, roots, values);
@@ -4642,7 +4649,8 @@ owner_api! {
         let weights=match native.as_ref(){
             NativePlot::Bar(config) => config.native.get_weights(),
             NativePlot::HorizontalBar(config) => config.native.get_weights(),
-            _ => return Err(PyTypeError::new_err("sample weights require an ordinary bar plot")),
+            NativePlot::SummaryLine(config) => config.native.get_weights(),
+            _ => return Err(PyTypeError::new_err("sample weights require an ordinary bar or summary_line plot")),
         };
         match weights{
             None=>Ok(None),
@@ -4654,7 +4662,7 @@ owner_api! {
     fn statistic(slf: &Bound<'_, Self>, statistic: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
             let (statistic, roots) = crate::values::summary(statistic)?;
-            let edited = try_map_kinds!(native.clone(), [Bar, HorizontalBar],
+            let edited = try_map_kinds!(native.clone(), [Bar, HorizontalBar, SummaryLine],
                 plot => plot.statistic(statistic))?;
             Ok((CallbackSlot::SampleSummary, roots, edited))
         })
@@ -4665,12 +4673,103 @@ owner_api! {
         let policy = match native.as_ref() {
             NativePlot::Bar(config) => config.native.get_statistic(),
             NativePlot::HorizontalBar(config) => config.native.get_statistic(),
+            NativePlot::SummaryLine(config) => Some(config.native.get_statistic()),
             _ => return Err(PyTypeError::new_err(
-                "statistic is supported only on bar and horizontal_bar plots",
+                "statistic is supported only on bar, horizontal_bar, and summary_line plots",
             )),
         };
         let roots = self.roots.for_slot(&CallbackSlot::SampleSummary);
         policy.map(|p| crate::values::summary_value(py, p, roots)).transpose()
+    }
+
+    fn summary_interval(slf: &Bound<'_, Self>, interval: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            let parsed = crate::values::results::interval::PyDisplayInterval::extract(interval)?;
+            let edited = try_map_kinds!(native.clone(), [SummaryLine],
+                plot => plot.interval(parsed.native))?;
+            Ok((CallbackSlot::SampleInterval, parsed.roots, edited))
+        })
+    }
+
+    fn get_summary_interval(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Option<crate::values::results::interval::PyDisplayInterval>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "interval is supported only on summary_line plots",
+            ));
+        };
+        let roots = self.roots.for_slot(&CallbackSlot::SampleInterval);
+        crate::values::results::interval::PyDisplayInterval::from_native_and_roots(
+            py,
+            config.native.get_interval(),
+            roots,
+        )
+    }
+
+    fn summary_omit_null(slf: &Bound<'_, Self>, omit: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::SummaryLine(mut config) = native else {
+                return Err(PyTypeError::new_err("missing requires a SummaryLine"));
+            };
+            config.native = config.native.omit_null(omit);
+            Ok(NativePlot::SummaryLine(config))
+        })
+    }
+
+    fn get_summary_omit_null(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("missing requires a SummaryLine"));
+        };
+        Ok(config.native.get_omit_null())
+    }
+
+    fn summary_output_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let parsed = unit.map(crate::values::units::extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            let NativePlot::SummaryLine(mut config) = native else {
+                return Err(PyTypeError::new_err("output_unit requires a SummaryLine"));
+            };
+            config.native = match parsed {
+                Some(u) => config.native.output_unit(u).map_err(crate::native_error)?,
+                None => config.native.clear_output_unit(),
+            };
+            Ok(NativePlot::SummaryLine(config))
+        })
+    }
+
+    fn get_summary_output_unit(&self) -> PyResult<Option<crate::values::units::PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("output_unit requires a SummaryLine"));
+        };
+        Ok(config
+            .native
+            .get_output_unit()
+            .cloned()
+            .map(crate::values::units::PyUnit))
+    }
+
+    fn get_summary_sampling_units(
+        &self,
+    ) -> PyResult<Option<crate::values::data::PyCategoryValues>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "sampling_units requires a SummaryLine",
+            ));
+        };
+        Ok(config
+            .native
+            .get_sampling_units()
+            .cloned()
+            .map(|native| crate::values::data::PyCategoryValues { native }))
     }
 
     fn error_bar(slf: &Bound<'_, Self>, policy: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -7467,6 +7566,10 @@ owner_api! {
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Ecdf),
                 NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
+                NativePlot::SummaryLine(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Stat),
                 NativePlot::Qq(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::ProbabilityPlot),
                 NativePlot::Regression(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Fit),
                 NativePlot::Bar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),

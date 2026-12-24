@@ -100,6 +100,7 @@ impl CategoricalBinding {
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
@@ -448,6 +449,7 @@ fn should_prepare_binding(panel: &PlotRegistrationBuild<'_>, binding: &Categoric
                     | PreparedFamily::Histogram(_)
                     | PreparedFamily::Density(_)
                     | PreparedFamily::Ecdf(_)
+                    | PreparedFamily::SummaryLine(_)
                     | PreparedFamily::Interaction(_)
             )
         })
@@ -509,6 +511,9 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Ecdf(marks)) => {
+            values.extend(marks.hue_levels().map(str::to_owned));
+        }
+        Some(PreparedFamily::SummaryLine(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Interaction(marks)) => {

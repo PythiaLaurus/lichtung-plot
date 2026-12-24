@@ -361,6 +361,15 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["band", "point_layers", "line_width_label"],
         ),
         (
+            kind == PlotKind::SummaryLine,
+            &[
+                "summary_statistic",
+                "summary_interval",
+                "summary_omit_null",
+                "summary_output_unit",
+            ],
+        ),
+        (
             kind == PlotKind::Scatter,
             &["labels_at", "point_size_label"],
         ),

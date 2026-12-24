@@ -84,6 +84,9 @@ records!(PointInterval, new, from_data, estimates_input,
 records!(Step, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: NumericInput => bind_numeric), (),
     Plot::step(x, y));
+records!(SummaryLine, new, from_data, summary_line_input,
+    (x: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
+    Plot::summary_line(x, value));
 records!(Trajectory, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));

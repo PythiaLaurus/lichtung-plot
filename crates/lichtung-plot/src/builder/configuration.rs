@@ -3701,6 +3701,220 @@ impl Plot<crate::kind::Stairs> {
     }
 }
 
+impl Plot<crate::kind::SummaryLine> {
+    /// Select the per-position summary statistic.
+    pub fn statistic(mut self, statistic: crate::stats::Summary) -> crate::Result<Self> {
+        statistic.validate()?;
+        let spec = &mut self.description.payload_mut().summary_line_spec;
+        if !matches!(statistic, crate::stats::Summary::Function(_)) {
+            spec.output_unit = None;
+        }
+        spec.statistic = statistic;
+        Ok(self)
+    }
+
+    /// Borrow the configured summary statistic.
+    #[must_use]
+    pub fn get_statistic(&self) -> &crate::stats::Summary {
+        &self.description.payload.summary_line_spec.statistic
+    }
+
+    /// Select the single- or multi-level interval policy.
+    pub fn interval(mut self, interval: crate::stats::DisplayInterval) -> crate::Result<Self> {
+        interval.validate()?;
+        self.description.payload_mut().summary_line_spec.interval = interval;
+        Ok(self)
+    }
+
+    /// Borrow the configured interval policy.
+    #[must_use]
+    pub fn get_interval(&self) -> &crate::stats::DisplayInterval {
+        &self.description.payload.summary_line_spec.interval
+    }
+
+    /// Omit rows with null numeric inputs (`value`, `weights`, or numeric/temporal `x`).
+    /// Non-finite values remain errors.
+    #[must_use]
+    pub fn omit_null(mut self, omit: bool) -> Self {
+        self.description.payload_mut().summary_line_spec.omit_null = omit;
+        self
+    }
+
+    /// Whether rows with null numeric inputs are omitted.
+    #[must_use]
+    pub fn get_omit_null(&self) -> bool {
+        self.description.payload.summary_line_spec.omit_null
+    }
+
+    /// Declare a custom estimator's output unit. Built-in estimators retain the sample unit.
+    pub fn output_unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        if !matches!(
+            self.description.payload.summary_line_spec.statistic,
+            crate::stats::Summary::Function(_)
+        ) {
+            return Err(crate::Error::Data(
+                "only a custom summary requires a declared output unit".into(),
+            ));
+        }
+        let unit = unit.into_unit()?;
+        self.description.payload_mut().summary_line_spec.output_unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Clear a previously declared custom estimator output unit.
+    #[must_use]
+    pub fn clear_output_unit(mut self) -> Self {
+        self.description.payload_mut().summary_line_spec.output_unit = None;
+        self
+    }
+
+    /// Borrow the declared custom estimator output unit, if any.
+    #[must_use]
+    pub fn get_output_unit(&self) -> Option<&crate::units::Unit> {
+        self.description
+            .payload
+            .summary_line_spec
+            .output_unit
+            .as_ref()
+    }
+
+    /// Bind relative case weights or exact integer observation frequencies.
+    pub fn weights(
+        mut self,
+        values: impl Into<crate::stats::FitWeights>,
+        kind: crate::stats::WeightKind,
+    ) -> crate::Result<Self> {
+        if kind == crate::stats::WeightKind::Precision {
+            return Err(crate::Error::Data(
+                "summary_line weights support Case or Frequency, not Precision".into(),
+            ));
+        }
+        let weights = values.into();
+        if matches!(weights, crate::stats::FitWeights::Frequency(_))
+            != (kind == crate::stats::WeightKind::Frequency)
+        {
+            return Err(crate::Error::Data(
+                format!(
+                    "weights: {kind:?} requires {}",
+                    if kind == crate::stats::WeightKind::Frequency {
+                        "exact IntegerValues"
+                    } else {
+                        "NumericValues"
+                    }
+                )
+                .into(),
+            ));
+        }
+        if weights
+            .get_numeric()
+            .is_some_and(|v| v.get_unit().is_some())
+        {
+            return Err(crate::Error::Data(
+                "summary weights must be dimensionless".into(),
+            ));
+        }
+        let payload = self.description.payload_mut();
+        let PlotInput::SummaryLine {
+            value,
+            weights: slot,
+            ..
+        } = std::sync::Arc::make_mut(&mut payload.input)
+        else {
+            unreachable!("summary line input")
+        };
+        if weights.len() != value.len() {
+            return Err(crate::Error::Data(
+                format!(
+                    "weights: expected {} values, got {}",
+                    value.len(),
+                    weights.len()
+                )
+                .into(),
+            ));
+        }
+        *slot = Some(weights);
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Return to unweighted sample reductions.
+    pub fn clear_weights(mut self) -> crate::Result<Self> {
+        let payload = self.description.payload_mut();
+        let PlotInput::SummaryLine { weights, .. } = std::sync::Arc::make_mut(&mut payload.input)
+        else {
+            unreachable!("summary line input")
+        };
+        *weights = None;
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Borrow the bound weights without computing any estimates.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::SummaryLine { weights, .. } => weights.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Interpretation of the bound weights, if present.
+    #[must_use]
+    pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+        self.get_weights()
+            .map(crate::stats::FitWeights::sample_kind)
+    }
+
+    /// Bind independent sampling-unit keys for clustered bootstrap resampling.
+    pub fn sampling_units(mut self, units: crate::CategoryValues) -> crate::Result<Self> {
+        let payload = self.description.payload_mut();
+        let PlotInput::SummaryLine {
+            value,
+            sampling_units,
+            ..
+        } = std::sync::Arc::make_mut(&mut payload.input)
+        else {
+            unreachable!("summary line input")
+        };
+        if units.len() != value.len() {
+            return Err(crate::Error::Data(
+                format!(
+                    "sampling_units: expected {} values, got {}",
+                    value.len(),
+                    units.len()
+                )
+                .into(),
+            ));
+        }
+        *sampling_units = Some(units);
+        self.description.renew_role(DataRole::SamplingUnits);
+        Ok(self)
+    }
+
+    /// Remove independent sampling-unit keys.
+    #[must_use]
+    pub fn clear_sampling_units(mut self) -> Self {
+        let payload = self.description.payload_mut();
+        let PlotInput::SummaryLine { sampling_units, .. } =
+            std::sync::Arc::make_mut(&mut payload.input)
+        else {
+            unreachable!("summary line input")
+        };
+        *sampling_units = None;
+        self.description.renew_role(DataRole::SamplingUnits);
+        self
+    }
+
+    /// Borrow the bound independent sampling-unit keys, if any.
+    #[must_use]
+    pub fn get_sampling_units(&self) -> Option<&crate::CategoryValues> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::SummaryLine { sampling_units, .. } => sampling_units.as_ref(),
+            _ => None,
+        }
+    }
+}
+
 impl Plot<crate::kind::LinePath> {
     /// Set the dual-axis geometry template used between adjacent source-order observations.
     ///

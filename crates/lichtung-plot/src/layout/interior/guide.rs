@@ -218,6 +218,11 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::SummaryLine(marks) => {
+                for value in marks.hue_levels() {
+                    include(value)?;
+                }
+            }
             F::Interaction(marks) => {
                 for value in marks.color_keys() {
                     include(value)?;
@@ -328,6 +333,18 @@ pub(crate) fn guide_sources(
                 theme,
                 operation,
                 &order,
+            )
+        }
+        PlotKind::SummaryLine => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::SummaryLine(marks) => Some(marks),
+                _ => None,
+            })?;
+            marks.guide_entries(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
             )
         }
         PlotKind::Bar
@@ -1079,6 +1096,7 @@ pub(crate) fn alpha_sources(
             standard!(F::Line { marks, .. } => marks);
         }
         PlotKind::Stem => standard!(F::Stem(marks) => marks),
+        PlotKind::SummaryLine => standard!(F::SummaryLine(marks) => marks),
         PlotKind::Density => standard!(F::Density(marks) => marks),
         PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),

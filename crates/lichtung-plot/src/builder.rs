@@ -760,6 +760,24 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a grouped summary-line plot from repeated observations at each `x`.
+    ///
+    /// Defaults to the arithmetic mean with no interval band. Select a summary
+    /// statistic, single- or multi-level interval, weights, or sampling units
+    /// on the returned [`Plot`].
+    #[must_use]
+    pub fn summary_line(
+        x: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::SummaryLine> {
+        Self::new(PlotInput::SummaryLine {
+            x: x.into(),
+            value,
+            weights: None,
+            sampling_units: None,
+        })
+    }
+
     /// Construct explicit-group repeated trajectories.
     #[must_use]
     pub fn trajectory(
