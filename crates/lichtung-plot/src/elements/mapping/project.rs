@@ -64,7 +64,11 @@ pub(crate) fn project_mappings(
                 .iter()
                 .map(|t| Ok(element.mapped_domain(stat, t.result)?.info().shape()[0])),
         )?;
-        let batch = Batch { tables, lengths };
+        let batch = Batch {
+            stat,
+            tables,
+            lengths,
+        };
         for marks in &mut output {
             push_source(marks, Computed::default())?;
         }
@@ -122,6 +126,7 @@ struct Column {
 }
 
 struct Batch<'a> {
+    stat: &'a crate::stats::Stat,
     tables: &'a [MappingTable<'a>],
     lengths: Vec<usize>,
 }
@@ -131,6 +136,11 @@ impl Batch<'_> {
         crate::operation::checkpoint()?;
         match expr {
             Expr::Stat(field) => self.read(field),
+            Expr::Function {
+                inputs,
+                output,
+                function,
+            } => self.function(inputs, *output, function),
             Expr::Literal(value) => Ok(Column {
                 ty: value.declaration()?,
                 values: collect_source(
@@ -165,6 +175,51 @@ impl Batch<'_> {
         }
     }
 
+    fn function(
+        &self,
+        inputs: &[Expr],
+        output: super::MappingTarget,
+        function: &super::MappingFunction,
+    ) -> Result<Column> {
+        let super::MappingTarget::Data(role) = output;
+        let ty = super::function::declaration(self.stat, role, inputs, output)?;
+        let columns = collect_source(inputs.iter().map(|input| self.evaluate(input)))?;
+        let mut args = Vec::new();
+        crate::data::source::reserve_source(&mut args, columns.len())?;
+        let mut returned = None;
+        let values = collect_source(self.lengths.iter().enumerate().map(|(index, &n)| {
+            collect_source((0..n).map(|row| {
+                args.clear();
+                for column in &columns {
+                    let Some(value) = &column.values[index][row] else {
+                        return Ok(None);
+                    };
+                    args.push(value.argument(&column.ty)?);
+                }
+                let (value, kind) = function
+                    .apply(&args)
+                    .and_then(|value| ty.accept(value, role))
+                    .map_err(|e| e.with_prefix(&format!("mapping at result row {row}")))?;
+                if returned
+                    .replace(kind)
+                    .is_some_and(|previous| previous != kind)
+                {
+                    return Err(Error::Data(
+                        format!("mapping result type changed at result row {row}").into(),
+                    ));
+                }
+                Ok(Some(value))
+            }))
+        }))?;
+        Ok(Column {
+            ty: ValueType {
+                kind: returned.unwrap_or(ty.kind),
+                ..ty
+            },
+            values,
+        })
+    }
+
     fn read(&self, field: &StatField) -> Result<Column> {
         let (info, _) = self.tables[0].result.column(field)?;
         let ty = ValueType {
@@ -181,6 +236,9 @@ impl Batch<'_> {
                 }
                 collect_source((0..length).map(|row| {
                     let value = match data {
+                        DataPayload::Boolean(v) => v.get(row).flatten().map(Scalar::Boolean),
+                        DataPayload::Category(v) => v.key_at(row).map(Scalar::Key),
+                        DataPayload::RawKeys(v) => v.get(row).flatten().cloned().map(Scalar::Key),
                         DataPayload::Numeric(v) => v.get(row).flatten().map(Scalar::from),
                         DataPayload::Integer(v) => v.get(row).flatten().cloned().map(Scalar::from),
                         DataPayload::Date(v) => v.get(row).flatten().map(Scalar::from),
@@ -297,6 +355,14 @@ fn axis(role: DataRole, ty: &ValueType, values: Values) -> Result<AxisValues> {
                 column
             })
         }
+        Kind::RawKeys => AxisValues::Keys(crate::data::RawKeyValues::nullable(
+            name,
+            collect_source(values.into_iter().map(|value| match value {
+                None => Ok(None),
+                Some(Scalar::Key(key)) => Ok(Some(key)),
+                Some(_) => Err(invalid()),
+            }))?,
+        )?),
         Kind::Date => AxisValues::Date(DateValues::nullable(
             name,
             collect_source(temporal!(Date))?,

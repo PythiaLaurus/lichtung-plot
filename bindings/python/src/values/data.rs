@@ -1077,6 +1077,25 @@ pub(crate) fn reuse_unavailable(key: &mut RawKey, previous: &RawKey) {
     }
 }
 
+/// A callback result must already be a typed native value. Do not accept
+/// generated unavailable identities for an unsupported object inside a tuple.
+pub(crate) fn mapping_key(value: &Bound<'_, PyAny>) -> PyResult<RawKey> {
+    if let Ok(parts) = value.cast::<PyTuple>() {
+        return Ok(RawKey::Tuple(
+            parts
+                .iter()
+                .map(|v| mapping_key(&v))
+                .collect::<PyResult<_>>()?,
+        ));
+    }
+    match capture_key(value)? {
+        RawKey::Unavailable(_) if !value.is_instance_of::<PyUnavailableKey>() => {
+            Err(PyTypeError::new_err("expected a native mapping value"))
+        }
+        key => Ok(key),
+    }
+}
+
 /// Capture the exact portable identity of an actual admitted source key. A
 /// foreign object without a portable representation receives an unavailable identity.
 pub(crate) fn capture_key(value: &Bound<'_, PyAny>) -> PyResult<RawKey> {

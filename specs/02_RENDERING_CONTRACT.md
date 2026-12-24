@@ -2811,6 +2811,27 @@ produces a number with unit `1`. An occurrence of a plot has its own
 partitions. Display conversion follows evaluation. Original fields, keys,
 members and validity remain available on the unmodified result.
 
+A `Function` names its `MappingTarget` and one or more ordered input
+expressions. A data target must match the installed role, including for
+a function nested in arithmetic. The callback receives a slice of
+`MappingValue` in Rust and a tuple in Python. Keys retain their original
+types. Counts and logical values retain integer and boolean types.
+Measured real inputs carry their statistical units. A missing operand
+propagates a gap without calling the function.
+
+The producer's default field for the target supplies the coordinate
+type and measurement unit. Where no such field exists, the first operand
+supplies the numeric unit or axis type. On a categorical axis, a callback
+returns original keys, including tuples and exact integers. Numeric keys
+do not convert the axis to a continuous one. Other operands may provide
+context such as a group key. Numeric output may be integer or real, with
+a consistent type across rows. Return compatible quantities for measured
+real coordinates. Conversion to the declared representation precedes
+display conversion. A nonfinite value, a wrong target or an incompatible
+type or unit fails preparation. Reading or copying the expression retains
+the original callable without invoking it. A function is process-local:
+full recipe export rejects it and frozen replay does not call it.
+
 Portable mappings use one of `after_stat`, `literal`, `binary` or
 `normalize_max`. Binary operands `left` and `right` and the normalization
 operand `value` are recursive expressions. Full recipes retain the operator,

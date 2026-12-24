@@ -1,6 +1,6 @@
 //! Native vector geometry, paint, compositing, path effects, transforms, and elements (`01`/`03`/`03a`/`04`/`27bk`/`27bm`/`27cb`).
 
-mod mapping;
+pub(crate) mod mapping;
 mod path_text;
 
 use lichtung_plot as core;
@@ -2929,14 +2929,19 @@ impl PyElement {
 
     fn get_mappings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let native = self.ensure_live_native(py)?;
-        PyTuple::new(
-            py,
-            native
-                .get_mappings()
-                .iter()
-                .cloned()
-                .map(|native| mapping::PyElementMapping { native }),
-        )
+        let index = callbacks::ElementCallbacks::index(py, &self.roots)?;
+        let result = native
+            .get_mappings()
+            .iter()
+            .map(|mapping| {
+                let roots = index.mapping(py, mapping.expression())?;
+                Ok(mapping::PyElementMapping {
+                    native: mapping.clone(),
+                    roots,
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, result)
     }
 
     #[staticmethod]
@@ -2948,7 +2953,7 @@ impl PyElement {
     #[pyo3(signature = (*, x=None, y=None))]
     fn point(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         if let Some(el) = mapping::template(Element::point(), [x, y])? {
-            return Ok(Self::plain(el));
+            return Ok(el);
         }
         match (x, y) {
             (None, None) => Ok(Self::plain(Element::point())),
@@ -2978,6 +2983,7 @@ impl PyElement {
     #[staticmethod]
     #[pyo3(signature = (*, x=None, y=None, group=None))]
     fn line(
+        py: Python<'_>,
         x: Option<&Bound<'_, PyAny>>,
         y: Option<&Bound<'_, PyAny>>,
         group: Option<&mapping::PyMappingExpression>,
@@ -2990,14 +2996,21 @@ impl PyElement {
                     "cannot combine inline coordinates with a statistical group",
                 ));
             }
-            return Ok(Self::plain(
-                template
-                    .unwrap_or_else(Element::line)
+            let mut element = template.unwrap_or_else(|| Self::plain(Element::line()));
+            element
+                .roots
+                .extend(callbacks::clone_live_roots(py, &group.roots)?);
+            element.native = Some(
+                element
+                    .native
+                    .take()
+                    .expect("new line template")
                     .group(group.native.clone()),
-            ));
+            );
+            return Ok(element);
         }
         if let Some(el) = template {
-            return Ok(Self::plain(el));
+            return Ok(el);
         }
         match (x, y) {
             (None, None) => Ok(Self::plain(Element::line())),
@@ -3227,7 +3240,7 @@ impl PyElement {
         upper: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         if let Some(el) = mapping::template(Element::ribbon_template(), [x, lower, upper])? {
-            return Ok(Self::plain(el));
+            return Ok(el);
         }
         match (x, lower, upper) {
             (None, None, None) => Ok(Self::plain(Element::ribbon_template())),
@@ -3602,12 +3615,11 @@ impl PyElement {
         expression: &mapping::PyMappingExpression,
         scale: &crate::values::numeric::coords::PySizeScale,
     ) -> PyResult<Self> {
-        let (native, roots, layout_root) = self.snapshot_owned(py)?;
-        Ok(Self::from_parts_with_layout(
-            native.point_size(expression.native.clone(), scale.native.clone()),
-            roots,
-            layout_root,
-        ))
+        let (native, mut roots, layout_root) = self.snapshot_owned(py)?;
+        roots.extend(callbacks::clone_live_roots(py, &expression.roots)?);
+        let native = native.point_size(expression.native.clone(), scale.native.clone());
+        let (selected, _) = callbacks::ElementCallbacks::index(py, &roots)?.select(py, &native)?;
+        Ok(Self::from_parts_with_layout(native, selected, layout_root))
     }
 
     fn point_radius(

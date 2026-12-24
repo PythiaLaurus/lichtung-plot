@@ -2850,7 +2850,7 @@ impl Element {
     }
 
     /// True if this element or any descendant contains a non-portable callback
-    /// (`ElementKind::Custom`, callback-backed `PixelData` normalization, or callback-backed tile paint).
+    /// (custom elements, mapping functions, pixel normalization or tile paint).
     #[must_use]
     pub fn has_custom_callback(&self) -> bool {
         fn has_own_callback(el: &Element) -> bool {
@@ -2859,7 +2859,12 @@ impl Element {
                 ElementKind::PixelImage { pixels } => !pixels.is_portable(),
                 _ => false,
             };
-            if kind_cb {
+            if kind_cb
+                || el
+                    .get_mappings()
+                    .iter()
+                    .any(|m| m.expression().has_function())
+            {
                 return true;
             }
             if let StyleOverride::Set(p) = &el.fill {

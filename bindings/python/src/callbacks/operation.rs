@@ -38,6 +38,7 @@ pub(super) enum CallbackKind {
     ComponentLayout,
     PanelDraw,
     Stat,
+    Mapping,
     SampleSummary,
     SampleInterval,
     Bandwidth,
@@ -80,6 +81,9 @@ impl CallbackSite {
             view.dimension(Group),
             view.dimension(Hue)
         ))
+    }
+    pub(super) fn mapping(role: core::data::DataRole) -> Self {
+        Self(format!("mapping {}", role.as_str()))
     }
     pub(super) fn stat(key: Option<&core::data::GroupKey>) -> Self {
         Self(format!("statistical group {key:?}"))

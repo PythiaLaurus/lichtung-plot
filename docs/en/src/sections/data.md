@@ -308,6 +308,45 @@ For example, `MappingExpression::binary(MappingOp::Subtract, signal,
 MappingExpression::literal(2.0))?.normalize_max(DistributionScope::Group)?`
 computes the same relative heights.
 
+### Apply a function to result rows
+
+For dimensionless readings, plot the logarithm of one plus the mean.
+The function receives the sum and the exact observation count in the
+order listed. The table keeps the original sums.
+
+```python
+from math import log1p
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import MappingExpression as Expr, after_stat
+from lichtung_plot.stats import Stat, SummaryField as F
+
+def log_mean(row):
+    total, n = row
+    return log1p(total / n)
+
+height = Expr.function(inputs=[after_stat(F.ESTIMATE), after_stat(F.N)],
+                       output=DataRole.Y, function=log_mean)
+layer = Layer(Element.line(y=height), x=[1, 1, 2], y=[2, 4, 7],
+              stat=Stat.summary("sum"))
+run = Drawing(axes=("x", "y")).add(layer).render_with_results()
+assert list(run.results[0].value.values(F.ESTIMATE)) == [6, 7]
+assert height.get_function()[2] is log_mean
+```
+
+The callback receives a tuple for each row with all inputs present.
+A missing operand leaves a gap. For a categorical coordinate, return a
+key. Integers and tuples keep their identity as categories.
+Measured numbers arrive as `Quantity`
+values in the units of the statistical table. Return a compatible
+quantity for a measured coordinate. Display conversion comes later.
+
+Rust uses `MappingExpression::function(inputs, DataRole::Y, f)?` with
+`f: Fn(&[MappingValue]) -> Result<MappingValue>`. `get_function()` exposes
+the original inputs, target and callback. A function stays in the current
+process. You can export the frozen figure, but a full recipe cannot store
+the callback.
+
 ### Summarize repeated measurements
 
 At day 1 the readings 0 and 8 have median 4. Their central 50% interval

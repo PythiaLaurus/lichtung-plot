@@ -16,6 +16,7 @@ use super::CallbackRoots;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ElementCallback {
     Stat(core::stats::Stat),
+    Mapping(core::elements::MappingFunction),
     Summary(core::stats::SummaryFunction),
     Bandwidth(core::stats::BandwidthFunction),
     BinWidth(core::stats::HistogramWidthFunction),

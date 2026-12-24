@@ -49,6 +49,7 @@ class MappingExpressionKind(_Enum):
     LITERAL = "literal"
     BINARY = "binary"
     NORMALIZE_MAX = "normalize_max"
+    FUNCTION = "function"
 
 
 class MappingOp(str, _Enum):

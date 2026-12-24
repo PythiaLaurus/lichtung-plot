@@ -9,6 +9,8 @@ use crate::{
 };
 
 mod expression;
+mod function;
+pub use function::{MappingFunction, MappingTarget};
 mod project;
 mod value;
 pub(crate) use project::{project_mappings, Computed, MappingTable};
@@ -31,6 +33,15 @@ pub enum MappingExpression {
         left: Arc<Self>,
         /// Right operand.
         right: Arc<Self>,
+    },
+    /// A process-local mapping evaluated on aligned cells.
+    Function {
+        /// Ordered inputs on the same domain.
+        inputs: Arc<[Self]>,
+        /// The mark slot for which the function was declared.
+        output: MappingTarget,
+        /// Shared function identity, retained across snapshots.
+        function: MappingFunction,
     },
     /// Ratio to the observed maximum.
     NormalizeMax {

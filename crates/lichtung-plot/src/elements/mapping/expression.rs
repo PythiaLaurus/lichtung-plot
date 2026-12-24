@@ -67,6 +67,11 @@ impl Expr {
         visit(self);
         match self {
             Self::Stat(_) | Self::Literal(_) => (),
+            Self::Function { inputs, .. } => {
+                for input in inputs.iter() {
+                    input.visit(visit);
+                }
+            }
             Self::Binary { left, right, .. } => {
                 left.visit(visit);
                 right.visit(visit);
@@ -94,6 +99,11 @@ impl Expr {
             }
             *remaining -= 1;
             match expr {
+                Expr::Literal(MappingValue::Key(_) | MappingValue::Boolean(_)) => {
+                    return Err(Error::Data(
+                        "expected a numeric or temporal mapping literal".into(),
+                    ))
+                }
                 Expr::Literal(v) => {
                     v.declaration()?;
                 }
@@ -102,6 +112,16 @@ impl Expr {
                     check(right, depth - 1, remaining)?;
                 }
                 Expr::NormalizeMax { value, .. } => check(value, depth - 1, remaining)?,
+                Expr::Function { inputs, .. } => {
+                    if inputs.is_empty() {
+                        return Err(Error::Data(
+                            "a mapping function needs at least one operand".into(),
+                        ));
+                    }
+                    for input in inputs.iter() {
+                        check(input, depth - 1, remaining)?;
+                    }
+                }
                 Expr::Stat(_) => (),
             }
             Ok(())
@@ -120,6 +140,9 @@ impl Expr {
                 })
             }
             Self::Literal(value) => value.declaration(),
+            Self::Function { inputs, output, .. } => {
+                super::function::declaration(stat, target, inputs, *output)
+            }
             Self::Binary { op, left, right } => Ok(Arithmetic::new(
                 *op,
                 &left.output(stat, target)?,

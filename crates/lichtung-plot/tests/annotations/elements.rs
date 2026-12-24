@@ -1290,3 +1290,67 @@ fn published_bin_heights_use_the_peak_of_their_own_faceted_plot() -> Result<()> 
     assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
     Ok(())
 }
+
+#[test]
+fn frozen_summary_curve_retains_the_values_of_a_local_mapping() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisRef, AxisValue},
+        data::{DataPayload, DataRole},
+        elements::{
+            after_stat, DrawnSelector, LayerSlot, MappingExpression as Expr, MappingTarget,
+            MappingValue,
+        },
+        layout::PanelPath,
+        stats::{ScientificResult, Stat, Summary, SummaryField as F},
+        Canvas,
+    };
+    use std::sync::{Arc, Mutex};
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let mean = Expr::function(
+        [after_stat(F::Estimate), after_stat(F::N)],
+        MappingTarget::Data(DataRole::Y),
+        move |inputs| {
+            let [MappingValue::Axis(AxisValue::Numeric(sum)), MappingValue::Integer(count)] =
+                inputs
+            else {
+                panic!("expected the sum and exact count")
+            };
+            observed.lock().unwrap().push((*sum, count.clone()));
+            let n = u32::try_from(count.to_usize().unwrap()).unwrap();
+            Ok((sum / f64::from(n)).into())
+        },
+    )?;
+    let curve = Element::line().y(mean);
+    let layer = Layer::new([curve])
+        .stat(Stat::summary(Summary::Sum))?
+        .x(NumericValues::new("time", [1., 2., 1.]))?
+        .y(NumericValues::new("signal", [3., 4., 5.]))?;
+    let drawing = Plot::drawing().axes([AxisRef::X, AxisRef::Y])?.add(layer)?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, drawing)?;
+    assert!(calls.lock().unwrap().is_empty());
+    let result = page.render_with_results()?;
+    drop(page);
+    let [entry] = result.results() else {
+        panic!("one group")
+    };
+    let ScientificResult::Stat(table) = entry.value() else {
+        panic!("summary")
+    };
+    let DataPayload::Numeric(sums) = table.values(F::Estimate)? else {
+        panic!("sum")
+    };
+    assert_eq!(sums.iter().flatten().collect::<Vec<_>>(), [8., 4.]);
+    let curve = result.output().select_drawn(
+        &DrawnSelector::new()
+            .panel(PanelPath::root().panel(0, 0))
+            .slot(LayerSlot::Added(0))
+            .role(ElementRole::Line),
+    )?;
+    // The two means are equal despite the different group totals.
+    assert!(!curve.is_empty() && curve.width() > 10. * curve.height());
+    assert!(svg(result.output())?.contains("<svg"));
+    assert!(result.output().encode(Format::pdf())?.starts_with(b"%PDF"));
+    assert_eq!(*calls.lock().unwrap(), [(8., 2.into()), (4., 1.into())]);
+    Ok(())
+}

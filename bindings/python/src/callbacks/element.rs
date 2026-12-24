@@ -142,6 +142,36 @@ impl<'a> ElementCallbacks<'a> {
         Ok(())
     }
 
+    pub(crate) fn mapping_callable(
+        &self,
+        py: Python<'_>,
+        handle: &lichtung_plot::elements::MappingFunction,
+    ) -> PyResult<Py<PyAny>> {
+        self.sources
+            .get(&ElementCallback::Mapping(handle.clone()))
+            .ok_or_else(|| PyRuntimeError::new_err("missing mapping function owner"))?
+            .try_borrow(py)?
+            .callable(py)
+    }
+
+    pub(crate) fn mapping(
+        &self,
+        py: Python<'_>,
+        expr: &lichtung_plot::elements::MappingExpression,
+    ) -> PyResult<CallbackRoots> {
+        let mut pins = Vec::new();
+        let mut result = Ok(());
+        expr.visit(&mut |node| {
+            if let Some((_, _, f)) = node.get_function() {
+                if result.is_ok() {
+                    result = self.pin(py, &ElementCallback::Mapping(f.clone()), &mut pins);
+                }
+            }
+        });
+        result?;
+        Ok(pins)
+    }
+
     pub(crate) fn stat(
         &self,
         py: Python<'_>,
@@ -258,6 +288,11 @@ impl<'a> ElementCallbacks<'a> {
         };
         let mut node = element;
         loop {
+            for mapping in node.get_mappings() {
+                if mapping.expression().has_function() {
+                    pins.extend(sources()?.mapping(py, mapping.expression())?);
+                }
+            }
             let bindings = node.binding_colors();
             if !matches!(bindings, (None, None)) {
                 sources()?.bindings(py, bindings, pins)?;

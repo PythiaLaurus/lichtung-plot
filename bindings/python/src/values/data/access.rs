@@ -869,7 +869,7 @@ impl PyElementRef {
     }
 }
 
-fn role(value: &Bound<'_, PyAny>) -> PyResult<DataRole> {
+pub(crate) fn role(value: &Bound<'_, PyAny>) -> PyResult<DataRole> {
     DataRole::from_name(&enum_value(value, DATA, "DataRole")?)
         .ok_or_else(|| PyTypeError::new_err("unsupported native role"))
 }

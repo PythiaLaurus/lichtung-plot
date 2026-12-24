@@ -17,7 +17,8 @@ pub use interval::{IntervalDomain, IntervalRule, IntervalSelection, IntervalStri
 mod bracket;
 mod mapping;
 pub use mapping::{
-    after_stat, ElementMapping, LineGrouping, MappingExpression, MappingOp, MappingValue,
+    after_stat, ElementMapping, LineGrouping, MappingExpression, MappingFunction, MappingOp,
+    MappingTarget, MappingValue,
 };
 pub(crate) use mapping::{project_mappings, Computed, MappingTable};
 pub(crate) mod measurements;

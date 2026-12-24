@@ -427,6 +427,37 @@ impl<T> ScopedView<T> {
     }
 }
 
+pub(crate) fn mapping_function(
+    inputs: Vec<core::elements::MappingExpression>,
+    role: core::data::DataRole,
+    callable: &Bound<'_, PyAny>,
+) -> PyResult<(core::elements::MappingExpression, CallbackRoots)> {
+    let (target, roots) = gc::holder(callable.py(), callable)?;
+    let target = std::panic::AssertUnwindSafe(target);
+    let native = core::elements::MappingExpression::function(inputs, role, move |values| {
+        invoke(
+            &target,
+            CallbackKind::Mapping,
+            CallbackSite::mapping(role),
+            |py, callback| {
+                use crate::values::elements::mapping;
+                let args = values
+                    .iter()
+                    .map(|v| mapping::to_py(py, v))
+                    .collect::<PyResult<Vec<_>>>()?;
+                let result = callback.call1((pyo3::types::PyTuple::new(py, args)?,))?;
+                mapping::returned(&result)
+            },
+        )
+    })
+    .map_err(crate::native_error)?;
+    let (_, _, function) = native.get_function().expect("function node");
+    roots[0]
+        .try_borrow(callable.py())?
+        .bind_element(gc::ElementCallback::Mapping(function.clone()));
+    Ok((native, roots))
+}
+
 pub(crate) fn stat_function(
     fields: impl IntoIterator<Item = core::stats::StatField>,
     callable: &Bound<'_, PyAny>,

@@ -54,6 +54,10 @@ pub enum MappingValue {
     Quantity(Quantity),
     /// Integer of arbitrary magnitude.
     Integer(ExactInteger),
+    /// One logical observation supplied to a mapping function.
+    Boolean(bool),
+    /// Original categorical key of a mapped result row.
+    Key(crate::data::RawKey),
 }
 
 impl From<AxisValue> for MappingValue {
@@ -128,6 +132,8 @@ impl MappingValue {
     pub(super) fn declaration(&self) -> Result<ValueType> {
         Ok(match self {
             Self::Integer(_) => ValueType::bare(Kind::Integer),
+            Self::Boolean(_) => ValueType::bare(Kind::Boolean),
+            Self::Key(_) => ValueType::bare(Kind::RawKeys),
             Self::Quantity(q) => ValueType {
                 kind: Kind::Numeric,
                 unit: Some(q.unit().clone()),
@@ -140,6 +146,13 @@ impl MappingValue {
             Self::Axis(AxisValue::Instant(_)) => ValueType::bare(Kind::Instant),
             Self::Axis(AxisValue::Duration(_)) => ValueType::bare(Kind::Duration),
         })
+    }
+
+    pub(super) fn argument(&self, ty: &ValueType) -> Result<Self> {
+        if let (Self::Axis(AxisValue::Numeric(value)), Some(unit)) = (self, &ty.unit) {
+            return Quantity::new(*value, unit).map(Self::Quantity);
+        }
+        Ok(self.clone())
     }
 
     pub(super) fn number(&self) -> Result<f64> {

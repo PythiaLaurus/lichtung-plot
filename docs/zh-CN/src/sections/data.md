@@ -253,6 +253,41 @@ Rust 和两种适配器使用 `elements::MappingExpression` 与 `MappingOp`。
 MappingExpression::literal(2.0))?.normalize_max(DistributionScope::Group)?`
 计算相同的相对高度。
 
+### 对结果表逐行应用函数
+
+下面用无量纲读数计算均值加一的自然对数。函数按声明顺序取得总和及精确的
+观测数，结果表仍保留原总和。
+
+```python
+from math import log1p
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import MappingExpression as Expr, after_stat
+from lichtung_plot.stats import Stat, SummaryField as F
+
+def log_mean(row):
+    total, n = row
+    return log1p(total / n)
+
+height = Expr.function(inputs=[after_stat(F.ESTIMATE), after_stat(F.N)],
+                       output=DataRole.Y, function=log_mean)
+layer = Layer(Element.line(y=height), x=[1, 1, 2], y=[2, 4, 7],
+              stat=Stat.summary("sum"))
+run = Drawing(axes=("x", "y")).add(layer).render_with_results()
+assert list(run.results[0].value.values(F.ESTIMATE)) == [6, 7]
+assert height.get_function()[2] is log_mean
+```
+
+输入齐全的每一行调用一次函数，参数为一个元组。输入缺失时保留断口。
+分类坐标返回原键；整数和元组仍按类别定位。
+带单位的数值以统计表原单位的 `Quantity` 传入，带单位的坐标也须返回单位
+相容的量。换算到显示单位在这之后进行。
+
+Rust 使用 `MappingExpression::function(inputs, DataRole::Y, f)?`，
+其中 `f: Fn(&[MappingValue]) -> Result<MappingValue>`。用 `get_function()`
+可读回原输入、目标和回调。函数仅在当前进程有效。定稿可以导出，
+完整配方无法保存回调。
+
 ### 汇总重复测量
 
 第 1 天的读数是 0 和 8，中位数为 4，中间 50% 的区间是 [2, 6]，

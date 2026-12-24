@@ -2355,6 +2355,15 @@ impl PlotDescription {
                     {
                         return Err(Error::Data(format!("added_layers[{}] ({label}).stat: process-local statistical functions cannot be exported in a portable recipe",entry.slot).into()));
                     }
+                    for (i, element) in layer.elements.iter().enumerate() {
+                        if let Some(mapping) = element
+                            .get_mappings()
+                            .iter()
+                            .find(|mapping| mapping.expression().has_function())
+                        {
+                            return Err(Error::Data(format!("added_layers[{}] ({label}).elements[{i}].mappings.{}: a process-local mapping function cannot be exported",entry.slot,mapping.target().as_str()).into()));
+                        }
+                    }
                     if has_pixel_norm {
                         return Err(Error::Data(
                             format!(

@@ -108,6 +108,9 @@ pub(super) fn schema(ctx: &mut Schema) -> Json {
 
 fn literal(value: &MappingValue) -> Result<Value> {
     match value {
+        MappingValue::Boolean(_) | MappingValue::Key(_) => Err(invalid(
+            "a callback input key is not a numeric or temporal literal",
+        )),
         MappingValue::Axis(axis) => encode_axis_value(axis),
         MappingValue::Integer(n) => Ok(n.encode()),
         MappingValue::Quantity(q) => {
@@ -136,6 +139,11 @@ pub(super) fn encode(expr: &Expr, producer: &str) -> Result<InlineTable> {
     let mut table = InlineTable::new();
     let mut inner = InlineTable::new();
     let (key, value) = match expr {
+        Expr::Function { .. } => {
+            return Err(invalid(
+                "a process-local mapping function cannot be exported",
+            ))
+        }
         Expr::Stat(field) => ("after_stat", selection(field, producer)?.into()),
         Expr::Literal(value) => ("literal", literal(value)?),
         Expr::Binary { op, left, right } => {
