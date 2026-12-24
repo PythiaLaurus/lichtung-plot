@@ -54,6 +54,33 @@ impl SegmentParameter {
     }
 }
 
+/// Interpolate finite endpoints at a binary64 fraction in [0, 1], rounding once.
+pub(crate) fn lerp(lower: f64, upper: f64, fraction: f64) -> f64 {
+    debug_assert!(lower.is_finite() && upper.is_finite() && (0.0..=1.0).contains(&fraction));
+    if fraction.to_bits() == 0.5_f64.to_bits() {
+        return lower.midpoint(upper);
+    }
+    // FastTwoSum: subtract the larger-magnitude addend first to recover
+    // the rounding error of the span. An exact span admits a single FMA.
+    let span = upper - lower;
+    let (large, small) = if lower.abs() > upper.abs() {
+        (-lower, upper)
+    } else {
+        (upper, -lower)
+    };
+    if span.is_finite() && (span - large) - small == 0. {
+        return fraction.mul_add(span, lower);
+    }
+    // Preserve both products and the offset through cancellation, even
+    // if the span would overflow or 1 - fraction would round to 1.
+    let mut sum = BinarySum::new();
+    sum.add_product(1., lower);
+    sum.add_product(-fraction, lower);
+    sum.add_product(fraction, upper);
+    signed_ratio(sum.finish(), BigUint::from(1_u8) << 2148)
+        .expect("a convex combination of finite samples is finite")
+}
+
 pub(crate) fn affine(lower: f64, upper: f64, index: usize, denominator: usize) -> Result<f64> {
     if index == 0 {
         return Ok(lower);

@@ -497,13 +497,8 @@ pub(crate) fn sorted_quantile(sorted: &[f64], q: f64) -> f64 {
     if q.to_bits() == 1.0_f64.to_bits() {
         return sorted[n - 1];
     }
-    // Type 7 quantile: h = (n - 1) * q; index = floor(h);
-    // fraction = h - index; result = sorted[index] +
-    // fraction * (sorted[index + 1] - sorted[index]).
-    // Casts are intentional: n is small (≤ thousands)
-    // and fits in f64 without loss; h is non-negative
-    // and < n - 1 (because q < 1), so the index cast
-    // is in range.
+    // Keep the type-7 rank in binary64. The fractional part selects a
+    // convex combination of the two adjacent order statistics.
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
@@ -522,16 +517,7 @@ pub(crate) fn sorted_quantile(sorted: &[f64], q: f64) -> f64 {
     }
     let lower = sorted[index];
     let upper = sorted[index + 1];
-    let difference = upper - lower;
-    if difference.is_finite() {
-        lower + fraction * difference
-    } else {
-        // Center/half-span form is algebraically equivalent when the direct
-        // difference overflows for finite opposite-sign endpoints.
-        let midpoint = f64::midpoint(lower, upper);
-        let half_span = upper / 2.0 - lower / 2.0;
-        midpoint + (2.0 * fraction - 1.0) * half_span
-    }
+    crate::numeric::binary::lerp(lower, upper, fraction)
 }
 
 /// Inverse CDF of the standard normal distribution.
@@ -800,6 +786,17 @@ mod tests {
             ]),
             bits([-f64::MAX / 2.0, 0.0, f64::MAX / 2.0])
         );
+    }
+
+    #[test]
+    fn quantile_preserves_the_remainder_of_a_rounded_span() {
+        // Losing the two-unit remainder in the span makes the median zero.
+        let samples = [-1e16, 1e16 + 2.];
+        assert_eq!(bits(quartiles(&samples)), bits([-5e15, 1., 5e15 + 2.]));
+        // A noncentral probability also cancels the leading bits.
+        let upper = 1_f64.next_up();
+        let value = sorted_quantile(&[-3., upper], 0.75);
+        assert_eq!(value.to_bits(), (0.75 * f64::EPSILON).to_bits());
     }
 
     #[test]
