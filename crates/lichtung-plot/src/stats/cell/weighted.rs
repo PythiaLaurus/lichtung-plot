@@ -1,7 +1,7 @@
 //! Generated intervals for explicitly weighted sample cells.
 use super::{
-    percentile_bootstrap, stable_cell_seed, stat_error, symmetric_interval,
-    ConfidenceIntervalAlgorithm, ErrorBarKind, FacetIdentity, SampleView, Summary,
+    percentile_bootstrap, stat_error, symmetric_interval, CellKey, ConfidenceIntervalAlgorithm,
+    ErrorBarKind, SampleView, Summary,
 };
 use crate::{
     data::{source::collect_source, IntegerValues},
@@ -22,7 +22,7 @@ pub(super) fn interval(
     estimate: f64,
     statistic: &Summary,
     policy: &ErrorBarKind,
-    facets: &FacetIdentity,
+    keys: CellKey<'_>,
 ) -> Result<Option<(f64, f64)>> {
     let weights = view.weights().expect("weighted sample");
     let n = match weights {
@@ -65,12 +65,7 @@ pub(super) fn interval(
                 critical * weights.frequency_spread(view.values(), true)?
             }
             ConfidenceIntervalAlgorithm::Bootstrap(bootstrap) => {
-                let seed = stable_cell_seed(
-                    bootstrap.seed,
-                    facets,
-                    view.category().expect("bar category"),
-                    view.series(),
-                )?;
+                let seed = keys.seed(bootstrap.seed)?;
                 return bootstrap_interval(
                     view,
                     units,

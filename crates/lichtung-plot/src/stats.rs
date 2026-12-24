@@ -2,6 +2,7 @@
 
 use statrs::distribution::{ContinuousCDF, StudentsT};
 
+pub(crate) mod cell;
 /// KDE, quantiles, and other distribution primitives.
 pub mod distribution;
 mod field;
@@ -27,7 +28,7 @@ pub use results::{
     BinField, CountPointsField, DensityField, FitField, RenderWithResults, ScientificResult,
     ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
 };
-pub(crate) use summary::{stable_sum, SampleRows};
+pub(crate) use summary::{stable_sum, stat_error, SampleRows};
 pub use summary::{IntervalFunction, SampleView, Summary, SummaryFunction};
 pub use weights::{DistributionMass, FitWeights, WeightKind};
 

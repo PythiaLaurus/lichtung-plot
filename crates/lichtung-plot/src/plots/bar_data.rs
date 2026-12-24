@@ -7,9 +7,7 @@ use crate::alpha::{
     AlphaTarget, AlphaUnitKind, ResolvedAlpha,
 };
 use crate::data::{
-    category::CategoryKey,
-    source::{sort_numeric_source, sort_source_by},
-    GroupDimension, PlotData, RawKey,
+    category::CategoryKey, source::sort_source_by, GroupDimension, PlotData, RawKey,
 };
 use crate::Error;
 
@@ -21,10 +19,9 @@ use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
 use crate::elements::{ElementRole, LayerSlot, MemberKey};
 use crate::orchestrator::registration::CategoricalBinding;
 use crate::render::backend::{FillStyle, PointStyle};
-use crate::spec::{
-    BarInput, BarSource, BarSpacing, ConfidenceIntervalAlgorithm, ErrorBarKind, PercentileInterval,
-    StandardDeviation, StandardError,
-};
+use crate::spec::{BarInput, BarSource, BarSpacing, ErrorBarKind};
+use crate::stats::cell::{self, validate_sample_statistic, CellKey, FacetIdentity, Observations};
+use crate::stats::stat_error;
 use crate::stats::{stable_sum, SampleRows, SampleView, Summary};
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
@@ -302,8 +299,6 @@ pub(crate) fn intrinsic_body_minimum(
 
 mod measurements;
 mod result;
-mod seed;
-mod weighted;
 
 #[derive(Debug, Clone)]
 struct BarScientific {
@@ -1156,8 +1151,6 @@ struct BarSummaryInput<'a> {
     category: &'a crate::CategoryValues,
     series: Option<&'a crate::CategoryValues>,
 }
-
-struct FacetIdentity(Vec<(RawKey, RawKey)>);
 
 struct SingleBarCell<'a> {
     first_row: usize,
@@ -2500,24 +2493,6 @@ fn level_index(levels: &mut Vec<String>, label: String) -> Result<usize, Error> 
     }
 }
 
-fn validate_sample_statistic(statistic: &Summary, error_bar: &ErrorBarKind) -> Result<(), Error> {
-    statistic.validate()?;
-    match error_bar {
-        ErrorBarKind::StandardError(_) if !matches!(statistic, Summary::Mean) => {
-            Err(stat_error("standard error requires the mean statistic"))
-        }
-        ErrorBarKind::ConfidenceInterval(interval)
-            if matches!(interval.algorithm, ConfidenceIntervalAlgorithm::StudentT)
-                && !matches!(statistic, Summary::Mean) =>
-        {
-            Err(stat_error(
-                "Student-t confidence interval requires the mean statistic",
-            ))
-        }
-        _ => Ok(()),
-    }
-}
-
 fn summarize(
     values: &[f64],
     slots: &[usize],
@@ -2537,7 +2512,6 @@ fn summarize(
             statistic,
             ..
         } => {
-            validate_sample_statistic(statistic, error_bar.kind()).map_err(&contextualize)?;
             let category = summary
                 .category
                 .key_for_level(category)
@@ -2563,32 +2537,18 @@ fn summarize(
                 estimate: None,
                 unit: summary.input.values().get_unit(),
             });
-            let value = match &view {
-                Some(view) => statistic.apply(view),
-                None => statistic.reduce(values),
-            }
-            .map_err(&contextualize)?;
-            let interval = match error_bar.kind() {
-                ErrorBarKind::Function(function) => {
-                    let view = view.expect("captured interval sample");
-                    function.apply(&SampleView {
-                        estimate: Some(value),
-                        ..view
-                    })
-                }
-                policy => generated_interval(
-                    values,
-                    units,
-                    value,
-                    statistic,
-                    policy,
-                    summary.facet_identity,
-                    (&category, series.as_ref()),
-                    view.as_ref(),
-                ),
-            }
-            .map_err(contextualize)?;
-            Ok((value, interval))
+            cell::summarize(
+                view.map_or(Observations::Plain(values), Observations::Aligned),
+                units,
+                CellKey {
+                    facets: summary.facet_identity,
+                    position: &category,
+                    series: series.as_ref(),
+                },
+                statistic,
+                error_bar.kind(),
+            )
+            .map_err(contextualize)
         }
         BarSource::Estimates { .. } | BarSource::Intervals { .. } => match values {
             [value] if value.is_finite() => Ok((*value, None)),
@@ -2601,332 +2561,6 @@ fn summarize(
                 .into(),
             )),
         },
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "generated uncertainty needs cell observations, sampling units, selected statistic and key context"
-)]
-fn generated_interval(
-    values: &[f64],
-    units: Option<&[&[u8]]>,
-    estimate: f64,
-    statistic: &Summary,
-    error_bar: &ErrorBarKind,
-    facets: &FacetIdentity,
-    keys: (&RawKey, Option<&RawKey>),
-    view: Option<&SampleView<'_>>,
-) -> Result<Option<(f64, f64)>, Error> {
-    if matches!(error_bar, ErrorBarKind::Hidden) {
-        return Ok(None);
-    }
-    if let Some(view) = view.filter(|v| v.weights().is_some()) {
-        return weighted::interval(view, units, estimate, statistic, error_bar, facets);
-    }
-    if values.len() == 1 {
-        return Ok(None);
-    }
-    match error_bar {
-        ErrorBarKind::Function(_) => unreachable!("custom interval handled by summarize"),
-        ErrorBarKind::Hidden => Ok(None),
-        ErrorBarKind::StandardDeviation(StandardDeviation { scale }) => {
-            symmetric_interval(estimate, sample_standard_deviation(values)? * scale)
-                .map_err(stat_error)
-        }
-        ErrorBarKind::PercentileInterval(PercentileInterval { level }) => {
-            central_quantiles(values, *level).map(Some)
-        }
-        ErrorBarKind::StandardError(StandardError { scale }) => symmetric_interval(
-            estimate,
-            sample_standard_deviation(values)? / (values.len() as f64).sqrt() * scale,
-        )
-        .map_err(stat_error),
-        ErrorBarKind::ConfidenceInterval(interval) => match &interval.algorithm {
-            ConfidenceIntervalAlgorithm::Bootstrap(bootstrap) => {
-                if let Some(units) = units {
-                    if units
-                        .first()
-                        .is_some_and(|first| units.iter().all(|unit| unit == first))
-                    {
-                        return Ok(None);
-                    }
-                }
-                let seed = stable_cell_seed(bootstrap.seed, facets, keys.0, keys.1)?;
-                percentile_bootstrap(
-                    values,
-                    units,
-                    interval.level,
-                    bootstrap.resamples,
-                    seed,
-                    statistic,
-                    view,
-                )
-                .map(Some)
-            }
-            ConfidenceIntervalAlgorithm::StudentT => {
-                let critical = crate::stats::student_t_critical(values.len() - 1, interval.level)
-                    .map_err(stat_error)?;
-                symmetric_interval(
-                    estimate,
-                    critical * sample_standard_deviation(values)? / (values.len() as f64).sqrt(),
-                )
-                .map_err(stat_error)
-            }
-        },
-    }
-}
-
-fn symmetric_interval(mean: f64, half_width: f64) -> Result<Option<(f64, f64)>, &'static str> {
-    let lower = mean - half_width;
-    let upper = mean + half_width;
-    if !half_width.is_finite() || half_width < 0.0 || !lower.is_finite() || !upper.is_finite() {
-        return Err("error-bar geometry is not numerically representable");
-    }
-    Ok(Some((lower, upper)))
-}
-
-fn stat_error(reason: &str) -> Error {
-    Error::Data(reason.to_owned().into())
-}
-
-fn sample_standard_deviation(values: &[f64]) -> Result<f64, Error> {
-    if values.len() < 2 {
-        return Err(stat_error(
-            "sample standard deviation requires at least two observations",
-        ));
-    }
-
-    let scale = values.iter().map(|value| value.abs()).fold(0.0, f64::max);
-    if !scale.is_finite() {
-        return Err(stat_error("contains non-finite observations"));
-    }
-    if scale == 0.0 {
-        return Ok(0.0);
-    }
-    let mut mean = 0.0;
-    let mut squared_deviations = 0.0;
-
-    for (index, value) in values.iter().enumerate() {
-        let normalized = value / scale;
-        let count = (index + 1) as f64;
-        let delta = normalized - mean;
-        mean += delta / count;
-        squared_deviations += delta * (normalized - mean);
-    }
-    let deviation = (squared_deviations / (values.len() - 1) as f64).sqrt() * scale;
-    if deviation.is_finite() {
-        Ok(deviation)
-    } else {
-        Err(stat_error(
-            "sample standard deviation is not numerically representable",
-        ))
-    }
-}
-
-fn central_quantiles(values: &[f64], level: f64) -> Result<(f64, f64), Error> {
-    let tail = (1.0 - level) / 2.0;
-
-    if values.is_empty()
-        || !tail.is_finite()
-        || !(0.0..=1.0).contains(&tail)
-        || values.iter().any(|value| !value.is_finite())
-    {
-        return Err(stat_error(
-            "could not compute the lower error-bar percentile",
-        ));
-    }
-    let mut sorted = Vec::new();
-    crate::data::source::reserve_source(&mut sorted, values.len())?;
-    sorted.extend_from_slice(values);
-    sort_numeric_source(&mut sorted)?;
-    let lower = crate::stats::distribution::sorted_quantile(&sorted, tail);
-    let upper = crate::stats::distribution::sorted_quantile(&sorted, 1.0 - tail);
-    if lower.is_finite() && upper.is_finite() && lower <= upper {
-        Ok((lower, upper))
-    } else {
-        Err(stat_error(
-            "percentile error-bar geometry is not numerically representable",
-        ))
-    }
-}
-
-fn percentile_bootstrap(
-    values: &[f64],
-    units: Option<&[&[u8]]>,
-    level: f64,
-    resamples: usize,
-    seed: u64,
-    statistic: &Summary,
-    view: Option<&SampleView<'_>>,
-) -> Result<(f64, f64), Error> {
-    use crate::data::source::{collect_source, reserve_source};
-    if units.is_some_and(|units| units.len() != values.len()) {
-        return Err(stat_error("sampling units must align with observations"));
-    }
-    statistic.validate()?;
-    let mut rng = SplitMix64::new(seed);
-    let mut estimates = Vec::new();
-    reserve_source(&mut estimates, resamples)?;
-    // Draw sorted indices instead of values to keep the selected rows and
-    // sampling units synchronized, even for equal observations.
-    let grouped = if let Some(units) = units {
-        grouped_unit_slots(values, units)?
-    } else {
-        let mut indices = collect_source((0..values.len()).map(Ok))?;
-        sort_slots(values, &mut indices)?;
-        vec![(&[][..], indices)]
-    };
-    let mut sample = Vec::new();
-    let mut indices = Vec::new();
-    reserve_source(&mut sample, values.len())?;
-    if view.is_some() {
-        reserve_source(&mut indices, values.len())?;
-    }
-    let weighted = view.is_some_and(|v| v.weights().is_some());
-    let mut remaining = weighted::MAX_DRAWS;
-    for _ in 0..resamples {
-        crate::operation::checkpoint()?;
-        sample.clear();
-        indices.clear();
-        for _ in 0..grouped.len() {
-            let index = if units.is_some() {
-                rng.index(grouped.len())?
-            } else {
-                0
-            };
-            let unit = &grouped[index].1;
-            // Repeated draws of larger units can exceed the input length.
-            if weighted {
-                if unit.len() > weighted::MAX_POPULATION - sample.len() {
-                    return Err(weighted::over_budget());
-                }
-                remaining = remaining
-                    .checked_sub(unit.len())
-                    .ok_or_else(weighted::over_budget)?;
-            }
-            reserve_source(&mut sample, unit.len())?;
-            if view.is_some() {
-                reserve_source(&mut indices, unit.len())?;
-            }
-            for _ in 0..unit.len() {
-                let slot = unit[rng.index(unit.len())?];
-                sample.push(values[slot]);
-                if view.is_some() {
-                    indices.push(slot);
-                }
-            }
-        }
-        let estimate = if let Some(original) = view {
-            let rows = original.rows.select(&indices)?;
-            statistic.apply(&SampleView {
-                values: &sample,
-                rows: &rows,
-                ..*original
-            })?
-        } else {
-            statistic.reduce_in_place(&mut sample)?
-        };
-        estimates.push(estimate);
-    }
-    central_quantiles(&estimates, level)
-}
-
-fn sort_slots(values: &[f64], slots: &mut [usize]) -> Result<(), Error> {
-    sort_source_by(slots, |a, b| {
-        values[*a].total_cmp(&values[*b]).then_with(|| a.cmp(b))
-    })
-}
-
-type UnitObservations<'a> = (&'a [u8], Vec<usize>);
-
-fn grouped_unit_slots<'a>(
-    values: &[f64],
-    units: &[&'a [u8]],
-) -> Result<Vec<UnitObservations<'a>>, Error> {
-    let mut grouped: Vec<UnitObservations<'_>> = Vec::new();
-    for (value, unit) in units.iter().copied().enumerate() {
-        if let Some((_, observations)) = grouped.iter_mut().find(|(label, _)| *label == unit) {
-            crate::data::source::reserve_source(observations, 1)?;
-            observations.push(value);
-        } else {
-            crate::data::source::reserve_source(&mut grouped, 1)?;
-            let mut observations = Vec::new();
-            crate::data::source::reserve_source(&mut observations, 1)?;
-            observations.push(value);
-            grouped.push((unit, observations));
-        }
-    }
-    sort_source_by(&mut grouped, |left, right| left.0.cmp(right.0))?;
-    for (_, observations) in &mut grouped {
-        sort_slots(values, observations)?;
-    }
-    Ok(grouped)
-}
-
-fn stable_cell_seed(
-    seed: u64,
-    facets: &FacetIdentity,
-    category: &RawKey,
-    series: Option<&RawKey>,
-) -> Result<u64, Error> {
-    use seed::{hash_bytes, hash_key};
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    hash_bytes(&mut hash, &seed.to_le_bytes())?;
-    hash_bytes(
-        &mut hash,
-        &u64::try_from(facets.0.len())
-            .expect("facet count")
-            .to_le_bytes(),
-    )?;
-    for (name, level) in &facets.0 {
-        hash_key(&mut hash, name)?;
-        hash_key(&mut hash, level)?;
-    }
-    hash_key(&mut hash, category)?;
-    if let Some(series) = series {
-        hash_bytes(&mut hash, &[1])?;
-        hash_key(&mut hash, series)?;
-    } else {
-        hash_bytes(&mut hash, &[0])?;
-    }
-    Ok(splitmix64(hash))
-}
-
-fn splitmix64(mut value: u64) -> u64 {
-    value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    value ^ (value >> 31)
-}
-
-struct SplitMix64 {
-    state: u64,
-}
-
-impl SplitMix64 {
-    const fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    fn next(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut value = self.state;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^ (value >> 31)
-    }
-
-    fn index(&mut self, upper: usize) -> Result<usize, Error> {
-        let upper = u64::try_from(upper).unwrap_or(u64::MAX);
-        let limit = u64::MAX - u64::MAX % upper;
-        loop {
-            crate::operation::check()?;
-            let value = self.next();
-            if value < limit {
-                return Ok(usize::try_from(value % upper).unwrap_or(0));
-            }
-        }
     }
 }
 

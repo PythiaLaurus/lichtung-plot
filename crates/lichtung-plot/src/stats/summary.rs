@@ -301,7 +301,7 @@ fn check_order_values(values: &[f64]) -> Result<(), Error> {
     Ok(())
 }
 
-fn stat_error(reason: &str) -> Error {
+pub(crate) fn stat_error(reason: &str) -> Error {
     Error::Data(reason.to_owned().into())
 }
 
