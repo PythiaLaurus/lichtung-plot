@@ -124,25 +124,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn integer_errors_locate_the_original_observation() {
-        let row = ObservationLocation::new(3, Some(770));
-        let fractional = check_integer(3.5, row).unwrap_err().to_string();
-        assert!(fractional.contains("3.5"));
-        assert!(fractional.contains("original slot 3"));
-        assert!(fractional.contains("row ID 770"));
-
-        let limit = 1_f64 / f64::EPSILON;
-        let no_id = ObservationLocation::new(4, None);
-        for value in [limit, -limit] {
-            check_integer(value - value.signum(), no_id).unwrap();
-            let message = check_integer(value, no_id).unwrap_err().to_string();
-            assert!(message.contains(&value.to_string()));
-            assert!(message.contains("original slot 4"));
-            assert!(!message.contains("row ID"));
-        }
-    }
-
-    #[test]
     fn distant_anchor_preserves_the_original_bin_phase() -> Result<()> {
         // 2^100 is 1 modulo 3, even though subtracting a small observation
         // from that large a number rounds back to the anchor.

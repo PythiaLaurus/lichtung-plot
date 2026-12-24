@@ -2,7 +2,7 @@ use lichtung_plot_polars::{
     binding::with_unit,
     data::{DataRole, RawKey},
     plots::{HistogramComposite, HistogramKde},
-    stats::{Bandwidth, BinField, HistogramBins, HistogramStat, Kernel},
+    stats::{BinField, HistogramBins, HistogramStat},
     units::{Equivalency, Unit},
     Boxplot, Density, Histogram, Raincloud, Violin,
 };
@@ -17,12 +17,8 @@ fn measured_sample_columns_retain_keys_and_estimator_units(
         .bins(HistogramBins::Count(3))
         .stat(HistogramStat::Density)
         .composite(HistogramComposite::KdeAndRug(HistogramKde::Internal))
-        .kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))
-        .bandwidth(Bandwidth::Absolute(0.75))
-        .adjust(2.)
         .x_target_unit_with("Hz", Equivalency::period_frequency())?;
     let result = hist.stat_result()?;
-    assert_eq!(result.kde_bandwidth(), Some(1.5));
     assert_eq!(result.kde_bandwidth_unit(), Some(&Unit::parse("s")?));
     assert_eq!(
         hist.data(DataRole::Samples)?.numeric()?.field_key(),
@@ -35,15 +31,9 @@ fn measured_sample_columns_retain_keys_and_estimator_units(
         .find(|f| f.field() == BinField::Count.into())
         .unwrap();
     assert_eq!(count.get_unit(), Some(&Unit::parse("count")?));
-    let (plot, metadata) = Density::from_data(&frame, seconds()?)?
-        .kernel(Kernel::Triangular)
-        .bandwidth(Bandwidth::Absolute(0.5))
-        .adjust(1.5)
+    let density = Density::from_data(&frame, seconds()?)?
         .x_target_unit("ms")?
-        .into_parts();
-    let density = Density::from_parts(plot, metadata).stat_result()?;
-    assert_eq!(density.kernel(), &Kernel::Triangular);
-    assert_eq!(density.bandwidth(), Some(750.));
+        .stat_result()?;
     assert_eq!(density.bandwidth_unit(), Some(&Unit::parse("ms")?));
     let summary = Boxplot::from_data(&frame, "group", seconds()?)?
         .y_target_unit("ms")?

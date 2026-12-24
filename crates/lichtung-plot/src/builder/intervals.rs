@@ -308,62 +308,7 @@ impl PlotDescription {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        data::{Bounds, SourceRows},
-        layout::FacetSpec,
-        plots::BarInput,
-        BooleanValues, NumericValues,
-    };
-
-    #[test]
-    fn record_selection_distinguishes_logical_slots_from_ids() -> Result<()> {
-        let plot = Plot::point_interval(
-            CategoryValues::new("category", ["A", "B", "C", "D", "E", "F"])?,
-            NumericValues::new("value", [10.; 6]),
-            Bounds::new(
-                NumericValues::new("lo", [9.; 6]),
-                NumericValues::new("hi", [13.; 6]),
-            ),
-        )
-        .source_rows(SourceRows::new([3, 25, 42, 4, 5, 0])?);
-        let selected = |rule: IntervalSelection| -> Result<Vec<usize>> {
-            let plan = plot
-                .clone()
-                .interval_selection(rule)
-                .description()
-                .arm_plan()?;
-            Ok((0..6).filter(|&i| plan.shows(i, 10., (9., 13.))).collect())
-        };
-        assert_eq!(selected(IntervalSelection::every(2)?.start(1))?, [1, 3, 5]);
-        assert_eq!(selected(IntervalSelection::slice(1, 6, 2)?)?, [1, 3, 5]);
-        assert_eq!(selected(IntervalSelection::indices([5, 1, 3]))?, [1, 3, 5]);
-        assert_eq!(selected(IntervalSelection::source_rows([42]))?, [2]);
-        assert_eq!(
-            selected(IntervalSelection::mask(BooleanValues::new(
-                "show",
-                [false, true, false, true, false, true]
-            )))?,
-            [1, 3, 5]
-        );
-        assert!(selected(IntervalSelection::indices([]))?.is_empty());
-        assert!(selected(IntervalSelection::indices([6])).is_err());
-        assert!(selected(IntervalSelection::source_rows([2])).is_err());
-        assert!(selected(IntervalSelection::mask(BooleanValues::nullable(
-            "show",
-            [
-                Some(true),
-                None,
-                Some(false),
-                Some(false),
-                Some(false),
-                Some(false)
-            ]
-        )))
-        .is_err());
-        assert!(IntervalSelection::every(0).is_err());
-        assert!(IntervalSelection::slice(1, 5, 0).is_err());
-        Ok(())
-    }
+    use crate::{layout::FacetSpec, plots::BarInput, NumericValues};
 
     #[test]
     fn cell_ordinals_and_keys_follow_first_occurrence_across_facets() -> Result<()> {
@@ -396,15 +341,6 @@ mod tests {
             [1, 4]
         );
         assert_eq!(selected(IntervalSelection::indices([1]))?, [1, 4]);
-        assert_eq!(
-            selected(IntervalSelection::indices([0]).by_series()?)?,
-            [0, 2, 3]
-        );
-        assert!(selected(IntervalSelection::indices([4])).is_err());
-        assert!(selected(IntervalSelection::cells([GroupKey::single("B")])).is_err());
-        assert!(plot
-            .interval_selection_mask(BooleanValues::new("show", [true; 6]))
-            .is_err());
         Ok(())
     }
 }

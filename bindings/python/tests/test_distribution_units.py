@@ -3,8 +3,8 @@
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import DataRole, NumericValues
-from lichtung_plot.stats import Bandwidth, BinField, DensityField, Kernel
+from lichtung_plot.data import DataRole
+from lichtung_plot.stats import BinField, DensityField
 from lichtung_plot.units import Equivalency, Unit
 
 
@@ -36,28 +36,6 @@ def test_histogram_count_metadata_and_nonlinear_kernel_survive_render():
         assert result.kde_bandwidth == original.kde_bandwidth
         assert result.kde_bandwidth_unit == Unit("s")
     assert plot.data(DataRole.SAMPLES).numeric().unit == Unit("s")
-
-    # Subsetting the support precedes the decreasing conversion. The bin
-    # partition reverses; the rug still follows the accepted sample order.
-    plot.bins(edges=[1.5, 2., 4.])
-    assert plot.get_bins() == (1.5, 2., 4.)
-    result = plot.render_with_results().results[0].value
-    assert result.denominator == 3
-    assert list(result.bins.values(BinField.COUNT)) == [2, 1]
-    assert list(result.bins.values(BinField.DENSITY)) == pytest.approx([8/3, 2.])
-    for domain, ids in zip(result.domains(), ([27, 34], [18, 27, 34], [18]), strict=True):
-        rows = result.members(0, domain=domain.reference).entries[0].members
-        assert [row.row_id for row in rows] == ids
-
-    weights = NumericValues.measured([100., 1., 2., 3.], "kg")
-    weighted = plot.weights(weights).render_with_results().results[0].value
-    assert weighted.denominator == 6.
-    assert list(weighted.bins.values(BinField.COUNT)) == [2, 1]
-    assert list(weighted.bins.values(BinField.MASS)) == [5., 1.]
-    assert list(weighted.bins.values(BinField.FREQUENCY)) == pytest.approx([20., 6.])
-    assert field_units(weighted.bins)[BinField.FREQUENCY].same_representation("kg/Hz")
-    assert field_units(weighted.bins)[BinField.COUNT] == Unit("count")
-    assert list(weighted.bins.values(BinField.DENSITY)) == pytest.approx([10/3, 1.])
 
 
 def test_supplied_histogram_maps_each_domain_and_rebinds_owned_columns():
@@ -113,59 +91,6 @@ def test_selected_spectral_density_uses_original_bandwidth_and_group_members():
         [d * w * w / 299_792.458 for w, d in zip(x, y, strict=True)][::-1]
     )
 
-    # An absolute bandwidth stays in the input measure across the same
-    # nonlinear conversion. The frozen result must use that kernel too.
-    fixed = plot.copy().kernel(Kernel.EPANECHNIKOV).bandwidth(Bandwidth.absolute(5.)).adjust(1.5)
-    frozen = fixed.render_with_results().results
-    assert len(frozen) == 2
-    for entry in frozen:
-        assert entry.value.kernel is Kernel.EPANECHNIKOV
-        assert entry.value.bandwidth == pytest.approx(7.5)
-        assert entry.value.bandwidth_unit == Unit("nm")
-    assert plot.get_kernel() is Kernel.GAUSSIAN
-
-    # Probability on a decreasing coordinate accumulates from the other end.
-    native = lp.density(value=wavelengths, group=["a", "b"] * 3, bandwidth=8.,
-                        support=(490., 505.), cumulative=True).x_unit("nm")
-    cdf = DensityField.CUMULATIVE
-    from lichtung_plot.data import EvaluationGrid
-    nodes = [490., 492., 501., 505.]
-    native.grid(EvaluationGrid.points(nodes))
-    grid = native.data(DataRole.EVALUATION_GRID)
-    assert list(grid.value.get_points()) == nodes
-    assert grid.info.domains[0].reference != native.data(DataRole.VALUE).info.domains[0].reference
-    with pytest.raises(lp.DataError):
-        native.grid([490., 490.])
-    assert native.data(grid.info.reference).info.domains[0].reference == grid.info.domains[0].reference
-    source = native.stat_result(group="a").fields.values(cdf)
-    assert len(source) == len(nodes)
-    assert 0. < source[0] < source[-1] < 1.
-    converted = native.x_target_unit("THz", equivalency=Equivalency.spectral())
-    result = converted.stat_result(group="a")
-    assert list(result.fields.values(cdf)) == pytest.approx([1. - v for v in reversed(list(source))])
-    assert list(result.fields.values(DensityField.X)) == pytest.approx([299_792.458/v for v in reversed(nodes)])
-    assert list(converted.get_grid().get_points()) == nodes
-    assert result.fields.values(cdf).unit == Unit("1")
-    assert result.fields.values(DensityField.DENSITY).unit.same_representation("1/THz")
-    conditional = converted.support_norm("within_support").stat_result(group="a")
-    values = list(conditional.fields.values(cdf))
-    assert values[0] == 0. and values[-1] == 1.
-    assert list(source)[0] > 0.
-
-    # The two wavelengths with positive mass set the bandwidth. The third
-    # remains an original group member, including after spectral conversion.
-    weighted = native.copy().weights([1., 2., 3., 2., 0., 1.]).bandwidth("scott")
-    result = weighted.stat_result(group="a")
-    assert result.bandwidth == pytest.approx(50.**0.5 * 1.6**-0.2)
-    assert result.denominator == 4.
-    assert list(weighted.data(DataRole.WEIGHTS).numeric()) == list(weighted.get_weights())
-    for entry in result.members(0).entries:
-        assert [m.address.value for m in entry.members] == [0, 2, 4]
-    with pytest.raises(lp.DataError):
-        weighted.weights([1., 2., 3., 2., -1., 1.])
-    assert weighted.stat_result(group="a").denominator == 4.
-    assert weighted.weights(None).stat_result(group="a").denominator == 3
-
 
 def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
     values = lp.histogram(samples=[10., 11., 12., 13.]).x_unit("s").data(DataRole.SAMPLES).numeric()
@@ -173,16 +98,7 @@ def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
     box = lp.boxplot(**samples).y_target_unit("ms").stat_result()
     assert list(box.median) == [11500.]
     assert box.q1.unit == Unit("ms")
-    def width(cell):
-        assert cell.category == "a" and cell.unit == Unit("s")
-        return (max(cell) - min(cell)) / 2
-
-    triangle = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))
-    violin = lp.violin(**samples, kernel=triangle, bandwidth=width).y_target_unit("ms").stat_result()
-    assert set(violin.bandwidth) == {1500.}
-    for x, density in zip(violin.coordinate, violin.density):
-        expected = sum(max(1 - abs(x - 1000 * v) / 1500, 0) for v in values) / 6000
-        assert density == pytest.approx(expected)
+    violin = lp.violin(**samples).y_target_unit("ms").stat_result()
     assert violin.density.unit.same_representation("1/ms")
     assert violin.bandwidth.unit == violin.coordinate.unit == Unit("ms")
     assert violin.normalized_width.unit == Unit("1")

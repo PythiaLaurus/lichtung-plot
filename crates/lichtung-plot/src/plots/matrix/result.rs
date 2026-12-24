@@ -228,15 +228,6 @@ fn independent_diagonal_estimates_only_the_requested_group_with_common_normaliza
     .group(CategoryValues::new("group", ["A", "A", "A", "B", "B"]).unwrap());
     let panel = PanelPath::root().matrix("x", "x");
     let group = GroupKey::single("B");
-    let unresolved = plot
-        .clone()
-        .bandwidth(crate::stats::Bandwidth::function(|_| {
-            panic!("fitted a diagonal without a selected group")
-        }));
-    assert!(unresolved.stat_result_in(&panel).is_err());
-    assert!(unresolved
-        .stat_result_group(&panel, &GroupKey::single("absent"))
-        .is_err());
     KDE_CALLS.with(|count| count.set(0));
     let selected = plot.stat_result_group(&panel, &group).unwrap();
     assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 1);

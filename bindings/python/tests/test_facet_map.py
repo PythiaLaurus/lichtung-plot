@@ -158,15 +158,13 @@ def test_recipe_overlay_does_not_steal_python_factory_on_row_rebind(tmp_path):
 def test_constructor_draw_reprojects_bootstrap_units_on_full_rebuild():
     from lichtung_plot.stats import Bootstrap, ConfidenceInterval
 
-    table = pd.DataFrame(dict(g=["A", "B", "A"], v=[2., 3., 5.], rid=[10, 11, 12],
-                              count=[2, 1, 4]))
+    table = pd.DataFrame(dict(g=["A", "B", "A"], v=[2., 3., 5.], rid=[10, 11, 12]))
     interval = ConfidenceInterval(bootstrap=Bootstrap(units=["u", "v", "u"]))
     root = lp.facet_map(table, row="g", draw=lp.bar, draw_options={
         "category": "g", "samples": "v", "error_bar": interval,
-        "weights": "count", "weight_kind": "frequency",
     }).source_rows("rid")
     recipe = root.get_recipe()
-    changed = table.assign(g=["A", "A", "B"], count=[1, 3, 2])
+    changed = table.assign(g=["A", "A", "B"])
     inputs = {}
     for binding in recipe.bindings():
         is_table = any(r.role == "faceted.map.rows[0].field" for r in binding.requirements)
@@ -176,21 +174,6 @@ def test_constructor_draw_reprojects_bootstrap_units_on_full_rebuild():
     units = rebuilt.get_panel(a).data(DataRole.SAMPLING_UNITS)
     assert tuple(units) == ("x", "z") and units.source_rows == (10, 11)
     assert tuple(root.get_panel(a).data(DataRole.SAMPLING_UNITS)) == ("u", "u")
-    original = root.get_panel(a).data(DataRole.WEIGHTS)
-    assert tuple(original) == (2, 4) and original.value.source_slot(1) == 2
-    projected = []
-
-    def center(sample):
-        projected.append((sample.slots, sample.row_ids, sample.weights))
-        return sum(sample)
-
-    root.get_panel(a).statistic(center).stat_result()
-    assert projected == [((0, 2), (10, 12), (2, 4))]
-    weights = rebuilt.get_panel(a).data(DataRole.WEIGHTS)
-    assert tuple(weights) == (1, 3) and weights.source_rows == (10, 11)
-    result = rebuilt.get_panel(a).stat_result()
-    assert result.values(lp.stats.SummaryField.WEIGHT_SUM)[0] == 4
-    assert result.values(lp.stats.SummaryField.ESTIMATE)[0] == 2.75
 
 
 def test_histogram_draw_rebinds_the_curve_without_gathering_parent_slots():

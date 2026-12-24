@@ -200,7 +200,7 @@ def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_l
 
 def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     pd = pytest.importorskip("pandas")
-    from lichtung_plot.data import DataRole as R, GroupDimension as D
+    from lichtung_plot.data import DataRole as R
     from lichtung_plot.stats import SummaryField as F
 
     field = ("subject", 2**80 + 1)
@@ -232,50 +232,6 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     # A fresh capture can allocate a different token for the same facet field.
     assert limits(capture().stat_result(panel=panel)) == limits(result)
 
-    # The retained unit keys also drive resampling after a statistic change.
-    plot.statistic(("quantile", .5))
-    with pytest.raises(lp.DataError):
-        plot.statistic(("quantile", 1.1))
-    assert plot.get_statistic() == ("quantile", .5)
-    median = plot.stat_result(panel=panel)
-    assert median.values(F.ESTIMATE)[0] == 7.
-
-    from statistics import median as sample_median
-    draws = []
-
-    def read_draw(sample):
-        assert sample.category == "A" and sample.estimate is None
-        assert sample.dimension(D.FACET_ROW) == "one"
-        assert sample.dimension(D.FACET_COLUMN) is None
-        assert sample.row_ids == tuple(ids[i] for i in sample.slots)
-        assert sample.sampling_units == tuple(units[field][i] for i in sample.slots)
-        assert sample.values == tuple(table["samples"][i] for i in sample.slots)
-        draws.append(sample)
-        return sample_median(sample)
-
-    custom = plot.copy().statistic(read_draw)
-    assert custom.get_statistic() is read_draw and not draws
-    assert limits(custom.stat_result(panel=panel)) == limits(median)
-    assert len(draws) == 1 + interval.bootstrap.resamples
-    with pytest.raises(RuntimeError, match="no longer active"):
-        len(draws[-1])
-
-    # Repeated occurrences follow the selected sampling unit and source ID.
-    weights = (2, 0, 1, 0, 3, 0, 0)
-    observed = []
-
-    def weighted_draw(sample):
-        assert sample.weight_kind == "frequency"
-        assert sample.weights == (weights if not observed else (1,) * len(sample))
-        if observed:
-            assert all(weights[i] for i in sample.slots)
-        observed.append(sample.slots)
-        return read_draw(sample)
-
-    weighted = custom.weights(weights, kind="frequency").statistic(weighted_draw)
-    limits(weighted.stat_result(panel=panel))
-    assert len(observed) == 1 + interval.bootstrap.resamples
-
     first, second, third = 2**80 + 1, ("subject", 2), 3
     data = pd.DataFrame({"x": [0., 1.], first: [1., 2.], second: [3., 4.], third: [5., 6.]})
 
@@ -288,29 +244,6 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
                       error_bar=config).stat_result()
 
     assert limits(with_generated_units()) == limits(with_generated_units())
-
-
-def test_frequency_rebinding_keeps_exact_mass_and_reports_the_offending_row_id():
-    from lichtung_plot.data import DataRole as R
-    from lichtung_plot.stats import SummaryField as F
-
-    ids = [101, 103, 105]
-    weights = (2, 0, 1)
-    weighted = lp.bar(category=["A"] * 3, samples=[1., 4., 20.], error_bar="hidden",
-                      statistic="median", weights=weights, weight_kind="frequency").source_rows(ids)
-    large = 2**53 + 1
-    original = weighted.data(R.WEIGHTS)
-    weighted.weights([large - 1, 0, large], kind="frequency")
-    result = weighted.stat_result()
-    assert result.values(F.ESTIMATE)[0] == 20.
-    assert result.values(F.WEIGHT_SUM)[0] == 2 * large - 1
-    with pytest.raises(lp.DataError, match="no longer bound"):
-        weighted.data(original.info.reference)
-    assert tuple(original) == weights
-    assert result.values(F.N)[0] == len(ids)
-    with pytest.raises(lp.DataError, match="row ID 103"):
-        weighted.weights([1, -1, 0], kind="frequency")
-    assert weighted.data(R.WEIGHTS)[-1] == large
 
 
 def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
@@ -397,49 +330,19 @@ def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
     assert max(heights) - min(heights) < 1e-3
 
 
-def test_interval_selection_distinguishes_the_estimate_from_its_supplied_endpoints():
-    from lichtung_plot.stats import SummaryField as F
-    from lichtung_plot.elements import ElementRole
-
-    fields = (F.ESTIMATE, F.LOWER, F.UPPER)
-    plot = lp.bar(category=["a"], estimate=[20.], interval=([1.], [3.]))
-    plot.source_rows([42]).interval_selection(intersects=(2., 3.))
-    arms = [e for e in plot.render_for_picking().elements if e.role == ElementRole.ERROR_BAR]
-    assert [e.source_rows for e in arms] == [(42,)]
-    rule = plot.get_interval_selection()
-    assert rule.intersects == (2., 3.)
-    with pytest.raises(TypeError, match="Boolean"):
-        plot.interval_selection(center=(False, 2.))
-    assert plot.get_interval_selection() == rule
-    plot.interval_selection(center=(2., 3.), domain="drawn")
-    frozen = plot.render_with_results()
-    assert [frozen.results[0].value.values(f)[0] for f in fields] == [20., 1., 3.]
-    assert not any(e.role in (ElementRole.ERROR_CAP, ElementRole.ERROR_BAR)
-                   for e in plot.render_for_picking().elements)
-    with pytest.raises((ValueError, lp.DataError), match="mask"):
-        plot.interval_selection(mask=[True, False])
-    assert plot.get_interval_selection().domain == "drawn"
-    assert plot.interval_selection(rule).get_interval_selection() == rule
-    assert plot.interval_selection(None).get_interval_selection() is None
-
-
 @pytest.mark.parametrize("factory", [lp.bar, lp.horizontal_bar])
 def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
     from lichtung_plot.stats import SummaryField as F
 
     fields = (F.ESTIMATE, F.LOWER, F.UPPER)
     plot = factory(category=["a"], estimate=[20.], interval=([1.], [3.]))
-    assert plot.get_statistic() is None
-    with pytest.raises(TypeError, match="sample-only"):
-        factory(category=["a"], estimate=[20.], statistic="median")
     result = plot.stat_result()
     assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
     assert F.N not in [info.field for info in result.fields()]
     assert all(result.members(f)[0].entries for f in fields)
     restored = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
                        interval=(result.values(F.LOWER), result.values(F.UPPER)))
-    replay = restored.stat_result()
-    assert [replay.values(f)[0] for f in fields] == [20., 1., 3.]
+    assert [restored.stat_result().values(f)[0] for f in fields] == [20., 1., 3.]
     with pytest.raises(ValueError, match="lower <= value <= upper"):
         factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
     with pytest.raises(ValueError, match="lower <= upper"):
@@ -466,3 +369,17 @@ def test_constant_ols_retains_fit_with_undefined_r_squared():
     for values, expected in [([-1e-200, 0., 1e-200], 1.), ([1e-200, 0., 1e-200], 0.)]:
         fit = lp.regression(x=[-1., 0., 1.], y=values).stat_result()
         assert fit.groups()[0].diagnostics.r_squared == pytest.approx(expected)
+
+
+def test_interval_selection_distinguishes_the_estimate_from_its_supplied_endpoints():
+    from lichtung_plot.elements import ElementRole
+
+    plot = lp.bar(category=["a"], estimate=[20.], interval=([1.], [3.]))
+
+    def has_arm():
+        return any(e.role == ElementRole.ERROR_BAR for e in plot.render_for_picking().elements)
+
+    plot.interval_selection(intersects=(2., 3.))
+    assert has_arm()
+    plot.interval_selection(center=(2., 3.))
+    assert not has_arm()

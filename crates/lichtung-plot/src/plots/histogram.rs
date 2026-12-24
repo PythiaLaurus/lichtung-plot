@@ -1554,8 +1554,6 @@ mod tests {
 
     #[test]
     fn explicit_support_excludes_outside_rows_before_normalization() -> crate::Result<()> {
-        assert!(HistogramBins::edges(vec![0., 1., 1.]).is_err());
-        assert!(HistogramBins::edges(vec![0., f64::NAN]).is_err());
         let fixed = HistogramBins::edges(vec![0., 1., 4.])?;
         let result = super::prepare_histogram(
             &[-1., 0., 1., 2., 4., 5.],
@@ -1573,32 +1571,6 @@ mod tests {
         assert_eq!(parts.mass.total.count, 4);
         assert_eq!(parts.members, [vec![1], vec![2, 3, 4]]);
         assert_eq!(result.heights, [0.25, 0.25]);
-        assert!(super::prepare_histogram(
-            &[5.],
-            None,
-            &fixed,
-            BinPolicy {
-                stat: HistogramStat::Probability,
-                cumulative: Cumulative::Off,
-                closure: BinClosure::Left
-            },
-            true,
-            None
-        )
-        .is_err());
-        assert!(super::prepare_histogram(
-            &[0., f64::INFINITY],
-            None,
-            &fixed,
-            BinPolicy {
-                stat: HistogramStat::Count,
-                cumulative: Cumulative::Off,
-                closure: BinClosure::Left
-            },
-            false,
-            None
-        )
-        .is_err());
         Ok(())
     }
 

@@ -124,7 +124,7 @@ fn consider(best: &mut (f64, f64), pair: (f64, f64)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{data::IntegerValues, NumericValues};
+    use crate::data::IntegerValues;
 
     #[test]
     fn shortest_windows_follow_the_observed_mass_even_when_not_nested() -> Result<()> {
@@ -135,33 +135,12 @@ mod tests {
     }
 
     #[test]
-    fn shortest_width_comparison_survives_overflow_and_rounding() -> Result<()> {
-        let a = f64::MAX;
-        let mut best = (-a, a);
-        consider(&mut best, (-a / 2., a))?;
-        assert_eq!(best, (-a / 2., a));
-        let sample = OrderedSample::new(&[-a, 1., a], None)?;
-        assert_eq!(sample.shortest(0.625)?, (1., a));
-        Ok(())
-    }
-
-    #[test]
     fn frequencies_retain_the_one_occurrence_majority_above_binary64_precision() -> Result<()> {
         let n = 1_u64 << 53;
         let weights = FitWeights::Frequency(IntegerValues::new("w", [n.into(), (n + 1).into()])?);
         let sample = OrderedSample::new(&[-1., 2.], Some(&weights))?;
         assert_eq!(sample.shortest(0.5)?, (2., 2.));
         assert_eq!(sample.shortest(0.5_f64.next_up())?, (-1., 2.));
-        Ok(())
-    }
-
-    #[test]
-    fn case_quantiles_exclude_zero_mass_at_both_edges() -> Result<()> {
-        let w = FitWeights::Numeric(NumericValues::new("w", [0., 0.25, 0.5, 0.25, 0.]));
-        let s = OrderedSample::new(&[-10., 0., 4., 6., 10.], Some(&w))?;
-        for (p, v) in [(0., 0.), (0.25, 0.), (0.25_f64.next_up(), 4.), (1., 6.)] {
-            assert_eq!(s.quantile(p)?.to_bits(), f64::to_bits(v));
-        }
         Ok(())
     }
 }

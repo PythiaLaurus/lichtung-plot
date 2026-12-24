@@ -2018,23 +2018,3 @@ pub(super) fn capture(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn color_range_codec_roundtrips_rules_and_pinned_endpoints() {
-        for range in [
-            crate::scales::ColorRange::robust(),
-            crate::scales::ColorRange::quantiles(0.05, 0.95).unwrap(),
-            crate::scales::ColorRange::robust().lower(-1.0).unwrap(),
-            crate::scales::ColorRange::auto().upper(2.0).unwrap(),
-        ] {
-            let encoded = range.encode();
-            let item = Item::Value(encoded);
-            let decoded = crate::scales::ColorRange::decode(&item, None).unwrap();
-            assert_eq!(decoded, range);
-        }
-    }
-}

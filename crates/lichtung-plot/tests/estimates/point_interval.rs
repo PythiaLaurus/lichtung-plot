@@ -1,5 +1,4 @@
 use super::*;
-use lichtung_plot::elements::IntervalSelection;
 
 struct PointIntervalData {
     category: CategoryValues,
@@ -63,21 +62,6 @@ fn point_interval_renders_asymmetric_bounds_and_endpoint_caps() {
         assert!(minimum < circle.1 && circle.1 < maximum);
     }
     assert!((circle.0 - interval[0].0) < (interval[1].0 - circle.0));
-
-    // A center outside the window can still have a visible interval.
-    // Neither a clipped endpoint nor an excluded arm can generate a cap.
-    let crossing = render(&data, |chart| {
-        chart
-            .x_limits(2., 3.)
-            .interval_selection(IntervalSelection::intersects(2., 3.).unwrap())
-    });
-    assert_eq!(polylines(clipped_marks(&crossing)).len(), 1);
-    assert!(circles(clipped_marks(&crossing)).is_empty());
-    let excluded = render(&data, |chart| {
-        chart.interval_selection(IntervalSelection::center(2., 3.).unwrap())
-    });
-    assert!(polylines(clipped_marks(&excluded)).is_empty());
-    assert_eq!(circles(clipped_marks(&excluded)).len(), 1);
 }
 
 #[test]

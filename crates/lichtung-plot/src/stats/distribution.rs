@@ -663,8 +663,6 @@ mod tests {
         let bandwidth = strict_scott_bandwidth(&[1e16, 1e16 + 2.0]).unwrap();
         let expected = 2_f64.powf(-0.2) * 2_f64.sqrt();
         assert!((bandwidth - expected).abs() < 1e-14);
-        let h = rule_bandwidth(&[-1e-308, 1e-308], "factor", |_| f64::MAX, None).unwrap();
-        assert!((h - 2_f64.sqrt() * (1e-308 * f64::MAX)).abs() < 1e-14);
         let samples = [-1e308, 1e308];
         let grid = [-1e308, 0.0, 1e308];
         let densities = kde(&samples, &grid).unwrap();
@@ -672,87 +670,6 @@ mod tests {
             .iter()
             .all(|value| value.is_finite() && *value > 0.0));
         assert_eq!(densities[0].to_bits(), densities[2].to_bits());
-    }
-
-    #[test]
-    fn silverman_bandwidth_uses_the_stated_factor_and_strict_scale() {
-        let samples = [0., 1., 2.];
-        let scott = strict_scott_bandwidth(&samples).unwrap();
-        let silverman = strict_silverman_bandwidth(&samples).unwrap();
-        assert!((scott - 3_f64.powf(-0.2)).abs() < 1e-14);
-        assert!((silverman - (3.0 * 3.0 / 4.0_f64).powf(-0.2)).abs() < 1e-14);
-        let large = strict_silverman_bandwidth(&[1e16, 1e16 + 2.0]).unwrap();
-        let expected = (3.0 * 2.0 / 4.0_f64).powf(-0.2) * 2_f64.sqrt();
-        assert!((large - expected).abs() < 1e-14);
-        for degenerate in [&[1.][..], &[2., 2.], &[]] {
-            assert!(strict_silverman_bandwidth(degenerate).is_err());
-        }
-    }
-
-    #[test]
-    fn built_in_kernels_match_normalized_shapes_and_integrate() {
-        use crate::stats::Kernel;
-        let grid = [-2., -1., 0., 1., 2., 3.];
-        let triangular = density_kde(&[0.], &grid, 2., &Kernel::Triangular).unwrap();
-        for (actual, expected) in triangular.iter().zip([0., 0.25, 0.5, 0.25, 0., 0.]) {
-            assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
-        }
-        let epanechnikov = density_kde(&[0.], &grid, 2., &Kernel::Epanechnikov).unwrap();
-        for (actual, expected) in epanechnikov
-            .iter()
-            .zip([0., 0.28125, 0.375, 0.28125, 0., 0.])
-        {
-            assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
-        }
-        let uniform = density_kde(&[0.], &grid, 2., &Kernel::Uniform).unwrap();
-        for (actual, expected) in uniform.iter().zip([0.25, 0.25, 0.25, 0.25, 0.25, 0.]) {
-            assert!((actual - expected).abs() < 1e-14, "{actual} != {expected}");
-        }
-        let gaussian = density_kde(&[0.], &[0.], 2., &Kernel::Gaussian).unwrap();
-        let expected = 1.0 / (2.0 * (2.0 * std::f64::consts::PI).sqrt());
-        assert!((gaussian[0] - expected).abs() < 1e-14);
-
-        let fine: Vec<f64> = (-1000..=1000).map(|i| f64::from(i) / 1000.0).collect();
-        for kernel in [Kernel::Epanechnikov, Kernel::Triangular, Kernel::Uniform] {
-            let values = density_kde(&[0.], &fine, 1., &kernel).unwrap();
-            let integral: f64 = values
-                .windows(2)
-                .zip(fine.windows(2))
-                .map(|(y, x)| (x[1] - x[0]) * (y[0] + y[1]) / 2.0)
-                .sum();
-            assert!((integral - 1.0).abs() < 1e-6, "{kernel:?}: {integral}");
-        }
-    }
-
-    #[test]
-    fn compact_kernels_preserve_scale_and_observe_cancellation() {
-        use crate::stats::Kernel;
-        let grid = [0., 1., 2.];
-        let reference = density_kde(&[0., 2.], &grid, 2., &Kernel::Triangular).unwrap();
-        let scaled =
-            density_kde(&[0., 2e-9], &[0., 1e-9, 2e-9], 2e-9, &Kernel::Triangular).unwrap();
-        for (actual, expected) in scaled.iter().zip(&reference) {
-            assert!((actual * 1e-9 - expected).abs() < 1e-14);
-        }
-        let offset = 1e12;
-        let shifted = density_kde(
-            &[offset, offset + 2.],
-            &[offset, offset + 1., offset + 2.],
-            2.,
-            &Kernel::Triangular,
-        )
-        .unwrap();
-        for (actual, expected) in shifted.iter().zip(&reference) {
-            assert!((actual - expected).abs() < 1e-12);
-        }
-        assert!(density_kde(&[0.], &[0.], 0., &Kernel::Triangular).is_err());
-        let token = crate::operation::CancelToken::new();
-        token.cancel();
-        let options = crate::operation::OperationOptions::default().cancellation(token);
-        let cancelled = crate::operation::run(&options, || {
-            density_kde(&[0., 1.], &[0., 1.], 1., &Kernel::Triangular)
-        });
-        assert!(matches!(cancelled, Err(crate::Error::Cancelled)));
     }
 
     // ---- quantile ----

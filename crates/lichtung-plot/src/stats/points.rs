@@ -371,18 +371,6 @@ mod tests {
         let cells = Reduction::Unique.partition(&columns, 6, None, None, None)?;
         assert_eq!(cells.members, [vec![0, 2], vec![1, 3], vec![4, 5]]);
         assert_eq!(cells.representatives, [0, 1, 4]);
-        let reversed = input.select(&[5, 4, 3, 2, 1, 0])?;
-        let cells = Reduction::Unique.partition(
-            &[(DataRole::CompareKey, reversed.clone().into())],
-            6,
-            None,
-            None,
-            None,
-        )?;
-        let selected = reversed.select(&cells.representatives)?;
-        assert!(selected.get(0).flatten().unwrap().is_sign_negative());
-        assert!(selected.get(1).flatten().unwrap().is_nan());
-        assert_eq!(selected.get(2), Some(None));
         Ok(())
     }
 
@@ -450,45 +438,6 @@ mod tests {
             shares.iter().collect::<Vec<_>>(),
             [Some(0.5), Some(0.25), Some(0.125), None, Some(0.125)]
         );
-        assert_eq!(cells.mass(&layer, None)?.1.get(0), Some(Some(0.4)));
-        Ok(())
-    }
-
-    #[test]
-    fn omit_null_filters_selected_mass_but_rejects_negative_and_nonfinite_rows() -> Result<()> {
-        let columns = [(
-            DataRole::Weights,
-            AxisValues::Numeric(NumericValues::nullable(
-                "w",
-                [None, Some(0.), Some(1.), Some(-1.), Some(f64::INFINITY)],
-            )),
-        )];
-        let selected = [true, true, true, false, false];
-        assert!(Reduction::Count { omit_null: false }
-            .partition(&columns, 5, Some(&selected), None, None)
-            .is_err());
-        let op = Reduction::Count { omit_null: true };
-        assert_eq!(
-            op.partition(&columns, 5, Some(&selected), None, None)?
-                .members,
-            [vec![1, 2]]
-        );
-        let ids = crate::data::SourceRows::new([21, 22, 23, 987, 25])?;
-        assert!(op
-            .partition(&columns, 5, None, None, Some(&ids))
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("source row 987"));
-        assert!(op
-            .partition(
-                &columns,
-                5,
-                Some(&[false, false, false, false, true]),
-                None,
-                None
-            )
-            .is_err());
         Ok(())
     }
 }

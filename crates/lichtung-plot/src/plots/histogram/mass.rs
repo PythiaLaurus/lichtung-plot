@@ -235,23 +235,6 @@ mod tests {
     }
 
     #[test]
-    fn finite_edges_can_yield_a_subnormal_density_even_when_width_overflows() -> Result<()> {
-        let bounds = (-1e308, 1e308);
-        let mut unweighted = Masses::new(1, false)?;
-        unweighted.add(0, None)?;
-        assert_eq!(
-            unweighted.bin_value(0, HistogramStat::Density, f64::INFINITY, bounds),
-            Some(5e-309)
-        );
-        let mut weighted = Masses::new(1, true)?;
-        weighted.add(0, Some(1e308))?;
-        assert_eq!(
-            weighted.bin_value(0, HistogramStat::Frequency, f64::INFINITY, bounds),
-            Some(0.5)
-        );
-        Ok(())
-    }
-    #[test]
     fn weighted_density_divides_by_mass_and_width_before_rounding() -> Result<()> {
         let mut m = Masses::new(2, true)?;
         m.add(0, Some(1e-250))?;

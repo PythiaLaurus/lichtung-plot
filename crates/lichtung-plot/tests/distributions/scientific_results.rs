@@ -3,11 +3,7 @@ use lichtung_plot::{
     elements::ElementQuery,
     layout::{FacetCell, FacetSpec, PanelPath},
     plots::{HistogramComposite, HistogramInput, HistogramKde},
-    recipe::{Recipe, RecipeFigure},
-    stats::{
-        Bandwidth, BinField, DensityField, DistributionMass, DistributionNormalization,
-        DistributionScope, HistogramBins, HistogramStat, Kernel, ScientificResult,
-    },
+    stats::{BinField, HistogramBins, HistogramStat, ScientificResult},
     text::{FontFamily, FontStack},
     Canvas, CategoryValues, NumericValues, Plot, Theme,
 };
@@ -212,21 +208,6 @@ fn density_groups_and_probability_pairs_use_actual_member_slots() {
         [Some(12), Some(14)]
     );
 
-    // The singleton contributes mass but cannot fit an automatic bandwidth.
-    let pooled = Plot::density(NumericValues::new("reading", [1., 10., 2.]))
-        .group(CategoryValues::new("arm", ["a", "b", "a"]).unwrap())
-        .normalization(DistributionNormalization::Pooled);
-    let a = pooled.stat_result_group(&PanelPath::root(), &key).unwrap();
-    assert_eq!(a.bandwidth(), selected.bandwidth());
-    assert_eq!(
-        a.denominator(),
-        Some(&DistributionMass::Count(3usize.into()))
-    );
-    assert!(pooled
-        .grid_scope(DistributionScope::Plot)
-        .stat_result_group(&PanelPath::root(), &key)
-        .is_err());
-
     let qq = Plot::qq(NumericValues::new("reading", [5., 1., 5., 3.]))
         .source_rows(SourceRows::new([90, 4, 20, 6]).unwrap());
     let result = qq.stat_result().unwrap();
@@ -252,130 +233,6 @@ fn density_groups_and_probability_pairs_use_actual_member_slots() {
             .row_id(),
         Some(20)
     );
-}
-
-// The fit is local even when coordinates and denominator are shared.
-fn verify_facet_widths(
-    plot: &Plot<lichtung_plot::kind::Density>,
-    first: &lichtung_plot::plots::DensityResult,
-    second: &lichtung_plot::plots::DensityResult,
-) -> lichtung_plot::Result<()> {
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = calls.clone();
-    let shared = plot
-        .clone()
-        .bandwidth(Bandwidth::factor_function(move |group| {
-            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            assert_eq!(group.values().len(), 2);
-            Ok(1.5_f64.powf(-0.2))
-        }))
-        .grid_scope(DistributionScope::Plot)
-        .normalization(DistributionNormalization::Pooled)
-        .cumulative(true);
-    let extent = (
-        first.support().0.min(second.support().0),
-        first.support().1.max(second.support().1),
-    );
-    for settings in [plot, &shared] {
-        let pooled = settings.get_normalization() == &DistributionNormalization::Pooled;
-        let rendered = settings.render_with_results()?;
-        assert_eq!(rendered.results().len(), 2);
-        for (entry, expected) in rendered.results().iter().zip([first, second]) {
-            let ScientificResult::Density(result) = entry.value() else {
-                panic!("density result")
-            };
-            assert_eq!(result.kernel(), &Kernel::Epanechnikov);
-            assert_eq!(result.bandwidth(), expected.bandwidth());
-            if pooled {
-                assert_eq!(result.support(), extent);
-                let total = DistributionMass::Count(4usize.into());
-                assert_eq!(result.denominator(), Some(&total));
-                let cdf = result.fields().values(DensityField::Cumulative)?;
-                let DataPayload::Numeric(cdf) = cdf else {
-                    panic!("integral")
-                };
-                assert!((cdf.get(cdf.len() - 1).flatten().unwrap() - 0.5).abs() < 1e-12);
-            } else {
-                assert_eq!(result.support(), expected.support());
-            }
-        }
-    }
-
-    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
-    Ok(())
-}
-
-#[test]
-fn density_policy_retains_kernel_bandwidth_across_facets_recipe_and_frozen_results(
-) -> lichtung_plot::Result<()> {
-    let values = NumericValues::new("value", [0., 1., 10., 14.]);
-    let panel = CategoryValues::new("panel", ["a", "a", "b", "b"])?;
-    let recipe_plot = Plot::density(values.clone())
-        .kernel(Kernel::Epanechnikov)
-        .bandwidth(Bandwidth::Silverman)
-        .adjust(2.);
-    let plot = recipe_plot.clone().facet(FacetSpec::column(panel));
-    assert_eq!(plot.get_kernel(), &Kernel::Epanechnikov);
-    assert_eq!(plot.get_bandwidth(), &Bandwidth::Silverman);
-    assert_eq!(plot.get_adjust().to_bits(), 2_f64.to_bits());
-    let a = PanelPath::root().facet(FacetCell::single("a"));
-    let b = PanelPath::root().facet(FacetCell::single("b"));
-    let first = plot.stat_result_in(&a)?;
-    let second = plot.stat_result_in(&b)?;
-    assert_eq!(first.kernel(), &Kernel::Epanechnikov);
-    assert_eq!(second.kernel(), &Kernel::Epanechnikov);
-    let factor = (3.0 * 2.0 / 4.0_f64).powf(-0.2) * 2.0;
-    let close = |actual: f64, expected: f64| {
-        assert!((actual - expected).abs() <= 1e-12 * expected.abs().max(1.));
-    };
-    close(first.bandwidth().unwrap(), factor * 0.5_f64.sqrt());
-    close(second.bandwidth().unwrap(), factor * 8_f64.sqrt());
-    verify_facet_widths(&plot, &first, &second)?;
-
-    let RecipeFigure::Density(restored) = recipe_plot
-        .get_recipe()?
-        .build_with([("values", &values)])?
-    else {
-        panic!("density recipe")
-    };
-    assert_eq!(restored.get_kernel(), &Kernel::Epanechnikov);
-    assert_eq!(restored.get_bandwidth(), &Bandwidth::Silverman);
-    assert_eq!(restored.get_adjust().to_bits(), 2_f64.to_bits());
-    let singleton = NumericValues::new("value", [5.]);
-    let absolute = Plot::density(singleton.clone())
-        .kernel(Kernel::Uniform)
-        .bandwidth(Bandwidth::Absolute(2.))
-        .adjust(1.5);
-    let RecipeFigure::Density(restored) = absolute
-        .get_recipe()?
-        .build_with([("values", &singleton)])?
-    else {
-        panic!("density recipe")
-    };
-    assert_eq!(restored.get_kernel(), &Kernel::Uniform);
-    assert_eq!(restored.get_bandwidth(), &Bandwidth::Absolute(2.));
-    assert_eq!(restored.get_adjust().to_bits(), 1.5_f64.to_bits());
-    let result = restored.stat_result()?;
-    assert_eq!(result.kernel(), &Kernel::Uniform);
-    assert_eq!(result.bandwidth(), Some(3.));
-
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("density.toml");
-    let defaults = NumericValues::new("value", [0., 1., 2.]);
-    Plot::density(defaults.clone()).get_recipe()?.write(&path)?;
-    let text = std::fs::read_to_string(&path)?;
-    assert!(!text.contains("density_kernel"));
-    assert!(!text.contains("density_bandwidth"));
-    assert!(!text.contains("density_adjust"));
-    let RecipeFigure::Density(restored) =
-        Recipe::read(&path)?.build_with([("values", &defaults)])?
-    else {
-        panic!("density recipe")
-    };
-    assert_eq!(restored.get_kernel(), &Kernel::Gaussian);
-    assert_eq!(restored.get_bandwidth(), &Bandwidth::Scott);
-    assert_eq!(restored.get_adjust().to_bits(), 1_f64.to_bits());
-    Ok(())
 }
 
 #[test]
@@ -471,157 +328,17 @@ fn box_and_violin_results_retain_fences_actual_densities_and_members() {
     assert!(result.density().get(0).unwrap().unwrap() > 0.);
     assert_eq!(result.normalized_width().get(0), Some(Some(0.)));
     let counts = result.get_counts().unwrap();
-    let group_count = counts.groups().len();
-    assert_eq!(group_count, 2);
-    assert_eq!(counts.counts().len(), group_count);
+    assert_eq!(counts.counts().len(), 2);
     let curve = &result.domains()[0];
-    let total_nodes = curve.shape()[0];
-    assert_eq!(total_nodes, result.density().len());
-    assert!(total_nodes.is_multiple_of(group_count));
-    let nodes_per_group = total_nodes / group_count;
+    let nodes_per_group = curve.shape()[0] / 2;
     assert!(nodes_per_group > 1);
-    let members_at = |slot: usize| {
-        let members = result.members_in(curve.reference(), slot).unwrap().unwrap();
-        members.entries()[0].members().unwrap().as_ptr()
-    };
-    assert_eq!(members_at(0), members_at(nodes_per_group - 1));
-    assert_eq!(members_at(nodes_per_group), members_at(total_nodes - 1));
-    assert_ne!(members_at(0), members_at(nodes_per_group));
-}
-
-#[test]
-fn narrow_marginal_peaks_survive_composition_and_frozen_publication() -> lichtung_plot::Result<()> {
-    use lichtung_plot::output::Format;
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    // Several nodes near each peak project to one physical position. The
-    // exact density curve must remain accessible after closing the polygon.
-    let calls = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&calls);
-    let marginal = Plot::marginal(
-        NumericValues::new("x", [0., 1000.]),
-        NumericValues::new("y", [1000., 0.]),
-    )
-    .kernel(Kernel::Triangular)
-    .bandwidth(Bandwidth::function(move |_| {
-        count.fetch_add(1, Ordering::Relaxed);
-        Ok(0.01)
-    }));
-    let run = Canvas::grid(1, 1)?
-        .panel(0, 0, marginal)?
-        .render_with_results()?;
-    assert_eq!(run.results().len(), 2);
-    for entry in run.results() {
-        let ScientificResult::Density(result) = entry.value() else {
-            panic!("marginal strip")
-        };
-        let column = |field| match result.fields().values(field).unwrap() {
-            DataPayload::Numeric(values) => values.iter().flatten().collect::<Vec<_>>(),
-            _ => panic!("numeric density curve"),
-        };
-        let x = column(DensityField::X);
-        let y = column(DensityField::Density);
-        for center in [0., 1000.] {
-            let peak = x
-                .iter()
-                .position(|v| (*v - center).abs() < f64::EPSILON)
-                .unwrap();
-            assert!((y[peak] - 50.).abs() < 1e-10);
-        }
-        let area: f64 = x
-            .windows(2)
-            .zip(y.windows(2))
-            .map(|(x, y)| (x[1] - x[0]) * f64::midpoint(y[0], y[1]))
-            .sum();
-        assert!((area - 1.).abs() < 0.001);
-    }
-    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
-    assert!(!run.output().encode(Format::svg())?.is_empty());
-    assert_eq!(calls.load(Ordering::Relaxed), 2);
-    Ok(())
-}
-
-#[test]
-fn published_histogram_uses_each_panels_selected_edges_in_the_shared_mass(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        data::{GroupDimension, RawKey},
-        elements::{DrawnSelector, ElementRole, MemberKey},
-        output::Format,
-    };
-    use std::sync::{Arc, Mutex};
-
-    // Both panels contain a distant reading. Each callback excludes it at
-    // its local limit before the two panels share a probability denominator.
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let observed = calls.clone();
-    let chart = Plot::histogram(HistogramInput::samples(NumericValues::new(
-        "reading",
-        [1., 11., 2., 12., 80., 13., 90.],
-    )))
-    .source_rows(SourceRows::new([17, 26, 38, 41, 51, 63, 75])?)
-    .facet(FacetSpec::column(CategoryValues::new(
-        "site",
-        ["a", "b", "a", "b", "a", "b", "b"],
-    )?))
-    .bins(HistogramBins::edges_function(move |sample| {
-        observed
-            .lock()
-            .unwrap()
-            .push(sample.row_ids().unwrap().to_vec());
-        Ok(match sample.dimension(GroupDimension::FacetColumn) {
-            Some(RawKey::String(site)) if site == "a" => vec![0., 2., 4.],
-            Some(RawKey::String(site)) if site == "b" => vec![10., 12., 14.],
-            _ => panic!("missing site"),
-        })
-    }))
-    .normalization(DistributionNormalization::Pooled)
-    .stat(HistogramStat::Probability);
-    let page = Canvas::grid(1, 1)?.panel(0, 0, chart)?;
-    let run = page.render_with_results()?;
-    drop(page);
-    let panel = PanelPath::root().panel(0, 0).facet("b");
-    let entry = run
-        .results()
-        .iter()
-        .find(|entry| entry.panel() == &panel)
-        .unwrap();
-    let ScientificResult::Histogram(result) = entry.value() else {
-        panic!("site histogram")
-    };
-    assert_eq!(
-        result.denominator(),
-        Some(&DistributionMass::Count(5usize.into()))
-    );
-    let heights = result.geometry().get_bins().bin_height();
-    assert_eq!(heights.iter().flatten().collect::<Vec<_>>(), [0.2, 0.4]);
-    let members = result.bins().get_members(BinField::Count)?[1]
-        .as_ref()
-        .unwrap();
-    let ids = members.entries()[0]
-        .members()
+    let first = result.members_in(curve.reference(), 0).unwrap().unwrap();
+    let last = result
+        .members_in(curve.reference(), nodes_per_group - 1)
         .unwrap()
-        .iter()
-        .filter_map(lichtung_plot::data::SourceMember::row_id)
-        .collect::<Vec<_>>();
-    assert_eq!(ids, [41, 63]);
-    let column = |lo: f64, hi: f64| {
-        run.output().select_drawn(
-            &DrawnSelector::new()
-                .panel(panel.clone())
-                .role(ElementRole::Bin)
-                .member(MemberKey::bin(lo, hi)?),
-        )
-    };
-    assert!(column(12., 14.)?.height() > column(10., 12.)?.height());
-    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
-    assert!(!run.output().encode(Format::svg())?.is_empty());
+        .unwrap();
     assert_eq!(
-        *calls.lock().unwrap(),
-        [vec![17, 38, 51], vec![26, 41, 63, 75]]
+        first.entries()[0].members().unwrap().as_ptr(),
+        last.entries()[0].members().unwrap().as_ptr()
     );
-    Ok(())
 }

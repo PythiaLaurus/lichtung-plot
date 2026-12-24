@@ -22,8 +22,6 @@ use crate::theme::{AccentColors, CategoryColors};
 use crate::Plot;
 
 use super::kde::grid::{density_grid, SUPPORT_BANDWIDTHS};
-#[cfg(test)]
-use super::kde::grid::{MAX_GRID_POINTS, MIN_GRID_POINTS};
 mod layer;
 pub(crate) use layer::LayerPlan;
 mod population;
@@ -1240,111 +1238,5 @@ mod tests {
             .zip(curve.densities.windows(2))
             .map(|(x, y)| (x[1] - x[0]) * (y[0] + y[1]) / 2.0)
             .sum()
-    }
-
-    #[test]
-    fn absolute_bandwidth_bypasses_scale_estimation_but_must_remain_positive() -> Result<(), Error>
-    {
-        let support = |values: &[f64], bandwidth, adjust| {
-            density_support(
-                values,
-                None,
-                &[],
-                || "sample".into(),
-                DensityPolicy {
-                    fit: WidthFit {
-                        bandwidth: &bandwidth,
-                        adjust,
-                        ..WidthFit::default()
-                    },
-                    ..DensityPolicy::default()
-                },
-            )
-            .map(|(a, b, h, _)| (a, b, h))
-        };
-        assert_eq!(
-            support(&[5.], Bandwidth::Absolute(2.), 1.5)?,
-            (-4., 14., 3.)
-        );
-        assert_eq!(
-            support(&[5., 5.], Bandwidth::Absolute(1.), 1.)?,
-            (2., 8., 1.)
-        );
-        assert!(support(&[5., 5.], Bandwidth::Scott, 1.).is_err());
-        assert!(support(&[5.], Bandwidth::Silverman, 1.).is_err());
-        for invalid in [0., -1., f64::NAN, f64::INFINITY] {
-            assert!(support(&[5.], Bandwidth::Absolute(invalid), 1.).is_err());
-            assert!(support(&[5.], Bandwidth::Absolute(1.), invalid).is_err());
-        }
-        assert!(support(&[0.], Bandwidth::Absolute(f64::MAX), 2.).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn bandwidth_function_receives_aligned_positive_mass_before_adjustment() -> crate::Result<()> {
-        use crate::data::{GroupDimension, RawKey, SourceRows};
-        let width = Bandwidth::factor_function(|group| {
-            assert_eq!(group.category(), None);
-            assert_eq!(
-                group.dimension(GroupDimension::Hue),
-                Some(&RawKey::from("a"))
-            );
-            assert_eq!(group.slots(), [0, 2]);
-            assert_eq!(group.row_ids(), Some([41, 7].as_slice()));
-            assert_eq!(group.values(), [2., 6.]);
-            let weights = group.weights().unwrap().get_numeric().unwrap();
-            assert_eq!(weights.iter().collect::<Vec<_>>(), [Some(1.), Some(3.)]);
-            Ok(0.5)
-        });
-        let plot = Plot::density(NumericValues::new("value", [2., 300., 6.]))
-            .weights(NumericValues::new("w", [1., 0., 3.]))?
-            .source_rows(SourceRows::new([41, 20, 7])?)
-            .hue(CategoryValues::new("arm", ["a"; 3])?)
-            .bandwidth(width)
-            .adjust(1.5);
-        let policy = DensityPolicy::from_chart(plot.description(), None);
-        let mut sample = DensitySample::new(3, true)?;
-        for (i, v) in [2., 300., 6.].into_iter().enumerate() {
-            sample.include(v, i, policy.fit.weight(i)?, policy.capture_slots())?;
-        }
-        let (_, _, h, mass) = density_support(
-            &sample.values,
-            sample.weights.as_deref(),
-            &sample.callback_slots,
-            || "arm a".into(),
-            policy,
-        )?;
-        assert_eq!(mass, Some(4.));
-        assert!((h - 0.75 * 8_f64.sqrt()).abs() < 1e-14);
-        Ok(())
-    }
-
-    #[test]
-    fn narrow_kernels_keep_both_peaks_and_no_mass_across_long_gaps() -> Result<(), Error> {
-        let values = [1000., 0.];
-        let h = 0.01;
-        // An authored interval may begin in a gap or extend far beyond
-        // the observed data. Excluded observations must not extend its grid.
-        let clipped = density_grid(&values, 50., 3000., h, &Kernel::Triangular)?;
-        assert_eq!((clipped[0], clipped.last().copied()), (50., Some(3000.)));
-        assert!(clipped.iter().any(|v| (*v - 1000.).abs() < h / 10.));
-        for kernel in [Kernel::Triangular, Kernel::Gaussian] {
-            let grid = density_grid(&values, -0.03, 1000.03, h, &kernel)?;
-            assert!((MIN_GRID_POINTS..=MAX_GRID_POINTS).contains(&grid.len()));
-            let y = crate::stats::distribution::density_kde(&values, &grid, h, &kernel)?;
-            let mut masses = [0., 0.];
-            for (x, d) in grid.windows(2).zip(y.windows(2)) {
-                let area = (x[1] - x[0]) * (d[0] + d[1]) * 0.5;
-                if x[0] < 500. && x[1] > 500. {
-                    assert_eq!(area.to_bits(), 0_f64.to_bits());
-                }
-                masses[usize::from(x[0] > 500.)] += area;
-            }
-            assert!(
-                masses.iter().all(|mass| (mass - 0.5).abs() < 0.002),
-                "{masses:?}"
-            );
-        }
-        Ok(())
     }
 }

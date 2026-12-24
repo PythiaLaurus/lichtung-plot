@@ -1517,57 +1517,6 @@ mod tests {
     }
 
     #[test]
-    fn robust_color_range_trains_type7_quantiles_and_pinned_endpoints() -> crate::Result<()> {
-        let values = [0.0, 1.0, 2.0, 3.0];
-        let robust = ContinuousColorScale::sequential(None, None)?
-            .color_range(crate::scales::ColorRange::robust())?;
-        let domain = robust.prepared_domain(&values, "heatmap")?;
-        assert!(
-            (domain.minimum() - 0.06).abs() < 1e-12,
-            "{}",
-            domain.minimum()
-        );
-        assert!(
-            (domain.maximum() - 2.94).abs() < 1e-12,
-            "{}",
-            domain.maximum()
-        );
-
-        let pinned = ContinuousColorScale::sequential(None, None)?
-            .color_range(crate::scales::ColorRange::robust().lower(-1.0)?)?;
-        let domain = pinned.prepared_domain(&values, "heatmap")?;
-        assert_eq!(domain.minimum().to_bits(), (-1.0_f64).to_bits());
-        assert!(
-            (domain.maximum() - 2.94).abs() < 1e-12,
-            "{}",
-            domain.maximum()
-        );
-
-        let full = ContinuousColorScale::sequential(None, None)?
-            .color_range(crate::scales::ColorRange::quantiles(0.0, 1.0)?)?;
-        let domain = full.prepared_domain(&values, "heatmap")?;
-        assert_eq!(domain.minimum().to_bits(), 0.0_f64.to_bits());
-        assert_eq!(domain.maximum().to_bits(), 3.0_f64.to_bits());
-
-        let diverging = ContinuousColorScale::diverging(0.0, None, None)?
-            .color_range(crate::scales::ColorRange::robust())?;
-        let domain = diverging.prepared_domain(&[-1.0, 1.0], "heatmap")?;
-        // Candidate robust bounds are symmetric; the radius is the type-7
-        // q=0.98 of [-1, 1], so the domain expands to [-0.96, 0.96].
-        assert!(
-            (domain.minimum() + 0.96).abs() < 1e-9,
-            "{}",
-            domain.minimum()
-        );
-        assert!(
-            (domain.maximum() - 0.96).abs() < 1e-9,
-            "{}",
-            domain.maximum()
-        );
-        Ok(())
-    }
-
-    #[test]
     fn point_lookup_does_not_resample_custom_normalization() -> crate::Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&calls);

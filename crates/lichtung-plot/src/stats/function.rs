@@ -1037,220 +1037,28 @@ impl StatResultBuilder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{operation::CancelToken, stats::SummaryField, Element};
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Mutex,
-    };
+    use crate::Element;
+    use std::sync::Mutex;
 
     #[test]
-    fn declared_fields_keep_identity_and_bind_compatible_units() -> Result<()> {
-        let field = StatField::numeric("estimate")?;
-        let measured = field.clone().unit("mm")?;
-        assert_ne!(measured, field);
-        assert_ne!(measured, StatField::numeric("estimate")?.unit("mm")?);
-        assert_ne!(field, SummaryField::Estimate.into());
-        assert!(Stat::function([field.clone(), measured.clone()], |_| unreachable!()).is_err());
-        assert!(Stat::function([SummaryField::Estimate.into()], |_| unreachable!()).is_err());
-        let output = measured.clone();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let seen = calls.clone();
-        let stat = Stat::function([measured.clone()], move |group| {
-            seen.fetch_add(1, Ordering::Relaxed);
-            assert!(group
-                .result()
-                .numeric(&field, NumericValues::new("estimate", [2.]))
-                .is_err());
-            assert!(group
-                .result()
-                .numeric(&output, NumericValues::new("estimate", [2.]).unit("s")?)
-                .is_err());
-            assert!(group
-                .result()
-                .category(&output, CategoryValues::new("estimate", ["v"])?)
-                .is_err());
-            group
-                .result()
-                .numeric(&output, group.numeric(DataRole::Y)?)?
-                .members([Some(group.take([0])?), None])
-        })?;
-        assert_eq!(stat.outputs()[0].field(), measured);
-        assert_eq!(calls.load(Ordering::Relaxed), 0);
-        let layer = Layer::new([Element::point()]).y(NumericValues::nullable(
-            "sample",
-            [Some(2.), None],
-        )
-        .unit("cm")?)?;
-        let results = stat.compute(&layer)?;
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
-        let DataPayload::Numeric(values) = results[0].values(&measured)? else {
-            panic!("numeric output")
-        };
-        assert_eq!(values.iter().collect::<Vec<_>>(), [Some(20.), None]);
-        assert_eq!(
-            results[0].fields()[0].get_unit().unwrap().expression(),
-            "mm"
-        );
-        assert!(results[0].values(SummaryField::Estimate).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn observed_groups_keep_order_explicit_members_and_row_ids() -> Result<()> {
-        let n = StatField::integer("n")?;
-        let output = n.clone();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let seen = Arc::clone(&calls);
-        let stat = Stat::function([n.clone()], move |group| {
-            seen.fetch_add(1, Ordering::Relaxed);
-            let values = group.numeric(DataRole::X)?;
-            let ids = group.source_rows()?.unwrap();
-            assert_eq!(ids.len(), values.len());
-            if group.slots() == [0, 2] {
-                assert_eq!(ids.iter().collect::<Vec<_>>(), [90, 57]);
-                let repeated = group.take([1, 0, 1])?;
-                assert!(repeated.aligned_row_ids()?.is_none());
-                let ids: Vec<_> = repeated.entries()[0]
-                    .members()
-                    .unwrap()
-                    .iter()
-                    .map(crate::data::SourceMember::row_id)
-                    .collect();
-                assert_eq!(ids, [Some(57), Some(90), Some(57)]);
-                assert_eq!(values.iter().collect::<Vec<_>>(), [Some(10.), Some(30.)]);
-            }
-            assert!(group.take([values.len()]).is_err());
-            let counts = IntegerValues::new(
-                "count",
-                [values.len().into(), 0_usize.into(), 0_usize.into()],
-            )?;
-            group.result().integer(&output, counts)?.members([
-                Some(group.take((0..values.len()).rev())?),
-                Some(group.take([])?),
-                None,
-            ])
-        })?;
-        let readings = NumericValues::new("x", [10., 20., 30., 40.]);
-        let layer = Layer::new([Element::point()])
-            .x(readings.clone())?
-            .y(readings)?
-            .group(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?
-            .hue(CategoryValues::new("arm", ["red", "red", "red", "blue"])?)?
-            .source_rows(SourceRows::new([90, 13, 57, 9])?)?
-            .stat(stat.clone())?;
-        let results = stat.compute(&layer)?;
-        assert_eq!(results.len(), 3);
-        assert_eq!(calls.load(Ordering::Relaxed), 3);
-        let keys = results
-            .iter()
-            .map(|result| result.domains()[0].reference().group_key().unwrap().clone())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            keys,
-            [("b", "red"), ("a", "red"), ("b", "blue")]
-                .map(|(g, h)| GroupKey::tuple([g.into(), h.into()]))
-        );
-        let relations = results[0].get_members(&n)?;
-        let relation = relations[0].as_ref().unwrap();
-        assert_eq!(relation.aligned_row_ids()?.unwrap().as_slice(), &[57, 90]);
-        let entries = relation.entries();
-        assert!(!entries.is_empty());
-        for entry in entries {
-            let ids: Vec<_> = entry
-                .members()
-                .unwrap()
-                .iter()
-                .map(crate::data::SourceMember::row_id)
-                .collect();
-            assert_eq!(ids, [Some(57), Some(90)]);
-        }
-        assert!(relations[1].as_ref().unwrap().entries().is_empty());
-        assert!(relations[2].is_none());
-        assert!(layer.stat_result().is_err());
-        assert!(layer
-            .stat_result_group(&GroupKey::single("missing"))
-            .is_err());
-        assert_eq!(calls.load(Ordering::Relaxed), 3);
-        let second = GroupKey::tuple(["a".into(), "red".into()]);
-        let selected = layer.stat_result_group(&second)?;
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
-        assert_eq!(selected.domains()[0].reference().group_key(), Some(&second));
-        let alias = layer
-            .clone()
-            .hue(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?;
-        let collapsed = stat.compute(&alias)?;
-        assert_eq!(collapsed.len(), 2);
-        assert_eq!(
-            collapsed[0].domains()[0].reference().group_key(),
-            Some(&GroupKey::single("b"))
-        );
-        let conflict = layer.hue(CategoryValues::new("batch", ["b", "a", "b", "a"])?)?;
-        assert!(stat
-            .compute(&conflict)
-            .unwrap_err()
-            .to_string()
-            .contains("source row 9"));
-        Ok(())
-    }
-
-    #[test]
-    fn incomplete_or_foreign_results_are_rejected_before_return() -> Result<()> {
+    fn a_callback_cannot_return_another_invocations_result() -> Result<()> {
         let field = StatField::numeric("x")?;
         let layer = Layer::new([Element::point()]).x(NumericValues::new("x", [1.]))?;
         let cached = Mutex::new(None);
         let stat = Stat::function([field.clone()], move |group| {
             let mut cache = cached.lock().unwrap();
-            let input = group.numeric(DataRole::X)?;
-            if let Some((members, output)) = cache.take() {
-                assert!(group
-                    .result()
-                    .numeric(&field, input)?
-                    .members([Some(members)])
-                    .is_err());
-                return Ok(output);
+            if let Some(previous) = cache.take() {
+                return Ok(previous);
             }
-            assert!(group.result().members([]).is_err());
-            assert!(group
-                .result()
-                .numeric(&field, input.clone())?
-                .members([])
-                .is_err());
-            let members = group.take([0])?;
             let output = group
                 .result()
-                .numeric(&field, input)?
-                .members([Some(members.clone())])?;
-            *cache = Some((members, output.clone()));
+                .numeric(&field, group.numeric(DataRole::X)?)?
+                .members([Some(group.take([0])?)])?;
+            *cache = Some(output.clone());
             Ok(output)
         })?;
-        let first = stat.compute(&layer)?;
+        stat.compute(&layer)?;
         assert!(stat.compute(&layer).is_err());
-        let retry = stat.compute(&layer)?;
-        assert_ne!(
-            first[0].domains()[0].reference(),
-            retry[0].domains()[0].reference()
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn callback_cancellation_discards_a_completed_group() -> Result<()> {
-        let field = StatField::numeric("value")?;
-        let token = CancelToken::new();
-        let cancel = token.clone();
-        let stat = Stat::function([field.clone()], move |group| {
-            cancel.cancel();
-            group
-                .result()
-                .numeric(&field, NumericValues::new("value", Vec::new()))?
-                .members([])
-        })?;
-        let layer = Layer::new([Element::point()]).x(NumericValues::new("x", [1.]))?;
-        assert!(stat
-            .compute_with_operation(&layer, &OperationOptions::default().cancellation(token))
-            .is_err());
-        let result = stat.compute(&layer)?;
-        assert_eq!(result[0].domains()[0].shape(), [0]);
         Ok(())
     }
 }

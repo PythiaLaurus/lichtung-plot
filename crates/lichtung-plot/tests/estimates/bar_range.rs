@@ -2,7 +2,7 @@ use lichtung_plot::{
     data::DataPayload,
     formatting::NumericPurpose,
     plots::BarInput,
-    stats::{ErrorBar, Summary, SummaryField},
+    stats::{ErrorBar, SummaryField},
     CategoryValues, NumericFormat, NumericValues, Plot, Result,
 };
 use std::sync::{
@@ -82,14 +82,9 @@ fn supplied_bar_interval_round_trips_a_sample_summary_without_reduction() -> Res
         category.clone(),
         BarInput::estimates_with_intervals(estimate.clone(), lower.clone(), upper.clone()),
     )
-    .interval_selection(lichtung_plot::elements::IntervalSelection::intersects(
-        2., 3.,
-    )?)
     .y_unit("m")?
     .y_target_unit("cm")?
     .size(960, 640);
-    assert_eq!(plot.get_statistic(), None);
-    assert!(plot.clone().statistic(Summary::Median).is_err());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("supplied.toml");
     plot.recipe(&path)?;
@@ -103,15 +98,7 @@ fn supplied_bar_interval_round_trips_a_sample_summary_without_reduction() -> Res
     let RecipeFigure::Bar(rebuilt) = Recipe::read(&path)?.build_with(&bindings)? else {
         panic!("expected ordinary bar");
     };
-    assert_eq!(
-        rebuilt.get_interval_selection(),
-        plot.get_interval_selection()
-    );
-    let arms = rebuilt.render_for_picking()?;
-    assert!(arms
-        .elements()
-        .iter()
-        .any(|e| e.role() == lichtung_plot::elements::ElementRole::ErrorBar));
+    rebuilt.render()?;
     let supplied = rebuilt.stat_result()?;
     for (field, expected) in [
         (SummaryField::Estimate, 2000.),

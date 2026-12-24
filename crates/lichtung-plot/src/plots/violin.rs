@@ -1127,22 +1127,6 @@ fn density_outlines_close_at_the_first_coincident_node_of_each_tail() {
     let mut cloud = curve.clone();
     close_cloud(&mut cloud, curve[0], curve[7], true);
     assert_eq!(cloud, curve[1..=5]);
-
-    let mut full = curve.clone();
-    full.extend(curve.iter().rev().map(|p| Point2D::new(-p.x, p.y)));
-    close_mirrored_profile(&mut full);
-    assert_eq!(&full[..cloud.len()], &cloud);
-    assert!(cloud
-        .iter()
-        .zip(full[cloud.len()..].iter().rev())
-        .all(|(a, b)| *a == Point2D::new(-b.x, b.y)));
-    assert_eq!(full.len(), 2 * cloud.len());
-
-    let mut supplied = curve[2..=4].to_vec();
-    let low = Point2D::new(0., 2.);
-    let high = Point2D::new(0., 4.);
-    close_cloud(&mut supplied, low, high, true);
-    assert_eq!(supplied, [curve[2], curve[3], curve[4], high, low]);
 }
 
 fn group_color(

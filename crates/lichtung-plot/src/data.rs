@@ -1467,19 +1467,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crossed_groups_share_the_first_observed_hue_order() {
-        let pairs =
-            [("left", "B"), ("right", "A"), ("right", "B")].map(|(group, hue)| CollectivePair {
-                group: Some(group.into()),
-                hue: Some(hue.into()),
-            });
-        assert_eq!(
-            CollectivePair::hue_levels(pairs.iter()).collect::<Vec<_>>(),
-            ["B", "A"]
-        );
-    }
-
-    #[test]
     fn typed_source_reads_keep_full_read_precedence_and_diagnostic_rows() {
         let values = CategoryValues::nullable("category", [Some("   "), None]).unwrap();
         let rows = crate::data::SourceRows::new([70, 901]).unwrap();

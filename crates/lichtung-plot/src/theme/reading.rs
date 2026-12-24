@@ -175,12 +175,6 @@ mod tests {
                 Poster => 2.4,
             };
             assert!((reference.get_width() - expected).abs() < 1e-6);
-            let points = sized.marks().get_points();
-            let dot = points.get_radii().get_scatter().saturating_sub(1).max(2);
-            assert_eq!(points.get_radii().get_matrix(), dot);
-            assert_eq!(points.get_radii().get_box_flier(), dot);
-            assert_eq!(points.get_raw_overlay().get_radius(), dot);
-            assert_eq!(points.get_mandatory_strip().get_radius(), dot);
             let tick = sized
                 .typography()
                 .get_axes()

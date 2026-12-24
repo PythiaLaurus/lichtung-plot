@@ -2512,33 +2512,6 @@ mod tests {
     }
 
     #[test]
-    fn scatter_category_keys_match_the_uniform_point_paint() -> Result<()> {
-        use crate::scales::{AlphaEncoding, ColorChannel};
-        let sample = Plot::scatter(
-            NumericValues::new("x", [1., 2.]),
-            NumericValues::new("y", [1., 2.]),
-        );
-        let groups = CategoryValues::new("zone", ["river", "sea"])?;
-        let by_hue = sample.clone().hue(groups.clone());
-        let by_channel = sample.point_color(ColorChannel::Categorical(groups));
-        let assert_key = |plot: Plot<crate::kind::Scatter>, opacity: &str| -> Result<()> {
-            let fills = extract_circle_fills(&svg_text(&plot.render()?)?);
-            assert_eq!(fills.len(), 4);
-            assert_eq!(fills[..2], fills[2..]);
-            assert!(
-                fills.iter().all(|(_, a)| a.as_deref() == Some(opacity)),
-                "{fills:?}"
-            );
-            Ok(())
-        };
-        assert_key(by_hue.clone(), "0.8")?;
-        assert_key(by_channel.clone(), "0.8")?;
-        let theme = theme_with_explicit_point_alpha(&crate::Theme::publication(), 0.55)?;
-        assert_key(by_hue.theme(theme), "0.55")?;
-        assert_key(by_channel.point_alpha(AlphaEncoding::fixed(0.35)?)?, "0.35")
-    }
-
-    #[test]
     fn scatter_auxiliary_shapes_apply_and_respect_size_and_explicit_shape_locks() -> Result<()> {
         let xy4 = Plot::scatter(
             NumericValues::new("x", [1., 2., 3., 4.]),

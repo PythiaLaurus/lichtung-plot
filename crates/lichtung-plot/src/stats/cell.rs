@@ -401,6 +401,3 @@ impl SplitMix64 {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

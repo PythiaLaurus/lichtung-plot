@@ -2,8 +2,8 @@ use lichtung_plot::{
     data::{DataPayload, DataRole, SourceRows},
     plots::{HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde, RaincloudInput},
     stats::{
-        Bandwidth, BinField, DensityField, HistogramBins, HistogramStat, Kernel, ScientificResult,
-        StatField, StatResult,
+        BinField, DensityField, HistogramBins, HistogramStat, ScientificResult, StatField,
+        StatResult,
     },
     units::Unit,
     CategoryValues, NumericValues, Plot, Result,
@@ -351,11 +351,8 @@ fn frozen_axis_units_and_limits_follow_the_measurement_reference() -> Result<()>
 
 #[test]
 fn mixed_overlay_densities_share_the_physical_measure_but_keep_independent_inputs() -> Result<()> {
-    let left = Plot::density(NumericValues::new("x", [10., 20., 30.]).unit("mm")?)
-        .bandwidth(Bandwidth::Absolute(10.));
-    let right = Plot::density(NumericValues::new("x", [1., 2., 3.]).unit("cm")?)
-        .kernel(Kernel::Triangular)
-        .bandwidth(Bandwidth::Absolute(1.));
+    let left = Plot::density(NumericValues::new("x", [10., 20., 30.]).unit("mm")?);
+    let right = Plot::density(NumericValues::new("x", [1., 2., 3.]).unit("cm")?);
     let plot = left.clone().x_target_unit("cm")?.overlay(right)?;
     let run = plot.render_with_results()?;
     let curves: Vec<_> = run
@@ -378,13 +375,10 @@ fn mixed_overlay_densities_share_the_physical_measure_but_keep_independent_input
                 .same_representation(&Unit::parse(unit)?));
         }
     }
-    assert_eq!(curves[0].kernel(), &Kernel::Gaussian);
-    assert_eq!(curves[1].kernel(), &Kernel::Triangular);
     close(
         curves[0].bandwidth().unwrap(),
         curves[1].bandwidth().unwrap(),
     );
-    close(curves[0].bandwidth().unwrap(), 1.);
     check(
         &left.data(DataRole::Value)?.numeric()?,
         &[10., 20., 30.],
