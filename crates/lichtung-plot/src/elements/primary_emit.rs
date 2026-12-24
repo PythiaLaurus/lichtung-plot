@@ -118,14 +118,28 @@ fn resolve_exact_tag_data_position(
                 return Some(DataCoordinate::key(key));
             }
         }
+        let unit = source.payload.axes[usize::from(!is_x)].effective_unit();
         if let Some(c) = fb {
+            // Batched scatter tags contain displayed magnitudes. Capture the
+            // winning axis unit without converting these magnitudes again.
+            if let (Some(value), None, Some(unit)) = (c.get_numeric_value(), c.get_unit(), unit) {
+                return DataCoordinate::numeric(crate::coordinates::NumericCoordinate(
+                    value,
+                    Some(unit.clone()),
+                ))
+                .ok();
+            }
             return Some(c.clone());
         }
         let col_name = if is_x { source.x_col() } else { source.y_col() };
         if let Some(crate::data::DataColumn::Numeric(nv)) =
             col_name.and_then(|name| source.data_column(name))
         {
-            return DataCoordinate::numeric(nv.get(row).flatten()?).ok();
+            return DataCoordinate::numeric(crate::coordinates::NumericCoordinate(
+                nv.get(row).flatten()?,
+                nv.get_unit().or(unit).cloned(),
+            ))
+            .ok();
         }
         None
     };

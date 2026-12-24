@@ -968,7 +968,13 @@ impl PickFrame {
             }
             return Ok(None);
         }
-        Ok(Some(DataCoordinate::numeric(display)?))
+        let unit = rec
+            .metadata
+            .measurement(&[AxisRef::X, AxisRef::Y][side])
+            .map(|measurement| measurement.effective.clone());
+        Ok(Some(DataCoordinate::numeric(
+            crate::coordinates::NumericCoordinate(display, unit),
+        )?))
     }
 
     fn project_with(

@@ -4886,7 +4886,10 @@ fn emit_leaf_captured(
                                             match vals {
                                                 crate::data::AxisValues::Numeric(nv) => {
                                                     DataCoordinate::numeric(
-                                                        nv.get(row_idx).flatten()?,
+                                                        crate::coordinates::NumericCoordinate(
+                                                            nv.get(row_idx).flatten()?,
+                                                            nv.get_unit().cloned(),
+                                                        ),
                                                     )
                                                     .ok()
                                                 }
