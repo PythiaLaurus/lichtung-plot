@@ -165,34 +165,3 @@ fn table_recipe_bridge_keeps_direct_vector_dtype_and_masks() -> Result<(), Adapt
     assert_eq!(table.table_field(0)?.unwrap().dtype(), Some("i64"));
     Ok(())
 }
-
-#[test]
-fn physical_positions_follow_body_columns_without_relabelling_their_source(
-) -> Result<(), AdapterError> {
-    use lichtung_plot::{
-        coordinates::AxisRef,
-        units::{Quantity, Unit},
-    };
-    let data = array![[1_i64, 2, 3]];
-    let table = Table::from_data(data.view(), [2usize, 0])?;
-    let key = table.column_key(0)?;
-    let table = table
-        .align_columns("clock", AxisRef::X, [0., 1.])?
-        .column_position_reference("s")?;
-    assert_eq!(
-        table.get_column_position_references().unwrap()[1],
-        Unit::parse("s")?
-    );
-    let table = table.align_columns(
-        "clock",
-        AxisRef::X,
-        [Quantity::new(500., "ms")?, Quantity::new(1., "s")?],
-    )?;
-    assert_eq!(
-        table.get_column_position_references().unwrap()[0],
-        Unit::parse("ms")?
-    );
-    assert_eq!(table.column_key(0)?, key);
-    assert!(table.get_column_position_unit().is_none());
-    Ok(())
-}

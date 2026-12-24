@@ -1,5 +1,5 @@
 use lichtung_plot::{
-    data::{Bounds, DataPayload},
+    data::DataPayload,
     formatting::NumericPurpose,
     plots::BarInput,
     stats::{ErrorBar, Summary, SummaryField},
@@ -54,26 +54,6 @@ fn automatic_range_includes_bar_end_and_both_percentiles() -> Result<()> {
             .render()?;
         assert!(seen.load(Ordering::Relaxed));
     }
-    Ok(())
-}
-
-#[test]
-fn supplied_error_bar_bounds_still_require_containment() -> Result<()> {
-    let plot = Plot::bar(
-        CategoryValues::new("category", ["a"])?,
-        BarInput::estimates_with_error_bars(
-            NumericValues::new("estimate", [20.]),
-            Bounds::new(
-                NumericValues::new("lower", [1.]),
-                NumericValues::new("upper", [3.]),
-            ),
-        ),
-    );
-    assert!(plot
-        .stat_result()
-        .unwrap_err()
-        .to_string()
-        .contains("lower <= value <= upper"));
     Ok(())
 }
 

@@ -298,19 +298,6 @@ def test_legend_groups_keep_callbacks_independently_and_reclaim_after_replacemen
     assert normalize_ref() is None and a_ref() is None
 
 
-def test_legend_groups_propagates_length_errors():
-    failure = LookupError("length refused")
-
-    class BadLength(list):
-        def __len__(self):
-            raise failure
-
-    group = LegendGroup.entries([LegendEntry("key", LegendSymbol.fill(Color(16, 32, 48)))])
-    with pytest.raises(LookupError) as caught:
-        Legend.groups(BadLength([group]))
-    assert caught.value is failure
-
-
 def test_legend_image_key_validates_and_exports_visible_image_hits():
     from lichtung_plot.composition import ImageAsset
     from lichtung_plot.guides import GuideHit

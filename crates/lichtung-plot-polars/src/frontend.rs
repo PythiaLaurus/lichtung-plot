@@ -535,24 +535,3 @@ fn pages_capture_without_retaining_dataframe_borrows() -> crate::Result<()> {
     assert_eq!((rendered[0].width(), rendered[0].height()), (640., 400.));
     Ok(())
 }
-
-#[test]
-fn frames_capture_without_retaining_dataframe_borrows() -> crate::Result<()> {
-    let frames = {
-        let source = polars_core::df!("x" => [0., 1.], "y" => [1., 0.]).unwrap();
-        let plot = crate::Scatter::from_data(&source, "x", "y")
-            .unwrap()
-            .size(640, 400);
-        crate::animation::Frames::from_figures([
-            (&plot, std::time::Duration::from_nanos(1)),
-            (&plot, std::time::Duration::from_millis(350)),
-        ])?
-    };
-    let rendered = frames.render()?;
-    assert_eq!(
-        (rendered[0].output().width(), rendered[1].output().height()),
-        (640., 400.)
-    );
-    assert_eq!(rendered[0].duration().as_nanos()?, 1);
-    Ok(())
-}

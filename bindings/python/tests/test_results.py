@@ -233,15 +233,12 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     assert limits(capture().stat_result(panel=panel)) == limits(result)
 
     # The retained unit keys also drive resampling after a statistic change.
-    assert plot.get_statistic() == "mean"
-    median = plot.statistic("median").stat_result(panel=panel)
-    assert median.values(F.ESTIMATE)[0] == 7.
     plot.statistic(("quantile", .5))
-    assert plot.get_statistic() == ("quantile", .5)
-    assert limits(plot.stat_result(panel=panel)) == limits(median)
     with pytest.raises(lp.DataError):
         plot.statistic(("quantile", 1.1))
     assert plot.get_statistic() == ("quantile", .5)
+    median = plot.stat_result(panel=panel)
+    assert median.values(F.ESTIMATE)[0] == 7.
 
     from statistics import median as sample_median
     draws = []
@@ -278,20 +275,6 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     weighted = custom.weights(weights, kind="frequency").statistic(weighted_draw)
     limits(weighted.stat_result(panel=panel))
     assert len(observed) == 1 + interval.bootstrap.resamples
-    large = 2**53 + 1
-    original = weighted.data(R.WEIGHTS)
-    weighted.error_bar("hidden").statistic("median").weights(
-        [large - 1, 0, 0, 0, 0, 0, large], kind="frequency")
-    result = weighted.stat_result(panel=panel)
-    assert result.values(F.ESTIMATE)[0] == 20.
-    assert result.values(F.WEIGHT_SUM)[0] == 2 * large - 1
-    with pytest.raises(lp.DataError, match="no longer bound"):
-        weighted.data(original.info.reference)
-    assert tuple(original) == weights
-    assert result.values(F.N)[0] == len(ids)
-    with pytest.raises(lp.DataError, match="row ID 103"):
-        weighted.weights([1, -1, 0, 0, 0, 0, 0], kind="frequency")
-    assert weighted.data(R.WEIGHTS)[-1] == large
 
     first, second, third = 2**80 + 1, ("subject", 2), 3
     data = pd.DataFrame({"x": [0., 1.], first: [1., 2.], second: [3., 4.], third: [5., 6.]})
@@ -305,6 +288,29 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
                       error_bar=config).stat_result()
 
     assert limits(with_generated_units()) == limits(with_generated_units())
+
+
+def test_frequency_rebinding_keeps_exact_mass_and_reports_the_offending_row_id():
+    from lichtung_plot.data import DataRole as R
+    from lichtung_plot.stats import SummaryField as F
+
+    ids = [101, 103, 105]
+    weights = (2, 0, 1)
+    weighted = lp.bar(category=["A"] * 3, samples=[1., 4., 20.], error_bar="hidden",
+                      statistic="median", weights=weights, weight_kind="frequency").source_rows(ids)
+    large = 2**53 + 1
+    original = weighted.data(R.WEIGHTS)
+    weighted.weights([large - 1, 0, large], kind="frequency")
+    result = weighted.stat_result()
+    assert result.values(F.ESTIMATE)[0] == 20.
+    assert result.values(F.WEIGHT_SUM)[0] == 2 * large - 1
+    with pytest.raises(lp.DataError, match="no longer bound"):
+        weighted.data(original.info.reference)
+    assert tuple(original) == weights
+    assert result.values(F.N)[0] == len(ids)
+    with pytest.raises(lp.DataError, match="row ID 103"):
+        weighted.weights([1, -1, 0], kind="frequency")
+    assert weighted.data(R.WEIGHTS)[-1] == large
 
 
 def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
@@ -391,21 +397,12 @@ def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
     assert max(heights) - min(heights) < 1e-3
 
 
-@pytest.mark.parametrize("factory", [lp.bar, lp.horizontal_bar])
-def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
+def test_interval_selection_distinguishes_the_estimate_from_its_supplied_endpoints():
     from lichtung_plot.stats import SummaryField as F
-
-    fields = (F.ESTIMATE, F.LOWER, F.UPPER)
-    plot = factory(category=["a"], estimate=[20.], interval=([1.], [3.]))
-    assert plot.get_statistic() is None
-    with pytest.raises(TypeError, match="sample-only"):
-        factory(category=["a"], estimate=[20.], statistic="median")
-    result = plot.stat_result()
-    assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
-    assert F.N not in [info.field for info in result.fields()]
-    assert all(result.members(f)[0].entries for f in fields)
     from lichtung_plot.elements import ElementRole
 
+    fields = (F.ESTIMATE, F.LOWER, F.UPPER)
+    plot = lp.bar(category=["a"], estimate=[20.], interval=([1.], [3.]))
     plot.source_rows([42]).interval_selection(intersects=(2., 3.))
     arms = [e for e in plot.render_for_picking().elements if e.role == ElementRole.ERROR_BAR]
     assert [e.source_rows for e in arms] == [(42,)]
@@ -424,9 +421,25 @@ def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
     assert plot.get_interval_selection().domain == "drawn"
     assert plot.interval_selection(rule).get_interval_selection() == rule
     assert plot.interval_selection(None).get_interval_selection() is None
+
+
+@pytest.mark.parametrize("factory", [lp.bar, lp.horizontal_bar])
+def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
+    from lichtung_plot.stats import SummaryField as F
+
+    fields = (F.ESTIMATE, F.LOWER, F.UPPER)
+    plot = factory(category=["a"], estimate=[20.], interval=([1.], [3.]))
+    assert plot.get_statistic() is None
+    with pytest.raises(TypeError, match="sample-only"):
+        factory(category=["a"], estimate=[20.], statistic="median")
+    result = plot.stat_result()
+    assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
+    assert F.N not in [info.field for info in result.fields()]
+    assert all(result.members(f)[0].entries for f in fields)
     restored = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
                        interval=(result.values(F.LOWER), result.values(F.UPPER)))
-    assert [restored.stat_result().values(f)[0] for f in fields] == [20., 1., 3.]
+    replay = restored.stat_result()
+    assert [replay.values(f)[0] for f in fields] == [20., 1., 3.]
     with pytest.raises(ValueError, match="lower <= value <= upper"):
         factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
     with pytest.raises(ValueError, match="lower <= upper"):

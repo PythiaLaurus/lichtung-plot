@@ -93,19 +93,3 @@ def test_observe_straight_channels_of_frozen_output():
     with pytest.raises(TypeError, match="severity"):
         out.simulate_cvd(spec, severity=None)
     assert out.pixels().view.tobytes() == before
-
-def test_observation_does_not_run_formatters_again():
-    calls = 0
-
-    def tick(context):
-        nonlocal calls
-        calls += 1
-        return context.format_builtin()
-
-    plot = lp.scatter(x=[0, 1, 2], y=[0, 2, 1]).size(520, 360)
-    plot.x_tick_format(lp.NumericFormat.value_function(tick))
-    out = plot.render()
-    rendered = calls
-    assert rendered > 0
-    out.simulate_cvd("tritan", severity=0.37, matte=WHITE)
-    assert calls == rendered

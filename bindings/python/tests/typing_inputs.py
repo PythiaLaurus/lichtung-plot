@@ -206,11 +206,7 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
 
 
 def distribution_measurements() -> None:
-    from lichtung_plot import density, histogram, raincloud, violin
-    from lichtung_plot.plots import Density, Histogram, HistogramResult, Violin
-    from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, GroupKey, NumericValues
-    from lichtung_plot.stats import Bandwidth, Kernel, KernelFunction, SampleView
-    from lichtung_plot.units import Equivalency
+    from lichtung_plot import density, histogram, raincloud
 
     sample = histogram(samples=[10., 11., 12.]).x_unit("s")
     hist = sample.x_target_unit("Hz", equivalency=Equivalency.period_frequency()).stat_result()
@@ -222,6 +218,16 @@ def distribution_measurements() -> None:
     result = density(value=bins.bin_lower).stat_result()
     assert_type(result.bandwidth_unit, Unit | None)
     assert_type(result.fields.fields()[0].get_unit(), Unit | None)
+    cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()
+    assert_type(raincloud(geometry=cloud).stat_result().point_y.unit, Unit | None)
+
+
+def density_fit_and_support() -> None:
+    from lichtung_plot import density, histogram, violin
+    from lichtung_plot.plots import Density, Histogram, Violin
+    from lichtung_plot.data import AxisValues, EvaluationGrid, GroupDimension, NumericValues
+    from lichtung_plot.stats import Bandwidth, Kernel, KernelFunction, SampleView
+
     configured = density(
         value=[10., 11., 12.], kernel="epanechnikov", weights=[0.5, 1., 1.5],
         bandwidth="silverman", adjust=2.0, support=(9., 14.),
@@ -250,7 +256,29 @@ def distribution_measurements() -> None:
     shape = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))
     assert_type(shape, KernelFunction)
     assert_type(configured.kernel(shape), Density)
+    sample = histogram(samples=[1., 2., 3.])
     assert_type(sample.kernel(shape).bandwidth(rule).adjust(1.), Histogram)
+    assert_type(violin(category=["a"], value=[1.], kernel=shape, bandwidth=1.).adjust(2.), Violin)
+    assert_type(configured.get_kernel(), Kernel | KernelFunction)
+    assert_type(configured.get_bandwidth(), Bandwidth)
+    assert_type(configured.get_adjust(), float)
+    assert_type(configured.get_support(), tuple[float, float] | None)
+    assert_type(configured.get_boundary(), Literal["truncate", "reflect"])
+    assert_type(configured.get_support_norm(), Literal["whole_density", "within_support"])
+    assert_type(configured.get_cumulative(), bool)
+    assert_type(configured.boundary("truncate").support(None).support_norm("whole_density").cumulative(False), Density)
+    assert_type(configured.get_bandwidth().kind, Literal["scott", "silverman", "absolute", "function", "factor_function"])
+    assert_type(configured.get_bandwidth().h, float | None)
+    assert_type(configured.stat_result().kernel, Kernel)
+
+
+def histogram_bin_policies() -> None:
+    from lichtung_plot import histogram
+    from lichtung_plot.data import GroupDimension, GroupKey, NumericValues
+    from lichtung_plot.plots import Histogram, HistogramResult
+
+    sample = histogram(samples=[10., 11.])
+    hist = sample.stat_result()
     assert_type(sample.weights([1., 4.]).stat("frequency"), Histogram)
     assert_type(sample.weights(None).stat("percent").get_weights(), NumericValues | None)
     assert_type(sample.stat_result().denominator, int | float | None)
@@ -265,26 +293,13 @@ def distribution_measurements() -> None:
     assert_type(sample.bins(width=1., boundary=0.), Histogram)
     assert_type(sample.bins(width=1., center=0.), Histogram)
     assert_type(sample.bins(edges=[0., 1., 4.]).get_bins(), Literal["auto", "integers"] | int | float | tuple[float, ...] | tuple[Literal["center", "boundary"], float, float])
-    assert_type(violin(category=["a"], value=[1.], kernel=shape, bandwidth=1.).adjust(2.), Violin)
-    assert_type(configured.get_kernel(), Kernel | KernelFunction)
-    assert_type(configured.get_bandwidth(), Bandwidth)
-    assert_type(configured.get_adjust(), float)
-    assert_type(configured.get_support(), tuple[float, float] | None)
-    assert_type(configured.get_boundary(), Literal["truncate", "reflect"])
-    assert_type(configured.get_support_norm(), Literal["whole_density", "within_support"])
-    assert_type(configured.get_cumulative(), bool)
-    assert_type(configured.boundary("truncate").support(None).support_norm("whole_density").cumulative(False), Density)
-    assert_type(configured.get_bandwidth().kind, Literal["scott", "silverman", "absolute", "function", "factor_function"])
-    assert_type(configured.get_bandwidth().h, float | None)
-    assert_type(configured.stat_result().kernel, Kernel)
-    cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()
-    assert_type(raincloud(geometry=cloud).stat_result().point_y.unit, Unit | None)
 
-    from lichtung_plot import Drawing, Element, Layer
+
+def custom_stat_fields(values: list[float]) -> None:
+    from lichtung_plot import Drawing, Layer
     from lichtung_plot.elements import after_stat, MappingExpression, ElementMapping
     from lichtung_plot.data import DataRole, SourceMembers
-    from lichtung_plot.stats import Stat, StatField, StatFieldRef, StatResult, CountPointsField
-    from lichtung_plot.scales import SizeScale
+    from lichtung_plot.stats import Stat, StatField, StatFieldRef, StatResult
 
     position = StatField.numeric("position", unit="Hz")
     producer = Stat.function(
@@ -300,18 +315,27 @@ def distribution_measurements() -> None:
     point = Element.point(x=select, y=select)
     assert_type(point.get_mappings(), tuple[ElementMapping, ...])
     after_stat("position")  # type: ignore[arg-type]
-    assert_type(Drawing().add([point], stat=producer, x=bins.bin_lower), Drawing)
-    layer = Layer(point, stat=producer, x=bins.bin_lower)
+    assert_type(Drawing().add([point], stat=producer, x=values), Drawing)
+    layer = Layer(point, stat=producer, x=values)
     assert_type(layer.get_stat(), Stat | None)
     assert_type(layer.stat_result(), tuple[StatResult, ...])
     computed = producer.compute(layer)
     assert_type(computed, tuple[StatResult, ...])
     assert_type(computed[0].members(position), tuple[SourceMembers | None, ...])
     computed[0].values("position")  # type: ignore[arg-type]
+
+
+def point_reduction_mappings() -> None:
+    from lichtung_plot import Drawing, Layer
+    from lichtung_plot.data import SourceMembers
+    from lichtung_plot.elements import after_stat
+    from lichtung_plot.stats import Stat, StatResult, CountPointsField
+    from lichtung_plot.scales import SizeScale
+
     scale = SizeScale.area(0., 6., domain=(0., 1.))
     counts = Element.point().point_size(after_stat(CountPointsField.PROP), scale=scale)
     assert_type(counts.get_mappings()[0].size_scale, SizeScale | None)
-    point_table = dict(x=bins.bin_lower, y=bins.bin_upper, w=bins.bin_height)
+    point_table = dict(x=[1., 1.], y=[2., 2.], w=[3., 4.])
     figure = Drawing().add(counts, data=point_table, stat=Stat.count_points(missing="omit_null"),
                            x="x", y="y", weights="w")
     assert_type(figure.stat_result(), StatResult)
@@ -356,6 +380,119 @@ def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: Calendar
     TimeTicks.function(lambda ctx: [0.0])  # type: ignore[list-item]
 
 
+def heatmap_cell_roles(frame: pd.DataFrame) -> None:
+    grid: Heatmap = heatmap(frame, grid=cols["a", "b"]).y_labels(col["label"])
+    assert_type(grid.color_range("robust").annotation_values([[1, 2]]), Heatmap)
+    assert_type(grid.display_mask([[False, True]]).annotation_values([["001", None]]), Heatmap)
+    assert_type(grid.display_mask(None).annotation_values(None), Heatmap)
+    cells = CellValues.keyed(frame, keys=["row", "column"], values="n")
+    assert_type(grid.annotation_values(cells).get_annotation_values_table(), CellValues | None)
+    assert_type(grid.display_mask(cells).get_display_mask_table(), CellValues | None)
+    grid.annotations(True).cell_value_format(None)
+    grid.annotations(NumericFormat())  # type: ignore[arg-type]
+    grid.highlight_cells([[True, False], [False, True]])
+    grid.y_labels(["First", "Second"])
+
+
+def sample_bar_policies(frame: pd.DataFrame) -> None:
+    from lichtung_plot.stats import SampleView
+
+    sample_bar = bar(frame, category="category", samples="value", statistic="median")
+    assert_type(sample_bar.weights("n", kind="frequency"), Bar)
+    assert_type(sample_bar.weights(None), Bar)
+    assert_type(sample_bar.weights([1, 2], kind="frequency"), Bar)
+    assert_type(sample_bar.get_weight_kind(), Literal["case", "frequency"] | None)
+    sample_bar.weights([0.5, 1.0], kind="frequency")  # type: ignore[call-overload]
+    bar(frame, category="category", samples="value", weight_kind="frequency")  # type: ignore[call-overload]
+    assert_type(bar(frame, category="category", samples="value", weights="n", weight_kind="frequency"), Bar)
+    assert_type(sample_bar.statistic(median), Bar)
+    assert_type(sample_bar.error_bar(lambda g: (min(g), max(g))), Bar)
+    assert_type(sample_bar.statistic(lambda g: g.values[0] + g[-1]), Bar)
+    sample_bar.error_bar(lambda g: len(g))  # type: ignore[arg-type, return-value]
+    assert_type(sample_bar.statistic(("quantile", 0.25)), Bar)
+    assert_type(sample_bar.get_statistic(),
+                Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
+                | Callable[[SampleView], float] | None)
+    bar(frame, category="category", estimate="mean", statistic="sum")  # type: ignore[call-overload]
+    assert_type(bar(frame, category="category", estimate="mean", interval=("lo", "hi")), Bar)
+
+
+def interval_selection_capabilities(sample_bar: Bar, plot: Scatter) -> None:
+    from lichtung_plot.elements import IntervalSelection
+
+    assert_type(sample_bar.interval_selection(every=2, start=1, domain="drawn"), Bar)
+    assert_type(sample_bar.interval_selection(cells=[("A", "treated")]), Bar)
+    assert_type(sample_bar.get_interval_selection(), IntervalSelection | None)
+    assert_type(sample_bar.interval_selection(None), Bar)
+    sample_bar.interval_selection(domain="window", indices=[])  # type: ignore[arg-type]
+    plot.interval_selection(every=2)  # type: ignore[attr-defined]
+
+
+def significance_inputs(frame: pd.DataFrame, plot: Scatter) -> None:
+    result_plot = bar(frame, category="category", estimate="mean")
+    layout = SignificanceLayout(
+        placement="outside", order="span_ascending", hide_ns=True,
+        step_px=14, tick_height_px=4,
+    )
+    assert_type(layout.get_placement(), Literal["inside", "outside"])
+    assert_type(layout.get_order(), Literal["anchor", "span_ascending"])
+    assert_type(layout.get_hide_ns(), bool)
+    assert_type(layout.get_step_px(), float | None)
+    assert_type(layout.get_tick_height_px(), float | None)
+    assert_type(layout.copy_with(step_px=None, hide_ns=False), SignificanceLayout)
+    assert_type(result_plot.significance_layout(layout), Bar)
+    assert_type(result_plot.significance_layout(None), Bar)
+    assert_type(result_plot.get_significance_layout(), SignificanceLayout | None)
+    assert_type(plot.get_significance_layout(), SignificanceLayout | None)
+    plot.significance_layout(layout)  # type: ignore[attr-defined]
+    SignificanceLayout(placement="middle")  # type: ignore[arg-type]
+    SignificanceLayout(order="ascending")  # type: ignore[arg-type]
+    SignificanceLayout(step_px="14")  # type: ignore[arg-type]
+    layout.copy_with(placement="above")  # type: ignore[arg-type]
+    result_plot.significance_attached(target="category", marks="p", split="facet")
+    result_plot.significance_pairwise(
+        frame, left_value="A", right="arm", marks="p", split_row="site", split_column="sex",
+    )
+    result_plot.significance_attached(data=None, target_value="A", mark="*", facet=("site", "sex"))
+    result_plot.point_layer(category="category", value="estimate", split_row="site", split_column="sex")
+    result_plot.significance_attached(target_value="A", mark="*", facet=frame)  # type: ignore[call-overload]
+    result_plot.significance_pairwise(
+        left_value="A", right_value="B", marks=["significant"],  # type: ignore[arg-type]
+    )
+    result_plot.significance_attached(target=["A"], mark="*", target_value="A")  # type: ignore[call-overload]
+
+
+def matrix_axis_inputs(frame: pd.DataFrame, plot: Scatter) -> None:
+    pairs: Matrix = matrix(frame, variables=cols["x", "y"])
+    pairs = matrix(frame, x_vars=cols["x", "y"], y_vars=cols["y"], corner=True).corner(False)
+    matrix(frame, x_vars=cols["x"])  # type: ignore[call-overload]
+    relation = Equivalency.spectral()
+    assert_type(pairs.matrix_unit("x", "nm").matrix_target_unit("x", "Hz", equivalency=relation), Matrix)
+    assert_type(pairs.get_matrix_unit("x"), Unit | None)
+    assert_type(pairs.get_matrix_unit_declaration("x"), str | None)
+    assert_type(pairs.get_matrix_target_unit("x"), UnitTarget | None)
+    assert_type(pairs.get_matrix_equivalency("x"), Equivalency | None)
+    pairs.matrix_target_unit("x", "Hz", equivalency="spectral")  # type: ignore[arg-type]
+    plot.matrix_unit("x", "nm")  # type: ignore[attr-defined]
+    curve = pairs.stat_result(panel=PanelPath.root().matrix("y", "y"))
+    assert_type(curve.bandwidth_reference, Unit | None)
+    assert_type(curve.bandwidth_unit, Unit | None)
+    assert_type(curve.display_bandwidth, float | None)
+    pairs.matrix_tick_format("x", NumericFormat()).numeric_format(None, target="matrix_tick", variable="x")
+    pairs.get_x_tick_generation()  # type: ignore[attr-defined]
+    pairs.get_numeric_format(target="matrix_tick", variable=("raw", 2))
+    pairs.numeric_format(None, target="matrix_tick")  # type: ignore[call-overload]
+    plot.numeric_format(None, target="x_tick", variable="x")  # type: ignore[call-overload]
+    plot.matrix_tick_format("x", None)  # type: ignore[attr-defined]
+
+
+def referenced_log_units() -> None:
+    level = Unit.log_level("dB", Quantity(2., "mW"), "power")
+    assert_type(level.reference, Quantity | None)
+    assert_type(level.delta(), Unit)
+    assert_type(Unit("mW").converter_to(level).convert_density(1., 0.2), float)
+
+
 def role_boundaries(
     frame: pd.DataFrame,
     series: pd.Series,
@@ -390,31 +527,6 @@ def role_boundaries(
     plot.numeric_format(NumericFormat(), target="x_tick").x_tick_format(None)
     plot.numeric_format(None, target="not_a_target")  # type: ignore[call-overload]
     plot.get_numeric_format(target="y_tick")
-    pairs: Matrix = matrix(frame, variables=cols["x", "y"])
-    pairs = matrix(frame, x_vars=cols["x", "y"], y_vars=cols["y"], corner=True).corner(False)
-    matrix(frame, x_vars=cols["x"])  # type: ignore[call-overload]
-    relation = Equivalency.spectral()
-    assert_type(pairs.matrix_unit("x", "nm").matrix_target_unit("x", "Hz", equivalency=relation), Matrix)
-    assert_type(pairs.get_matrix_unit("x"), Unit | None)
-    assert_type(pairs.get_matrix_unit_declaration("x"), str | None)
-    assert_type(pairs.get_matrix_target_unit("x"), UnitTarget | None)
-    assert_type(pairs.get_matrix_equivalency("x"), Equivalency | None)
-    pairs.matrix_target_unit("x", "Hz", equivalency="spectral")  # type: ignore[arg-type]
-    plot.matrix_unit("x", "nm")  # type: ignore[attr-defined]
-    level = Unit.log_level("dB", Quantity(2., "mW"), "power")
-    assert_type(level.reference, Quantity | None)
-    assert_type(level.delta(), Unit)
-    assert_type(Unit("mW").converter_to(level).convert_density(1., 0.2), float)
-    curve = pairs.stat_result(panel=PanelPath.root().matrix("y", "y"))
-    assert_type(curve.bandwidth_reference, Unit | None)
-    assert_type(curve.bandwidth_unit, Unit | None)
-    assert_type(curve.display_bandwidth, float | None)
-    pairs.matrix_tick_format("x", NumericFormat()).numeric_format(None, target="matrix_tick", variable="x")
-    pairs.get_x_tick_generation()  # type: ignore[attr-defined]
-    pairs.get_numeric_format(target="matrix_tick", variable=("raw", 2))
-    pairs.numeric_format(None, target="matrix_tick")  # type: ignore[call-overload]
-    plot.numeric_format(None, target="x_tick", variable="x")  # type: ignore[call-overload]
-    plot.matrix_tick_format("x", None)  # type: ignore[attr-defined]
     plot.hue(cols["group"])  # type: ignore[arg-type]
     plot.hue(frame)  # type: ignore[arg-type]
     plot.hue(polars_frame)  # type: ignore[arg-type]
@@ -424,17 +536,6 @@ def role_boundaries(
     plot.source_rows(None)  # type: ignore[arg-type]
     plot.labels(None)  # type: ignore[arg-type]
     Canvas.grid(1, 1).labels(None)  # type: ignore[arg-type]
-    grid: Heatmap = heatmap(frame, grid=cols["a", "b"]).y_labels(col["label"])
-    assert_type(grid.color_range("robust").annotation_values([[1, 2]]), Heatmap)
-    assert_type(grid.display_mask([[False, True]]).annotation_values([["001", None]]), Heatmap)
-    assert_type(grid.display_mask(None).annotation_values(None), Heatmap)
-    cells = CellValues.keyed(frame, keys=["row", "column"], values="n")
-    assert_type(grid.annotation_values(cells).get_annotation_values_table(), CellValues | None)
-    assert_type(grid.display_mask(cells).get_display_mask_table(), CellValues | None)
-    grid.annotations(True).cell_value_format(None)
-    grid.annotations(NumericFormat())  # type: ignore[arg-type]
-    grid.highlight_cells([[True, False], [False, True]])
-    grid.y_labels(["First", "Second"])
     path: LinePath = line_path(x=[0.0, 1.0, 0.0], y=[0.0, 1.0, 2.0])
     path.show_markers(False)
     line_path(frame, x="x", y="y", group=col["path"]).show_markers(True)
@@ -454,63 +555,6 @@ def role_boundaries(
     plot.point_alpha(Alpha.keyed([0.5], keys=[("group", ["A"])], data=None))
     plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
     plot.point_alpha(frame)  # type: ignore[call-overload]
-    from lichtung_plot.stats import SampleView
-    sample_bar = bar(frame, category="category", samples="value", statistic="median")
-    from lichtung_plot.elements import IntervalSelection
-    assert_type(sample_bar.interval_selection(every=2, start=1, domain="drawn"), Bar)
-    assert_type(sample_bar.interval_selection(cells=[("A", "treated")]), Bar)
-    assert_type(sample_bar.get_interval_selection(), IntervalSelection | None)
-    assert_type(sample_bar.interval_selection(None), Bar)
-    sample_bar.interval_selection(domain="window", indices=[])  # type: ignore[arg-type]
-    plot.interval_selection(every=2)  # type: ignore[attr-defined]
-    assert_type(sample_bar.weights("n", kind="frequency"), Bar)
-    assert_type(sample_bar.weights(None), Bar)
-    assert_type(sample_bar.weights([1, 2], kind="frequency"), Bar)
-    assert_type(sample_bar.get_weight_kind(), Literal["case", "frequency"] | None)
-    sample_bar.weights([0.5, 1.0], kind="frequency")  # type: ignore[call-overload]
-    bar(frame, category="category", samples="value", weight_kind="frequency")  # type: ignore[call-overload]
-    assert_type(bar(frame, category="category", samples="value", weights="n", weight_kind="frequency"), Bar)
-    assert_type(sample_bar.statistic(median), Bar)
-    assert_type(sample_bar.error_bar(lambda g: (min(g), max(g))), Bar)
-    assert_type(sample_bar.statistic(lambda g: g.values[0] + g[-1]), Bar)
-    sample_bar.error_bar(lambda g: len(g))  # type: ignore[arg-type, return-value]
-    assert_type(sample_bar.statistic(("quantile", 0.25)), Bar)
-    assert_type(sample_bar.get_statistic(),
-                Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
-                | Callable[[SampleView], float] | None)
-    bar(frame, category="category", estimate="mean", statistic="sum")  # type: ignore[call-overload]
-    result_plot = bar(frame, category="category", estimate="mean")
-    assert_type(bar(frame, category="category", estimate="mean", interval=("lo", "hi")), Bar)
-    layout = SignificanceLayout(
-        placement="outside", order="span_ascending", hide_ns=True,
-        step_px=14, tick_height_px=4,
-    )
-    assert_type(layout.get_placement(), Literal["inside", "outside"])
-    assert_type(layout.get_order(), Literal["anchor", "span_ascending"])
-    assert_type(layout.get_hide_ns(), bool)
-    assert_type(layout.get_step_px(), float | None)
-    assert_type(layout.get_tick_height_px(), float | None)
-    assert_type(layout.copy_with(step_px=None, hide_ns=False), SignificanceLayout)
-    assert_type(result_plot.significance_layout(layout), Bar)
-    assert_type(result_plot.significance_layout(None), Bar)
-    assert_type(result_plot.get_significance_layout(), SignificanceLayout | None)
-    assert_type(plot.get_significance_layout(), SignificanceLayout | None)
-    plot.significance_layout(layout)  # type: ignore[attr-defined]
-    SignificanceLayout(placement="middle")  # type: ignore[arg-type]
-    SignificanceLayout(order="ascending")  # type: ignore[arg-type]
-    SignificanceLayout(step_px="14")  # type: ignore[arg-type]
-    layout.copy_with(placement="above")  # type: ignore[arg-type]
-    result_plot.significance_attached(target="category", marks="p", split="facet")
-    result_plot.significance_pairwise(
-        frame, left_value="A", right="arm", marks="p", split_row="site", split_column="sex",
-    )
-    result_plot.significance_attached(data=None, target_value="A", mark="*", facet=("site", "sex"))
-    result_plot.point_layer(category="category", value="estimate", split_row="site", split_column="sex")
-    result_plot.significance_attached(target_value="A", mark="*", facet=frame)  # type: ignore[call-overload]
-    result_plot.significance_pairwise(
-        left_value="A", right_value="B", marks=["significant"],  # type: ignore[arg-type]
-    )
-    result_plot.significance_attached(target=["A"], mark="*", target_value="A")  # type: ignore[call-overload]
     bi = ComponentColorScale.table([[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]])
     plot.point_color(components=("u", "v"), scale=bi)
     plot.point_color(components=(col[7], col["met", 2]), scale=bi)
@@ -532,10 +576,9 @@ def role_boundaries(
     ColorChannel.components((col["u"],), bi)  # type: ignore[arg-type]
 
 
-def round7_contracts(
+def frozen_element_replacement(
     piece: DrawnElement,
     ref: ElementRef,
-    req: BindingRequirement,
     unrelated: object,
 ) -> None:
     _el: Element = Element.frozen(piece)
@@ -543,6 +586,9 @@ def round7_contracts(
     plot = scatter(x=[1.0, 2.0], y=[3.0, 4.0])
     plot.replace_element(ref, piece)
     plot.replace_element(ref, unrelated)  # type: ignore[arg-type]
+
+
+def binding_value_types(req: BindingRequirement) -> None:
     _vt: Literal[
         "numeric",
         "category",
