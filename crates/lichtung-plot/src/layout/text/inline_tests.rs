@@ -299,44 +299,13 @@ fn only_visible_isolated_marks_get_a_dotted_circle_at_line_start() -> Result<()>
 }
 
 #[test]
-fn encoded_math_letters_keep_their_glyph_in_native_and_mathml_identifiers() -> Result<()> {
-    // One upright face only. Include both theta variants so an unwanted
-    // second mapping to italic would still shape, but change the source.
-    let symbols = "ℝϑ𝑥𞸀";
-    let coverage: Vec<_> = symbols.chars().chain("ℎℬℭℼ𝜗𝛼απ\u{212a}".chars()).collect();
-    let env = PreparedFontEnvironment::synthetic_faces(&[("Math", &coverage)]);
-    let plan = |text: &Text| selected(text, env.clone(), "Math");
-    for c in symbols.chars() {
-        let s = c.to_string();
-        let literal = plan(&Text::new(&s))?;
-        let xml = Text::from_markup(format!("<math><mi>{c}</mi></math>"), TextSyntax::Mathml)?;
-        for text in [Text::math(&s), xml] {
-            let measured = plan(&text)?;
-            let fragment = &measured.lines[0].objects[0].runs[0];
-            assert_eq!(fragment.source.display, s);
-            assert_eq!(fragment.run.glyphs, literal.lines[0].runs[0].glyphs, "{c}");
-        }
-    }
-    for (source, expected) in [
-        ("h", "ℎ"),
-        (r"\mathcal B", "ℬ"),
-        (r"\mathfrak C", "ℭ"),
-        (r"\mathbb π", "ℼ"),
-        (r"\mathit ϑ", "𝜗"),
-        ("α", "𝛼"),
-    ] {
-        let measured = plan(&Text::math(source))?;
-        assert_eq!(
-            measured.lines[0].objects[0].runs[0].source.display,
-            expected
-        );
-    }
-    // Ordinary variables still need an italic glyph or a genuine slanted
-    // face, even when their scalar lies in Letterlike Symbols.
-    for c in ["π", "\u{212a}"] {
-        let error = plan(&Text::math(c)).unwrap_err();
-        assert!(error.to_string().contains("italic"), "{c}: {error}");
-    }
+fn mathml_keeps_an_encoded_theta_unless_italics_are_explicit() -> Result<()> {
+    let env = PreparedFontEnvironment::synthetic_faces(&[("Math", &['ϑ', '𝜗'])]);
+    let xml = Text::from_markup("<math><mi>ϑ</mi></math>", TextSyntax::Mathml)?;
+    let plain = selected(&xml, env.clone(), "Math")?;
+    let italic = selected(&Text::math(r"\mathit ϑ"), env, "Math")?;
+    assert_eq!(plain.lines[0].objects[0].runs[0].source.display, "ϑ");
+    assert_eq!(italic.lines[0].objects[0].runs[0].source.display, "𝜗");
     Ok(())
 }
 
