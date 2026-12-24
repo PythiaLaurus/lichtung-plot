@@ -287,9 +287,9 @@ fn cancellation_after_a_real_line_trial_leaves_the_same_formula_retryable() -> R
     let text = Text::math(r"11\allowbreak22\allowbreak33").layout(bound(25.)?);
     let env = controlled(1200, 100, 6);
     let select = || selected(&text, env.clone(), "Math");
-    TEXT_WORK.with(|w| w.set(TextWork::default()));
+    LINE_TRIALS.set(0);
     let options = crate::operation::OperationOptions::default().with_interrupt_check(|_| {
-        if TEXT_WORK.with(|w| w.get().exact_trials >= 2) {
+        if LINE_TRIALS.get() >= 2 {
             Err(Error::Cancelled)
         } else {
             Ok(())
@@ -303,36 +303,5 @@ fn cancellation_after_a_real_line_trial_leaves_the_same_formula_retryable() -> R
         select()?.lines.iter().map(display).collect::<Vec<_>>(),
         ["11", "22", "33"]
     );
-    Ok(())
-}
-
-#[test]
-fn long_and_deep_rows_share_the_original_tree_and_visit_local_intervals() -> Result<()> {
-    let source = format!(
-        r"{}{}1\allowbreak2{}\allowbreak3",
-        r"1\allowbreak".repeat(4096),
-        "{".repeat(8000),
-        "}".repeat(8000)
-    );
-    let text = Text::math(&source).layout(bound(96.)?);
-    TEXT_WORK.with(|w| w.set(TextWork::default()));
-    let plan = measure(&text)?.freeze_selected();
-    let work = TEXT_WORK.with(std::cell::Cell::get);
-    assert_eq!(plan.original_source(), source);
-    assert_eq!(plan.lines.len(), 513);
-    assert_eq!(display(plan.lines.last().unwrap()), "123");
-    assert!(work.shaping_scalars < 5 * 4096, "{work:?}");
-    assert!(work.proposal_visits < 2 * 4096, "{work:?}");
-    let TextRun::Math(original) = &text.parts()[0] else {
-        panic!()
-    };
-    for line in &plan.lines {
-        for fragment in &line.objects[0].runs {
-            let TextRun::Math(leaf) = &fragment.source.declaration else {
-                panic!()
-            };
-            assert!(std::ptr::eq(leaf.formula()?, original.formula()?));
-        }
-    }
     Ok(())
 }

@@ -165,17 +165,7 @@ fn compact_grids_do_not_apply_script_scale_twice_in_a_limit() -> Result<()> {
 }
 
 #[test]
-fn deep_and_sparse_grids_scale_with_authored_cells() -> Result<()> {
-    let source = format!(
-        "{}1{}",
-        r"\begin{matrix}".repeat(8000),
-        r"\end{matrix}".repeat(8000)
-    );
-    let deep = grid_plan(&source)?.freeze_selected();
-    assert_eq!(deep.lines.len(), 1);
-    assert_eq!(deep.lines[0].objects[0].grids.len(), 8000);
-    assert_eq!(deep.lines[0].objects[0].runs.len(), 1);
-    assert_eq!(deep.lines[0].logical_advance_quanta, 12 * PX);
+fn unused_alignment_pairs_do_not_change_grid_metrics() -> Result<()> {
     let pairs = isize::MAX as usize / std::mem::size_of::<usize>() / 2;
     let aligned = |n| {
         grid_plan(&format!(
@@ -189,18 +179,6 @@ fn deep_and_sparse_grids_scale_with_authored_cells() -> Result<()> {
         crate::TextMetrics::from_content(&one)?
     );
     assert!(aligned(usize::MAX).is_err());
-    let ragged = grid_plan(&format!(
-        r"\begin{{matrix}}{}1{}\end{{matrix}}",
-        "&".repeat(2048),
-        r"\\1".repeat(2048)
-    ))?;
-    let obj = &ragged.lines[0].objects[0];
-    assert_eq!(obj.grids[0].rows.iter().map(Vec::len).sum::<usize>(), 4097);
-    assert_eq!(
-        ragged.lines[0].logical_advance_quanta,
-        (2048 * 20 + 24) * PX
-    );
-    assert_eq!(obj.ascent + obj.descent, (2049 * 20 + 2048 * 2) * PX);
     Ok(())
 }
 

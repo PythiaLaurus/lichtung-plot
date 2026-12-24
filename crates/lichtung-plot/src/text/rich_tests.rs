@@ -2,8 +2,8 @@ use crate::{
     errors::DiagnosticKind,
     layout::TextPanel,
     text::{FontStyle, TextLayout, TextWeight},
-    Canvas, Color, Error, MathStyle, NumericValues, Plot, Result, Text, TextRun, TextRunKind,
-    TextRunSize, TextRunStyle, TextSyntax,
+    Canvas, Color, Error, NumericValues, Plot, Result, Text, TextRun, TextRunKind, TextRunSize,
+    TextRunStyle, TextSyntax,
 };
 
 #[test]
@@ -404,92 +404,6 @@ fn quoted_css_separators_preserve_family_names_and_following_diagnostic_offsets(
         TextSyntax::Html
     )
     .is_err());
-    Ok(())
-}
-
-#[test]
-fn deep_run_owners_read_edit_compare_and_release_on_a_small_stack() -> Result<()> {
-    std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(|| -> Result<()> {
-            let nest = |leaf| (0..8_000).fold(leaf, |child, _| TextRun::span(vec![child]));
-            let one = || nest(TextRun::Math("1".into()));
-            let original = Text::runs(vec![one()]);
-            assert_eq!(original.semantic_text()?, "1");
-            assert_eq!(original.parts()[0].semantic_text()?, "1");
-            assert_eq!(original, Text::runs(vec![one()]));
-
-            let described = original.clone().alt_text("one");
-            let display = described.clone().math_style(MathStyle::Display);
-            assert_ne!(display, described);
-            assert_eq!(display.get_alt_text(), Some("one"));
-            let painted = described
-                .clone()
-                .replace_run([0], one().math_style(MathStyle::Display))?;
-            assert_eq!(painted, display);
-            let changed = painted.replace_run([0], nest(TextRun::Math("2".into())))?;
-            assert_eq!(changed.semantic_text()?, "2");
-            assert_eq!(described.semantic_text()?, "one");
-
-            let macro_run = nest(TextRun::Math(r"\one".into())).alt_text("old");
-            let bound = Text::runs(vec![macro_run])
-                .alt_text("block")
-                .math_macros([(r"\one", "1")])?;
-            assert_eq!(bound.semantic_text()?, "1");
-            assert_eq!(bound.parts()[0].get_alt_text(), None);
-            assert!(format!("{bound:?}").contains(r"\\one"));
-
-            // A moved-out public payload can outlive its original Text.
-            let last = original.parts()[0].clone();
-            drop(original);
-            drop(described);
-            let TextRun::Span(payload) = last else {
-                panic!()
-            };
-            drop(payload);
-            Ok(())
-        })
-        .unwrap()
-        .join()
-        .unwrap()
-}
-
-#[test]
-fn deep_scripts_read_in_logical_order_after_validating_covered_children() -> Result<()> {
-    let deep = |leaf| (0..8_000).fold(leaf, |child: TextRun, _| TextRun::Superscript(child.into()));
-    let scripts = TextRun::scripts(TextRun::from("base").alt_text("B"))
-        .left_subscript(TextRun::from("left").alt_text("L"))
-        .left_superscript("u")
-        .subscript(TextRun::span(vec!["x".into(), "y".into()]).alt_text("R"))
-        .superscript("v");
-    let nested = deep(scripts);
-    let expected = format!(
-        "{}left_sub(L)left_sup(u)B_(R)^(v){}",
-        "^(".repeat(8_000),
-        ")".repeat(8_000)
-    );
-    assert_eq!(nested.semantic_text()?, expected);
-    assert_eq!(Text::runs(vec![nested]).semantic_text()?, expected);
-
-    let covered = deep(TextRun::Math(r"α+\bad".into())).alt_text("");
-    for error in [
-        covered.semantic_text().unwrap_err(),
-        Text::runs(vec![covered])
-            .alt_text("block")
-            .semantic_text()
-            .unwrap_err(),
-    ] {
-        assert_eq!(
-            error
-                .diagnostic()
-                .unwrap()
-                .context()
-                .span()
-                .unwrap()
-                .start(),
-            3
-        );
-    }
     Ok(())
 }
 

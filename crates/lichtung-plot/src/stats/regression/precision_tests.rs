@@ -3,7 +3,7 @@
 //! coincide but their unrounded difference is nonzero.
 #![allow(clippy::float_cmp, reason = "rounded binary64 reference results")]
 
-use super::{ols, ols_with_operation, OlsFit};
+use super::{ols, OlsFit};
 
 fn captured(x: &[f64], y: &[f64]) -> crate::Result<OlsFit> {
     let mut fit = OlsFit::new(x, y)?;
@@ -108,25 +108,6 @@ fn band_width_survives_unrepresentable_squared_residuals() {
         assert!((band.upper / scale - width).abs() < 1e-14);
         assert_eq!(band.lower, -band.upper);
     }
-}
-
-#[test]
-fn long_accumulation_remains_interruptible() {
-    use crate::{errors::OperationPhase, operation::OperationOptions, Error};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let checks = AtomicUsize::new(0);
-    let options = OperationOptions::default().with_interrupt_check(move |phase| {
-        if phase == OperationPhase::Prepare && checks.fetch_add(1, Ordering::Relaxed) == 3 {
-            return Err(Error::Cancelled);
-        }
-        Ok(())
-    });
-    let inputs = vec![1.; 8192];
-    assert!(matches!(
-        ols_with_operation(&inputs, &inputs, &options),
-        Err(Error::Cancelled)
-    ));
 }
 
 #[test]

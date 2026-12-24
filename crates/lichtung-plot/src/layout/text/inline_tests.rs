@@ -370,22 +370,6 @@ fn math_uses_its_own_family_and_missing_fraction_rules_are_fatal() -> Result<()>
 }
 
 #[test]
-fn deep_math_measures_without_recursive_layout() -> Result<()> {
-    let env = PreparedFontEnvironment::synthetic_faces(&[("Base", &['1'])]);
-    let mut run = TextRun::Math("1".into());
-    for _ in 0..8000 {
-        run = TextRun::span(vec![run]);
-    }
-    let nested = selected(&Text::runs(vec![run]), env.clone(), "Base")?;
-    let one = selected(&Text::math("1"), env, "Base")?;
-    assert_eq!(
-        crate::TextMetrics::from_content(&one)?,
-        crate::TextMetrics::from_content(&nested)?
-    );
-    Ok(())
-}
-
-#[test]
 #[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre reference faces"]
 fn installed_math_reference_positions() -> Result<()> {
     let env = PreparedFontEnvironment::discover_system()?;

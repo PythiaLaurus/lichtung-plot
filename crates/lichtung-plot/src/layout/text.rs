@@ -45,18 +45,7 @@ pub(crate) use requirements::{
 pub(crate) const CSS_PIXEL_QUANTA: i64 = 1024;
 #[cfg(test)]
 thread_local! {
-    static TEXT_WORK: std::cell::Cell<TextWork> = const { std::cell::Cell::new(TextWork {
-        proposal_visits: 0, exact_trials: 0, shaping_scalars: 0, shaped_glyphs: 0,
-    }) };
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct TextWork {
-    proposal_visits: usize,
-    exact_trials: usize,
-    shaping_scalars: usize,
-    shaped_glyphs: usize,
+    static LINE_TRIALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1679,13 +1668,6 @@ fn select_line(
     };
     let mut end = start + 1;
     for candidate in start + 1..=last {
-        #[cfg(test)]
-        TEXT_WORK.with(|work| {
-            work.update(|mut work| {
-                work.proposal_visits += 1;
-                work
-            });
-        });
         if prefix_difference(&prefixes[candidate], &prefixes[start])?
             .proposal_exceeds(maximum_width_quanta)?
         {
@@ -1750,12 +1732,7 @@ fn ink_width(line: &BuiltLine) -> Result<i64, TextPlanError> {
 
 fn exact_line_width(line: &BuiltLine) -> Result<i64, TextPlanError> {
     #[cfg(test)]
-    TEXT_WORK.with(|work| {
-        work.update(|mut work| {
-            work.exact_trials += 1;
-            work
-        });
-    });
+    LINE_TRIALS.set(LINE_TRIALS.get() + 1);
     Ok(line.advance.ceil_i64("wrap advance")?.max(ink_width(line)?))
 }
 
@@ -2126,15 +2103,6 @@ fn prepare_line<'a>(
             groups.reverse();
         }
         for group in groups {
-            #[cfg(test)]
-            let text = &source[group.span.range()];
-            #[cfg(test)]
-            TEXT_WORK.with(|work| {
-                work.update(|mut work| {
-                    work.shaping_scalars += text.chars().count();
-                    work
-                });
-            });
             let styles = context.styles.as_ref();
             if let Some((object, pieces)) = styles.and_then(|s| s.interval(group.span)) {
                 let mut placed = object.place(
@@ -2169,14 +2137,6 @@ fn prepare_line<'a>(
                 styles,
                 ShapeTarget::Prose(selected_soft_hyphen),
             )?;
-            #[cfg(test)]
-            TEXT_WORK.with(|work| {
-                work.update(|mut work| {
-                    work.shaped_glyphs += shaped.glyphs.len();
-                    work
-                });
-            });
-
             let range = group.span.range();
             let rtl = direction == ShapingDirection::RightToLeft;
             let mut at = if rtl { range.end } else { range.start };

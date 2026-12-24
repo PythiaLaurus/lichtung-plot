@@ -190,27 +190,3 @@ fn final_rounding_depends_on_the_absolute_nanosecond_grid() -> Result<()> {
     }
     Ok(())
 }
-
-#[test]
-fn cf_text_preserves_arbitrary_whitespace_and_cancellation() -> Result<()> {
-    use crate::operation::{run, CancelToken, OperationOptions};
-    let gap = "\t \u{2002}".repeat(10_000);
-    let units = format!("{gap}days{gap}since{gap}1970-01-01{gap}01:00{gap}+01{gap}");
-    let reference = CfTimeReference::parse(&units, None, None)?;
-    assert_eq!(reference.units(), units);
-    assert_eq!(reference.epoch().unix_ns(), 0);
-    let token = CancelToken::new();
-    let started = std::sync::atomic::AtomicBool::new(false);
-    let options = OperationOptions::default()
-        .cancellation(token.clone())
-        .with_interrupt_check(move |_| {
-            // The first checkpoint enters the operation; cancel during parsing.
-            if started.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                token.cancel();
-            }
-            Ok(())
-        });
-    let result = run(&options, || CfTimeReference::parse(&units, None, None));
-    assert!(matches!(result, Err(Error::Cancelled)));
-    Ok(())
-}

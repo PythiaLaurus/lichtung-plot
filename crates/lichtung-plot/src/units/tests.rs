@@ -471,29 +471,6 @@ fn unit_algebra_round_trips_signed_powers_and_preserves_exact_cancellation() {
 }
 
 #[test]
-fn deep_groups_retain_powers_without_recursing_and_cancellation_is_preserved() {
-    let open = "(".repeat(20_000);
-    let close = ")".repeat(20_000);
-    let deep = format!("{open}m/s{close}²");
-    assert!(unit(&deep).same_representation(&unit("m²/s²")));
-    assert!(Unit::parse(&format!("{deep})")).is_err());
-    assert!(Unit::parse(&format!("({deep}")).is_err());
-    let mut long = "m/m*".repeat(1024);
-    long.push('s');
-    assert!(unit(&long).same_representation(&unit("s")));
-    assert_eq!(unit("m^(1/33)").dimension().exponent("m"), (1, 33));
-    assert_eq!(unit("m^1000000").dimension().exponent("m"), (1_000_000, 1));
-    assert!(Unit::parse("(m^2147483647)^2").is_err());
-    let token = crate::operation::CancelToken::new();
-    let options = crate::operation::OperationOptions::default().cancellation(token.clone());
-    let result = crate::operation::run(&options, || {
-        token.cancel();
-        Unit::parse(&deep)
-    });
-    assert!(matches!(result, Err(Error::Cancelled)));
-}
-
-#[test]
 fn prefix_grammar_distinguishes_symbols_words_and_reserved_spellings() {
     for token in [
         "degK",

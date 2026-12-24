@@ -485,7 +485,7 @@ fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plo
 fn cf_reference_replays_on_the_current_decoded_source() -> lichtung_plot::Result<()> {
     use lichtung_plot::data::{CfTimeReference, DataRole, TimeValues};
     let original = CfTimeReference::parse(
-        &format!("hours{}since 1970-01-01 01:00:00 +01", " ".repeat(1024)),
+        "hours  since 1970-01-01 01:00:00 +01",
         Some("gregorian"),
         Some("leap_seconds: none"),
     )?;

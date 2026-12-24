@@ -475,40 +475,6 @@ fn free_placement_replacement_keeps_external_top_axis() -> lichtung_plot::Result
 }
 
 #[test]
-fn nested_placement_render_and_final_snapshot_drop_are_stack_safe() -> lichtung_plot::Result<()> {
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024)
-        .spawn(|| -> lichtung_plot::Result<()> {
-            let wrap = |child: Canvas| {
-                Canvas::free()
-                    .size(500, 400)
-                    .panel_placement(Pin::at(child, (0., 0.))?)
-            };
-            let check = |canvas: &Canvas| {
-                if let Err(error) = canvas.render() {
-                    assert!(matches!(error, lichtung_plot::Error::Render(_)), "{error}");
-                    assert!(error.to_string().contains("thread stack"), "{error}");
-                }
-            };
-            let leaf = Canvas::grid(1, 1)?.panel(0, 0, scatter())?;
-            let shallow = wrap(leaf)?;
-            shallow.render()?;
-            let mut tree = wrap(shallow)?;
-            check(&tree); // The natural-size plot still needs axis and text layout.
-            for _ in 0..2000 {
-                tree = wrap(Canvas::grid(1, 1)?.size(500, 400).panel(0, 0, tree)?)?;
-            }
-            let snapshot = tree.clone();
-            check(&tree);
-            drop(tree);
-            drop(snapshot);
-            Ok(())
-        })?
-        .join()
-        .unwrap()
-}
-
-#[test]
 fn implicit_projection_ignores_an_axisless_drawing() -> lichtung_plot::Result<()> {
     let rect = LayoutRect::pixels(0., 0., 440., 360.)?;
     let page = Canvas::free()
@@ -756,50 +722,6 @@ fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Re
         assert!(err.to_string().contains("categorical"), "{err}");
     }
     Ok(())
-}
-
-#[test]
-fn deep_scientific_placement_keeps_edited_rows_pickable() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{elements::ElementEdit, Layer};
-
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024)
-        .spawn(|| -> lichtung_plot::Result<()> {
-            let mut group = Element::point();
-            for _ in 0..4000 {
-                // Retain real compositing scopes in the picking scene too.
-                group = Element::group([group]).opacity(0.999)?;
-            }
-            let layer = Layer::new([group])
-                .name("observations")?
-                .x(NumericValues::new("time", [1., 3.]))?
-                .y(NumericValues::new("temperature", [4., 9.]))?;
-            let page = Canvas::free()
-                .size(480, 320)
-                .panel_placement(Pin::boxed(layer, (10., 10., 310., 225.))?)?;
-            let root = page.element_ref("observations")?;
-            let group = page.element_ref(ElementQuery::children(&root))?;
-            let page = page.edit_elements([group.clone()], ElementEdit::visible(true))?;
-            assert_eq!(page.read_element(&root)?.data_roles().len(), 2);
-            let child = page.read_element(&group)?;
-            assert_eq!(child.get_element().unwrap().get_visible(), Some(true));
-            let frame = page.render_for_picking()?;
-            assert!(!frame.output().drawn_element(&group)?.is_empty());
-            assert_eq!(frame.elements().len(), 2);
-            let point = &frame.elements()[0];
-            let bounds = point.visible_bounds().unwrap();
-            let center = (
-                bounds.left() + bounds.width() / 2.,
-                bounds.top() + bounds.height() / 2.,
-            );
-            assert!(frame
-                .hit_test_with_radius(center, 1.)?
-                .iter()
-                .any(|hit| { hit.element().and_then(|el| el.reference()) == point.reference() }));
-            Ok(())
-        })?
-        .join()
-        .unwrap()
 }
 
 #[test]

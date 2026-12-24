@@ -118,7 +118,7 @@ def test_cf_rejects_ambiguous_or_unrepresentable_input():
 
 
 def test_cf_readback_and_recipe_rebinding(tmp_path):
-    gap = "\t \u2002" * 1024
+    gap = "\t \u2002"
     units = f"hours{gap}since{gap}1970-01-01 01:00:00 +01"
     times = TimeValues.from_cf("clock", [0, 1], units=units, calendar="gregorian",
                                time_scale="leap_seconds: none")

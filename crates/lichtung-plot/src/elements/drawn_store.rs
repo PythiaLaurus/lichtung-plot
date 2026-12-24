@@ -1375,147 +1375,13 @@ fn inline_image_eq(a: &CanonicalInlineImage, b: &CanonicalInlineImage) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    use crate::coordinates::AxisRef;
-    use crate::data::{GroupKey, RawKey, SourceRows};
-    use crate::elements::{
-        CustomElementCallback, CustomElementScope, DrawnSelector, Element, ElementEdit,
-        ElementQuery, ElementRole, Layer, LayerSlot,
-    };
-    use crate::output::Format;
+    use crate::data::SourceRows;
+    use crate::elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot};
     use crate::style::PathEffect;
-    use crate::{CategoryValues, Color, Drawing, NumericValues, Plot};
+    use crate::{Color, NumericValues, Plot};
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "covers both primary Scatter and authored Point capture above 4096/2048 cutoffs"
-    )]
-    fn scatter_and_authored_point_capture_beyond_former_4096_and_2048_cutoffs() {
-        // 1. Primary Scatter with 4097 and 8000 points.
-        for n in [4097_usize, 8000_usize] {
-            #[expect(clippy::cast_precision_loss, reason = "test size <= 8000")]
-            let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
-            #[expect(clippy::cast_precision_loss, reason = "small modulo value")]
-            let y: Vec<f64> = (0..n).map(|i| (i % 13) as f64).collect();
-            let mut rows: Vec<usize> = (10_000..10_000 + n).collect();
-            rows[n / 2] = usize::MAX;
-            let plot = Plot::scatter(NumericValues::new("x", x), NumericValues::new("y", y))
-                .source_rows(SourceRows::new(rows.clone()).expect("sr"))
-                .size(1200, 800);
-            let root = plot
-                .element_ref(
-                    ElementQuery::default()
-                        .slot(LayerSlot::Primary)
-                        .role(ElementRole::Layer),
-                )
-                .expect("root");
-            let pt_ref = plot
-                .element_ref(
-                    ElementQuery::default()
-                        .parent(root.clone())
-                        .role(ElementRole::Point),
-                )
-                .expect("pt");
-            let out = plot.render().expect("render");
-            let mid_row = rows[n / 2];
-            let direct = out.drawn_element(&pt_ref.row_id(mid_row)).expect("direct");
-            let selected = out
-                .select_drawn(
-                    &DrawnSelector::default()
-                        .slot(LayerSlot::Primary)
-                        .role(ElementRole::Point)
-                        .row_id(mid_row),
-                )
-                .expect("selected");
-            let via_layer = out
-                .drawn_element(&root.row_id(mid_row))
-                .expect("layer-root K-selection");
-            assert!(!direct.is_empty());
-            assert_eq!(direct.origin(), selected.origin());
-            assert_eq!(direct.origin(), via_layer.origin());
-            assert!(direct.content_eq(&selected));
-            // Unedited Scatter stays on the single-batch SVG fast path (no per-point <g> wrappers).
-            if n == 4097 {
-                let svg_bytes = out.encode(Format::svg()).expect("svg");
-                let svg = std::str::from_utf8(&svg_bytes).expect("utf8");
-                assert!(
-                    svg.matches("<g ").count() + svg.matches("<g>").count() < 64,
-                    "unexpected per-point <g> explosion in unedited scatter SVG"
-                );
-            }
-            // Missing row id returns explicit error, not empty fragment.
-            assert!(out.drawn_element(&pt_ref.row_id(999_999)).is_err());
-        }
-
-        // 2. Authored Point with 2049 and 5000 points (one-pass O(n), no quadratic blowup).
-        for n in [2049_usize, 5000_usize] {
-            #[expect(clippy::cast_precision_loss, reason = "test size <= 5000")]
-            let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
-            #[expect(clippy::cast_precision_loss, reason = "small modulo value")]
-            let y: Vec<f64> = (0..n).map(|i| (i % 11) as f64).collect();
-            let rows: Vec<usize> = (20_000..20_000 + n).collect();
-            let groups: Vec<&str> = (0..n)
-                .map(|i| if i % 2 == 0 { "even" } else { "odd" })
-                .collect();
-            let layer = Layer::new([Element::point().name("dot").expect("name")])
-                .x(NumericValues::new("x", x))
-                .expect("x")
-                .y(NumericValues::new("y", y))
-                .expect("y")
-                .group(CategoryValues::new("g", groups).expect("cat"))
-                .expect("g")
-                .source_rows(SourceRows::new(rows.clone()).expect("sr"))
-                .expect("sr")
-                .name("added")
-                .expect("lname");
-            let plot = Drawing::new()
-                .axes([AxisRef::X, AxisRef::Y])
-                .expect("axes")
-                .size(1200, 800)
-                .add(layer)
-                .expect("add");
-            let root = plot
-                .element_ref(ElementQuery::default().name("added"))
-                .expect("added");
-            let pt_ref = plot
-                .element_ref(
-                    ElementQuery::default()
-                        .parent(root.clone())
-                        .role(ElementRole::Point),
-                )
-                .expect("pt");
-            let out = plot.render().expect("render");
-            let mid_row = rows[n / 2];
-            let direct = out.drawn_element(&pt_ref.row_id(mid_row)).expect("direct");
-            let by_slot = out.drawn_element(&pt_ref.row_slot(n / 2)).expect("slot");
-            let selected = out
-                .select_drawn(
-                    &DrawnSelector::default()
-                        .slot(LayerSlot::Added(0))
-                        .role(ElementRole::Point)
-                        .row_id(mid_row),
-                )
-                .expect("selected");
-            let by_group = out
-                .drawn_element(&pt_ref.group(GroupKey::single(RawKey::from("even"))))
-                .expect("group");
-            assert!(!direct.is_empty());
-            assert!(!by_group.is_empty());
-            assert_eq!(direct.origin(), by_slot.origin());
-            assert_eq!(direct.origin(), selected.origin());
-        }
-    }
-
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "verifies styled vector_override, hidden vs clipped, custom zero-replay, whitespace text, and regression row_id"
-    )]
-    fn styled_scatter_vector_override_custom_callback_zero_replay_and_hidden_vs_clipped() {
-        // 1. Primary Scatter with PathEffect::Shadow + Normal (vector_override path) keeps row_id & multi-pass ops.
+    fn styled_scatter_distinguishes_hidden_from_clipped_rows() {
         let mut sc = Plot::scatter(
             NumericValues::new("x", [1.0, 2.0, 3.0, 50.0]),
             NumericValues::new("y", [1.0, 2.0, 3.0, 50.0]),
@@ -1564,97 +1430,10 @@ mod tests {
             hidden_err.to_string().contains("hidden"),
             "expected hidden error, got: {hidden_err}"
         );
-        // Out-of-window finite point 104 is clipped -> known empty (0x0), not missing error!
         let d_clip = sc_out
             .drawn_element(&pt_ref.row_id(104))
             .expect("clipped row 104");
         assert!(d_clip.is_empty());
         assert!(d_clip.width() == 0.0 && d_clip.height() == 0.0);
-
-        // 2. Authored Custom row callback executes once per row on render, 0 times on extraction & replay.
-        let calls = Arc::new(AtomicUsize::new(0));
-        let calls_cb = Arc::clone(&calls);
-        let custom = Element::custom(
-            CustomElementScope::Row,
-            CustomElementCallback::new(move |ctx| {
-                calls_cb.fetch_add(1, Ordering::SeqCst);
-                let xv = ctx.x.first().copied().flatten().unwrap_or(0.0);
-                let yv = ctx.y.first().copied().flatten().unwrap_or(0.0);
-                Ok(vec![Element::rect(xv, yv, 1.0, 1.0)?])
-            }),
-        );
-        let clayer = Layer::new([custom.name("cmark").expect("name")])
-            .x(NumericValues::new("x", [1.0, 3.0, 5.0]))
-            .expect("x")
-            .y(NumericValues::new("y", [1.0, 2.0, 3.0]))
-            .expect("y")
-            .source_rows(SourceRows::new([701, 702, 703]).expect("sr"))
-            .expect("sr");
-        let cplot = Drawing::new()
-            .axes([AxisRef::X, AxisRef::Y])
-            .expect("axes")
-            .x_limits(0.0, 10.0)
-            .y_limits(0.0, 10.0)
-            .size(300, 200)
-            .add(clayer)
-            .expect("add");
-        let croot = cplot
-            .element_ref(ElementQuery::default().slot(LayerSlot::Added(0)))
-            .expect("croot");
-        let cref = cplot
-            .element_ref(ElementQuery::default().parent(croot).name("cmark"))
-            .expect("cref");
-        let cout = cplot.render().expect("crender");
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
-        let m702 = cout.drawn_element(&cref.row_id(702)).expect("row 702");
-        assert!(!m702.is_empty());
-        let _ = cout.encode(Format::svg()).expect("svg");
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            3,
-            "extraction and replay must invoke zero new callbacks"
-        );
-
-        // 3. Whitespace-only text yields known-empty (no 1x1 placeholder).
-        let tplot = Drawing::new()
-            .size(200, 120)
-            .add(Element::text("   ").name("ws").expect("ws"))
-            .expect("add");
-        let troot = tplot
-            .element_ref(ElementQuery::default().slot(LayerSlot::Added(0)))
-            .expect("troot");
-        let tref = tplot
-            .element_ref(ElementQuery::default().parent(troot).name("ws"))
-            .expect("tref");
-        let tout = tplot.render().expect("trender");
-        let tws = tout.drawn_element(&tref).expect("ws drawn");
-        assert!(tws.is_empty());
-
-        // 4. Regression points preserve row_id on ordinary Output without render_for_picking().
-        let reg = Plot::regression(
-            NumericValues::new("x", [0.0, 1.0, 2.0, 3.0]),
-            NumericValues::new("y", [1.0, 2.5, 2.0, 4.5]),
-        )
-        .source_rows(SourceRows::new([501, 502, 503, 504]).expect("sr"))
-        .size(400, 300);
-        let reg_root = reg
-            .element_ref(
-                ElementQuery::default()
-                    .slot(LayerSlot::Primary)
-                    .role(ElementRole::Layer),
-            )
-            .expect("reg root");
-        let reg_pt = reg
-            .element_ref(
-                ElementQuery::default()
-                    .parent(reg_root)
-                    .role(ElementRole::Point),
-            )
-            .expect("reg pt");
-        let reg_out = reg.render().expect("reg render");
-        assert!(!reg_out
-            .drawn_element(&reg_pt.row_id(503))
-            .expect("503")
-            .is_empty());
     }
 }

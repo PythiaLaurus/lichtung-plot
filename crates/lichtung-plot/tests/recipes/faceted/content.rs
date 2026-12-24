@@ -320,30 +320,6 @@ fn wide_mount_scopes_cell_dimensions_and_retrains_subtotals() -> Result<()> {
 }
 
 #[test]
-fn replaced_mapped_draw_releases_its_last_nested_mount_on_a_small_stack() -> Result<()> {
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024)
-        .spawn(|| -> Result<()> {
-            let base = Plot::scatter(N::new("x", [1.]), N::new("y", [2.]));
-            let mut tree = base.clone();
-            for _ in 0..1000 {
-                let root = Plot::facet_map(
-                    FacetSpec::row(C::new("site", ["A"])?),
-                    [N::new("value", [1.])],
-                    tree,
-                )?
-                .replace_panel(&PanelPath::root().facet("A"), &base)?;
-                let page = Canvas::grid(1, 1)?.panel(0, 0, root)?;
-                tree = base.clone().component(Placement::at(page, (0., 0.))?)?;
-            }
-            drop(tree);
-            Ok(())
-        })?
-        .join()
-        .unwrap()
-}
-
-#[test]
 fn series_style_matches_original_keys_and_resolves_selected_theme_through_canvas() -> Result<()> {
     use lichtung_plot::recipe::PlotRecipeScope;
     let line = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.]))

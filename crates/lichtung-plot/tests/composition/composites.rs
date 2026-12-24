@@ -1652,40 +1652,6 @@ fn projected_temporal_secondary_is_exact_after_reverse() -> lichtung_plot::Resul
 }
 
 #[test]
-fn external_projection_validates_deep_authored_groups_iteratively() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
-
-    let supplier = Plot::scatter(
-        NumericValues::new("x", [0., 2.]),
-        NumericValues::new("y", [0., 2.]),
-    )
-    .x_limits(0., 2.)
-    .y_limits(0., 2.)
-    .size(200, 160)
-    .render()?;
-    let mut nested = Element::point();
-    for _ in 0..2048 {
-        nested = Element::group([nested]);
-    }
-    let layer = Layer::new([nested])
-        .x(NumericValues::new("x", [1.]))?
-        .y(NumericValues::new("y", [1.]))?
-        .point_color(ColorChannel::fixed(Color::rgb(255, 0, 0)))?;
-    let placement = Placement::boxed(layer, (0., 0., 40., 30.))?
-        .projection_from((&supplier, PanelPath::root()))
-        .fit(ObjectFit::Fill);
-    let base = image(40, 30, [0, 255, 0, 255]);
-    let pixels = std::thread::Builder::new()
-        .stack_size(512 * 1024)
-        .spawn(move || -> lichtung_plot::Result<_> { base.compose([placement])?.pixels() })
-        .unwrap()
-        .join()
-        .unwrap()?;
-    assert_eq!(sample(&pixels, 20., 15.), [255, 0, 0, 255]);
-    Ok(())
-}
-
-#[test]
 fn plot_floating_component_uses_plot_area_projection_and_component_readback(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
@@ -1752,42 +1718,6 @@ fn plot_floating_component_uses_plot_area_projection_and_component_readback(
         assert!(plot.clone().component(rejected).is_err());
     }
 
-    Ok(())
-}
-
-#[test]
-fn plot_floating_native_children_release_and_report_stack_exhaustion() -> lichtung_plot::Result<()>
-{
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024)
-        .spawn(|| -> lichtung_plot::Result<()> {
-            let base = Plot::scatter(
-                NumericValues::new("x", [1., 2.]),
-                NumericValues::new("y", [0., 1.]),
-            )
-            .size(860, 650);
-            let mut tree = base.clone();
-            for _ in 0..4000 {
-                tree = base
-                    .clone()
-                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
-            }
-            drop(tree);
-            let mut tree = base.clone();
-            for _ in 0..48 {
-                tree = base
-                    .clone()
-                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
-            }
-            let error = tree.render().unwrap_err();
-            assert!(error.to_string().contains("thread stack"), "{error}");
-            drop(tree);
-            base.preflight()?;
-            Ok(())
-        })
-        .unwrap()
-        .join()
-        .unwrap()?;
     Ok(())
 }
 

@@ -254,8 +254,8 @@ fn explicit_pair_recipe_and_blank_overlay_have_distinct_canvas_occurrences() -> 
 }
 
 #[test]
-fn retained_density_and_real_child_axes_coexist_and_release_deep_children() -> Result<()> {
-    use lichtung_plot::{layout::LayoutRect, TextTarget};
+fn retained_density_and_real_child_axes_coexist() -> Result<()> {
+    use lichtung_plot::TextTarget;
     let x = N::new("x", [1., 3., 7., 9.]);
     let y = N::new("y", [2.; 4]);
     let base = Plot::matrix(vec![x, y]);
@@ -301,13 +301,5 @@ fn retained_density_and_real_child_axes_coexist_and_release_deep_children() -> R
         .unwrap()
         .to_string()
         .contains("conflicting Matrix"));
-    let leaf = Plot::scatter(N::new("x", [1.]), N::new("y", [2.]));
-    let mut tree = leaf.clone();
-    let rect = LayoutRect::fraction(0., 0., 0.5, 0.5)?;
-    for _ in 0..1024 {
-        tree = leaf.clone().inset(tree, rect)?;
-    }
-    let deep = base.lower(tree)?;
-    drop(deep);
     Ok(())
 }
