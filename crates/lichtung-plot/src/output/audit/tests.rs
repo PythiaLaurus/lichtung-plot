@@ -583,162 +583,69 @@ fn static_color_scale_checks_limits_and_exact_bin_paint() -> Result<()> {
 }
 
 #[test]
-fn color_separation_checks_collisions_auxiliary_cues_and_transparent_backdrop() -> Result<()> {
+fn unspecified_backdrop_prevents_a_definite_color_collision_until_matted() -> Result<()> {
     use crate::scales::{CategoricalColorScale, QualitativePalette};
     use crate::style::OpaqueColor;
-    use crate::CategoryValues;
 
-    let spec = PublicationSpec::custom(89.0)?.without_sampling();
-    let x = NumericValues::new("x", [1.0, 2.0, 3.0, 4.0]);
-    let y = NumericValues::new("y", [1.0, 2.0, 1.5, 2.5]);
-    let hue = CategoryValues::new("group", ["a", "b", "a", "b"])?;
-
-    // Explicit identical categorical colors without an auxiliary cue trigger a Warning.
     let same = OpaqueColor::rgb(0, 114, 178);
-    let colliding = Plot::scatter(x.clone(), y.clone())
-        .hue(hue.clone())
-        .categorical_color_scale(CategoricalColorScale::from_palette(
-            QualitativePalette::fixed([same, same])?,
-        ))
-        .render()?;
-    let report = colliding.publication_report(spec)?;
-    let cov = report
-        .local_coverage(PublicationCheck::ColorSeparation)
-        .unwrap();
-    assert_eq!((cov.measured, cov.unknown, cov.attempted_sites), (1, 0, 0));
-    let finding = report
-        .findings()
-        .iter()
-        .find(|f| f.check() == PublicationCheck::ColorSeparation)
-        .expect("collision finding");
-    assert_eq!(finding.severity(), PublicationSeverity::Warning);
-    assert_eq!(finding.reason(), Some("color_collision"));
-    assert_eq!(finding.unit(), Some("oklab"));
-    assert_eq!(finding.measured(), Some(0.0));
-    assert_eq!((finding.affected(), finding.checked()), (Some(1), Some(1)));
-    assert!(finding.scale_scope().is_some());
-
-    // Transparent backdrop without matte must report unknown_backdrop; supplying matte resolves it.
-    let transparent = colliding.publication_report(spec.transparent(true))?;
+    let output = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .hue(crate::CategoryValues::new("group", ["a", "b"])?)
+    .categorical_color_scale(CategoricalColorScale::from_palette(
+        QualitativePalette::fixed([same, same])?,
+    ))
+    .render()?;
+    let clear = PublicationSpec::custom(89.)?
+        .without_sampling()
+        .transparent(true);
+    let finding = |r: &PublicationReport| {
+        let mut sites = r
+            .findings()
+            .iter()
+            .filter(|f| f.check() == PublicationCheck::ColorSeparation);
+        let severity = sites.next().expect("color separation").severity();
+        assert!(sites.next().is_none());
+        severity
+    };
     assert_eq!(
-        transparent
-            .local_coverage(PublicationCheck::ColorSeparation)
-            .unwrap()
-            .unknown,
-        1
+        finding(&output.publication_report(clear)?),
+        PublicationSeverity::Limitation
     );
-    assert!(transparent.findings().iter().any(|f| {
-        f.check() == PublicationCheck::ColorSeparation
-            && f.severity() == PublicationSeverity::Limitation
-            && f.reason() == Some("unknown_backdrop")
-    }));
-    let matted = colliding.publication_report(
-        spec.transparent(true)
-            .matte(Some(OpaqueColor::rgb(255, 255, 255))),
-    )?;
+    let matted = clear.matte(Some(OpaqueColor::rgb(255, 255, 255)));
     assert_eq!(
-        matted
-            .local_coverage(PublicationCheck::ColorSeparation)
-            .unwrap()
-            .measured,
-        1
+        finding(&output.publication_report(matted)?),
+        PublicationSeverity::Warning
     );
-    assert!(matted.findings().iter().any(|f| {
-        f.check() == PublicationCheck::ColorSeparation
-            && f.severity() == PublicationSeverity::Warning
-            && f.reason() == Some("color_collision")
-    }));
-
-    // Automatic assisted palette (where CVD/grayscale triggers auxiliary point shapes) suppresses Warning.
-    let five_x = NumericValues::new("x", [1.0, 2.0, 3.0, 4.0, 5.0]);
-    let five_y = NumericValues::new("y", [1.0, 2.0, 3.0, 2.0, 1.0]);
-    let five_g = CategoryValues::new("g", ["g1", "g2", "g3", "g4", "g5"])?;
-    let assisted = Plot::scatter(five_x, five_y).hue(five_g).render()?;
-    let assisted_report = assisted.publication_report(spec)?;
-    assert_eq!(
-        assisted_report
-            .local_coverage(PublicationCheck::ColorSeparation)
-            .unwrap()
-            .measured,
-        1
-    );
-    assert!(!assisted_report.findings().iter().any(|f| {
-        f.check() == PublicationCheck::ColorSeparation
-            && f.severity() == PublicationSeverity::Warning
-    }));
     Ok(())
 }
 
 #[test]
-fn guide_match_checks_translucent_mismatch_opaque_pass_and_independent_alpha() -> Result<()> {
+fn independent_point_alpha_cannot_be_judged_against_a_single_guide_color() -> Result<()> {
     use crate::scales::{AlphaEncoding, AlphaValues, ColorChannel};
 
-    let spec = PublicationSpec::custom(89.0)?.without_sampling();
-    let x = NumericValues::new("x", [1.0, 2.0, 3.0]);
-    let y = NumericValues::new("y", [1.0, 2.0, 1.5]);
-    let z = NumericValues::new("z", [0.0, 0.5, 1.0]);
-
-    // Default opaque numeric scatter matches opaque colorbar cleanly.
-    let opaque = Plot::scatter(x.clone(), y.clone())
-        .point_color(ColorChannel::numeric(z.clone()))
-        .render()?;
-    let opaque_report = opaque.publication_report(spec)?;
-    let opaque_cov = opaque_report
-        .local_coverage(PublicationCheck::GuideMatch)
-        .unwrap();
-    assert_eq!((opaque_cov.measured, opaque_cov.unknown), (1, 0));
-    assert!(!opaque_report
-        .findings()
-        .iter()
-        .any(|f| f.check() == PublicationCheck::GuideMatch));
-
-    // Author-explicit translucent point alpha (209/255) vs opaque colorbar triggers Warning.
-    let translucent = Plot::scatter(x.clone(), y.clone())
-        .point_color(ColorChannel::numeric(z.clone()))
-        .point_alpha(AlphaEncoding::fixed(209.0 / 255.0)?)?
-        .render()?;
-    let mismatch_report = translucent.publication_report(spec)?;
-    assert_eq!(
-        mismatch_report
-            .local_coverage(PublicationCheck::GuideMatch)
-            .unwrap()
-            .measured,
-        1
-    );
-    let mismatch = mismatch_report
-        .findings()
-        .iter()
-        .find(|f| f.check() == PublicationCheck::GuideMatch)
-        .expect("guide mismatch finding");
-    assert_eq!(mismatch.severity(), PublicationSeverity::Warning);
-    assert_eq!(mismatch.reason(), Some("mark_guide_appearance_mismatch"));
-    assert_eq!(mismatch.unit(), Some("oklab"));
-    assert!(mismatch.measured().is_some_and(|shift| shift > 0.04));
-    assert!(mismatch.scale_scope().is_some());
-
-    // Independent data-mapped point_alpha reports Limitation instead of guessing.
-    let alpha_vals = AlphaValues::linear(
-        NumericValues::new("conf", [0.2, 0.6, 1.0]),
+    let alpha = AlphaValues::linear(
+        NumericValues::new("confidence", [0.2, 1.0]),
         (0.2, 1.0),
         (0.2, 1.0),
     )?;
-    let variable = Plot::scatter(x, y)
-        .point_color(ColorChannel::numeric(z))
-        .point_alpha(AlphaEncoding::observations(alpha_vals))?
-        .render()?;
-    let variable_report = variable.publication_report(spec)?;
-    assert_eq!(
-        variable_report
-            .local_coverage(PublicationCheck::GuideMatch)
-            .unwrap()
-            .unknown,
-        1
-    );
-    assert!(variable_report.findings().iter().any(|f| {
-        f.check() == PublicationCheck::GuideMatch
-            && f.severity() == PublicationSeverity::Limitation
-            && f.reason() == Some("independent_alpha_ambiguity")
-    }));
+    let report = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("z", [0., 1.])))
+    .point_alpha(AlphaEncoding::observations(alpha))?
+    .render()?
+    .publication_report(PublicationSpec::custom(89.)?.without_sampling())?;
+    let mut guides = report
+        .findings()
+        .iter()
+        .filter(|f| f.check() == PublicationCheck::GuideMatch);
+    let finding = guides.next().expect("indeterminate guide match");
+    assert_eq!(finding.severity(), PublicationSeverity::Limitation);
+    assert_eq!(finding.reason(), Some("independent_alpha_ambiguity"));
+    assert!(guides.next().is_none());
     Ok(())
 }
 

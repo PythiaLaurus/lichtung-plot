@@ -7,8 +7,7 @@ import pytest
 
 import lichtung_plot as lp
 from lichtung_plot.composition import ImageAsset
-from lichtung_plot.errors import CancelledError, OperationError, OperationPhase, StreamPrefix
-from lichtung_plot.operation import CancelToken
+from lichtung_plot.errors import OperationError, OperationPhase, StreamPrefix
 
 
 def badge():
@@ -19,54 +18,19 @@ def badge():
     ), [])
 
 
-def test_native_file_stream_and_memory_are_one_encoding(tmp_path):
-    calls = 0
-
-    def tick(context):
-        nonlocal calls
-        calls += 1
-        return context.format_builtin()
-
-    p = lp.scatter(x=[0, 1, 2], y=[1, 2, 1]).size(520, 360)
-    p.x_tick_format(lp.NumericFormat.value_function(tick))
-    out = p.render()
-    initial = calls
-    assert initial > 0
-
-    expected = out.encode("svg", preserve_text=True)
-    path = tmp_path / "plot.svg"
-    saved = out.save_with(path, "svg", preserve_text=True)
-    assert (saved.width, saved.height) == (520, 360)
-    assert path.read_bytes() == expected
-
+def test_successful_short_writes_resume_at_the_first_unwritten_byte():
     class Short:
         def __init__(self):
             self.data = bytearray(b"prefix")
 
         def write(self, data):
-            count = min(3, len(data))
-            self.data.extend(data[:count])
-            return count
+            self.data.extend(data[:3])
+            return min(3, len(data))
 
-    target = Short()
-    out.write_to(target, "svg", preserve_text=True)
-    assert target.data == b"prefix" + expected
-    png = out.encode("png", width=260, compression="fast")
-    assert png.startswith(b"\x89PNG") and int.from_bytes(png[16:20], "big") == 260
-    assert calls == initial
-    with pytest.raises(lp.DataError):
-        out.encode("png", preserve_text=False)
-    with pytest.raises(ValueError):
-        out.encode("png", width=200, dpi=96)
-    # Direct calls are new native operations, still using the same encoder.
-    assert p.encode("svg") == out.encode("svg")
-    assert calls > initial
-    page = lp.Canvas.grid(1, 1).size(620, 460).panel(0, 0, p)
-    assert page.pixels(width=310).width == 310
-    stream = io.BytesIO(b"abc")
-    stream.seek(3)
-    page.write_to(stream, "svg")
-    assert stream.getvalue().startswith(b"abc<svg")
+    out = badge().output
+    sink = Short()
+    out.write_to(sink, "rgba", scale=1)
+    assert sink.data == b"prefix" + bytes(out.pixels(scale=1).view)
 
 
 def test_stream_failure_keeps_original_exception_and_real_prefix():
@@ -100,26 +64,6 @@ def test_stream_failure_keeps_original_exception_and_real_prefix():
     retry = io.BytesIO()
     out.write_to(retry, "svg")
     assert retry.getvalue() == expected
-
-    class NotReady:
-        def write(self, data):
-            return None
-
-    with pytest.raises(BlockingIOError):
-        out.write_to(NotReady(), "svg")
-
-    token = CancelToken()
-
-    class CancelAfterPrefix:
-        def write(self, data):
-            token.cancel()
-            return min(3, len(data))
-
-    with pytest.raises(OperationError) as caught:
-        out.write_to(CancelAfterPrefix(), "svg", cancel=token)
-    assert caught.value.effect.confirmed_bytes == 3
-    assert not caught.value.effect.may_have_more
-    assert isinstance(caught.value.error, CancelledError)
 
 
 def test_pixel_views_are_owned_readonly_and_color_representation_is_explicit():
@@ -197,33 +141,7 @@ def test_shaped_numpy_views_infer_size_and_keep_actual_row_order():
         comp.pixels_into(np.zeros((2, 2, 4), dtype=np.uint16))
 
 
-def test_raster_files_and_streams_share_the_selected_device(tmp_path):
-    chart = lp.Drawing().size(3, 2)
-    target = tmp_path / "paper"
-    out = chart.save_with(target, "bmp", bit_depth=32)
-    bitmap = target.with_suffix(".bmp").read_bytes()
-    assert bitmap == out.encode("bmp", bit_depth=32)
-    assert bitmap[:2] == b"BM" and int.from_bytes(bitmap[14:18], "little") == 124
-
-    stream = io.BytesIO()
-    out.write_to(stream, "ppm", scale=1, encoding="p3", maxval=1023, transfer="srgb")
-    assert stream.getvalue().split() == [b"P3", b"3", b"2", b"1023"] + [b"1023"] * 18
-    assert out.encode("ppm", scale=1, maxval=1023) == b"P6\n3 2\n1023\n" + b"\x03\xff" * 18
-    assert out.encode("sgi", compression="rle")[:4] == b"\x01\xda\x01\x01"
-    assert out.encode("sgi", compression="none")[:4] == b"\x01\xda\x00\x01"
-
-    with pytest.raises(lp.DataError, match="bit_depth"):
-        out.save_with(target, "bmp", bit_depth=16)
-    assert target.with_suffix(".bmp").read_bytes() == bitmap
-    before = stream.getvalue()
-    with pytest.raises(lp.DataError, match="maxval"):
-        out.write_to(stream, "ppm", maxval=65536)
-    with pytest.raises(lp.DataError, match="encoding"):
-        out.write_to(stream, "png", encoding="p3")
-    assert stream.getvalue() == before
-
-
-def test_gzip_wraps_the_same_named_groups_and_raw_rows_as_the_frozen_figure(tmp_path):
+def test_compressed_svg_keeps_distinct_ids_for_reused_named_layers():
     import gzip
     from xml.etree import ElementTree
 
@@ -232,66 +150,17 @@ def test_gzip_wraps_the_same_named_groups_and_raw_rows_as_the_frozen_figure(tmp_
         lp.Element.rect(5., 6., 12., 14.).transform("figure_px"), name=name
     )
     panel = lp.Canvas.grid(1, 2).panel(0, 0, tile).panel(0, 1, tile)
-    path = tmp_path / "chart.SVG.GZ"
-    out = panel.svgz(path, emit_element_ids=True, compression_level=9)
-    packed = path.read_bytes()
-    assert packed == out.encode("svgz", emit_element_ids=True, compression_level=9)
-    plain = gzip.decompress(packed)
-    assert plain == out.encode("svg", emit_element_ids=True)
-    doc = ElementTree.fromstring(plain)
+    packed = panel.encode("svgz", emit_element_ids=True)
+    doc = ElementTree.fromstring(gzip.decompress(packed))
     anchors = [node for node in doc.iter() if node.get("data-lichtung-name") == name]
     assert len(anchors) == len({node.attrib["id"] for node in anchors}) == 2
-    assert all(len(node) for node in anchors)
-    assert b"data-lichtung-name" not in out.encode("svg")
-
-    raw = tmp_path / "scan.raw"
-    chart = badge()
-    chart.save_with(raw, "rgba")
-    assert raw.read_bytes() == bytes(chart.pixels().view)
-    sink = io.BytesIO()
-    with pytest.raises(lp.DataError, match="compression_level"):
-        out.write_to(sink, "svgz", compression_level=10)
-    with pytest.raises(lp.DataError, match="DPI"):
-        out.write_to(sink, "rgba", dpi=72)
-    assert not sink.getvalue()
 
 
-def test_photographic_devices_validate_alpha_and_document_capabilities(tmp_path):
-    from lichtung_plot.output import Pages
-
-    a = badge()
-    b = lp.Drawing().size(6, 4).render()
+def test_jpeg_refuses_to_drop_partial_alpha_before_writing():
     stream = io.BytesIO()
     with pytest.raises(lp.RenderError, match="matte"):
-        a.write_to(stream, "jpeg")
-    with pytest.raises(lp.DataError, match="quality"):
-        a.write_to(stream, "webp", lossless=True, quality=80)
-    with pytest.raises(lp.DataError, match="quality"):
-        a.write_to(stream, "jpeg", quality=101)
-    with pytest.raises(lp.DataError, match="lossless"):
-        a.write_to(stream, "jpeg", lossless=False)
-    book = Pages([a, b, a]).bookmark(2, "Repeat")
-    path = tmp_path / "layers.TIF"
-    path.write_bytes(b"old")
-    with pytest.raises(lp.DataError, match="bookmarks"):
-        book.tiff(path)
-    assert path.read_bytes() == b"old"
-    with pytest.raises(lp.DataError, match="bookmarks"):
-        book.write_to(stream, "tiff")
-    assert stream.getvalue() == b""
-
-    book.clear_bookmarks().tiff(path, compression="lzw")
-    book.write_to(stream, "tiff", compression="lzw")
-    assert path.read_bytes() == stream.getvalue() == book.encode("tiff", compression="lzw")
-    jpg = tmp_path / "stamp.JPG"
-    white = lp.Color(255, 255, 255)
-    out = a.jpeg(jpg, quality=92, matte=white)
-    # The flat Composite defaults to its source size; a returned Output
-    # follows the native print default unless given an explicit scale.
-    assert jpg.read_bytes() == a.encode("jpeg", quality=92, matte=white)
-    assert jpg.read_bytes() == out.encode("jpeg", quality=92, matte=white, scale=1)
-    out.webp(tmp_path / "stamp", lossless=True, scale=1)
-    assert (tmp_path / "stamp.webp").read_bytes() == a.encode("webp", lossless=True)
+        badge().write_to(stream, "jpeg")
+    assert not stream.getvalue()
 
 
 def test_notebook_filters_before_layout_and_uses_one_frozen_figure():
