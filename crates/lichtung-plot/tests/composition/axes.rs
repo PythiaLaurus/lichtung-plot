@@ -818,24 +818,6 @@ fn independent_grids_keep_unlabelled_categories_and_exact_time_positions() -> Re
     Ok(())
 }
 
-fn assert_borrowed_grid(report: &LayoutReport, left: f64, right: f64) -> Result<()> {
-    use lichtung_plot::layout::{InkExtent, PaintRole, RectRef};
-    let area = report.rect(&RectRef::plot_area((1, 1)))?;
-    let batch = report
-        .paint_order()
-        .iter()
-        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from((1, 1)))
-        .unwrap();
-    assert!(batch.clips().contains(&area));
-    let InkExtent::Bounds(ink) = batch.ink() else {
-        panic!("grid ink must be bounded")
-    };
-    let line = |fraction: f64| area.left() + fraction * area.width();
-    assert!((ink.left() - line(left)).abs() <= 1.);
-    assert!((ink.left() + ink.width() - line(right)).abs() <= 1.);
-    Ok(())
-}
-
 #[test]
 fn a_copied_time_tick_retains_its_nanoseconds() -> Result<()> {
     use lichtung_plot::{
