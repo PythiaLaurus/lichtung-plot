@@ -4913,7 +4913,7 @@ fn emit_leaf_captured(
                                             .transpose()?
                                             .flatten();
                                         let row_sr = if let Some(relation) = &members {
-                                            statistical_ids(relation)?
+                                            relation.aligned_row_ids()?
                                         } else {
                                             resolved_id
                                                 .map(|id| crate::data::SourceRows::new([id]))
@@ -5404,24 +5404,6 @@ impl ReservedStroke<'_> {
             error.with_prefix(&format!("native {kind}"))
         }
     }
-}
-
-// One relation may contain several columns of the same observation table.
-// Use one complete ID vector; the full relation retains every source and slot.
-fn statistical_ids(
-    relation: &crate::data::SourceMembers,
-) -> Result<Option<crate::data::SourceRows>> {
-    for entry in relation.entries() {
-        if let Some(members) = entry.members() {
-            if !members.is_empty() && members.iter().all(|member| member.row_id().is_some()) {
-                return crate::data::SourceRows::new(
-                    members.iter().filter_map(crate::data::SourceMember::row_id),
-                )
-                .map(Some);
-            }
-        }
-    }
-    Ok(None)
 }
 
 fn authored_row_meta(

@@ -1209,12 +1209,26 @@ pub struct SourceMembers {
     entries: Arc<[SourceMembersEntry]>,
 }
 
+struct PendingMembers {
+    entry: SourceMembersEntry,
+    members: Vec<SourceMember>,
+    observation_start: usize,
+}
+
 #[derive(Default)]
 struct MemberAccumulator {
-    entries: Vec<(SourceMembersEntry, Vec<SourceMember>)>,
+    entries: Vec<PendingMembers>,
 }
 
 impl MemberAccumulator {
+    // Two roles can read the same field of the same record. Collapse only
+    // within this occurrence: a subsequent take of the same slot is genuine.
+    fn begin_observation(&mut self) {
+        for pending in &mut self.entries {
+            pending.observation_start = pending.members.len();
+        }
+    }
+
     fn append(&mut self, domain: &DataDomainInfo, slot: usize) -> Result<()> {
         self.append_components(domain, slot, domain.components().iter())
     }
@@ -1231,7 +1245,8 @@ impl MemberAccumulator {
             let Some(entry) = component.origin(domain, slot) else {
                 continue;
             };
-            let index = self.entries.iter().position(|(current, _)| {
+            let index = self.entries.iter().position(|pending| {
+                let current = &pending.entry;
                 current.source == entry.source
                     && current.domain.reference == entry.domain.reference
                     && current.field_key == entry.field_key
@@ -1241,11 +1256,25 @@ impl MemberAccumulator {
             } else {
                 super::source::reserve_source(&mut self.entries, 1)?;
                 let index = self.entries.len();
-                self.entries.push((entry.clone(), Vec::new()));
+                self.entries.push(PendingMembers {
+                    entry: entry.clone(),
+                    members: Vec::new(),
+                    observation_start: 0,
+                });
                 index
             };
             if let Some(members) = entry.members() {
-                let retained = &mut self.entries[index].1;
+                let pending = &mut self.entries[index];
+                let retained = &mut pending.members;
+                if let [member] = members {
+                    if retained[pending.observation_start..].iter().any(|prior| {
+                        prior.address == member.address
+                            && prior.key == member.key
+                            && prior.row_id == member.row_id
+                    }) {
+                        continue;
+                    }
+                }
                 if retained.capacity() - retained.len() < members.len() {
                     super::source::reserve_source(retained, retained.len().max(members.len()))?;
                 }
@@ -1257,9 +1286,9 @@ impl MemberAccumulator {
 
     fn finish(self) -> Result<SourceMembers> {
         let entries =
-            super::source::collect_source(self.entries.into_iter().map(|(mut entry, members)| {
-                entry.members = Some(members.into());
-                Ok(entry)
+            super::source::collect_source(self.entries.into_iter().map(|mut pending| {
+                pending.entry.members = Some(pending.members.into());
+                Ok(pending.entry)
             }))?;
         Ok(SourceMembers {
             stat_call: None,
@@ -1293,6 +1322,7 @@ impl SourceMembers {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
+            accumulator.begin_observation();
             for domain in domains {
                 accumulator.append(domain, slot)?;
             }
@@ -1310,6 +1340,7 @@ impl SourceMembers {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
+            accumulator.begin_observation();
             accumulator.append_components(domain, slot, std::iter::once(component))?;
         }
         accumulator.finish()
@@ -1335,12 +1366,13 @@ impl SourceMembers {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
+            accumulator.begin_observation();
             accumulator.append(domain, slot)?;
             counts.push(super::source::collect_source(
                 accumulator
                     .entries
                     .iter()
-                    .map(|(_, members)| Ok(members.len())),
+                    .map(|pending| Ok(pending.members.len())),
             )?);
         }
         let all = accumulator.finish()?;
@@ -1361,6 +1393,56 @@ impl SourceMembers {
                 entries: entries.into(),
             })
         }))
+    }
+
+    /// A pick can expose a unique ID list only for a shared observation
+    /// domain. Repeated selections retain their full relation instead.
+    pub(crate) fn aligned_row_ids(&self) -> Result<Option<SourceRows>> {
+        use crate::values::RowIndex;
+
+        let mut aligned: Option<(&InstanceId, &[SourceMember])> = None;
+        for entry in self.entries() {
+            crate::operation::check()?;
+            let DomainIdentity::Source {
+                row_identity: Some(identity),
+                ..
+            } = &entry.domain.reference.0
+            else {
+                return Ok(None);
+            };
+            let Some(members) = entry.members().filter(|members| !members.is_empty()) else {
+                return Ok(None);
+            };
+            if let Some((previous, rows)) = aligned {
+                if previous != identity || members.len() != rows.len() {
+                    return Ok(None);
+                }
+                for (member, row) in members.iter().zip(rows) {
+                    crate::operation::check()?;
+                    if member.row_id() != row.row_id() {
+                        return Ok(None);
+                    }
+                }
+            } else {
+                aligned = Some((identity, members));
+            }
+        }
+        let Some((_, members)) = aligned else {
+            return Ok(None);
+        };
+        let mut ids = Vec::new();
+        super::source::reserve_source(&mut ids, members.len())?;
+        for member in members {
+            crate::operation::check()?;
+            let Some(id) = member.row_id() else {
+                return Ok(None);
+            };
+            ids.push(id);
+        }
+        match SourceRows::index(ids)? {
+            RowIndex::Unique(rows) => Ok(Some(rows)),
+            RowIndex::Duplicate(_) => Ok(None),
+        }
     }
 
     /// Ordered actual source and domain relations.

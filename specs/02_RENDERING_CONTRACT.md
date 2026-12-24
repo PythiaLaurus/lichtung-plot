@@ -2718,7 +2718,11 @@ validity, native measurements and optional record IDs. Missing partition keys
 fail before any invocation. The callback builds its result through
 `StatGroup::result`. It supplies each declared field once and one explicit
 member relation per output row. `take` selects group-local positions and
-retains the underlying source addresses and record IDs. A known empty
+retains the underlying source addresses and record IDs. Reading a field
+through several roles contributes its original member once per selected
+observation. Repeated positions in `take` preserve their order and multiplicity.
+A pick reports `source_rows` only for a unique, aligned sequence of IDs;
+the complete member relations remain available independently. A known empty
 selection differs from an unavailable relation. Every invocation owns a new
 domain, even for a zero-row result. Stale selections or results from another
 invocation fail. Errors and cancellation discard the operation's results.

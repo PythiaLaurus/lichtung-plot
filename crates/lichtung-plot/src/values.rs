@@ -16,10 +16,26 @@ pub struct SourceRows {
     source: VectorSource,
 }
 
+pub(crate) enum RowIndex {
+    Unique(SourceRows),
+    Duplicate(usize),
+}
+
 impl SourceRows {
     /// Construct unique source-row identities.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Result<Self, Error> {
         let rows = collect_source(rows.into_iter().map(Ok))?;
+        match Self::index(rows)? {
+            RowIndex::Unique(rows) => Ok(rows),
+            RowIndex::Duplicate(row) => Err(Error::Data(
+                format!("source-row identities must be unique; found duplicate {row}").into(),
+            )),
+        }
+    }
+
+    // An explicit ID column must be unique. A member relation may instead
+    // contain repeated selections, for which there is no one-to-one index.
+    pub(crate) fn index(rows: Vec<usize>) -> Result<RowIndex, Error> {
         let mut slots = HashMap::new();
         crate::operation::check()?;
         slots
@@ -28,17 +44,15 @@ impl SourceRows {
         for (slot, &row) in rows.iter().enumerate() {
             crate::operation::check()?;
             if slots.insert(row, slot).is_some() {
-                return Err(Error::Data(
-                    format!("source-row identities must be unique; found duplicate {row}").into(),
-                ));
+                return Ok(RowIndex::Duplicate(row));
             }
         }
         crate::operation::check()?;
-        Ok(Self {
+        Ok(RowIndex::Unique(Self {
             source: VectorSource::direct(rows.len()),
             rows: rows.into(),
             slots: Arc::new(slots),
-        })
+        }))
     }
 
     pub(crate) fn slot(&self, id: usize) -> Option<usize> {

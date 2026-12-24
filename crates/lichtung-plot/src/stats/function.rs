@@ -560,8 +560,10 @@ mod tests {
 
     #[test]
     fn observed_groups_keep_order_explicit_members_and_row_ids() -> Result<()> {
+        let readings = NumericValues::new("x", [10., 20., 30., 40.]);
         let layer = Layer::new([Element::point()])
-            .x(NumericValues::new("x", [10., 20., 30., 40.]))?
+            .x(readings.clone())?
+            .y(readings)?
             .group(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?
             .hue(CategoryValues::new("arm", ["red", "red", "red", "blue"])?)?
             .source_rows(SourceRows::new([90, 13, 57, 9])?)?;
@@ -573,6 +575,17 @@ mod tests {
             assert_eq!(ids.len(), values.len());
             if group.slots() == [0, 2] {
                 assert_eq!(ids.iter().collect::<Vec<_>>(), [90, 57]);
+                let repeated = group.take([1, 0, 1])?;
+                assert!(repeated.aligned_row_ids()?.is_none());
+                assert_eq!(
+                    repeated.entries()[0]
+                        .members()
+                        .unwrap()
+                        .iter()
+                        .map(crate::data::SourceMember::row_id)
+                        .collect::<Vec<_>>(),
+                    [Some(57), Some(90), Some(57)]
+                );
                 assert_eq!(values.iter().collect::<Vec<_>>(), [Some(10.), Some(30.)]);
             }
             assert!(group.take([values.len()]).is_err());
@@ -603,7 +616,9 @@ mod tests {
                 .map(|(g, h)| GroupKey::tuple([g.into(), h.into()]))
         );
         let relations = results[0].get_members(&n)?;
-        let entries = relations[0].as_ref().unwrap().entries();
+        let relation = relations[0].as_ref().unwrap();
+        assert_eq!(relation.aligned_row_ids()?.unwrap().as_slice(), &[57, 90]);
+        let entries = relation.entries();
         assert!(!entries.is_empty());
         for relation in entries {
             assert_eq!(
