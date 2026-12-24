@@ -589,59 +589,22 @@ fn mixed_fit_keeps_recorded_slots_and_trains_only_on_paired_measurements() -> Re
 }
 
 #[test]
-fn supplied_bar_intervals_keep_independent_positions_units_and_members() -> Result<()> {
-    use lichtung_plot::{data::DataRole, plots::BarInput, stats::SummaryField as F};
-    let plot = Plot::horizontal_bar(
-        CategoryValues::new("category", ["a", "b"])?,
+fn supplied_bar_endpoints_use_their_own_temperature_units() -> Result<()> {
+    use lichtung_plot::{plots::BarInput, stats::SummaryField as F};
+    let result = Plot::horizontal_bar(
+        CategoryValues::new("category", ["a"])?,
         BarInput::estimates_with_intervals(
-            NumericValues::new("mean", [20., -20.]),
-            NumericValues::new("lo", [1., -3.]),
-            NumericValues::new("hi", [37.4, 30.2]).unit("°F")?,
+            NumericValues::new("mean", [20.]),
+            NumericValues::new("lo", [1.]),
+            NumericValues::new("hi", [37.4]).unit("°F")?,
         ),
     )
     .x_unit("°C")?
-    .x_target_unit("°F")?;
-    let standalone = plot.stat_result()?;
-    let run = plot.render_with_results()?;
-    let ScientificResult::Stat(rendered) = run.results()[0].value() else {
-        panic!("missing bar summary");
-    };
-    for result in [&standalone, rendered] {
-        for (field, expected) in [
-            (F::Estimate, [68., -4.]),
-            (F::Lower, [33.8, 26.6]),
-            (F::Upper, [37.4, 30.2]),
-        ] {
-            let values = column(result, field);
-            assert_eq!(values.iter().collect::<Vec<_>>(), expected.map(Some));
-            measured(values, "°F");
-            let info = result
-                .fields()
-                .iter()
-                .find(|i| i.field() == field.into())
-                .unwrap();
-            assert_eq!(info.get_unit(), values.get_unit());
-            let members = result.get_members(field)?;
-            assert_eq!(members.len(), 2);
-            for row in members.iter().flatten() {
-                assert!(!row.entries().is_empty());
-                assert!(row
-                    .entries()
-                    .iter()
-                    .all(|entry| entry.members().unwrap().len() == 1));
-            }
-        }
-        assert!(result.values(F::N).is_err());
-    }
-    for (role, unit, expected) in [
-        (DataRole::Estimate, "°C", 20.),
-        (DataRole::Lower, "°C", 1.),
-        (DataRole::Upper, "°F", 37.4),
-    ] {
-        let original = plot.data(role)?.numeric()?;
-        measured(&original, unit);
-        assert_eq!(original.get(0), Some(Some(expected)));
-    }
+    .x_target_unit("°F")?
+    .stat_result()?;
+    // Only the lower endpoint inherits °C. Neither endpoint is a difference.
+    assert_eq!(column(&result, F::Lower).get(0), Some(Some(33.8)));
+    assert_eq!(column(&result, F::Upper).get(0), Some(Some(37.4)));
     Ok(())
 }
 

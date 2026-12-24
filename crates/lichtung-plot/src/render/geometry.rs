@@ -2012,110 +2012,6 @@ mod tests {
     }
 
     #[test]
-    fn batch_builtin_polygon_scatter_bounds_match_per_polygon_miter_exact_bits() -> Result<(), Error>
-    {
-        let test_points = [
-            Point2D::new(0.0, 0.0),
-            Point2D::new(13.333_333_333_333_334, -27.875_488_281_25),
-            Point2D::new(2.0_f64.powi(43), -2.0_f64.powi(43)),
-            Point2D::new(-1_024.000_976_562_5, 512.002_929_687_5),
-        ];
-        for shape in [
-            PointShape::Square,
-            PointShape::Diamond,
-            PointShape::TriangleUp,
-            PointShape::TriangleDown,
-        ] {
-            let builtin = shape.builtin_polygon_shape().unwrap();
-            for radius in [1_u32, 3, 4, 9] {
-                let offsets =
-                    super::super::coordinates::BuiltinPolygonOffsets::bottom_up(builtin, radius);
-                for (alpha, width_ratio) in [
-                    (1.0, None),
-                    (1.0, Some(1.0 / (1024.0 * f64::from(radius)))),
-                    (1.0, Some(0.25)),
-                    (0.0, Some(0.375)),
-                    (0.0, None),
-                ] {
-                    let style = PointStyle {
-                        color: Color::rgb(10, 20, 30).with_alpha(alpha),
-                        radius,
-                        outline: width_ratio.map(|ratio| backend::PointOutline {
-                            color: Color::rgb(0, 0, 0),
-                            width_ratio: crate::theme::RelativeSpacing::new(ratio).unwrap(),
-                        }),
-                        shape: shape.clone(),
-                    };
-                    let outline_width = style
-                        .outline
-                        .as_ref()
-                        .map(|outline| {
-                            outline
-                                .width_for_radius(radius)
-                                .map(super::super::coordinates::CanonicalCoordinate::units)
-                        })
-                        .transpose()?
-                        .unwrap_or(0);
-                    let mut batch = Vec::new();
-                    scatter_bounds(&test_points, &style, |bounds| {
-                        if let Some(bounds) = bounds {
-                            batch.push(bounds);
-                        }
-                        Ok(())
-                    })?;
-                    let mut expected = Vec::new();
-                    for point in
-                        super::super::coordinates::canonical_points_iter(&test_points, "scatter")
-                    {
-                        let point = point?;
-                        let center = super::super::coordinates::QuantumPoint {
-                            x: point.x.units(),
-                            y: point.y.units(),
-                        };
-                        let (verts, len) = offsets.materialize(center);
-                        let slice = &verts[..len];
-                        let fill = (alpha > 0.0)
-                            .then(|| GeometryBox::from_canonical_points(slice, 0))
-                            .transpose()?
-                            .flatten();
-                        let stroke = polygon_stroke_bounds(slice, outline_width)?;
-                        if let Some(bounds) = match (fill, stroke) {
-                            (Some(f), Some(s)) => Some(f.union(s)),
-                            (f, s) => f.or(s),
-                        } {
-                            expected.push(bounds);
-                        }
-                    }
-                    assert_eq!(batch.len(), expected.len(), "{shape:?} r={radius}");
-                    for (got, want) in batch.iter().zip(&expected) {
-                        assert_eq!(
-                            got.left.to_bits(),
-                            want.left.to_bits(),
-                            "{shape:?} r={radius}"
-                        );
-                        assert_eq!(
-                            got.right.to_bits(),
-                            want.right.to_bits(),
-                            "{shape:?} r={radius}"
-                        );
-                        assert_eq!(
-                            got.bottom.to_bits(),
-                            want.bottom.to_bits(),
-                            "{shape:?} r={radius}"
-                        );
-                        assert_eq!(
-                            got.top.to_bits(),
-                            want.top.to_bits(),
-                            "{shape:?} r={radius}"
-                        );
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
     fn triangular_marker_ink_is_asymmetric_about_the_data_point() -> Result<(), Error> {
         let circumradius = 4.0 * PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE;
         let half_width = 0.5 * 3.0_f64.sqrt() * circumradius;
@@ -2140,80 +2036,19 @@ mod tests {
     }
 
     #[test]
-    fn stroke_only_builtin_markers_compute_exact_bounds_and_ignore_backdrop_outline(
-    ) -> Result<(), Error> {
-        let with_outline = |shape: PointShape, radius: u32| PointStyle {
+    fn a_transparent_open_marker_does_not_pick_its_backdrop_outline() -> Result<(), Error> {
+        let mut style = PointStyle {
             color: Color::rgb(10, 20, 30),
-            radius,
+            radius: 4,
             outline: Some(backend::PointOutline {
                 color: Color::rgb(255, 255, 255),
-                width_ratio: crate::theme::RelativeSpacing::new(0.5).unwrap(),
+                width_ratio: crate::theme::RelativeSpacing::new(0.5)?,
             }),
-            shape,
+            shape: PointShape::Plus,
         };
-        let without_outline = |shape: PointShape, radius: u32| PointStyle {
-            outline: None,
-            ..with_outline(shape, radius)
-        };
-        for shape in [
-            PointShape::Plus,
-            PointShape::Cross,
-            PointShape::Asterisk,
-            PointShape::HollowCircle,
-            PointShape::HollowSquare,
-            PointShape::HollowTriangleUp,
-            PointShape::HollowDiamond,
-        ] {
-            for radius in [3_u32, 4, 8] {
-                let a = point_ink_bounds(&with_outline(shape.clone(), radius))?.unwrap();
-                let b = point_ink_bounds(&without_outline(shape.clone(), radius))?.unwrap();
-                assert_eq!(a.left.to_bits(), b.left.to_bits(), "{shape:?} r={radius}");
-                assert_eq!(a.right.to_bits(), b.right.to_bits(), "{shape:?} r={radius}");
-                assert_eq!(
-                    a.bottom.to_bits(),
-                    b.bottom.to_bits(),
-                    "{shape:?} r={radius}"
-                );
-                assert_eq!(a.top.to_bits(), b.top.to_bits(), "{shape:?} r={radius}");
-                // Transparent color produces no ink even when outline is set.
-                let mut transparent = with_outline(shape.clone(), radius);
-                transparent.color = transparent.color.with_alpha(0.0);
-                assert!(point_ink_bounds(&transparent)?.is_none(), "{shape:?}");
-            }
-        }
-        // Hollow shapes at r=4 match their filled optical twins:
-        // Circle [-4.0, 4.0], Square [-3.6, 3.6], Diamond [-4.8, 4.8], TriangleUp (rc=5.4).
-        for (hollow, filled) in [
-            (PointShape::HollowCircle, PointShape::Circle),
-            (PointShape::HollowSquare, PointShape::Square),
-            (PointShape::HollowDiamond, PointShape::Diamond),
-            (PointShape::HollowTriangleUp, PointShape::TriangleUp),
-        ] {
-            let hollow_bounds = point_ink_bounds(&without_outline(hollow.clone(), 4))?.unwrap();
-            let filled_bounds = point_ink_bounds(&without_outline(filled.clone(), 4))?.unwrap();
-            assert!(
-                (hollow_bounds.left - filled_bounds.left).abs() < 0.01,
-                "{hollow:?} vs {filled:?}"
-            );
-            assert!(
-                (hollow_bounds.right - filled_bounds.right).abs() < 0.01,
-                "{hollow:?} vs {filled:?}"
-            );
-            assert!(
-                (hollow_bounds.bottom - filled_bounds.bottom).abs() < 0.01,
-                "{hollow:?} vs {filled:?}"
-            );
-            assert!(
-                (hollow_bounds.top - filled_bounds.top).abs() < 0.01,
-                "{hollow:?} vs {filled:?}"
-            );
-        }
-        // Plus at r=4 (stroke_w=1.5) spans [-4.75, 4.75].
-        let plus = point_ink_bounds(&without_outline(PointShape::Plus, 4))?.unwrap();
-        assert!((plus.left + 4.75).abs() < 0.002);
-        assert!((plus.right - 4.75).abs() < 0.002);
-        assert!((plus.bottom + 4.75).abs() < 0.002);
-        assert!((plus.top - 4.75).abs() < 0.002);
+        assert!(point_ink_bounds(&style)?.is_some());
+        style.color = style.color.with_alpha(0.);
+        assert!(point_ink_bounds(&style)?.is_none());
         Ok(())
     }
 

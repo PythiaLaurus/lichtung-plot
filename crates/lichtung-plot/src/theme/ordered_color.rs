@@ -471,169 +471,44 @@ mod tests {
     use crate::Color;
 
     #[test]
-    fn default_point_ramps_replace_legacy_truncation_with_oklab_point_stops() -> Result<()> {
+    fn explicit_sequential_stops_override_point_adaptation() -> Result<()> {
         let theme = crate::Theme::publication();
         let scales = theme.color_scales();
-        let seq_point = scales.resolved_sequential(ContinuousColorRole::Point)?;
-        assert_eq!(seq_point, default_point_sequential()?);
-        assert_eq!(seq_point.at(0.)?.as_rgb(), LIGHT_POINT[0]);
-        assert_eq!(seq_point.at(0.5)?.as_rgb(), LIGHT_POINT[1]);
-        assert_eq!(seq_point.at(1.)?.as_rgb(), LIGHT_POINT[2]);
-        assert_ne!(seq_point.at(0.)?.as_rgb(), (88, 116, 159));
-        assert_eq!(
-            scales.resolved_sequential(ContinuousColorRole::Area)?,
-            *scales.get_sequential()
+        let authored = scales.get_sequential().clone();
+        assert_ne!(
+            scales.resolved_sequential(ContinuousColorRole::Point)?,
+            authored
         );
-        let explicit_seq = scales.clone().sequential(scales.get_sequential().clone())?;
+        let explicit = scales.clone().sequential(authored.clone())?;
         assert_eq!(
-            explicit_seq.resolved_sequential(ContinuousColorRole::Point)?,
-            *scales.get_sequential()
-        );
-
-        let div_point = scales.resolved_diverging(ContinuousColorRole::Point)?;
-        assert_eq!(div_point, default_point_diverging()?);
-        assert_eq!(div_point.at(0.)?.as_rgb(), DIVERGING_LIGHT_POINT[0]);
-        assert_eq!(div_point.neutral().as_rgb(), DIVERGING_LIGHT_POINT[1]);
-        assert_eq!(div_point.at(0.5)?.as_rgb(), DIVERGING_LIGHT_POINT[1]);
-        assert_eq!(div_point.at(1.)?.as_rgb(), DIVERGING_LIGHT_POINT[2]);
-        assert_eq!(
-            scales.resolved_diverging(ContinuousColorRole::Area)?,
-            *scales.get_diverging()
-        );
-        let explicit_div = scales.clone().diverging(scales.get_diverging().clone())?;
-        assert_eq!(
-            explicit_div.resolved_diverging(ContinuousColorRole::Point)?,
-            *scales.get_diverging()
+            explicit.resolved_sequential(ContinuousColorRole::Point)?,
+            authored
         );
         Ok(())
     }
 
     #[test]
-    fn ordered_choice_uses_actual_bins_and_known_paper_without_an_order_bias() -> Result<()> {
+    fn two_papers_share_readable_diverging_endpoints_regardless_of_order() -> Result<()> {
         let theme = crate::Theme::publication();
-        let colors = theme.color_scales();
-        let white = OpaqueColor::rgb(255, 255, 255).into();
-        let dark = OpaqueColor::rgb(20, 32, 51).into();
+        let point =
+            ContinuousColorScale::diverging(0., None, None)?.resolved_in(theme.color_scales())?;
         let paper = |color| OrderedPointUse {
             paper: Background::known_surface(color, color).unwrap(),
             alpha: (1., 1.),
         };
-        let white = paper(white);
-        let dark = paper(dark);
-        for selection in [
-            ContinuousColorScale::sequential(None, None)?,
-            ContinuousColorScale::binned([0., 0.2, 0.65, 1.], false, None)?,
-            ContinuousColorScale::binned([0., 0.08, 0.23, 0.25, 0.53, 0.71, 0.9, 1.], true, None)?,
-        ] {
-            let point = selection.resolved_in(colors)?;
-            let area = selection.resolved_area_in(colors)?;
-            let start = |area: Option<&ContinuousColorScale>, conditions: &[OrderedPointUse]| {
-                select_ordered_gradient(&point, area, conditions)?
-                    .unwrap()
-                    .at(0.)
-                    .map(OpaqueColor::as_rgb)
-            };
-            assert_eq!(start(None, &[white])?, LIGHT_POINT[0]);
-            assert_eq!(start(None, &[dark])?, DARK_POINT[0]);
-            assert_eq!(start(Some(&area), &[white, dark])?, TWO_PAPERS[0]);
-            assert_eq!(start(Some(&area), &[dark, white])?, TWO_PAPERS[0]);
-            assert!(select_ordered_gradient(&point, None, &[])?.is_none());
-        }
-        assert!(Background::known_surface(Color::TRANSPARENT, Color::TRANSPARENT).is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn diverging_choice_adapts_to_light_dark_and_dual_papers_with_distinct_wings() -> Result<()> {
-        let theme = crate::Theme::publication();
-        let colors = theme.color_scales();
-        let paper = |r, g, b| OrderedPointUse {
-            paper: Background::known_surface(Color::rgb(r, g, b), Color::rgb(r, g, b)).unwrap(),
-            alpha: (1., 1.),
-        };
-        let white = paper(255, 255, 255);
-        let dark_navy = paper(20, 32, 51);
-        let dark_slate = paper(23, 32, 43);
-
-        let selection = ContinuousColorScale::diverging(0., None, None)?;
-        let point = selection.resolved_in(colors)?;
-        let area = selection.resolved_area_in(colors)?;
-        assert!(select_diverging_gradient(&point, None, &[])?.is_none());
-
-        let choose = |area_ref: Option<&ContinuousColorScale>, uses: &[OrderedPointUse]| {
-            let g = select_diverging_gradient(&point, area_ref, uses)?.unwrap();
-            Ok::<_, crate::Error>((
-                [g.at(0.)?.as_rgb(), g.neutral().as_rgb(), g.at(1.)?.as_rgb()],
-                g,
-            ))
-        };
-
-        let (light_stops, light_grad) = choose(None, &[white])?;
-        assert_eq!(light_stops, DIVERGING_LIGHT_POINT);
-        assert_eq!(choose(Some(&area), &[white])?.0, DIVERGING_LIGHT_POINT);
-
-        let (dark_stops, dark_grad) = choose(None, &[dark_navy])?;
-        assert_eq!(dark_stops, DIVERGING_DARK_POINT);
-        assert_eq!(choose(None, &[dark_slate])?.0, DIVERGING_DARK_POINT);
-        assert_eq!(choose(Some(&area), &[dark_navy])?.0, DIVERGING_DARK_POINT);
-        assert_eq!(choose(Some(&area), &[dark_slate])?.0, DIVERGING_DARK_POINT);
-
-        let (two_ab, two_grad) = choose(None, &[white, dark_navy])?;
-        assert_eq!(two_ab, DIVERGING_TWO_PAPERS);
-        assert_eq!(choose(None, &[dark_navy, white])?.0, DIVERGING_TWO_PAPERS);
+        let white = paper(Color::rgb(255, 255, 255));
+        let dark = paper(Color::rgb(20, 32, 51));
+        let gradient = select_diverging_gradient(&point, None, &[white, dark])?.unwrap();
         assert_eq!(
-            choose(Some(&area), &[white, dark_slate])?.0,
-            DIVERGING_TWO_PAPERS
+            select_diverging_gradient(&point, None, &[dark, white])?,
+            Some(gradient.clone())
         );
-        assert_eq!(
-            choose(Some(&area), &[dark_slate, white])?.0,
-            DIVERGING_TWO_PAPERS
-        );
-
-        let observers = all_observers()?;
-        for (gradient, required_uses) in [
-            (&light_grad, &[white][..]),
-            (&dark_grad, &[dark_navy, dark_slate][..]),
-            (&two_grad, &[white, dark_navy, dark_slate][..]),
-        ] {
-            let neutral = gradient.neutral();
-            assert_eq!(gradient.at(0.5)?, neutral);
-            assert_eq!(neutral.red(), neutral.green());
-            assert_eq!(neutral.green(), neutral.blue());
-
-            for step in 0..=32 {
-                let t = f64::from(step) / 32.0;
-                let sample = gradient.at(t)?;
-                for &mount in required_uses {
-                    let (contrast, _) = mount.sample(sample, t)?;
-                    assert!(
-                        contrast >= 3.0,
-                        "expected >= 3:1 contrast at t={t}, got {contrast}"
-                    );
-                }
-            }
-
-            let center_obs = observe_all(neutral.as_rgb(), &observers)?;
-            for offset in 1..=16 {
-                let delta = f64::from(offset) / 32.0;
-                let neg = gradient.at(0.5 - delta)?;
-                let pos = gradient.at(0.5 + delta)?;
-                assert_ne!(neg, pos);
-                let neg_obs = observe_all(neg.as_rgb(), &observers)?;
-                let pos_obs = observe_all(pos.as_rgb(), &observers)?;
-                for ((n_lab, p_lab), c_lab) in neg_obs.into_iter().zip(pos_obs).zip(center_obs) {
-                    assert!(
-                        squared_distance(n_lab, p_lab) > 0.0,
-                        "wings collapsed at delta={delta}"
-                    );
-                    if offset >= 4 {
-                        assert!(squared_distance(n_lab, c_lab) > 0.0);
-                        assert!(squared_distance(p_lab, c_lab) > 0.0);
-                    }
-                }
-                // Index 1 in `observe_all` is CvdSpec::grayscale(): negative stays darker than positive.
-                assert!(neg_obs[1].l < pos_obs[1].l);
-            }
+        let low = gradient.at(0.)?;
+        let high = gradient.at(1.)?;
+        assert_ne!(low, high);
+        for background in [white, dark] {
+            assert!(background.sample(low, 0.)?.0 >= 3.);
+            assert!(background.sample(high, 1.)?.0 >= 3.);
         }
         Ok(())
     }

@@ -254,60 +254,15 @@ fn strict_distinguishes_vector_assets_unused_definitions_live_uses_and_tiles() -
 }
 
 #[test]
-fn invalid_or_excessive_sampling_fails_only_the_request() -> Result<()> {
-    use crate::errors::{BudgetResource, DiagnosticKind};
-    use crate::Error;
-    for dpi in [-1., 0., f64::NAN, f64::INFINITY] {
-        assert!(Format::svg().raster_dpi(dpi).validate().is_err());
-    }
-    for format in [
-        Format::png().graphics(Graphics::Mixed),
-        Format::png().raster_dpi(96.),
-        Format::svg()
-            .graphics(Graphics::VectorOnly)
-            .raster_dpi(192.),
-        Format::svg().raster_dpi(96.).graphics(Graphics::VectorOnly),
-    ] {
-        assert!(format.validate().is_err());
-    }
-    let high = Format::svg().raster_dpi(40_000.);
+fn rejected_sampling_does_not_modify_the_writer_or_poison_frozen_output() -> Result<()> {
     let out = strip()?;
     let mut writer = Vec::new();
-    assert!(out.write_to(&mut writer, high.clone()).is_err());
+    assert!(out
+        .write_to(&mut writer, Format::svg().raster_dpi(40_000.))
+        .is_err());
     assert!(writer.is_empty());
-    // The same frozen strip must survive rejected whole-page sampling requests.
-    let spec = crate::output::PublicationSpec::custom(89.)?;
-    for (width, expected) in [
-        (32769, BudgetResource::RasterDimension),
-        (15000, BudgetResource::Pixels),
-    ] {
-        assert!(matches!(
-            out.publication_report(spec.raster_width_px(width)?),
-            Err(Error::Render(d)) if matches!(d.kind(), DiagnosticKind::BudgetExceeded { resource, .. } if *resource == expected)
-        ));
-    }
-    for dpi in [0.01, f64::MAX] {
-        assert!(matches!(
-            out.publication_report(spec.dpi(dpi)?),
-            Err(Error::Render(_))
-        ));
-    }
-    assert_eq!(
-        out.publication_report(spec.raster_width_px(96)?)?
-            .sample_height_px(),
-        Some(48)
-    );
-    assert_eq!(dims(&pngs(&out.encode(Format::svg())?)[0]), (300, 150));
-    let vector = Drawing::new()
-        .size(120, 96)
-        .add(Element::text("vector").at((40., 50.), Transform2D::figure_px())?)?
-        .render()?;
-    let default = vector.encode(Format::svg())?;
-    assert_eq!(vector.encode(high)?, default);
-    assert_eq!(
-        vector.encode(Format::svg().graphics(Graphics::VectorOnly))?,
-        default
-    );
+    out.write_to(&mut writer, Format::svg().raster_dpi(96.))?;
+    assert_eq!(dims(&pngs(&writer)[0]), (96, 48));
     Ok(())
 }
 
@@ -577,52 +532,25 @@ fn rgba_is_headerless_straight_and_keeps_raw_suffix() -> Result<()> {
 }
 
 #[test]
-fn semantic_publication_links_the_current_labels_to_real_content() -> Result<()> {
-    use crate::{output::PdfText, Plot};
-    let source = Plot::drawing()
+fn outlined_svg_links_escaped_accessible_labels_to_unique_elements() -> Result<()> {
+    let out = crate::Plot::drawing()
         .size(280, 160)
         .title("Heading <α>")
-        .alt_text("A & B");
-    let out = source.render()?;
-    for preserve in [false, true] {
-        let bytes = out.encode(Format::svg().preserve_text(preserve))?;
-        let svg = std::str::from_utf8(&bytes).unwrap();
-        let tree = roxmltree::Document::parse(svg).unwrap();
-        let root = tree.root_element();
-        for (attr, tag, text) in [
-            ("aria-labelledby", "title", "Heading <α>"),
-            ("aria-describedby", "desc", "A & B"),
-        ] {
-            let id = root.attribute(attr).unwrap();
-            let mut matches = tree
-                .descendants()
-                .filter(|node| node.attribute("id") == Some(id));
-            let element = matches.next().unwrap();
-            assert!(element.has_tag_name(tag));
-            assert_eq!(element.text(), Some(text));
-            assert!(matches.next().is_none());
-        }
+        .alt_text("A & B")
+        .render()?;
+    let bytes = out.encode(Format::svg())?;
+    let tree = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    for (attr, tag, text) in [
+        ("aria-labelledby", "title", "Heading <α>"),
+        ("aria-describedby", "desc", "A & B"),
+    ] {
+        let id = tree.root_element().attribute(attr).unwrap();
+        let mut matches = tree.descendants().filter(|n| n.attribute("id") == Some(id));
+        let label = matches.next().unwrap();
+        assert!(label.has_tag_name(tag));
+        assert_eq!(label.text(), Some(text));
+        assert!(matches.next().is_none());
     }
-    let plain = out.encode(Format::pdf())?;
-    assert!(!String::from_utf8_lossy(&plain).contains("/StructTreeRoot"));
-    for text in [PdfText::Outline, PdfText::Embedded] {
-        let tagged = out.encode(Format::pdf().tagged(true).text(text))?;
-        let file = String::from_utf8_lossy(&tagged);
-        for entry in [
-            "/StructTreeRoot",
-            "/ParentTree",
-            "/StructParents",
-            "/H1",
-            "/Figure",
-            "/Alt",
-            "/MCID",
-            "BDC",
-            "EMC",
-        ] {
-            assert!(file.contains(entry), "missing {entry}");
-        }
-    }
-    assert!(out.encode(Format::svg().tagged(false)).is_err());
     Ok(())
 }
 

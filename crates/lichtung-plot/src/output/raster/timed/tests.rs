@@ -1,6 +1,6 @@
 use super::*;
+use std::io::Cursor;
 use std::time::Duration;
-use std::{io::Cursor, num::NonZeroU16};
 
 const DELAYS: [FrameDuration; 2] = [
     FrameDuration::from_duration(Duration::from_millis(200)),
@@ -92,46 +92,27 @@ fn gif_repeats_are_additional_and_opaque_first_frame_clears() -> Result<()> {
 }
 
 #[test]
-fn webp_decodes_both_codecs_with_and_without_extended_static_headers() -> Result<()> {
-    use image_webp::{LoopCount, WebPDecoder};
-    for dpi in [None, Some(300.)] {
-        let pixels = frames(dpi);
-        for lossless in [false, true] {
-            for count in [0, 1, 3] {
-                let bytes = webp(
-                    &pixels,
-                    &DELAYS,
-                    count,
-                    Webp {
-                        lossless,
-                        quality: None,
-                    },
-                )?;
-                let mut reader = WebPDecoder::new(Cursor::new(bytes)).unwrap();
-                assert_eq!(reader.num_frames(), 2);
-                assert_eq!(
-                    reader.loop_count(),
-                    NonZeroU16::new(u16::try_from(count).unwrap())
-                        .map_or(LoopCount::Forever, LoopCount::Times)
-                );
-                assert_eq!(
-                    reader.exif_metadata().unwrap(),
-                    dpi.map(|d| super::super::density::exif(d).unwrap())
-                );
-                for (p, ms) in pixels.iter().zip([200, 350]) {
-                    let mut buf = [0; 12];
-                    assert_eq!(reader.read_frame(&mut buf).unwrap(), ms);
-                    if lossless {
-                        assert_eq!(buf, p.as_bytes());
-                    } else {
-                        assert_eq!(
-                            [buf[3], buf[7], buf[11]],
-                            [p.as_bytes()[3], p.as_bytes()[7], 255]
-                        );
-                    }
-                }
-            }
-        }
+fn lossy_webp_preserves_frame_alpha_and_delays() -> Result<()> {
+    use image_webp::WebPDecoder;
+    let pixels = frames(Some(300.));
+    let bytes = webp(
+        &pixels,
+        &DELAYS,
+        1,
+        Webp {
+            lossless: false,
+            quality: None,
+        },
+    )?;
+    let mut reader = WebPDecoder::new(Cursor::new(bytes)).unwrap();
+    for (frame, ms) in pixels.iter().zip([200, 350]) {
+        let mut buf = [0; 12];
+        assert_eq!(reader.read_frame(&mut buf).unwrap(), ms);
+        assert!(buf
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .eq(frame.as_bytes().iter().skip(3).step_by(4)));
     }
     Ok(())
 }

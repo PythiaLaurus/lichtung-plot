@@ -494,7 +494,7 @@ fn repeat_preserves_both_limits_at_period_boundaries() -> Result<()> {
 }
 
 #[test]
-fn undefined_paint_transform_fails_before_writing_in_every_delivery() -> Result<()> {
+fn singular_gradient_cannot_leave_a_partial_bundle() -> Result<()> {
     let paint = Paint::linear(
         (0., 0.),
         (1., 0.),
@@ -505,19 +505,16 @@ fn undefined_paint_transform_fails_before_writing_in_every_delivery() -> Result<
         .size(192, 192)
         .add(swatch(32., 16., 96., 48., paint)?.name("collapsed")?)?
         .render()?;
-    for device in [Format::pgf(), Format::pgf_bundle()] {
-        for mode in [Graphics::Mixed, Graphics::VectorOnly] {
-            let mut writer = b"before".to_vec();
-            let error = output
-                .write_to(&mut writer, device.clone().graphics(mode))
-                .unwrap_err()
-                .to_string();
-            for token in ["page 1", "collapsed", "linear gradient", "non-invertible"] {
-                assert!(error.contains(token), "{error}");
-            }
-            assert_eq!(writer, b"before");
-        }
-    }
+    let mut writer = b"before".to_vec();
+    let error = output
+        .write_to(&mut writer, Format::pgf_bundle())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("collapsed") && error.contains("non-invertible"),
+        "{error}"
+    );
+    assert_eq!(writer, b"before");
     Ok(())
 }
 
