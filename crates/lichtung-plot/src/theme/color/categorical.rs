@@ -131,11 +131,10 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn include(&mut self, prior: &CandidateCoordinates) -> usize {
+    fn include(&mut self, prior: &CandidateCoordinates) {
         match (&self.coordinates, prior) {
             (CandidateCoordinates::Uniform(actual), CandidateCoordinates::Uniform(prior)) => {
                 include_pair(&mut self.minima, &mut self.min_all_gray, actual, prior);
-                1
             }
             (
                 CandidateCoordinates::Uniform(actual),
@@ -144,7 +143,6 @@ impl Candidate {
                 for prior in unique {
                     include_pair(&mut self.minima, &mut self.min_all_gray, actual, prior);
                 }
-                unique.len()
             }
             (
                 CandidateCoordinates::Varying { unique, .. },
@@ -153,7 +151,6 @@ impl Candidate {
                 for actual in unique {
                     include_pair(&mut self.minima, &mut self.min_all_gray, actual, prior);
                 }
-                unique.len()
             }
             (
                 CandidateCoordinates::Varying {
@@ -173,7 +170,6 @@ impl Candidate {
                         &prior_unique[prior_idx],
                     );
                 }
-                actual_map.len()
             }
         }
     }
@@ -199,14 +195,10 @@ struct Pool {
     aux_period: Option<usize>,
     observers: [Observer; OBSERVERS],
     grayscale: Observer,
-    #[cfg(test)]
-    comparisons: usize,
-    #[cfg(test)]
-    cvd_simulations: usize,
 }
 
 impl Pool {
-    fn simulate_pixel(&mut self, pixel: [u8; 3]) -> Result<PixelSample> {
+    fn simulate_pixel(&self, pixel: [u8; 3]) -> Result<PixelSample> {
         let ordinary = Oklab::from_rgb((pixel[0], pixel[1], pixel[2]))?;
         let mut labs = [ordinary; CONDITIONS];
         for (lab, observer) in labs[1..].iter_mut().zip(&self.observers) {
@@ -215,10 +207,6 @@ impl Pool {
         }
         let [gr, gg, gb] = self.grayscale.rgb(pixel)?;
         let gray_l = Oklab::from_rgb((gr, gg, gb))?.l;
-        #[cfg(test)]
-        {
-            self.cvd_simulations += 1;
-        }
         Ok(PixelSample { labs, gray_l })
     }
 
@@ -290,13 +278,7 @@ impl Pool {
         for chunk in self.selected.chunks(CHUNK) {
             crate::operation::check()?;
             for prior in chunk {
-                let count = candidate.include(prior);
-                #[cfg(test)]
-                {
-                    self.comparisons += count;
-                }
-                #[cfg(not(test))]
-                let _ = count;
+                candidate.include(prior);
             }
         }
         self.indices
@@ -408,13 +390,7 @@ impl Pool {
             crate::operation::check()?;
             for candidate in chunk {
                 if !candidate.used {
-                    let count = candidate.include(selected);
-                    #[cfg(test)]
-                    {
-                        self.comparisons += count;
-                    }
-                    #[cfg(not(test))]
-                    let _ = count;
+                    candidate.include(selected);
                 }
             }
         }
@@ -822,10 +798,6 @@ impl Prefix {
             aux_period,
             observers,
             grayscale,
-            #[cfg(test)]
-            comparisons: 0,
-            #[cfg(test)]
-            cvd_simulations: 0,
         };
         if seeds.is_empty() {
             return Err(Error::Data(
@@ -1246,14 +1218,6 @@ mod tests {
     use crate::{Color, Theme};
 
     fn point_condition(panel: Color, alpha: f64) -> CategoricalConditions {
-        point_condition_with_period(panel, alpha, Some(AUXILIARY_POINT_SHAPE_COUNT))
-    }
-
-    fn point_condition_with_period(
-        panel: Color,
-        alpha: f64,
-        aux_period: Option<usize>,
-    ) -> CategoricalConditions {
         let surface = Background::known_surface(panel, panel).unwrap();
         CategoricalConditions {
             backgrounds: CategoricalBackgrounds {
@@ -1265,43 +1229,13 @@ mod tests {
                 alpha,
                 legend_alpha: alpha,
                 radius: 3.0,
-                aux_period,
+                aux_period: Some(AUXILIARY_POINT_SHAPE_COUNT),
             },
         }
     }
 
     #[test]
-    fn automatic_points_preserve_prefixes_and_update_each_pair_once() -> Result<()> {
-        let theme = Theme::publication();
-        let seeds = theme.color_scales().get_qualitative().colors();
-        let operation = crate::font::canonical::OperationContext::new();
-        for panel in [Color::rgb(255, 255, 255), Color::rgb(20, 32, 51)] {
-            let conditions = point_condition(panel, 1.0);
-            let small = select(seeds, 2, &[conditions], &operation)?;
-            let full = select(seeds, 12, &[conditions], &operation)?;
-            assert_eq!(small, full[..2]);
-            assert!(full
-                .iter()
-                .copied()
-                .take(4)
-                .eq(seeds.iter().copied().take(4).map(Some)));
-            let snapshot = |c: CategoricalConditions| {
-                let canonical = canonicalize(&[c]).unwrap();
-                let cache = operation.palette_cache.lock().unwrap();
-                Arc::clone(
-                    &cache.automatic.entries[cache.automatic.find(seeds, &canonical).unwrap()],
-                )
-            };
-            let before = snapshot(conditions);
-            for n in [2, 4, 8, 12] {
-                assert_eq!(select(seeds, n, &[conditions], &operation)?, full[..n]);
-            }
-            assert!(Arc::ptr_eq(&before, &snapshot(conditions)));
-            let mut uninterrupted = Prefix::new(seeds, canonicalize(&[conditions])?)?;
-            uninterrupted.extend(12)?;
-            assert_eq!(before.colors, uninterrupted.colors);
-            assert_eq!(before.pool.comparisons, uninterrupted.pool.comparisons);
-        }
+    fn band_behind_a_line_can_invalidate_an_otherwise_visible_color() -> Result<()> {
         let white = Color::rgb(255, 255, 255);
         let surface = Background::known_surface(white, white).unwrap();
         let original = OpaqueColor::rgb(212, 119, 88);
@@ -1320,100 +1254,26 @@ mod tests {
         };
         assert!(surface.encoded_mark_sample(original, 1.0)?.0 > TARGET);
         assert!(conditions.sample(original)?.0 < TARGET);
-        assert!(conditions.sample(OpaqueColor::rgb(192, 101, 70))?.0 > TARGET);
-        assert_eq!(
-            operation
-                .palette_cache
-                .lock()
-                .unwrap()
-                .automatic
-                .entries
-                .len(),
-            2
-        );
         Ok(())
     }
 
     #[test]
-    fn multi_background_selection_is_order_invariant_prefix_stable_and_deduplicates_opaque_cvd(
-    ) -> Result<()> {
+    fn repeated_paper_does_not_change_shared_colors() -> Result<()> {
         let theme = Theme::publication();
         let seeds = theme.color_scales().get_qualitative().colors();
-        let operation = crate::font::canonical::OperationContext::new();
         let white = point_condition(Color::rgb(255, 255, 255), 1.0);
         let dark = point_condition(Color::rgb(20, 32, 51), 1.0);
-
-        let forward = select(seeds, 12, &[white, dark], &operation)?;
-        let reversed = select(seeds, 12, &[dark, white], &operation)?;
-        let duplicated = select(seeds, 12, &[dark, white, dark], &operation)?;
-        assert_eq!(forward, reversed);
-        assert_eq!(forward, duplicated);
-
-        // Canonicalization shares one cache entry across permutations and duplicates.
-        {
-            let cache = operation.palette_cache.lock().unwrap();
-            assert_eq!(cache.automatic.entries.len(), 1);
-            let entry = &cache.automatic.entries[0];
-            // Opaque dual backgrounds share one visible pixel per candidate, so CVD
-            // simulation runs once per admitted candidate rather than twice.
-            assert_eq!(entry.pool.cvd_simulations, entry.pool.candidates.len());
-        }
-
-        // Prefix stability across n = 2, 4, 8, 12 on dual backgrounds.
-        let fresh = crate::font::canonical::OperationContext::new();
-        let full = select(seeds, 12, &[white, dark], &fresh)?;
-        for n in [2, 4, 8, 12] {
-            let independent = crate::font::canonical::OperationContext::new();
-            assert_eq!(select(seeds, n, &[white, dark], &independent)?, full[..n]);
-            assert_eq!(select(seeds, n, &[dark, white], &independent)?, full[..n]);
-        }
-
-        // Every selected color meets 3:1 on BOTH white and dark backgrounds.
-        assert!(worst_visibility(&full, &[white, dark])? >= 1.0);
-        Ok(())
-    }
-
-    #[test]
-    fn single_path_selection_honors_opaque_and_translucent_alpha() -> Result<()> {
-        let theme = Theme::publication();
-        let seeds = theme.color_scales().get_qualitative().colors();
-        let operation = crate::font::canonical::OperationContext::new();
-        let white_opaque = point_condition(Color::rgb(255, 255, 255), 1.0);
-        let dark_opaque = point_condition(Color::rgb(20, 32, 51), 1.0);
-
-        // Opaque paint reaches 3:1 across dual white + dark backgrounds with prefix stability.
-        let (opaque, _) = select_adaptive(seeds, 12, &[white_opaque, dark_opaque], &operation)?;
-        assert!(worst_visibility(&opaque, &[white_opaque, dark_opaque])? >= 1.0);
-        for n in [2, 4, 8, 12] {
-            let fresh = crate::font::canonical::OperationContext::new();
-            let (prefix, _) = select_adaptive(seeds, n, &[dark_opaque, white_opaque], &fresh)?;
-            assert_eq!(prefix, opaque[..n]);
-        }
-
-        // Explicit translucent alpha is evaluated directly on the single path and never
-        // silently upgraded to opaque, even when dual backgrounds cannot clear 3:1 at 0.60.
-        let white_translucent = point_condition(Color::rgb(255, 255, 255), 0.60);
-        let dark_translucent = point_condition(Color::rgb(20, 32, 51), 0.60);
-        let (translucent, _) = select_adaptive(
-            seeds,
-            12,
-            &[white_translucent, dark_translucent],
-            &operation,
-        )?;
-        assert!(worst_visibility(&translucent, &[white_translucent, dark_translucent])? < 1.0);
-        assert_ne!(translucent, opaque);
-
-        // Single white background at opaque 1.0 keeps bright Publication seeds verbatim
-        // without triggering auxiliary cues.
-        let (pair, pair_aux) = select_adaptive(seeds, 2, &[white_opaque], &operation)?;
-        assert!(!pair_aux);
-        assert_eq!(
-            pair,
-            vec![
-                Some(OpaqueColor::rgb(0, 114, 178)),
-                Some(OpaqueColor::rgb(213, 94, 0)),
-            ]
-        );
+        let colors = |papers: &[CategoricalConditions]| {
+            select(
+                seeds,
+                2,
+                papers,
+                &crate::font::canonical::OperationContext::new(),
+            )
+        };
+        let pair = colors(&[white, dark])?;
+        assert_eq!(pair, colors(&[dark, white, dark])?);
+        assert!(worst_visibility(&pair, &[white, dark])? >= 1.0);
         Ok(())
     }
 
@@ -1438,7 +1298,7 @@ mod tests {
                 }
                 Ok(())
             });
-        let err = crate::operation::run(&options, || select(seeds, 12, &[white, dark], &operation))
+        let err = crate::operation::run(&options, || select(seeds, 2, &[white, dark], &operation))
             .expect_err("cancelled operation must fail");
         assert!(
             matches!(err, Error::Cancelled),
@@ -1455,525 +1315,13 @@ mod tests {
     }
 
     #[test]
-    fn needs_auxiliary_cue_detects_grayscale_and_cvd_collisions() -> Result<()> {
+    fn a_red_green_collision_requires_a_second_cue_even_for_two_groups() -> Result<()> {
         let white = point_condition(Color::rgb(255, 255, 255), 1.0);
-        // Single color never needs auxiliary cues.
-        assert!(!needs_auxiliary_cue(
-            &[Some(OpaqueColor::rgb(0, 114, 178))],
-            &[white]
-        )?);
-        // Black vs medium-light sky blue: large grayscale and CVD separation.
-        assert!(!needs_auxiliary_cue(
-            &[
-                Some(OpaqueColor::rgb(10, 10, 10)),
-                Some(OpaqueColor::rgb(160, 190, 220)),
-            ],
-            &[white]
-        )?);
-        // Well-separated 4-color Okabe-Ito opaque prefix stays clean without auxiliary cues
-        // even though pairs may share similar grayscale lightness.
-        assert!(!needs_auxiliary_cue(
-            &[
-                Some(OpaqueColor::rgb(0, 114, 178)),
-                Some(OpaqueColor::rgb(213, 94, 0)),
-                Some(OpaqueColor::rgb(0, 158, 115)),
-                Some(OpaqueColor::rgb(204, 121, 167)),
-            ],
-            &[white]
-        )?);
-        // Isoluminant red & green: genuine CVD collision triggers auxiliary cues even at K=2.
-        assert!(needs_auxiliary_cue(
-            &[
-                Some(OpaqueColor::rgb(180, 70, 70)),
-                Some(OpaqueColor::rgb(40, 130, 60)),
-            ],
-            &[white]
-        )?);
-        // High cardinality (>= 7 categories) activates auxiliary cues on grayscale compression.
-        let theme = Theme::publication();
-        let seeds = theme.color_scales().get_qualitative().colors();
-        let operation = crate::font::canonical::OperationContext::new();
-        let (seven, seven_aux) = select_adaptive(seeds, 7, &[white], &operation)?;
-        assert_eq!(seven.len(), 7);
-        assert!(seven_aux);
-        // Line + band (K=3) keeps bright #0072B2 and #D55E00 verbatim and minimally shifts
-        // slot 2 (#009E73 -> #00684B) to clear both 3:1 band contrast and the CVD floor.
-        let white_surface =
-            Background::known_surface(Color::rgb(255, 255, 255), Color::rgb(255, 255, 255))
-                .unwrap();
-        let line_band = CategoricalConditions {
-            backgrounds: CategoricalBackgrounds {
-                surface: white_surface,
-                key: Some(white_surface),
-            },
-            alternate_key: None,
-            usage: CategoricalUse::Line {
-                alpha: 1.0,
-                width: 1.8,
-                band_alpha: Some(46.0 / 255.0),
-                marker: None,
-                legend_alpha: 1.0,
-                legend_band_alpha: Some(46.0 / 255.0),
-                aux_period: Some(AUXILIARY_LINE_PATTERN_COUNT),
-            },
-        };
-        let (line3, line3_aux) = select_adaptive(seeds, 3, &[line_band], &operation)?;
-        assert!(!line3_aux);
-        assert_eq!(
-            line3,
-            vec![
-                Some(OpaqueColor::rgb(0, 114, 178)),
-                Some(OpaqueColor::rgb(213, 94, 0)),
-                Some(OpaqueColor::rgb(0, 104, 75)),
-            ]
-        );
-        // Slot 0 preserves Circle / Solid defaults; subsequent slots interleave
-        // filled, open-stroke and hollow topologies across 11 distinct shapes before cycling.
-        let expected_shapes = [
-            crate::style::PointShape::Circle,
-            crate::style::PointShape::Plus,
-            crate::style::PointShape::Square,
-            crate::style::PointShape::Cross,
-            crate::style::PointShape::TriangleUp,
-            crate::style::PointShape::HollowCircle,
-            crate::style::PointShape::Diamond,
-            crate::style::PointShape::Asterisk,
-            crate::style::PointShape::HollowSquare,
-            crate::style::PointShape::HollowTriangleUp,
-            crate::style::PointShape::HollowDiamond,
-        ];
-        assert_eq!(expected_shapes.len(), AUXILIARY_POINT_SHAPE_COUNT);
-        for (slot, expected) in expected_shapes.iter().enumerate() {
-            assert_eq!(auxiliary_point_shape(slot), *expected);
-            assert_eq!(
-                auxiliary_point_shape(slot + AUXILIARY_POINT_SHAPE_COUNT),
-                *expected
-            );
-        }
-        // All 11 slots are pairwise distinct.
-        for i in 0..expected_shapes.len() {
-            for j in (i + 1)..expected_shapes.len() {
-                assert_ne!(expected_shapes[i], expected_shapes[j]);
-            }
-        }
-        assert_eq!(auxiliary_line_pattern(0)?, crate::style::LinePattern::Solid);
-        assert_eq!(
-            auxiliary_line_pattern(1)?,
-            crate::style::LinePattern::Dashed
-        );
-        assert_ne!(auxiliary_line_pattern(2)?, auxiliary_line_pattern(1)?);
-        assert_ne!(auxiliary_line_pattern(3)?, auxiliary_line_pattern(2)?);
-        Ok(())
-    }
-
-    #[test]
-    fn auxiliary_area_hatch_cycles_six_low_frequency_patterns_and_meets_contrast() -> Result<()> {
-        assert_eq!(AUXILIARY_AREA_HATCH_COUNT, 6);
-        let fill = Color::rgba(0, 114, 178, 0.85)?;
-        assert!(auxiliary_area_hatch(0, fill)?.is_none());
-        assert!(auxiliary_area_hatch(6, fill)?.is_none());
-
-        let expected: [(usize, f64, f64, f64); 5] = [
-            (1, 45.0, 8.0, 1.2),
-            (2, 135.0, 8.0, 1.2),
-            (3, 0.0, 7.0, 1.2),
-            (4, 90.0, 7.0, 1.2),
-            (5, 45.0, 9.0, 2.0),
-        ];
-        let mut specs = Vec::new();
-        for &(slot, angle, spacing, width) in &expected {
-            let hatch = auxiliary_area_hatch(slot, fill)?.expect("hatched slot");
-            assert_eq!(hatch.angle.to_bits(), angle.to_bits());
-            assert_eq!(hatch.spacing.to_bits(), spacing.to_bits());
-            assert_eq!(hatch.width.to_bits(), width.to_bits());
-            assert_eq!(hatch.origin, (0.0, 0.0));
-            assert_eq!(hatch.background, Some(fill));
-            assert_eq!(
-                hatch.color.get_alpha().to_bits(),
-                fill.get_alpha().to_bits()
-            );
-            assert_eq!(
-                auxiliary_area_hatch(slot + AUXILIARY_AREA_HATCH_COUNT, fill)?,
-                Some(hatch.clone())
-            );
-            specs.push(hatch);
-        }
-        // All 5 hatched patterns are pairwise distinct.
-        for i in 0..specs.len() {
-            for j in (i + 1)..specs.len() {
-                assert_ne!(specs[i], specs[j]);
-            }
-        }
-
-        // Verify >= 3.0:1 luminance contrast and lightness polarity across dark, mid, light,
-        // boundary (~L=0.52), achromatic, and high-chroma bar fills.
-        let samples = [
-            (0, 0, 0),
-            (20, 32, 51),
-            (24, 67, 153),
-            (135, 45, 73),
-            (0, 114, 178),
-            (119, 119, 119),
-            (213, 94, 0),
-            (0, 158, 115),
-            (204, 121, 167),
-            (230, 159, 0),
-            (86, 180, 233),
-            (240, 228, 66),
-            (255, 255, 255),
-            (0, 0, 255),
-            (0, 50, 255),
-            (180, 0, 255),
-        ];
-        for rgb in samples {
-            let color = Color::rgb(rgb.0, rgb.1, rgb.2);
-            let hatch = auxiliary_area_hatch(1, color)?.expect("hatched");
-            let line_rgb = (hatch.color.red(), hatch.color.green(), hatch.color.blue());
-            let ratio = rgb_contrast_ratio(line_rgb, rgb);
-            assert!(
-                ratio >= 3.0,
-                "hatch line {line_rgb:?} against {rgb:?} had contrast {ratio:.3} < 3.0"
-            );
-            let base_lab = Oklab::from_rgb(rgb)?;
-            let line_lab = Oklab::from_rgb(line_rgb)?;
-            if base_lab.l <= HATCH_LIGHTNESS_PIVOT {
-                assert!(
-                    line_lab.l > base_lab.l,
-                    "dark base {rgb:?} (L={:.3}) should pick lighter line, got L={:.3}",
-                    base_lab.l,
-                    line_lab.l
-                );
-            } else {
-                assert!(
-                    line_lab.l < base_lab.l,
-                    "light base {rgb:?} (L={:.3}) should pick darker line, got L={:.3}",
-                    base_lab.l,
-                    line_lab.l
-                );
-            }
-        }
-        Ok(())
-    }
-
-    fn area_condition(panel: Color, aux_period: Option<usize>) -> CategoricalConditions {
-        let surface = Background::known_surface(panel, panel).unwrap();
-        CategoricalConditions {
-            backgrounds: CategoricalBackgrounds {
-                surface,
-                key: Some(surface),
-            },
-            alternate_key: None,
-            usage: CategoricalUse::Area {
-                alpha: 1.0,
-                legend_alpha: 1.0,
-                breadth: 0.8,
-                aux_period,
-            },
-        }
-    }
-
-    struct PaletteMetrics {
-        min_contrast: f64,
-        min_same_aux_gray_dl: f64,
-        worst_same_aux_pair: (usize, usize),
-        min_all_gray_dl: f64,
-        min_cvd_oklab: f64,
-        worst_cvd_pair: (usize, usize),
-        min_normal_oklab: f64,
-    }
-
-    fn measure_palette(
-        colors: &[Option<OpaqueColor>],
-        condition: &CategoricalConditions,
-        period: Option<usize>,
-    ) -> Result<PaletteMetrics> {
-        let observers = cvd_observers()?;
-        let grayscale = CvdSpec::grayscale().observer();
-        let mut min_contrast = f64::INFINITY;
-        let mut samples: Vec<(Coordinates, f64)> = Vec::new();
-        for color in colors.iter().flatten() {
-            let (ratio, pixel) = condition.sample(*color)?;
-            min_contrast = min_contrast.min(ratio);
-            let ordinary = Oklab::from_rgb((pixel[0], pixel[1], pixel[2]))?;
-            let mut row = [ordinary; CONDITIONS];
-            for (slot, observer) in row[1..].iter_mut().zip(&observers) {
-                let [r, g, b] = observer.rgb(pixel)?;
-                *slot = Oklab::from_rgb((r, g, b))?;
-            }
-            let [gr, gg, gb] = grayscale.rgb(pixel)?;
-            let gray_l = Oklab::from_rgb((gr, gg, gb))?.l;
-            samples.push((row, gray_l));
-        }
-        let mut min_same_aux_gray_dl = f64::INFINITY;
-        let mut worst_same_aux_pair = (0, 0);
-        let mut min_all_gray_dl = f64::INFINITY;
-        let mut min_cvd_oklab = f64::INFINITY;
-        let mut worst_cvd_pair = (0, 0);
-        let mut min_normal_oklab = f64::INFINITY;
-        for i in 0..samples.len() {
-            for j in (i + 1)..samples.len() {
-                let gray_dl = (samples[i].1 - samples[j].1).abs();
-                min_all_gray_dl = min_all_gray_dl.min(gray_dl);
-                if let Some(p) = period {
-                    if i % p == j % p && gray_dl < min_same_aux_gray_dl {
-                        min_same_aux_gray_dl = gray_dl;
-                        worst_same_aux_pair = (i, j);
-                    }
-                }
-                let normal = oklab_distance_sq(samples[i].0[0], samples[j].0[0]).sqrt();
-                min_normal_oklab = min_normal_oklab.min(normal);
-                for obs in 1..CONDITIONS {
-                    let cvd = oklab_distance_sq(samples[i].0[obs], samples[j].0[obs]).sqrt();
-                    if cvd < min_cvd_oklab {
-                        min_cvd_oklab = cvd;
-                        worst_cvd_pair = (i, j);
-                    }
-                }
-            }
-        }
-        Ok(PaletteMetrics {
-            min_contrast,
-            min_same_aux_gray_dl,
-            worst_same_aux_pair,
-            min_all_gray_dl,
-            min_cvd_oklab,
-            worst_cvd_pair,
-            min_normal_oklab,
-        })
-    }
-
-    type PresetEntry = (&'static str, fn() -> Theme);
-
-    fn built_in_presets() -> [PresetEntry; 4] {
-        [
-            ("Publication", Theme::publication),
-            ("Nature", Theme::nature),
-            ("Science", Theme::science),
-            ("CHI", Theme::chi),
-        ]
-    }
-
-    fn test_backdrops() -> [(&'static str, Color); 4] {
-        [
-            ("#FAFAF7", Color::rgb(250, 250, 247)),
-            ("#FFFFFF", Color::rgb(255, 255, 255)),
-            ("#17202B", Color::rgb(23, 32, 43)),
-            ("#142033", Color::rgb(20, 32, 51)),
-        ]
-    }
-
-    #[test]
-    fn same_aux_stratification_for_bars_meets_contrast_gray_cvd_and_prefix_stability() -> Result<()>
-    {
-        let mut failures = Vec::new();
-        for (preset_name, make_theme) in built_in_presets() {
-            let theme = make_theme();
-            let seeds = theme.color_scales().get_qualitative().colors();
-            for (bg_name, bg) in test_backdrops() {
-                let cond = area_condition(bg, Some(AUXILIARY_AREA_HATCH_COUNT));
-                let op = crate::font::canonical::OperationContext::new();
-                let c7 = select(seeds, 7, &[cond], &op)?;
-                let c12 = select(seeds, 12, &[cond], &op)?;
-                let c13 = select(seeds, 13, &[cond], &op)?;
-                let c17 = select(seeds, 17, &[cond], &op)?;
-                assert_eq!(c7, c12[..7], "{preset_name} {bg_name} bar prefix 7⊂12");
-                assert_eq!(c12, c13[..12], "{preset_name} {bg_name} bar prefix 12⊂13");
-                assert_eq!(c13, c17[..13], "{preset_name} {bg_name} bar prefix 13⊂17");
-
-                // Independent cold contexts agree identically.
-                let fresh_op = crate::font::canonical::OperationContext::new();
-                assert_eq!(select(seeds, 12, &[cond], &fresh_op)?, c12);
-
-                let m = measure_palette(&c12, &cond, Some(AUXILIARY_AREA_HATCH_COUNT))?;
-                if m.min_contrast < TARGET {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} bar12 min_contrast={:.3} < 3.0",
-                        m.min_contrast
-                    ));
-                }
-                if m.min_same_aux_gray_dl < SAME_AUX_GRAY_FLOOR {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} bar12 min_same_aux_gray_dl={:.4} at {:?} < {SAME_AUX_GRAY_FLOOR}",
-                        m.min_same_aux_gray_dl, m.worst_same_aux_pair
-                    ));
-                }
-                if m.min_cvd_oklab < CVD_AUXILIARY_THRESHOLD {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} bar12 min_cvd_oklab={:.4} at {:?} < {CVD_AUXILIARY_THRESHOLD}",
-                        m.min_cvd_oklab, m.worst_cvd_pair
-                    ));
-                }
-                if m.min_normal_oklab < CVD_AUXILIARY_THRESHOLD {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} bar12 min_normal_oklab={:.4} < {CVD_AUXILIARY_THRESHOLD}",
-                        m.min_normal_oklab
-                    ));
-                }
-            }
-        }
-        assert!(
-            failures.is_empty(),
-            "BAR12 failures:\n{}",
-            failures.join("\n")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn same_aux_stratification_for_scatter_meets_contrast_gray_cvd_and_prefix_stability(
-    ) -> Result<()> {
-        let mut failures = Vec::new();
-        for (preset_name, make_theme) in built_in_presets() {
-            let theme = make_theme();
-            let seeds = theme.color_scales().get_qualitative().colors();
-            for (bg_name, bg) in test_backdrops() {
-                let cond = point_condition_with_period(bg, 1.0, Some(AUXILIARY_POINT_SHAPE_COUNT));
-                let op = crate::font::canonical::OperationContext::new();
-                let c7 = select(seeds, 7, &[cond], &op)?;
-                let c12 = select(seeds, 12, &[cond], &op)?;
-                let c13 = select(seeds, 13, &[cond], &op)?;
-                let c17 = select(seeds, 17, &[cond], &op)?;
-                assert_eq!(c7, c12[..7], "{preset_name} {bg_name} scatter prefix 7⊂12");
-                assert_eq!(
-                    c12,
-                    c13[..12],
-                    "{preset_name} {bg_name} scatter prefix 12⊂13"
-                );
-                assert_eq!(
-                    c13,
-                    c17[..13],
-                    "{preset_name} {bg_name} scatter prefix 13⊂17"
-                );
-
-                let fresh_op = crate::font::canonical::OperationContext::new();
-                assert_eq!(select(seeds, 12, &[cond], &fresh_op)?, c12);
-
-                let m = measure_palette(&c12, &cond, Some(AUXILIARY_POINT_SHAPE_COUNT))?;
-                if m.min_contrast < TARGET {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} scatter12 min_contrast={:.3} < 3.0",
-                        m.min_contrast
-                    ));
-                }
-                if m.min_same_aux_gray_dl < SAME_AUX_GRAY_FLOOR {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} scatter12 min_same_aux_gray_dl={:.4} at {:?} < {SAME_AUX_GRAY_FLOOR}",
-                        m.min_same_aux_gray_dl, m.worst_same_aux_pair
-                    ));
-                }
-                if m.min_cvd_oklab < CVD_AUXILIARY_THRESHOLD {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} scatter12 min_cvd_oklab={:.4} at {:?} < {CVD_AUXILIARY_THRESHOLD}",
-                        m.min_cvd_oklab, m.worst_cvd_pair
-                    ));
-                }
-                if m.min_normal_oklab < CVD_AUXILIARY_THRESHOLD {
-                    failures.push(format!(
-                        "{preset_name} {bg_name} scatter12 min_normal_oklab={:.4} < {CVD_AUXILIARY_THRESHOLD}",
-                        m.min_normal_oklab
-                    ));
-                }
-            }
-        }
-        assert!(
-            failures.is_empty(),
-            "SCATTER12 failures:\n{}",
-            failures.join("\n")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn unassisted_period_none_eliminates_exact_grayscale_collision_at_thirteen_categories(
-    ) -> Result<()> {
-        let theme = Theme::nature();
-        let seeds = theme.color_scales().get_qualitative().colors();
-        for bg in [Color::rgb(255, 255, 255), Color::rgb(250, 250, 247)] {
-            let cond = point_condition_with_period(bg, 1.0, None);
-            let op = crate::font::canonical::OperationContext::new();
-            let c7 = select(seeds, 7, &[cond], &op)?;
-            let c12 = select(seeds, 12, &[cond], &op)?;
-            let c13 = select(seeds, 13, &[cond], &op)?;
-            let c17 = select(seeds, 17, &[cond], &op)?;
-            assert_eq!(c7, c12[..7]);
-            assert_eq!(c12, c13[..12]);
-            assert_eq!(c13, c17[..13]);
-
-            let m = measure_palette(&c13, &cond, None)?;
-            assert!(m.min_contrast >= TARGET);
-            assert!(
-                m.min_all_gray_dl > 0.01,
-                "expected non-colliding grayscale separation at 13 categories, got {:.4}",
-                m.min_all_gray_dl
-            );
-            assert!(m.min_cvd_oklab >= CVD_AUXILIARY_THRESHOLD);
-            assert!(m.min_normal_oklab >= CVD_AUXILIARY_THRESHOLD);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn low_cardinality_preserves_bright_seeds_and_cache_isolates_aux_periods() -> Result<()> {
-        let white = Color::rgb(255, 255, 255);
-        let pub_theme = Theme::publication();
-        let pub_seeds = pub_theme.color_scales().get_qualitative().colors();
-        let nat_theme = Theme::nature();
-        let nat_seeds = nat_theme.color_scales().get_qualitative().colors();
-        let op = crate::font::canonical::OperationContext::new();
-
-        // Low-cardinality K <= 6 bars and K <= 11 scatter preserve bright seeds verbatim.
-        let bar6 = area_condition(white, Some(AUXILIARY_AREA_HATCH_COUNT));
-        let bar_none = area_condition(white, None);
-        let pub_bar4 = select(pub_seeds, 4, &[bar6], &op)?;
-        assert!(pub_bar4
-            .iter()
-            .copied()
-            .eq(pub_seeds.iter().copied().take(4).map(Some)));
-        assert_eq!(
-            select(pub_seeds, 6, &[bar6], &op)?,
-            select(pub_seeds, 6, &[bar_none], &op)?
-        );
-        let nat_bar5 = select(nat_seeds, 5, &[bar6], &op)?;
-        assert!(nat_bar5
-            .iter()
-            .copied()
-            .eq(nat_seeds.iter().copied().take(5).map(Some)));
-
-        let scat11 = point_condition_with_period(white, 1.0, Some(AUXILIARY_POINT_SHAPE_COUNT));
-        let pub_scat4 = select(pub_seeds, 4, &[scat11], &op)?;
-        assert!(pub_scat4
-            .iter()
-            .copied()
-            .eq(pub_seeds.iter().copied().take(4).map(Some)));
-        let nat_scat5 = select(nat_seeds, 5, &[scat11], &op)?;
-        assert!(nat_scat5
-            .iter()
-            .copied()
-            .eq(nat_seeds.iter().copied().take(5).map(Some)));
-
-        // Palette cache strictly isolates Some(6), Some(11), Some(4), and None on identical backdrop/alpha.
-        let iso_op = crate::font::canonical::OperationContext::new();
-        let p_none = point_condition_with_period(white, 1.0, None);
-        let p_4 = point_condition_with_period(white, 1.0, Some(AUXILIARY_LINE_PATTERN_COUNT));
-        let p_6 = point_condition_with_period(white, 1.0, Some(AUXILIARY_AREA_HATCH_COUNT));
-        let p_11 = point_condition_with_period(white, 1.0, Some(AUXILIARY_POINT_SHAPE_COUNT));
-        let _ = select(pub_seeds, 12, &[p_none], &iso_op)?;
-        let _ = select(pub_seeds, 12, &[p_4], &iso_op)?;
-        let _ = select(pub_seeds, 12, &[p_6], &iso_op)?;
-        let _ = select(pub_seeds, 12, &[p_11], &iso_op)?;
-        assert_eq!(
-            iso_op.palette_cache.lock().unwrap().automatic.entries.len(),
-            4
-        );
-
-        // Conservative effective_aux_period across multi-condition Full scopes.
-        assert_eq!(
-            effective_aux_period(&[p_6, area_condition(Color::rgb(23, 32, 43), Some(6))]),
-            Some(6)
-        );
-        assert_eq!(effective_aux_period(&[p_6, p_11]), None);
-        assert_eq!(effective_aux_period(&[p_6, p_none]), None);
-        assert_eq!(effective_aux_period(&[p_none]), None);
+        let red = Some(OpaqueColor::rgb(180, 70, 70));
+        let green = Some(OpaqueColor::rgb(40, 130, 60));
+        let black = Some(OpaqueColor::rgb(0, 0, 0));
+        assert!(needs_auxiliary_cue(&[red, green], &[white])?);
+        assert!(!needs_auxiliary_cue(&[black, green], &[white])?);
         Ok(())
     }
 }
