@@ -4982,12 +4982,17 @@ owner_api! {
         position: Option<&crate::values::moves::PyPosition>,
     ) -> PyResult<()> {
         let declaration = position.map(|p| p.0.clone()).unwrap_or_default();
-        Self::update(slf, |native| {
-            map_kinds!(native, [Scatter, Histogram, Density], plot => plot.position(declaration))
+        let roots = match position {
+            Some(p) => callbacks::clone_live_roots(slf.py(), &p.1)?,
+            None => Vec::new(),
+        };
+        Self::update_callback(slf, |native| {
+            let edited = map_kinds!(native.clone(), [Scatter, Histogram, Density], plot => plot.position(declaration))?;
+            Ok((CallbackSlot::Position, roots, edited))
         })
     }
 
-    fn get_position(&self) -> PyResult<Option<crate::values::moves::PyPosition>> {
+    fn get_position(&self, py: Python<'_>) -> PyResult<Option<crate::values::moves::PyPosition>> {
         let native = native_snapshot(self.native.as_ref())?;
         let declared = match native.as_ref() {
             NativePlot::Scatter(config) => config.native.get_position(),
@@ -4995,7 +5000,8 @@ owner_api! {
             NativePlot::Density(config) => config.native.get_position(),
             _ => None,
         };
-        Ok(declared.cloned().map(crate::values::moves::PyPosition))
+        let roots = callbacks::clone_live_roots(py, self.roots.for_slot(&CallbackSlot::Position))?;
+        Ok(declared.cloned().map(|v| crate::values::moves::PyPosition(v, roots)))
     }
 
     fn connection(slf: &Bound<'_, Self>, connection: &Bound<'_, PyAny>) -> PyResult<()> {

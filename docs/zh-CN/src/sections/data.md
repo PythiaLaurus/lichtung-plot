@@ -199,6 +199,89 @@ let frame = plot.render_for_picking()?;
 位置内加入可复现的抖动；`jitter_fraction` 按所分宽度的比例指定半振幅，
 默认为 0.2。
 
+### 沿一个方向分开重叠观测而不移动另一测量
+
+四条观测的两个坐标都相同。蜂群式位置调整在投影后沿剂量轴将它们分开，
+同时保持每条观测的响应值和来源 ID 不变。`axis="y"` 沿纵向分开并保留
+剂量；Rust 使用 `Position::swarm().axis(PositionAxis::Y)`。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.plots import Position
+
+plot = lp.scatter(x=[10., 10., 10., 10.], y=[2., 2., 2., 2.])
+plot.source_rows([42, 17, 9, 31]).position(Position.swarm(axis="x"))
+frame = plot.render_for_picking()
+```
+
+```rust
+use lichtung_plot::{
+    data::SourceRows, plots::Position, NumericValues, Plot,
+};
+
+let plot = Plot::scatter(
+    NumericValues::new("dose", [10., 10., 10., 10.]),
+    NumericValues::new("response", [2., 2., 2., 2.]),
+)
+.source_rows(SourceRows::new([42, 17, 9, 31])?)
+.position(Position::swarm());
+let frame = plot.render_for_picking()?;
+```
+
+避碰使用投影后的实际点形半径和描边，并纳入逐观测的大小、形状、描边和路径
+效果覆盖。自动尺寸会在真实窗口与坐标轴投影下检查每个避碰步骤（包括对数、
+反向和转置坐标轴），使用映射的大小通道，并忽略该步骤锚点在面板外的观测。
+碰撞半径各 3 CSS px 的重合中心最终至少相距 6 CSS px。原本孤立的点保持原位；
+碰撞组需要时整体平移、绕开固定点，并在固定面板边缘完整点形跨度可容纳时向内
+展开。每个避碰步骤按包含先前位移的实际投影锚点判断窗内参与。标签、手动放置
+偏移与拾取采用同一次放置，命中仍报告原测量值、ID 和分组。固定面板放不下所需
+跨度时，渲染报告该面板及所需空间；请加宽图或更换位置策略，不能挤丢观测。
+
+当位移取决于同一面板的其他观测时，可用 `Position.function`。每次调用按输入
+顺序提供本板保留的标记。下面两条读数原坐标相同，按稳定 ID 的奇偶分居左右，
+相距 12 CSS px。调换输入行的顺序也能保持各自的位置。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.plots import Position
+
+def split_pair(context):
+    return [(-6 if item.source_rows[0] % 2 == 0 else 6, 0) for item in context.items]
+
+plot = lp.scatter(x=[1, 1], y=[2, 2]).source_rows([42, 17])
+plot.position(Position.function(split_pair, space="css_px"))
+frame = plot.render_for_picking()
+```
+
+```rust
+use lichtung_plot::{
+    data::SourceRows, plots::{Position, PositionSpace}, NumericValues, Plot,
+};
+
+let split = Position::function(PositionSpace::CssPx, |ctx| {
+    Ok(ctx.items().iter().map(|item| {
+        let dx = if item.source_rows()[0] % 2 == 0 { -6. } else { 6. };
+        (dx, 0.)
+    }).collect::<Vec<_>>())
+});
+let plot = Plot::scatter(
+    NumericValues::new("dose", [1., 1.]),
+    NumericValues::new("response", [2., 2.]),
+)
+.source_rows(SourceRows::new([42, 17])?)
+.position(split);
+let frame = plot.render_for_picking()?;
+```
+
+没有显式 ID 时请用 `slot`，此时 `source_rows` 为空。每项都提供原坐标
+`original`、组键 `group_key` 和当前锚点 `anchor`。在 `space="data"`
+（`PositionSpace::Data`）下，数值位移采用原单位，调整后的位置参与轴域训练。
+时间锚点给出相对精确原值经过的纳秒数；移动它时，用 `item.shift` 指定时长
+偏移。在 `css_px` 下，锚点从面板左上角向右、向下计量，`ink_radius` 包含描边。
+按顺序为每项返回一对有限位移，也可按任意顺序为每项返回一个带类型的 `shift`。
+视图仅在回调内有效。排版时可能试算多次投影；对同一输出重新编码会保留已确定
+的位置。完整配方无法存储函数。
+
 ### 样本、估计与给定几何
 
 - `BarInput::samples` 默认显示每个单元的算术均值，并给出确定性的 95% 百分位

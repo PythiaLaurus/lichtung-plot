@@ -1,6 +1,9 @@
 //! Prepare scientific displacements once per occurrence. CSS displacements
 //! stay separate until the final projection.
-use super::{dodge::Dodge, PositionKind, PositionOffset, Positions};
+use super::{
+    dodge::Dodge, Observations, Position, PositionKind, PositionOffset, PositionSpace, Positions,
+};
+use crate::data::source::push_source;
 use crate::{
     builder::PlotDescription,
     coordinates::AxisScale,
@@ -65,6 +68,26 @@ impl Shift {
     }
 }
 
+pub(super) fn source_columns(chart: &PlotDescription) -> Result<[DataColumn<'_>; 2]> {
+    // Slots belong to the declaration. Keep the other facets even when
+    // this panel's working columns were restricted for a unit conversion.
+    let original = match chart.payload.position_input.as_deref() {
+        Some(crate::input::PlotInput::Scatter { x, y }) => Some([x, y]),
+        _ => None,
+    };
+    let column = |axis: usize| -> Result<DataColumn<'_>> {
+        if let Some(values) = original {
+            PlotDescription::axis_column(values[axis])
+                .ok_or_else(|| Error::Data("expected a scatter coordinate".into()))
+        } else {
+            chart
+                .data_column([crate::data::X, crate::data::Y][axis])
+                .ok_or_else(|| Error::Data("expected a scatter coordinate".into()))
+        }
+    };
+    Ok([column(0)?, column(1)?])
+}
+
 struct Direction<'a, 'src, 'op> {
     chart: &'a PlotDescription,
     data: PlotData<'src, 'op>,
@@ -85,29 +108,48 @@ impl Direction<'_, '_, '_> {
             .ok_or_else(|| Error::Data("position needs a temporal axis".into()))
     }
 
-    fn source_columns(&self) -> Result<[DataColumn<'_>; 2]> {
-        // Slots belong to the declaration. Keep the other facets even when
-        // this panel's working columns were restricted for a unit conversion.
-        let original = match self.chart.payload.position_input.as_deref() {
-            Some(crate::input::PlotInput::Scatter { x, y }) => Some([x, y]),
-            _ => None,
-        };
-        let column = |axis: usize| -> Result<DataColumn<'_>> {
-            if let Some(values) = original {
-                PlotDescription::axis_column(values[axis])
-                    .ok_or_else(|| Error::Data("expected a scatter coordinate".into()))
-            } else {
-                self.data.column([crate::data::X, crate::data::Y][axis])
+    fn current(
+        &self,
+        original: &crate::coordinates::AxisValue,
+        first: f64,
+        value: f64,
+    ) -> Result<f64> {
+        if let crate::coordinates::AxisValue::Numeric(raw) = original {
+            if first.to_bits() == value.to_bits() {
+                return Ok(*raw);
             }
+            return self
+                .chart
+                .estimate_converter(self.logical)?
+                .map_or(Ok(value), |map| map.inverse()?.convert(value));
+        }
+        let unit = if matches!(self.column, DataColumn::Date(_)) {
+            86_400_000_000_000.0
+        } else {
+            1.
         };
-        Ok([column(0)?, column(1)?])
+        let divisor = signed_ratio(self.divisor()?.into(), 1_u32.into())?;
+        let elapsed = (value - first) * divisor * unit;
+        if !elapsed.is_finite() {
+            return Err(Error::Data("position elapsed time is not finite".into()));
+        }
+        Ok(elapsed)
+    }
+
+    fn to_display(&self, value: f64) -> Result<f64> {
+        if !value.is_finite() {
+            return Err(Error::Data("position produces a non-finite anchor".into()));
+        }
+        self.chart
+            .estimate_converter(self.logical)?
+            .map_or(Ok(value), |map| map.convert(value))
     }
 
     fn spacing(&mut self, scale: &AxisScale) -> Result<f64> {
         if let Some(step) = self.pitch {
             return Ok(step);
         }
-        let columns = self.source_columns()?;
+        let columns = source_columns(self.chart)?;
         let other = columns[1 - self.logical];
         let retained = |row: usize| {
             if self
@@ -223,31 +265,66 @@ impl Direction<'_, '_, '_> {
     }
 }
 
-struct Movement {
-    logical: usize,
-    physical: usize,
-    seed: Option<u64>,
-    shift: Shift,
-    dodge: Option<Dodge>,
+enum Movement {
+    Shift {
+        logical: usize,
+        physical: usize,
+        seed: Option<u64>,
+        shift: Shift,
+        dodge: Option<Dodge>,
+    },
+    // Capture the state before a screen operation, including any earlier
+    // screen offsets. A later data adjustment must not move this snapshot.
+    Project,
+}
+
+#[derive(Debug)]
+pub(crate) struct Placed {
+    pub(crate) anchor: Anchor,
+    pub(crate) stops: Vec<Anchor>,
+}
+
+impl Placed {
+    fn new(x: f64, y: f64) -> Self {
+        Self {
+            anchor: Anchor::new(x, y),
+            stops: Vec::new(),
+        }
+    }
 }
 
 pub(crate) struct Moves {
     steps: Vec<Movement>,
-    // Validate only the final scientific positions: an intermediate offset
-    // can be outside the projection domain and still end in a valid place.
+    // Only a panel-wide data function needs a buffer between steps.
+    prepared: Option<Vec<Placed>>,
     domains: [Option<(usize, AxisScale)>; 2],
 }
+
+type Row = (usize, f64, f64);
 
 impl Moves {
     pub(crate) fn new(
         positions: &Positions,
         chart: &PlotDescription,
         data: PlotData<'_, '_>,
-        rows: &[(usize, f64, f64)],
+        rows: &[Row],
     ) -> Result<Self> {
         let order = chart.payload.axis_order.pair([0, 1]);
-        let mut moves = Vec::new();
-        let mut domains = [None, None];
+        let mut moves = Self {
+            steps: Vec::new(),
+            prepared: None,
+            domains: [None, None],
+        };
+        let direction = |logical| -> Result<_> {
+            Ok(Direction {
+                chart,
+                data,
+                logical,
+                physical: order[logical],
+                column: data.column([crate::data::X, crate::data::Y][logical])?,
+                pitch: None,
+            })
+        };
         let mut directions = [None, None];
         for step in positions.steps() {
             crate::operation::check()?;
@@ -260,93 +337,181 @@ impl Moves {
             if step.kind == PositionKind::Identity {
                 continue;
             }
+            if step.projected() {
+                push_source(&mut moves.steps, Movement::Project)?;
+                continue;
+            }
+            if step.get_space() == Some(PositionSpace::Data) {
+                let mut axes = [direction(0)?, direction(1)?];
+                for dir in &axes {
+                    moves.validate_axis(dir);
+                }
+                moves.apply_function(step, &mut axes, rows)?;
+                continue;
+            }
             for (logical, offset) in step.effective_offsets().into_iter().enumerate() {
                 let Some(offset) = offset else { continue };
-                let physical = order[logical];
                 let axis = ["x", "y"][logical];
-                let direction = match &mut directions[logical] {
-                    Some(direction) => direction,
-                    slot @ None => slot.insert(Direction {
-                        chart,
-                        data,
-                        logical,
-                        physical,
-                        column: data.column([crate::data::X, crate::data::Y][logical])?,
-                        pitch: None,
-                    }),
+                let dir = match &mut directions[logical] {
+                    Some(dir) => dir,
+                    slot @ None => slot.insert(direction(logical)?),
                 };
-                let shift = direction
+                let shift = dir
                     .resolve(offset)
                     .map_err(|e| e.with_prefix(&format!("position {axis}")))?;
                 if !matches!(shift, Shift::Screen(_)) {
-                    let scale = &data.primary_input(physical).spec.scale;
-                    if !scale.is_linear() {
-                        domains[logical] = Some((physical, scale.clone()));
-                    }
+                    moves.validate_axis(dir);
                 }
-                crate::data::source::push_source(
-                    &mut moves,
-                    Movement {
+                let dodge = if step.dodges() {
+                    Some(Dodge::new(
+                        step,
+                        chart,
+                        data,
+                        source_columns(chart)?,
                         logical,
-                        physical,
+                        rows,
+                    )?)
+                } else {
+                    None
+                };
+                push_source(
+                    &mut moves.steps,
+                    Movement::Shift {
+                        logical,
+                        physical: dir.physical,
                         seed: step.get_seed(),
-                        dodge: if step.dodges() {
-                            Some(Dodge::new(
-                                step,
-                                chart,
-                                data,
-                                direction.source_columns()?,
-                                logical,
-                                rows,
-                            )?)
-                        } else {
-                            None
-                        },
+                        dodge,
                         shift,
                     },
                 )?;
             }
         }
-        Ok(Self {
-            steps: moves,
-            domains,
-        })
+        Ok(moves)
+    }
+
+    fn validate_axis(&mut self, dir: &Direction<'_, '_, '_>) {
+        let scale = &dir.data.primary_input(dir.physical).spec.scale;
+        if !scale.is_linear() {
+            self.domains[dir.logical] = Some((dir.physical, scale.clone()));
+        }
+    }
+
+    fn apply_function(
+        &mut self,
+        step: &Position,
+        axes: &mut [Direction<'_, '_, '_>; 2],
+        rows: &[Row],
+    ) -> Result<()> {
+        let data = axes[0].data;
+        let source = Observations::new(axes[0].chart)?;
+        let placed = match &mut self.prepared {
+            Some(p) => p,
+            slot @ None => slot.insert(collect_source(
+                rows.iter().map(|&(_, x, y)| Ok(Placed::new(x, y))),
+            )?),
+        };
+        let panel = data.source_facet_path().unwrap_or_default();
+        let items = collect_source(placed.iter_mut().zip(rows).map(|(point, &(row, x, y))| {
+            Self::advance(&self.steps, point, data, row)?;
+            let mut item = source.item(data.row_index(row), (x, y), None)?;
+            let mut anchor = [0.; 2];
+            for dir in axes.iter() {
+                anchor[dir.logical] = dir.current(
+                    &item.original()[dir.logical],
+                    [x, y][dir.physical],
+                    point.anchor.data[dir.physical],
+                )?;
+            }
+            item.anchor = (anchor[0], anchor[1]);
+            Ok(item)
+        }))?;
+        self.steps.clear();
+        let offsets = source.run(step, &items, &panel, None)?;
+        for ((point, item), pair) in placed.iter_mut().zip(&items).zip(offsets) {
+            crate::operation::check()?;
+            for (dir, offset) in axes.iter_mut().zip(pair) {
+                if matches!(offset, PositionOffset::Data(0.)) {
+                    continue;
+                }
+                let index = dir.logical;
+                let result = match offset {
+                    PositionOffset::Data(delta) => {
+                        let next = [item.anchor.0, item.anchor.1][index] + delta;
+                        dir.to_display(next)
+                            .map(|value| point.anchor.data[dir.physical] = value)
+                    }
+                    _ => dir
+                        .resolve(offset)
+                        .and_then(|shift| shift.apply(&mut point.anchor, dir.physical, 1.)),
+                };
+                result.map_err(|e| {
+                    e.with_prefix(&format!(
+                        "scatter position {} at slot {}",
+                        ["x", "y"][index],
+                        item.slot()
+                    ))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn advance(
+        steps: &[Movement],
+        point: &mut Placed,
+        data: PlotData<'_, '_>,
+        row: usize,
+    ) -> Result<()> {
+        for step in steps {
+            let Movement::Shift {
+                logical,
+                physical,
+                seed,
+                shift,
+                dodge,
+            } = step
+            else {
+                push_source(&mut point.stops, point.anchor)?;
+                continue;
+            };
+            let id = data.source_row(row);
+            let factor = seed.map_or(1., |seed| super::unit(id, seed, *logical) * 2. - 1.);
+            let factor = dodge
+                .as_ref()
+                .map_or(factor, |dodge| dodge.fraction(row, factor));
+            shift
+                .apply(&mut point.anchor, *physical, factor)
+                .map_err(|e| contextualize(data, row, *logical, e))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn place(
-        &self,
-        mut anchor: Anchor,
+        &mut self,
+        index: usize,
+        input: Row,
         data: PlotData<'_, '_>,
-        row: usize,
-    ) -> Result<Anchor> {
-        if self.steps.is_empty() {
-            return Ok(anchor);
-        }
-        let id = data.source_row(row);
-        let contextualize = |logical: usize, e: Error| {
-            let name = ["x", "y"][logical];
-            data.coordinate_error(row, [crate::data::X, crate::data::Y][logical], e)
-                .with_prefix(&format!("position {name} at source row {id}"))
+    ) -> Result<Placed> {
+        let (row, x, y) = input;
+        let mut point = match &mut self.prepared {
+            None => Placed::new(x, y),
+            Some(points) => std::mem::replace(&mut points[index], Placed::new(x, y)),
         };
-        for step in &self.steps {
-            let factor = step
-                .seed
-                .map_or(1., |seed| super::unit(id, seed, step.logical) * 2. - 1.);
-            let factor = step
-                .dodge
-                .as_ref()
-                .map_or(factor, |dodge| dodge.fraction(row, factor));
-            step.shift
-                .apply(&mut anchor, step.physical, factor)
-                .map_err(|e| contextualize(step.logical, e))?;
-        }
+        Self::advance(&self.steps, &mut point, data, row)?;
         for (logical, domain) in self.domains.iter().enumerate() {
             if let Some((physical, scale)) = domain {
                 scale
-                    .forward(anchor.data[*physical])
-                    .map_err(|e| contextualize(logical, e))?;
+                    .forward(point.anchor.data[*physical])
+                    .map_err(|e| contextualize(data, row, logical, e))?;
             }
         }
-        Ok(anchor)
+        Ok(point)
     }
+}
+
+fn contextualize(data: PlotData<'_, '_>, row: usize, logical: usize, e: Error) -> Error {
+    let name = ["x", "y"][logical];
+    let id = data.source_row(row);
+    data.coordinate_error(row, [crate::data::X, crate::data::Y][logical], e)
+        .with_prefix(&format!("position {name} at source row {id}"))
 }

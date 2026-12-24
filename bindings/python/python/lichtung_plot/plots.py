@@ -22,6 +22,9 @@ from ._native import (
     HistogramRugData,
     InteractionStyle,
     Position,
+    PositionContext,
+    PositionItem,
+    PositionPlacement,
     PositionOffset,
 )
 from ._owners import (
@@ -128,6 +131,9 @@ __all__ = [
     "Interaction",
     "InteractionStyle",
     "Position",
+    "PositionContext",
+    "PositionItem",
+    "PositionPlacement",
     "PositionOffset",
     "Line",
     "LinePath",

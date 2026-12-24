@@ -1918,8 +1918,8 @@ impl Drop for SharedPayload {
 }
 
 impl SharedPayload {
-    /// Capture before either column can be restricted to one facet. Only
-    /// relative slots need to inspect the original pairs across panels.
+    /// Capture before measurement filtering. Relative slots need the full
+    /// declaration; position callbacks need the original observations.
     pub(super) fn retain_slot_coordinates(&mut self) {
         if self.position_input.is_none() && self.position.needs_original_coordinates() {
             self.position_input = Some(Arc::clone(&self.input));

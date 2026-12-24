@@ -34,7 +34,10 @@ pub use matrix::regions::MatrixRegion;
 pub(crate) mod point_interval;
 pub(crate) mod point_labels;
 pub(crate) mod position;
-pub use position::{Position, PositionKind, PositionOffset, Positions};
+pub use position::{
+    Position, PositionAxis, PositionContext, PositionDeltas, PositionItem, PositionKind,
+    PositionOffset, PositionPlacement, PositionProjection, PositionSpace, Positions,
+};
 pub(crate) mod qq;
 pub use qq::ProbabilityPlotResult;
 pub(crate) mod regression;

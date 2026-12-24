@@ -221,6 +221,100 @@ group and hue gets a slot. `jitter_dodge` adds reproducible jitter
 within each slot; `jitter_fraction` sets its half-amplitude as a
 fraction of the slot width (default 0.2).
 
+### Separate overlapping observations without moving the other measurement
+
+Four observations share both coordinates. A swarm step spreads them along
+the dose axis after projection, keeping every response value and source ID
+unchanged. `axis="y"` spreads vertically while preserving dose; in Rust
+use `Position::swarm().axis(PositionAxis::Y)`.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.plots import Position
+
+plot = lp.scatter(x=[10., 10., 10., 10.], y=[2., 2., 2., 2.])
+plot.source_rows([42, 17, 9, 31]).position(Position.swarm(axis="x"))
+frame = plot.render_for_picking()
+```
+
+```rust
+use lichtung_plot::{
+    data::SourceRows, plots::Position, NumericValues, Plot,
+};
+
+let plot = Plot::scatter(
+    NumericValues::new("dose", [10., 10., 10., 10.]),
+    NumericValues::new("response", [2., 2., 2., 2.]),
+)
+.source_rows(SourceRows::new([42, 17, 9, 31])?)
+.position(Position::swarm());
+let frame = plot.render_for_picking()?;
+```
+
+Points use their actual projected glyph radius and stroke, including
+per-observation size, shape, outline and path-effect overrides. Automatic
+sizing projects every swarm stop through the configured window and axes
+(including log, reversed and transposed axes), accounts for the mapped size
+channel and ignores observations outside that stop's panel. Coincident
+centers with collision radius 3 CSS px end at least 6 CSS px apart. Initially
+isolated points stay fixed; colliding groups translate as a whole when needed,
+arrange around fixed points and spread inward at a fixed panel edge when the
+full glyph span fits. Each swarm stop uses its own projected anchor, including
+earlier displacements, to decide window participation. Labels, manual
+placement offsets and picking follow the same placement while hits report
+the original measurement, ID and group. If a fixed panel cannot fit the
+packed span, rendering reports that panel and its required space; widen the
+plot or choose another position policy instead of losing observations.
+
+For a displacement that depends on other observations, use
+`Position.function`. Each call sees the retained marks of one panel in
+input order. This example separates two readings with the same coordinates
+by 12 CSS px, using stable IDs so sorting the rows keeps each side fixed.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.plots import Position
+
+def split_pair(context):
+    return [(-6 if item.source_rows[0] % 2 == 0 else 6, 0) for item in context.items]
+
+plot = lp.scatter(x=[1, 1], y=[2, 2]).source_rows([42, 17])
+plot.position(Position.function(split_pair, space="css_px"))
+frame = plot.render_for_picking()
+```
+
+```rust
+use lichtung_plot::{
+    data::SourceRows, plots::{Position, PositionSpace}, NumericValues, Plot,
+};
+
+let split = Position::function(PositionSpace::CssPx, |ctx| {
+    Ok(ctx.items().iter().map(|item| {
+        let dx = if item.source_rows()[0] % 2 == 0 { -6. } else { 6. };
+        (dx, 0.)
+    }).collect::<Vec<_>>())
+});
+let plot = Plot::scatter(
+    NumericValues::new("dose", [1., 1.]),
+    NumericValues::new("response", [2., 2.]),
+)
+.source_rows(SourceRows::new([42, 17])?)
+.position(split);
+let frame = plot.render_for_picking()?;
+```
+
+Without explicit IDs, use `slot`; `source_rows` is empty. Each item
+provides its `original` coordinates, `group_key` and current `anchor`.
+For `space="data"` (`PositionSpace::Data`), numeric offsets use the
+original units and affect axis training. A time anchor reports elapsed
+nanoseconds from the exact original value. Use `item.shift` with a
+duration offset to move it. For `css_px`, anchors are measured right and
+down from the panel's upper left; `ink_radius` includes the stroke.
+The callback must return one finite pair per item in order, or one typed
+`shift` per item in any order. Use the views only inside the callback.
+Layout can request several projections; encoding the same output again
+keeps the displayed positions. Full recipes cannot store a function.
+
 ### Samples, estimates and supplied geometry
 
 - `BarInput::samples` displays each cell's arithmetic mean with a deterministic

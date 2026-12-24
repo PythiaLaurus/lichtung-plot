@@ -379,6 +379,26 @@ Pass a `Quantity` for a position in a different unit. For example,
 `copy_with(value=Quantity(1.5, "cm"))` sets both fields. Use
 `DataCoordinate.numeric(15)` for a new, unqualified coordinate.
 
+### Place scatter points with a function
+
+Import `Position` and `PositionOffset` from `lichtung_plot.plots`. Use
+`plot.position(Position.function(f, space="data"))` to move anchors in the
+input units before training the axes, or `space="css_px"` to move them
+after projection. For example, `lambda c: [(m.anchor[0], 0) for m in c.items]`
+doubles each current numeric x coordinate in data space. `m.original` stays
+unchanged. Compose with `.then(...)`; on an individual step, `get_function()`
+returns the original callable.
+
+`PositionContext.items` follows the panel's input order. Each item exposes
+`slot`, `source_rows`, `group_key`, `original`, `anchor` and `ink_radius`.
+Inspect `context.ranges` and `context.units`; screen callbacks also have
+`panel_size` and `project(x, y)` in panel-local CSS pixels, positive right
+and down. Return one `(dx, dy)` per item or use `item.shift` to address
+items by slot. For example, on a time x axis with a numeric y axis, use
+`item.shift(PositionOffset.duration(delta), PositionOffset.data(0))`.
+Keep the views within the call. Export the rendered output to share a plot
+that uses a function; a full TOML recipe cannot store executable code.
+
 ### Label individual points
 
 Scatter `labels_at(values, *, layout=None, color=None, alpha=None, syntax=None,

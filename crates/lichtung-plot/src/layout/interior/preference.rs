@@ -399,8 +399,27 @@ pub(crate) fn mark_preference(
     };
     let em = theme.typography.axes.tick_label.font_size;
     let mark_pitch = em.max(primary_ink);
-    let density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
-    let width = hard.0.max(continuous_width(theme)?).max(density_side);
+    let mut density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
+    let mut width = hard.0.max(continuous_width(theme)?).max(density_side);
+    let swarm_extent = if plot.kind() == PlotKind::Scatter {
+        let F::Scatter(marks) = panel(registered, "Scatter")? else {
+            return Err(Error::Render(
+                "Scatter mark preference lacks preparation".into(),
+            ));
+        };
+        let initial_height = (0.75 * width).max(hard.1).max(density_side);
+        marks.swarm_preferred_extent(occurrence, plot, theme, [width, initial_height])?
+    } else {
+        [None, None]
+    };
+    let swarm_margin = 2.0 * em + 32.0;
+    if let Some(required) = swarm_extent[0] {
+        width = width.max(required + swarm_margin);
+    }
+    if let Some(required) = swarm_extent[1] {
+        density_side = density_side.max(required + swarm_margin);
+        width = width.max(density_side);
+    }
     let width_quanta = crate::layout::kernel::ceil_spatial_quanta(width)?;
     let height_quanta = ((i128::from(width_quanta) * 3 + 3) / 4)
         .max(i128::from(crate::layout::kernel::ceil_spatial_quanta(

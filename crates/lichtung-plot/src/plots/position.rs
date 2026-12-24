@@ -2,6 +2,12 @@
 //! member selection remain in the original coordinate domain.
 
 mod dodge;
+mod function;
+pub(crate) use function::Observations;
+pub use function::{
+    PositionContext, PositionDeltas, PositionItem, PositionPlacement, PositionProjection,
+    PositionSpace,
+};
 mod prepare;
 pub(crate) mod stack;
 pub(crate) use prepare::{Anchor, Moves};
@@ -54,6 +60,39 @@ pub enum PositionKind {
     Stack,
     /// Divide each stacked contribution by the total at its own anchor.
     Fill,
+    /// Avoid collisions between the panel's projected glyphs along one axis.
+    Swarm,
+    /// A caller-supplied displacement for each prepared item.
+    Function,
+}
+
+/// Logical primary axis moved by a swarm placement step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PositionAxis {
+    /// Displace along logical x while retaining the y measurement.
+    X,
+    /// Displace along logical y while retaining the x measurement.
+    Y,
+}
+
+impl PositionAxis {
+    /// Zero-based logical axis index.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::X => 0,
+            Self::Y => 1,
+        }
+    }
+
+    /// Canonical lowercase axis spelling used by recipes and bindings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Y => "y",
+        }
+    }
 }
 
 /// One reusable position adjustment, applied after statistical computation.
@@ -69,6 +108,8 @@ pub struct Position {
     by: Option<DistributionDimensions>,
     compact: bool,
     jitter_fraction: Option<f64>,
+    axis: Option<PositionAxis>,
+    function: Option<function::Function>,
 }
 
 impl Position {
@@ -82,6 +123,8 @@ impl Position {
             by: None,
             compact: false,
             jitter_fraction: None,
+            axis: None,
+            function: None,
         }
     }
 
@@ -140,6 +183,30 @@ impl Position {
             jitter_fraction: Some(0.2),
             ..Self::identity()
         }
+    }
+
+    /// Avoid collisions between the panel's projected glyphs. The default
+    /// displaces along logical x while preserving the y measurement.
+    #[must_use]
+    pub fn swarm() -> Self {
+        Self {
+            kind: PositionKind::Swarm,
+            axis: Some(PositionAxis::X),
+            ..Self::identity()
+        }
+    }
+
+    /// Choose the logical axis displaced by [`Self::swarm`].
+    #[must_use]
+    pub fn axis(mut self, axis: PositionAxis) -> Self {
+        self.axis = Some(axis);
+        self
+    }
+
+    /// Logical axis selected for a swarm step, or `None` for other steps.
+    #[must_use]
+    pub const fn get_axis(&self) -> Option<PositionAxis> {
+        self.axis
     }
 
     /// Select the bound grouping roles or variable names that own slots.
@@ -247,6 +314,26 @@ impl Position {
 
     /// Validate the declaration independently of the receiving axes.
     pub fn validate(&self) -> Result<()> {
+        if self.kind == PositionKind::Function && self.offsets != [None; 2] {
+            return Err(Error::Data(
+                "a position function supplies its own offsets".into(),
+            ));
+        }
+        if self.kind == PositionKind::Swarm {
+            if self.offsets != [None; 2]
+                || self.seed != 0
+                || self.by.is_some()
+                || self.compact
+                || self.jitter_fraction.is_some()
+                || self.axis.is_none()
+            {
+                return Err(Error::Data("swarm position only accepts an axis".into()));
+            }
+            return Ok(());
+        }
+        if self.axis.is_some() {
+            return Err(Error::Data("axis requires a swarm position".into()));
+        }
         if matches!(
             self.kind,
             PositionKind::Identity | PositionKind::Stack | PositionKind::Fill
@@ -307,6 +394,10 @@ impl Position {
         Ok(())
     }
 
+    pub(crate) fn projected(&self) -> bool {
+        self.kind == PositionKind::Swarm || self.get_space() == Some(PositionSpace::CssPx)
+    }
+
     fn effective_offsets(&self) -> [Option<PositionOffset>; 2] {
         if self.offsets == [None; 2] && self.kind == PositionKind::Jitter {
             [Some(PositionOffset::Slot(0.2)), None]
@@ -330,7 +421,8 @@ impl Positions {
 
     pub(crate) fn needs_original_coordinates(&self) -> bool {
         self.steps().iter().any(|step| {
-            step.dodges()
+            step.function.is_some()
+                || step.dodges()
                 || step
                     .effective_offsets()
                     .iter()

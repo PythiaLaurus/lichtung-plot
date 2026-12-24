@@ -17,6 +17,7 @@ mod interpreter;
 mod operation;
 mod panel;
 pub(crate) use panel::{draw_batch, panel_function};
+pub(crate) mod position;
 pub(crate) mod sample;
 mod scope;
 pub(crate) use scope::{with_device_writer, ContextKey};
@@ -951,6 +952,7 @@ pub(crate) fn legend_build_function(
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
     sample::register(module)?;
+    position::register(module)?;
     component::register(module)?;
     context::register(module)
 }

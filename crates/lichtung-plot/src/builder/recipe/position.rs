@@ -2,7 +2,7 @@
 use super::population::{decode_dimensions, dimension_schema, encode_dimensions};
 use crate::{
     data::Duration,
-    plots::{Position, PositionKind, PositionOffset, Positions},
+    plots::{Position, PositionAxis, PositionKind, PositionOffset, Positions},
     recipe::{
         codec::{field, invalid, table, try_array, Codec, Encode, TryEncode, Writer},
         schema::{self as grammar, Schema},
@@ -77,8 +77,17 @@ impl TryEncode for Position {
             PositionKind::Nudge => "nudge",
             PositionKind::Dodge => "dodge",
             PositionKind::JitterDodge => "jitter_dodge",
+            PositionKind::Swarm => "swarm",
+            PositionKind::Function => {
+                return Err(invalid(
+                    "a position function cannot be exported to a full recipe",
+                ))
+            }
         };
         t.insert("kind", Value::from(kind));
+        if let Some(axis) = self.get_axis() {
+            t.insert("axis", Value::from(axis.as_str()));
+        }
         if let Some(by) = self.get_by() {
             t.insert("by", encode_dimensions(by));
         }
@@ -128,6 +137,13 @@ impl Codec for Position {
             grammar::object([("kind", grammar::literal("identity"))], &["kind"]),
             grammar::object([("kind", grammar::literal("stack"))], &["kind"]),
             grammar::object([("kind", grammar::literal("fill"))], &["kind"]),
+            grammar::object(
+                [
+                    ("kind", grammar::literal("swarm")),
+                    ("axis", grammar::choices(&["x", "y"])),
+                ],
+                &["kind"],
+            ),
             dodge("dodge", false),
             dodge("jitter_dodge", true),
             grammar::object(
@@ -156,7 +172,16 @@ impl Codec for Position {
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = table(
             item,
-            &["kind", "x", "y", "seed", "by", "compact", "jitter_fraction"],
+            &[
+                "kind",
+                "x",
+                "y",
+                "seed",
+                "by",
+                "compact",
+                "jitter_fraction",
+                "axis",
+            ],
         )?;
         let mut step = match field::<String>(fields, "kind", None)?.as_str() {
             "identity" => Self::identity(),
@@ -166,8 +191,23 @@ impl Codec for Position {
             "jitter" => Self::jitter(),
             "dodge" => Self::dodge(),
             "jitter_dodge" => Self::jitter_dodge(),
+            "swarm" => Self::swarm(),
             _ => return Err(invalid("unknown position kind")),
         };
+        if let Some(axis) = fields.get("axis") {
+            if step.kind() != PositionKind::Swarm {
+                return Err(invalid("only swarm accepts an axis"));
+            }
+            let axis = axis
+                .as_str()
+                .ok_or_else(|| invalid("swarm axis must be 'x' or 'y'"))?;
+            let axis = match axis {
+                "x" => PositionAxis::X,
+                "y" => PositionAxis::Y,
+                _ => return Err(invalid("swarm axis must be 'x' or 'y'")),
+            };
+            step = step.axis(axis);
+        }
         if matches!(step.kind(), PositionKind::Dodge | PositionKind::JitterDodge) {
             if let Some(by) = fields.get("by") {
                 step = step.by(decode_dimensions(by)?)?;

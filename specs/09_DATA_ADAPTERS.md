@@ -321,13 +321,67 @@ moves by `s * ((i + 0.5) / n - 0.5)`. `jitter_dodge` adds
 as `jitter`; `jitter_fraction` defaults to 0.2 and must lie in [0, 0.5].
 Neither grouping nor the axis chosen for placement changes drawing order.
 
+`swarm()` displaces colliding observations after projection in each
+panel. `axis` selects the logical x or y displacement (default `"x"`);
+the other measured coordinate is preserved exactly and nearby continuous
+anchors are not merged. Actual per-observation glyph ink, radius, stroke,
+manual size, shape or outline overrides and visible path effects determine
+each collision extent. Automatic sizing evaluates every swarm stop through
+the configured panel window and projection, including logarithmic, reversed
+and transposed axes, using the same effective radii and mapped size channel;
+observations whose current stop anchor lies outside the panel do not
+participate. Two coincident centers with collision radius 3 CSS px finish at
+least 6 CSS px apart. Placement uses deterministic stable-identity ordered
+tangent offsets in spatial quanta, sharing the Beeswarm tangent packer.
+Initially isolated observations stay fixed at their projected centers;
+colliding groups translate as a whole when needed, arrange around fixed
+observations and pack inward at a panel edge when their full glyph span fits.
+Each swarm stop decides window participation from its actual projected
+anchor, including earlier displacements, so observations outside that stop's
+panel stay untouched at that step. Original measurements, stable IDs,
+sources and group keys remain unchanged; labels, manual placement offsets and
+picking use the same final placement. If a fixed panel cannot contain the
+required packed span, report that panel and the required and available CSS
+pixels instead of dropping or clamping observations.
+
+Scatter `Position::function(PositionSpace, callback)` and Python
+`Position.function(callback, space=...)` operate on a nonempty panel at a
+single step. `PositionContext` supplies the panel, original units, current
+anchor ranges, and items in original input order even when painting by hue.
+Each `PositionItem` supplies its original input slot, explicit source rows
+(empty for a slot-only observation), full group key, exact original logical
+coordinates and current anchor. Changes to a position never rewrite these
+identities or the measurements returned by a hit.
+
+* `Data` (`"data"`) runs during scientific preparation. A numeric anchor is
+  in its original unit. On temporal axes the anchor is elapsed nanoseconds
+  relative to its exact original value. A nonzero displacement along such
+  an axis requires a typed duration. Final data anchors train the axes.
+* `CssPx` (`"css_px"`) runs on the current projection. Anchors and offsets
+  use CSS pixels, positive right and down, with anchors relative to the
+  panel's upper left corner. Items include a conservative ink radius.
+  `panel_size` and `project(x, y)` use that same frame on Python’s context
+  and Rust’s `PositionProjection`. Projection takes physical axis
+  coordinates in display units. Each screen
+  step observes preceding adjustments at that step's data coordinates.
+  A screen displacement follows the mark through subsequent data moves.
+
+Return one finite displacement pair per item in input order or one typed
+`item.shift(x, y)` per retained slot in any order. Reject mixed forms,
+missing, duplicate or foreign keys, incompatible spaces, nonfinite offsets
+and invalid resulting coordinates. A callback cannot add or delete marks.
+The context and item views expire on return. Another layout trial may
+invoke a projected callback again. Reissuing a frozen output does not
+invoke a callback. Full Recipe export rejects executable position steps.
+
 A Full Recipe stores `position` as an ordered array of steps with `kind`
-(`identity`, `jitter`, `nudge`, `dodge`, `jitter_dodge`, `stack` or `fill`).
+(`identity`, `jitter`, `nudge`, `dodge`, `jitter_dodge`, `swarm`, `stack` or `fill`).
 Histograms accept `identity`, one optional `stack` or `fill` and one optional
 subsequent `dodge`. Standalone Density accepts `identity` and at most one
 `stack` or `fill`. Scatter requires point positions. Dodged steps
 can include `by` and `compact`, and `jitter_dodge` can also set
-`jitter_fraction`. Each optional `x` or `y` has one of
+`jitter_fraction`. A `swarm` can set `axis` to `"x"` or `"y"`.
+Each optional `x` or `y` has one of
 `data`, `slot`, `duration_ns` or `px`. Durations and jitter seeds use
 decimal strings to preserve the full integer range. Recompute placements
 after rebinding. Style application preserves the receiver's positions.

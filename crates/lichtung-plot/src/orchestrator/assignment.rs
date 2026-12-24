@@ -523,6 +523,11 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
 }
 
 impl PlotRegistration<'_> {
+    pub(crate) fn initial_display_range(&self, side: usize) -> Result<(f64, f64), Error> {
+        let source = &self.axes.sources()[side];
+        Ok(self.initial_axis(source, side, false)?.extent.pair())
+    }
+
     fn initial_axis(
         &self,
         source: &crate::orchestrator::registration::PreparedAxisSource,

@@ -1078,4 +1078,4 @@ fn select_colorbar(
     guide.select(bounds?)
 }
 
-mod packing;
+pub(crate) mod packing;

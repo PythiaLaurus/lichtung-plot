@@ -44,11 +44,20 @@ pub(super) enum CallbackKind {
     Bandwidth,
     Kernel,
     HistogramBins,
+    Position,
 }
 
 pub(super) struct CallbackSite(String);
 
 impl CallbackSite {
+    pub(super) fn position(ctx: &core::plots::PositionContext<'_>) -> Self {
+        Self(format!(
+            "scatter primary position {:?} in panel {:?}",
+            ctx.space(),
+            ctx.panel()
+        ))
+    }
+
     pub(super) fn kernel(role: &str, x: f64) -> Self {
         Self(format!("kernel {role} at {x}"))
     }

@@ -1,7 +1,17 @@
 //! Ordered observation placement backed by the core's immutable declarations.
-use crate::{input::numeric_argument, native_error};
-use lichtung_plot::plots::{Position, PositionKind, PositionOffset, Positions};
-use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
+use crate::{
+    callbacks::{self, CallbackRoots},
+    input::numeric_argument,
+    native_error,
+};
+use lichtung_plot::plots::{
+    Position, PositionAxis, PositionKind, PositionOffset, PositionSpace, Positions,
+};
+use pyo3::{
+    exceptions::{PyTypeError, PyValueError},
+    prelude::*,
+    types::PyTuple,
+};
 
 use super::data::{temporal_duration, PyDuration};
 
@@ -13,7 +23,7 @@ use super::data::{temporal_duration, PyDuration};
     eq
 )]
 #[derive(Clone, PartialEq)]
-pub(crate) struct PyPositionOffset(PositionOffset);
+pub(crate) struct PyPositionOffset(pub(crate) PositionOffset);
 
 #[pymethods]
 impl PyPositionOffset {
@@ -65,15 +75,14 @@ fn offset(value: &Bound<'_, PyAny>) -> PyResult<PositionOffset> {
     numeric_argument(value).map(PositionOffset::Data)
 }
 
-#[pyclass(
-    name = "Position",
-    module = "lichtung_plot.plots",
-    frozen,
-    skip_from_py_object,
-    eq
-)]
-#[derive(Clone, PartialEq)]
-pub(crate) struct PyPosition(pub(crate) Positions);
+#[pyclass(name = "Position", module = "lichtung_plot.plots", weakref, eq)]
+pub(crate) struct PyPosition(pub(crate) Positions, pub(crate) CallbackRoots);
+
+impl PartialEq for PyPosition {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 impl PyPosition {
     fn new(
@@ -88,7 +97,7 @@ impl PyPosition {
             step = step.y(offset(v)?);
         }
         step.validate().map_err(native_error)?;
-        Ok(Self(step.into()))
+        Ok(Self(step.into(), Vec::new()))
     }
 
     fn grouped(
@@ -129,17 +138,17 @@ impl PyPosition {
 impl PyPosition {
     #[staticmethod]
     fn stack() -> Self {
-        Self(Position::stack().into())
+        Self(Position::stack().into(), Vec::new())
     }
 
     #[staticmethod]
     fn fill() -> Self {
-        Self(Position::fill().into())
+        Self(Position::fill().into(), Vec::new())
     }
 
     #[staticmethod]
     fn identity() -> Self {
-        Self(Position::identity().into())
+        Self(Position::identity().into(), Vec::new())
     }
 
     #[staticmethod]
@@ -164,6 +173,23 @@ impl PyPosition {
     #[pyo3(signature=(*,x=None,y=None))]
     fn nudge(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         Self::new(Position::nudge(), x, y)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(axis="x"))]
+    fn swarm(axis: &str) -> PyResult<Self> {
+        let axis = match axis {
+            "x" => PositionAxis::X,
+            "y" => PositionAxis::Y,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "position swarm axis must be 'x' or 'y', got {other:?}"
+                )))
+            }
+        };
+        let step = Position::swarm().axis(axis);
+        step.validate().map_err(native_error)?;
+        Ok(Self(step.into(), Vec::new()))
     }
 
     #[staticmethod]
@@ -195,23 +221,92 @@ impl PyPosition {
         Self::grouped(step, x, y, width, by, compact)
     }
 
-    fn then(&self, next: &Self) -> Self {
-        Self(
+    #[staticmethod]
+    #[pyo3(signature=(function, *, space))]
+    fn function(function: &Bound<'_, PyAny>, space: &str) -> PyResult<Self> {
+        let mode = match space {
+            "data" => PositionSpace::Data,
+            "css_px" => PositionSpace::CssPx,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "position space must be 'data' or 'css_px'",
+                ))
+            }
+        };
+        let (step, roots) = callbacks::position::function(mode, function)?;
+        Ok(Self(step.into(), roots))
+    }
+
+    #[getter]
+    fn space(&self) -> PyResult<Option<&'static str>> {
+        Ok(self
+            .single()?
+            .get_space()
+            .map(callbacks::position::space_name))
+    }
+
+    fn get_function(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        if self.single()?.kind() != PositionKind::Function {
+            return Ok(None);
+        }
+        let root = self.1.first().ok_or_else(|| {
+            pyo3::exceptions::PyRuntimeError::new_err("position callback is no longer active")
+        })?;
+        root.try_borrow(py)?.callable(py).map(Some)
+    }
+
+    fn then(&self, py: Python<'_>, next: &Self) -> PyResult<Self> {
+        let mut roots = callbacks::clone_live_roots(py, &self.1)?;
+        roots.extend(callbacks::clone_live_roots(py, &next.1)?);
+        Ok(Self(
             self.0
                 .steps()
                 .iter()
                 .chain(next.0.steps())
                 .cloned()
                 .collect(),
-        )
+            roots,
+        ))
     }
 
     #[getter]
     fn steps<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.0.steps().iter().map(|step| Self(step.clone().into())),
-        )
+        let mut roots = callbacks::clone_live_roots(py, &self.1)?.into_iter();
+        let mut steps = Vec::new();
+        steps
+            .try_reserve_exact(self.0.steps().len())
+            .map_err(|e| pyo3::exceptions::PyMemoryError::new_err(e.to_string()))?;
+        for step in self.0.steps() {
+            let owned = if step.kind() == PositionKind::Function {
+                vec![roots.next().ok_or_else(|| {
+                    pyo3::exceptions::PyRuntimeError::new_err(
+                        "position callback is no longer active",
+                    )
+                })?]
+            } else {
+                Vec::new()
+            };
+            steps.push(Self(step.clone().into(), owned));
+        }
+        PyTuple::new(py, steps)
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal takes PyVisit by value"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.1 {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let old = slf
+            .try_borrow_mut()
+            .ok()
+            .map(|mut p| std::mem::take(&mut p.1));
+        drop(old);
     }
 
     #[getter]
@@ -225,6 +320,8 @@ impl PyPosition {
                 PositionKind::Nudge => "nudge",
                 PositionKind::Dodge => "dodge",
                 PositionKind::JitterDodge => "jitter_dodge",
+                PositionKind::Swarm => "swarm",
+                PositionKind::Function => "function",
             },
             _ => "sequence",
         }
@@ -261,5 +358,10 @@ impl PyPosition {
     #[getter]
     fn seed(&self) -> PyResult<Option<u64>> {
         Ok(self.single()?.get_seed())
+    }
+
+    #[getter]
+    fn axis(&self) -> PyResult<Option<&'static str>> {
+        Ok(self.single()?.get_axis().map(PositionAxis::as_str))
     }
 }

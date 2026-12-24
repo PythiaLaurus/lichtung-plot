@@ -7482,7 +7482,7 @@ fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Pa
     }
 }
 
-fn build_marker_path_css(
+pub(crate) fn build_marker_path_css(
     shape: &PointShape,
     cx: f64,
     cy: f64,
