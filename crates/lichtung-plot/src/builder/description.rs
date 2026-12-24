@@ -1861,6 +1861,9 @@ pub(crate) struct SharedPayload {
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
     pub(crate) series_key: crate::elements::LayerKey,
+    pub(crate) position: crate::plots::Positions,
+    /// Original coordinate columns before operation-local measurement filtering.
+    pub(crate) position_input: Option<Arc<PlotInput>>,
     pub(crate) point_labels: Option<Arc<crate::elements::point_labels::BoundLabels>>,
     pub(crate) point_layers: Vec<PointLayer>,
     pub(crate) point_layer_slots: Vec<usize>,
@@ -1905,6 +1908,14 @@ impl Drop for SharedPayload {
 }
 
 impl SharedPayload {
+    /// Capture before either column can be restricted to one facet. Only
+    /// relative slots need to inspect the original pairs across panels.
+    pub(super) fn retain_slot_coordinates(&mut self) {
+        if self.position_input.is_none() && self.position.uses_slots() {
+            self.position_input = Some(Arc::clone(&self.input));
+        }
+    }
+
     fn inherit_primary_bindings(&mut self, src: &Self) {
         self.binding_revisions.clone_from(&src.binding_revisions);
         self.domain_revisions.clone_from(&src.domain_revisions);
@@ -2052,6 +2063,7 @@ impl PlotDescription {
         dst.waterfall_labels.clone_from(&src.waterfall_labels);
         dst.total_format.clone_from(&src.total_format);
         dst.series_key.clone_from(&src.series_key);
+        dst.position.clone_from(&src.position);
         dst.point_labels.clone_from(&src.point_labels);
         dst.primary_visible = src.primary_visible;
         dst.primary_child_ids.clone_from(&src.primary_child_ids);
@@ -2299,6 +2311,8 @@ impl PlotDescription {
                 waterfall_labels: None,
                 total_format: None,
                 series_key: crate::elements::LayerKey::Auto,
+                position: crate::plots::Positions::default(),
+                position_input: None,
                 point_labels: None,
                 point_layers: Vec::new(),
                 point_layer_slots: Vec::new(),

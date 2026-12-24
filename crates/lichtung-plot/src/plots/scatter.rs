@@ -11,6 +11,7 @@
 )]
 
 use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabel, PlacedLabels};
+use super::position::{Anchor, Moves};
 use crate::alpha::{
     marks::{point_ink, push_point, ObservationAlpha},
     AlphaTarget, AlphaUnitKind,
@@ -35,7 +36,7 @@ mod tests;
 #[derive(Debug)]
 pub(crate) struct PreparedScatter {
     groups: Vec<ScatterGroup>,
-    // Scientific extrema remain independent of marker visibility.
+    // Pre-projection anchor extrema, independent of marker visibility.
     ranges: [(f64, f64); 2],
 }
 
@@ -50,6 +51,7 @@ struct ScatterPoint {
     row: usize,
     x: f64,
     y: f64,
+    anchor: Anchor,
     alpha: ObservationAlpha,
 }
 
@@ -142,7 +144,14 @@ pub(crate) fn label_census(
     let mut rows = Vec::new();
     for point in marks.groups.iter().flat_map(|g| &g.points) {
         crate::operation::check()?;
-        if contains(point.x, point.y) {
+        // A screen offset can cross a fixed window in either direction.
+        // Eligibility (including visibility rules over the whole group)
+        // is only known at projection. The selected labels go through
+        // normal text admission in LabelGroup::measure there.
+        if point.anchor.screen.iter().any(|&d| d != 0.) {
+            return Ok(());
+        }
+        if contains(point.anchor.data[0], point.anchor.data[1]) {
             crate::render::backend::reserve_text_records(&mut rows, 1)?;
             rows.push((point.row, ()));
         }
@@ -209,10 +218,17 @@ impl PreparedScatter {
             return Err(Error::Data("scatter: no rows".into()));
         }
 
-        let ranges = [
-            crate::data::min_max(rows.iter().map(|(_, x, _)| *x), "scatter")?,
-            crate::data::min_max(rows.iter().map(|(_, _, y)| *y), "scatter")?,
-        ];
+        let moves = Moves::new(&chart.payload.position, chart, data)?;
+        let prepare = |(row, x, y)| -> crate::Result<ScatterPoint> {
+            let alpha = ObservationAlpha::resolve(data, &alpha, row)?;
+            Ok(ScatterPoint {
+                row: alpha.slot,
+                x,
+                y,
+                anchor: moves.place(Anchor::new(x, y), data, row)?,
+                alpha,
+            })
+        };
         let mut groups = Vec::new();
         if let Some(hue_col) = chart.hue_col() {
             let hues = crate::data::strict_strings(data, hue_col, "scatter")?;
@@ -231,12 +247,7 @@ impl PreparedScatter {
                 crate::data::source::reserve_source(&mut points, count)?;
 
                 for &(row, x, y) in rows.iter().filter(|(row, _, _)| hues[*row] == label) {
-                    points.push(ScatterPoint {
-                        row: data.row_index(row),
-                        x,
-                        y,
-                        alpha: ObservationAlpha::resolve(data, &alpha, row)?,
-                    });
+                    points.push(prepare((row, x, y))?);
                 }
                 groups.push(ScatterGroup {
                     label: Some(label),
@@ -247,19 +258,17 @@ impl PreparedScatter {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(ScatterGroup {
                 label: None,
-                points: crate::data::source::collect_source(rows.iter().map(|&(row, x, y)| {
-                    Ok(ScatterPoint {
-                        row: data.row_index(row),
-                        x,
-                        y,
-                        alpha: ObservationAlpha::resolve(data, &alpha, row)?,
-                    })
-                }))?,
+                points: crate::data::source::collect_source(rows.iter().copied().map(prepare))?,
             });
         }
         chart.validate_categorical_colors(
             groups.iter().filter_map(|group| group.label.as_deref()),
         )?;
+        let points = || groups.iter().flat_map(|group| &group.points);
+        let axis_range = |axis: usize| {
+            crate::data::min_max(points().map(|point| point.anchor.data[axis]), "scatter")
+        };
+        let ranges = [axis_range(0)?, axis_range(1)?];
         Ok((Self { groups, ranges }, ranges))
     }
 
@@ -613,15 +622,18 @@ impl PreparedScatter {
                 if projection
                     .x_breaks()
                     .iter()
-                    .any(|b| b.contains_open(point.x))
+                    .any(|b| b.contains_open(point.anchor.data[0]))
                     || projection
                         .y_breaks()
                         .iter()
-                        .any(|b| b.contains_open(point.y))
+                        .any(|b| b.contains_open(point.anchor.data[1]))
                 {
                     continue;
                 }
-                let (x, y) = projection.project(point.x, point.y);
+                let [dx, dy] = point.anchor.screen;
+                let [ax, ay] = point.anchor.data;
+                let (x, y) = projection.project(ax, ay);
+                let (x, y) = (x + dx, y - dy);
                 if !x.is_finite() || !y.is_finite() {
                     continue;
                 }
@@ -652,7 +664,7 @@ impl PreparedScatter {
                     Some(f64::from(base_style.radius))
                 };
                 // Marker and label visibility are independent. The label uses
-                // the original observation's projected center and resolved radius.
+                // the marker’s adjusted center and resolved radius.
                 if let Some(labels) = &chart.payload.point_labels {
                     let panel = projection.panel_box();
                     if labels.display.get(point.row).flatten().is_some()

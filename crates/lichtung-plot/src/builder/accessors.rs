@@ -785,7 +785,7 @@ impl PlotDescription {
         })
     }
 
-    fn axis_column(values: &AxisValues) -> Option<DataColumn<'_>> {
+    pub(crate) fn axis_column(values: &AxisValues) -> Option<DataColumn<'_>> {
         match values {
             AxisValues::Numeric(values) => Some(DataColumn::Numeric(values)),
             AxisValues::Category(values) => Some(DataColumn::Category(values)),

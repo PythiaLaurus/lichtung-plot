@@ -312,7 +312,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (
             kind == PlotKind::Scatter,
-            &["labels_at", "point_size_label"],
+            &["labels_at", "point_size_label", "position"],
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),

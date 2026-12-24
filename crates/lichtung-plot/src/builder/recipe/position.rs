@@ -1,0 +1,163 @@
+//! Each occurrence stores the ordered declaration, never the fitted offsets.
+use crate::{
+    data::Duration,
+    plots::{Position, PositionKind, PositionOffset, Positions},
+    recipe::{
+        codec::{field, invalid, table, try_array, Codec, Encode, TryEncode, Writer},
+        schema::{self as grammar, Schema},
+    },
+    Result,
+};
+use toml_edit::{InlineTable, Item, Value};
+
+impl Encode for PositionOffset {
+    fn encode(&self) -> Value {
+        let mut t = InlineTable::new();
+        let (key, value) = match self {
+            Self::Data(v) => ("data", v.encode()),
+            Self::Slot(v) => ("slot", v.encode()),
+            Self::Px(v) => ("px", v.encode()),
+            Self::Duration(v) => ("duration_ns", Value::from(v.nanoseconds().to_string())),
+        };
+        t.insert(key, value);
+        t.into()
+    }
+}
+
+impl Codec for PositionOffset {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let number = ctx.reference::<f64>();
+        grammar::one_of([
+            grammar::object([("data", number.clone())], &["data"]),
+            grammar::object([("slot", number.clone())], &["slot"]),
+            grammar::object([("px", number)], &["px"]),
+            grammar::object(
+                [(
+                    "duration_ns",
+                    serde_json::json!({"type":"string","pattern":"^-?[0-9]+$"}),
+                )],
+                &["duration_ns"],
+            ),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = table(item, &["data", "slot", "px", "duration_ns"])?;
+        if fields.len() != 1 {
+            return Err(invalid(
+                "expected exactly one of data, slot, px or duration_ns",
+            ));
+        }
+        let (key, value) = fields.iter().next().expect("one offset");
+        match key {
+            "data" => f64::decode(value, None).map(Self::Data),
+            "px" => f64::decode(value, None).map(Self::Px),
+            "slot" => f64::decode(value, None).map(Self::Slot),
+            "duration_ns" => value
+                .as_str()
+                .filter(|s| !s.starts_with('+'))
+                .and_then(|s| s.parse().ok())
+                .map(|n| Self::Duration(Duration::from_nanos(n)))
+                .ok_or_else(|| invalid("duration_ns requires a signed decimal nanosecond string")),
+            _ => unreachable!("checked offset"),
+        }
+    }
+}
+
+impl TryEncode for Position {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
+        self.validate()?;
+        let mut t = InlineTable::new();
+        let kind = match self.kind() {
+            PositionKind::Identity => "identity",
+            PositionKind::Jitter => "jitter",
+            PositionKind::Nudge => "nudge",
+        };
+        t.insert("kind", Value::from(kind));
+        if let Some(seed) = self.get_seed() {
+            t.insert("seed", Value::from(seed.to_string()));
+        }
+        for (key, offset) in ["x", "y"].into_iter().zip(self.offsets()) {
+            if let Some(offset) = offset {
+                t.insert(key, offset.encode());
+            }
+        }
+        Ok(t.into())
+    }
+}
+
+impl Codec for Position {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let axis = ctx.reference::<PositionOffset>();
+        grammar::one_of([
+            grammar::object([("kind", grammar::literal("identity"))], &["kind"]),
+            grammar::object(
+                [
+                    ("kind", grammar::literal("jitter")),
+                    ("x", axis.clone()),
+                    ("y", axis.clone()),
+                    (
+                        "seed",
+                        serde_json::json!({"type":"string","pattern":"^[0-9]+$"}),
+                    ),
+                ],
+                &["kind"],
+            ),
+            grammar::with(
+                grammar::object(
+                    [
+                        ("kind", grammar::literal("nudge")),
+                        ("x", axis.clone()),
+                        ("y", axis),
+                    ],
+                    &["kind"],
+                ),
+                grammar::any_of([grammar::required(&["x"]), grammar::required(&["y"])]),
+            ),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = table(item, &["kind", "x", "y", "seed"])?;
+        let mut step = match field::<String>(fields, "kind", None)?.as_str() {
+            "identity" => Self::identity(),
+            "nudge" => Self::nudge(),
+            "jitter" => Self::jitter(),
+            _ => return Err(invalid("unknown position kind")),
+        };
+        if let Some(seed) = fields.get("seed") {
+            if step.kind() != PositionKind::Jitter {
+                return Err(invalid("only jitter accepts a seed"));
+            }
+            step = step.seed(
+                seed.as_str()
+                    .filter(|s| !s.starts_with('+'))
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| invalid("seed requires an unsigned 64-bit decimal string"))?,
+            );
+        }
+        for (idx, key) in ["x", "y"].into_iter().enumerate() {
+            if fields.contains_key(key) {
+                step.offsets[idx] = Some(field(fields, key, None)?);
+            }
+        }
+        step.validate()?;
+        Ok(step)
+    }
+}
+
+impl TryEncode for Positions {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        try_array(self.steps(), writer)
+    }
+}
+
+impl Codec for Positions {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::array(ctx.reference::<Position>())
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        Vec::decode(item, None).map(Self)
+    }
+}

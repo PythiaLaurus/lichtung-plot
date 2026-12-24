@@ -1171,6 +1171,8 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyColorRange>()?;
     m.add_class::<super::PyColorDomain>()?;
     m.add_class::<super::PyContinuousColorScale>()?;
+    m.add_class::<super::moves::PyPositionOffset>()?;
+    m.add_class::<super::moves::PyPosition>()?;
     m.add_class::<super::PyInteractionStyle>()?;
     m.add_class::<super::PySignificanceMarkStyle>()
 }

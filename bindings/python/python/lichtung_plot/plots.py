@@ -20,6 +20,8 @@ from ._native import (
     HistogramKde,
     HistogramRugData,
     InteractionStyle,
+    Position,
+    PositionOffset,
 )
 from ._owners import (
     Bar,
@@ -120,6 +122,8 @@ __all__ = [
     "HorizontalBar",
     "Interaction",
     "InteractionStyle",
+    "Position",
+    "PositionOffset",
     "Line",
     "LinePath",
     "Marginal",

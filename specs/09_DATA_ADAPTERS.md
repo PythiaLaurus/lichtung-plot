@@ -245,6 +245,45 @@ the category of a supplemental bar point layer. An entire raincloud result
 binding records the summary position type for measured and temporal axes;
 the replacement result must match that type.
 
+### Scatter positions
+
+Core, ndarray and Polars scatter declarations accept `position(Position)`
+or an ordered `Positions` sequence. Python uses `plots.Position`. An
+absent declaration leaves observations at their measured coordinates.
+`position(None)` restores that default; `get_position()` reads the
+declaration. `identity()` is an explicit step with no displacement.
+
+`jitter()` uses the original source ID, falling back to the original
+aligned input slot. The two logical axes use separate deterministic
+streams. For a zero seed on x, take the high 53 bits of SplitMix64 of
+the identity and divide by 2^53, as for jittered raw observations. A
+half-amplitude `a` produces `(2u - 1) * a` with `0 <= u < 1`. The default
+seed is zero. With neither axis specified the x half-amplitude is 0.2
+slots; specifying an axis leaves an omitted axis unchanged. `width`
+sets a slot fraction along x. `nudge()` adds signed offsets and requires
+at least one axis. All magnitudes are finite; jitter widths are nonnegative.
+
+A numeric offset is a difference in the observation's source unit.
+`PositionOffset` distinguishes data, elapsed duration, relative slot
+and CSS px offsets. A temporal axis accepts elapsed differences, slots
+or CSS px. Use the closest distinct spacing among complete coordinate
+pairs across the declaration, before clipping, with the same scale and
+singleton rules as measured groups. Apply scientific steps in `then`
+order, in scale space for slots and in physical space for differences.
+Adjust the projected point in CSS px (right and down positive). Point
+and attached label share the displayed anchor. When screen offsets can
+move labels across a window edge, determine label eligibility and admit
+the visible text at projection. The unadjusted typed
+position and original members remain available to picking. Axis ticks,
+independent layers and public forward and inverse projections retain
+the axis coordinate frame.
+
+A Full Recipe stores `position` as an ordered array of steps with `kind`
+(`identity`, `jitter` or `nudge`). Each optional `x` or `y` has one of
+`data`, `slot`, `duration_ns` or `px`. Durations and jitter seeds use
+decimal strings to preserve the full integer range. Recompute placements
+after rebinding. Style application preserves the receiver's positions.
+
 ### Supplied Columnar Distribution Geometry
 
 Histogram `geometry(lower, upper, height, stat)` binds only supplied bins.

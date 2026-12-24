@@ -81,19 +81,24 @@ fn temporal_step(
     frame: &PreparedTemporalAxis,
 ) -> Result<f64> {
     let mut ticks = collect_source(keys.iter().map(tick))?;
-    sort_source_by(&mut ticks, i128::cmp)?;
+    let fallback = match positions {
+        AxisValues::Date(_) => 1,
+        AxisValues::Instant(_) => 86_400_000_000_000,
+        AxisValues::Duration(v) => v.unit().nanoseconds().unsigned_abs(),
+        _ => unreachable!("temporal position"),
+    };
+    elapsed_step(&mut ticks, fallback, frame.divisor)
+}
+
+pub(crate) fn elapsed_step(ticks: &mut [i128], fallback: u128, divisor: u128) -> Result<f64> {
+    sort_source_by(ticks, i128::cmp)?;
     let span = ticks
         .windows(2)
         .map(|w| w[1].abs_diff(w[0]))
         .filter(|step| *step > 0)
         .min()
-        .unwrap_or_else(|| match positions {
-            AxisValues::Date(_) => 1,
-            AxisValues::Instant(_) => 86_400_000_000_000,
-            AxisValues::Duration(v) => v.unit().nanoseconds().unsigned_abs(),
-            _ => unreachable!("temporal position"),
-        });
-    crate::numeric::binary::signed_ratio(span.into(), frame.divisor.into())
+        .unwrap_or(fallback);
+    crate::numeric::binary::signed_ratio(span.into(), divisor.into())
 }
 
 fn numeric_step(
@@ -103,6 +108,10 @@ fn numeric_step(
 ) -> Result<f64> {
     let mut scaled = collect_source(keys.iter().map(|key| scale.forward(display(key)?)))?;
     sort_source_by(&mut scaled, f64::total_cmp)?;
+    sorted_step(&scaled)
+}
+
+pub(crate) fn sorted_step(scaled: &[f64]) -> Result<f64> {
     if scaled.len() < 2 {
         return Ok(1.);
     }

@@ -120,6 +120,47 @@ assert!(boxes.get_native_scale());
 间距。日期按公历日定位，瞬间按实际经过的时间定位，时区偏移不同的两个
 当地时间可能是同一瞬间。使用带时间类型的列可以保留纳秒精度。
 
+### 分开显示重合的观测点
+
+两条记录的剂量和响应值相同。为每条记录指定稳定的 ID，调换行序后，
+同一条记录的水平偏移量就会保持不变。这里的水平偏移最多为 0.25 个
+剂量单位，第二步将所有点向上移动 3 个 CSS 像素。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.plots import Position, PositionOffset
+
+offset = Position.jitter(x=0.25, seed=7).then(
+    Position.nudge(y=PositionOffset.px(-3))
+)
+plot = lp.scatter(x=[10., 10., 12.], y=[2., 2., 3.])
+plot.source_rows([42, 17, 9]).position(offset)
+frame = plot.render_for_picking()
+plot.position(None)
+```
+
+```rust
+use lichtung_plot::{
+    data::SourceRows, plots::{Position, PositionOffset}, NumericValues, Plot,
+};
+
+let offset = Position::jitter().x(0.25).seed(7)
+    .then(Position::nudge().y(PositionOffset::Px(-3.)));
+let plot = Plot::scatter(
+    NumericValues::new("dose", [10., 10., 12.]),
+    NumericValues::new("response", [2., 2., 3.]),
+)
+.source_rows(SourceRows::new([42, 17, 9])?)
+.position(offset);
+let frame = plot.render_for_picking()?;
+let centered = plot.position(None);
+```
+
+`get_position()` 返回声明的步骤。抖动后仍可能有点重叠。在 Python 中
+用 `width=0.2`，在 Rust 中用 `.width(0.2)`，可将半振幅设为最小剂量间距的
+五分之一。在时间轴上，用时长指定经过的时间。点标签随点一起移动，
+拾取时仍能读到原始测量值和来源 ID。
+
 ### 样本、估计与给定几何
 
 - `BarInput::samples` 默认显示每个单元的算术均值，并给出确定性的 95% 百分位

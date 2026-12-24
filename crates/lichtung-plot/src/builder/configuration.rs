@@ -2645,6 +2645,21 @@ impl super::PlotDescription {
 }
 
 impl Plot<crate::kind::Scatter> {
+    /// Adjust displayed anchors without changing the observations. Pass
+    /// `None` to restore the default placement.
+    #[must_use]
+    pub fn position(mut self, position: impl Into<crate::plots::Positions>) -> Self {
+        self.description.payload_mut().position = position.into();
+        self
+    }
+
+    /// Borrow the declared steps, or `None` for default placement.
+    #[must_use]
+    pub fn get_position(&self) -> Option<&crate::plots::Positions> {
+        let declaration = &self.description.payload.position;
+        (!declaration.steps().is_empty()).then_some(declaration)
+    }
+
     /// Bind labels to the original scatter observations, before filtering or faceting.
     /// Missing labels leave the corresponding points intact.
     pub fn labels_at(

@@ -35841,6 +35841,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -37099,6 +37100,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -38287,6 +38289,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -39459,6 +39462,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "x_order",
@@ -40702,6 +40706,7 @@
                         "raw_overlay",
                         "regression_band",
                         "line_path_style",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -42053,6 +42058,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -43315,6 +43321,7 @@
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -44573,6 +44580,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "heatmap_layout",
                         "native_scale",
                         "category_order",
@@ -45284,6 +45292,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -46010,6 +46019,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -46717,6 +46727,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "category_order",
@@ -47968,6 +47979,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "native_scale",
@@ -48291,6 +48303,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -49754,6 +49767,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -51217,6 +51231,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -52455,6 +52470,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -53690,6 +53706,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "category_order",
@@ -55033,6 +55050,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "category_order",
@@ -56376,6 +56394,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "category_order",
@@ -58092,6 +58111,7 @@
                         "raw_overlay",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -59262,6 +59282,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -60444,6 +60465,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -60675,6 +60697,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "category_order",
@@ -61933,6 +61956,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -62621,6 +62645,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "heatmap_layout",
                         "native_scale",
@@ -63791,6 +63816,7 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
+                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "legend",
@@ -70292,6 +70318,9 @@
         },
         "point_size_legend": {
           "$ref": "#/$defs/bool"
+        },
+        "position": {
+          "$ref": "#/$defs/Positions"
         },
         "primary_path_effects": {
           "type": "array"
@@ -82499,6 +82528,78 @@
         }
       ]
     },
+    "Position": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "identity"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "jitter"
+            },
+            "seed": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            "x": {
+              "$ref": "#/$defs/PositionOffset"
+            },
+            "y": {
+              "$ref": "#/$defs/PositionOffset"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "x"
+                  ]
+                },
+                {
+                  "required": [
+                    "y"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "kind": {
+              "const": "nudge"
+            },
+            "x": {
+              "$ref": "#/$defs/PositionOffset"
+            },
+            "y": {
+              "$ref": "#/$defs/PositionOffset"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PositionComponent": {
       "additionalProperties": false,
       "properties": {
@@ -82511,6 +82612,65 @@
       },
       "required": [],
       "type": "object"
+    },
+    "PositionOffset": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "slot": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "slot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "px": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "px"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "duration_ns": {
+              "pattern": "^-?[0-9]+$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "duration_ns"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Positions": {
+      "items": {
+        "$ref": "#/$defs/Position"
+      },
+      "type": "array"
     },
     "PpmEncoding": {
       "enum": [

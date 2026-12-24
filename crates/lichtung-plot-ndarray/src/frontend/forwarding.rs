@@ -740,6 +740,20 @@ impl PlotAdapter<'static, kind::Scatter> {
     }
 }
 impl PlotAdapter<'_, kind::Scatter> {
+    /// Adjust displayed anchors without changing the observations. Pass
+    /// `None` to restore the default placement.
+    #[must_use]
+    pub fn position(mut self, position: impl Into<crate::plots::Positions>) -> Self {
+        self.plot = self.plot.position(position);
+        self
+    }
+
+    /// Borrow the declared steps, or `None` for default placement.
+    #[must_use]
+    pub fn get_position(&self) -> Option<&crate::plots::Positions> {
+        self.plot.get_position()
+    }
+
     /// Bind original strings or typed text in observation order, before filtering.
     pub fn labels_at(
         mut self,

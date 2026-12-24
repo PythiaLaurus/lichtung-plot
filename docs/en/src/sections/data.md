@@ -138,6 +138,49 @@ On a log axis, equal ratios give equal spacing. Dates follow calendar days;
 timestamps follow elapsed time, so two local times with different UTC offsets
 can denote the same instant. Supply a typed time column to retain nanoseconds.
 
+### Separate coincident observations
+
+Two measurements have the same dose and response. Give each record a
+stable ID so that its horizontal displacement stays the same when you
+reorder the rows. Here the displacement is at most 0.25 dose units.
+The second step moves the points three CSS pixels up.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.plots import Position, PositionOffset
+
+offset = Position.jitter(x=0.25, seed=7).then(
+    Position.nudge(y=PositionOffset.px(-3))
+)
+plot = lp.scatter(x=[10., 10., 12.], y=[2., 2., 3.])
+plot.source_rows([42, 17, 9]).position(offset)
+frame = plot.render_for_picking()
+plot.position(None)
+```
+
+```rust
+use lichtung_plot::{
+    data::SourceRows, plots::{Position, PositionOffset}, NumericValues, Plot,
+};
+
+let offset = Position::jitter().x(0.25).seed(7)
+    .then(Position::nudge().y(PositionOffset::Px(-3.)));
+let plot = Plot::scatter(
+    NumericValues::new("dose", [10., 10., 12.]),
+    NumericValues::new("response", [2., 2., 3.]),
+)
+.source_rows(SourceRows::new([42, 17, 9])?)
+.position(offset);
+let frame = plot.render_for_picking()?;
+let centered = plot.position(None);
+```
+
+`get_position()` returns the declared steps. Jitter can still leave
+points overlapping. Use `width=0.2` in Python or `.width(0.2)` in Rust
+for a half-amplitude of one fifth of the closest spacing between doses.
+On a time axis, use a duration for an elapsed shift. Point labels follow
+the points. A hit reports the original measurement and source ID.
+
 ### Samples, estimates and supplied geometry
 
 - `BarInput::samples` displays each cell's arithmetic mean with a deterministic

@@ -35,6 +35,7 @@ use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
 mod population;
+mod position;
 use crate::stats::{DistributionNormalization, DistributionScope};
 mod anchor_units;
 mod cells;
@@ -636,6 +637,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<RegressionBand>("regression_band"),
     grammar::optional::<LinePathStyle>("line_path_style"),
     grammar::optional::<ConnectionTemplate>("connection"),
+    grammar::optional::<crate::plots::Positions>("position"),
     grammar::optional::<bool>("interaction_connectors"),
     grammar::optional::<bool>("point_outline_visible"),
     grammar::optional::<LegendPolicy>("legend"),
@@ -934,6 +936,7 @@ impl Blueprint {
         let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
         let regression_band = field(fields, "regression_band", Some(RegressionBand::default()))?;
         let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+        let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let interaction_connectors = fields
             .get("interaction_connectors")
@@ -1139,6 +1142,7 @@ impl Blueprint {
                     description.edit_matrix_units(key, |u| *u = units)?;
                 }
                 let payload = description.payload_mut();
+                payload.position = position;
                 payload.caption = caption;
                 payload.series_key = series_key;
                 payload.x_label = x_label;
@@ -2260,6 +2264,12 @@ impl PlotDescription {
             &self.line_path_style,
             &LinePathStyle::default(),
         );
+        if !self.payload.position.steps().is_empty() {
+            fields.insert(
+                "position",
+                self.payload.position.encode_field(None, "position")?,
+            );
+        }
         if let Some(connection) = &self.line_connection {
             fields.insert("connection", connection.encode());
         }

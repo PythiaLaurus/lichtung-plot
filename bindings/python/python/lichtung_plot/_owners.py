@@ -106,6 +106,7 @@ from ._native import (
     StatResult,
     RenderWithResults,
     InteractionStyle,
+    Position,
     Labels,
     Layer,
     MinorTicks,
@@ -3183,6 +3184,14 @@ class Scatter(
     """Scatter plot with numeric or temporal coordinates."""
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def position(self, position: Position | None) -> Scatter:
+        """Place points and their labels together. None restores default placement."""
+        self._owner.position(position)
+        return self
+
+    def get_position(self) -> Position | None:
+        return self._owner.get_position()
 
     def labels_at(
         self, values: _LabelInput, *, layout: TextLayout | None = None,

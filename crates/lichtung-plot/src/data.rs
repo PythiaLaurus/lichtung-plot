@@ -485,6 +485,27 @@ impl<'src, 'op> PlotData<'src, 'op> {
         context
     }
 
+    pub(crate) fn coordinate_error(self, row: usize, column: &str, mut error: Error) -> Error {
+        let Some(values) = self.source.data_column(column) else {
+            return error;
+        };
+        let key = match values {
+            DataColumn::Numeric(v) => v.field_key(),
+            DataColumn::Category(v) => v.field_key(),
+            DataColumn::Boolean(v) => v.field_key(),
+            DataColumn::Date(v) => v.field_key(),
+            DataColumn::Instant(v) => v.field_key(),
+            DataColumn::Duration(v) => v.field_key(),
+        };
+        if let Error::Data(d) | Error::Render(d) = &mut error {
+            let binding = key.cloned().unwrap_or_else(|| RawKey::from(values.name()));
+            *d = d
+                .clone()
+                .with_context(self.member_context(row, binding, column));
+        }
+        error
+    }
+
     pub(crate) fn source_row(self, local_row: usize) -> usize {
         let diagnostic = match self.diagnostic_rows {
             DiagnosticRows::Native(rows) => rows.and_then(|rows| rows.as_slice().get(local_row)),

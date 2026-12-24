@@ -948,6 +948,7 @@ impl PlotDescription {
                 .native_positions()
                 .is_some_and(|(_, position)| position == logical);
             let payload = self.payload_mut();
+            payload.retain_slot_coordinates();
             let spec = &mut payload.axes[side];
             if let Some(reference) = &reference {
                 spec.capture_pending(reference);
@@ -964,14 +965,16 @@ impl PlotDescription {
                 // only the finished anchors, independently of the response.
                 if !native {
                     let input = Arc::make_mut(&mut payload.input);
-                    if matches!(
-                        input,
-                        PlotInput::Waterfall { .. }
-                            | PlotInput::Bar { .. }
-                            | PlotInput::HorizontalBar { .. }
-                    ) {
-                        // The base belongs to the original position space, even
-                        // when the working column holds converted estimates or deltas.
+                    if !payload.position.steps().is_empty()
+                        || matches!(
+                            input,
+                            PlotInput::Waterfall { .. }
+                                | PlotInput::Bar { .. }
+                                | PlotInput::HorizontalBar { .. }
+                        )
+                    {
+                        // Position offsets and bar bases belong to the source
+                        // unit even when working values have been converted.
                         spec.units_mut().source = Some(source.clone());
                     }
                     let rows = payload.measurement_rows[side].as_deref();
