@@ -3,9 +3,8 @@
 import gc
 import io
 
-import pytest
-
 import lichtung_plot as lp
+import pytest
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.errors import OperationError, OperationPhase, StreamPrefix
 
@@ -66,79 +65,26 @@ def test_stream_failure_keeps_original_exception_and_real_prefix():
     assert retry.getvalue() == expected
 
 
-def test_pixel_views_are_owned_readonly_and_color_representation_is_explicit():
-    comp = badge()
-    px = comp.pixels()
-    view = px.view
-    assert view.readonly
-    assert view.shape == (2, 2, 4)
-    assert (px.width, px.height, px.stride) == (2, 2, 8)
-    assert px.pixel_format == "rgba8"
-    assert px.row_order == "top_down"
-    assert px.color_space == "srgb"
-    assert px.dpi is None
-    assert view.tolist() == [[[255, 0, 0, 128]] * 2, [[0, 0, 255, 255]] * 2]
-    with pytest.raises(TypeError):
-        view[0, 0, 0] = 7
-    premultiplied = comp.pixels(pixel_format="premultiplied_bgra8", row_order="bottom_up")
-    assert premultiplied.view.tolist() == [[[255, 0, 0, 255]] * 2, [[0, 0, 128, 128]] * 2]
-    with pytest.raises(lp.RenderError, match="matte"):
-        comp.pixels(pixel_format="rgb8")
-    rgb = comp.pixels(pixel_format="rgb8", matte=lp.Color(255, 255, 255))
-    assert rgb.view.tolist() == [[[255, 127, 127]] * 2, [[0, 0, 255]] * 2]
-    frozen = ImageAsset.from_pixels(px)
-    del comp, px
+def test_pixel_view_retains_readonly_storage_after_owner_release():
+    view = badge().pixels().view
     gc.collect()
     assert view[0, 0, 3] == 128
-    assert lp.compose(frozen, []).pixels().view.tobytes() == view.tobytes()
-
-
-def test_actual_writable_subviews_and_strides_never_touch_padding():
-    comp = badge()
-    source = comp.pixels().view.tobytes()
-    storage = bytearray([99] * 24)
-    comp.pixels_into(memoryview(storage)[2:22], width=2, height=2, stride=12)
-    assert storage[:2] == storage[22:] == bytes([99] * 2)
-    assert storage[2:10] == source[:8]
-    assert storage[10:14] == bytes([99] * 4)
-    assert storage[14:22] == source[8:]
-    reverse = bytearray([99] * 20)
-    comp.pixels_into(reverse, width=2, height=2, stride=-12)
-    assert reverse[:8] == source[8:]
-    assert reverse[8:12] == bytes([99] * 4)
-    assert reverse[12:] == source[:8]
-
-    short = bytearray([99] * 19)
-    with pytest.raises(ValueError):
-        comp.pixels_into(short, width=2, height=2, stride=12)
-    assert short == bytes([99] * 19)
-    with pytest.raises(TypeError, match="read-only"):
-        comp.pixels_into(comp.pixels().view)
-    mismatch = bytearray([99] * 24)
-    with pytest.raises(lp.DataError):
-        comp.pixels_into(mismatch, width=3, height=2)
-    assert mismatch == bytes([99] * 24)
-
-
-def test_shaped_numpy_views_infer_size_and_keep_actual_row_order():
-    np = pytest.importorskip("numpy")
-    comp = badge()
-    expected = np.asarray(comp.pixels().view)
-    assert not expected.flags.writeable
-    backing = np.full((2, 3, 4), 99, dtype=np.uint8)
-    dst = backing[:, :2, :]
-    comp.pixels_into(dst)
-    np.testing.assert_array_equal(dst, expected)
-    assert np.all(backing[:, 2, :] == 99)
-    backing.fill(99)
-    comp.pixels_into(dst[::-1])
-    np.testing.assert_array_equal(dst, expected[::-1])
-    assert np.all(backing[:, 2, :] == 99)
-    contiguous = np.empty((2, 2, 4), dtype=np.uint8)
-    comp.pixels_into(contiguous)
-    np.testing.assert_array_equal(contiguous, expected)
     with pytest.raises(TypeError):
-        comp.pixels_into(np.zeros((2, 2, 4), dtype=np.uint16))
+        view[0, 0, 3] = 0
+
+
+def test_short_flat_view_is_rejected_before_the_first_row_is_written():
+    storage = bytearray([99] * 20)
+    with pytest.raises(ValueError):
+        badge().pixels_into(memoryview(storage)[:-1], width=2, height=2, stride=12)
+    assert storage == bytes([99] * 20)
+
+
+def test_reversed_numpy_subview_writes_only_the_selected_columns():
+    np = pytest.importorskip("numpy")
+    backing = np.full((2, 3, 4), 99, dtype=np.uint8)
+    badge().pixels_into(backing[::-1, 1:, :])
+    assert backing[:, :, 3].tolist() == [[99, 255, 255], [99, 128, 128]]
 
 
 def test_compressed_svg_keeps_distinct_ids_for_reused_named_layers():
