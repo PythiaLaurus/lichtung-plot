@@ -210,14 +210,6 @@ impl<'a> PopulationKeys<'a> {
         Ok(selected)
     }
 
-    pub(crate) fn matches(&self, slot: usize, group: &crate::data::GroupKey) -> bool {
-        self.fields
-            .iter()
-            .filter(|d| matches!(d.role, GroupDimension::Group | GroupDimension::Hue))
-            .filter_map(|d| d.values.key_at(slot))
-            .eq(group.keys().iter().cloned())
-    }
-
     pub(crate) fn roles(&self, slot: usize) -> Result<Vec<(GroupDimension, RawKey)>> {
         let mut keys = Vec::new();
         for (d, key) in self.fields.iter().zip(self.row(slot)?) {

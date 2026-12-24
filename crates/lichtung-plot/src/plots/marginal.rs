@@ -1273,7 +1273,7 @@ pub(crate) fn prepare(
     let (mut groups, hues) = if !native_joint && !native.contains(&true) {
         (Vec::new(), Vec::new())
     } else {
-        build_groups(chart, data, native)?
+        build_groups(chart, data, paired_rows(chart, data)?, native)?
     };
     if native.contains(&true) {
         let fill_alpha = chart.prepare_collective_alpha(
@@ -1487,6 +1487,7 @@ fn paired_rows(
 fn build_groups(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
+    paired: PairedRows,
     kde: [bool; 2],
 ) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
     let alpha = chart
@@ -1500,16 +1501,11 @@ fn build_groups(
         observations: rows,
         slots,
         channels,
-    } = paired_rows(chart, data)?;
+    } = paired;
     if slots.is_empty() {
         return Err(Error::Data("marginal: no paired observations".into()));
     }
-    let hue_levels = crate::data::source::collect_source(
-        channels
-            .hue_levels
-            .iter()
-            .map(|level| crate::data::source::copy_source_string(level)),
-    )?;
+    let hue_levels = channels.hue_levels;
     let mut groups = Vec::new();
 
     crate::data::source::reserve_source(&mut groups, channels.identities.len())?;

@@ -216,42 +216,62 @@ impl DensityResult {
         ))
     }
 
-    pub(crate) fn select(results: Vec<Self>, group: Option<&GroupKey>) -> Result<Self> {
-        let mut matches = Vec::new();
-        for result in results {
-            let domain = result.fields().field_domain(&DensityField::X.into())?;
-            if group.is_none() || domain.reference().group_key() == group {
-                crate::data::source::push_source(&mut matches, result)?;
+    pub(crate) fn only(results: Vec<Self>) -> Result<Self> {
+        let [result] = results.try_into().map_err(|v: Vec<Self>| {
+            Error::Render(
+                format!(
+                    "density selection produced {} results instead of one",
+                    v.len()
+                )
+                .into(),
+            )
+        })?;
+        Ok(result)
+    }
+}
+
+/// Resolve actual observations before fitting any group, including the
+/// neighbors needed for common coordinates or a regional display divisor.
+pub(crate) fn resolve_group(
+    chart: &crate::builder::PlotDescription,
+    owner: &ElementRef,
+    identities: &[crate::data::CollectivePair],
+    selected: Option<&GroupKey>,
+) -> Result<usize> {
+    use crate::data::group_key::CollectiveKeys;
+    if let Some(key) = selected {
+        for (index, identity) in identities.iter().enumerate() {
+            crate::operation::check()?;
+            if CollectiveKeys::new(chart, identity)?.key().as_ref() == Some(key) {
+                return Ok(index);
             }
         }
-        match matches.as_slice() {
-            [result] => Ok(result.clone()),
-            [] => Err(Error::Data(
-                Diagnostic::new(
-                    DiagnosticKind::UnknownKey {
-                        key: group.map(|group| crate::data::RawKey::Tuple(group.keys().to_vec())),
-                    },
-                    "density has no result for the selected group",
-                )
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
-            )),
-            _ => Err(Error::Data(
-                Diagnostic::new(
-                    DiagnosticKind::Ambiguous {
-                        candidates: crate::data::source::collect_source(matches.iter().map(
-                            |result| {
-                                let domain =
-                                    result.fields().field_domain(&DensityField::X.into())?;
-                                Ok(DiagnosticReference::Domain(domain.reference().clone()))
-                            },
-                        ))?,
-                    },
-                    "density has several scientific groups; select an actual group",
-                )
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
-            )),
-        }
+    } else if identities.len() == 1 {
+        return Ok(0);
+    } else if !identities.is_empty() {
+        let candidates = crate::data::source::collect_source(identities.iter().map(|identity| {
+            let key = CollectiveKeys::new(chart, identity)?
+                .key()
+                .ok_or_else(|| Error::Render("grouped density has an unkeyed group".into()))?;
+            Ok(DiagnosticReference::Element(owner.group(key)))
+        }))?;
+        return Err(Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::Ambiguous { candidates },
+                "density has several scientific groups; select an actual group",
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+        ));
     }
+    Err(Error::Data(
+        Diagnostic::new(
+            DiagnosticKind::UnknownKey {
+                key: selected.map(|group| crate::data::RawKey::Tuple(group.keys().to_vec())),
+            },
+            "density has no result for the selected group",
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+    ))
 }
 
 pub(crate) struct DensityValues<'a> {
@@ -385,19 +405,17 @@ impl crate::Plot<crate::kind::Density> {
             panel,
             options,
             |chart, data, layer| {
-                let parent = (!data.is_full_plot())
-                    .then(|| {
-                        crate::data::observed_source_collectives(chart, "density facet channels")
-                    })
-                    .transpose()?;
+                if !data.is_full_plot() {
+                    // Other panels may contribute to the grid or denominator.
+                    crate::data::observed_source_collectives(chart, "density facet channels")?;
+                }
                 let prepared = super::PreparedDensity::new_selected(
                     chart,
                     data,
-                    parent.as_ref().map(|parent| parent.identities.as_slice()),
-                    group,
+                    super::Curves::One(layer, group),
                     None,
                 )?;
-                DensityResult::select(prepared.scientific_results(chart, layer)?, group)
+                DensityResult::only(prepared.scientific_results(chart, layer)?)
             },
         )
     }

@@ -7,7 +7,7 @@ use crate::{
     layout::{PanelPath, PanelStep},
     operation::OperationOptions,
     plots::{
-        density::result::{DensityDisplay, DensityValues},
+        density::result::{resolve_group, DensityDisplay, DensityValues},
         DensityResult,
     },
     Result,
@@ -129,7 +129,12 @@ fn prepare_result(
     )?;
     let variable = &entry.values;
     let name = variable.name();
-    let (groups, _) = super::build_groups(chart, &[Some(variable)], data, None, |_| Some(column))?;
+    let channels = super::observed_groups(chart, data)?;
+    let index = resolve_group(chart, owner, &channels.identities, selected)?;
+    let (mut groups, _) =
+        super::build_groups(chart, &[Some(variable)], data, channels, None, |_| {
+            Some(column)
+        })?;
     let range = super::matrix_support_range(
         &groups,
         0,
@@ -143,25 +148,9 @@ fn prepare_result(
     )?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
     let grid = super::matrix_density_grid(chart, &groups, 0, range.domain, name)?;
-    let mut groups = if let Some(selected) = selected {
-        let mut retained = Vec::new();
-        for group in groups {
-            if crate::data::group_key::CollectiveKeys::new(chart, &group.identity)?
-                .key()
-                .as_ref()
-                == Some(selected)
-            {
-                crate::data::source::reserve_source(&mut retained, 1)?;
-                retained.push(group);
-            }
-        }
-        retained
-    } else {
-        groups
-    };
-    if groups.is_empty() {
-        return Ok(Vec::new());
-    }
+    // Neighboring widths determine the common grid. Only the selected
+    // curve is evaluated, with its weight relative to the original count.
+    let mut groups = [groups.swap_remove(index)];
     let (density, _) = super::prepare_density(chart, &mut groups, 0, name, grid, count, units)?;
     diagonal_results(chart, owner, &groups, column, 0, &density)
 }
@@ -215,10 +204,7 @@ macro_rules! matrix_results {
                     panel,
                     options,
                     |chart, data, owner| {
-                        DensityResult::select(
-                            prepare_result(chart, data, owner, column, group)?,
-                            group,
-                        )
+                        DensityResult::only(prepare_result(chart, data, owner, column, group)?)
                     },
                 )
             }
@@ -242,6 +228,15 @@ fn independent_diagonal_estimates_only_the_requested_group_with_common_normaliza
     .group(CategoryValues::new("group", ["A", "A", "A", "B", "B"]).unwrap());
     let panel = PanelPath::root().matrix("x", "x");
     let group = GroupKey::single("B");
+    let unresolved = plot
+        .clone()
+        .bandwidth(crate::stats::Bandwidth::function(|_| {
+            panic!("fitted a diagonal without a selected group")
+        }));
+    assert!(unresolved.stat_result_in(&panel).is_err());
+    assert!(unresolved
+        .stat_result_group(&panel, &GroupKey::single("absent"))
+        .is_err());
     KDE_CALLS.with(|count| count.set(0));
     let selected = plot.stat_result_group(&panel, &group).unwrap();
     assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 1);

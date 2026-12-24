@@ -808,7 +808,8 @@ pub(crate) fn prepare_axes(
         crate::data::source::collect_source(variables.columns().enumerate().map(
             |(index, column)| Ok((variables.directions(index) != [false; 2]).then_some(column)),
         ))?;
-    let (mut groups, hues) = build_groups(chart, &cols, data, collectives, |i| {
+    let channels = observed_groups(chart, data)?;
+    let (mut groups, hues) = build_groups(chart, &cols, data, channels, collectives, |i| {
         chart.matrix_density(i).then_some(i)
     })?;
     if chart.matrix_has_density() {
@@ -1834,29 +1835,25 @@ fn select_diagonal_kde(
     Ok(())
 }
 
+fn observed_groups(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+) -> crate::Result<crate::data::ObservedCollectives> {
+    crate::data::observed_collectives(data, chart.group_col(), chart.hue_col(), None, "matrix")
+}
+
 /// Build graphical groups while preserving hue as color-only metadata.
 fn build_groups(
     chart: &crate::builder::PlotDescription,
     cols: &[Option<&crate::NumericValues>],
     data: crate::data::PlotData<'_, '_>,
+    channels: crate::data::ObservedCollectives,
     collectives: Option<&[crate::data::CollectivePair]>,
     density: impl Fn(usize) -> Option<usize>,
 ) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let columns = extract_columns_f64(data, cols)?;
-    let channels = crate::data::observed_collectives(
-        data,
-        chart.group_col(),
-        chart.hue_col(),
-        None,
-        "matrix",
-    )?;
-    let hue_levels = crate::data::source::collect_source(
-        channels
-            .hue_levels
-            .iter()
-            .map(|level| crate::data::source::copy_source_string(level)),
-    )?;
+    let hue_levels = channels.hue_levels;
     let identities = collectives.unwrap_or(&channels.identities);
     let capture_members = data.source_resources().pick_collector.is_some()
         && (0..cols.len()).any(|index| density(index).is_some());

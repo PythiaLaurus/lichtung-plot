@@ -165,32 +165,14 @@ impl Coverage {
     }
 }
 
-type Selection<'a, 'op> = (
-    crate::data::PlotData<'a, 'op>,
-    Option<&'a crate::data::GroupKey>,
-);
-
 /// A read of one group still needs its whole denominator, but fitting
 /// neighbors is only necessary when they determine automatic coordinates.
 fn select(
-    query: Option<Selection<'_, '_>>,
-    keys: &PopulationKeys<'_>,
-    row_groups: &[usize],
     groups: &mut [Group],
     classes: &mut [Coverage],
     pools: &mut [Pool],
     policy: DensityPolicy<'_>,
 ) -> Result<()> {
-    if let Some((data, key)) = query {
-        for i in 0..data.height() {
-            crate::operation::check()?;
-            let slot = data.row_index(i);
-            let group = &mut groups[row_groups[slot]];
-            if !group.requested && key.is_none_or(|k| keys.matches(slot, k)) {
-                group.requested = true;
-            }
-        }
-    }
     for class in classes {
         crate::operation::check()?;
         class.requested = class.members.iter().any(|&i| groups[i].requested);
@@ -224,7 +206,7 @@ fn select(
 impl Plan {
     pub(crate) fn train(
         chart: &PlotDescription,
-        query: Option<Selection<'_, '_>>,
+        selected_slot: Option<usize>,
     ) -> Result<Option<Self>> {
         let payload = &chart.payload;
         if payload.density_grid_scope == DistributionScope::Group
@@ -275,7 +257,7 @@ impl Plan {
                     &mut groups,
                     Group {
                         sample: DensitySample::new(0, weights.is_some())?,
-                        requested: query.is_none(),
+                        requested: selected_slot.is_none(),
                         first: slot,
                         count: 0,
                         grid,
@@ -288,6 +270,7 @@ impl Plan {
             };
             row_groups.push(index);
             let group = &mut groups[index];
+            group.requested |= selected_slot == Some(slot);
             group.count += 1;
             let weight = policy.fit.weight(slot)?;
             pools[group.denominator].add(weight);
@@ -295,15 +278,7 @@ impl Plan {
                 .sample
                 .include(x, slot, weight, policy.capture_slots())?;
         }
-        select(
-            query,
-            &keys,
-            &row_groups,
-            &mut groups,
-            &mut coverage,
-            &mut pools,
-            policy,
-        )?;
+        select(&mut groups, &mut coverage, &mut pools, policy)?;
         Self::fit(row_groups, &groups, coverage, pools, policy).map(Some)
     }
 

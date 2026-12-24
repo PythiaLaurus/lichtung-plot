@@ -2980,7 +2980,14 @@ supplied to another histogram without re-binning.
 
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
-An explicit group selection evaluates only that curve. It includes other
+A standalone query of Density, a native Matrix diagonal or a native Marginal
+strip resolves the requested original key in the actual panel before fitting.
+Missing, unknown and ambiguous selections invoke no bandwidth or kernel
+callback. Ambiguity identifies the observed groups on the owning layer.
+A Marginal strip selects from complete pairs and uses all its curves for
+the shared display divisor. A Matrix diagonal fits the widths needed for
+its common grid and evaluates the selected curve with its original weight.
+An explicit Density group selection evaluates only that curve. It includes other
 groups in the selected denominator and fits neighbors only where their
 bandwidths are needed for automatic coordinates. Standalone sample Density
 defaults to the Gaussian kernel and strict Scott bandwidth per group. Selecting

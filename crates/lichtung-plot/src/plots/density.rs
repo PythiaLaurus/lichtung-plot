@@ -158,6 +158,15 @@ pub(crate) fn intrinsic_body_minimum(
     ))
 }
 
+#[derive(Clone, Copy)]
+enum Curves<'a> {
+    All(Option<&'a [crate::data::CollectivePair]>),
+    One(
+        &'a crate::elements::ElementRef,
+        Option<&'a crate::data::GroupKey>,
+    ),
+}
+
 impl PreparedDensity {
     pub(crate) fn alpha_guide(
         &self,
@@ -308,8 +317,7 @@ impl PreparedDensity {
         Self::new_selected(
             chart,
             data,
-            parent.collectives.as_deref().map(Vec::as_slice),
-            None,
+            Curves::All(parent.collectives.as_deref().map(Vec::as_slice)),
             shared,
         )
     }
@@ -317,8 +325,7 @@ impl PreparedDensity {
     fn new_selected(
         chart: &crate::builder::PlotDescription,
         data: PlotData<'_, '_>,
-        collectives: Option<&[crate::data::CollectivePair]>,
-        group: Option<&crate::data::GroupKey>,
+        curves: Curves<'_>,
         shared: Option<&Plan>,
     ) -> Result<Self, Error> {
         data.validate_row_source()?;
@@ -328,7 +335,7 @@ impl PreparedDensity {
         let measure = super::distribution_units::Measure::new(chart, 0)?;
         let decreasing = measure.as_ref().is_some_and(|m| m.position.is_decreasing());
         let mut prepared =
-            prepare_density_for_chart(chart, data, column, collectives, group, decreasing, shared)?;
+            prepare_density_for_chart(chart, data, column, curves, decreasing, shared)?;
         prepared.measure = measure;
         if let Some(units) = prepared.measure.as_deref() {
             prepared.x_range = units.position.convert_interval(prepared.x_range)?;
@@ -626,13 +633,12 @@ fn prepare_density(
     group_col: Option<&str>,
     hue_col: Option<&str>,
 ) -> Result<PreparedDensity, Error> {
+    let channels = crate::data::observed_collectives(data, group_col, hue_col, None, "density")?;
     prepare_density_ordered(
         data,
         value_col,
-        group_col,
-        hue_col,
-        None,
-        None,
+        &channels,
+        &channels.identities,
         DensityPolicy::default(),
     )
 }
@@ -742,17 +748,33 @@ fn prepare_density_for_chart(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
     value_col: &str,
-    collectives: Option<&[crate::data::CollectivePair]>,
-    group: Option<&crate::data::GroupKey>,
+    curves: Curves<'_>,
     decreasing: bool,
     shared: Option<&Plan>,
 ) -> Result<PreparedDensity, Error> {
+    let channels = crate::data::observed_collectives(
+        data,
+        chart.group_col(),
+        chart.hue_col(),
+        None,
+        "density",
+    )?;
+    let (order, slot) = match curves {
+        Curves::All(parent) => (parent.unwrap_or(&channels.identities), None),
+        Curves::One(owner, group) => {
+            let index = result::resolve_group(chart, owner, &channels.identities, group)?;
+            let identity = &channels.identities[index];
+            let first = crate::data::source::source_position(&channels.rows, |row| row == identity)
+                .expect("a selected density group was observed in this panel");
+            (std::slice::from_ref(identity), Some(data.row_index(first)))
+        }
+    };
     let grid = supplied_grid(chart)?;
     let trained;
     let plan = if let Some(plan) = shared {
         Some(plan)
     } else {
-        trained = Plan::train(chart, Some((data, group)))?;
+        trained = Plan::train(chart, slot)?;
         trained.as_ref()
     };
     let policy = DensityPolicy {
@@ -760,15 +782,7 @@ fn prepare_density_for_chart(
         decreasing,
         ..DensityPolicy::from_chart(chart, grid.as_deref())
     };
-    prepare_density_ordered(
-        data,
-        value_col,
-        chart.group_col(),
-        chart.hue_col(),
-        collectives,
-        group.map(|group| (chart, group)),
-        policy,
-    )
+    prepare_density_ordered(data, value_col, &channels, order, policy)
 }
 
 impl DensitySample {
@@ -895,36 +909,23 @@ fn maximum_ordinate(curves: &[DensityCurve]) -> f64 {
 fn prepare_density_ordered(
     data: crate::data::PlotData<'_, '_>,
     value_col: &str,
-    group_col: Option<&str>,
-    hue_col: Option<&str>,
-    identity_order: Option<&[crate::data::CollectivePair]>,
-    selected: Option<(&crate::builder::PlotDescription, &crate::data::GroupKey)>,
+    channels: &crate::data::ObservedCollectives,
+    ordered_identities: &[crate::data::CollectivePair],
     policy: DensityPolicy<'_>,
 ) -> Result<PreparedDensity, Error> {
     let values = crate::data::strict_finite_f64(data, value_col, "density")?;
-    let channels = crate::data::observed_collectives(data, group_col, hue_col, None, "density")?;
     if channels.rows.len() != values.len() {
         return Err(Error::Data(
             "density: value, graphical group, and hue columns must have equal lengths".into(),
         ));
     }
 
-    let ordered_identities = identity_order.unwrap_or(&channels.identities);
     let mut support_low = f64::INFINITY;
     let mut support_high = f64::NEG_INFINITY;
     let mut curves = Vec::new();
     crate::data::source::reserve_source(&mut curves, ordered_identities.len())?;
     let mut sample = DensitySample::new(values.len(), policy.fit.weights.is_some())?;
     for identity in ordered_identities {
-        if let Some((chart, group)) = selected {
-            if crate::data::group_key::CollectiveKeys::new(chart, identity)?
-                .key()
-                .as_ref()
-                != Some(group)
-            {
-                continue;
-            }
-        }
         let mut slots = data.source_resources().captures_results().then(Vec::new);
         let Some(first) =
             sample.gather(data, &channels.rows, &values, identity, policy, &mut slots)?
@@ -937,20 +938,6 @@ fn prepare_density_ordered(
         curves.push(curve);
     }
     if curves.is_empty() {
-        if let Some((_, selected)) = selected {
-            return Err(Error::Data(
-                crate::errors::Diagnostic::new(
-                    crate::errors::DiagnosticKind::UnknownKey {
-                        key: Some(crate::data::RawKey::Tuple(selected.keys().to_vec())),
-                    },
-                    "density has no result for the selected group",
-                )
-                .with_context(
-                    crate::errors::ErrorContext::new()
-                        .with_operation(crate::errors::OperationPhase::Prepare),
-                ),
-            ));
-        }
         return Err(Error::Data(
             "density: value column contains no observations".into(),
         ));
