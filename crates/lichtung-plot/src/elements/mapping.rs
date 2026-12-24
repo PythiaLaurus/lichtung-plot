@@ -8,12 +8,37 @@ use crate::{
     Error, Result,
 };
 
-/// A typed field selection applied after the layer's statistical operation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+mod expression;
+mod project;
+mod value;
+pub(crate) use project::{project_mappings, Computed, MappingTable};
+use std::sync::Arc;
+pub use value::{MappingOp, MappingValue};
+
+/// A typed expression evaluated on one domain of a statistical result.
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum MappingExpression {
     /// A column of the layer's actual producer.
     Stat(StatField),
+    /// A fixed typed operand.
+    Literal(MappingValue),
+    /// Arithmetic over aligned values.
+    Binary {
+        /// Operation in the represented units.
+        op: MappingOp,
+        /// Left operand.
+        left: Arc<Self>,
+        /// Right operand.
+        right: Arc<Self>,
+    },
+    /// Ratio to the observed maximum.
+    NormalizeMax {
+        /// Unnormalized expression.
+        value: Arc<Self>,
+        /// Keys defining a shared maximum.
+        scope: crate::stats::DistributionScope,
+    },
 }
 
 /// Select an output by its declaration, independently of input column names.
@@ -50,6 +75,7 @@ impl ElementMapping {
     pub const fn stat_field(&self) -> Option<&StatField> {
         match &self.expression {
             MappingExpression::Stat(field) => Some(field),
+            _ => None,
         }
     }
 }
@@ -113,13 +139,49 @@ impl Element {
         self
     }
 
-    fn coordinate(&self, stat: &Stat, target: DataRole) -> Option<StatField> {
+    fn coordinate(&self, stat: &Stat, target: DataRole) -> Option<MappingExpression> {
         self.mappings
             .iter()
             .find(|m| m.target == target)
-            .and_then(ElementMapping::stat_field)
-            .cloned()
-            .or_else(|| stat.coordinate(target))
+            .map(|m| m.expression.clone())
+            .or_else(|| stat.coordinate(target).map(after_stat))
+    }
+
+    fn fields(&self, stat: &Stat) -> Result<Vec<StatField>> {
+        let mut fields = Vec::new();
+        for role in self
+            .required_roles()?
+            .iter()
+            .copied()
+            .chain([DataRole::PointSize, DataRole::Group])
+        {
+            if let Some(expr) = self.coordinate(stat, role) {
+                expr.visit_fields(&mut |field| fields.push(field.clone()));
+            }
+        }
+        Ok(fields)
+    }
+
+    pub(crate) fn uses_intervals(&self) -> bool {
+        let mut intervals = false;
+        for mapping in &self.mappings {
+            mapping
+                .expression
+                .visit_fields(&mut |field| intervals |= matches!(field, StatField::Interval(_)));
+        }
+        intervals
+    }
+
+    fn mapped_domain(
+        &self,
+        stat: &Stat,
+        result: &StatResult,
+    ) -> Result<crate::stats::results::MappedDomain> {
+        let mut fields = self.fields(stat)?.into_iter();
+        let anchor = fields.next().ok_or_else(|| {
+            Error::Data("a statistical mark needs an actual output domain".into())
+        })?;
+        result.mapped_domain(&anchor, fields)
     }
 
     fn required_roles(&self) -> Result<&'static [DataRole]> {
@@ -141,14 +203,16 @@ impl Element {
     fn validate_mappings(&self, stat: &Stat, complete: bool) -> Result<()> {
         let required = self.required_roles()?;
         for mapping in &self.mappings {
-            let MappingExpression::Stat(field) = &mapping.expression;
             let target = mapping.target;
-            let size =
-                target == DataRole::PointSize && matches!(self.kind, ElementKind::Point { .. });
+            let expr = mapping.expression();
+            expr.validate_tree()?;
             if target == DataRole::Group {
                 if !matches!(self.kind, ElementKind::Line { .. })
-                    || !matches!(field, StatField::Rank(crate::stats::RankField::Group))
-                    || stat.coordinate(target).as_ref() != Some(field)
+                    || !matches!(
+                        mapping.stat_field(),
+                        Some(StatField::Rank(crate::stats::RankField::Group))
+                    )
+                    || stat.coordinate(target).as_ref() != mapping.stat_field()
                 {
                     return Err(Error::Data(
                         "a ranked line connects records by RankField::Group".into(),
@@ -156,57 +220,38 @@ impl Element {
                 }
                 continue;
             }
+            let size =
+                target == DataRole::PointSize && matches!(self.kind, ElementKind::Point { .. });
             if !size && !required.contains(&target) {
                 return Err(Error::Data(
                     format!("{} is not a coordinate of this element", target.as_str()).into(),
                 ));
             }
-            // Built-in roles can be bound after the producer. A final
-            // validation at attachment resolves every remaining selection.
-            if !complete && stat.may_bind(field) {
-                continue;
+            // Some declarations depend on original columns which can still
+            // be bound on a detached layer. Validate all other leaves now.
+            let mut unresolved = false;
+            let mut seen = Vec::new();
+            expr.visit_fields(&mut |field| seen.push(field.clone()));
+            for field in &seen {
+                if !complete && stat.may_bind(field) {
+                    unresolved = true;
+                    continue;
+                }
+                let output = declared_output(stat, target, field)?;
+                unresolved |= !complete && output.value_type() == DataValueType::Axis;
             }
-            let output = declared_output(stat, target, field)?;
-            let numeric = matches!(
-                output.value_type(),
-                DataValueType::Numeric | DataValueType::Integer
-            );
-            let axis = matches!(
-                output.value_type(),
-                DataValueType::Category
-                    | DataValueType::RawKeys
-                    | DataValueType::Date
-                    | DataValueType::Instant
-                    | DataValueType::Duration
-                    | DataValueType::Axis
-            );
-            if !(numeric || axis && matches!(target, DataRole::X | DataRole::Y)) {
-                return Err(Error::Data(
-                    format!(
-                        "{} cannot use {} field {}",
-                        target.as_str(),
-                        output.value_type().as_str(),
-                        field.name()
-                    )
-                    .into(),
-                ));
+            if !unresolved && (complete || mapping.stat_field().is_some()) {
+                validate_type(target, &expr.output(stat, target)?, mapping.stat_field())?;
             }
         }
-        // Domain families and supported marks are already known on a
-        // detached layer. Reject invalid combinations before any callback.
-        let x = self.coordinate(stat, DataRole::X);
-        for field in required
-            .iter()
-            .copied()
-            .chain([DataRole::PointSize])
-            .filter_map(|role| self.coordinate(stat, role))
-        {
-            if matches!(field, StatField::Interval(_))
-                && !matches!(self.kind, ElementKind::Ribbon { .. })
-            {
+        let fields = self.fields(stat)?;
+        if self.uses_intervals() {
+            if !matches!(self.kind, ElementKind::Ribbon { .. }) {
                 return Err(Error::Data("interval fields require a band element".into()));
             }
-            if matches!(field, StatField::Interval(_)) != matches!(x, Some(StatField::Interval(_)))
+            if fields
+                .iter()
+                .any(|field| !matches!(field, StatField::Interval(_)))
             {
                 return Err(Error::Data("after_stat: summary and interval fields belong to different result domains; use separate marks".into()));
             }
@@ -223,9 +268,42 @@ impl Element {
                     ));
                 }
             }
+            if fields.is_empty() {
+                return Err(Error::Data(
+                    "a statistical mark needs an actual output domain".into(),
+                ));
+            }
         }
         Ok(())
     }
+}
+
+fn validate_type(
+    target: DataRole,
+    output: &value::ValueType,
+    field: Option<&StatField>,
+) -> Result<()> {
+    let axis = matches!(
+        output.kind,
+        DataValueType::Category
+            | DataValueType::RawKeys
+            | DataValueType::Date
+            | DataValueType::Instant
+            | DataValueType::Duration
+            | DataValueType::Axis
+    );
+    if output.numeric() || axis && matches!(target, DataRole::X | DataRole::Y) {
+        return Ok(());
+    }
+    Err(Error::Data(
+        format!(
+            "{} cannot use {} field {}",
+            target.as_str(),
+            output.kind.as_str(),
+            field.map_or("expression", StatField::name)
+        )
+        .into(),
+    ))
 }
 
 fn declared_output<'a>(
@@ -279,28 +357,29 @@ impl AuthoredLayer {
 
     /// Inspect measured output types before computing any observations. An
     /// input column with the same role is not necessarily in the same units.
-    pub(crate) fn stat_coordinates(
-        &self,
-    ) -> impl Iterator<Item = (usize, &crate::stats::StatFieldInfo<()>)> {
+    pub(crate) fn stat_coordinates(&self) -> impl Iterator<Item = (usize, &str, value::ValueType)> {
         self.stat
             .iter()
             .filter(|_| self.visible)
             .flat_map(|producer| {
                 self.elements
                     .iter()
-                    .filter(|element| element.visible != Some(false))
+                    .filter(|e| e.visible != Some(false))
                     .flat_map(move |element| {
                         element
                             .required_roles()
                             .unwrap_or_default()
                             .iter()
                             .filter_map(move |&role| {
-                                let field = element.coordinate(producer, role)?;
-                                let output = producer
-                                    .outputs()
-                                    .iter()
-                                    .find(|info| info.field() == field)?;
-                                Some((usize::from(role != DataRole::X), output))
+                                let expr = element.coordinate(producer, role)?;
+                                let output = expr.output(producer, role).ok()?;
+                                let name = match &expr {
+                                    MappingExpression::Stat(field) => {
+                                        declared_output(producer, role, field).ok()?.name()
+                                    }
+                                    _ => role.as_str(),
+                                };
+                                Some((usize::from(role != DataRole::X), name, output))
                             })
                     })
             })
@@ -317,11 +396,11 @@ impl AuthoredLayer {
         if !self.uses_axis(side, target).ok()? {
             return None;
         }
-        self.stat_coordinates().find_map(|(direction, field)| {
+        self.stat_coordinates().find_map(|(direction, _, field)| {
             if direction != side {
                 return None;
             }
-            match field.value_type() {
+            match field.kind {
                 DataValueType::Numeric | DataValueType::Integer => Some(Kind::Numeric),
                 DataValueType::Category | DataValueType::RawKeys => {
                     Some(Kind::Categorical { reversed: false })
@@ -339,19 +418,11 @@ impl AuthoredLayer {
         element: &Element,
         result: &StatResult,
         first: Option<usize>,
+        computed: &Computed,
     ) -> Result<Option<Self>> {
         let stat = self.stat.as_ref().expect("statistical mapping");
         let roles = element.required_roles()?;
-        let x = element
-            .coordinate(stat, DataRole::X)
-            .expect("validated x mapping");
-        let other = roles
-            .iter()
-            .copied()
-            .filter(|&role| role != DataRole::X)
-            .chain([DataRole::PointSize, DataRole::Group])
-            .filter_map(|role| element.coordinate(stat, role));
-        let domain = result.mapped_domain(&x, other)?;
+        let domain = element.mapped_domain(stat, result)?;
         if domain.info().shape() == [0] {
             return Ok(None);
         }
@@ -383,9 +454,7 @@ impl AuthoredLayer {
             if stat.rank_spec().is_some() {
                 // Read the actual grouping key from the same domain as the
                 // coordinates. Hue remains available for explicit color use.
-                let key = element
-                    .coordinate(stat, DataRole::Group)
-                    .expect("rank group");
+                let key = crate::stats::RankField::Group;
                 mapped.group = Some(match result.values(key)? {
                     DataPayload::Category(values) => values.clone(),
                     DataPayload::RawKeys(values) => values.to_categories()?,
@@ -400,11 +469,14 @@ impl AuthoredLayer {
             let field = element
                 .coordinate(stat, role)
                 .expect("validated coordinate");
-            let col = axis_value(result, &field)?;
-            if field == StatField::CountPoints(crate::stats::CountPointsField::Prop) {
+            let col = computed.axis(role, result, &field)?;
+            if let MappingExpression::Stat(
+                f @ StatField::CountPoints(crate::stats::CountPointsField::Prop),
+            ) = &field
+            {
                 mapped.validate_numeric_mapping(
                     role,
-                    &field,
+                    f.name(),
                     col.as_numeric().expect("numeric share"),
                 )?;
             }
@@ -424,7 +496,7 @@ impl AuthoredLayer {
             mapped.hue = self.hue.as_ref().map(|v| v.select(&keys)).transpose()?;
             mapped.group = self.group.as_ref().map(|v| v.select(&keys)).transpose()?;
         }
-        mapped.bind_point_size(stat, element, result)?;
+        mapped.bind_point_size(stat, element, result, computed)?;
         mapped.validate_alignment()?;
         Ok(Some(mapped))
     }
@@ -432,7 +504,7 @@ impl AuthoredLayer {
     fn validate_numeric_mapping(
         &self,
         role: DataRole,
-        field: &StatField,
+        field: &str,
         data: &crate::NumericValues,
     ) -> Result<()> {
         if let Some(row) = data
@@ -448,7 +520,7 @@ impl AuthoredLayer {
                 format!(
                     "{}: {} undefined for group {group:?}, result row {row}",
                     role.as_str(),
-                    field.name()
+                    field
                 )
                 .into(),
             ));
@@ -461,14 +533,15 @@ impl AuthoredLayer {
         stat: &Stat,
         element: &Element,
         result: &StatResult,
+        computed: &Computed,
     ) -> Result<()> {
         if let Some(mapping) = element
             .mappings
             .iter()
             .find(|m| m.target == DataRole::PointSize)
         {
-            let field = mapping.stat_field().expect("size selection");
-            let numbers = axis_value(result, field)?;
+            let field = mapping.stat_field().map_or("expression", StatField::name);
+            let numbers = computed.axis(DataRole::PointSize, result, mapping.expression())?;
             let data = numbers
                 .as_numeric()
                 .ok_or_else(|| Error::Data("point_size requires numeric data".into()))?;
@@ -553,22 +626,11 @@ fn axis_value(result: &StatResult, field: &StatField) -> Result<AxisValues> {
         DataPayload::Instant(values) => AxisValues::Instant(values.clone()),
         DataPayload::Duration(values) => AxisValues::Duration(values.clone()),
         DataPayload::Integer(values) => {
-            let numbers = crate::data::source::collect_source(values.iter().map(|value| {
-                value
-                    .map(|n| {
-                        let integer = n.to_i128().ok_or_else(precision_error)?;
-                        #[expect(
-                            clippy::cast_precision_loss,
-                            reason = "only exactly representable coordinates are accepted"
-                        )]
-                        let number = integer as f64;
-                        if num_traits::ToPrimitive::to_i128(&number) != Some(integer) {
-                            return Err(precision_error());
-                        }
-                        Ok(number)
-                    })
-                    .transpose()
-            }))?;
+            let numbers = crate::data::source::collect_source(
+                values
+                    .iter()
+                    .map(|v| v.map(value::exact_coordinate).transpose()),
+            )?;
             let values = crate::NumericValues::nullable(values.name(), numbers);
             AxisValues::Numeric(match info.get_unit() {
                 Some(unit) => values.unit(unit)?,
@@ -581,8 +643,4 @@ fn axis_value(result: &StatResult, field: &StatField) -> Result<AxisValues> {
             ))
         }
     })
-}
-
-fn precision_error() -> Error {
-    Error::Data("statistical integer coordinate cannot be represented exactly as f64".into())
 }

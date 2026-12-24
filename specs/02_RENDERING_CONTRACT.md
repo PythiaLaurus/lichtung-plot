@@ -2764,7 +2764,7 @@ count, and never mixes domains or defaults to another group. In a plot,
 or the abscissa and bounds of a ribbon.
 A field belonging to another declaration fails during binding, including
 when a setter changes a previously bound element. Each plotted coordinate of
-a custom reduction needs an explicit output field. Source row numbers cannot
+a custom reduction needs an explicit mapping. Source row numbers cannot
 be inferred by matching the lengths of an input and a result.
 
 An element selects its row domain through the mapped coordinate fields.
@@ -2783,6 +2783,39 @@ and scientific outputs in their declared units. `render_with_results` retains
 each result with its actual layer, panel and optional group. Exporting a process-local
 producer to a portable recipe fails without executing it. Frozen output can
 be reused after the producer is dropped.
+
+**Arithmetic on statistical outputs.**
+
+`MappingExpression` is an immutable tree. `Stat` selects the declared
+field by identity. `Literal` broadcasts a typed scalar on the mark's
+actual domain, which must be supplied by at least one output field.
+All leaves of all expressions on a mark participate in domain checking.
+`Binary` applies add, subtract, multiply or divide to aligned operands.
+Missing operands propagate; an undefined point share is an error.
+Numeric operands and results must be finite. A zero divisor fails.
+
+Integer addition, subtraction and multiplication in the same representation
+are exact. Ratios and mixed arithmetic use the exact integer operands.
+An integer reaching a numeric coordinate must have an exact binary64
+representation. Addition and subtraction require compatible units, or
+two unmeasured operands. An affine conversion and the following sum or
+difference round together. Differences between temperature readings or
+between logarithmic positions have the matching interval unit. Products
+and ratios require linear quantities. Time differences and shifts use
+integer nanoseconds, with whole-day shifts required for calendar dates.
+
+`NormalizeMax` divides by the maximum defined value on each selected
+`DistributionScope` partition of this layer's actual results. It accepts
+linear numbers and durations, requires a defined nonzero maximum and
+produces a number with unit `1`. An occurrence of a plot has its own
+partitions. Display conversion follows evaluation. Original fields, keys,
+members and validity remain available on the unmodified result.
+
+Portable mappings use one of `after_stat`, `literal`, `binary` or
+`normalize_max`. Binary operands `left` and `right` and the normalization
+operand `value` are recursive expressions. Full recipes retain the operator,
+scope, original scalar type and any unit definition. Rebinding computes
+the mapped values on the replacement results.
 
 `Stat::rank` requires X, numeric Y scores and Group. One result per actual
 panel compares every observed group at each X. A separate Hue is retained

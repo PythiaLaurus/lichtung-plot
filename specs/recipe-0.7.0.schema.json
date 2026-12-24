@@ -24484,6 +24484,99 @@
         "bins"
       ]
     },
+    "MappingLiteral": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/f64"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "date": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "date"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "fold": {
+                  "$ref": "#/$defs/Option_u32"
+                },
+                "offset_seconds": {
+                  "$ref": "#/$defs/Option_i32"
+                },
+                "timestamp": {
+                  "$ref": "#/$defs/String"
+                },
+                "timezone": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/String"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "offset_seconds": {
+                          "$ref": "#/$defs/i32"
+                        }
+                      },
+                      "required": [
+                        "offset_seconds"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "timestamp"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "duration_ns": {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "duration_ns"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "$ref": "#/$defs/ExactInteger"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "unit": {
+              "$ref": "#/$defs/ScientificUnit"
+            },
+            "value": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "value",
+            "unit"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "MarginalRegion": {
       "enum": [
         "joint",
@@ -78034,402 +78127,254 @@
         }
       ]
     },
+    "StatisticalExpression": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "after_stat"
+              ]
+            },
+            {
+              "required": [
+                "literal"
+              ]
+            },
+            {
+              "required": [
+                "binary"
+              ]
+            },
+            {
+              "required": [
+                "normalize_max"
+              ]
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "after_stat": {
+          "$ref": "#/$defs/StatisticalSelection"
+        },
+        "binary": {
+          "additionalProperties": false,
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/StatisticalExpression"
+            },
+            "op": {
+              "enum": [
+                "add",
+                "subtract",
+                "multiply",
+                "divide"
+              ]
+            },
+            "right": {
+              "$ref": "#/$defs/StatisticalExpression"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "type": "object"
+        },
+        "literal": {
+          "$ref": "#/$defs/MappingLiteral"
+        },
+        "normalize_max": {
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/DistributionScope"
+            },
+            "value": {
+              "$ref": "#/$defs/StatisticalExpression"
+            }
+          },
+          "required": [
+            "value",
+            "scope"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "StatisticalMappings": {
       "items": {
         "oneOf": [
           {
             "additionalProperties": false,
-            "properties": {
-              "after_stat": {
+            "allOf": [
+              {
                 "oneOf": [
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "group",
-                          "score",
-                          "rank"
-                        ]
-                      },
-                      "kind": {
-                        "const": "rank"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
+                      "after_stat"
+                    ]
                   },
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "kind": {
-                        "const": "rank"
-                      },
-                      "role": {
-                        "const": "hue"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "role"
-                    ],
-                    "type": "object"
+                      "literal"
+                    ]
                   },
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "lower",
-                          "upper",
-                          "center",
-                          "width",
-                          "count",
-                          "mass",
-                          "probability",
-                          "frequency",
-                          "percent",
-                          "density",
-                          "cumulative_mass",
-                          "cumulative_probability",
-                          "cumulative_percent",
-                          "group",
-                          "hue"
-                        ]
-                      },
-                      "kind": {
-                        "const": "bin"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
+                      "binary"
+                    ]
                   },
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "density",
-                          "cumulative",
-                          "group",
-                          "hue"
-                        ]
-                      },
-                      "kind": {
-                        "const": "density"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "group",
-                          "hue",
-                          "n",
-                          "estimate",
-                          "lower",
-                          "upper",
-                          "weight_sum"
-                        ]
-                      },
-                      "kind": {
-                        "const": "summary"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "group",
-                          "hue",
-                          "level",
-                          "lower",
-                          "upper"
-                        ]
-                      },
-                      "kind": {
-                        "const": "interval"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "y",
-                          "hue",
-                          "group",
-                          "count",
-                          "weight_sum",
-                          "prop"
-                        ]
-                      },
-                      "kind": {
-                        "const": "count_points"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "kind": {
-                        "enum": [
-                          "count_points",
-                          "unique_rows"
-                        ]
-                      },
-                      "role": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "role"
-                    ],
-                    "type": "object"
+                      "normalize_max"
+                    ]
                   }
                 ]
+              }
+            ],
+            "properties": {
+              "after_stat": {
+                "$ref": "#/$defs/StatisticalSelection"
+              },
+              "binary": {
+                "additionalProperties": false,
+                "properties": {
+                  "left": {
+                    "$ref": "#/$defs/StatisticalExpression"
+                  },
+                  "op": {
+                    "enum": [
+                      "add",
+                      "subtract",
+                      "multiply",
+                      "divide"
+                    ]
+                  },
+                  "right": {
+                    "$ref": "#/$defs/StatisticalExpression"
+                  }
+                },
+                "required": [
+                  "op",
+                  "left",
+                  "right"
+                ],
+                "type": "object"
+              },
+              "literal": {
+                "$ref": "#/$defs/MappingLiteral"
+              },
+              "normalize_max": {
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "$ref": "#/$defs/DistributionScope"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/StatisticalExpression"
+                  }
+                },
+                "required": [
+                  "value",
+                  "scope"
+                ],
+                "type": "object"
               },
               "target": {
                 "enum": [
                   "x",
                   "y",
                   "lower",
-                  "upper",
-                  "group"
+                  "upper"
                 ]
               }
             },
             "required": [
-              "target",
-              "after_stat"
+              "target"
             ],
             "type": "object"
           },
           {
             "additionalProperties": false,
-            "properties": {
-              "after_stat": {
+            "allOf": [
+              {
                 "oneOf": [
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "group",
-                          "score",
-                          "rank"
-                        ]
-                      },
-                      "kind": {
-                        "const": "rank"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
+                      "after_stat"
+                    ]
                   },
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "kind": {
-                        "const": "rank"
-                      },
-                      "role": {
-                        "const": "hue"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "role"
-                    ],
-                    "type": "object"
+                      "literal"
+                    ]
                   },
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "lower",
-                          "upper",
-                          "center",
-                          "width",
-                          "count",
-                          "mass",
-                          "probability",
-                          "frequency",
-                          "percent",
-                          "density",
-                          "cumulative_mass",
-                          "cumulative_probability",
-                          "cumulative_percent",
-                          "group",
-                          "hue"
-                        ]
-                      },
-                      "kind": {
-                        "const": "bin"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
+                      "binary"
+                    ]
                   },
                   {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "density",
-                          "cumulative",
-                          "group",
-                          "hue"
-                        ]
-                      },
-                      "kind": {
-                        "const": "density"
-                      }
-                    },
                     "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "group",
-                          "hue",
-                          "n",
-                          "estimate",
-                          "lower",
-                          "upper",
-                          "weight_sum"
-                        ]
-                      },
-                      "kind": {
-                        "const": "summary"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "group",
-                          "hue",
-                          "level",
-                          "lower",
-                          "upper"
-                        ]
-                      },
-                      "kind": {
-                        "const": "interval"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "field": {
-                        "enum": [
-                          "x",
-                          "y",
-                          "hue",
-                          "group",
-                          "count",
-                          "weight_sum",
-                          "prop"
-                        ]
-                      },
-                      "kind": {
-                        "const": "count_points"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "field"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "kind": {
-                        "enum": [
-                          "count_points",
-                          "unique_rows"
-                        ]
-                      },
-                      "role": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "role"
-                    ],
-                    "type": "object"
+                      "normalize_max"
+                    ]
                   }
                 ]
+              }
+            ],
+            "properties": {
+              "after_stat": {
+                "$ref": "#/$defs/StatisticalSelection"
+              },
+              "binary": {
+                "additionalProperties": false,
+                "properties": {
+                  "left": {
+                    "$ref": "#/$defs/StatisticalExpression"
+                  },
+                  "op": {
+                    "enum": [
+                      "add",
+                      "subtract",
+                      "multiply",
+                      "divide"
+                    ]
+                  },
+                  "right": {
+                    "$ref": "#/$defs/StatisticalExpression"
+                  }
+                },
+                "required": [
+                  "op",
+                  "left",
+                  "right"
+                ],
+                "type": "object"
+              },
+              "literal": {
+                "$ref": "#/$defs/MappingLiteral"
+              },
+              "normalize_max": {
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "$ref": "#/$defs/DistributionScope"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/StatisticalExpression"
+                  }
+                },
+                "required": [
+                  "value",
+                  "scope"
+                ],
+                "type": "object"
               },
               "scale": {
                 "additionalProperties": false,
@@ -78471,14 +78416,215 @@
             },
             "required": [
               "target",
-              "after_stat",
               "scale"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "after_stat": {
+                "$ref": "#/$defs/StatisticalSelection"
+              },
+              "target": {
+                "const": "group"
+              }
+            },
+            "required": [
+              "target",
+              "after_stat"
             ],
             "type": "object"
           }
         ]
       },
       "type": "array"
+    },
+    "StatisticalSelection": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "enum": [
+                "x",
+                "group",
+                "score",
+                "rank"
+              ]
+            },
+            "kind": {
+              "const": "rank"
+            }
+          },
+          "required": [
+            "kind",
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "rank"
+            },
+            "role": {
+              "const": "hue"
+            }
+          },
+          "required": [
+            "kind",
+            "role"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "enum": [
+                "lower",
+                "upper",
+                "center",
+                "width",
+                "count",
+                "mass",
+                "probability",
+                "frequency",
+                "percent",
+                "density",
+                "cumulative_mass",
+                "cumulative_probability",
+                "cumulative_percent",
+                "group",
+                "hue"
+              ]
+            },
+            "kind": {
+              "const": "bin"
+            }
+          },
+          "required": [
+            "kind",
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "enum": [
+                "x",
+                "density",
+                "cumulative",
+                "group",
+                "hue"
+              ]
+            },
+            "kind": {
+              "const": "density"
+            }
+          },
+          "required": [
+            "kind",
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "enum": [
+                "x",
+                "group",
+                "hue",
+                "n",
+                "estimate",
+                "lower",
+                "upper",
+                "weight_sum"
+              ]
+            },
+            "kind": {
+              "const": "summary"
+            }
+          },
+          "required": [
+            "kind",
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "enum": [
+                "x",
+                "group",
+                "hue",
+                "level",
+                "lower",
+                "upper"
+              ]
+            },
+            "kind": {
+              "const": "interval"
+            }
+          },
+          "required": [
+            "kind",
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "enum": [
+                "x",
+                "y",
+                "hue",
+                "group",
+                "count",
+                "weight_sum",
+                "prop"
+              ]
+            },
+            "kind": {
+              "const": "count_points"
+            }
+          },
+          "required": [
+            "kind",
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "count_points",
+                "unique_rows"
+              ]
+            },
+            "role": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "role"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "String": {
       "type": "string"

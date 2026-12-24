@@ -17,7 +17,9 @@ mod ordered;
 mod points;
 mod population;
 mod rank;
-pub(crate) use population::{reserve_key, DistributionSource, Partition};
+pub(crate) use population::{
+    fixed_facets, reserve_key, DistributionSource, Partition, PopulationKeys,
+};
 pub use population::{DistributionDimensions, DistributionNormalization, DistributionScope};
 pub use rank::RankTies;
 /// OLS regression and related fit-line primitives.

@@ -216,6 +216,43 @@ assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 
 有序 group+hue 组合。两适配器的 `LayerAdapter` 都转发这些结果方法。
 歧义、未知或无组时不会调用函数并报错。函数只在当前进程有效，不能写入可移植配方。
 
+### 按峰值比较信号
+
+先从各时点的均值减去背景值 2，再除以组内扣除背景后的最大值。
+两个点的绘制高度分别是 0.5 和 1，结果表保留均值 4 和 6。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import MappingExpression as Expr, after_stat
+from lichtung_plot.stats import Stat, SummaryField as F
+
+signal = after_stat(F.ESTIMATE)
+excess = Expr.binary("subtract", signal, Expr.literal(2.0))
+height = excess.normalize_max("group")
+point = Element.point(y=height)
+layer = Layer([Element.line(y=height), point], stat=Stat.summary(),
+              x=[0, 0, 1, 1], y=[3, 5, 7, 5])
+plot = Drawing(axes=("x", "y")).add(layer)
+run = plot.render_with_results()
+assert list(run.results[0].value.values(F.ESTIMATE)) == [4, 6]
+assert point.get_mappings()[0].expression == height
+```
+
+用 `"panel"` 让同一面板内各组共用最大值，用 `"plot"` 让同一图的所有分面
+共用最大值。也可以用 `by=[...]` 指定 `GroupDimension` 或原字段名。
+最大值必须有定义且非零，所得比值的单位为 `1`。
+
+`binary` 接受 `add`、`subtract`、`multiply` 和 `divide`。同一画法的所有
+字段须在同一结果域内，常量按该域的行数重复。信号带单位时，用单位相容的
+`Quantity` 表示背景。两个瞬间相减得到时长。整数加减乘在转为绘图坐标前
+保留精确值。用 `get_binary()` 或 `get_normalize_max()` 读回操作数，把
+`mapping.expression` 交给其他画法即可复用。完整配方保存表达式，换源后重新求峰值。
+
+Rust 和两种适配器使用 `elements::MappingExpression` 与 `MappingOp`。
+例如 `MappingExpression::binary(MappingOp::Subtract, signal,
+MappingExpression::literal(2.0))?.normalize_max(DistributionScope::Group)?`
+计算相同的相对高度。
+
 ### 汇总重复测量
 
 第 1 天的读数是 0 和 8，中位数为 4，中间 50% 的区间是 [2, 6]，

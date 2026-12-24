@@ -61,7 +61,7 @@ impl PlotDescription {
                 .any(|layer| {
                     layer
                         .stat_coordinates()
-                        .any(|(_, field)| field.get_unit().is_some())
+                        .any(|(_, _, field)| field.unit.is_some())
                 })
             || (self
                 .secondary_axes_spec()
@@ -122,7 +122,7 @@ impl PlotDescription {
         side: usize,
         key: Option<&'a AxisRef>,
         host: Option<&'a Unit>,
-        mut visit: impl FnMut(Option<&'a Unit>, &'a str) -> Result<()>,
+        mut visit: impl FnMut(Option<&Unit>, &'a str) -> Result<()>,
     ) -> Result<()> {
         self.visit_observations(side, key, host, |unit, column| visit(unit, column.name()))?;
         for plot in key
@@ -145,14 +145,14 @@ impl PlotDescription {
             if layer.stat.is_none() || !layer.visible || !layer.uses_axis(side, axis)? {
                 continue;
             }
-            for (direction, field) in layer.stat_coordinates() {
+            for (direction, name, field) in layer.stat_coordinates() {
                 if direction == side
                     && matches!(
-                        field.value_type(),
+                        field.kind,
                         crate::data::DataValueType::Numeric | crate::data::DataValueType::Integer
                     )
                 {
-                    visit(field.get_unit().or(host), field.name())?;
+                    visit(field.unit.as_ref().or(host), name)?;
                 }
             }
         }

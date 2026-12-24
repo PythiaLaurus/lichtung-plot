@@ -6,12 +6,13 @@ use super::{
 };
 use crate::{
     data::DataRole,
-    elements::{after_stat, LineGrouping},
+    elements::LineGrouping,
     stats::{CountPointsField, IntervalField, Stat, StatField, SummaryField},
 };
 
 mod bin;
 mod density;
+mod expression;
 mod summary;
 
 pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -43,7 +44,11 @@ pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
-    let selection = grammar::one_of([
+    expression::schema(ctx)
+}
+
+fn selection_schema() -> serde_json::Value {
+    grammar::one_of([
         grammar::object(
             [
                 ("kind", grammar::literal("rank")),
@@ -140,27 +145,7 @@ pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
             ],
             &["kind", "role"],
         ),
-    ]);
-    grammar::array(grammar::one_of([
-        grammar::object(
-            [
-                (
-                    "target",
-                    grammar::choices(&["x", "y", "lower", "upper", "group"]),
-                ),
-                ("after_stat", selection.clone()),
-            ],
-            &["target", "after_stat"],
-        ),
-        grammar::object(
-            [
-                ("target", grammar::literal("point_size")),
-                ("after_stat", selection),
-                ("scale", size_scale_schema(ctx)),
-            ],
-            &["target", "after_stat", "scale"],
-        ),
-    ]))
+    ])
 }
 
 pub(super) fn encode(stat: &Stat, path: &str, capture: &mut super::Capture) -> Result<Value> {
@@ -224,36 +209,39 @@ pub(super) fn decode(item: &Item) -> Result<Stat> {
     }
 }
 
+fn selection(field: &StatField, kind: &str) -> Result<InlineTable> {
+    let mut selection = InlineTable::new();
+    let family = if matches!(field, StatField::Interval(_)) {
+        "interval"
+    } else {
+        kind
+    };
+    selection.insert("kind", Value::from(family));
+    let key = match field {
+        StatField::CountPoints(_)
+        | StatField::Summary(_)
+        | StatField::Interval(_)
+        | StatField::Density(_)
+        | StatField::Rank(_)
+        | StatField::Bin(_) => "field",
+        StatField::Original(_) => "role",
+        _ => return Err(invalid("incompatible statistical output family")),
+    };
+    selection.insert(key, Value::from(field.name()));
+    Ok(selection)
+}
+
 pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Result<()> {
     let mut mappings = Array::new();
     for mapping in element.get_mappings() {
-        let mut selection = InlineTable::new();
-        let field = mapping
-            .stat_field()
-            .ok_or_else(|| invalid("expected an after_stat selection"))?;
         let kind = stat
             .builtin_name()
             .ok_or_else(|| invalid("non-portable statistical producer"))?;
-        let family = if matches!(field, StatField::Interval(_)) {
-            "interval"
-        } else {
-            kind
-        };
-        selection.insert("kind", Value::from(family));
-        let key = match field {
-            StatField::CountPoints(_)
-            | StatField::Summary(_)
-            | StatField::Interval(_)
-            | StatField::Density(_)
-            | StatField::Rank(_)
-            | StatField::Bin(_) => "field",
-            StatField::Original(_) => "role",
-            _ => return Err(invalid("incompatible statistical output family")),
-        };
-        selection.insert(key, Value::from(field.name()));
         let mut t = InlineTable::new();
         t.insert("target", Value::from(mapping.target().as_str()));
-        t.insert("after_stat", Value::from(selection));
+        for (key, value) in &expression::encode(mapping.expression(), kind)? {
+            t.insert(key, value.clone());
+        }
         if let Some(scale) = mapping.size_scale() {
             t.insert("scale", encode_size_scale(scale)?);
         }
@@ -319,7 +307,8 @@ fn output(item: &Item, producer: &str) -> Result<StatField> {
 
 pub(super) fn apply(mut element: Element, item: &Item, producer: &str) -> Result<Element> {
     for entry in array_items(item)? {
-        let fields = table(entry, &["target", "after_stat", "scale"])?;
+        let expr = expression::decode(entry, producer)?;
+        let fields = entry.as_table_like().expect("validated mapping table");
         let target = str_field(fields, "target")?;
         if element
             .get_mappings()
@@ -328,10 +317,6 @@ pub(super) fn apply(mut element: Element, item: &Item, producer: &str) -> Result
         {
             return Err(invalid(format!("duplicate mapping for {target}")));
         }
-        let selection = fields
-            .get("after_stat")
-            .ok_or_else(|| invalid("mapping requires after_stat"))?;
-        let expr = after_stat(output(selection, producer)?);
         element = match (target, fields.get("scale")) {
             ("x", None) => element.x(expr),
             ("y", None) => element.y(expr),

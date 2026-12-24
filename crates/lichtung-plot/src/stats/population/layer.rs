@@ -25,7 +25,7 @@ pub(crate) struct LayerSample {
     hue: Option<CategoryValues>,
 }
 
-fn fixed_facets(
+pub(crate) fn fixed_facets(
     facet: Option<(&FacetSpec, &FacetCell)>,
 ) -> Result<Vec<(GroupDimension, RawKey, RawKey)>> {
     let mut fixed = Vec::new();
@@ -47,6 +47,30 @@ fn fixed_facets(
         }
     }
     Ok(fixed)
+}
+
+impl<'a> PopulationKeys<'a> {
+    /// Resolve original dimensions for a statistical projection. Explicitly
+    /// targeted and broadcast layers have no split columns of their own.
+    pub(crate) fn mapped(
+        layer: &'a AuthoredLayer,
+        fixed: &'a [(GroupDimension, RawKey, RawKey)],
+    ) -> Self {
+        let (row, column) = if fixed
+            .iter()
+            .any(|(role, _, _)| *role == GroupDimension::FacetRow)
+        {
+            (layer.split.as_ref(), layer.split_col.as_ref())
+        } else {
+            (None, layer.split.as_ref())
+        };
+        let keys = Self::from_columns(row, column, layer.group.as_ref(), layer.hue.as_ref());
+        if layer.split.is_some() {
+            keys
+        } else {
+            keys.fixed_facets(fixed)
+        }
+    }
 }
 
 impl LayerSample {

@@ -1211,3 +1211,82 @@ fn published_rank_paths_keep_competitors_and_original_score_records() -> Result<
     assert!(svg(output)?.contains("<svg"));
     Ok(())
 }
+
+#[test]
+fn published_bin_heights_use_the_peak_of_their_own_faceted_plot() -> Result<()> {
+    use lichtung_plot::{
+        data::DataPayload,
+        elements::{
+            after_stat, DrawnSelector, LayerSlot, MappingExpression, MappingOp, MemberKey, Overlay,
+        },
+        layout::{FacetSpec, PanelPath},
+        stats::{BinField as F, DistributionScope, HistogramBins, ScientificResult, Stat},
+        Canvas,
+    };
+    let plot = |peak: f64| -> Result<_> {
+        let excess = MappingExpression::binary(
+            MappingOp::Subtract,
+            after_stat(F::Mass),
+            MappingExpression::literal(1.),
+        )?;
+        let layer =
+            Layer::new([Element::point().y(excess.normalize_max(DistributionScope::Plot)?)])
+                .stat(Stat::bin(HistogramBins::edges(vec![0., 1., 2.])?))?
+                .x(NumericValues::new("distance", [0., 0., 1., 1.]))?
+                .weights(NumericValues::new("mass", [1., 1., 3., peak + 1.]))?;
+        Plot::scatter(
+            NumericValues::new("x", [0.5, 1.5, 0.5, 1.5]),
+            NumericValues::new("fraction", [0., 1., 0., 1.]).unit("1")?,
+        )
+        .facet(FacetSpec::column(CategoryValues::new(
+            "site",
+            ["a", "a", "b", "b"],
+        )?))
+        .add_with(
+            layer,
+            Overlay::split(CategoryValues::new("site", ["a", "b", "a", "b"])?),
+        )
+    };
+    let page = Canvas::grid(2, 1)?
+        .panel(0, 0, plot(4.)?)?
+        .panel(1, 0, plot(8.)?)?;
+    let run = page.render_with_results()?;
+    drop(page);
+    assert_eq!(run.results().len(), 4);
+    for (row, peak) in [(0, 4.), (1, 8.)] {
+        let span = |site: &str, mass: f64| -> Result<f64> {
+            let panel = PanelPath::root().panel(row, 0).facet(site);
+            let entry = run
+                .results()
+                .iter()
+                .find(|entry| entry.panel() == &panel)
+                .unwrap();
+            let ScientificResult::Stat(bins) = entry.value() else {
+                panic!("bin table")
+            };
+            let DataPayload::Numeric(values) = bins.values(F::Mass)? else {
+                panic!("bin mass")
+            };
+            assert_eq!(values.iter().flatten().collect::<Vec<_>>(), [1., mass]);
+            let center = |lo: f64| -> Result<f64> {
+                let point = run.output().select_drawn(
+                    &DrawnSelector::new()
+                        .panel(panel.clone())
+                        .slot(LayerSlot::Added(0))
+                        .role(ElementRole::Point)
+                        .member(MemberKey::bin(lo, lo + 1.)?),
+                )?;
+                assert!(!point.is_empty());
+                Ok(point.origin().1 + point.height() / 2.)
+            };
+            Ok(center(0.)? - center(1.)?)
+        };
+        // The reference points give each facet the same [0,1] extent.
+        let full = span("b", peak + 1.)?;
+        assert!(full > 0.);
+        assert!((span("a", 3.)? - full * 2. / peak).abs() < 0.01);
+    }
+    assert!(svg(run.output())?.contains("<svg"));
+    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
+    Ok(())
+}

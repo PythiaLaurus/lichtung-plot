@@ -81,6 +81,14 @@ impl ExactAffine {
         })
     }
 
+    pub(crate) fn rational(&self, input: num_rational::BigRational) -> num_rational::BigRational {
+        let (n, d) = input.into_raw();
+        num_rational::BigRational::new(
+            n * &self.multiplier + &d * &self.offset,
+            d * BigInt::from(self.denominator.clone()),
+        )
+    }
+
     pub(crate) fn apply(&self, value: impl Into<Input>) -> Result<f64> {
         let (numerator, denominator) = match value.into() {
             Input::Integer(x) => (

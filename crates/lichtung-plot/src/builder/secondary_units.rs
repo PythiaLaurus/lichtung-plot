@@ -17,22 +17,22 @@ impl PlotDescription {
         if fixed.is_some() || !manual {
             return Ok(self.configuration_unit(side).cloned());
         }
-        let mut reference = self.source_unit(side);
-        self.visit_measurements(side, None, reference, |unit, _| {
+        let mut reference = self.source_unit(side).cloned();
+        self.visit_measurements(side, None, self.source_unit(side), |unit, _| {
             if let Some(unit) = unit {
-                if let Some(first) = reference {
+                if let Some(first) = &reference {
                     if !first.same_representation(unit) {
                         return Err(Error::Data(format!(
                             "{} axis mixes {} and {}; set a fixed target before installing a manual secondary transform",
                             ["x", "y"][side], first.expression(), unit.expression()).into()));
                     }
                 } else {
-                    reference = Some(unit);
+                    reference = Some(unit.clone());
                 }
             }
             Ok(())
         })?;
-        Ok(reference.cloned())
+        Ok(reference)
     }
 
     /// Also called on first source binding and on recipe rebind. An existing
@@ -123,17 +123,17 @@ impl PlotDescription {
         if let Some(unit) = options.reference() {
             return Ok(Some(unit.clone()));
         }
-        let mut reference: Option<&Unit> = None;
+        let mut reference: Option<Unit> = None;
         self.visit_measurements(side, Some(key), None, |unit, _| {
             if let Some(unit) = unit {
-                if reference.is_some_and(|first| !first.same_representation(unit)) {
+                if reference.as_ref().is_some_and(|first| !first.same_representation(unit)) {
                     return Err(Error::Data(format!("{key:?}: mixed sources require quantities or a fixed target for numeric positions").into()));
                 }
-                reference = Some(unit);
+                reference = Some(unit.clone());
             }
             Ok(())
         })?;
-        Ok(reference.cloned())
+        Ok(reference)
     }
 
     fn capture_independent_references(&mut self, direction: usize) -> Result<()> {

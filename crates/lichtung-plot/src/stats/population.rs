@@ -1,7 +1,7 @@
 //! Independent population choices for binning, evaluation and probability mass.
 
 mod layer;
-pub(crate) use layer::LayerSample;
+pub(crate) use layer::{fixed_facets, LayerSample};
 
 use super::{FitWeights, SampleRows};
 use crate::{

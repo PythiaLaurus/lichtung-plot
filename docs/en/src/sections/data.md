@@ -266,6 +266,48 @@ Both adapter `LayerAdapter` values forward these result methods. Ambiguous,
 unknown and empty selections fail without calling the function. Functions live
 in the current process and cannot be saved in a portable recipe.
 
+### Plot a signal relative to its peak
+
+Subtract a background of 2 from each mean, then divide the excess by
+the largest excess in the group. The two plotted heights are 0.5 and 1.
+The result table keeps both original means.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import MappingExpression as Expr, after_stat
+from lichtung_plot.stats import Stat, SummaryField as F
+
+signal = after_stat(F.ESTIMATE)
+excess = Expr.binary("subtract", signal, Expr.literal(2.0))
+height = excess.normalize_max("group")
+point = Element.point(y=height)
+layer = Layer([Element.line(y=height), point], stat=Stat.summary(),
+              x=[0, 0, 1, 1], y=[3, 5, 7, 5])
+plot = Drawing(axes=("x", "y")).add(layer)
+run = plot.render_with_results()
+assert list(run.results[0].value.values(F.ESTIMATE)) == [4, 6]
+assert point.get_mappings()[0].expression == height
+```
+
+Choose `"panel"` for one maximum across the groups in each panel, or
+`"plot"` to share it across facets of the plot. Use `by=[...]` with
+`GroupDimension` values or original field names for another grouping.
+The maximum must be defined and nonzero. The ratio has unit `1`.
+
+`binary` accepts `add`, `subtract`, `multiply` and `divide`. All fields on
+a mark must share a result domain. A literal repeats on that domain.
+For a measured signal, supply a `Quantity` in a compatible unit for the
+background. Subtracting two instants yields a duration. Integer sums,
+differences and products retain exact values until conversion to a
+coordinate. Inspect the operands with `get_binary()` or
+`get_normalize_max()` and reuse `mapping.expression` on another mark.
+A full recipe stores the expressions and recomputes the peak on new data.
+
+Rust and both adapters use `elements::MappingExpression` and `MappingOp`.
+For example, `MappingExpression::binary(MappingOp::Subtract, signal,
+MappingExpression::literal(2.0))?.normalize_max(DistributionScope::Group)?`
+computes the same relative heights.
+
 ### Summarize repeated measurements
 
 At day 1 the readings 0 and 8 have median 4. Their central 50% interval

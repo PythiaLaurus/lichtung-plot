@@ -2982,11 +2982,7 @@ fn interval_tracks<'a>(
         return None;
     };
     let band = |el: &Element| {
-        matches!(el.kind, crate::elements::ElementKind::Ribbon { .. })
-            && el
-                .get_mappings()
-                .iter()
-                .any(|m| matches!(m.stat_field(), Some(crate::stats::StatField::Interval(_))))
+        matches!(el.kind, crate::elements::ElementKind::Ribbon { .. }) && el.uses_intervals()
     };
     element
         .map_or_else(|| layer.elements.iter().any(band), band)

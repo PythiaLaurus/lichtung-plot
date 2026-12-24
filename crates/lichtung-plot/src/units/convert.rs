@@ -252,6 +252,39 @@ impl Converter {
         self.evaluate(Q::from_integer(value.to_bigint()))
     }
 
+    /// Add or subtract a reading after expressing it in the left operand's unit.
+    /// Keep the conversion and the sum in one rounding step: near cancellation
+    /// an intermediate binary64 reading can lose the entire difference.
+    pub(crate) fn combine(&self, left: Q, right: Q, subtract: bool) -> Result<f64> {
+        if !self.is_affine() {
+            return Err(error(
+                "addition requires an affine change of representation",
+            ));
+        }
+        if let Some(map) = &self.0.affine {
+            let converted = map.rational(right);
+            return math::rounded(&if subtract {
+                left - converted
+            } else {
+                left + converted
+            });
+        }
+        math::certify(|bits| {
+            let (lo, hi) = calculus::evaluate(
+                self.source().0.log.as_ref(),
+                self.target().0.log.as_ref(),
+                &self.0.scale,
+                &right,
+                bits,
+            )?;
+            Ok(if subtract {
+                (&left - hi, &left - lo)
+            } else {
+                (&left + lo, &left + hi)
+            })
+        })
+    }
+
     fn evaluate(&self, mut value: Q) -> Result<f64> {
         if self.0.reciprocal {
             value = value.recip();

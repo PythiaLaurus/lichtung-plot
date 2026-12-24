@@ -14,17 +14,19 @@ use crate::{
 impl PlotDescription {
     // A Drawing can acquire a unique scientific reference from its bound
     // layers before it has a host default. Never pick a mixed layer by order.
-    fn anchor_reference<'a>(&'a self, side: usize, key: Option<&'a AxisRef>) -> Option<&'a Unit> {
+    fn anchor_reference(&self, side: usize, key: Option<&AxisRef>) -> Option<Unit> {
         if key.is_none() {
             if let Some(unit) = self.configuration_unit(side) {
-                return Some(unit);
+                return Some(unit.clone());
             }
         }
-        let mut unique: Option<&Unit> = None;
+        let mut unique: Option<Unit> = None;
         let mut mixed = false;
         self.visit_measurements(side, key, None, |unit, _| {
             if let Some(unit) = unit {
-                mixed |= !unique.get_or_insert(unit).same_representation(unit);
+                mixed |= !unique
+                    .get_or_insert_with(|| unit.clone())
+                    .same_representation(unit);
             }
             Ok(())
         })
@@ -66,7 +68,8 @@ impl PlotDescription {
             .cloned()
             .unwrap_or_else(|| [AxisRef::X, AxisRef::Y][side].clone());
         let references = self.secondary_measurements(false);
-        let capture = self.coordinate_plan(&references);
+        let primary = [0, 1].map(|i| self.anchor_reference(i, None));
+        let capture = self.coordinate_plan(&primary, &references);
         let mut bounds = None;
         let facet = self
             .payload
@@ -193,12 +196,9 @@ impl PlotDescription {
                         options.fixed_target().or_else(|| axis.get_unit()).cloned()
                     }
                 } else {
-                    options
-                        .reference()
-                        .or_else(|| {
-                            self.anchor_reference(usize::from(!side.is_horizontal()), Some(&key))
-                        })
-                        .cloned()
+                    options.reference().cloned().or_else(|| {
+                        self.anchor_reference(usize::from(!side.is_horizontal()), Some(&key))
+                    })
                 };
                 (
                     key,
@@ -213,21 +213,28 @@ impl PlotDescription {
             .collect()
     }
 
-    fn coordinate_plan<'a>(&'a self, secondary: &'a [(AxisRef, AxisMeasurement)]) -> Plan<'a> {
+    fn coordinate_plan<'a>(
+        &self,
+        primary: &'a [Option<Unit>; 2],
+        secondary: &'a [(AxisRef, AxisMeasurement)],
+    ) -> Plan<'a> {
         Plan::new(
             [None; 2],
-            [0, 1].map(|i| self.anchor_reference(i, None)),
+            primary.each_ref().map(Option::as_ref),
             [0, 1].map(|i| self.axis_equivalency(i)),
         )
         .with_secondary(secondary)
     }
 
     pub(in crate::builder) fn capture_layer_coordinates(&self, layer: &mut AuthoredLayer) {
-        layer.capture_coordinates(&self.coordinate_plan(&self.secondary_measurements(false)));
+        let primary = [0, 1].map(|i| self.anchor_reference(i, None));
+        layer.capture_coordinates(
+            &self.coordinate_plan(&primary, &self.secondary_measurements(false)),
+        );
     }
 
     pub(crate) fn capture_edited_coordinates(&mut self) {
-        let reference = [0, 1].map(|i| self.anchor_reference(i, None).cloned());
+        let reference = [0, 1].map(|i| self.anchor_reference(i, None));
         let secondary = self.secondary_measurements(false);
         let plan = Plan::new(
             [None; 2],
@@ -257,7 +264,7 @@ impl PlotDescription {
     }
 
     pub(super) fn capture_attached_coordinates(&mut self, side: usize) {
-        let Some(unit) = self.anchor_reference(side, None).cloned() else {
+        let Some(unit) = self.anchor_reference(side, None) else {
             return;
         };
         let mut reference = [None; 2];
@@ -294,7 +301,10 @@ impl PlotDescription {
             return Ok(());
         }
         let source = [0, 1].map(|i| self.source_unit(i).or(inherited[i]).cloned());
-        let reference = [0, 1].map(|i| self.anchor_reference(i, None).or(inherited[i]).cloned());
+        let reference = [0, 1].map(|i| {
+            self.anchor_reference(i, None)
+                .or_else(|| inherited[i].cloned())
+        });
         let secondary = self.secondary_measurements(true);
         let refs = self.secondary_measurements(false);
         let capture = Plan::new(

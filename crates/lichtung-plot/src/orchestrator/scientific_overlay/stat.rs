@@ -3,7 +3,7 @@
 use super::{PlotRegistrationBuild, ScientificOverlaySlot};
 use crate::{
     data::source::{collect_source, reserve_source},
-    elements::{AuthoredLayer, ElementScope, LayerSlot},
+    elements::{project_mappings, AuthoredLayer, Computed, ElementScope, LayerSlot, MappingTable},
     stats::StatResult,
     Error, Result,
 };
@@ -23,6 +23,11 @@ struct PanelTables<'a> {
     layer: &'a AuthoredLayer,
     owner: crate::elements::ElementRef,
     groups: Vec<(Option<usize>, StatResult)>,
+    facets: Vec<(
+        crate::data::GroupDimension,
+        crate::data::RawKey,
+        crate::data::RawKey,
+    )>,
 }
 
 struct LayerRun<'a> {
@@ -101,10 +106,19 @@ fn prepare_occurrence(panels: &mut [PlotRegistrationBuild<'_>], faceted: bool) -
     for (_, run) in runs {
         let slot = run.slot;
         drop(run.distribution);
+        let projections = compute_mappings(&run.tables)
+            .map_err(|e| e.with_prefix(&format!("added layer {slot}")))?;
+        let mut remaining = projections.as_slice();
         for tables in run.tables {
+            let (computed, rest) = remaining.split_at(if remaining.is_empty() {
+                0
+            } else {
+                tables.groups.len()
+            });
+            remaining = rest;
             let panel = tables.panel;
-            let prepared =
-                project(tables).map_err(|e| e.with_prefix(&format!("added layer {slot}")))?;
+            let prepared = project(tables, computed)
+                .map_err(|e| e.with_prefix(&format!("added layer {slot}")))?;
             crate::data::source::push_source(
                 &mut panels[panel].scientific_overlays,
                 ScientificOverlaySlot::Stat {
@@ -167,6 +181,17 @@ fn prepare_tables<'a>(
     .authored_owner(host, LayerSlot::Added(run.slot), layer);
     let producer = layer.stat.as_ref().expect("statistical layer");
     layer.validate_mappings(true)?;
+    let facets = if layer.has_computed_mappings() {
+        let facets = crate::stats::fixed_facets(
+            host.facet_spec()
+                .zip(scope.numeric_owner.original_facet.as_ref()),
+        )?;
+        let keys = crate::stats::PopulationKeys::mapped(layer, &facets);
+        layer.validate_mapping_scopes(&keys)?;
+        facets
+    } else {
+        Vec::new()
+    };
     if !producer.retains_visual_columns()
         && (layer.point_size.is_some()
             || layer.line_width.is_some()
@@ -210,10 +235,32 @@ fn prepare_tables<'a>(
         layer,
         owner,
         groups,
+        facets,
     })
 }
 
-fn project(tables: PanelTables<'_>) -> Result<PreparedStat> {
+fn compute_mappings(tables: &[PanelTables<'_>]) -> Result<Vec<Vec<Computed>>> {
+    let Some(first) = tables.first().filter(|t| t.layer.has_computed_mappings()) else {
+        return Ok(Vec::new());
+    };
+    let keys = collect_source(
+        tables
+            .iter()
+            .map(|t| Ok(crate::stats::PopulationKeys::mapped(t.layer, &t.facets))),
+    )?;
+    let groups = collect_source(tables.iter().zip(&keys).flat_map(|(t, keys)| {
+        t.groups.iter().map(move |(first, result)| {
+            Ok(MappingTable {
+                first: *first,
+                result,
+                keys,
+            })
+        })
+    }))?;
+    project_mappings(first.layer, &groups)
+}
+
+fn project(tables: PanelTables<'_>, computed: &[Vec<Computed>]) -> Result<PreparedStat> {
     let PanelTables {
         host,
         layer,
@@ -229,14 +276,18 @@ fn project(tables: PanelTables<'_>) -> Result<PreparedStat> {
         .checked_mul(layer.elements.len())
         .ok_or_else(|| Error::Data("too many statistical layer views".into()))?;
     reserve_source(&mut views, capacity)?;
-    for element in &layer.elements {
-        if element.visible == Some(false) {
-            continue;
-        }
+    let direct = Computed::default();
+    for (mark, element) in layer
+        .elements
+        .iter()
+        .filter(|el| el.visible != Some(false))
+        .enumerate()
+    {
         let start = views.len();
-        for (first, result) in &groups {
+        for (group, (first, result)) in groups.iter().enumerate() {
             crate::operation::checkpoint()?;
-            let Some(mut view) = layer.mapped_element(element, result, *first)? else {
+            let columns = computed.get(group).map_or(&direct, |v| &v[mark]);
+            let Some(mut view) = layer.mapped_element(element, result, *first, columns)? else {
                 continue;
             };
             host.convert_stat_coordinates(&mut view)?;

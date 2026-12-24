@@ -44,6 +44,20 @@ from ._native import (
 )
 
 
+class MappingExpressionKind(_Enum):
+    STAT = "stat"
+    LITERAL = "literal"
+    BINARY = "binary"
+    NORMALIZE_MAX = "normalize_max"
+
+
+class MappingOp(str, _Enum):
+    ADD = "add"
+    SUBTRACT = "subtract"
+    MULTIPLY = "multiply"
+    DIVIDE = "divide"
+
+
 class LayerSlot(_Enum):
     PRIMARY = "primary"
 
@@ -247,6 +261,8 @@ __all__ = [
     "ElementInfo",
     "ElementMapping",
     "MappingExpression",
+    "MappingExpressionKind",
+    "MappingOp",
     "after_stat",
     "ElementProperties",
     "ElementRef",
