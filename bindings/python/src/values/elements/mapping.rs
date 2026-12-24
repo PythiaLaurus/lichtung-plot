@@ -295,6 +295,20 @@ impl PyElementMapping {
 }
 
 /// Inline coordinates and statistical columns cannot share a single template.
+pub(super) fn coordinate(
+    value: &Bound<'_, PyAny>,
+    roots: &mut CallbackRoots,
+) -> PyResult<MappingExpression> {
+    let expr = value
+        .cast::<PyMappingExpression>()
+        .map_err(|_| {
+            PyTypeError::new_err("cannot combine inline coordinates with statistical mappings")
+        })?
+        .get();
+    roots.extend(callbacks::clone_live_roots(value.py(), &expr.roots)?);
+    Ok(expr.native.clone())
+}
+
 pub(super) fn template<const N: usize>(
     mut element: Element,
     values: [Option<&Bound<'_, PyAny>>; N],
@@ -309,14 +323,7 @@ pub(super) fn template<const N: usize>(
     let mut roots = Vec::new();
     for (i, value) in values.into_iter().enumerate() {
         let Some(value) = value else { continue };
-        let expr = value
-            .cast::<PyMappingExpression>()
-            .map_err(|_| {
-                PyTypeError::new_err("cannot combine inline coordinates with statistical mappings")
-            })?
-            .get();
-        roots.extend(callbacks::clone_live_roots(value.py(), &expr.roots)?);
-        let expr = expr.native.clone();
+        let expr = coordinate(value, &mut roots)?;
         element = match (N, i) {
             (_, 0) => element.x(expr),
             (2, 1) => element.y(expr),

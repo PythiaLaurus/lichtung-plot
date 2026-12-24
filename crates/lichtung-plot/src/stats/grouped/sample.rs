@@ -256,9 +256,7 @@ impl Group<'_> {
         let mut intervals = Vec::new();
         match (&spec.interval, ordered) {
             (DisplayInterval::Percentile(lo, hi), Some(sample)) => {
-                if multiple_observations(view)? {
-                    bounds = Some((sample.percentile(*lo)?, sample.percentile(*hi)?));
-                }
+                bounds = Some((sample.percentile(*lo)?, sample.percentile(*hi)?));
             }
             (DisplayInterval::Levels(levels), Some(sample)) => {
                 intervals = collect_source(levels.levels().iter().map(|&level| {
@@ -302,14 +300,4 @@ pub(super) struct Reduction<'a> {
     pub(super) facets: &'a FacetIdentity,
     pub(super) key: Option<&'a RawKey>,
     pub(super) sources: &'a [&'a crate::data::DataValue],
-}
-
-fn multiple_observations(view: SampleView<'_>) -> Result<bool> {
-    match view.weights() {
-        None => Ok(view.values().len() > 1),
-        Some(w @ FitWeights::Frequency(_)) => Ok(w.total()? > num_bigint::BigUint::from(1_u8)),
-        Some(FitWeights::Numeric(v)) => {
-            Ok(v.iter().flatten().filter(|&w| w > 0.).take(2).count() > 1)
-        }
-    }
 }

@@ -3714,7 +3714,7 @@ mod tests {
 
     #[test]
     fn dashed_stroke_does_not_pick_the_gap() {
-        let dashed = Element::segment(10.0, 20.0, 100.0, 20.0)
+        let dashed = Element::segment_xy(10.0, 20.0, 100.0, 20.0)
             .expect("seg")
             .stroke(
                 Stroke::new(Color::rgb(255, 0, 0), 4.0)

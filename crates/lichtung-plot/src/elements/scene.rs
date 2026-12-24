@@ -1814,8 +1814,23 @@ impl Element {
         })
     }
 
-    /// Single finite line segment `(x0, y0) -> (x1, y1)`.
+    /// Statistical line segment template from four coordinate mappings.
+    #[must_use]
     pub fn segment(
+        x0: super::MappingExpression,
+        y0: super::MappingExpression,
+        x1: super::MappingExpression,
+        y1: super::MappingExpression,
+    ) -> Self {
+        Self::segment_template()
+            .map_role(crate::data::DataRole::X0, x0, None)
+            .map_role(crate::data::DataRole::Y0, y0, None)
+            .map_role(crate::data::DataRole::X1, x1, None)
+            .map_role(crate::data::DataRole::Y1, y1, None)
+    }
+
+    /// Single finite line segment `(x0, y0) -> (x1, y1)`.
+    pub fn segment_xy(
         x0: impl Into<NumericCoordinate>,
         y0: impl Into<NumericCoordinate>,
         x1: impl Into<NumericCoordinate>,
@@ -4528,7 +4543,7 @@ mod tests {
         );
 
         // Horizontal 20px segment with 2px butt stroke -> [0, 20] x [-1, 1].
-        let seg = Element::segment(0.0, 0.0, 20.0, 0.0).unwrap().stroke(
+        let seg = Element::segment_xy(0.0, 0.0, 20.0, 0.0).unwrap().stroke(
             Stroke::new(Color::rgb(0, 0, 0), 2.0)
                 .unwrap()
                 .cap(LineCap::Butt),

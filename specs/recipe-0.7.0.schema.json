@@ -10229,6 +10229,9 @@
             "kind": {
               "const": "segment"
             },
+            "mappings": {
+              "$ref": "#/$defs/StatisticalMappings"
+            },
             "name": {
               "type": "string"
             },
@@ -85262,7 +85265,11 @@
                   "x",
                   "y",
                   "lower",
-                  "upper"
+                  "upper",
+                  "x0",
+                  "y0",
+                  "x1",
+                  "y1"
                 ]
               }
             },

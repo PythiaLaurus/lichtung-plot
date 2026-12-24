@@ -77,10 +77,10 @@ fn members(ctx: &mut Schema) -> [(&'static str, Json); 4] {
 pub(super) fn schema(ctx: &mut Schema) -> Json {
     let nodes = members(ctx);
     let coordinate = grammar::object(
-        nodes
-            .clone()
-            .into_iter()
-            .chain([("target", grammar::choices(&["x", "y", "lower", "upper"]))]),
+        nodes.clone().into_iter().chain([(
+            "target",
+            grammar::choices(&["x", "y", "lower", "upper", "x0", "y0", "x1", "y1"]),
+        )]),
         &["target"],
     );
     let size = grammar::object(

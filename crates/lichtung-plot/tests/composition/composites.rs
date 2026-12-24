@@ -1438,7 +1438,8 @@ fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
     };
 
     let red = Color::rgb(255, 0, 0);
-    let seg = Element::segment(-5., 0., 15., 0.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
+    let seg =
+        Element::segment_xy(-5., 0., 15., 0.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
     let out = image(70, 40, [255; 4]).compose([Placement::at(seg, (5., 5.))?])?;
     let pixels = out.pixels()?;
     assert_eq!(sample(&pixels, 5.5, 5.5), [255, 0, 0, 255]);
@@ -2183,7 +2184,7 @@ fn clipped_stroke_reports_the_surviving_edge_after_stretch() -> lichtung_plot::R
         composition::CompositionPlan, layout::Rect, style::Stroke, Color, Element,
     };
 
-    let line = Element::segment(10., 10., 40., 50.)?
+    let line = Element::segment_xy(10., 10., 40., 50.)?
         .stroke(Stroke::new(Color::rgb(220, 20, 10), 10.)?)
         .viewport(Rect::new(0., 0., 60., 60.)?);
     let pin = Placement::boxed(line, (-100., 45., 300., 120.))?.fit(ObjectFit::Fill);

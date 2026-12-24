@@ -79,7 +79,7 @@ fn guide_local_width_cannot_style_an_unrelated_segment_at_the_same_slot(
     // A fractional f64 edit is a local override, not a rounded GuideStyle.
     let edited = source.edit_elements([leaf], [ElementEdit::line_width(3.1)?])?;
     let other = base
-        .add(Element::segment(1., 1., 2., 2.)?)?
+        .add(Element::segment_xy(1., 1., 2., 2.)?)?
         .guide(GuideSpec::vertical(1.5));
     let style = edited.get_recipe()?.style()?;
     assert!(other.apply_style(&style).is_err());

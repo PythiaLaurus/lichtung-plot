@@ -223,7 +223,7 @@ fn local_key(
         .panel(0, 0, key)?
         .reserve(0, 1, ReservedSlot::at_least(120., 80.)?)?
         .panel_placement(Placement::in_slot(
-            Element::segment(0., 0., size, 8.)?
+            Element::segment_xy(0., 0., size, 8.)?
                 .name("line")?
                 .opacity(size / 100.)?,
             0,

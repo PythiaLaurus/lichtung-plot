@@ -156,7 +156,8 @@ fn standalone_local_element_sizes_from_negative_ink_and_translates_origin_and_ho
     )
     .fill_paint(red)
     .no_stroke();
-    let bar = Element::segment(8., -4., 36., -4.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
+    let bar =
+        Element::segment_xy(8., -4., 36., -4.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
     let group = Element::group([ring, bar]);
     let canvas = Canvas::grid(1, 1)?
         .theme(theme.clone())
@@ -270,7 +271,7 @@ fn local_root_is_the_installed_element_in_grid_and_free_panels() -> lichtung_plo
 #[test]
 fn local_record_picks_keep_the_original_slot_without_a_layer() -> lichtung_plot::Result<()> {
     use lichtung_plot::elements::ElementQuery;
-    let line = Element::segment(0., 0., 12., 8.)?.visible(true);
+    let line = Element::segment_xy(0., 0., 12., 8.)?.visible(true);
     let page = Canvas::grid(1, 1)?.size(120, 90).panel(0, 0, line)?;
     let root = page.element_ref(ElementQuery::root())?;
     let frame = page.render_for_picking()?;
@@ -1164,7 +1165,7 @@ fn plot_component_members_follow_the_inset_mount_through_ancestor_replacement(
         layout::{BadgeLayout, LayoutRect},
     };
     let badge = Element::group([
-        Element::segment(0., 0., 16., 12.)?.visible(true),
+        Element::segment_xy(0., 0., 16., 12.)?.visible(true),
         Element::text("signal").name("reading")?,
     ])
     .layout(BadgeLayout)?;
@@ -2350,7 +2351,7 @@ fn element_component_inset_edits_share_the_scientific_transaction() -> lichtung_
         Layer,
     };
     let badge = Element::group([
-        Element::segment(0., 0., 12., 6.)?,
+        Element::segment_xy(0., 0., 12., 6.)?,
         Element::text("before").name("label")?,
     ])
     .layout(BadgeLayout)?

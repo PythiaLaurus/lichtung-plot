@@ -23,7 +23,7 @@ fn scatter() -> Plot<crate::kind::Scatter> {
 
 fn nested_child() -> crate::Result<Canvas> {
     let geometry =
-        Element::segment(0., 0., 20., 0.)?.stroke(Stroke::new(Color::rgb(220, 30, 30), 2.)?);
+        Element::segment_xy(0., 0., 20., 0.)?.stroke(Stroke::new(Color::rgb(220, 30, 30), 2.)?);
     Ok(Canvas::grid(2, 3)?
         .panel_span(0, 0, 1, 3, scatter())?
         .name_panel(0, 0, "plot")?
@@ -445,7 +445,7 @@ fn counting_key(calls: &Arc<AtomicUsize>) -> LegendSymbol {
     let seen = calls.clone();
     LegendSymbol::build(move || {
         seen.fetch_add(1, Ordering::SeqCst);
-        Ok(Element::segment(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
+        Ok(Element::segment_xy(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
     })
 }
 

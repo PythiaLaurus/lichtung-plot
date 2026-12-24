@@ -177,7 +177,7 @@ fn bound_columns_use_their_sources_and_inline_geometry_takes_the_target() -> Res
         .x_target_unit("cm")?
         .y_target_unit("cm")?
         .add(layer)?
-        .add(Element::segment(10., 20., 30., 40.)?)?
+        .add(Element::segment_xy(10., 20., 30., 40.)?)?
         .x_target_unit("m")?;
     let copy = p.description.measured_copy()?.unwrap();
     let layer = copy.added_layers_spec()[0].as_authored().unwrap();

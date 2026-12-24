@@ -1567,7 +1567,7 @@ fn build_symbol_frames_nonuniform_screen_stroke_and_picking() -> Result<()> {
     use lichtung_plot::output::PixelOptions;
     use lichtung_plot::style::{LineCap, Stroke};
     use lichtung_plot::Element;
-    let element = Element::group([Element::segment(-10., 0., 10., 0.)?
+    let element = Element::group([Element::segment_xy(-10., 0., 10., 0.)?
         .stroke(Stroke::new(Color::rgb(255, 0, 0), 2.)?.cap(LineCap::Butt))])
     .viewport(Rect::new(-10., -10., 20., 20.)?);
     let key = LegendSymbol::build(move || Ok(element.clone()))

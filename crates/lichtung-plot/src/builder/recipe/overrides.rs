@@ -3288,7 +3288,7 @@ fn read_element_template(
                         producer: Some(_),
                         ..
                     }
-                ) && matches!(kind_str, "point" | "line" | "ribbon");
+                ) && matches!(kind_str, "point" | "line" | "ribbon" | "segment");
             }
             if k == "text_position" {
                 return matches!(kind_str, "text" | "panel_tag") && allow_data_bindings;
@@ -4548,7 +4548,7 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
          -> serde_json::Value {
             let mut props = serde_json::Map::new();
             props.insert("kind".to_owned(), serde_json::json!({ "const": kind }));
-            if matches!(kind, "point" | "line" | "ribbon") {
+            if matches!(kind, "point" | "line" | "ribbon" | "segment") {
                 if let Some(schema) = &mappings {
                     props.insert("mappings".to_owned(), schema.clone());
                 }

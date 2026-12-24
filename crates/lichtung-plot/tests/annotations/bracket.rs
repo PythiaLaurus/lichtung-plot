@@ -318,7 +318,7 @@ fn bracket_style_keeps_receiver_science_body_and_rejects_wrong_role() -> Result<
         String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).expect("UTF-8");
     assert!(svg.contains("TARGET_BODY") && !svg.contains("SECRET"));
     assert!((out.text_metrics(root.row_slot(0))?.font_size() - 21.).abs() < 1e-6);
-    let wrong = Plot::drawing().add_named(Element::segment(0., 0., 1., 1.)?, "link")?;
+    let wrong = Plot::drawing().add_named(Element::segment_xy(0., 0., 1., 1.)?, "link")?;
     let err = wrong
         .apply_style(&style)
         .err()

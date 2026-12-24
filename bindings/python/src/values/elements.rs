@@ -3035,6 +3035,26 @@ impl PyElement {
         x1: Option<&Bound<'_, PyAny>>,
         y1: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        if [x0, y0, x1, y1]
+            .iter()
+            .flatten()
+            .any(|v| v.is_instance_of::<mapping::PyMappingExpression>())
+        {
+            if start.is_some() || end.is_some() {
+                return Err(PyTypeError::new_err(
+                    "cannot combine start/end coordinates with statistical mappings",
+                ));
+            }
+            let [Some(a), Some(b), Some(c), Some(d)] = [x0, y0, x1, y1] else {
+                return Err(PyTypeError::new_err(
+                    "Element.segment requires all four x0, y0, x1, y1 statistical mappings",
+                ));
+            };
+            let mut roots = Vec::new();
+            let mut expr = |value| mapping::coordinate(value, &mut roots);
+            let segment = Element::segment(expr(a)?, expr(b)?, expr(c)?, expr(d)?);
+            return Ok(Self::from_parts(segment, roots));
+        }
         if let (Some(s), Some(e)) = (start, end) {
             if x0.is_some() || y0.is_some() || x1.is_some() || y1.is_some() {
                 return Err(PyValueError::new_err(
@@ -3043,7 +3063,7 @@ impl PyElement {
             }
             let (ax, ay) = coordinate_pair(s)?;
             let (bx, by) = coordinate_pair(e)?;
-            return Element::segment(ax, ay, bx, by)
+            return Element::segment_xy(ax, ay, bx, by)
                 .map(Self::plain)
                 .map_err(native_error);
         }
@@ -3058,7 +3078,7 @@ impl PyElement {
                 if (a.is_instance_of::<PyInt>() || a.is_instance_of::<PyFloat>() || a.is_instance_of::<PyQuantity>())
                     && !a.is_instance_of::<PyBool>()
                 {
-                    Element::segment(
+                    Element::segment_xy(
                         coordinate(a)?,
                         coordinate(b)?,
                         coordinate(c)?,

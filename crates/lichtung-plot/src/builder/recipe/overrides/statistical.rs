@@ -343,6 +343,10 @@ pub(super) fn apply(mut element: Element, item: &Item, producer: &str) -> Result
             ("group", None) => element.group(expr),
             ("lower", None) => element.lower(expr),
             ("upper", None) => element.upper(expr),
+            ("x0", None) => element.map_role(DataRole::X0, expr, None),
+            ("y0", None) => element.map_role(DataRole::Y0, expr, None),
+            ("x1", None) => element.map_role(DataRole::X1, expr, None),
+            ("y1", None) => element.map_role(DataRole::Y1, expr, None),
             ("point_size", Some(scale)) => element.point_size(expr, decode_size_scale(scale)?),
             _ => {
                 return Err(invalid(format!(

@@ -386,8 +386,14 @@ labels. Project them as [native paths](05_LAYOUT_SYSTEM.md#native-path-ink).
 Scientific Line and LinePath instead connect their prepared screen vertices.
 
 Each native segment is one independent directed endpoint pair. Use the
-inline pairs of `Element::segment` or `Element::segments`, or the four
-`Layer::endpoints` columns for `Element::segment_template()`.
+inline pairs of `Element::segment_xy` or `Element::segments`, the four
+`Layer::endpoints` columns for `Element::segment_template()`, or the four
+statistical coordinate expressions of `Element::segment(x0, y0, x1, y1)`.
+`Element::segment_xy` retains finite scalar validation and explicit units;
+`Element::segments` keeps sequence length checks. Python's `Element.segment`
+accepts the same explicit scalar pair, sequence or template forms, or all four
+`MappingExpression` arguments, and rejects mixing mappings with inline
+coordinates or `start`/`end` pairs.
 
 A native `Element::bracket(start, end)` retains both typed `DataPosition`s.
 `Element::bracket_template()` reads one ordered pair per original
@@ -2765,12 +2771,28 @@ no observed groups never invoke the callback, while an explicit selection
 invokes only that group. A selected group's result may contain one or more
 actual scientific domains; selection uses the group key, never the domain
 count, and never mixes domains or defaults to another group. In a plot,
-`after_stat` maps the producer's actual fields to point and line coordinates
-or the abscissa and bounds of a ribbon.
-A field belonging to another declaration fails during binding, including
-when a setter changes a previously bound element. Each plotted coordinate of
-a custom reduction needs an explicit mapping. Source row numbers cannot
-be inferred by matching the lengths of an input and a result.
+`after_stat` maps the producer's actual fields to point and line coordinates,
+the abscissa and bounds of a ribbon, or the four ordered endpoints of a
+segment template (`DataRole::{X0, Y0, X1, Y1}`). A segment template requires
+all four coordinate mappings; `x0`/`x1` are horizontal positions and
+`y0`/`y1` are vertical. Numeric, integer, category, raw-key, date, instant and
+duration outputs are accepted for ordinary axis roles; interval fields may be
+mapped to a ribbon band or a segment spanning interval endpoints, all from
+that one domain. Every mapped coordinate of one element must belong to the
+same actual result domain, even when two endpoints repeat one field or two
+domains have equal lengths. A field belonging to another declaration fails
+during binding, including when a setter changes a previously bound element.
+Each plotted coordinate of a custom reduction needs an explicit mapping.
+Source row numbers cannot be inferred by matching the lengths of an input and
+a result.
+
+The same segment template and a point marker can consume a summary table
+through one shared `Stat::summary` preparation, preserving its original row
+members and unit conversion for the endpoints and center. Supplied ranges use
+one `Layer` with point `x`/`y` columns and endpoint `x0`/`y0`/`x1`/`y1` columns
+together with `Element::segment_template()` and a marker; they compute no
+statistic and expose no synthetic source members. An author range-strip
+library composes these public primitives without registering a plot family.
 
 An element selects its row domain through the mapped coordinate fields.
 All its coordinates and any mapped marker size must belong to the same
@@ -2944,6 +2966,7 @@ with their aligned observations. Percentile endpoints use numbers in `[0,100]`.
 A weighted percentile interval endpoint shares the 0–100 lookup of
 `Stat::percentiles(at)`, targeting the exact declared endpoint divided by 100;
 unweighted endpoints retain type-7 binary64 interpolation.
+A single retained observation supplies equal percentile endpoints at its value.
 
 `DisplayInterval::levels` instead produces a second domain, in requested
 level order and then position order. `IntervalField::{X,Level,Lower,Upper}`

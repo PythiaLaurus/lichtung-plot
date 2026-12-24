@@ -131,7 +131,7 @@ impl Element {
         self.map_role(DataRole::PointSize, expression, Some(Box::new(scale)))
     }
 
-    fn map_role(
+    pub(crate) fn map_role(
         mut self,
         target: DataRole,
         expression: MappingExpression,
@@ -205,8 +205,14 @@ impl Element {
                 lower: None,
                 upper: None,
             } => Ok(&[DataRole::X, DataRole::Lower, DataRole::Upper]),
+            ElementKind::Segment {
+                x0: None,
+                y0: None,
+                x1: None,
+                y1: None,
+            } => Ok(&[DataRole::X0, DataRole::Y0, DataRole::X1, DataRole::Y1]),
             _ => Err(Error::Data(
-                "statistical coordinates require a point, line or ribbon template".into(),
+                "statistical coordinates require a point, line, ribbon or segment template".into(),
             )),
         }
     }
@@ -257,8 +263,13 @@ impl Element {
         }
         let fields = self.fields(stat)?;
         if self.uses_intervals() {
-            if !matches!(self.kind, ElementKind::Ribbon { .. }) {
-                return Err(Error::Data("interval fields require a band element".into()));
+            if !matches!(
+                self.kind,
+                ElementKind::Ribbon { .. } | ElementKind::Segment { .. }
+            ) {
+                return Err(Error::Data(
+                    "interval fields require a ribbon or segment".into(),
+                ));
             }
             if fields
                 .iter()
@@ -289,6 +300,13 @@ impl Element {
     }
 }
 
+fn axis_coordinate(role: DataRole) -> bool {
+    matches!(
+        role,
+        DataRole::X | DataRole::Y | DataRole::X0 | DataRole::Y0 | DataRole::X1 | DataRole::Y1
+    )
+}
+
 fn validate_type(
     target: DataRole,
     output: &value::ValueType,
@@ -303,7 +321,7 @@ fn validate_type(
             | DataValueType::Duration
             | DataValueType::Axis
     );
-    if output.numeric() || axis && matches!(target, DataRole::X | DataRole::Y) {
+    if output.numeric() || axis && axis_coordinate(target) {
         return Ok(());
     }
     Err(Error::Data(
@@ -390,7 +408,15 @@ impl AuthoredLayer {
                                     }
                                     _ => role.as_str(),
                                 };
-                                Some((usize::from(role != DataRole::X), name, output))
+                                let vertical = matches!(
+                                    role,
+                                    DataRole::Y
+                                        | DataRole::Y0
+                                        | DataRole::Y1
+                                        | DataRole::Lower
+                                        | DataRole::Upper
+                                );
+                                Some((usize::from(vertical), name, output))
                             })
                     })
             })
@@ -437,6 +463,12 @@ impl AuthoredLayer {
         if domain.info().shape() == [0] {
             return Ok(None);
         }
+        let count = domain
+            .info()
+            .shape()
+            .first()
+            .copied()
+            .ok_or_else(|| Error::Data("statistical result has an empty shape".into()))?;
         let mut mapped = self.closed_bindings();
         mapped.name.clone_from(&self.name);
         mapped.stat = None;
@@ -494,6 +526,10 @@ impl AuthoredLayer {
             match role {
                 DataRole::X => mapped.x = Some(col),
                 DataRole::Y => mapped.y = Some(col),
+                DataRole::X0 => mapped.x0 = Some(col),
+                DataRole::Y0 => mapped.y0 = Some(col),
+                DataRole::X1 => mapped.x1 = Some(col),
+                DataRole::Y1 => mapped.y1 = Some(col),
                 DataRole::Lower => mapped.lower = col.as_numeric().cloned(),
                 DataRole::Upper => mapped.upper = col.as_numeric().cloned(),
                 _ => unreachable!("validated statistical target"),
@@ -501,7 +537,6 @@ impl AuthoredLayer {
         }
         // Partition keys are constant over the invocation. No observation-level
         // input may be paired with an output by accidental equality of lengths.
-        let count = mapped.x.as_ref().expect("validated x mapping").len();
         if let Some(first) = first.filter(|_| mapped.hue.is_some() || mapped.group.is_some()) {
             let keys = crate::data::source::collect_source((0..count).map(|_| Ok(first)))?;
             mapped.hue = self.hue.as_ref().map(|v| v.select(&keys)).transpose()?;

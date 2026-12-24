@@ -69,7 +69,7 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
     let key = LegendSymbol::build(move || {
         std::hint::black_box(&marker);
         seen.fetch_add(1, Ordering::SeqCst);
-        Ok(Element::segment(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
+        Ok(Element::segment_xy(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
     });
     let group = LegendGroup::entries([
         LegendEntry::new("Alpha", LegendSymbol::fill(Color::rgb(9, 8, 7))),

@@ -429,6 +429,180 @@ Read `result.interval_method` and `result.intervals_nested` to check how the
 bounds were computed and whether they nest. Use `result.members(I.LOWER)`
 to trace each endpoint to its observations.
 
+
+### Show observed ranges with a range strip
+
+A range strip gives each category one track: a line from the smallest to the
+largest observation, a diamond at the selected center (median by default) and
+one fixed 6 CSS px tick per observation. Set `show_rows=False` to hide the
+individual observations, or change `tick_px` for another fixed width.
+
+```python
+import math
+from pathlib import Path
+from statistics import median
+from tempfile import TemporaryDirectory
+
+import pandas as pd
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import Path2D, after_stat
+from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.recipe import Recipe
+from lichtung_plot.stats import DisplayInterval, Stat, SummaryField as S
+from lichtung_plot.style import PointShape, Stroke
+
+class RangeStrip:
+    def __init__(self, *, center="median", show_rows=True, tick_px=6.0, key=True):
+        if not math.isfinite(tick_px) or tick_px <= 0:
+            raise ValueError("tick_px must be positive and finite")
+        self.center, self.show_rows, self.tick_px, self.key = (
+            center, show_rows, tick_px, key
+        )
+        self.range_color, self.center_color = "#203F5B", "#C44E52"
+        self.range_pen = Stroke(self.range_color, 1.5)
+        self.center_pen = Stroke(self.center_color, 1.0)
+        self.tick_shape = PointShape.path(Path2D([(-1.0, 0.0), (1.0, 0.0)]))
+        self.tick_pen = Stroke(self.range_color, 1.0, cap="butt")
+        self.diamond = PointShape.diamond()
+
+    def _tick(self, *, x=None, y=None):
+        mark = Element.point() if x is None else Element.point(x=x, y=y)
+        return (mark.point_shape(self.tick_shape)
+                    .point_radius(self.tick_px / 2.0)
+                    .fill(False)
+                    .point_outline(self.tick_pen))
+
+    def raw_layer(self, data=None, *, group, value, source_rows=None):
+        return Layer([self._tick()], data=data, x=group, y=value,
+                     source_rows=source_rows)
+
+    def center_name(self):
+        return {"median": "Median", "mean": "Mean", "sum": "Sum"}.get(
+            self.center, "Center")
+
+    def legend_group(self, *, observations, range_label, center_label):
+        entries = [
+            LegendEntry(range_label, LegendSymbol.line(
+                color=self.range_color, width=1.5)),
+            LegendEntry(center_label, LegendSymbol.point(
+                color=self.center_color, shape=self.diamond, radius=3)),
+        ]
+        if observations:
+            entries.append(LegendEntry("Single observation", LegendSymbol.line(
+                color=self.range_color, width=1.0)))
+        return LegendGroup.entries(entries)
+
+    def plot(self, data=None, *, group, value, source_rows=None, unit=None):
+        raw = self.raw_layer(data, group=group, value=value,
+                             source_rows=source_rows)
+        gx = after_stat(S.X)
+        span = Element.segment(
+            x0=gx, y0=after_stat(S.LOWER), x1=gx, y1=after_stat(S.UPPER)
+        ).stroke(self.range_pen)
+        middle = (Element.point(x=gx, y=after_stat(S.ESTIMATE))
+                  .point_shape(self.diamond)
+                  .fill(self.center_color)
+                  .point_outline(self.center_pen))
+        summary = raw.copy().set_elements([span, middle]).stat(
+            Stat.summary(self.center,
+                         interval=DisplayInterval.percentile(0, 100)))
+        drawing = Drawing(axes=("x", "y"))
+        if unit is not None:
+            drawing.y_unit(unit)
+        if self.show_rows:
+            drawing.add(raw, name="observations")
+        drawing.add(summary, name="ranges")
+        if self.key:
+            drawing.component(self.legend_group(
+                observations=self.show_rows,
+                range_label="Observed range",
+                center_label=self.center_name()), side="right")
+        return drawing
+
+    def supplied(self, summary, *, group, lower, estimate, upper,
+                 unit=None, observations=None):
+        span = Element.segment().stroke(self.range_pen)
+        middle = (Element.point()
+                  .point_shape(self.diamond)
+                  .fill(self.center_color)
+                  .point_outline(self.center_pen))
+        layer = Layer(
+            [span, middle], data=summary, x=group, y=estimate,
+            x0=group, y0=lower, x1=group, y1=upper,
+        )
+        show_observations = self.show_rows and observations is not None
+        drawing = Drawing(axes=("x", "y"))
+        if unit is not None:
+            drawing.y_unit(unit)
+        if show_observations:
+            drawing.add(observations, name="observations")
+        drawing.add(layer, name="ranges")
+        if self.key:
+            drawing.component(self.legend_group(
+                observations=show_observations,
+                range_label="Supplied range",
+                center_label="Center"), side="right")
+        return drawing
+
+a = pd.DataFrame({"sex": ["male", "female", "female"],
+                  "bill_length_mm": [39.1, 39.5, 40.3],
+                  "original_row": [1, 2, 3]})
+b = pd.DataFrame({"sex": ["female", "male", "female", "male"],
+                  "bill_length_mm": [36.7, 39.3, 38.9, 39.2],
+                  "original_row": [5, 6, 7, 8]})
+strip = RangeStrip()
+plot_a = strip.plot(a, group="sex", value="bill_length_mm",
+                    source_rows="original_row", unit="mm")
+
+result = plot_a.render_with_results().results[0].value
+assert list(result.values(S.LOWER)) == [39.1, 39.5]
+assert list(result.values(S.ESTIMATE)) == [39.1, 39.9]
+assert list(result.values(S.UPPER)) == [39.1, 40.3]
+
+asymmetric = pd.DataFrame({"sex": ["one"] * 3,
+                           "bill_length_mm": [1.0, 2.0, 100.0],
+                           "original_row": [11, 12, 13]})
+samples = asymmetric["bill_length_mm"].tolist()
+result = strip.plot(asymmetric, group="sex", value="bill_length_mm",
+                    source_rows="original_row").render_with_results().results[0].value
+assert list(result.values(S.ESTIMATE)) == [median(samples)] == [2.0]
+assert list(result.values(S.LOWER)) == [1.0]
+assert list(result.values(S.UPPER)) == [100.0]
+
+given = pd.DataFrame({"sex": ["male", "female"], "lo": [39.1, 39.5],
+                      "mid": [39.1, 39.9], "hi": [39.1, 40.3]})
+supplied = strip.supplied(given, group="sex", lower="lo", estimate="mid",
+                          upper="hi", unit="mm")
+assert not supplied.render_with_results().results
+
+with TemporaryDirectory() as temp:
+    path = Path(temp) / "strip.toml"
+    plot_a.get_recipe().write(path)
+    recipe = Recipe.read(path)
+    rebuilt = recipe.build({"layer_0_data": b, "layer_1_data": b})
+    result = rebuilt.render_with_results().results[0].value
+    assert list(result.values(S.ESTIMATE)) == [37.8, 39.25]
+```
+
+The line, diamond and observation ticks use matching colors. The range line
+and diamond read the same `Stat.summary` result, so endpoints, center and
+members come from one preparation; original row IDs stay on the observations.
+A single observation gives equal lower, center and upper values. The
+`supplied` method accepts one summary row per category with explicit lower,
+center and upper values: its legend labels the range as supplied, calls the
+center "Center" because it need not be a median, and includes the
+"Single observation" key only when observations are actually drawn. With
+`show_rows=False`, passing an observations layer draws nothing from it.
+
+Recipes retain the two input bindings `layer_0_data` and `layer_1_data`, so
+replacing both tables rebuilds the samples, summary and members for new data.
+In Rust, use
+`Element::segment(after_stat(SummaryField::X), after_stat(SummaryField::Lower),
+after_stat(SummaryField::X), after_stat(SummaryField::Upper))` for mapped
+ranges, `Element::segment_xy` for explicit coordinates,
+`Element::segments` for inline arrays, and `Element::segment_template()`
+with `Layer::endpoints` for supplied ranges.
+
 ### Exact frequencies and sampling units on a layer
 
 With `weight_kind="frequency"`, each weight gives the exact number of times

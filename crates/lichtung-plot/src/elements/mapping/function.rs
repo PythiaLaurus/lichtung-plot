@@ -141,12 +141,8 @@ pub(super) fn declaration(
         first
     };
     Ok(match ty.kind {
-        Kind::Date | Kind::Duration | Kind::Instant
-            if matches!(target, DataRole::X | DataRole::Y) =>
-        {
-            ty
-        }
-        Kind::Category | Kind::RawKeys if matches!(target, DataRole::X | DataRole::Y) => {
+        Kind::Date | Kind::Duration | Kind::Instant if super::axis_coordinate(target) => ty,
+        Kind::Category | Kind::RawKeys if super::axis_coordinate(target) => {
             ValueType::bare(Kind::RawKeys)
         }
         Kind::Numeric | Kind::Integer => ty,
