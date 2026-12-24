@@ -98,12 +98,16 @@ Rust 中把 `BindingSelector::index(-1)` 传给 `BindingSource::schema` 和
   `Summary::function` 可自定义中心。返回 `None`（Rust 为 `Ok(None)`）表示该单元没有区间，两端相等表示零宽。
 - 回调按输入顺序读取本单元的观测。Python 的 `SampleView` 是数值序列，可读
   `values`、原槽 `slots`、可选的 `row_ids` 和 `sampling_units`、类别 `category`、
-  系列 `series`、经 `dimension(GroupDimension.FACET_ROW/FACET_COLUMN)` 读取的
-  原始分面键，以及输入单位 `unit`。区间函数还可读同次中心 `estimate`。需要留用的值
-  应在本次调用中复制。bootstrap 每轮都用抽到的观测重新计算中心，重复抽到的行保留
-  对应身份。自定义函数可能改变量的种类，请用 `y_unit`（水平柱用 `x_unit`）声明输出单位。
-  `get_statistic()` 和 `get_error_bar()` 可直接读取策略，无须执行函数。
-  若要保存可移植的配方，可将算出的中心和端点作为给定值传入。
+  系列 `series` 及输入单位 `unit`。读取原始分面键时，行分面使用
+  `dimension(GroupDimension.FACET_ROW)`，列分面和 wrap 分面使用
+  `dimension(GroupDimension.FACET_COLUMN)`；缺失角色返回 `None`。区间函数还可读
+  同次中心 `estimate`。需要留用的值应在本次调用中复制。bootstrap 每轮都用抽到的
+  观测重新计算中心，重复抽到的行保留对应身份。自定义函数可能改变量的种类，请用
+  `y_unit`（水平柱用 `x_unit`）声明输出单位。样本柱可在构造后分别替换
+  `statistic` 与 `error_bar`；`get_statistic()` 和 `get_error_bar()` 可读取策略
+  （包括可调用函数），无须执行函数。给定估计值和区间的柱拒绝这些仅供样本的设置，
+  并将两项读回为 `None`。可移植配方只保存内置策略；`Summary::function` 与
+  `ErrorBar::function` 回调须改用给定计算中心和端点后再保存。
 - 若原始样本中 1 出现三次、5 出现一次，可写
   `bar(category=["A","A"], samples=[1.,5.], weights=[3,1], weight_kind="frequency", error_bar="hidden")`。
   均值是 2。`SummaryField.N` 记录两条输入行，`SummaryField.WEIGHT_SUM` 给出总频数 4。

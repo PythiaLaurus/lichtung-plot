@@ -118,16 +118,20 @@ memory bypasses the file's reading options, file units and key map.
   Rust) to omit the interval for a cell. Equal endpoints give zero width.
 - Each callback sees the cell's observations in input order. Python's
   `SampleView` is a numeric sequence with `values`, `slots`, optional `row_ids`
-  and `sampling_units`, `category`, `series`, original facet keys via
-  `dimension(GroupDimension.FACET_ROW)` or `dimension(GroupDimension.FACET_COLUMN)`,
-  and the input `unit`. The interval function also sees `estimate`. Copy any
-  values you need during the call. Bootstrap repeats the estimator on each draw
-  with the corresponding
-  rows, including repetitions. A callback can change the quantity being
-  measured: declare its output unit with `y_unit` (`x_unit` on horizontal bars).
-  `get_statistic()` and `get_error_bar()` read the policies without evaluating
-  them. To save a portable recipe for callback results, supply the computed
-  estimates and endpoints.
+  and `sampling_units`, `category`, `series`, and the input `unit`. Read the
+  original facet keys with `dimension(GroupDimension.FACET_ROW)` for row facets
+  or `dimension(GroupDimension.FACET_COLUMN)` for column and wrapped facets;
+  absent roles return `None`. The interval function also sees `estimate`. Copy
+  any values you need during the call. Bootstrap repeats the estimator on each
+  draw with the corresponding rows, including repetitions. A callback can change
+  the quantity being measured: declare its output unit with `y_unit` (`x_unit`
+  on horizontal bars). Raw-sample bars can replace `statistic` and `error_bar`
+  independently after construction; `get_statistic()` and `get_error_bar()`
+  read the policies, including callables, without evaluating them. Supplied
+  estimates and intervals reject those sample-only setters and report both as
+  `None`. A portable recipe stores built-in policies only; `Summary::function`
+  and `ErrorBar::function` callbacks must be replaced by supplied computed
+  estimates and endpoints before saving.
 - To represent three observations of 1 and one of 5, use
   `bar(category=["A","A"], samples=[1.,5.], weights=[3,1], weight_kind="frequency", error_bar="hidden")`.
   The mean is 2. `SummaryField.N` counts two input rows and

@@ -312,19 +312,24 @@ to reset. Each layout node's `significance` records retain the original
 
 `bar` and `horizontal_bar` with `samples=` accept
 `statistic="mean"`, `"median"`, `"sum"`, or `("quantile", q)` with
-`0 <= q <= 1`; omission keeps the arithmetic mean. Read the configured value
-without running a reduction with `get_statistic()` (or from the recipe).
+`0 <= q <= 1`; omission keeps the arithmetic mean. The same bars accept
+`error_bar=` with a built-in `ErrorBar` or callable. `statistic(...)` and
+`error_bar(...)` replace the raw-sample policies independently after
+construction, and `get_statistic()` / `get_error_bar()` read them back,
+including callables, without evaluating them. Supplied estimates and intervals
+reject these sample-only setters and return `None` from both getters.
 Standard error and Student-t error bars require the mean statistic; standard
 deviation remains observation spread and percentile intervals remain the
 original observation distribution. Bootstrap intervals recompute the selected
 statistic on every resample, including sampling-unit bootstrap. A `sum` statistic
 uses the same additive-unit validation as stacked bars, rejecting temperature
-points and logarithmic levels. Supplied estimates and intervals reject
-`statistic=`. Sample `stat_result()` fields report the selected estimate.
+points and logarithmic levels. Sample `stat_result()` fields report the selected
+estimate. Built-in policies are recorded in recipes; a callable summary or
+interval policy is readable in-process but cannot be saved to a portable recipe.
 Custom summary and interval callables receive a `SampleView` whose
-`dimension(GroupDimension.FACET_ROW)` and
-`dimension(GroupDimension.FACET_COLUMN)` return original facet keys, or
-`None` for an absent role, including in each bootstrap draw.
+`dimension(GroupDimension.FACET_ROW)` returns row-facet original keys and
+`dimension(GroupDimension.FACET_COLUMN)` returns column- and wrap-facet original
+keys, or `None` for an absent role, including in each bootstrap draw.
 
 ### Supplied bar intervals
 

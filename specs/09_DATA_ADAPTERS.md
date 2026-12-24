@@ -147,16 +147,27 @@ from lengths or a similar upstream plotting signature.
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
 
 Bar/HorizontalBar `with_error_bar(category, samples, policy)` takes native
-`impl Into<ErrorBar>`. Native samples accept
-`.statistic(Summary::{Mean,Median,Quantile(q),Sum})` (default Mean); vertical and
-horizontal `Plot` `.statistic(summary) -> Result<Self>` rejects supplied values,
-and `get_statistic() -> Option<&Summary>` reads samples without computing.
-ndarray/Polars adapters forward `.statistic` and `.get_statistic`; Python
-`bar`/`horizontal_bar` samples mode accepts `statistic="mean"`, `"median"`,
-`"sum"`, or `("quantile", q)` with `0<=q<=1`, and configuration readback via
-`get_statistic()`/recipes. Recipe `input.samples` stores optional `statistic`
-(`"mean"|"median"|"sum"` or `{quantile=...}`); omission defaults to mean. `estimates(category, estimate)` uses supplied values without
-generating intervals; `estimates_with_error_bars(category, estimate, lower, upper)`
+`impl Into<ErrorBar>`. Native samples and both vertical/horizontal `Plot`
+families accept `.statistic(Summary::{Mean,Median,Quantile(q),Sum})`
+(default Mean) and `.error_bar(ErrorBar)`; the `Plot` setters replace only
+their respective policy independently after construction.
+`get_statistic() -> Option<&Summary>` and
+`get_error_bar() -> Option<&ErrorBar>` read the configured policies without
+computing or invoking callbacks. ndarray/Polars adapters forward all four
+methods; Python `bar`/`horizontal_bar` samples mode accepts
+`statistic="mean"`, `"median"`, `"sum"`, or `("quantile", q)` with
+`0<=q<=1`, plus a built-in `ErrorBar` or callable, and exposes the same
+post-construction replacements and readback. Supplied estimates and intervals
+reject `statistic` and `error_bar` as sample-only and read both back as `None`.
+Recipe `input.samples` stores optional built-in `statistic`
+(`"mean"|"median"|"sum"` or `{quantile=...}`; omission defaults to mean) and
+built-in `error_bar` (omission defaults to the default confidence interval),
+including bootstrap units, resamples and seed. Process-local
+`Summary::function` and `ErrorBar::function` callbacks can be used and read
+back in-process but cannot be saved to a portable recipe; export fails at
+`input.samples.statistic` or `input.samples.error_bar`.
+`estimates(category, estimate)` uses supplied values without generating
+intervals; `estimates_with_error_bars(category, estimate, lower, upper)`
 requires endpoints that enclose the estimate. For independent supplied positions
 use `estimates_with_intervals(category, estimate, lower, upper)` or
 `estimates_with_intervals_from_data(source, category, estimate, lower, upper)`.
@@ -164,11 +175,12 @@ The endpoints must be ordered and can both lie on the same side of the estimate.
 Python selects this mode with `estimate=..., interval=(lower, upper)`. The
 `lower=..., upper=...` pair selects enclosing error bars and cannot be mixed with
 `interval`. Custom sample summary and interval callbacks read original facet
-keys through `SampleView::dimension`, including during bootstrap. There is no
-post-construction input/error-bar replay setter. Histogram/Raincloud geometry
-constructors preserve native geometry order and preflight restrictions,
-including unsupported faceting and supplied Raincloud series/significance
-combinations.
+keys through `SampleView::dimension`, including during bootstrap. Row facets use
+`FacetRow`; column and wrapped facets use `FacetColumn` (Python
+`GroupDimension.FACET_ROW` / `GroupDimension.FACET_COLUMN`).
+Histogram/Raincloud geometry constructors preserve native geometry order and
+preflight restrictions, including unsupported faceting and supplied Raincloud
+series/significance combinations.
 
 `interval_selection` and `get_interval_selection` retain the native rule.
 Both Rust adapters expose `interval_selection_mask` on eligible families. It

@@ -181,9 +181,10 @@ one finite estimate. `ErrorBar::function` receives that cell and its estimate,
 including for singletons. It returns finite ordered absolute endpoints, which
 may coincide or lie to one side of the center, or `None` for an absent interval.
 Sample views carry the original category and optional series key, original
-facet keys through `SampleView::dimension`, input unit, slots and any explicit
-row IDs and sampling-unit keys. During bootstrap all columns follow the same
-draw, including repeated slots and unequal group lengths.
+facet keys through `SampleView::dimension` (row facets as `FacetRow`, column
+and wrapped facets as `FacetColumn`), input unit, slots and any explicit row IDs
+and sampling-unit keys. During bootstrap all columns follow the same draw,
+including repeated slots and unequal group lengths.
 The center callback has no estimate yet. View access ends with the callback.
 Copying a plot preserves the functions; `statistic` and `error_bar` replace
 their respective declarations independently. Both policies are readable
