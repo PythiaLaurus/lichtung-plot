@@ -201,6 +201,9 @@ impl Owners<'_> {
                     geometry_kinds: vec![kind],
                     declaration: Some(declaration.declaration()),
                     reference: Some(reference),
+                    group_key: span
+                        .and_then(|s| s.group_id)
+                        .map(|id| part.groups[id as usize].clone()),
                     source_members: None,
                     source_rows,
                     member_key: member,

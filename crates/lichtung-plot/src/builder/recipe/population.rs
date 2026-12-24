@@ -8,7 +8,7 @@ use crate::{
 };
 use toml_edit::{InlineTable, Item, Value};
 
-fn by_schema() -> serde_json::Value {
+pub(super) fn dimension_schema() -> serde_json::Value {
     let role = grammar::choices(&["facet_row", "facet_column", "hue", "group", "series"]);
     let mut by = grammar::array(grammar::one_of([
         grammar::object([("role", role)], &["role"]),
@@ -16,7 +16,7 @@ fn by_schema() -> serde_json::Value {
     ]));
     by["minItems"] = 1.into();
     by["uniqueItems"] = true.into();
-    grammar::object([("by", by)], &["by"])
+    by
 }
 
 fn dimensions(item: &Item) -> Result<Vec<GroupDimensionRef>> {
@@ -25,6 +25,10 @@ fn dimensions(item: &Item) -> Result<Vec<GroupDimensionRef>> {
         .filter(|fields| fields.len() == 1)
         .and_then(|f| f.get("by"))
         .ok_or_else(|| invalid("expected a distribution scope or a by list"))?;
+    decode_dimensions(by)
+}
+
+pub(super) fn decode_dimensions(by: &Item) -> Result<Vec<GroupDimensionRef>> {
     array_items(by)?
         .map(|item| {
             if let Some(name) = item.as_str() {
@@ -47,8 +51,8 @@ fn dimensions(item: &Item) -> Result<Vec<GroupDimensionRef>> {
         .collect()
 }
 
-fn by_value(by: &DistributionDimensions) -> Value {
-    let fields = by.dimensions().iter().map(|dimension| match dimension {
+pub(super) fn encode_dimensions(dimensions: &[GroupDimensionRef]) -> Value {
+    let fields = dimensions.iter().map(|dimension| match dimension {
         GroupDimensionRef::Named(RawKey::String(name)) => Value::from(name.as_str()),
         GroupDimensionRef::Role(role) => {
             let mut entry = InlineTable::new();
@@ -57,8 +61,12 @@ fn by_value(by: &DistributionDimensions) -> Value {
         }
         GroupDimensionRef::Named(_) => unreachable!("validated variable name"),
     });
+    Value::Array(fields.collect())
+}
+
+fn by_value(by: &DistributionDimensions) -> Value {
     let mut table = InlineTable::new();
-    table.insert("by", Value::Array(fields.collect()));
+    table.insert("by", encode_dimensions(by.dimensions()));
     Value::InlineTable(table)
 }
 
@@ -74,7 +82,7 @@ macro_rules! population {
         }
         impl Codec for $kind {
             fn schema(_: &mut Schema) -> serde_json::Value {
-                grammar::one_of([grammar::choices(&[$($text),+]), by_schema()])
+                grammar::one_of([grammar::choices(&[$($text),+]), grammar::object([("by", dimension_schema())], &["by"])])
             }
             fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
                 match item.as_str() {

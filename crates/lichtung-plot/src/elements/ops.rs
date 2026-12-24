@@ -917,11 +917,14 @@ fn primary_group_columns(
     (hue, group, series)
 }
 
-/// Distribution results, drawn marks and authored selections all use the
+/// Observation and distribution marks and authored selections all use the
 /// same (group, hue) order, folding two roles bound to one actual variable.
 fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
-    matches!(desc.kind(), PlotKind::Histogram | PlotKind::Density)
-        .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
+    matches!(
+        desc.kind(),
+        PlotKind::Scatter | PlotKind::Histogram | PlotKind::Density
+    )
+    .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
 }
 
 impl AuthoredLayer {

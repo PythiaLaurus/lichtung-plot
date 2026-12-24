@@ -17,6 +17,7 @@ impl PickCollector {
                 geometry_kinds: vec![super::GeometryKind::Text],
                 declaration: None,
                 reference: None,
+                group_key: None,
                 member_key: None,
                 source_members: None,
                 source_rows: None,

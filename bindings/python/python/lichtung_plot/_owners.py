@@ -3178,7 +3178,7 @@ class _PairwiseSignificance(_Handle):
 
 
 class Scatter(
-    _NumericX, _NumericY, _Hue, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _ContinuousColor, _PointAlpha, Plot,
 ):
     """Scatter plot with numeric or temporal coordinates."""

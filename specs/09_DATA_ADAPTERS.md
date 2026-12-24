@@ -278,8 +278,34 @@ position and original members remain available to picking. Axis ticks,
 independent layers and public forward and inverse projections retain
 the axis coordinate frame.
 
+`dodge()` partitions one full span by observed `(group, hue)` keys.
+Scatter accepts `group` independently of color; `group` and `hue`
+bound to the same original variable must agree and count once.
+Use `by` to select an ordered nonempty subset of actual grouping roles
+or original variable names. Reject unavailable, ambiguous or repeated
+dimensions. `PickedElement::group_key()` (Python `group_key`) and edits
+retain the full group key regardless of `by`. An observation's reference
+keeps its original row selection. A group does not turn an individual
+observation into a statistical aggregate.
+Assign slots in order of first occurrence among retained, complete
+input pairs across the declaration. Preserve missing slots by default.
+With `compact=true`, retain only keys present at the original coordinate
+on that axis in the actual panel, preserving relative order. Repeated
+observations share their group center. Data and time equality use the
+original values before conversion, any displacement, or projection.
+
+The default dodge span is 0.8 of an x slot. Supply `width` for the
+relative span on x, or give one positive `x` or `y` span using the offset
+spaces above. With `n` groups and full span `s`, group `i` (zero-based)
+moves by `s * ((i + 0.5) / n - 0.5)`. `jitter_dodge` adds
+`(2u - 1) * jitter_fraction * s / n` in that space using the same draw
+as `jitter`; `jitter_fraction` defaults to 0.2 and must lie in [0, 0.5].
+Neither grouping nor the axis chosen for placement changes drawing order.
+
 A Full Recipe stores `position` as an ordered array of steps with `kind`
-(`identity`, `jitter` or `nudge`). Each optional `x` or `y` has one of
+(`identity`, `jitter`, `nudge`, `dodge` or `jitter_dodge`). Dodged steps
+can include `by` and `compact`, and `jitter_dodge` can also set
+`jitter_fraction`. Each optional `x` or `y` has one of
 `data`, `slot`, `duration_ns` or `px`. Durations and jitter seeds use
 decimal strings to preserve the full integer range. Recompute placements
 after rebinding. Style application preserves the receiver's positions.

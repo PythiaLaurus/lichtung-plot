@@ -360,7 +360,7 @@ macro_rules! prepare_capability {
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)

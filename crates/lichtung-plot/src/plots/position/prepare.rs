@@ -1,6 +1,6 @@
 //! Prepare scientific displacements once per occurrence. CSS displacements
 //! stay separate until the final projection.
-use super::{PositionKind, PositionOffset, Positions};
+use super::{dodge::Dodge, PositionKind, PositionOffset, Positions};
 use crate::{
     builder::PlotDescription,
     coordinates::AxisScale,
@@ -85,10 +85,7 @@ impl Direction<'_, '_, '_> {
             .ok_or_else(|| Error::Data("position needs a temporal axis".into()))
     }
 
-    fn spacing(&mut self, scale: &AxisScale) -> Result<f64> {
-        if let Some(step) = self.pitch {
-            return Ok(step);
-        }
+    fn source_columns(&self) -> Result<[DataColumn<'_>; 2]> {
         // Slots belong to the declaration. Keep the other facets even when
         // this panel's working columns were restricted for a unit conversion.
         let original = match self.chart.payload.position_input.as_deref() {
@@ -103,7 +100,15 @@ impl Direction<'_, '_, '_> {
                 self.data.column([crate::data::X, crate::data::Y][axis])
             }
         };
-        let other = column(1 - self.logical)?;
+        Ok([column(0)?, column(1)?])
+    }
+
+    fn spacing(&mut self, scale: &AxisScale) -> Result<f64> {
+        if let Some(step) = self.pitch {
+            return Ok(step);
+        }
+        let columns = self.source_columns()?;
+        let other = columns[1 - self.logical];
         let retained = |row: usize| {
             if self
                 .chart
@@ -119,7 +124,7 @@ impl Direction<'_, '_, '_> {
                 _ => other.exact_temporal_at(row).flatten().is_some(),
             }
         };
-        let step = match column(self.logical)? {
+        let step = match columns[self.logical] {
             DataColumn::Numeric(values) => {
                 let converter = self.chart.estimate_converter(self.logical)?;
                 let mut anchors = Vec::new();
@@ -223,6 +228,7 @@ struct Movement {
     physical: usize,
     seed: Option<u64>,
     shift: Shift,
+    dodge: Option<Dodge>,
 }
 
 pub(crate) struct Moves {
@@ -237,6 +243,7 @@ impl Moves {
         positions: &Positions,
         chart: &PlotDescription,
         data: PlotData<'_, '_>,
+        rows: &[(usize, f64, f64)],
     ) -> Result<Self> {
         let order = chart.payload.axis_order.pair([0, 1]);
         let mut moves = Vec::new();
@@ -278,6 +285,18 @@ impl Moves {
                         logical,
                         physical,
                         seed: step.get_seed(),
+                        dodge: if step.dodges() {
+                            Some(Dodge::new(
+                                step,
+                                chart,
+                                data,
+                                direction.source_columns()?,
+                                logical,
+                                rows,
+                            )?)
+                        } else {
+                            None
+                        },
                         shift,
                     },
                 )?;
@@ -308,6 +327,10 @@ impl Moves {
             let factor = step
                 .seed
                 .map_or(1., |seed| super::unit(id, seed, step.logical) * 2. - 1.);
+            let factor = step
+                .dodge
+                .as_ref()
+                .map_or(factor, |dodge| dodge.fraction(row, factor));
             step.shift
                 .apply(&mut anchor, step.physical, factor)
                 .map_err(|e| contextualize(step.logical, e))?;

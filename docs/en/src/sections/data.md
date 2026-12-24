@@ -181,6 +181,46 @@ for a half-amplitude of one fifth of the closest spacing between doses.
 On a time axis, use a duration for an elapsed shift. Point labels follow
 the points. A hit reports the original measurement and source ID.
 
+### Place groups side by side
+
+At dose 10, the two treatment arms have the same response. Give them
+separate positions along the dose axis. At dose 12 only arm A appears.
+By default it keeps its left-hand slot; `compact=True` centers it at 12.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import GroupDimension
+from lichtung_plot.plots import Position
+
+offset = Position.dodge(by=[GroupDimension.GROUP], compact=True)
+plot = lp.scatter(x=[10., 10., 12.], y=[2., 2., 3.])
+plot.group(["A", "B", "A"]).position(offset)
+frame = plot.render_for_picking()
+```
+
+```rust
+use lichtung_plot::{
+    data::GroupDimension, plots::Position, CategoryValues, NumericValues, Plot,
+};
+
+let offset = Position::dodge().by([GroupDimension::Group])?.compact(true);
+let plot = Plot::scatter(
+    NumericValues::new("dose", [10., 10., 12.]),
+    NumericValues::new("response", [2., 2., 3.]),
+)
+.group(CategoryValues::new("arm", ["A", "B", "A"])?)
+.position(offset);
+let frame = plot.render_for_picking()?;
+```
+
+The default **full** span is 0.8 times the smallest dose spacing. Here
+the centers are 9.6 and 10.4. To give a span in response units instead,
+use `Position.dodge(y=0.6)` or `Position::dodge().y(0.6)`. Bind hue
+independently for color. Without `by`, each observed combination of
+group and hue gets a slot. `jitter_dodge` adds reproducible jitter
+within each slot; `jitter_fraction` sets its half-amplitude as a
+fraction of the slot width (default 0.2).
+
 ### Samples, estimates and supplied geometry
 
 - `BarInput::samples` displays each cell's arithmetic mean with a deterministic

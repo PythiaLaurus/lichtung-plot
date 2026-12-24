@@ -1,10 +1,15 @@
 //! Ordered adjustments of prepared mark anchors. Scientific inputs and
 //! member selection remain in the original coordinate domain.
 
+mod dodge;
 mod prepare;
 pub(crate) use prepare::{Anchor, Moves};
 
-use crate::{data::Duration, Error, Result};
+use crate::{
+    data::{Duration, GroupDimensionRef},
+    stats::DistributionDimensions,
+    Error, Result,
+};
 
 /// Displacement in one logical direction, or a jitter half-amplitude.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,6 +45,10 @@ pub enum PositionKind {
     Jitter,
     /// Add a fixed signed offset.
     Nudge,
+    /// Split the span at each anchor into slots for graphical groups.
+    Dodge,
+    /// Dodge first, then jitter within each group's slot.
+    JitterDodge,
 }
 
 /// One reusable position adjustment, applied after statistical computation.
@@ -47,11 +56,14 @@ pub enum PositionKind {
 /// Use [`Position::then`] to compose steps. A numeric `x` or `y` argument
 /// is measured in the corresponding data unit. Specify [`PositionOffset`]
 /// for other spaces.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Position {
     pub(crate) kind: PositionKind,
     pub(crate) offsets: [Option<PositionOffset>; 2],
     pub(crate) seed: u64,
+    by: Option<DistributionDimensions>,
+    compact: bool,
+    jitter_fraction: Option<f64>,
 }
 
 impl Position {
@@ -62,13 +74,16 @@ impl Position {
             kind: PositionKind::Identity,
             offsets: [None; 2],
             seed: 0,
+            by: None,
+            compact: false,
+            jitter_fraction: None,
         }
     }
 
     /// Jitter with seed zero. Without explicit axes the x half-amplitude
     /// is one fifth of a slot. An explicit axis leaves the other unchanged.
     #[must_use]
-    pub const fn jitter() -> Self {
+    pub fn jitter() -> Self {
         Self {
             kind: PositionKind::Jitter,
             ..Self::identity()
@@ -77,21 +92,86 @@ impl Position {
 
     /// Apply a signed translation in one or both directions.
     #[must_use]
-    pub const fn nudge() -> Self {
+    pub fn nudge() -> Self {
         Self {
             kind: PositionKind::Nudge,
             ..Self::identity()
         }
     }
 
-    /// Set the x displacement or jitter half-amplitude.
+    /// Subdivide 0.8 of an x slot among the observed group and hue keys.
+    /// Use `x` or `y` to specify the full span on one axis.
+    #[must_use]
+    pub fn dodge() -> Self {
+        Self {
+            kind: PositionKind::Dodge,
+            ..Self::identity()
+        }
+    }
+
+    /// Dodge and then jitter by up to one fifth of the resulting subslot.
+    #[must_use]
+    pub fn jitter_dodge() -> Self {
+        Self {
+            kind: PositionKind::JitterDodge,
+            jitter_fraction: Some(0.2),
+            ..Self::identity()
+        }
+    }
+
+    /// Select the bound grouping roles or variable names that own slots.
+    pub fn by(
+        mut self,
+        dimensions: impl IntoIterator<Item = impl Into<GroupDimensionRef>>,
+    ) -> Result<Self> {
+        self.by = Some(DistributionDimensions::new(dimensions)?);
+        Ok(self)
+    }
+
+    /// Drop empty slots locally at each original anchor in the panel.
+    #[must_use]
+    pub const fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    /// Jitter half-amplitude in subslots, between zero and one half.
+    #[must_use]
+    pub const fn jitter_fraction(mut self, fraction: f64) -> Self {
+        self.jitter_fraction = Some(fraction);
+        self
+    }
+
+    /// Selected dimensions, or `None` for all available grouping roles.
+    #[must_use]
+    pub fn get_by(&self) -> Option<&[GroupDimensionRef]> {
+        self.by.as_ref().map(DistributionDimensions::dimensions)
+    }
+
+    /// Whether absent groups release their slots at each anchor.
+    #[must_use]
+    pub const fn get_compact(&self) -> bool {
+        self.compact
+    }
+
+    /// Effective jitter half-amplitude for `jitter_dodge`.
+    #[must_use]
+    pub fn get_jitter_fraction(&self) -> Option<f64> {
+        self.jitter_fraction
+    }
+
+    fn dodges(&self) -> bool {
+        matches!(self.kind, PositionKind::Dodge | PositionKind::JitterDodge)
+    }
+
+    /// Set the x displacement, jitter half-amplitude or full dodge span.
     #[must_use]
     pub fn x(mut self, value: impl Into<PositionOffset>) -> Self {
         self.offsets[0] = Some(value.into());
         self
     }
 
-    /// Set the y displacement or jitter half-amplitude.
+    /// Set the y displacement, jitter half-amplitude or full dodge span.
     #[must_use]
     pub fn y(mut self, value: impl Into<PositionOffset>) -> Self {
         self.offsets[1] = Some(value.into());
@@ -132,7 +212,7 @@ impl Position {
     /// The jitter stream identifier, if applicable.
     #[must_use]
     pub fn get_seed(&self) -> Option<u64> {
-        (self.kind == PositionKind::Jitter).then_some(self.seed)
+        matches!(self.kind, PositionKind::Jitter | PositionKind::JitterDodge).then_some(self.seed)
     }
 
     /// Validate the declaration independently of the receiving axes.
@@ -142,25 +222,48 @@ impl Position {
                 "identity position does not accept offsets".into(),
             ));
         }
-        if self.kind != PositionKind::Jitter && self.seed != 0 {
-            return Err(Error::Data("only jitter accepts a position seed".into()));
+        if self.get_seed().is_none() && self.seed != 0 {
+            return Err(Error::Data(
+                "only jitter and jitter_dodge accept a position seed".into(),
+            ));
+        }
+        if !self.dodges() && (self.by.is_some() || self.compact) {
+            return Err(Error::Data(
+                "by and compact require a dodged position".into(),
+            ));
+        }
+        if self.dodges() && self.offsets.iter().all(Option::is_some) {
+            return Err(Error::Data("dodge requires a span on only one axis".into()));
+        }
+        if self
+            .jitter_fraction
+            .is_some_and(|v| self.kind != PositionKind::JitterDodge || !(0.0..=0.5).contains(&v))
+        {
+            return Err(Error::Data(
+                "jitter_fraction requires jitter_dodge and a value in [0, 0.5]".into(),
+            ));
         }
         if self.kind == PositionKind::Nudge && self.offsets == [None; 2] {
             return Err(Error::Data("nudge needs an x or y offset".into()));
         }
         for (axis, offset) in ["x", "y"].into_iter().zip(self.offsets) {
-            let negative = match offset {
+            let (negative, zero) = match offset {
                 None => continue,
-                Some(PositionOffset::Duration(d)) => d.nanoseconds() < 0,
+                Some(PositionOffset::Duration(d)) => (d.nanoseconds() < 0, d.nanoseconds() == 0),
                 Some(PositionOffset::Slot(v) | PositionOffset::Data(v) | PositionOffset::Px(v)) => {
                     if !v.is_finite() {
                         return Err(Error::Data(
                             format!("position {axis} needs a finite offset; got {v}").into(),
                         ));
                     }
-                    v < 0.
+                    (v < 0., v == 0.)
                 }
             };
+            if self.dodges() && (negative || zero) {
+                return Err(Error::Data(
+                    format!("dodge {axis} requires a positive full span").into(),
+                ));
+            }
             if negative && self.kind == PositionKind::Jitter {
                 return Err(Error::Data(
                     format!("jitter {axis} half-amplitude must be nonnegative").into(),
@@ -173,6 +276,8 @@ impl Position {
     fn effective_offsets(&self) -> [Option<PositionOffset>; 2] {
         if self.offsets == [None; 2] && self.kind == PositionKind::Jitter {
             [Some(PositionOffset::Slot(0.2)), None]
+        } else if self.offsets == [None; 2] && self.dodges() {
+            [Some(PositionOffset::Slot(0.8)), None]
         } else {
             self.offsets
         }
@@ -185,11 +290,13 @@ impl Position {
 pub struct Positions(pub(crate) Vec<Position>);
 
 impl Positions {
-    pub(crate) fn uses_slots(&self) -> bool {
+    pub(crate) fn needs_original_coordinates(&self) -> bool {
         self.steps().iter().any(|step| {
-            step.effective_offsets()
-                .iter()
-                .any(|offset| matches!(offset, Some(PositionOffset::Slot(v)) if *v != 0.))
+            step.dodges()
+                || step
+                    .effective_offsets()
+                    .iter()
+                    .any(|offset| matches!(offset, Some(PositionOffset::Slot(v)) if *v != 0.))
         })
     }
 

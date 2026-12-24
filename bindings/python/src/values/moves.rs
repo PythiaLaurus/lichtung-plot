@@ -91,6 +91,30 @@ impl PyPosition {
         Ok(Self(step.into()))
     }
 
+    fn grouped(
+        mut step: Position,
+        x: Option<&Bound<'_, PyAny>>,
+        y: Option<&Bound<'_, PyAny>>,
+        width: Option<&Bound<'_, PyAny>>,
+        by: Option<&Bound<'_, PyAny>>,
+        compact: bool,
+    ) -> PyResult<Self> {
+        if let Some(width) = width {
+            if x.is_some() || y.is_some() {
+                return Err(PyTypeError::new_err(
+                    "specify one of width, x or y for dodge",
+                ));
+            }
+            step = step.width(numeric_argument(width)?);
+        }
+        if let Some(by) = by {
+            step = step
+                .by(super::data::access::group_dimensions(by)?)
+                .map_err(native_error)?;
+        }
+        Self::new(step.compact(compact), x, y)
+    }
+
     fn single(&self) -> PyResult<&Position> {
         match self.0.steps() {
             [one] => Ok(one),
@@ -132,20 +156,52 @@ impl PyPosition {
         Self::new(Position::nudge(), x, y)
     }
 
+    #[staticmethod]
+    #[pyo3(signature=(*,x=None,y=None,width=None,by=None,compact=false))]
+    fn dodge(
+        x: Option<&Bound<'_, PyAny>>,
+        y: Option<&Bound<'_, PyAny>>,
+        width: Option<&Bound<'_, PyAny>>,
+        by: Option<&Bound<'_, PyAny>>,
+        compact: bool,
+    ) -> PyResult<Self> {
+        Self::grouped(Position::dodge(), x, y, width, by, compact)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(*,x=None,y=None,width=None,by=None,compact=false,jitter_fraction=0.2,seed=0))]
+    fn jitter_dodge(
+        x: Option<&Bound<'_, PyAny>>,
+        y: Option<&Bound<'_, PyAny>>,
+        width: Option<&Bound<'_, PyAny>>,
+        by: Option<&Bound<'_, PyAny>>,
+        compact: bool,
+        #[pyo3(from_py_with=numeric_argument)] jitter_fraction: f64,
+        #[pyo3(from_py_with=numeric_argument)] seed: u64,
+    ) -> PyResult<Self> {
+        let step = Position::jitter_dodge()
+            .seed(seed)
+            .jitter_fraction(jitter_fraction);
+        Self::grouped(step, x, y, width, by, compact)
+    }
+
     fn then(&self, next: &Self) -> Self {
         Self(
             self.0
                 .steps()
                 .iter()
                 .chain(next.0.steps())
-                .copied()
+                .cloned()
                 .collect(),
         )
     }
 
     #[getter]
     fn steps<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(py, self.0.steps().iter().map(|step| Self((*step).into())))
+        PyTuple::new(
+            py,
+            self.0.steps().iter().map(|step| Self(step.clone().into())),
+        )
     }
 
     #[getter]
@@ -155,6 +211,8 @@ impl PyPosition {
                 PositionKind::Identity => "identity",
                 PositionKind::Jitter => "jitter",
                 PositionKind::Nudge => "nudge",
+                PositionKind::Dodge => "dodge",
+                PositionKind::JitterDodge => "jitter_dodge",
             },
             _ => "sequence",
         }
@@ -168,6 +226,24 @@ impl PyPosition {
     #[getter]
     fn y(&self) -> PyResult<Option<PyPositionOffset>> {
         Ok(self.single()?.offsets()[1].map(PyPositionOffset))
+    }
+
+    #[getter]
+    fn by<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.single()?
+            .get_by()
+            .map(|dims| super::data::access::dimension_tuple(py, dims))
+            .transpose()
+    }
+
+    #[getter]
+    fn compact(&self) -> PyResult<bool> {
+        Ok(self.single()?.get_compact())
+    }
+
+    #[getter]
+    fn jitter_fraction(&self) -> PyResult<Option<f64>> {
+        Ok(self.single()?.get_jitter_fraction())
     }
 
     #[getter]

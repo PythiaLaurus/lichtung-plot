@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::{
     coordinates::{AxisRef, DataPosition, Inverse2D},
-    data::{InstanceId, SourceRows},
+    data::{GroupKey, InstanceId, SourceRows},
     elements::{
         drawn::CapturedPanelProjection, picking_scene::PickScene, ElementRef, ElementRole,
         ElementSide, GeometryKind, LayerSlot, MemberKey,
@@ -176,6 +176,7 @@ pub struct PickedElement {
     pub(crate) geometry_kinds: Vec<GeometryKind>,
     pub(crate) declaration: Option<ElementRef>,
     pub(crate) reference: Option<ElementRef>,
+    pub(crate) group_key: Option<GroupKey>,
     pub(crate) member_key: Option<MemberKey>,
     pub(crate) source_rows: Option<SourceRows>,
     pub(crate) source_members: Option<crate::data::SourceMembers>,
@@ -202,6 +203,7 @@ impl PickedElement {
             geometry_kinds,
             declaration: Some(decl_ref.clone()),
             reference: Some(decl_ref),
+            group_key: None,
             member_key: None,
             source_rows,
             source_members: None,
@@ -260,6 +262,19 @@ impl PickedElement {
     #[must_use]
     pub const fn reference(&self) -> Option<&ElementRef> {
         self.reference.as_ref()
+    }
+
+    /// Original group identity, independently of the row or member selected
+    /// by the editable reference. Placement can use a subset of this key.
+    #[must_use]
+    pub fn group_key(&self) -> Option<&GroupKey> {
+        self.group_key
+            .as_ref()
+            .or_else(|| self.member_key.as_ref()?.group_key())
+            .or_else(|| match self.reference.as_ref()?.selection()? {
+                crate::elements::ElementSelection::Group(key) => Some(key),
+                _ => None,
+            })
     }
 
     /// Scientific member key, if any.
@@ -507,6 +522,7 @@ pub(crate) fn axis_context_owner(
         geometry_kinds: vec![GeometryKind::Text],
         declaration: None,
         reference: None,
+        group_key: None,
         member_key: None,
         source_rows: None,
         source_members: None,

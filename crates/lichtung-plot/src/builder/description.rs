@@ -1911,7 +1911,7 @@ impl SharedPayload {
     /// Capture before either column can be restricted to one facet. Only
     /// relative slots need to inspect the original pairs across panels.
     pub(super) fn retain_slot_coordinates(&mut self) {
-        if self.position_input.is_none() && self.position.uses_slots() {
+        if self.position_input.is_none() && self.position.needs_original_coordinates() {
             self.position_input = Some(Arc::clone(&self.input));
         }
     }

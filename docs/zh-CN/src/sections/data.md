@@ -161,6 +161,44 @@ let centered = plot.position(None);
 五分之一。在时间轴上，用时长指定经过的时间。点标签随点一起移动，
 拾取时仍能读到原始测量值和来源 ID。
 
+### 将各组并排放置
+
+剂量为 10 时，两组的响应相同。沿剂量轴给各组分配不同位置。剂量为 12 时
+只有 A 组，默认仍保留它在左侧的位置；设置 `compact=True` 可让它居中到 12。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import GroupDimension
+from lichtung_plot.plots import Position
+
+offset = Position.dodge(by=[GroupDimension.GROUP], compact=True)
+plot = lp.scatter(x=[10., 10., 12.], y=[2., 2., 3.])
+plot.group(["A", "B", "A"]).position(offset)
+frame = plot.render_for_picking()
+```
+
+```rust
+use lichtung_plot::{
+    data::GroupDimension, plots::Position, CategoryValues, NumericValues, Plot,
+};
+
+let offset = Position::dodge().by([GroupDimension::Group])?.compact(true);
+let plot = Plot::scatter(
+    NumericValues::new("dose", [10., 10., 12.]),
+    NumericValues::new("response", [2., 2., 3.]),
+)
+.group(CategoryValues::new("arm", ["A", "B", "A"])?)
+.position(offset);
+let frame = plot.render_for_picking()?;
+```
+
+默认**总宽度**是最小剂量间距的 0.8 倍。这里两组的中心为 9.6 和 10.4。
+若要沿响应轴按响应量指定总宽度，使用 `Position.dodge(y=0.6)` 或
+`Position::dodge().y(0.6)`。可另绑 hue 指定颜色。省略 `by` 时，每个
+实际出现的 group 和 hue 组合各占一个位置。`jitter_dodge` 在分配好的
+位置内加入可复现的抖动；`jitter_fraction` 按所分宽度的比例指定半振幅，
+默认为 0.2。
+
 ### 样本、估计与给定几何
 
 - `BarInput::samples` 默认显示每个单元的算术均值，并给出确定性的 95% 百分位

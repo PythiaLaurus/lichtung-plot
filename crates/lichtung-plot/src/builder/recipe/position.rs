@@ -1,4 +1,5 @@
 //! Each occurrence stores the ordered declaration, never the fitted offsets.
+use super::population::{decode_dimensions, dimension_schema, encode_dimensions};
 use crate::{
     data::Duration,
     plots::{Position, PositionKind, PositionOffset, Positions},
@@ -72,8 +73,19 @@ impl TryEncode for Position {
             PositionKind::Identity => "identity",
             PositionKind::Jitter => "jitter",
             PositionKind::Nudge => "nudge",
+            PositionKind::Dodge => "dodge",
+            PositionKind::JitterDodge => "jitter_dodge",
         };
         t.insert("kind", Value::from(kind));
+        if let Some(by) = self.get_by() {
+            t.insert("by", encode_dimensions(by));
+        }
+        if self.get_compact() {
+            t.insert("compact", true.encode());
+        }
+        if let Some(fraction) = self.get_jitter_fraction() {
+            t.insert("jitter_fraction", fraction.encode());
+        }
         if let Some(seed) = self.get_seed() {
             t.insert("seed", Value::from(seed.to_string()));
         }
@@ -89,17 +101,37 @@ impl TryEncode for Position {
 impl Codec for Position {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         let axis = ctx.reference::<PositionOffset>();
+        let seed = serde_json::json!({"type":"string","pattern":"^[0-9]+$"});
+        let dodge = |name: &'static str, jitter: bool| {
+            let mut fields = vec![
+                ("kind", grammar::literal(name)),
+                ("by", dimension_schema()),
+                ("compact", grammar::primitive("boolean")),
+                ("x", axis.clone()),
+                ("y", axis.clone()),
+            ];
+            if jitter {
+                fields.push(("seed", seed.clone()));
+                fields.push((
+                    "jitter_fraction",
+                    serde_json::json!({"type":"number","minimum":0,"maximum":0.5}),
+                ));
+            }
+            grammar::with(
+                grammar::object(fields, &["kind"]),
+                grammar::at_most_one(&["x", "y"]),
+            )
+        };
         grammar::one_of([
             grammar::object([("kind", grammar::literal("identity"))], &["kind"]),
+            dodge("dodge", false),
+            dodge("jitter_dodge", true),
             grammar::object(
                 [
                     ("kind", grammar::literal("jitter")),
                     ("x", axis.clone()),
                     ("y", axis.clone()),
-                    (
-                        "seed",
-                        serde_json::json!({"type":"string","pattern":"^[0-9]+$"}),
-                    ),
+                    ("seed", seed),
                 ],
                 &["kind"],
             ),
@@ -118,16 +150,32 @@ impl Codec for Position {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["kind", "x", "y", "seed"])?;
+        let fields = table(
+            item,
+            &["kind", "x", "y", "seed", "by", "compact", "jitter_fraction"],
+        )?;
         let mut step = match field::<String>(fields, "kind", None)?.as_str() {
             "identity" => Self::identity(),
             "nudge" => Self::nudge(),
             "jitter" => Self::jitter(),
+            "dodge" => Self::dodge(),
+            "jitter_dodge" => Self::jitter_dodge(),
             _ => return Err(invalid("unknown position kind")),
         };
+        if matches!(step.kind(), PositionKind::Dodge | PositionKind::JitterDodge) {
+            if let Some(by) = fields.get("by") {
+                step = step.by(decode_dimensions(by)?)?;
+            }
+            step = step.compact(field(fields, "compact", Some(false))?);
+        } else if fields.contains_key("by") || fields.contains_key("compact") {
+            return Err(invalid("by and compact require a dodged position"));
+        }
+        if fields.contains_key("jitter_fraction") {
+            step = step.jitter_fraction(field(fields, "jitter_fraction", None)?);
+        }
         if let Some(seed) = fields.get("seed") {
-            if step.kind() != PositionKind::Jitter {
-                return Err(invalid("only jitter accepts a seed"));
+            if step.get_seed().is_none() {
+                return Err(invalid("only jitter and jitter_dodge accept a seed"));
             }
             step = step.seed(
                 seed.as_str()

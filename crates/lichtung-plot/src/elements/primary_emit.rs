@@ -1473,6 +1473,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             geometry_kinds: vec![geom_kind],
             declaration: decl_ref,
             reference: selected_ref,
+            group_key: tag.group_key.clone(),
             member_key: tag.member_key.clone(),
             source_members: tag.source_members.as_deref().cloned(),
             source_rows,

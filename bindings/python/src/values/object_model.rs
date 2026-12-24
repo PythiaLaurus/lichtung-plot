@@ -2942,6 +2942,14 @@ impl PyPickedElement {
     }
 
     #[getter]
+    fn group_key(&self) -> Option<PyGroupKey> {
+        self.native
+            .group_key()
+            .cloned()
+            .map(|native| PyGroupKey { native })
+    }
+
+    #[getter]
     fn member_key(&self) -> Option<PyMemberKey> {
         self.native
             .member_key()

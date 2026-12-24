@@ -218,7 +218,36 @@ impl PreparedScatter {
             return Err(Error::Data("scatter: no rows".into()));
         }
 
-        let moves = Moves::new(&chart.payload.position, chart, data)?;
+        if let Some(group) = chart.legend_group_values() {
+            if group.len() != chart.row_count() {
+                return Err(Error::Data(
+                    format!(
+                        "scatter: group has {} rows for {} observations",
+                        group.len(),
+                        chart.row_count()
+                    )
+                    .into(),
+                ));
+            }
+            for row in 0..data.height() {
+                crate::operation::check()?;
+                crate::data::strict_category_at(
+                    group,
+                    data.row_index(row),
+                    data.source_row(row),
+                    "scatter group",
+                )?;
+            }
+            crate::data::group_key::StatisticalGroups::new(
+                chart.legend_group_values(),
+                chart.legend_hue_values(),
+            )
+            .validate_alias(
+                chart.payload.overlay_row_mask.as_deref(),
+                chart.source_row_map(),
+            )?;
+        }
+        let moves = Moves::new(&chart.payload.position, chart, data, &rows)?;
         let prepare = |(row, x, y)| -> crate::Result<ScatterPoint> {
             let alpha = ObservationAlpha::resolve(data, &alpha, row)?;
             Ok(ScatterPoint {
@@ -232,25 +261,18 @@ impl PreparedScatter {
         let mut groups = Vec::new();
         if let Some(hue_col) = chart.hue_col() {
             let hues = crate::data::strict_strings(data, hue_col, "scatter")?;
-            let retained_hues = crate::data::source::collect_source(
-                rows.iter()
-                    .map(|(row, _, _)| crate::data::source::copy_source_string(&hues[*row])),
-            )?;
-            let keys = crate::data::source::source_levels(&retained_hues)?;
-            crate::data::source::reserve_source(&mut groups, keys.len())?;
-            for label in keys {
-                let count = rows
-                    .iter()
-                    .filter(|(row, _, _)| hues[*row] == label)
-                    .count();
-                let mut points = Vec::new();
-                crate::data::source::reserve_source(&mut points, count)?;
-
-                for &(row, x, y) in rows.iter().filter(|(row, _, _)| hues[*row] == label) {
-                    points.push(prepare((row, x, y))?);
-                }
+            let by_hue = crate::elements::ops::grouped_indices(rows.len(), None, |i| {
+                Some(hues[rows[i].0].as_str())
+            })?;
+            crate::data::source::reserve_source(&mut groups, by_hue.len())?;
+            for (indices, label) in by_hue {
+                let points = crate::data::source::collect_source(
+                    indices.into_iter().map(|i| prepare(rows[i])),
+                )?;
                 groups.push(ScatterGroup {
-                    label: Some(label),
+                    label: label
+                        .map(crate::data::source::copy_source_string)
+                        .transpose()?,
                     points,
                 });
             }

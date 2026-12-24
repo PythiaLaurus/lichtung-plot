@@ -157,7 +157,7 @@ capabilities! {
         Scatter, Histogram, Density, Line, Trajectory, LinePath, Interaction, Marginal, Matrix, Drawing,
     ];
     Group, "Plots that accept graphical grouping identity." => [
-        Histogram, Density, Line, Marginal, Matrix, Dumbbell, Drawing,
+        Scatter, Histogram, Density, Line, Marginal, Matrix, Dumbbell, Drawing,
     ];
     Series, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry rejects it during preflight." => [
         Bar, HorizontalBar, Boxplot, Violin, Raincloud,

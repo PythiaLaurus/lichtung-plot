@@ -881,7 +881,8 @@ impl PlotDescription {
         }
         let supports_group = matches!(
             kind,
-            PlotKind::Line
+            PlotKind::Scatter
+                | PlotKind::Line
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Interaction

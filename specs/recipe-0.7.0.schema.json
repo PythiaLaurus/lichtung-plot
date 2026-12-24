@@ -34468,7 +34468,6 @@
                         "matrix",
                         "raincloud_hue_label",
                         "series",
-                        "group",
                         "highlight_cells",
                         "keyed_display_mask",
                         "keyed_annotation_values",
@@ -82535,6 +82534,189 @@
           "properties": {
             "kind": {
               "const": "identity"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "x"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "y"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "x"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "y"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "by": {
+              "items": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "role": {
+                        "enum": [
+                          "facet_row",
+                          "facet_column",
+                          "hue",
+                          "group",
+                          "series"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "compact": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "dodge"
+            },
+            "x": {
+              "$ref": "#/$defs/PositionOffset"
+            },
+            "y": {
+              "$ref": "#/$defs/PositionOffset"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "x"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "y"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "x"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "y"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "by": {
+              "items": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "role": {
+                        "enum": [
+                          "facet_row",
+                          "facet_column",
+                          "hue",
+                          "group",
+                          "series"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "compact": {
+              "type": "boolean"
+            },
+            "jitter_fraction": {
+              "maximum": 0.5,
+              "minimum": 0,
+              "type": "number"
+            },
+            "kind": {
+              "const": "jitter_dodge"
+            },
+            "seed": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            "x": {
+              "$ref": "#/$defs/PositionOffset"
+            },
+            "y": {
+              "$ref": "#/$defs/PositionOffset"
             }
           },
           "required": [

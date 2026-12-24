@@ -16,7 +16,7 @@ use std::{collections::HashMap, sync::Arc};
 pub struct DistributionDimensions(Arc<[GroupDimensionRef]>);
 
 impl DistributionDimensions {
-    fn new(by: impl IntoIterator<Item = impl Into<GroupDimensionRef>>) -> Result<Self> {
+    pub(crate) fn new(by: impl IntoIterator<Item = impl Into<GroupDimensionRef>>) -> Result<Self> {
         let mut fields = Vec::new();
         for field in by {
             crate::operation::check()?;

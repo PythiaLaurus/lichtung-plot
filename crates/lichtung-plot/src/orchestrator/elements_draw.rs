@@ -4853,7 +4853,7 @@ fn emit_leaf_captured(
                                     slot: rslot,
                                     row_id: rid,
                                     member,
-                                    ..
+                                    group,
                                 } in spans
                                 {
                                     let Some(row_idx) = rslot else {
@@ -4968,6 +4968,11 @@ fn emit_leaf_captured(
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
                                             reference: row_ref,
+                                            group_key: group
+                                                .and_then(|id| {
+                                                    pick_groups.as_ref()?.0.get(id as usize)
+                                                })
+                                                .cloned(),
                                             member_key,
                                             source_members: members,
                                             source_rows: row_sr,
@@ -5044,6 +5049,9 @@ fn emit_leaf_captured(
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
                                             reference: Some(g_ref),
+                                            group_key: gid
+                                                .and_then(|i| gpal.get(i as usize))
+                                                .cloned(),
                                             member_key,
                                             source_rows: band_rows.clone(),
                                             source_members: band_members.clone(),
@@ -5053,8 +5061,7 @@ fn emit_leaf_captured(
                                             visible_bounds: None,
                                             parts: Vec::new(),
                                         };
-                                        let group = gid.and_then(|i| gpal.get(i as usize)).cloned();
-                                        if let Some(members) = connections.get(&group) {
+                                        if let Some(members) = connections.get(&picked.group_key) {
                                             members.attach(&mut picked);
                                         }
                                         let Some(id) =
