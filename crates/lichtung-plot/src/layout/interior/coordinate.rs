@@ -414,6 +414,12 @@ impl InteriorRoute {
                 // The prepared source owns orientation and midpoint order. New
                 // categorical clusters reuse this boundary without rebuilding it.
                 let category_side = match family {
+                    OneCategoricalAxis::Violin
+                        if plot.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal =>
+                    {
+                        1
+                    }
                     OneCategoricalAxis::Bar
                     | OneCategoricalAxis::StackedBar
                     | OneCategoricalAxis::Boxplot

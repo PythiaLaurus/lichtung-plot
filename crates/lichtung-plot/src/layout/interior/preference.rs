@@ -124,11 +124,19 @@ pub(crate) fn categorical_preference(
         }
         PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
             let marks = family!("distribution preference lacks preparation", "Distribution", F::Distribution { marks, .. } => marks);
+            let horizontal = registered.source.kind() == PlotKind::Violin
+                && registered.source.violin_orientation()
+                    == crate::coordinates::Orientation::Horizontal;
+            let side = if horizontal {
+                crate::layout::AxisSide::Left
+            } else {
+                crate::layout::AxisSide::Bottom
+            };
             (
-                crate::layout::AxisSide::Bottom,
+                side,
                 registered
                     .axes
-                    .groups(0)
+                    .groups(usize::from(horizontal))
                     .expect("prepared distribution categories")
                     .raw
                     .len(),

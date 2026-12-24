@@ -163,6 +163,7 @@ impl PlotInput {
             | P::Interaction {
                 estimate: values, ..
             } => [None, Some(values)],
+            P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
             P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],
         }

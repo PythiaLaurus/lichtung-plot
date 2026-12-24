@@ -11,6 +11,7 @@ use super::binding::{self, Y};
 use super::columns::{self, Scalar};
 use super::families::{
     self, BoxplotArgs, HeatmapArgs, LineArgs, MatrixArgs, RaincloudArgs, ViolinArgs,
+    ViolinCurvesArgs,
 };
 use super::{Config, InputRoots, Origin, Prepared};
 
@@ -409,6 +410,62 @@ fn distribution_samples<K: kind::Series>(
 
 distribution!(boxplot, BoxplotArgs, Boxplot, boxplot_config, Plot::boxplot);
 distribution!(violin, ViolinArgs, Violin, violin_config, Plot::violin);
+
+pub(crate) fn violin_curves_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: ViolinCurvesArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Violin>> {
+    let (source, mut roots) = families::context(data)?;
+    let mut aliases = Vec::new();
+    let cat = columns::profile_axis_scoped(
+        source.as_ref(),
+        args.category,
+        "category",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let coord = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.coordinate,
+        "coordinate",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let dens = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.density,
+        "density",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let cat_dim = lichtung_plot::data::GroupDimensionRef::Named(lichtung_plot::data::RawKey::from(
+        cat.name(),
+    ));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![cat];
+    if let Some(series) = args.series.filter(|s| !s.is_none()) {
+        let ser = columns::profile_axis_scoped(
+            source.as_ref(),
+            series,
+            "series",
+            &mut roots,
+            &mut aliases,
+        )?;
+        dims.push(lichtung_plot::data::GroupDimension::Series.into());
+        cols.push(ser);
+    }
+    let groups = lichtung_plot::data::GroupKeys::new(dims, cols).map_err(crate::native_error)?;
+    let profiles = lichtung_plot::plots::DensityProfiles::new(groups, coord, dens)
+        .map_err(crate::native_error)?;
+    let config = Config {
+        native: Plot::violin_curves(profiles),
+        origin: Origin::Core,
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(families::finish(config, roots, aliases))
+}
 
 pub(super) fn raincloud_samples(
     data: Option<&Bound<'_, PyAny>>,

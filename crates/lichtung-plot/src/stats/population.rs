@@ -191,11 +191,37 @@ impl DistributionSource for crate::builder::PlotDescription {
 /// collective can address it, but cannot make a second copy of the mass.
 enum DimensionValues<'a> {
     Column(&'a crate::CategoryValues),
+    Axis(&'a crate::data::AxisValues),
     Fixed(&'a RawKey),
 }
 
+impl DimensionValues<'_> {
+    fn key_at(&self, slot: usize) -> Option<RawKey> {
+        match self {
+            Self::Column(c) => c.key_at(slot),
+            Self::Axis(a) => a.position_key(slot),
+            Self::Fixed(k) => Some((*k).clone()),
+        }
+    }
+
+    fn len(&self) -> Option<usize> {
+        match self {
+            Self::Column(c) => Some(c.len()),
+            Self::Axis(a) => Some(a.len()),
+            Self::Fixed(_) => None,
+        }
+    }
+
+    fn same_keys(&self, other: &Self) -> bool {
+        let (Some(a), Some(b)) = (self.len(), other.len()) else {
+            return false;
+        };
+        a == b && (0..a).all(|i| self.key_at(i) == other.key_at(i))
+    }
+}
+
 struct Dimension<'a> {
-    role: GroupDimension,
+    role: Option<GroupDimension>,
     alias: Option<GroupDimension>,
     name: RawKey,
     values: DimensionValues<'a>,
@@ -217,7 +243,7 @@ impl<'a> PopulationKeys<'a> {
         let mut add = |role, alias, values: Option<&'a crate::CategoryValues>| {
             if let Some(values) = values {
                 fields.push(Dimension {
-                    role,
+                    role: Some(role),
                     alias,
                     name: values.original_field(),
                     values: DimensionValues::Column(values),
@@ -234,6 +260,111 @@ impl<'a> PopulationKeys<'a> {
         Self { fields }
     }
 
+    /// Real grouping dimensions for categorical distributions (Violin):
+    /// optional facet row/column, optional positioned `Series` (never `Group`/`Hue`),
+    /// and the primary category/position axis. Identical same-source roles fold cleanly;
+    /// same-name different-source roles stay distinct so ambiguous `by` is diagnosed.
+    pub(crate) fn for_categorical(
+        row: Option<&'a crate::CategoryValues>,
+        column: Option<&'a crate::CategoryValues>,
+        series: Option<&'a crate::CategoryValues>,
+        category: Option<(RawKey, &'a crate::data::AxisValues)>,
+    ) -> Self {
+        use GroupDimension::{FacetColumn, FacetRow, Series};
+        let mut fields: Vec<Dimension<'a>> = Vec::new();
+        let mut push_dim =
+            |role: Option<GroupDimension>, name: RawKey, values: DimensionValues<'a>| {
+                if let Some(existing) = fields
+                    .iter_mut()
+                    .find(|d| d.name == name && d.values.same_keys(&values))
+                {
+                    if existing.alias.is_none() && role.is_some() && existing.role != role {
+                        existing.alias = role;
+                    }
+                    return;
+                }
+                fields.push(Dimension {
+                    role,
+                    alias: None,
+                    name,
+                    values,
+                });
+            };
+        if let Some(r) = row {
+            push_dim(
+                Some(FacetRow),
+                r.original_field(),
+                DimensionValues::Column(r),
+            );
+        }
+        if let Some(c) = column {
+            push_dim(
+                Some(FacetColumn),
+                c.original_field(),
+                DimensionValues::Column(c),
+            );
+        }
+        if let Some(s) = series {
+            push_dim(Some(Series), s.original_field(), DimensionValues::Column(s));
+        }
+        if let Some((name, axis)) = category {
+            push_dim(None, name, DimensionValues::Axis(axis));
+        }
+        Self { fields }
+    }
+
+    /// Real grouping dimensions for supplied `DensityProfiles::groups()`,
+    /// optionally accompanied by plot-level facet row/column bindings,
+    /// preserving original `RawKey` values and dimension roles/names.
+    pub(crate) fn for_group_keys_with_facets(
+        row: Option<&'a crate::CategoryValues>,
+        column: Option<&'a crate::CategoryValues>,
+        groups: &'a crate::data::GroupKeys,
+    ) -> Self {
+        use GroupDimension::{FacetColumn, FacetRow};
+        let mut fields: Vec<Dimension<'a>> = Vec::new();
+        let mut push_dim =
+            |role: Option<GroupDimension>, name: RawKey, values: DimensionValues<'a>| {
+                if let Some(existing) = fields
+                    .iter_mut()
+                    .find(|d| d.name == name && d.values.same_keys(&values))
+                {
+                    if existing.alias.is_none() && role.is_some() && existing.role != role {
+                        existing.alias = role;
+                    }
+                    return;
+                }
+                fields.push(Dimension {
+                    role,
+                    alias: None,
+                    name,
+                    values,
+                });
+            };
+        if let Some(r) = row {
+            push_dim(
+                Some(FacetRow),
+                r.original_field(),
+                DimensionValues::Column(r),
+            );
+        }
+        if let Some(c) = column {
+            push_dim(
+                Some(FacetColumn),
+                c.original_field(),
+                DimensionValues::Column(c),
+            );
+        }
+        for (dim, col) in groups.dimensions().iter().zip(groups.columns()) {
+            let (role, name) = match dim {
+                GroupDimensionRef::Role(r) => (Some(*r), RawKey::from(col.name())),
+                GroupDimensionRef::Named(n) => (None, n.clone()),
+            };
+            push_dim(role, name, DimensionValues::Axis(col));
+        }
+        Self { fields }
+    }
+
     /// A broadcast or explicitly targeted layer has one real panel key
     /// for its entire sample, independently of the host's row count.
     fn fixed_facets(mut self, facets: &'a [(GroupDimension, RawKey, RawKey)]) -> Self {
@@ -241,7 +372,7 @@ impl<'a> PopulationKeys<'a> {
             self.fields.insert(
                 0,
                 Dimension {
-                    role: *role,
+                    role: Some(*role),
                     alias: None,
                     name: name.clone(),
                     values: DimensionValues::Fixed(key),
@@ -261,10 +392,13 @@ impl<'a> PopulationKeys<'a> {
                     .iter()
                     .enumerate()
                     .filter_map(|(index, d)| {
-                        matches!(
+                        (matches!(
                             d.role,
-                            GroupDimension::FacetRow | GroupDimension::FacetColumn
-                        )
+                            Some(GroupDimension::FacetRow | GroupDimension::FacetColumn)
+                        ) || matches!(
+                            d.alias,
+                            Some(GroupDimension::FacetRow | GroupDimension::FacetColumn)
+                        ))
                         .then_some(index)
                     })
                     .collect())
@@ -276,7 +410,9 @@ impl<'a> PopulationKeys<'a> {
         for dimension in dims {
             let mut matches = self.fields.iter().enumerate().filter_map(|(index, d)| {
                 match dimension {
-                    GroupDimensionRef::Role(role) => d.role == *role || d.alias == Some(*role),
+                    GroupDimensionRef::Role(role) => {
+                        d.role == Some(*role) || d.alias == Some(*role)
+                    }
                     GroupDimensionRef::Named(name) => d.name == *name,
                 }
                 .then_some(index)
@@ -314,7 +450,9 @@ impl<'a> PopulationKeys<'a> {
             if let Some(alias) = dimension.alias {
                 keys.push((alias, key.clone()));
             }
-            keys.push((dimension.role, key.clone()));
+            if let Some(role) = dimension.role {
+                keys.push((role, key.clone()));
+            }
         }
         keys
     }
@@ -322,14 +460,16 @@ impl<'a> PopulationKeys<'a> {
     pub(crate) fn row(&self, slot: usize) -> Result<Vec<RawKey>> {
         self.fields
             .iter()
-            .map(|d| match d.values {
-                DimensionValues::Fixed(key) => Ok(key.clone()),
-                DimensionValues::Column(column) => column.key_at(slot).ok_or_else(|| {
+            .map(|d| {
+                d.values.key_at(slot).ok_or_else(|| {
                     Error::Data(
-                        format!("missing distribution dimension {:?} at slot {slot}", d.role)
-                            .into(),
+                        format!(
+                            "missing distribution dimension {:?} ({:?}) at slot {slot}",
+                            d.role, d.name
+                        )
+                        .into(),
                     )
-                }),
+                })
             })
             .collect()
     }
@@ -354,9 +494,13 @@ impl Partition {
         })
     }
 
+    pub(crate) fn key(&self, row: &[RawKey]) -> Vec<RawKey> {
+        self.dimensions.iter().map(|&i| row[i].clone()).collect()
+    }
+
     pub(crate) fn index(&mut self, row: &[RawKey]) -> Result<usize> {
         reserve_key(&mut self.classes)?;
-        let key = self.dimensions.iter().map(|&i| row[i].clone()).collect();
+        let key = self.key(row);
         let next = self.classes.len();
         Ok(*self.classes.entry(key).or_insert(next))
     }

@@ -1491,8 +1491,22 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Dumbbell(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Bars(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Distribution(payload) => {
-                crate::layout::interior::merge_mark_domain_expansions(
-                    payload.domain_expansions,
+                let horizontal = factory.registered.source.kind() == crate::plots::PlotKind::Violin
+                    && factory.registered.source.violin_orientation()
+                        == crate::coordinates::Orientation::Horizontal;
+                let sig_expansions = if horizontal {
+                    [
+                        result
+                            .significance
+                            .as_ref()
+                            .filter(|plan| plan.y_range != next_x)
+                            .map(|plan| DomainExpansion {
+                                axis: ClearanceAxis::X,
+                                limits: plan.y_range,
+                            }),
+                        None,
+                    ]
+                } else {
                     [
                         None,
                         result
@@ -1503,7 +1517,11 @@ fn plan_plot_attempt(
                                 axis: ClearanceAxis::Y,
                                 limits: plan.y_range,
                             }),
-                    ],
+                    ]
+                };
+                crate::layout::interior::merge_mark_domain_expansions(
+                    payload.domain_expansions,
+                    sig_expansions,
                 )
             }
             _ => [None; 2],

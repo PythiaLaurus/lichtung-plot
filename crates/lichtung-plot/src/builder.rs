@@ -970,7 +970,7 @@ impl Plot<crate::kind::Any> {
         })
     }
 
-    /// Construct a violin plot.
+    /// Construct a violin plot from raw samples.
     #[must_use]
     pub fn violin(
         category: impl Into<AxisValues>,
@@ -980,6 +980,13 @@ impl Plot<crate::kind::Any> {
             category: crate::input::Positions::new(category),
             value,
         })
+    }
+
+    /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
+    #[must_use]
+    pub fn violin_curves(profiles: crate::plots::DensityProfiles) -> Plot<crate::kind::Violin> {
+        let category = crate::input::Positions::new(profiles.groups().columns()[0].clone());
+        Self::new(PlotInput::ViolinCurves { profiles, category })
     }
 
     /// Construct a raincloud plot.

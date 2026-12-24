@@ -30,6 +30,23 @@ macro_rules! scratch {
                 match self { Self::Measured(values,_)=>values.view(), $(Self::$variant(values) => Box::new(values.view())),+ }
             }
 
+            pub(super) fn raw_keys(&self, name: &str) -> PyResult<lichtung_plot::data::RawKeyValues> {
+                use nd::binding::ArrayElement;
+                match self {
+                    Self::Measured(values, _) => values.raw_keys(name),
+                    $(Self::$variant(values) => {
+                        if values.ncols() != 1 {
+                            return Err(crate::data_error("key column requires one logical column"));
+                        }
+                        lichtung_plot::data::RawKeyValues::nullable(
+                            name,
+                            values.iter().map(ArrayElement::recipe_key),
+                        )
+                        .map_err(crate::native_error)
+                    }),+
+                }
+            }
+
             pub(super) fn recipe_vector<'a>(&self,name:&str,exact:bool)->PyResult<lichtung_plot::recipe::BindingObject<'a>> {
                 use lichtung_plot::recipe::{BindingColumnType,BindingObject};
                 use nd::binding::ArrayElement;

@@ -24,6 +24,8 @@
     clippy::redundant_closure_for_method_calls
 )]
 
+pub(crate) mod curves;
+pub(crate) mod geometry;
 mod measure;
 pub(crate) mod precomputed;
 
@@ -41,20 +43,48 @@ use crate::stats::distribution::kde_support_range;
 pub(crate) mod raincloud_result;
 pub(crate) mod result;
 
-#[derive(Debug, PartialEq)]
-struct ViolinSummary {
-    q1: f64,
-    median: f64,
-    q3: f64,
-    lo_whisker: f64,
-    hi_whisker: f64,
-    lo_fence: f64,
-    hi_fence: f64,
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ViolinSummary {
+    pub(crate) q1: f64,
+    pub(crate) median: f64,
+    pub(crate) q3: f64,
+    pub(crate) lo_whisker: f64,
+    pub(crate) hi_whisker: f64,
+    pub(crate) lo_fence: f64,
+    pub(crate) hi_fence: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedViolinProfile {
+    pub(crate) category_key: crate::data::RawKey,
+    pub(crate) category_label: String,
+    pub(crate) series_key: Option<crate::data::RawKey>,
+    pub(crate) series_label: Option<String>,
+    pub(crate) hue_label: Option<String>,
+    pub(crate) x_index: usize,
+    pub(crate) full_series_index: usize,
+    pub(crate) slot_series_index: usize,
+    pub(crate) slot_series_count: usize,
+    pub(crate) grid: Vec<f64>,
+    pub(crate) densities: Vec<f64>,
+    pub(crate) display_widths: Vec<f64>,
+    pub(crate) display_maximum: f64,
+    pub(crate) summary: Option<ViolinSummary>,
+    pub(crate) observations:
+        Option<Vec<crate::plots::distribution_sample::DistributionObservation>>,
+    pub(crate) count: Option<u64>,
+    pub(crate) mean: Option<f64>,
+    pub(crate) extrema: Option<(f64, f64)>,
+    pub(crate) quantiles: Vec<(f64, f64)>,
+    pub(crate) close_ends: bool,
+    pub(crate) line_alpha: Option<crate::alpha::ResolvedAlpha>,
+    pub(crate) fill_alpha: Option<crate::alpha::ResolvedAlpha>,
+    pub(crate) partition_row: Vec<crate::data::RawKey>,
+    pub(crate) source_rows: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DistributionLayout {
-    Mirrored,
     Raincloud,
 }
 
@@ -75,9 +105,13 @@ impl ViolinDensity {
 #[derive(Debug)]
 pub(crate) struct PreparedViolin {
     pub(crate) sample: crate::plots::distribution_sample::DistributionSample,
+    pub(crate) category_keys: Vec<crate::data::RawKey>,
+    pub(crate) series_keys: Vec<crate::data::RawKey>,
     pub(crate) support_range: (f64, f64),
     grid: Vec<f64>,
     densities: Vec<ViolinDensity>,
+    pub(crate) profiles: Vec<PreparedViolinProfile>,
+    pub(crate) supplied: Option<result::DensityProfiles>,
     measure: Option<Box<super::distribution_units::Measure>>,
 }
 
@@ -254,21 +288,26 @@ pub(crate) fn intrinsic_body_minimum(
         ));
     };
     let sample = &prepared.sample;
+    let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
+    let horizontal =
+        !raincloud && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+    let cat_axis = usize::from(horizontal);
+    let val_axis = 1 - cat_axis;
     let x_levels = &registered
         .expect("prepared sampled distribution occurrence")
         .axes
-        .groups(0)
+        .groups(cat_axis)
         .expect("prepared distribution categories")
         .raw;
     if x_levels.is_empty()
-        || sample.groups.is_empty()
-        || sample.groups.len() != prepared.densities.len()
+        || (!raincloud && prepared.profiles.is_empty())
+        || (raincloud
+            && (sample.groups.is_empty() || sample.groups.len() != prepared.densities.len()))
     {
         return Err(Error::Render(
             "sampled distribution groups and prepared KDEs differ".into(),
         ));
     }
-    let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
     let group_levels = &sample.group_levels;
     let grouped = !group_levels.is_empty();
     let width = group_width(group_levels.len());
@@ -405,14 +444,16 @@ pub(crate) fn intrinsic_body_minimum(
             "sampled distribution category hard span overflowed".into(),
         ));
     }
-    Ok((
-        categorical,
-        if registered.expect("prepared occurrence").raw_windows()[1].is_none() {
-            numeric
-        } else {
-            0.0
-        },
-    ))
+    let val_span = if registered.expect("prepared occurrence").raw_windows()[val_axis].is_none() {
+        numeric
+    } else {
+        0.0
+    };
+    Ok(if horizontal {
+        (val_span, categorical)
+    } else {
+        (categorical, val_span)
+    })
 }
 
 pub(crate) fn prepare(
@@ -420,14 +461,43 @@ pub(crate) fn prepare(
     data: PlotData<'_, '_>,
     facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedViolin, Vec<String>, Vec<String>), Error> {
-    let family = if chart.kind() == crate::plots::PlotKind::Violin {
-        "violin"
-    } else {
-        "raincloud"
-    };
-    let measure = super::distribution_units::Measure::new(chart, 1)?;
-    let (mut sample, categories, hue_levels) =
+    let is_violin = chart.kind() == crate::plots::PlotKind::Violin;
+    let family = if is_violin { "violin" } else { "raincloud" };
+    if is_violin {
+        geometry::resolve_placement(chart)?;
+    }
+    let val_axis = usize::from(
+        !(is_violin && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal),
+    );
+    let measure = super::distribution_units::Measure::new(chart, val_axis)?;
+    let (mut sample, categories, mut hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, family, facet)?;
+    if is_violin {
+        if let Some(order) = &chart.violin_spec().series_order {
+            geometry::validate_series_declarations(chart, &sample.group_levels)?;
+            let order_index: std::collections::HashMap<&str, usize> = order
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.as_str(), i))
+                .collect();
+            sample.group_levels.clone_from(order);
+            hue_levels.clone_from(order);
+            for group in &mut sample.groups {
+                if let Some(label) = &group.group_label {
+                    group.group_index = *order_index.get(label.as_str()).ok_or_else(|| {
+                        Error::Data(
+                            format!(
+                                "violin series_order is missing observed series level {label:?}"
+                            )
+                            .into(),
+                        )
+                    })?;
+                }
+            }
+        } else {
+            geometry::validate_series_declarations(chart, &sample.group_levels)?;
+        }
+    }
     let point_count = sample
         .groups
         .iter()
@@ -490,7 +560,7 @@ pub(crate) fn prepare(
         crate::data::source::collect_source(group.observations.iter().map(|o| Ok(o.value)))
     }))?;
 
-    let fit = super::kde::WidthFit::axis(chart, 1);
+    let fit = super::kde::WidthFit::axis(chart, val_axis);
     let widths =
         crate::data::source::collect_source(extent_groups.iter().zip(&sample.groups).map(
             |(values, group)| {
@@ -528,11 +598,100 @@ pub(crate) fn prepare(
         crate::stats::distribution::Evaluator::prepare(chart.density_kernel_spec())
             .map_err(|e| e.with_prefix(&format!("{family}: group {:?}", group.label)))
     }))?;
+
+    let pop_keys = is_violin.then(|| curves::violin_population_keys(chart));
+    let mut partition_rows: Vec<Vec<crate::data::RawKey>> = Vec::with_capacity(sample.groups.len());
+    let mut group_grids: Vec<Vec<f64>> = Vec::with_capacity(sample.groups.len());
+    if let Some(pop_keys) = &pop_keys {
+        let spec = chart.violin_spec();
+        let grid_scope = spec.effective_grid_scope();
+        let grid_part = crate::stats::Partition::new(pop_keys, grid_scope)?;
+        let _ = pop_keys.resolve(&spec.profile_scope)?;
+        for group in &sample.groups {
+            let slot = group
+                .observations
+                .first()
+                .map(|o| o.alpha.slot)
+                .ok_or_else(|| Error::Data("violin: empty observation group".into()))?;
+            partition_rows.push(pop_keys.row(slot)?);
+        }
+        if chart.has_facets()
+            && matches!(
+                grid_scope,
+                crate::stats::DistributionScope::Plot | crate::stats::DistributionScope::By(_)
+            )
+        {
+            let shared_grids = curves::prepare_shared_violin_grids(chart, val_axis)?;
+            for row in &partition_rows {
+                let key = grid_part.key(row);
+                let g = shared_grids.get(&key).ok_or_else(|| {
+                    Error::Render("violin: missing precomputed shared grid partition".into())
+                })?;
+                group_grids.push(g.clone());
+            }
+        } else if *grid_scope == crate::stats::DistributionScope::Panel {
+            for _ in 0..sample.groups.len() {
+                group_grids.push(grid.clone());
+            }
+        } else {
+            let mut bucket_indices: std::collections::HashMap<
+                Vec<crate::data::RawKey>,
+                Vec<usize>,
+            > = std::collections::HashMap::new();
+            for (index, row) in partition_rows.iter().enumerate() {
+                bucket_indices
+                    .entry(grid_part.key(row))
+                    .or_default()
+                    .push(index);
+            }
+            let mut bucket_grids: std::collections::HashMap<Vec<crate::data::RawKey>, Vec<f64>> =
+                std::collections::HashMap::with_capacity(bucket_indices.len());
+            for (key, indices) in bucket_indices {
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for &idx in &indices {
+                    for &v in &extent_groups[idx] {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                let g_range = kde_support_range(
+                    indices
+                        .iter()
+                        .map(|&idx| (extent_groups[idx].as_slice(), widths[idx])),
+                    2.0,
+                )?
+                .ok_or_else(|| Error::Data(format!("{family}: no finite KDE support").into()))?;
+                let g_range = (g_range.0.min(lo.next_down()), g_range.1.max(hi.next_up()));
+                let b_grid = super::kde::grid::resolved_grid(
+                    indices
+                        .iter()
+                        .map(|&idx| (extent_groups[idx].as_slice(), widths[idx])),
+                    g_range.0,
+                    g_range.1,
+                    chart.density_kernel_spec(),
+                    64,
+                )
+                .map_err(|error| error.with_prefix(family))?;
+                bucket_grids.insert(key, b_grid);
+            }
+            for row in &partition_rows {
+                let key = grid_part.key(row);
+                group_grids.push(bucket_grids[&key].clone());
+            }
+        }
+    } else {
+        for _ in 0..sample.groups.len() {
+            partition_rows.push(Vec::new());
+            group_grids.push(grid.clone());
+        }
+    }
+
     let mut densities =
-        crate::data::source::collect_source(extent_groups.iter().zip(widths).enumerate().map(
-            |(index, (values, bandwidth))| {
+        crate::data::source::collect_source(extent_groups.iter().zip(&widths).enumerate().map(
+            |(index, (values, &bandwidth))| {
                 let summary = violin_summary_with_source(values)?;
-                let densities = evaluate_fitted(&kernels[index], values, &grid, bandwidth)
+                let eval_grid = &group_grids[index];
+                let densities = evaluate_fitted(&kernels[index], values, eval_grid, bandwidth)
                     .map_err(|e| {
                         e.with_prefix(&format!("{family}: group {:?}", sample.groups[index].label))
                     })?;
@@ -552,7 +711,7 @@ pub(crate) fn prepare(
         ));
     }
     if let Some(units) = measure.as_deref() {
-        for density in &mut densities {
+        for (i, density) in densities.iter_mut().enumerate() {
             let stat = &mut density.summary;
             super::distribution_units::summary(
                 &units.position,
@@ -563,9 +722,10 @@ pub(crate) fn prepare(
                     (&mut stat.lo_fence, &mut stat.hi_fence),
                 ],
             )?;
-            units.densities(&grid, &mut density.densities)?;
+            units.densities(&group_grids[i], &mut density.densities)?;
             density.maximum = interior_peak(&density.densities);
             density.bandwidth = units.bandwidth.convert(density.bandwidth)?;
+            units.grid(&mut group_grids[i])?;
         }
         units.grid(&mut grid)?;
         sample.convert_observations(&units.position)?;
@@ -581,13 +741,125 @@ pub(crate) fn prepare(
             point_count,
         )?;
     }
+
+    // Build unified PreparedViolinProfile entries for Violin rendering and normalization.
+    let mut slot_members: std::collections::HashMap<usize, Vec<usize>> =
+        std::collections::HashMap::new();
+    for group in &sample.groups {
+        slot_members
+            .entry(group.x_index)
+            .or_default()
+            .push(group.group_index);
+    }
+    let mut slot_member_pos: std::collections::HashMap<(usize, usize), usize> =
+        std::collections::HashMap::new();
+    for (&x_idx, members) in &mut slot_members {
+        members.sort_unstable();
+        members.dedup();
+        for (pos, &ser_idx) in members.iter().enumerate() {
+            slot_member_pos.insert((x_idx, ser_idx), pos);
+        }
+    }
+    let cat_axis_values = chart.input_ref().positions().map(|(pos, _)| pos.values());
+    let series_values = chart.series_values();
+    let mut category_keys: Vec<crate::data::RawKey> = categories
+        .iter()
+        .map(|label| crate::data::RawKey::from(label.as_str()))
+        .collect();
+    let mut series_keys: Vec<crate::data::RawKey> = sample
+        .group_levels
+        .iter()
+        .map(|label| crate::data::RawKey::from(label.as_str()))
+        .collect();
+    let requested_quantiles = &chart.violin_spec().quantiles;
+    let mut profiles = Vec::with_capacity(sample.groups.len());
+    let mut overall_lo = grid[0];
+    let mut overall_hi = grid[grid.len() - 1];
+    for (i, group) in sample.groups.iter().enumerate() {
+        let density = &densities[i];
+        let p_grid = &group_grids[i];
+        overall_lo = overall_lo.min(p_grid[0]);
+        overall_hi = overall_hi.max(p_grid[p_grid.len() - 1]);
+        let present = &slot_members[&group.x_index];
+        let slot_series_index = *slot_member_pos
+            .get(&(group.x_index, group.group_index))
+            .ok_or_else(|| Error::Render("violin: group missing from slot membership".into()))?;
+        let slot_series_count = if sample.group_levels.is_empty() {
+            0
+        } else {
+            present.len()
+        };
+        let rep_slot = group.observations.first().map(|o| o.alpha.slot);
+        let category_key = rep_slot
+            .and_then(|slot| cat_axis_values.and_then(|vals| vals.position_key(slot)))
+            .unwrap_or_else(|| crate::data::RawKey::from(group.label.as_str()));
+        if group.x_index < category_keys.len() {
+            category_keys[group.x_index] = category_key.clone();
+        }
+        let series_key = group.group_label.as_ref().map(|label| {
+            rep_slot
+                .and_then(|slot| series_values.and_then(|vals| vals.key_at(slot)))
+                .unwrap_or_else(|| crate::data::RawKey::from(label.as_str()))
+        });
+        if let Some(sk) = &series_key {
+            if group.group_index < series_keys.len() {
+                series_keys[group.group_index] = sk.clone();
+            }
+        }
+        let mut sorted: Vec<f64> = group.observations.iter().map(|o| o.value).collect();
+        crate::data::source::sort_numeric_source(&mut sorted)?;
+        let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
+        let extrema = (sorted[0], sorted[sorted.len() - 1]);
+        let quantiles: Vec<(f64, f64)> = requested_quantiles
+            .iter()
+            .map(|&p| (p, crate::stats::distribution::sorted_quantile(&sorted, p)))
+            .collect();
+        let display_widths: Vec<f64> = density
+            .display_values()
+            .map(|v| v / density.maximum)
+            .collect();
+        profiles.push(PreparedViolinProfile {
+            category_key,
+            category_label: group.label.clone(),
+            series_key,
+            series_label: group.group_label.clone(),
+            hue_label: group.hue_label.clone(),
+            x_index: group.x_index,
+            full_series_index: group.group_index,
+            slot_series_index,
+            slot_series_count,
+            grid: p_grid.clone(),
+            densities: density.densities.clone(),
+            display_widths,
+            display_maximum: density.maximum,
+            summary: Some(density.summary.clone()),
+            observations: Some(group.observations.clone()),
+            count: Some(group.observations.len() as u64),
+            mean: Some(mean),
+            extrema: Some(extrema),
+            quantiles,
+            close_ends: true,
+            line_alpha: group.line_alpha,
+            fill_alpha: group.fill_alpha,
+            partition_row: partition_rows[i].clone(),
+            source_rows: Vec::new(),
+        });
+    }
+    if let Some(pop_keys) = &pop_keys {
+        curves::apply_panel_normalization(chart, pop_keys, &mut profiles)?;
+    }
+
     Ok((
         PreparedViolin {
             sample,
-            support_range: (grid[0], grid[grid.len() - 1]),
+            category_keys,
+            series_keys,
+            support_range: (overall_lo, overall_hi),
             measure,
             grid,
             densities,
+            profiles,
+            supplied: None,
         },
         categories,
         hue_levels,
@@ -614,11 +886,10 @@ pub(crate) fn measure_marks(
     let PreparedDistribution::Violin(prepared) = retained else {
         return Err(Error::Render("violin requires retained density samples".into()).into());
     };
-    let distribution_layout = if chart.kind() == crate::plots::PlotKind::Violin {
-        DistributionLayout::Mirrored
-    } else {
-        DistributionLayout::Raincloud
-    };
+    if chart.kind() == crate::plots::PlotKind::Violin {
+        return measure_violin_marks(chart, prepared, retained, context, request, layout);
+    }
+    let distribution_layout = DistributionLayout::Raincloud;
     let theme = request;
     theme.text.prepared_font_environment()?;
     let data = context.data()?;
@@ -709,169 +980,6 @@ pub(crate) fn measure_marks(
                 .backend_style(group_color(group, &colors)?),
         );
         match distribution_layout {
-            DistributionLayout::Mirrored => {
-                // Violin shape
-                let mut pts = Vec::new();
-                crate::data::source::reserve_source(&mut pts, 2 * n_grid + 1)?;
-                for (gy, d) in grid.iter().zip(density.display_values()) {
-                    let x_off = (d / max_d) * (violin_w_data / 2.0);
-                    let (px, py) = proj.project(center_x_data + x_off, *gy);
-                    pts.push(Point2D::new(px, py));
-                }
-                proj.validate_span(
-                    crate::layout::AxisSide::Left,
-                    (support_low, support_high),
-                    (pts[0].y, pts[pts.len() - 1].y),
-                    support_low < support_high,
-                    "violin polygon support",
-                )?;
-                for (gy, d) in grid.iter().zip(density.display_values()).rev() {
-                    let x_off = (d / max_d) * (violin_w_data / 2.0);
-                    let (px, py) = proj.project(center_x_data - x_off, *gy);
-                    pts.push(Point2D::new(px, py));
-                }
-                if !proj.has_custom_coordinates() {
-                    close_mirrored_profile(&mut pts);
-                }
-                let gk = chart.resolve_mark_group_key(
-                    group.hue_label.as_deref(),
-                    None,
-                    Some(&group.label),
-                );
-                payload.polygon_tagged(
-                    pts,
-                    fill,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(
-                        crate::elements::ElementRole::ViolinBody,
-                    )
-                    .with_group(gk.clone()),
-                )?;
-
-                // Inner box-and-whisker mark, matching seaborn's default inner="box" cue.
-                let (cx_px, _) = proj.try_project(center_x_data, summary.median)?;
-                let (edge, _) = proj.try_project(center_x_data + box_half_width, summary.median)?;
-                let box_w_px = (edge - cx_px).abs();
-                let cap_w_px = box_w_px;
-                let (_, lo_whisker_px) = proj.project(center_x_data, summary.lo_whisker);
-                let (_, q1_px) = proj.project(center_x_data, summary.q1);
-                let (_, q3_px) = proj.project(center_x_data, summary.q3);
-                let (_, hi_whisker_px) = proj.project(center_x_data, summary.hi_whisker);
-                let (_, median_px) = proj.project(center_x_data, summary.median);
-                for (source, projected, context) in [
-                    (
-                        (summary.q1, summary.q3),
-                        (q1_px, q3_px),
-                        "violin box polygon",
-                    ),
-                    (
-                        (summary.lo_whisker, summary.hi_whisker),
-                        (lo_whisker_px, hi_whisker_px),
-                        "violin whisker",
-                    ),
-                ] {
-                    proj.validate_span(
-                        crate::layout::AxisSide::Left,
-                        source,
-                        projected,
-                        source.0 < source.1,
-                        context,
-                    )?;
-                }
-                let whisker_line = crate::alpha::marks::line_style(
-                    group.line_alpha,
-                    theme
-                        .marks
-                        .get_strokes()
-                        .get_summaries()
-                        .get_summary()
-                        .backend_style(),
-                );
-                let gk = chart.resolve_mark_group_key(
-                    group.hue_label.as_deref(),
-                    None,
-                    Some(&group.label),
-                );
-                payload.line_tagged(
-                    &[
-                        Point2D::new(cx_px, lo_whisker_px),
-                        Point2D::new(cx_px, hi_whisker_px),
-                    ],
-                    &whisker_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(
-                        crate::elements::ElementRole::Whisker,
-                    )
-                    .with_group(gk.clone()),
-                )?;
-                payload.line_tagged(
-                    &[
-                        Point2D::new(cx_px - cap_w_px, lo_whisker_px),
-                        Point2D::new(cx_px + cap_w_px, lo_whisker_px),
-                    ],
-                    &whisker_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(
-                        crate::elements::ElementRole::WhiskerCap,
-                    )
-                    .with_side(crate::elements::ElementSide::Lower)
-                    .with_group(gk.clone()),
-                )?;
-                payload.line_tagged(
-                    &[
-                        Point2D::new(cx_px - cap_w_px, hi_whisker_px),
-                        Point2D::new(cx_px + cap_w_px, hi_whisker_px),
-                    ],
-                    &whisker_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(
-                        crate::elements::ElementRole::WhiskerCap,
-                    )
-                    .with_side(crate::elements::ElementSide::Upper)
-                    .with_group(gk.clone()),
-                )?;
-                let box_pts = crate::data::source::collect_source(
-                    [
-                        Point2D::new(cx_px - box_w_px, q1_px),
-                        Point2D::new(cx_px + box_w_px, q1_px),
-                        Point2D::new(cx_px + box_w_px, q3_px),
-                        Point2D::new(cx_px - box_w_px, q3_px),
-                    ]
-                    .into_iter()
-                    .map(Ok),
-                )?;
-                let box_fill = theme
-                    .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_inner_summary()
-                    .backend_style();
-                payload.polygon_tagged(
-                    box_pts,
-                    box_fill,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(
-                        crate::elements::ElementRole::BoxBody,
-                    )
-                    .with_group(gk.clone()),
-                )?;
-
-                let median_line = crate::alpha::marks::line_style(
-                    group.line_alpha,
-                    theme
-                        .marks
-                        .get_strokes()
-                        .get_summaries()
-                        .get_median()
-                        .backend_style(),
-                );
-                payload.line_tagged(
-                    &[
-                        Point2D::new(cx_px - box_w_px, median_px),
-                        Point2D::new(cx_px + box_w_px, median_px),
-                    ],
-                    &median_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(
-                        crate::elements::ElementRole::Median,
-                    )
-                    .with_group(gk),
-                )?;
-            }
             DistributionLayout::Raincloud => {
                 let baseline = center_x_data - violin_w_data * 0.10;
                 let mut cloud = Vec::new();
@@ -1185,4 +1293,660 @@ fn violin_summary_with_source(values: &[f64]) -> Result<ViolinSummary, Error> {
         lo_fence,
         hi_fence,
     })
+}
+
+fn project_pair(proj: &crate::layout::Projection, horizontal: bool, pos: f64, val: f64) -> Point2D {
+    let (x, y) = if horizontal {
+        proj.project(val, pos)
+    } else {
+        proj.project(pos, val)
+    };
+    Point2D::new(x, y)
+}
+
+fn try_project_pair(
+    proj: &crate::layout::Projection,
+    horizontal: bool,
+    pos: f64,
+    val: f64,
+) -> Result<Point2D, Error> {
+    let (x, y) = if horizontal {
+        proj.try_project(val, pos)?
+    } else {
+        proj.try_project(pos, val)?
+    };
+    Ok(Point2D::new(x, y))
+}
+
+#[allow(
+    clippy::float_cmp,
+    reason = "exact projected coordinates define coincident edges"
+)]
+fn close_half_profile(
+    points: &mut Vec<Point2D>,
+    low: Point2D,
+    high: Point2D,
+    horizontal: bool,
+    cartesian: bool,
+) {
+    if !cartesian {
+        points.extend([high, low]);
+        return;
+    }
+    if !horizontal {
+        close_cloud(points, low, high, true);
+        return;
+    }
+    if low.y != high.y {
+        points.extend([high, low]);
+        return;
+    }
+    let span = profile_span(points.len(), |i| {
+        points[i].y != low.y || !points[i].x.is_finite()
+    });
+    points.truncate(span.end);
+    points.drain(..span.start);
+    let first = points[0];
+    let last = points[points.len() - 1];
+    if last.y != high.y {
+        points.push(high);
+    }
+    if first.y != low.y {
+        points.push(low);
+    }
+}
+
+fn measure_violin_marks(
+    chart: &PlotDescription,
+    prepared: &PreparedViolin,
+    retained: &PreparedDistribution,
+    context: &PlotMeasureContext<'_, '_>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    layout: &crate::layout::Layout,
+) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
+    use crate::elements::{primary_emit::resolve_body_width_override, ElementRole, ElementSide};
+    use crate::plots::ViolinInner;
+    use geometry::{compute_slot_geometry, interpolate_width, resolve_placement, ResolvedSideMode};
+
+    let theme = request;
+    theme.text.prepared_font_environment()?;
+    let data = context.data()?;
+    let spec = chart.violin_spec();
+    let horizontal = spec.orientation == crate::coordinates::Orientation::Horizontal;
+    let cat_axis = usize::from(horizontal);
+    let val_side = if horizontal {
+        crate::layout::AxisSide::Bottom
+    } else {
+        crate::layout::AxisSide::Left
+    };
+    let val_coord = |pt: Point2D| if horizontal { pt.x } else { pt.y };
+
+    let x_levels = &context
+        .registered
+        .axes
+        .groups(cat_axis)
+        .expect("prepared distribution categories")
+        .raw;
+    let group_levels = &prepared.sample.group_levels;
+    let base_display_range = if horizontal {
+        layout.projection.x_range()
+    } else {
+        layout.projection.y_range()
+    };
+    let overlay = chart.raw_overlay_spec();
+    let colors = retained.resolved_colors(
+        chart,
+        &context.registered.axes,
+        context
+            .registered
+            .categorical
+            .as_ref()
+            .expect("prepared color binding"),
+        theme,
+        data.source_resources(),
+        false,
+    )?;
+
+    let placement = resolve_placement(chart)?;
+    let body_width_override = resolve_body_width_override(chart, ElementRole::ViolinBody);
+    let box_width_override = resolve_body_width_override(chart, ElementRole::BoxBody);
+
+    let significance = if context
+        .registered
+        .significance_annotations()
+        .next()
+        .is_none()
+    {
+        None
+    } else {
+        let cols = group_levels.len().max(1);
+        let mut rendered_maxima =
+            crate::data::source::collect_source((0..x_levels.len()).map(|_| {
+                crate::data::source::collect_source((0..cols).map(|_| Ok(f64::NEG_INFINITY)))
+            }))?;
+        let mut explicit_positions =
+            crate::data::source::collect_source((0..x_levels.len()).map(|i| {
+                let c = i as f64 + 0.5;
+                crate::data::source::collect_source((0..cols).map(|_| Ok(c)))
+            }))?;
+        for profile in &prepared.profiles {
+            let slot = compute_slot_geometry(
+                chart,
+                placement,
+                profile.x_index,
+                profile.series_label.as_deref(),
+                profile.full_series_index,
+                group_levels.len(),
+                profile.slot_series_index,
+                profile.slot_series_count,
+                body_width_override,
+            );
+            let outer = profile_outer_extent(profile, spec, overlay);
+            let col = if group_levels.is_empty() {
+                0
+            } else {
+                profile.full_series_index
+            };
+            if profile.x_index < rendered_maxima.len()
+                && col < rendered_maxima[profile.x_index].len()
+            {
+                rendered_maxima[profile.x_index][col] =
+                    rendered_maxima[profile.x_index][col].max(outer);
+                explicit_positions[profile.x_index][col] = slot.center;
+            }
+        }
+        let ambiguous_reason = (!group_levels.is_empty()
+            && placement == geometry::ViolinPlacement::Identity)
+            .then_some("series-qualified significance targets are ambiguous for identity-positioned violins");
+        Some(crate::significance::plan_grouped_at(
+            context.registered,
+            context.registered.significance_annotations(),
+            x_levels,
+            group_levels,
+            &rendered_maxima,
+            &explicit_positions,
+            base_display_range,
+            &layout.projection,
+            horizontal,
+            ambiguous_reason,
+            theme,
+            context.fit_scope(),
+        )?)
+    };
+
+    let proj = &layout.projection;
+    let mut payload = DistributionPayload::new(layout.projection.panel_box());
+
+    for profile in &prepared.profiles {
+        let proj = proj.for_mark_slot(profile.x_index);
+        let slot = compute_slot_geometry(
+            chart,
+            placement,
+            profile.x_index,
+            profile.series_label.as_deref(),
+            profile.full_series_index,
+            group_levels.len(),
+            profile.slot_series_index,
+            profile.slot_series_count,
+            body_width_override,
+        );
+        let box_half_width = box_width_override.map_or(slot.width * 0.08, |w| w * 0.5);
+        let color_raw_key = profile.series_key.as_ref().unwrap_or(&profile.category_key);
+        let color = if colors.index_of_key(color_raw_key).is_some() {
+            colors.color_key(color_raw_key)?
+        } else {
+            let color_key = profile
+                .hue_label
+                .as_deref()
+                .unwrap_or(&profile.category_label);
+            colors.color(color_key)?
+        };
+        let fill = crate::alpha::marks::fill_style(
+            profile.fill_alpha,
+            theme
+                .marks
+                .get_fills()
+                .get_bodies()
+                .get_violin_body()
+                .backend_style(color),
+        );
+        let gk = if prepared.supplied.is_some()
+            || !matches!(color_raw_key, crate::data::RawKey::String(_))
+        {
+            Some(crate::data::GroupKey::single(color_raw_key.clone()))
+        } else {
+            chart.resolve_mark_group_key(
+                profile.hue_label.as_deref(),
+                None,
+                Some(&profile.category_label),
+            )
+        };
+        let p_lo = profile.grid[0];
+        let p_hi = profile.grid[profile.grid.len() - 1];
+
+        // 1. Violin body polygon (Both or Half)
+        match slot.mode {
+            ResolvedSideMode::Both => {
+                let n = profile.grid.len();
+                let mut pts = Vec::new();
+                crate::data::source::reserve_source(&mut pts, 2 * n + 1)?;
+                for (&gy, &q) in profile.grid.iter().zip(&profile.display_widths) {
+                    let (_, hi) = slot.bounds_at(q);
+                    pts.push(project_pair(&proj, horizontal, hi, gy));
+                }
+                proj.validate_span(
+                    val_side,
+                    (p_lo, p_hi),
+                    (val_coord(pts[0]), val_coord(pts[pts.len() - 1])),
+                    p_lo < p_hi,
+                    "violin polygon support",
+                )?;
+                for (&gy, &q) in profile.grid.iter().zip(&profile.display_widths).rev() {
+                    let (lo, _) = slot.bounds_at(q);
+                    pts.push(project_pair(&proj, horizontal, lo, gy));
+                }
+                if profile.close_ends && !proj.has_custom_coordinates() {
+                    close_mirrored_profile(&mut pts);
+                }
+                payload.polygon_tagged(
+                    pts,
+                    fill,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::ViolinBody)
+                        .with_group(gk.clone()),
+                )?;
+            }
+            ResolvedSideMode::Half { spine, dir, .. } => {
+                let n = profile.grid.len();
+                let mut pts = Vec::new();
+                crate::data::source::reserve_source(&mut pts, n + 2)?;
+                for (&gy, &q) in profile.grid.iter().zip(&profile.display_widths) {
+                    let (lo, hi) = slot.bounds_at(q);
+                    let pos = if dir < 0.0 { lo } else { hi };
+                    pts.push(project_pair(&proj, horizontal, pos, gy));
+                }
+                let spine_low = project_pair(&proj, horizontal, spine, p_lo);
+                let spine_high = project_pair(&proj, horizontal, spine, p_hi);
+                proj.validate_span(
+                    val_side,
+                    (p_lo, p_hi),
+                    (val_coord(spine_low), val_coord(spine_high)),
+                    p_lo < p_hi,
+                    "violin polygon support",
+                )?;
+                if profile.close_ends {
+                    close_half_profile(
+                        &mut pts,
+                        spine_low,
+                        spine_high,
+                        horizontal,
+                        !proj.has_custom_coordinates(),
+                    );
+                } else {
+                    pts.push(spine_high);
+                    pts.push(spine_low);
+                }
+                payload.polygon_tagged(
+                    pts,
+                    fill,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::ViolinBody)
+                        .with_group(gk.clone()),
+                )?;
+            }
+        }
+
+        let summary_line = crate::alpha::marks::line_style(
+            profile.line_alpha,
+            theme
+                .marks
+                .get_strokes()
+                .get_summaries()
+                .get_summary()
+                .backend_style(),
+        );
+        let median_line = crate::alpha::marks::line_style(
+            profile.line_alpha,
+            theme
+                .marks
+                .get_strokes()
+                .get_summaries()
+                .get_median()
+                .backend_style(),
+        );
+
+        // 2. Inner representation
+        let effective_inner = match spec.inner {
+            ViolinInner::Auto => {
+                if profile.summary.is_some() {
+                    ViolinInner::Box
+                } else {
+                    ViolinInner::None
+                }
+            }
+            other => other,
+        };
+        let mut drew_median = false;
+
+        match effective_inner {
+            ViolinInner::Box => {
+                if let Some(summary) = &profile.summary {
+                    let (box_lo, box_hi, wc) = slot.box_bounds(box_half_width);
+                    let w_lo = try_project_pair(&proj, horizontal, wc, summary.lo_whisker)?;
+                    let w_hi = try_project_pair(&proj, horizontal, wc, summary.hi_whisker)?;
+                    let b_q1_lo = project_pair(&proj, horizontal, box_lo, summary.q1);
+                    let b_q1_hi = project_pair(&proj, horizontal, box_hi, summary.q1);
+                    let b_q3_hi = project_pair(&proj, horizontal, box_hi, summary.q3);
+                    let b_q3_lo = project_pair(&proj, horizontal, box_lo, summary.q3);
+                    let cap_lo_a = project_pair(&proj, horizontal, box_lo, summary.lo_whisker);
+                    let cap_lo_b = project_pair(&proj, horizontal, box_hi, summary.lo_whisker);
+                    let cap_hi_a = project_pair(&proj, horizontal, box_lo, summary.hi_whisker);
+                    let cap_hi_b = project_pair(&proj, horizontal, box_hi, summary.hi_whisker);
+                    let med_a = project_pair(&proj, horizontal, box_lo, summary.median);
+                    let med_b = project_pair(&proj, horizontal, box_hi, summary.median);
+
+                    for (source, projected, ctx_label) in [
+                        (
+                            (summary.q1, summary.q3),
+                            (val_coord(b_q1_lo), val_coord(b_q3_lo)),
+                            "violin box polygon",
+                        ),
+                        (
+                            (summary.lo_whisker, summary.hi_whisker),
+                            (val_coord(w_lo), val_coord(w_hi)),
+                            "violin whisker",
+                        ),
+                    ] {
+                        proj.validate_span(
+                            val_side,
+                            source,
+                            projected,
+                            source.0 < source.1,
+                            ctx_label,
+                        )?;
+                    }
+                    payload.line_tagged(
+                        &[w_lo, w_hi],
+                        &summary_line,
+                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Whisker)
+                            .with_group(gk.clone()),
+                    )?;
+                    payload.line_tagged(
+                        &[cap_lo_a, cap_lo_b],
+                        &summary_line,
+                        crate::elements::primary_emit::PrimaryMarkTag::role(
+                            ElementRole::WhiskerCap,
+                        )
+                        .with_side(ElementSide::Lower)
+                        .with_group(gk.clone()),
+                    )?;
+                    payload.line_tagged(
+                        &[cap_hi_a, cap_hi_b],
+                        &summary_line,
+                        crate::elements::primary_emit::PrimaryMarkTag::role(
+                            ElementRole::WhiskerCap,
+                        )
+                        .with_side(ElementSide::Upper)
+                        .with_group(gk.clone()),
+                    )?;
+                    let box_fill = theme
+                        .marks
+                        .get_fills()
+                        .get_bodies()
+                        .get_inner_summary()
+                        .backend_style();
+                    payload.polygon_tagged(
+                        vec![b_q1_lo, b_q1_hi, b_q3_hi, b_q3_lo],
+                        box_fill,
+                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::BoxBody)
+                            .with_group(gk.clone()),
+                    )?;
+                    payload.line_tagged(
+                        &[med_a, med_b],
+                        &median_line,
+                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Median)
+                            .with_group(gk.clone()),
+                    )?;
+                    drew_median = true;
+                }
+            }
+            ViolinInner::Quartiles => {
+                if let Some(summary) = &profile.summary {
+                    for (val, is_median) in [
+                        (summary.q1, false),
+                        (summary.median, true),
+                        (summary.q3, false),
+                    ] {
+                        let q = interpolate_width(&profile.grid, &profile.display_widths, val);
+                        let (lo, hi) = slot.bounds_at(q);
+                        let p0 = project_pair(&proj, horizontal, lo, val);
+                        let p1 = project_pair(&proj, horizontal, hi, val);
+                        let (style, role) = if is_median {
+                            (&median_line, ElementRole::Median)
+                        } else {
+                            (&summary_line, ElementRole::Whisker)
+                        };
+                        payload.line_tagged(
+                            &[p0, p1],
+                            style,
+                            crate::elements::primary_emit::PrimaryMarkTag::role(role)
+                                .with_group(gk.clone()),
+                        )?;
+                    }
+                    drew_median = true;
+                }
+            }
+            ViolinInner::Points => {
+                if let Some(obs_list) = &profile.observations {
+                    let pos = slot.inner_point_pos();
+                    let pts: Vec<Point2D> = obs_list
+                        .iter()
+                        .map(|o| project_pair(&proj, horizontal, pos, o.value))
+                        .collect();
+                    let per_pt = crate::elements::ops::has_primary_child_overrides(
+                        chart,
+                        ElementRole::RawPoint,
+                        None,
+                    ) || context.operation.pick_collector.is_some();
+                    payload.scatter_tagged(
+                        pts,
+                        &chart.distribution_point_style(
+                            theme,
+                            theme.marks.get_points().get_raw_overlay(),
+                            color,
+                        ),
+                        obs_list.iter().map(|o| o.alpha),
+                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::RawPoint)
+                            .with_group(gk.clone()),
+                        chart.source_row_map(),
+                        per_pt,
+                    )?;
+                }
+            }
+            ViolinInner::Stick => {
+                if let Some(obs_list) = &profile.observations {
+                    for obs in obs_list {
+                        let q =
+                            interpolate_width(&profile.grid, &profile.display_widths, obs.value);
+                        let (lo, hi) = slot.bounds_at(q);
+                        let p0 = project_pair(&proj, horizontal, lo, obs.value);
+                        let p1 = project_pair(&proj, horizontal, hi, obs.value);
+                        payload.line_tagged(
+                            &[p0, p1],
+                            &summary_line,
+                            crate::elements::primary_emit::PrimaryMarkTag::role(
+                                ElementRole::Whisker,
+                            )
+                            .with_group(gk.clone()),
+                        )?;
+                    }
+                }
+            }
+            ViolinInner::Auto | ViolinInner::None => {}
+        }
+
+        // 3. Independent summary cues (means, extrema, medians, arbitrary quantiles)
+        if spec.show_medians && !drew_median {
+            if let Some(summary) = &profile.summary {
+                let q = interpolate_width(&profile.grid, &profile.display_widths, summary.median);
+                let (lo, hi) = slot.bounds_at(q);
+                let p0 = project_pair(&proj, horizontal, lo, summary.median);
+                let p1 = project_pair(&proj, horizontal, hi, summary.median);
+                payload.line_tagged(
+                    &[p0, p1],
+                    &median_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Median)
+                        .with_group(gk.clone()),
+                )?;
+            }
+        }
+        if spec.show_extrema {
+            if let Some((lo_v, hi_v)) = profile.extrema {
+                let (box_lo, box_hi, wc) = slot.box_bounds(box_half_width);
+                let p_lo = project_pair(&proj, horizontal, wc, lo_v);
+                let p_hi = project_pair(&proj, horizontal, wc, hi_v);
+                payload.line_tagged(
+                    &[p_lo, p_hi],
+                    &summary_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Whisker)
+                        .with_group(gk.clone()),
+                )?;
+                payload.line_tagged(
+                    &[
+                        project_pair(&proj, horizontal, box_lo, lo_v),
+                        project_pair(&proj, horizontal, box_hi, lo_v),
+                    ],
+                    &summary_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::WhiskerCap)
+                        .with_side(ElementSide::Lower)
+                        .with_group(gk.clone()),
+                )?;
+                payload.line_tagged(
+                    &[
+                        project_pair(&proj, horizontal, box_lo, hi_v),
+                        project_pair(&proj, horizontal, box_hi, hi_v),
+                    ],
+                    &summary_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::WhiskerCap)
+                        .with_side(ElementSide::Upper)
+                        .with_group(gk.clone()),
+                )?;
+            }
+        }
+        if spec.show_means {
+            if let Some(mean_v) = profile.mean {
+                let pos = slot.inner_point_pos();
+                let pt = project_pair(&proj, horizontal, pos, mean_v);
+                let mean_alpha = crate::alpha::marks::ObservationAlpha {
+                    slot: 0,
+                    source_row: 0,
+                    value: profile.line_alpha,
+                };
+                payload.scatter_tagged(
+                    vec![pt],
+                    &chart.distribution_point_style(
+                        theme,
+                        theme.marks.get_points().get_raw_overlay(),
+                        color,
+                    ),
+                    std::iter::once(mean_alpha),
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Endpoint)
+                        .with_group(gk.clone()),
+                    None,
+                    false,
+                )?;
+            }
+        }
+        for &(_prob, val) in &profile.quantiles {
+            let q = interpolate_width(&profile.grid, &profile.display_widths, val);
+            let (lo, hi) = slot.bounds_at(q);
+            let p0 = project_pair(&proj, horizontal, lo, val);
+            let p1 = project_pair(&proj, horizontal, hi, val);
+            payload.line_tagged(
+                &[p0, p1],
+                &summary_line,
+                crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Whisker)
+                    .with_group(gk.clone()),
+            )?;
+        }
+
+        // 4. Independent legacy raw_overlay
+        if overlay.is_visible() {
+            if let Some(obs_list) = &profile.observations {
+                let pts: Vec<Point2D> = obs_list
+                    .iter()
+                    .map(|obs| {
+                        let x = crate::plots::distribution_sample::overlay_x(
+                            overlay,
+                            slot.center,
+                            slot.width,
+                            obs.alpha.source_row,
+                        );
+                        project_pair(&proj, horizontal, x, obs.value)
+                    })
+                    .collect();
+                let per_pt = crate::elements::ops::has_primary_child_overrides(
+                    chart,
+                    ElementRole::RawPoint,
+                    None,
+                ) || context.operation.pick_collector.is_some();
+                payload.scatter_tagged(
+                    pts,
+                    &chart.distribution_point_style(
+                        theme,
+                        theme.marks.get_points().get_raw_overlay(),
+                        color,
+                    ),
+                    obs_list.iter().map(|o| o.alpha),
+                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::RawPoint)
+                        .with_group(gk),
+                    chart.source_row_map(),
+                    per_pt,
+                )?;
+            }
+        }
+    }
+
+    let mut result = payload.retain(layout, context)?;
+    result.significance = significance;
+    Ok(result)
+}
+
+fn profile_outer_extent(
+    profile: &PreparedViolinProfile,
+    spec: &crate::spec::ViolinSpec,
+    overlay: crate::spec::RawOverlay,
+) -> f64 {
+    let mut hi = profile.grid.last().copied().unwrap_or(f64::NEG_INFINITY);
+    if !matches!(spec.inner, crate::plots::ViolinInner::None) {
+        if let Some(summary) = &profile.summary {
+            hi = hi
+                .max(summary.hi_whisker)
+                .max(summary.q3)
+                .max(summary.median);
+        }
+    }
+    if spec.show_extrema {
+        if let Some((_, ext_hi)) = profile.extrema {
+            hi = hi.max(ext_hi);
+        }
+    }
+    if spec.show_means {
+        if let Some(mean) = profile.mean {
+            hi = hi.max(mean);
+        }
+    }
+    if matches!(
+        spec.inner,
+        crate::plots::ViolinInner::Points | crate::plots::ViolinInner::Stick
+    ) || overlay.is_visible()
+    {
+        if let Some(obs_list) = &profile.observations {
+            for obs in obs_list {
+                hi = hi.max(obs.value);
+            }
+        }
+    }
+    for &(_, qv) in &profile.quantiles {
+        hi = hi.max(qv);
+    }
+    hi
 }

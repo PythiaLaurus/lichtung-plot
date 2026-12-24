@@ -34576,6 +34576,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -35938,6 +35950,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -37213,6 +37237,18 @@
                         "ecdf_complementary",
                         "ecdf_tail",
                         "ecdf_stat",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -38443,6 +38479,18 @@
                         "histogram_normalization",
                         "density_normalization",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -39640,6 +39688,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "raw_overlay",
                         "regression_band",
                         "alignment",
@@ -40830,6 +40890,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -42229,6 +42301,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -43493,6 +43577,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -44861,6 +44957,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -46100,6 +46208,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -47351,6 +47471,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -48635,6 +48767,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -49911,6 +50055,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -50642,6 +50798,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -51388,6 +51556,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -52115,6 +52295,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -53386,6 +53578,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -53726,6 +53930,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -55750,6 +55966,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -57773,6 +58001,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -59026,6 +59266,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -60281,6 +60533,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "regression_band",
                         "alignment",
@@ -61652,7 +61916,6 @@
                         "line_path_style",
                         "connection",
                         "step_where",
-                        "position",
                         "stairs_orientation",
                         "stairs_fill",
                         "stairs_close_chord",
@@ -62794,6 +63057,762 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "curves": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "counts": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "count": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "count"
+                              ],
+                              "type": "object"
+                            },
+                            "curves": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "coordinate": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "density": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "coordinate",
+                                "density"
+                              ],
+                              "type": "object"
+                            },
+                            "extrema": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "high": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "low": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "low",
+                                "high"
+                              ],
+                              "type": "object"
+                            },
+                            "means": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "mean": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "mean"
+                              ],
+                              "type": "object"
+                            },
+                            "observations": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "value"
+                              ],
+                              "type": "object"
+                            },
+                            "outliers": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "value"
+                              ],
+                              "type": "object"
+                            },
+                            "quantiles": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "probability": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "probability",
+                                "value"
+                              ],
+                              "type": "object"
+                            },
+                            "summaries": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "high": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "low": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "lower_fence": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "median": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "q1": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "q3": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "upper_fence": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "q1",
+                                "median",
+                                "q3",
+                                "low",
+                                "high"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "curves"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "curves"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
                         "wide": {
                           "additionalProperties": false,
                           "allOf": [
@@ -63006,6 +64025,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -64743,6 +65774,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "alignment",
@@ -65932,6 +66975,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -67134,6 +68189,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -67385,6 +68452,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -68662,6 +69741,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -69404,6 +70495,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -70594,6 +71697,18 @@
                         "ecdf_tail",
                         "ecdf_stat",
                         "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -79036,6 +80151,42 @@
         },
         "total_format": {
           "$ref": "#/$defs/NumericFormat"
+        },
+        "violin_gap": {
+          "$ref": "#/$defs/f64"
+        },
+        "violin_grid_scope": {
+          "$ref": "#/$defs/DistributionScope"
+        },
+        "violin_inner": {
+          "$ref": "#/$defs/ViolinInner"
+        },
+        "violin_normalization": {
+          "$ref": "#/$defs/ViolinNormalization"
+        },
+        "violin_orientation": {
+          "$ref": "#/$defs/Orientation"
+        },
+        "violin_profile_scope": {
+          "$ref": "#/$defs/DistributionScope"
+        },
+        "violin_quantiles": {
+          "$ref": "#/$defs/Vec_f64"
+        },
+        "violin_series_order": {
+          "$ref": "#/$defs/Vec_String"
+        },
+        "violin_show_extrema": {
+          "$ref": "#/$defs/bool"
+        },
+        "violin_show_means": {
+          "$ref": "#/$defs/bool"
+        },
+        "violin_show_medians": {
+          "$ref": "#/$defs/bool"
+        },
+        "violin_side": {
+          "$ref": "#/$defs/ViolinSide"
         },
         "waterfall_connectors": {
           "$ref": "#/$defs/bool"
@@ -99590,6 +100741,63 @@
             }
           },
           "required": [],
+          "type": "object"
+        }
+      ]
+    },
+    "ViolinInner": {
+      "enum": [
+        "auto",
+        "box",
+        "quartiles",
+        "points",
+        "stick",
+        "none"
+      ]
+    },
+    "ViolinNormalization": {
+      "enum": [
+        "width",
+        "area",
+        "count"
+      ]
+    },
+    "ViolinSide": {
+      "oneOf": [
+        {
+          "enum": [
+            "both",
+            "left",
+            "right",
+            "split"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "split"
+            },
+            "sides": {
+              "additionalProperties": {
+                "enum": [
+                  "left",
+                  "right"
+                ]
+              },
+              "minProperties": 1,
+              "type": "object"
+            },
+            "spine": {
+              "enum": [
+                "slot_edge",
+                "center"
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ],
           "type": "object"
         }
       ]

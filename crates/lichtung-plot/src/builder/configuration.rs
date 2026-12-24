@@ -3975,3 +3975,226 @@ impl Plot<crate::kind::Stackplot> {
         self.description.stack.baseline
     }
 }
+
+impl Plot<crate::kind::Violin> {
+    /// Select whether violins are painted mirrored, on one center-spined half, or split across series.
+    #[must_use]
+    pub fn side(mut self, side: crate::plots::ViolinSide) -> Self {
+        self.description.payload_mut().violin.side = side;
+        self
+    }
+
+    /// Inspect the declared violin side mode.
+    #[must_use]
+    pub fn get_side(&self) -> &crate::plots::ViolinSide {
+        &self.description.payload.violin.side
+    }
+
+    /// Select the inner summary or observation representation drawn inside each violin.
+    #[must_use]
+    pub fn inner(mut self, inner: crate::plots::ViolinInner) -> Self {
+        self.description.payload_mut().violin.inner = inner;
+        self
+    }
+
+    /// Inspect the declared inner representation.
+    #[must_use]
+    pub fn get_inner(&self) -> crate::plots::ViolinInner {
+        self.description.payload.violin.inner
+    }
+
+    /// Select how profile widths are scaled across the comparison set (`width`, `area`, or `count`).
+    #[must_use]
+    pub fn normalization(mut self, normalization: crate::plots::ViolinNormalization) -> Self {
+        self.description.payload_mut().violin.normalization = normalization;
+        self
+    }
+
+    /// Inspect the declared profile width normalization rule.
+    #[must_use]
+    pub fn get_normalization(&self) -> crate::plots::ViolinNormalization {
+        self.description.payload.violin.normalization
+    }
+
+    /// Select the comparison scope for `area` and `count` normalization (defaults to `panel`).
+    #[must_use]
+    pub fn profile_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().violin.profile_scope = scope;
+        self
+    }
+
+    /// Inspect the declared profile comparison scope.
+    #[must_use]
+    pub fn get_profile_scope(&self) -> &crate::stats::DistributionScope {
+        &self.description.payload.violin.profile_scope
+    }
+
+    /// Select the evaluation grid scope for sampled violin KDEs (defaults to `panel`).
+    #[must_use]
+    pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().violin.grid_scope = Some(scope);
+        self
+    }
+
+    /// Inspect the declared KDE evaluation grid scope.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> &crate::stats::DistributionScope {
+        self.description.payload.violin.effective_grid_scope()
+    }
+
+    /// Set the fractional gap inside each allocated subslot in `[0, 1)`.
+    pub fn gap(mut self, gap: f64) -> crate::Result<Self> {
+        if !gap.is_finite() || !(0.0..1.0).contains(&gap) {
+            return Err(crate::Error::Data(
+                format!("violin gap must be finite and in [0, 1); got {gap}").into(),
+            ));
+        }
+        self.description.payload_mut().violin.gap = gap;
+        Ok(self)
+    }
+
+    /// Inspect the declared fractional subslot gap.
+    #[must_use]
+    pub fn get_gap(&self) -> f64 {
+        self.description.payload.violin.gap
+    }
+
+    /// Select vertical (categories on x) or horizontal (categories on y) violin orientation.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().violin.orientation = orientation;
+        self
+    }
+
+    /// Inspect the declared violin orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.payload.violin.orientation
+    }
+
+    /// Set an explicit full series order used for slot allocation and split alternation.
+    pub fn series_order(
+        mut self,
+        order: impl IntoIterator<Item = impl Into<String>>,
+    ) -> crate::Result<Self> {
+        let mut levels = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for level in order {
+            let level = level.into();
+            if !seen.insert(level.clone()) {
+                return Err(crate::Error::Data(
+                    format!("violin series_order: duplicate series level {level:?}").into(),
+                ));
+            }
+            levels.push(level);
+        }
+        if levels.is_empty() {
+            return Err(crate::Error::Data(
+                "violin series_order requires at least one level".into(),
+            ));
+        }
+        self.description.payload_mut().violin.series_order = Some(levels);
+        Ok(self)
+    }
+
+    /// Clear an explicit series order and restore first-seen order.
+    #[must_use]
+    pub fn clear_series_order(mut self) -> Self {
+        self.description.payload_mut().violin.series_order = None;
+        self
+    }
+
+    /// Inspect the explicit series order, if any.
+    #[must_use]
+    pub fn get_series_order(&self) -> Option<&[String]> {
+        self.description.payload.violin.series_order.as_deref()
+    }
+
+    /// Toggle drawing an independent mean cue per violin.
+    #[must_use]
+    pub fn show_means(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().violin.show_means = enabled;
+        self
+    }
+
+    /// Inspect whether independent mean cues are enabled.
+    #[must_use]
+    pub fn get_show_means(&self) -> bool {
+        self.description.payload.violin.show_means
+    }
+
+    /// Toggle drawing independent extrema cues (min/max) per violin.
+    #[must_use]
+    pub fn show_extrema(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().violin.show_extrema = enabled;
+        self
+    }
+
+    /// Inspect whether independent extrema cues are enabled.
+    #[must_use]
+    pub fn get_show_extrema(&self) -> bool {
+        self.description.payload.violin.show_extrema
+    }
+
+    /// Toggle drawing an independent median cue per violin.
+    #[must_use]
+    pub fn show_medians(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().violin.show_medians = enabled;
+        self
+    }
+
+    /// Inspect whether independent median cues are enabled.
+    #[must_use]
+    pub fn get_show_medians(&self) -> bool {
+        self.description.payload.violin.show_medians
+    }
+
+    /// Set arbitrary quantile probabilities in `[0, 1]` to draw across each violin profile.
+    pub fn quantiles(
+        mut self,
+        probabilities: impl IntoIterator<Item = f64>,
+    ) -> crate::Result<Self> {
+        let mut probs = Vec::new();
+        for p in probabilities {
+            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                return Err(crate::Error::Data(
+                    format!("violin quantiles: probability {p} must be finite and in [0, 1]")
+                        .into(),
+                ));
+            }
+            if !probs
+                .iter()
+                .any(|existing: &f64| existing.to_bits() == p.to_bits())
+            {
+                probs.push(p);
+            }
+        }
+        self.description.payload_mut().violin.quantiles = probs;
+        Ok(self)
+    }
+
+    /// Inspect the declared quantile probabilities.
+    #[must_use]
+    pub fn get_quantiles(&self) -> &[f64] {
+        &self.description.payload.violin.quantiles
+    }
+
+    /// Borrow the caller-supplied density profiles when constructed via [`Plot::violin_curves`].
+    #[must_use]
+    pub fn get_profiles(&self) -> Option<&crate::plots::DensityProfiles> {
+        self.description.violin_curves_input()
+    }
+
+    /// Replace the caller-supplied density profiles on a curves violin plot.
+    pub fn with_profiles(mut self, profiles: crate::plots::DensityProfiles) -> crate::Result<Self> {
+        if self.description.violin_curves_input().is_none() {
+            return Err(crate::Error::Data(
+                "violin: with_profiles requires a supplied-curves violin plot".into(),
+            ));
+        }
+        let category = crate::input::Positions::new(profiles.groups().columns()[0].clone());
+        self.description.payload_mut().input =
+            std::sync::Arc::new(crate::input::PlotInput::ViolinCurves { profiles, category });
+        Ok(self)
+    }
+}

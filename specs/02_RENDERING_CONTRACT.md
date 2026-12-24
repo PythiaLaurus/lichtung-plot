@@ -3870,6 +3870,57 @@ axes, projected violin and raincloud outlines stop where the two sides
 coincide at each tail. Keep one closing node, all interior modes and the
 complete shared grid in the scientific result. Supplied half-profiles with
 nonzero endpoint widths close against the baseline at those endpoints.
+
+### Violin Sides, Inner Marks, Normalization And Supplied Curves
+
+Sampled `Plot::violin` and supplied `Plot::violin_curves(DensityProfiles)` share
+one prepared slot, side, spine, orientation and inner-mark geometry:
+
+- **Sides and spines (`ViolinSide`, `Side`, `ViolinSpine`)**: `both` (default)
+  mirrors around the allocated subslot center `c` (`[c - w/2*q, c + w/2*q]`).
+  `left` and `right` paint center-spined half-violins (`[c - w/2*q, c]` and
+  `[c, c + w/2*q]`). `split` paints half-violins alternating by the full
+  declared series order (or explicit `series_order`), or by an explicit complete
+  `split_by` mapping; absent series in a facet retain their full-order index and
+  side. Under the default `slot_edge` spine, even/left layers extend from
+  `c + w/2` (`[c + w/2 - w*q, c + w/2]`) and odd/right layers extend from
+  `c - w/2` (`[c - w/2, c - w/2 + w*q]`). Under `center` spine, all layers
+  extend from `c` by `w/2 * q`.
+- **Position slots and gap**: `Violin` implements `kind::Positioned` and accepts
+  `Position::identity()` or `Position::dodge()` (including slot span and
+  `compact(bool)`), plus fractional `gap` in `[0, 1)`. Default mirrored `both`
+  with zero gap retains the legacy 0.72 grouped span and `min(0.72/k, 0.34)`
+  body width; `split` or nonzero `gap` uses subslot width `(span/k) * (1 - gap)`.
+- **Orientation and axis reversal**: `Orientation::Vertical` (default) places
+  positions on X and values on Y; `Orientation::Horizontal` places values on X
+  and positions on Y. Both orientations and axis reversals project the same
+  prepared `(position, value)` geometry.
+- **Inner marks and independent cues (`ViolinInner`)**: `auto` draws a box-and-
+  whisker for sampled violins and for supplied curves that attach `summaries`,
+  and draws no box when supplied curves omit summaries. `box` places the IQR box
+  and whiskers inside the active side with spine clearance; `quartiles` draws
+  type-7 Q1, median and Q3 lines across the active profile; `points` plots real
+  observations along the active spine; `stick` draws one segment per real
+  observation interpolated across the active profile width; `none` omits inner
+  marks. Independent `show_means`, `show_extrema`, `show_medians` and
+  `quantiles` consume real summary/quantile domains. `raw_overlay` remains
+  independent of `inner` and preserves its legacy jitter algorithm.
+- **Width normalization and scopes (`ViolinNormalization`, `DistributionScope`)**:
+  `width` (default) normalizes each group by its own peak; `area` scales unit-
+  area profiles by the maximum unit-area peak across `profile_scope` (default
+  `panel`, also `group`, `plot`, or `by(...)`) using actual piecewise-linear
+  curve area; `count` scales peak width by `n_i / max(n)` across `profile_scope`
+  using real observation counts. `grid_scope` controls sampled KDE grid sharing
+  (`panel` default or `group`). Display windows never recompute normalization.
+- **Supplied `DensityProfiles`**: `DensityProfiles::new(groups, coordinate, density)`
+  preserves original `GroupKeys` and supplied curves without re-running KDE or
+  fabricating samples. Independent auxiliary domains `.summaries(BoxSummary)`,
+  `.observations(keys, values)`, `.counts(keys, n)`, `.means(keys, m)`,
+  `.extrema(keys, low, high)` and `.quantiles(keys, prob, values)` validate key
+  alignment and support clean rebinding. Requesting an inner mark, cue, overlay
+  or `count` normalization without the corresponding real domain fails with a
+  role-specific error. Picking a `ViolinBody` reports group/curve identity;
+  picking an individual observation point reports its observation row.
 Group counts,
 summaries and observations retain their own member domains and complete original
 category, series and applicable facet keys.

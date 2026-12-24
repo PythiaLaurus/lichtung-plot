@@ -766,6 +766,7 @@ pub(crate) fn read(
         (PlotKind::Histogram, "geometry") => {
             read_histogram_geometry(item, &prefix, fallback, requirements)
         }
+        (PlotKind::Violin, "curves") => read_violin_curves(item, &prefix, fallback, requirements),
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
         }
@@ -1436,6 +1437,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!("samples", "value", value, numeric);
             Ok(group_record("samples", fields))
         }
+        PlotInput::ViolinCurves { profiles, .. } => capture_violin_curves(profiles, context, path),
         PlotInput::Heatmap { x, y, fill } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
         }
@@ -2127,4 +2129,455 @@ fn capture_axis(
 ) -> Result<()> {
     let field_path = format!("{path}.input.xy.{name}");
     capture_axis_at(axis, name, type_field, &field_path, fields, context)
+}
+
+struct ProfileKeyRefs {
+    category: position::Position,
+    series: Option<BindingRequirement>,
+    facet_row: Option<BindingRequirement>,
+    facet_column: Option<BindingRequirement>,
+}
+
+impl ProfileKeyRefs {
+    fn read(group: &mut Group<'_, '_>) -> Result<Self> {
+        let category = position::Position::read(group, false)?;
+        let series = group.optional("series", BindingValueType::Category)?;
+        let facet_row = group.optional("facet_row", BindingValueType::Category)?;
+        let facet_column = group.optional("facet_column", BindingValueType::Category)?;
+        Ok(Self {
+            category,
+            series,
+            facet_row,
+            facet_column,
+        })
+    }
+
+    fn resolve(&self, resolver: &mut Resolver<'_>) -> Result<(AxisValues, crate::data::GroupKeys)> {
+        let cat = self.category.resolve(resolver)?;
+        let ser = self
+            .series
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+        let fr = self
+            .facet_row
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+        let fc = self
+            .facet_column
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+        let keys = build_profile_group_keys(cat.clone(), ser, fr, fc)?;
+        Ok((cat, keys))
+    }
+}
+
+fn build_profile_group_keys(
+    category: AxisValues,
+    series: Option<crate::CategoryValues>,
+    facet_row: Option<crate::CategoryValues>,
+    facet_column: Option<crate::CategoryValues>,
+) -> Result<crate::data::GroupKeys> {
+    let cat_dim = crate::data::GroupDimensionRef::Named(crate::data::RawKey::from(category.name()));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![category];
+    if let Some(s) = series {
+        dims.push(crate::data::GroupDimension::Series.into());
+        cols.push(AxisValues::Category(s));
+    }
+    if let Some(r) = facet_row {
+        dims.push(crate::data::GroupDimension::FacetRow.into());
+        cols.push(AxisValues::Category(r));
+    }
+    if let Some(c) = facet_column {
+        dims.push(crate::data::GroupDimension::FacetColumn.into());
+        cols.push(AxisValues::Category(c));
+    }
+    crate::data::GroupKeys::new(dims, cols)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "reads independent curve and auxiliary domains in one declarative pass"
+)]
+fn read_violin_curves(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    use BindingValueType::{Numeric, RecordId};
+    let fields = grammar::record_fields(item, modes::VIOLIN_CURVES)?;
+    let mut curves = Group::new(
+        required(fields, "curves")?,
+        &grammar::names(modes::VIOLIN_CURVE_NODES),
+        format!("{path}.curves"),
+        format!("{path}.curves.rows"),
+        fallback,
+        requirements,
+    )?;
+    let curve_keys = ProfileKeyRefs::read(&mut curves)?;
+    let coordinate = curves.required("coordinate", Numeric)?;
+    let density = curves.required("density", Numeric)?;
+
+    let summaries_spec = if let Some(sub) = fields.get("summaries") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_SUMMARIES),
+            format!("{path}.summaries"),
+            format!("{path}.summaries.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let q1 = g.required("q1", Numeric)?;
+        let median = g.required("median", Numeric)?;
+        let q3 = g.required("q3", Numeric)?;
+        let low = g.required("low", Numeric)?;
+        let high = g.required("high", Numeric)?;
+        let lo_fence = g.optional("lower_fence", Numeric)?;
+        let hi_fence = g.optional("upper_fence", Numeric)?;
+        if lo_fence.is_some() != hi_fence.is_some() {
+            return Err(invalid(
+                "lower_fence and upper_fence must be supplied together",
+            ));
+        }
+        Some((keys, q1, median, q3, low, high, lo_fence, hi_fence))
+    } else {
+        None
+    };
+
+    let mut observations = |name: &str| -> Result<Option<(ProfileKeyRefs, BindingRequirement)>> {
+        let Some(sub) = fields.get(name) else {
+            return Ok(None);
+        };
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_OBSERVATIONS),
+            format!("{path}.{name}"),
+            format!("{path}.{name}.rows"),
+            fallback,
+            requirements,
+        )?;
+        Ok(Some((
+            ProfileKeyRefs::read(&mut g)?,
+            g.required("value", Numeric)?,
+        )))
+    };
+    let obs_spec = observations("observations")?;
+    let outliers = observations("outliers")?;
+    if outliers.is_some() && summaries_spec.is_none() {
+        return Err(invalid("violin outliers require summaries"));
+    }
+
+    let counts_spec = if let Some(sub) = fields.get("counts") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_COUNTS),
+            format!("{path}.counts"),
+            format!("{path}.counts.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let cnt = g.required("count", RecordId)?;
+        Some((keys, cnt))
+    } else {
+        None
+    };
+
+    let means_spec = if let Some(sub) = fields.get("means") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_MEANS),
+            format!("{path}.means"),
+            format!("{path}.means.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let mean = g.required("mean", Numeric)?;
+        Some((keys, mean))
+    } else {
+        None
+    };
+
+    let extrema_spec = if let Some(sub) = fields.get("extrema") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_EXTREMA),
+            format!("{path}.extrema"),
+            format!("{path}.extrema.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let low = g.required("low", Numeric)?;
+        let high = g.required("high", Numeric)?;
+        Some((keys, low, high))
+    } else {
+        None
+    };
+
+    let quantiles_spec = if let Some(sub) = fields.get("quantiles") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_QUANTILES),
+            format!("{path}.quantiles"),
+            format!("{path}.quantiles.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let prob = g.required("probability", Numeric)?;
+        let val = g.required("value", Numeric)?;
+        Some((keys, prob, val))
+    } else {
+        None
+    };
+
+    Ok(Box::new(move |resolver| {
+        let (cat, keys) = curve_keys.resolve(resolver)?;
+        let coord = coordinate.numeric(resolver)?;
+        let dens = density.numeric(resolver)?;
+        let mut profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
+
+        if let Some((k, q1, med, q3, lo, hi, lf, hf)) = &summaries_spec {
+            let (_, sk) = k.resolve(resolver)?;
+            let mut summary = crate::plots::BoxSummary::from_groups(
+                sk,
+                q1.numeric(resolver)?,
+                med.numeric(resolver)?,
+                q3.numeric(resolver)?,
+                lo.numeric(resolver)?,
+                hi.numeric(resolver)?,
+            )?;
+            if let (Some(lf), Some(hf)) = (lf, hf) {
+                summary = summary.fences(lf.numeric(resolver)?, hf.numeric(resolver)?)?;
+            }
+            if let Some((keys, values)) = &outliers {
+                let (_, keys) = keys.resolve(resolver)?;
+                summary = summary.outliers(keys, values.numeric(resolver)?)?;
+            }
+            profiles = profiles.summaries(summary)?;
+        }
+        if let Some((k, val)) = &obs_spec {
+            let (_, ok) = k.resolve(resolver)?;
+            profiles = profiles.observations(ok, val.numeric(resolver)?)?;
+        }
+        if let Some((k, cnt)) = &counts_spec {
+            let (_, ck) = k.resolve(resolver)?;
+            let counts = resolver
+                .integer(&cnt.reference)
+                .map_err(|e| cnt.context(e))?;
+            profiles = profiles.counts(ck, counts)?;
+        }
+        if let Some((k, mean)) = &means_spec {
+            let (_, mk) = k.resolve(resolver)?;
+            profiles = profiles.means(mk, mean.numeric(resolver)?)?;
+        }
+        if let Some((k, lo, hi)) = &extrema_spec {
+            let (_, ek) = k.resolve(resolver)?;
+            profiles = profiles.extrema(ek, lo.numeric(resolver)?, hi.numeric(resolver)?)?;
+        }
+        if let Some((k, prob, val)) = &quantiles_spec {
+            let (_, qk) = k.resolve(resolver)?;
+            profiles = profiles.quantiles(qk, prob.numeric(resolver)?, val.numeric(resolver)?)?;
+        }
+
+        let category = crate::input::Positions::new(cat);
+        Ok(PlotInput::ViolinCurves { profiles, category })
+    }))
+}
+
+fn capture_profile_keys(
+    keys: &crate::data::GroupKeys,
+    prefix: &str,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+) -> Result<()> {
+    use crate::data::{GroupDimension, GroupDimensionRef};
+    let pos = crate::input::Positions::new(keys.columns()[0].clone());
+    position::capture(&pos, prefix, fields, context)?;
+    for (dim, col) in keys.dimensions().iter().zip(keys.columns()).skip(1) {
+        let field_name = match dim {
+            GroupDimensionRef::Role(GroupDimension::Series) => "series",
+            GroupDimensionRef::Role(GroupDimension::FacetRow) => "facet_row",
+            GroupDimensionRef::Role(GroupDimension::FacetColumn) => "facet_column",
+            other => {
+                return Err(crate::Error::Data(
+                    format!(
+                        "violin curves recipe: unsupported extra group dimension {other:?}; expected Series, FacetRow, or FacetColumn"
+                    )
+                    .into(),
+                ));
+            }
+        };
+        if fields.contains_key(field_name) {
+            return Err(crate::Error::Data(
+                format!("violin curves recipe: duplicate group dimension role {field_name:?}")
+                    .into(),
+            ));
+        }
+        if let Some(cat) = col.as_category() {
+            fields.insert(
+                field_name,
+                context.category(cat, field_name, &format!("{prefix}.{field_name}"))?,
+            );
+        } else if let AxisValues::Keys(rk) = col {
+            let cat = rk.to_categories()?;
+            fields.insert(
+                field_name,
+                context.category(&cat, field_name, &format!("{prefix}.{field_name}"))?,
+            );
+        } else {
+            return Err(crate::Error::Data(
+                format!(
+                    "violin curves recipe: group dimension {field_name:?} requires categorical or raw-key values"
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "captures independent curve and auxiliary domains in one pass"
+)]
+fn capture_violin_curves(
+    profiles: &crate::plots::DensityProfiles,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let prefix = format!("{path}.input.curves");
+    let mut outer = InlineTable::new();
+
+    let mut curves = InlineTable::new();
+    let curves_prefix = format!("{prefix}.curves");
+    capture_profile_keys(profiles.groups(), &curves_prefix, &mut curves, context)?;
+    curves.insert(
+        "coordinate",
+        context.numeric(
+            profiles.coordinate(),
+            "coordinate",
+            &format!("{curves_prefix}.coordinate"),
+        )?,
+    );
+    curves.insert(
+        "density",
+        context.numeric(
+            profiles.density(),
+            "density",
+            &format!("{curves_prefix}.density"),
+        )?,
+    );
+    outer.insert("curves", Value::InlineTable(curves));
+
+    if let Some(summary) = profiles.get_summaries() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.summaries");
+        capture_profile_keys(summary.groups(), &p, &mut sub, context)?;
+        for (name, col) in [
+            ("q1", summary.q1()),
+            ("median", summary.median()),
+            ("q3", summary.q3()),
+            ("low", summary.low()),
+            ("high", summary.high()),
+        ] {
+            sub.insert(name, context.numeric(col, name, &format!("{p}.{name}"))?);
+        }
+        if let Some(fences) = summary.get_fences() {
+            sub.insert(
+                "lower_fence",
+                context.numeric(fences.lower(), "lower_fence", &format!("{p}.lower_fence"))?,
+            );
+            sub.insert(
+                "upper_fence",
+                context.numeric(fences.upper(), "upper_fence", &format!("{p}.upper_fence"))?,
+            );
+        }
+        outer.insert("summaries", Value::InlineTable(sub));
+    }
+
+    for (name, obs) in [
+        ("observations", profiles.get_observations()),
+        (
+            "outliers",
+            profiles
+                .get_summaries()
+                .and_then(crate::plots::BoxSummary::get_outliers),
+        ),
+    ] {
+        let Some(obs) = obs else { continue };
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.{name}");
+        capture_profile_keys(obs.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "value",
+            context.numeric(obs.values(), "value", &format!("{p}.value"))?,
+        );
+        outer.insert(name, Value::InlineTable(sub));
+    }
+
+    if let Some(counts) = profiles.get_counts() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.counts");
+        capture_profile_keys(counts.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "count",
+            context.integer(counts.counts(), "count", &format!("{p}.count"))?,
+        );
+        outer.insert("counts", Value::InlineTable(sub));
+    }
+
+    if let Some(means) = profiles.get_means() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.means");
+        capture_profile_keys(means.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "mean",
+            context.numeric(means.means(), "mean", &format!("{p}.mean"))?,
+        );
+        outer.insert("means", Value::InlineTable(sub));
+    }
+
+    if let Some(extrema) = profiles.get_extrema() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.extrema");
+        capture_profile_keys(extrema.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "low",
+            context.numeric(extrema.low(), "low", &format!("{p}.low"))?,
+        );
+        sub.insert(
+            "high",
+            context.numeric(extrema.high(), "high", &format!("{p}.high"))?,
+        );
+        outer.insert("extrema", Value::InlineTable(sub));
+    }
+
+    if let Some(quantiles) = profiles.get_quantiles() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.quantiles");
+        capture_profile_keys(quantiles.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "probability",
+            context.numeric(
+                quantiles.probabilities(),
+                "probability",
+                &format!("{p}.probability"),
+            )?,
+        );
+        sub.insert(
+            "value",
+            context.numeric(quantiles.values(), "value", &format!("{p}.value"))?,
+        );
+        outer.insert("quantiles", Value::InlineTable(sub));
+    }
+
+    Ok(group_record("curves", outer))
 }

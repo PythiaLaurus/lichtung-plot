@@ -1200,3 +1200,35 @@ fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
 r2 = fit.groups()[0].diagnostics.r_squared
 score = 1.0 if r2 is None else r2
 ```
+
+### 小提琴侧别、内标与供值曲线
+
+`Plot::violin` 与 `violin(...)` 默认绘制镜像琴身（`both`）、逐组峰值定宽（`width`）
+与自动内箱须（`auto`）。可通过 `side("left")`、`side("right")` 或
+`side("split")`（支持显式 `sides` 映射及 `spine="center"`／`"slot_edge"`）、
+`position("identity")` 或 `Position::dodge()`（配合 `[0, 1)` 内的 `gap`）、
+`orientation("horizontal")` 及 `inner("box" | "quartiles" | "points" | "stick" | "none")`
+在同一套准备几何上组合呈现。
+
+```python
+from lichtung_plot import violin
+from lichtung_plot.plots import DensityProfiles
+
+p = (
+    violin(category=["A", "A", "A", "A", "A", "A", "A", "A"],
+           value=[0., 2., 4., 6., 1., 3., 5., 7.],
+           series=["X", "X", "X", "X", "Y", "Y", "Y", "Y"])
+    .side("split")
+    .inner("quartiles")
+)
+
+profiles = DensityProfiles(["A", "A", "A"], [0., 2., 4.], [0.1, 0.5, 0.1])
+profiles = profiles.observations(["A", "A", "A"], [0.5, 2.0, 3.5]).counts(["A"], [3])
+supplied = violin(curves=profiles).side("left").inner("stick").normalization("count")
+```
+
+供值 `DensityProfiles` 保留原键与原曲线，不重做 KDE，也不虚构样本。摘要
+（`summaries`）、真实观测（`observations`）、人数（`counts`）、均值（`means`）、
+极值（`extrema`）与分位（`quantiles`）各为独立域，可分别绑定或重绑；缺少对应
+真实域而请求相应内标或 `count` 归一时会直接报错。`normalization("area" | "count")`
+按 `profile_scope`（默认 `"panel"`，亦可选 `"group"`、`"plot"` 或 `by=[...]`）比较。

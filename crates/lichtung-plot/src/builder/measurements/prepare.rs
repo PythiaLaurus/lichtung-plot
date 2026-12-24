@@ -958,6 +958,7 @@ impl PlotDescription {
                     PlotInput::Boxplot { .. }
                         | PlotInput::Raincloud { .. }
                         | PlotInput::Violin { .. }
+                        | PlotInput::ViolinCurves { .. }
                 );
             let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
@@ -1423,7 +1424,8 @@ impl PlotInput {
             | Self::DensityCurve { .. }
             | Self::Ecdf { .. }
             | Self::Boxplot { .. }
-            | Self::Violin { .. } => {}
+            | Self::Violin { .. }
+            | Self::ViolinCurves { .. } => {}
             Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
                 if !source.same_representation(target) {
                     return Err(Error::Data(

@@ -34,7 +34,7 @@
 | `stacked_bar` | 带显式类别与系列／组成标签的竖向堆叠 | [组成剖面](#composition-profiles) |
 | `stacked_horizontal_bar` | 带显式类别与系列／组成标签的横向堆叠 | [组成剖面](#composition-profiles) |
 | `boxplot` | 分组样本的四分位摘要 | [分布诊断](#distribution-diagnostics) |
-| `violin` | 分组的镜像样本密度估计 | [分布诊断](#distribution-diagnostics) |
+| `violin` | 分组的镜像、单侧或 split 样本／供值曲线小提琴及真实内标 | [分布诊断](#distribution-diagnostics) |
 | `raincloud` | 带密度、摘要和散点的分组样本，或完整给定的几何 | [不止于均值](#distributions) |
 | `regression` | 数值关系与展示用拟合回归线 | [校准](#calibration) |
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |

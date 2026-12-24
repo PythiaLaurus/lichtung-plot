@@ -139,12 +139,21 @@ impl CategoricalBinding {
             PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud
                 if source.hue_dimension_key().is_none() =>
             {
-                if source.has_facets() && source.raincloud_geometry_input().is_none() {
+                if source.has_facets()
+                    && source.raincloud_geometry_input().is_none()
+                    && source.violin_curves_input().is_none()
+                {
                     CategoricalDomainSource::DistributionFacetCategories
                 } else {
-                    CategoricalDomainSource::Axis(super::AxisSlot::Pair(
-                        crate::layout::AxisSide::Bottom,
-                    ))
+                    let side = if source.kind() == PlotKind::Violin
+                        && source.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal
+                    {
+                        crate::layout::AxisSide::Left
+                    } else {
+                        crate::layout::AxisSide::Bottom
+                    };
+                    CategoricalDomainSource::Axis(super::AxisSlot::Pair(side))
                 }
             }
             _ => CategoricalDomainSource::Observed,
@@ -470,8 +479,13 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
             binding.local,
             CategoricalDomainSource::DistributionFacetCategories
         ) {
+            let cat_axis = usize::from(
+                panel.source.kind() == PlotKind::Violin
+                    && panel.source.violin_orientation()
+                        == crate::coordinates::Orientation::Horizontal,
+            );
             let categories = &axes
-                .groups(0)
+                .groups(cat_axis)
                 .expect("prepared distribution categories")
                 .raw;
             let has_added = !panel.source.added_layers_spec().is_empty();

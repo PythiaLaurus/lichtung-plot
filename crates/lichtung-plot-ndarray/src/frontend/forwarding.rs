@@ -2198,6 +2198,155 @@ stat_result!(Interaction, crate::stats::StatResult);
 stat_result!(Waterfall, crate::stats::StatResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Violin, crate::plots::DensityProfiles);
+
+impl PlotAdapter<'_, kind::Violin> {
+    /// Select whether violins are painted mirrored, on one center-spined half, or split across series.
+    #[must_use]
+    pub fn side(mut self, side: crate::plots::ViolinSide) -> Self {
+        self.plot = self.plot.side(side);
+        self
+    }
+    /// Inspect the declared violin side mode.
+    #[must_use]
+    pub fn get_side(&self) -> &crate::plots::ViolinSide {
+        self.plot.get_side()
+    }
+    /// Select the inner summary or observation representation drawn inside each violin.
+    #[must_use]
+    pub fn inner(mut self, inner: crate::plots::ViolinInner) -> Self {
+        self.plot = self.plot.inner(inner);
+        self
+    }
+    /// Inspect the declared inner representation.
+    #[must_use]
+    pub fn get_inner(&self) -> crate::plots::ViolinInner {
+        self.plot.get_inner()
+    }
+    /// Select how profile widths are scaled (`width`, `area`, or `count`).
+    #[must_use]
+    pub fn normalization(mut self, normalization: crate::plots::ViolinNormalization) -> Self {
+        self.plot = self.plot.normalization(normalization);
+        self
+    }
+    /// Inspect the declared profile width normalization rule.
+    #[must_use]
+    pub fn get_normalization(&self) -> crate::plots::ViolinNormalization {
+        self.plot.get_normalization()
+    }
+    /// Select the comparison scope for `area` and `count` normalization.
+    #[must_use]
+    pub fn profile_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.plot = self.plot.profile_scope(scope);
+        self
+    }
+    /// Inspect the declared profile comparison scope.
+    #[must_use]
+    pub fn get_profile_scope(&self) -> &crate::stats::DistributionScope {
+        self.plot.get_profile_scope()
+    }
+    /// Select the KDE evaluation grid scope for sampled violins.
+    #[must_use]
+    pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.plot = self.plot.grid_scope(scope);
+        self
+    }
+    /// Inspect the declared KDE evaluation grid scope.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> &crate::stats::DistributionScope {
+        self.plot.get_grid_scope()
+    }
+    /// Set the fractional gap inside each allocated subslot in `[0, 1)`.
+    pub fn gap(mut self, gap: f64) -> crate::Result<Self> {
+        self.plot = self.plot.gap(gap)?;
+        Ok(self)
+    }
+    /// Inspect the declared fractional subslot gap.
+    #[must_use]
+    pub fn get_gap(&self) -> f64 {
+        self.plot.get_gap()
+    }
+    /// Select vertical or horizontal violin orientation.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+    /// Inspect the declared violin orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+    /// Set an explicit full series order used for slot allocation and split alternation.
+    pub fn series_order(
+        mut self,
+        order: impl IntoIterator<Item = impl Into<String>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.series_order(order)?;
+        Ok(self)
+    }
+    /// Clear an explicit series order.
+    #[must_use]
+    pub fn clear_series_order(mut self) -> Self {
+        self.plot = self.plot.clear_series_order();
+        self
+    }
+    /// Inspect the explicit series order, if any.
+    #[must_use]
+    pub fn get_series_order(&self) -> Option<&[String]> {
+        self.plot.get_series_order()
+    }
+    /// Toggle independent mean cues per violin.
+    #[must_use]
+    pub fn show_means(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_means(enabled);
+        self
+    }
+    /// Inspect whether independent mean cues are enabled.
+    #[must_use]
+    pub fn get_show_means(&self) -> bool {
+        self.plot.get_show_means()
+    }
+    /// Toggle independent extrema cues per violin.
+    #[must_use]
+    pub fn show_extrema(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_extrema(enabled);
+        self
+    }
+    /// Inspect whether independent extrema cues are enabled.
+    #[must_use]
+    pub fn get_show_extrema(&self) -> bool {
+        self.plot.get_show_extrema()
+    }
+    /// Toggle independent median cues per violin.
+    #[must_use]
+    pub fn show_medians(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_medians(enabled);
+        self
+    }
+    /// Inspect whether independent median cues are enabled.
+    #[must_use]
+    pub fn get_show_medians(&self) -> bool {
+        self.plot.get_show_medians()
+    }
+    /// Set arbitrary quantile probabilities in `[0, 1]` to draw across each violin profile.
+    pub fn quantiles(
+        mut self,
+        probabilities: impl IntoIterator<Item = f64>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.quantiles(probabilities)?;
+        Ok(self)
+    }
+    /// Inspect the declared quantile probabilities.
+    #[must_use]
+    pub fn get_quantiles(&self) -> &[f64] {
+        self.plot.get_quantiles()
+    }
+    /// Borrow the caller-supplied density profiles when constructed via curves.
+    #[must_use]
+    pub fn get_profiles(&self) -> Option<&crate::plots::DensityProfiles> {
+        self.plot.get_profiles()
+    }
+}
 stat_result!(Raincloud, crate::plots::RaincloudGeometry);
 stat_result!(PointInterval, crate::stats::StatResult);
 stat_result!(Forest, crate::stats::StatResult);

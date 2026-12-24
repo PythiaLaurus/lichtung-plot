@@ -193,7 +193,6 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::SourceRows, &["source_rows"][..]),
         (Cap::Hue, &["hue"]),
         (Cap::Group, &["group"]),
-        (Cap::Positioned, &["position"]),
         (Cap::Series, &["series"]),
         (Cap::SeriesKey, &["series_key"]),
         (
@@ -262,6 +261,7 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             &["density_kernel", "density_bandwidth", "density_adjust"],
         ),
         (Cap::RawOverlay, &["raw_overlay"]),
+        (Cap::Positioned, &["position"]),
         (Cap::Facet, &["facet", "panel_themes"]),
     ]
     .into_iter()
@@ -275,6 +275,21 @@ const WATERFALL_FIELDS: &[&str] = &[
     "waterfall_terminal_total",
     "waterfall_direction_cues",
     "total_format",
+];
+
+const VIOLIN_FIELDS: &[&str] = &[
+    "violin_side",
+    "violin_inner",
+    "violin_normalization",
+    "violin_profile_scope",
+    "violin_grid_scope",
+    "violin_gap",
+    "violin_orientation",
+    "violin_series_order",
+    "violin_show_means",
+    "violin_show_extrema",
+    "violin_show_medians",
+    "violin_quantiles",
 ];
 
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
@@ -338,6 +353,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["significance_layout"],
         ),
         (kind == PlotKind::Raincloud, &["raincloud_hue_label"]),
+        (kind == PlotKind::Violin, VIOLIN_FIELDS),
         (
             kind == PlotKind::Line,
             &["band", "point_layers", "line_width_label"],

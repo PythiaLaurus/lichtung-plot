@@ -879,12 +879,24 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         PlotInput::Bar { .. }
         | PlotInput::StackedBar { .. }
         | PlotInput::Boxplot { .. }
-        | PlotInput::Violin { .. }
         | PlotInput::Raincloud { .. }
         | PlotInput::Interaction { .. } => [
             AxisDomainKind::Categorical { reversed: false },
             AxisDomainKind::Numeric,
         ],
+        PlotInput::Violin { .. } | PlotInput::ViolinCurves { .. } => {
+            if desc.violin_orientation() == crate::coordinates::Orientation::Horizontal {
+                [
+                    AxisDomainKind::Numeric,
+                    AxisDomainKind::Categorical { reversed: false },
+                ]
+            } else {
+                [
+                    AxisDomainKind::Categorical { reversed: false },
+                    AxisDomainKind::Numeric,
+                ]
+            }
+        }
         PlotInput::HorizontalBar { .. }
         | PlotInput::StackedHorizontalBar { .. }
         | PlotInput::Beeswarm { .. }

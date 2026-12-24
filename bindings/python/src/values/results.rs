@@ -123,6 +123,24 @@ record!(
     lichtung_plot::plots::ProfileCounts
 );
 record!(
+    PyProfileMeans,
+    "ProfileMeans",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::ProfileMeans
+);
+record!(
+    PyProfileExtrema,
+    "ProfileExtrema",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::ProfileExtrema
+);
+record!(
+    PyProfileQuantiles,
+    "ProfileQuantiles",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::ProfileQuantiles
+);
+record!(
     PyGroupedObservations,
     "GroupedObservations",
     "lichtung_plot.data",
@@ -162,10 +180,106 @@ macro_rules! grouped_result {
     };
 }
 
+fn py_profile_group_keys(
+    category: &Bound<'_, PyAny>,
+    series: Option<&Bound<'_, PyAny>>,
+) -> PyResult<lichtung_plot::data::GroupKeys> {
+    if let Ok(keys) = category.cast::<super::data::access::PyGroupKeys>() {
+        if series.is_some() {
+            return Err(PyTypeError::new_err(
+                "pass either GroupKeys or (category, series), not both",
+            ));
+        }
+        return Ok(keys.get().native.clone());
+    }
+    let cat = crate::input::direct_profile_axis(category, "category")?;
+    let cat_dim = lichtung_plot::data::GroupDimensionRef::Named(lichtung_plot::data::RawKey::from(
+        cat.name(),
+    ));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![cat];
+    if let Some(s) = series.filter(|s| !s.is_none()) {
+        let ser = crate::input::direct_profile_axis(s, "series")?;
+        dims.push(lichtung_plot::data::GroupDimension::Series.into());
+        cols.push(ser);
+    }
+    lichtung_plot::data::GroupKeys::new(dims, cols).map_err(native_error)
+}
+
+fn py_profile_numeric(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<lichtung_plot::NumericValues> {
+    crate::input::direct_profile_numeric(value, role)
+}
+
+fn py_extract_integers(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<lichtung_plot::data::IntegerValues> {
+    if let Ok(iv) = value.cast::<PyIntegerValues>() {
+        return Ok(iv.get().native.clone());
+    }
+    let mut items = Vec::new();
+    for entry in value.try_iter()? {
+        let entry = entry?;
+        if entry.is_none() {
+            items.push(None);
+        } else {
+            let n: i64 = entry.extract()?;
+            items.push(Some(lichtung_plot::data::ExactInteger::from(n)));
+        }
+    }
+    lichtung_plot::data::IntegerValues::nullable(role, items).map_err(native_error)
+}
+
 grouped_result!(PyBoxSummary,
     category => PyAxisValues,
     q1 => PyNumericValues, median => PyNumericValues, q3 => PyNumericValues,
     low => PyNumericValues, high => PyNumericValues;
+    #[new]
+    #[pyo3(signature = (category, q1, median, q3, low, high, *, series=None))]
+    fn py_new(
+        category: &Bound<'_, PyAny>,
+        q1: &Bound<'_, PyAny>,
+        median: &Bound<'_, PyAny>,
+        q3: &Bound<'_, PyAny>,
+        low: &Bound<'_, PyAny>,
+        high: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let groups = py_profile_group_keys(category, series)?;
+        let q1 = py_profile_numeric(q1, "q1")?;
+        let median = py_profile_numeric(median, "median")?;
+        let q3 = py_profile_numeric(q3, "q3")?;
+        let low = py_profile_numeric(low, "low")?;
+        let high = py_profile_numeric(high, "high")?;
+        let native =
+            lichtung_plot::plots::BoxSummary::from_groups(groups, q1, median, q3, low, high)
+                .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn fences(&self, lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let lo = py_profile_numeric(lower, "lower")?;
+        let hi = py_profile_numeric(upper, "upper")?;
+        let native = self.native.fences(lo, hi).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, values, *, series=None))]
+    fn outliers(
+        &self,
+        category: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let vals = py_profile_numeric(values, "values")?;
+        let native = self.native.outliers(keys, vals).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
     fn get_fences(&self) -> Option<PyBounds> {
         self.native
             .get_fences()
@@ -184,6 +298,107 @@ grouped_result!(PyBoxSummary,
 grouped_result!(PyDensityProfiles,
     coordinate => PyNumericValues, density => PyNumericValues,
     normalized_width => PyNumericValues, bandwidth => PyNumericValues, display_maximum => PyNumericValues;
+    #[new]
+    #[pyo3(signature = (category, coordinate, density, *, series=None))]
+    fn py_new(
+        category: &Bound<'_, PyAny>,
+        coordinate: &Bound<'_, PyAny>,
+        density: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let groups = py_profile_group_keys(category, series)?;
+        let coord = py_profile_numeric(coordinate, "coordinate")?;
+        let dens = py_profile_numeric(density, "density")?;
+        let native = lichtung_plot::plots::DensityProfiles::new(groups, coord, dens)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn summaries(&self, summary: &PyBoxSummary) -> PyResult<Self> {
+        let native = self
+            .native
+            .summaries(summary.native.clone())
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, values, *, series=None))]
+    fn observations(
+        &self,
+        category: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let vals = py_profile_numeric(values, "values")?;
+        let native = self.native.observations(keys, vals).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, counts, *, series=None))]
+    fn counts(
+        &self,
+        category: &Bound<'_, PyAny>,
+        counts: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let cnts = py_extract_integers(counts, "counts")?;
+        let native = self.native.counts(keys, cnts).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, means, *, series=None))]
+    fn means(
+        &self,
+        category: &Bound<'_, PyAny>,
+        means: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let vals = py_profile_numeric(means, "means")?;
+        let native = self.native.means(keys, vals).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, low, high, *, series=None))]
+    fn extrema(
+        &self,
+        category: &Bound<'_, PyAny>,
+        low: &Bound<'_, PyAny>,
+        high: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let lo = py_profile_numeric(low, "low")?;
+        let hi = py_profile_numeric(high, "high")?;
+        let native = self.native.extrema(keys, lo, hi).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, probabilities, values, *, series=None))]
+    fn quantiles(
+        &self,
+        category: &Bound<'_, PyAny>,
+        probabilities: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let probs = py_profile_numeric(probabilities, "probabilities")?;
+        let vals = py_profile_numeric(values, "values")?;
+        let native = self
+            .native
+            .quantiles(keys, probs, vals)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[getter]
+    fn has_bandwidth(&self) -> bool {
+        self.native.get_bandwidth().is_some()
+    }
+
     fn get_summaries(&self) -> Option<PyBoxSummary> {
         self.native
             .get_summaries()
@@ -204,9 +419,39 @@ grouped_result!(PyDensityProfiles,
             .cloned()
             .map(|native| PyProfileCounts { native })
     }
+
+    fn get_means(&self) -> Option<PyProfileMeans> {
+        self.native
+            .get_means()
+            .cloned()
+            .map(|native| PyProfileMeans { native })
+    }
+
+    fn get_extrema(&self) -> Option<PyProfileExtrema> {
+        self.native
+            .get_extrema()
+            .cloned()
+            .map(|native| PyProfileExtrema { native })
+    }
+
+    fn get_quantiles(&self) -> Option<PyProfileQuantiles> {
+        self.native
+            .get_quantiles()
+            .cloned()
+            .map(|native| PyProfileQuantiles { native })
+    }
 );
 
 grouped_result!(PyProfileCounts, counts => PyIntegerValues;
+);
+
+grouped_result!(PyProfileMeans, means => PyNumericValues;
+);
+
+grouped_result!(PyProfileExtrema, low => PyNumericValues, high => PyNumericValues;
+);
+
+grouped_result!(PyProfileQuantiles, probabilities => PyNumericValues, values => PyNumericValues;
 );
 
 grouped_result!(PyGroupedObservations, values => PyNumericValues;
@@ -1211,6 +1456,9 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyBoxSummary>()?;
     module.add_class::<PyDensityProfiles>()?;
     module.add_class::<PyProfileCounts>()?;
+    module.add_class::<PyProfileMeans>()?;
+    module.add_class::<PyProfileExtrema>()?;
+    module.add_class::<PyProfileQuantiles>()?;
     module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
     module.add_class::<PyHistogramResult>()?;

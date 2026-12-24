@@ -4174,7 +4174,7 @@ _NO_BAR_MATRIX = cast("_BarMatrixInput", _UNSET)
 _NO_BAR_BASELINE = cast("_BarBaselineInput | None", _UNSET)
 
 
-class _BarPlacement(_Handle):
+class _SeriesPlacement(_Handle):
     __slots__ = ()
 
     def position(self, position: Position | Literal["identity", "dodge"] | None) -> Self:
@@ -4185,7 +4185,7 @@ class _BarPlacement(_Handle):
             elif position == "dodge":
                 position = Position.dodge()
             else:
-                raise ValueError("bar position must be identity or dodge")
+                raise ValueError("position must be identity or dodge")
         self._owner.position(position)
         return self
 
@@ -4254,7 +4254,7 @@ class _BarExtent(_Handle):
 
 
 class Bar(
-    _BarPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
+    _SeriesPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
     _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -4292,7 +4292,7 @@ class Bar(
 
 
 class HorizontalBar(
-    _BarPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
+    _SeriesPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
     _NativeScale, _NumericX, _NumericY, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -4365,7 +4365,7 @@ class Boxplot(
 
 
 class Violin(
-    _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _SeriesPlacement, _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -4375,6 +4375,128 @@ class Violin(
     def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> DensityProfiles:
         """Prepare the actual scientific result without rendering."""
         return cast(DensityProfiles, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def side(
+        self,
+        side: Literal["both", "left", "right", "split"] = "both",
+        *,
+        sides: Mapping[str, Literal["left", "right"]] | None = None,
+        spine: Literal["slot_edge", "center"] | None = None,
+    ) -> Violin:
+        """Select mirrored, single-sided, or split violin geometry."""
+        self._owner.violin_side(side, sides=dict(sides) if sides is not None else None, spine=spine)
+        return self
+
+    def get_side(self) -> str | dict[str, object]:
+        return self._owner.get_violin_side()
+
+    def inner(
+        self,
+        inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    ) -> Violin:
+        """Select the inner mark drawn inside each violin body."""
+        self._owner.violin_inner(inner)
+        return self
+
+    def get_inner(self) -> Literal["auto", "box", "quartiles", "points", "stick", "none"]:
+        return self._owner.get_violin_inner()
+
+    def normalization(
+        self,
+        normalization: Literal["width", "area", "count"] = "width",
+    ) -> Violin:
+        """Select how profile widths are scaled across the comparison set."""
+        self._owner.violin_normalization(normalization)
+        return self
+
+    def get_normalization(self) -> Literal["width", "area", "count"]:
+        return self._owner.get_violin_normalization()
+
+    def profile_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Violin:
+        """Select the comparison scope for area and count normalization."""
+        self._owner.violin_profile_scope(scope, by)
+        return self
+
+    def get_profile_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...]:
+        return self._owner.get_violin_profile_scope()
+
+    def grid_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Violin:
+        """Select the KDE evaluation grid scope for sampled violins."""
+        self._owner.violin_grid_scope(scope, by)
+        return self
+
+    def get_grid_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...]:
+        return self._owner.get_violin_grid_scope()
+
+    def gap(self, gap: float) -> Violin:
+        """Set the fractional subslot gap in [0, 1)."""
+        self._owner.violin_gap(gap)
+        return self
+
+    def get_gap(self) -> float:
+        return self._owner.get_violin_gap()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Violin:
+        """Select vertical or horizontal violin orientation."""
+        self._owner.violin_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        return self._owner.get_violin_orientation()
+
+    def series_order(self, order: Sequence[str] | None) -> Violin:
+        """Set an explicit full series order for slot allocation and split alternation."""
+        self._owner.violin_series_order(list(order) if order is not None else None)
+        return self
+
+    def get_series_order(self) -> tuple[str, ...] | None:
+        return self._owner.get_violin_series_order()
+
+    def show_means(self, enabled: bool = True) -> Violin:
+        """Toggle independent mean cues per violin."""
+        self._owner.violin_show_means(enabled)
+        return self
+
+    def get_show_means(self) -> bool:
+        return self._owner.get_violin_show_means()
+
+    def show_extrema(self, enabled: bool = True) -> Violin:
+        """Toggle independent extrema cues per violin."""
+        self._owner.violin_show_extrema(enabled)
+        return self
+
+    def get_show_extrema(self) -> bool:
+        return self._owner.get_violin_show_extrema()
+
+    def show_medians(self, enabled: bool = True) -> Violin:
+        """Toggle independent median cues per violin."""
+        self._owner.violin_show_medians(enabled)
+        return self
+
+    def get_show_medians(self) -> bool:
+        return self._owner.get_violin_show_medians()
+
+    def quantiles(self, probabilities: Sequence[float]) -> Violin:
+        """Set arbitrary quantile probabilities in [0, 1] to draw across each violin profile."""
+        self._owner.violin_quantiles(list(probabilities))
+        return self
+
+    def get_quantiles(self) -> tuple[float, ...]:
+        return self._owner.get_violin_quantiles()
+
+    def get_profiles(self) -> DensityProfiles | None:
+        """Return caller-supplied DensityProfiles when constructed from curves."""
+        return self._owner.violin_get_profiles()
 
 
 class Raincloud(
@@ -5795,6 +5917,37 @@ def violin(
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
     native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
+) -> Violin: ...
+
+
+@overload
+def violin(
+    *, curves: DensityProfiles,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
+) -> Violin: ...
+
+
+@overload
+def violin(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    coordinate: _NumericInput, density: _NumericInput,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin: ...
 
 
@@ -5806,6 +5959,11 @@ def violin(
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
     native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin: ...
 
 
@@ -5816,6 +5974,11 @@ def violin(
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
     native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin: ...
 
 
@@ -5825,14 +5988,43 @@ def violin(
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
+    curves: DensityProfiles | None = None,
+    coordinate: _NumericInput = _NO_BAR_VALUE,
+    density: _NumericInput = _NO_BAR_VALUE,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
     native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin:
-    return Violin._from_owner(_native._PlotOwner.violin(
-        data, category=category, value=value, series=series,
-        by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust).native_scale(native_scale)
+    if curves is not None:
+        plot = Violin._from_owner(_native._PlotOwner.violin_curves(curves))
+    elif coordinate is not _UNSET or density is not _UNSET:
+        if coordinate is _UNSET or density is _UNSET or category is _UNSET:
+            raise ValueError("violin curve input requires category, coordinate, and density")
+        plot = Violin._from_owner(_native._PlotOwner.violin_curves_data(
+            data, category=category, coordinate=coordinate, density=density, series=series,
+        ))
+    else:
+        plot = Violin._from_owner(_native._PlotOwner.violin(
+            data, category=category, value=value, series=series,
+            by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
+        )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    plot.native_scale(native_scale)
+    if side != "both":
+        plot.side(side)
+    if inner != "auto":
+        plot.inner(inner)
+    if normalization != "width":
+        plot.normalization(normalization)
+    if orientation != "vertical":
+        plot.orientation(orientation)
+    if gap != 0.0:
+        plot.gap(gap)
+    return plot
 
 
 @overload

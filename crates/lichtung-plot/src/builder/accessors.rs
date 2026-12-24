@@ -362,13 +362,33 @@ impl PlotDescription {
     /// Group position axis in producer order. Category and raw-key variables
     /// retain a categorical domain regardless of the declared setting.
     pub(crate) fn native_positions(&self) -> Option<(&AxisValues, usize)> {
-        let (positions, logical) = self.input_ref().positions()?;
+        let (positions, mut logical) = self.input_ref().positions()?;
+        if self.kind == PlotKind::Violin
+            && self.payload.violin.orientation == crate::coordinates::Orientation::Horizontal
+        {
+            logical = 1;
+        }
         (self.payload.native_scale
             && !matches!(
                 positions.values(),
                 AxisValues::Category(_) | AxisValues::Keys(_)
             ))
         .then_some((positions.values(), logical))
+    }
+
+    pub(crate) fn violin_spec(&self) -> &crate::spec::ViolinSpec {
+        &self.payload.violin
+    }
+
+    pub(crate) fn violin_orientation(&self) -> crate::coordinates::Orientation {
+        self.payload.violin.orientation
+    }
+
+    pub(crate) fn violin_curves_input(&self) -> Option<&crate::plots::DensityProfiles> {
+        match self.payload.input.as_ref() {
+            PlotInput::ViolinCurves { profiles, .. } => Some(profiles),
+            _ => None,
+        }
     }
 
     pub(crate) fn temporal_axis_values(&self, x: bool) -> Option<&AxisValues> {
@@ -1286,6 +1306,10 @@ impl PlotDescription {
             | PlotInput::Violin {
                 category: condition,
                 ..
+            }
+            | PlotInput::ViolinCurves {
+                category: condition,
+                ..
             } => condition
                 .groups(self.payload.native_scale)
                 .ok()
@@ -1336,6 +1360,9 @@ impl PlotDescription {
                 value: estimate, ..
             } => Some(DataColumn::Numeric(estimate)),
             PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
+            PlotInput::ViolinCurves { profiles, .. } => {
+                Some(DataColumn::Numeric(profiles.coordinate()))
+            }
             PlotInput::Raincloud { input } => input
                 .samples_input()
                 .map(|(_, values)| DataColumn::Numeric(values)),
@@ -1378,11 +1405,17 @@ impl PlotDescription {
                 | PlotKind::Bar
                 | PlotKind::StackedBar
                 | PlotKind::Boxplot
-                | PlotKind::Violin
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory
                 | PlotKind::LinePath => self.x_data_column(),
+                PlotKind::Violin => {
+                    if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
+                        None
+                    } else {
+                        self.x_data_column()
+                    }
+                }
                 _ => None,
             }
         } else {
@@ -1396,6 +1429,13 @@ impl PlotDescription {
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Waterfall => self.x_data_column(),
+                PlotKind::Violin => {
+                    if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
+                        self.x_data_column()
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             }
         };
@@ -1575,7 +1615,7 @@ impl PlotDescription {
                 }
                 cols
             }
-            PlotInput::Drawing | PlotInput::Table(_) => Vec::new(),
+            PlotInput::ViolinCurves { .. } | PlotInput::Drawing | PlotInput::Table(_) => Vec::new(),
         };
         columns.extend(self.payload.series.iter().map(DataColumn::Category));
         columns.extend(self.payload.hue.iter().map(DataColumn::Category));
@@ -2921,6 +2961,15 @@ impl PlotDescription {
     }
 
     pub(crate) fn legend_group_values(&self) -> Option<&crate::CategoryValues> {
+        if let Some(profiles) = self.violin_curves_input() {
+            let idx =
+                crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
+            return profiles
+                .groups()
+                .columns()
+                .get(idx)
+                .and_then(|c| c.as_category());
+        }
         if self.kind.uses_unified_series() {
             self.series_values()
         } else {
@@ -2931,6 +2980,15 @@ impl PlotDescription {
     pub(crate) fn legend_hue_values(&self) -> Option<&crate::CategoryValues> {
         if let Some(input) = self.raincloud_geometry_input() {
             return input.data.hue.as_ref();
+        }
+        if let Some(profiles) = self.violin_curves_input() {
+            let idx =
+                crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
+            return profiles
+                .groups()
+                .columns()
+                .get(idx)
+                .and_then(|c| c.as_category());
         }
         if self.kind.uses_unified_series() {
             self.series_values()
@@ -3031,10 +3089,19 @@ impl PlotDescription {
     }
 
     pub(crate) fn hue_dimension_key(&self) -> Option<&str> {
-        self.hue_name().or_else(|| {
-            self.raincloud_geometry_input()
-                .and_then(|input| input.data.hue_dimension.as_deref())
-        })
+        self.hue_name()
+            .or_else(|| {
+                self.raincloud_geometry_input()
+                    .and_then(|input| input.data.hue_dimension.as_deref())
+            })
+            .or_else(|| {
+                self.violin_curves_input().and_then(|profiles| {
+                    let idx = crate::plots::violin::curves::series_dim_index(
+                        profiles.groups().dimensions(),
+                    )?;
+                    profiles.groups().columns().get(idx).map(AxisValues::name)
+                })
+            })
     }
 
     pub(crate) fn categorical_color_field(&self) -> Option<crate::data::category::RawField> {

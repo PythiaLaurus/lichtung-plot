@@ -8,7 +8,9 @@ pub(crate) mod beeswarm;
 pub(crate) mod boxplot;
 pub(crate) mod categorical_distribution;
 pub use categorical_distribution::result::BoxSummary;
-pub use violin::result::{DensityProfiles, ProfileCounts};
+pub use violin::result::{
+    DensityProfiles, ProfileCounts, ProfileExtrema, ProfileMeans, ProfileQuantiles,
+};
 pub(crate) mod density;
 pub use density::DensityResult;
 pub(crate) mod ecdf;
@@ -65,6 +67,6 @@ pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, CoefficientInput, DumbbellEndpoints,
     EcdfStat, EcdfTail, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
     HistogramElement, HistogramKde, InteractionStyle, KdeOverlay, LabelEndpoints, LinePathStyle,
-    MarkWidth, PlotKind, QqLine, RawOverlay, StepWhere, WaterfallLabels, WaterfallMeasure,
-    WidthUnit,
+    MarkWidth, PlotKind, QqLine, RawOverlay, Side, StepWhere, ViolinInner, ViolinNormalization,
+    ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

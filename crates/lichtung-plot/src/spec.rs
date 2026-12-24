@@ -11,6 +11,7 @@ mod estimate;
 mod facet;
 mod output;
 pub(crate) mod ticks;
+mod violin;
 
 pub(crate) use bar::{BarErrorSpec, BarMatrix, BarSource, ConfidenceIntervalAlgorithm};
 pub use bar::{
@@ -33,6 +34,8 @@ pub use output::{PngCompression, PngOptions, PngSizing};
 pub use ticks::{
     TickContext, TickGeneration, TickPositions, TickRequirement, TickSingleton, TickSpace,
 };
+pub(crate) use violin::ViolinSpec;
+pub use violin::{Side, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine};
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
 

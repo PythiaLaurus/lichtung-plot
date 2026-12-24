@@ -624,6 +624,10 @@ pub(crate) enum PlotInput {
         category: Positions,
         value: NumericValues,
     },
+    ViolinCurves {
+        profiles: crate::plots::DensityProfiles,
+        category: Positions,
+    },
     Raincloud {
         input: RaincloudInput,
     },
@@ -657,7 +661,8 @@ impl PlotInput {
             Self::Bar { category, .. }
             | Self::StackedBar { category, .. }
             | Self::Boxplot { category, .. }
-            | Self::Violin { category, .. } => Some((category, 0)),
+            | Self::Violin { category, .. }
+            | Self::ViolinCurves { category, .. } => Some((category, 0)),
             Self::HorizontalBar { category, .. }
             | Self::StackedHorizontalBar { category, .. }
             | Self::Dumbbell { category, .. }
@@ -756,6 +761,7 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { input } => input.category().len(),
+            Self::ViolinCurves { profiles, .. } => profiles.groups().len(),
             Self::Drawing => 0,
             Self::Table(table) => table.shape.0,
         }
@@ -812,6 +818,10 @@ impl PlotInput {
             | Self::Violin {
                 category: condition,
                 ..
+            }
+            | Self::ViolinCurves {
+                category: condition,
+                ..
             } => Some(condition.values().raw_name()),
             Self::Raincloud { input } => input
                 .samples_input()
@@ -854,6 +864,7 @@ impl PlotInput {
                 value: estimate, ..
             } => Some(estimate.raw_name()),
             Self::Waterfall { input } => Some(input.numeric().raw_name()),
+            Self::ViolinCurves { profiles, .. } => Some(profiles.coordinate().raw_name()),
             Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.raw_name()),
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => Some(input.value_name()),
             Self::Heatmap { y, .. } => Some(y.name()),

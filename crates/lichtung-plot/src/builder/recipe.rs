@@ -59,6 +59,7 @@ mod paths;
 mod point_labels;
 mod significance;
 pub(crate) mod style;
+mod violin;
 
 choice!(crate::units::Equivalency {
     Spectral=>"spectral", PeriodFrequency=>"period_frequency",
@@ -724,6 +725,18 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<EcdfTail>("ecdf_tail"),
     grammar::optional::<EcdfStat>("ecdf_stat"),
     grammar::optional::<bool>("density_cumulative"),
+    grammar::optional::<crate::plots::ViolinSide>("violin_side"),
+    grammar::optional::<crate::plots::ViolinInner>("violin_inner"),
+    grammar::optional::<crate::plots::ViolinNormalization>("violin_normalization"),
+    grammar::optional::<DistributionScope>("violin_profile_scope"),
+    grammar::optional::<DistributionScope>("violin_grid_scope"),
+    grammar::optional::<f64>("violin_gap"),
+    grammar::optional::<crate::coordinates::Orientation>("violin_orientation"),
+    grammar::optional::<Vec<String>>("violin_series_order"),
+    grammar::optional::<bool>("violin_show_means"),
+    grammar::optional::<bool>("violin_show_extrema"),
+    grammar::optional::<bool>("violin_show_medians"),
+    grammar::optional::<Vec<f64>>("violin_quantiles"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
@@ -1241,6 +1254,56 @@ impl Blueprint {
                 density_cumulative: density_domain.cumulative,
             },
         )?;
+        let violin_gap = field(fields, "violin_gap", Some(0.0_f64))?;
+        if !violin_gap.is_finite() || !(0.0..1.0).contains(&violin_gap) {
+            return Err(invalid("violin_gap must be finite and in [0, 1)"));
+        }
+        let violin_series_order: Option<Vec<String>> = fields
+            .get("violin_series_order")
+            .map(|item| Vec::<String>::decode(item, None))
+            .transpose()?;
+        let violin_quantiles: Vec<f64> =
+            field(fields, "violin_quantiles", Some(Vec::<f64>::new()))?;
+        for &p in &violin_quantiles {
+            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                return Err(invalid(
+                    "violin_quantiles probabilities must be finite and in [0, 1]",
+                ));
+            }
+        }
+        let violin_spec = crate::spec::ViolinSpec {
+            side: field(fields, "violin_side", Some(crate::plots::ViolinSide::Both))?,
+            inner: field(
+                fields,
+                "violin_inner",
+                Some(crate::plots::ViolinInner::Auto),
+            )?,
+            normalization: field(
+                fields,
+                "violin_normalization",
+                Some(crate::plots::ViolinNormalization::Width),
+            )?,
+            profile_scope: field(
+                fields,
+                "violin_profile_scope",
+                Some(DistributionScope::Panel),
+            )?,
+            grid_scope: fields
+                .contains_key("violin_grid_scope")
+                .then(|| field(fields, "violin_grid_scope", None))
+                .transpose()?,
+            gap: violin_gap,
+            orientation: field(
+                fields,
+                "violin_orientation",
+                Some(crate::coordinates::Orientation::Vertical),
+            )?,
+            series_order: violin_series_order,
+            show_means: field(fields, "violin_show_means", Some(false))?,
+            show_extrema: field(fields, "violin_show_extrema", Some(false))?,
+            show_medians: field(fields, "violin_show_medians", Some(false))?,
+            quantiles: violin_quantiles,
+        };
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
         let legend_content = field(
@@ -1449,6 +1512,7 @@ impl Blueprint {
                 payload.ecdf_tail = ecdf_tail;
                 payload.ecdf_complementary = ecdf_complementary;
                 payload.ecdf_stat = ecdf_stat;
+                payload.violin = violin_spec;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
                 payload.legend_policy = legend_policy;
@@ -2683,6 +2747,63 @@ impl PlotDescription {
             &self.stack.baseline,
             &crate::plots::StackBaseline::default(),
         );
+        let violin = &payload.violin;
+        authored(
+            &mut fields,
+            "violin_side",
+            &violin.side,
+            &crate::plots::ViolinSide::Both,
+        );
+        authored(
+            &mut fields,
+            "violin_inner",
+            &violin.inner,
+            &crate::plots::ViolinInner::Auto,
+        );
+        authored(
+            &mut fields,
+            "violin_normalization",
+            &violin.normalization,
+            &crate::plots::ViolinNormalization::Width,
+        );
+        authored(
+            &mut fields,
+            "violin_profile_scope",
+            &violin.profile_scope,
+            &DistributionScope::Panel,
+        );
+        authored(
+            &mut fields,
+            "violin_grid_scope",
+            violin.effective_grid_scope(),
+            &DistributionScope::Panel,
+        );
+        authored(&mut fields, "violin_gap", &violin.gap, &0.0);
+        authored(
+            &mut fields,
+            "violin_orientation",
+            &violin.orientation,
+            &crate::coordinates::Orientation::Vertical,
+        );
+        if let Some(order) = &violin.series_order {
+            fields.insert("violin_series_order", order.encode());
+        }
+        authored(&mut fields, "violin_show_means", &violin.show_means, &false);
+        authored(
+            &mut fields,
+            "violin_show_extrema",
+            &violin.show_extrema,
+            &false,
+        );
+        authored(
+            &mut fields,
+            "violin_show_medians",
+            &violin.show_medians,
+            &false,
+        );
+        if !violin.quantiles.is_empty() {
+            fields.insert("violin_quantiles", violin.quantiles.encode());
+        }
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
         authored(
             &mut fields,

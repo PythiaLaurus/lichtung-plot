@@ -1481,6 +1481,7 @@ impl SharedPayload {
         self.ecdf_tail = src.ecdf_tail;
         self.ecdf_complementary = src.ecdf_complementary;
         self.ecdf_stat = src.ecdf_stat;
+        self.violin.clone_from(&src.violin);
     }
 
     // Dense slots are the common case. Imports, point additions and deletions
@@ -1863,6 +1864,7 @@ pub(crate) struct SharedPayload {
     pub(crate) ecdf_tail: Option<crate::spec::EcdfTail>,
     pub(crate) ecdf_complementary: Option<bool>,
     pub(crate) ecdf_stat: crate::spec::EcdfStat,
+    pub(crate) violin: crate::spec::ViolinSpec,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
     pub(super) legend_policy: LegendPolicy,
@@ -2340,6 +2342,7 @@ impl PlotDescription {
                 ecdf_tail: None,
                 ecdf_complementary: None,
                 ecdf_stat: crate::spec::EcdfStat::Proportion,
+                violin: crate::spec::ViolinSpec::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
                 legend_policy: LegendPolicy::Automatic,

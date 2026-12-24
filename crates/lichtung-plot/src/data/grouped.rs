@@ -21,6 +21,57 @@ struct ObservationData {
 }
 
 impl GroupedObservations {
+    /// Construct an independent domain of caller-supplied grouped observations.
+    pub fn new(
+        groups: GroupKeys,
+        values: NumericValues,
+        source_rows: Option<SourceRows>,
+    ) -> Result<Self> {
+        if groups.len() != values.len() {
+            return Err(crate::Error::Data(
+                format!(
+                    "observations: group keys length ({}) differs from values length ({})",
+                    groups.len(),
+                    values.len()
+                )
+                .into(),
+            ));
+        }
+        if let Some(rows) = &source_rows {
+            if rows.len() != values.len() {
+                return Err(crate::Error::Data(
+                    format!(
+                        "observations: source_rows length ({}) differs from values length ({})",
+                        rows.len(),
+                        values.len()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        for row in 0..values.len() {
+            match values.get(row).flatten() {
+                Some(v) if v.is_finite() => {}
+                Some(v) => {
+                    return Err(crate::Error::Data(
+                        format!("observations: non-finite value {v} at row {row}").into(),
+                    ));
+                }
+                None => {
+                    return Err(crate::Error::Data(
+                        format!("observations: missing value at row {row}").into(),
+                    ));
+                }
+            }
+        }
+        Ok(Self(super::source::source_arc(ObservationData {
+            groups,
+            values,
+            source_rows,
+            domains: ResultDomains::default(),
+        })?))
+    }
+
     /// Actual original group keys per observation.
     pub fn groups(&self) -> &GroupKeys {
         &self.0.groups

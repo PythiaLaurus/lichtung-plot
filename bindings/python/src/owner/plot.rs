@@ -1642,6 +1642,11 @@ owner_api! {
             series: Option<&Bound<'_, PyAny>>, by_column_name: bool,
             numeric_only: bool, unset: &Bound<'_, PyAny>,
         ) => Violin, ViolinArgs { category, value, series, by_column_name, numeric_only, unset };
+        #[pyo3(signature = (data=None, *, category, coordinate, density, series=None))]
+        fn violin_curves_data(
+            category: &Bound<'_, PyAny>, coordinate: &Bound<'_, PyAny>,
+            density: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
+        ) => Violin, ViolinCurvesArgs { category, coordinate, density, series };
         #[pyo3(signature = (data=None, *, x, y))]
         fn regression(
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
@@ -5188,7 +5193,7 @@ owner_api! {
             None => Vec::new(),
         };
         Self::update_callback(slf, |native| {
-            let edited = map_kinds!(native.clone(), [Scatter, Histogram, Density, Bar, HorizontalBar], plot => plot.position(declaration))?;
+            let edited = map_kinds!(native.clone(), [Scatter, Histogram, Density, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
             Ok((CallbackSlot::Position, roots, edited))
         })
     }
@@ -5201,10 +5206,331 @@ owner_api! {
             NativePlot::Density(config) => config.native.get_position(),
             NativePlot::Bar(config) => config.native.get_position(),
             NativePlot::HorizontalBar(config) => config.native.get_position(),
+            NativePlot::Violin(config) => config.native.get_position(),
             _ => None,
         };
         let roots = callbacks::clone_live_roots(py, self.roots.for_slot(&CallbackSlot::Position))?;
         Ok(declared.cloned().map(|v| crate::values::moves::PyPosition(v, roots)))
+    }
+
+    #[staticmethod]
+    fn violin_curves(profiles: &crate::values::results::PyDensityProfiles) -> Self {
+        let prepared = crate::input::owned_violin_curves(&profiles.native);
+        Self::from_initial(prepared, NativePlot::Violin, None)
+    }
+
+    #[pyo3(signature = (side, *, sides=None, spine=None))]
+    fn violin_side(
+        slf: &Bound<'_, Self>,
+        side: &str,
+        sides: Option<&Bound<'_, pyo3::types::PyDict>>,
+        spine: Option<&str>,
+    ) -> PyResult<()> {
+        let parsed = match side {
+            "both" => {
+                if sides.is_some() || spine.is_some() {
+                    return Err(PyValueError::new_err(
+                        "sides and spine are only valid with side='split'",
+                    ));
+                }
+                lichtung_plot::plots::ViolinSide::Both
+            }
+            "left" => {
+                if sides.is_some() || spine.is_some() {
+                    return Err(PyValueError::new_err(
+                        "sides and spine are only valid with side='split'",
+                    ));
+                }
+                lichtung_plot::plots::ViolinSide::Left
+            }
+            "right" => {
+                if sides.is_some() || spine.is_some() {
+                    return Err(PyValueError::new_err(
+                        "sides and spine are only valid with side='split'",
+                    ));
+                }
+                lichtung_plot::plots::ViolinSide::Right
+            }
+            "split" => {
+                let mut vs = if let Some(map) = sides {
+                    let mut pairs = Vec::with_capacity(map.len());
+                    for (k, v) in map.iter() {
+                        let key: String = k.extract()?;
+                        let val: String = v.extract()?;
+                        let s = lichtung_plot::plots::Side::from_name(&val).ok_or_else(|| {
+                            PyValueError::new_err(format!(
+                                "unknown side {val:?} for key {key:?}; expected 'left' or 'right'"
+                            ))
+                        })?;
+                        pairs.push((key, s));
+                    }
+                    lichtung_plot::plots::ViolinSide::split_by(pairs).map_err(crate::native_error)?
+                } else {
+                    lichtung_plot::plots::ViolinSide::split()
+                };
+                if let Some(sp) = spine {
+                    let parsed_spine =
+                        lichtung_plot::plots::ViolinSpine::from_name(sp).ok_or_else(|| {
+                            PyValueError::new_err(format!(
+                                "unknown spine {sp:?}; expected 'slot_edge' or 'center'"
+                            ))
+                        })?;
+                    vs = vs.spine(parsed_spine);
+                }
+                vs
+            }
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown violin side {other:?}; expected 'both', 'left', 'right', or 'split'"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.side(parsed))
+        })
+    }
+
+    fn get_violin_side(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("side requires a Violin plot"));
+        };
+        match config.native.get_side() {
+            lichtung_plot::plots::ViolinSide::Both => {
+                Ok("both".into_pyobject(py)?.into_any().unbind())
+            }
+            lichtung_plot::plots::ViolinSide::Left => {
+                Ok("left".into_pyobject(py)?.into_any().unbind())
+            }
+            lichtung_plot::plots::ViolinSide::Right => {
+                Ok("right".into_pyobject(py)?.into_any().unbind())
+            }
+            lichtung_plot::plots::ViolinSide::Split {
+                sides: None,
+                spine: lichtung_plot::plots::ViolinSpine::SlotEdge,
+            } => Ok("split".into_pyobject(py)?.into_any().unbind()),
+            lichtung_plot::plots::ViolinSide::Split { sides, spine } => {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("mode", "split")?;
+                d.set_item("spine", spine.as_str())?;
+                if let Some(entries) = sides {
+                    let sm = pyo3::types::PyDict::new(py);
+                    for (k, s) in entries {
+                        sm.set_item(k, s.as_str())?;
+                    }
+                    d.set_item("sides", sm)?;
+                }
+                Ok(d.into_any().unbind())
+            }
+        }
+    }
+
+    fn violin_inner(slf: &Bound<'_, Self>, inner: &str) -> PyResult<()> {
+        let parsed = lichtung_plot::plots::ViolinInner::from_name(inner).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown violin inner {inner:?}; expected 'auto', 'box', 'quartiles', 'points', 'stick', or 'none'"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.inner(parsed))
+        })
+    }
+
+    fn get_violin_inner(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("inner requires a Violin plot"));
+        };
+        Ok(config.native.get_inner().as_str())
+    }
+
+    fn violin_normalization(slf: &Bound<'_, Self>, normalization: &str) -> PyResult<()> {
+        let parsed =
+            lichtung_plot::plots::ViolinNormalization::from_name(normalization).ok_or_else(
+                || {
+                    PyValueError::new_err(format!(
+                        "unknown violin normalization {normalization:?}; expected 'width', 'area', or 'count'"
+                    ))
+                },
+            )?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.normalization(parsed))
+        })
+    }
+
+    fn get_violin_normalization(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("normalization requires a Violin plot"));
+        };
+        Ok(config.native.get_normalization().as_str())
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn violin_profile_scope(
+        slf: &Bound<'_, Self>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let policy = values::distribution::scope(scope, by)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.profile_scope(policy))
+        })
+    }
+
+    fn get_violin_profile_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("profile_scope requires a Violin plot"));
+        };
+        values::distribution::get_scope(py, config.native.get_profile_scope())
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn violin_grid_scope(
+        slf: &Bound<'_, Self>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let policy = values::distribution::scope(scope, by)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.grid_scope(policy))
+        })
+    }
+
+    fn get_violin_grid_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("grid_scope requires a Violin plot"));
+        };
+        values::distribution::get_scope(py, config.native.get_grid_scope())
+    }
+
+    fn violin_gap(slf: &Bound<'_, Self>, gap: f64) -> PyResult<()> {
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Violin], plot => plot.gap(gap))
+        })
+    }
+
+    fn get_violin_gap(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("gap requires a Violin plot"));
+        };
+        Ok(config.native.get_gap())
+    }
+
+    fn violin_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let parsed = match orientation {
+            "vertical" => lichtung_plot::coordinates::Orientation::Vertical,
+            "horizontal" => lichtung_plot::coordinates::Orientation::Horizontal,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown orientation {other:?}; expected 'vertical' or 'horizontal'"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.orientation(parsed))
+        })
+    }
+
+    fn get_violin_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Violin plot"));
+        };
+        Ok(match config.native.get_orientation() {
+            lichtung_plot::coordinates::Orientation::Vertical => "vertical",
+            lichtung_plot::coordinates::Orientation::Horizontal => "horizontal",
+        })
+    }
+
+    fn violin_series_order(slf: &Bound<'_, Self>, order: Option<Vec<String>>) -> PyResult<()> {
+        Self::update(slf, |native| match order {
+            Some(levels) => try_map_kinds!(native, [Violin], plot => plot.series_order(levels)),
+            None => map_kinds!(native, [Violin], plot => plot.clear_series_order()),
+        })
+    }
+
+    fn get_violin_series_order<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("series_order requires a Violin plot"));
+        };
+        config
+            .native
+            .get_series_order()
+            .map(|levels| PyTuple::new(py, levels))
+            .transpose()
+    }
+
+    fn violin_show_means(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.show_means(enabled))
+        })
+    }
+
+    fn get_violin_show_means(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_means requires a Violin plot"));
+        };
+        Ok(config.native.get_show_means())
+    }
+
+    fn violin_show_extrema(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.show_extrema(enabled))
+        })
+    }
+
+    fn get_violin_show_extrema(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_extrema requires a Violin plot"));
+        };
+        Ok(config.native.get_show_extrema())
+    }
+
+    fn violin_show_medians(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.show_medians(enabled))
+        })
+    }
+
+    fn get_violin_show_medians(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_medians requires a Violin plot"));
+        };
+        Ok(config.native.get_show_medians())
+    }
+
+    fn violin_quantiles(slf: &Bound<'_, Self>, probabilities: Vec<f64>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Violin], plot => plot.quantiles(probabilities))
+        })
+    }
+
+    fn get_violin_quantiles<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("quantiles requires a Violin plot"));
+        };
+        PyTuple::new(py, config.native.get_quantiles())
+    }
+
+    fn violin_get_profiles(&self) -> PyResult<Option<crate::values::results::PyDensityProfiles>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("get_profiles requires a Violin plot"));
+        };
+        Ok(config
+            .native
+            .get_profiles()
+            .cloned()
+            .map(|native| crate::values::results::PyDensityProfiles { native }))
     }
 
     fn connection(slf: &Bound<'_, Self>, connection: &Bound<'_, PyAny>) -> PyResult<()> {

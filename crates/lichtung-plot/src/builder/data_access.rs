@@ -1409,6 +1409,10 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, value);
             }
+            PlotInput::ViolinCurves { profiles, category } => {
+                self.axis(Role::Category, category.values());
+                self.numeric(Role::Value, profiles.coordinate());
+            }
             PlotInput::Raincloud { input } => {
                 if let Some((category, value)) = input.samples_input() {
                     self.axis(Role::Category, category.values());

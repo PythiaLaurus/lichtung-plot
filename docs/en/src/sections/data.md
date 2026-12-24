@@ -1353,3 +1353,36 @@ fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
 r2 = fit.groups()[0].diagnostics.r_squared
 score = 1.0 if r2 is None else r2
 ```
+
+### Violin sides, inner marks and supplied curves
+
+`Plot::violin` and `violin(...)` default to mirrored bodies (`both`), per-group
+peak normalization (`width`), and an inner box-and-whisker (`auto`). Use
+`side("left")`, `side("right")`, or `side("split")` (with optional explicit
+`sides` mapping and `spine="center"` or `"slot_edge"`), `position("identity")`
+or `Position::dodge()` (with `gap` in `[0, 1)`), `orientation("horizontal")`,
+and `inner("box" | "quartiles" | "points" | "stick" | "none")`.
+
+```python
+from lichtung_plot import violin
+from lichtung_plot.plots import DensityProfiles
+
+p = (
+    violin(category=["A", "A", "A", "A", "A", "A", "A", "A"],
+           value=[0., 2., 4., 6., 1., 3., 5., 7.],
+           series=["X", "X", "X", "X", "Y", "Y", "Y", "Y"])
+    .side("split")
+    .inner("quartiles")
+)
+
+profiles = DensityProfiles(["A", "A", "A"], [0., 2., 4.], [0.1, 0.5, 0.1])
+profiles = profiles.observations(["A", "A", "A"], [0.5, 2.0, 3.5]).counts(["A"], [3])
+supplied = violin(curves=profiles).side("left").inner("stick").normalization("count")
+```
+
+Supplied `DensityProfiles` preserve original keys and curves without re-running
+KDE or fabricating samples. Independent auxiliary domains (`summaries`,
+`observations`, `counts`, `means`, `extrema`, `quantiles`) can be attached and
+rebound separately; requesting a mark or `count` normalization without its real
+domain fails cleanly. `normalization("area" | "count")` compares profiles across
+`profile_scope` (`"panel"` by default, or `"group"`, `"plot"`, or `by=[...]`).

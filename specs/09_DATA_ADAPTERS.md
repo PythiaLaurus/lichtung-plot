@@ -141,7 +141,7 @@ from lengths or a similar upstream plotting signature.
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
 | StackedHorizontalBar | category, value, series | Same stack semantics and exact native family. |
 | Boxplot | category, value-or-values | Native samples and positioned-series expansion; explicit columns modes. |
-| Violin | category, value-or-values | Native sample/density policies and columns modes. |
+| Violin | category, value-or-values, or supplied `DensityProfiles` | Sampled KDE or supplied curves; sides (`both`/`left`/`right`/`split`), inner marks, `width`/`area`/`count` normalization, orientation, `Positioned` slots, and independent auxiliary domains. |
 | Raincloud | category, value-or-values | Samples/columns; geometry binds complete flat summary/density/point columns. |
 | Regression | x, y | Existing native OLS and RegressionBand policy. |
 | Marginal | x, y | Native composed views and restrictions. |
@@ -4263,7 +4263,12 @@ uses the renderer's actual field tables, type codecs, family capabilities
 and input modes. `just recipe-schema` regenerates the versioned file;
 `just recipe-schema-check` checks that it matches the native grammar.
 Density, Histogram, Violin, Raincloud, Matrix and Marginal admit optional
-`density_kernel`, `density_bandwidth` and `density_adjust`. Standalone
+`density_kernel`, `density_bandwidth` and `density_adjust`. Violin also admits
+`violin_side`, `violin_inner`, `violin_normalization`, `violin_profile_scope`,
+`violin_grid_scope`, `violin_gap`, `violin_orientation`, `violin_series_order`,
+`violin_show_means`, `violin_show_extrema`, `violin_show_medians`,
+`violin_quantiles`, `position` (via `kind::Positioned`), and the `"curves"`
+input mode carrying independent curve and auxiliary domain bindings. Standalone
 Density also admits `density_support` (two increasing source coordinates),
 `density_boundary` (`truncate` or `reflect`), `density_support_norm`
 (`whole_density` or `within_support`), `density_grid_scope`,

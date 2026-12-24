@@ -38,7 +38,9 @@ pub(crate) use channels::{
     point_color_numeric, point_size, series, series_cells, series_columns, waterfall_base,
     x_labels, y_labels, LayerBinder,
 };
-pub(crate) use columns::{bootstrap_units, direct_axis};
+pub(crate) use columns::{
+    bootstrap_units, direct_axis, direct_profile_axis, direct_profile_numeric,
+};
 pub(crate) use facets::{
     facet_axes, facet_axes_mode, facet_column, facet_column_cells, facet_columns_column,
     facet_columns_row, facet_columns_wrap, facet_empty_mode, facet_empty_name, facet_grid,
@@ -58,9 +60,11 @@ pub(crate) use families::{
     HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
     PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, StackedBarArgs,
     StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StepArgs, TrajectoryArgs, ViolinArgs,
-    WaterfallArgs,
+    ViolinCurvesArgs, WaterfallArgs,
 };
-pub(crate) use geometry::{composite_precomputed_kde, histogram, owned_raincloud, raincloud};
+pub(crate) use geometry::{
+    composite_precomputed_kde, histogram, owned_raincloud, owned_violin_curves, raincloud,
+};
 pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
     LinePointLayerArgs,
@@ -72,7 +76,7 @@ pub(crate) use significance::{
 };
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
-pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin};
+pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin, violin_curves_data};
 
 use lichtung_plot::{
     coordinates::{AxisTick, AxisValue},

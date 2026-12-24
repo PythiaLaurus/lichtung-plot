@@ -38,29 +38,87 @@ impl PreparedDistribution {
         }
     }
 
-    pub(crate) fn series_center(&self, category: &str, series: &str) -> Result<f64, Error> {
-        let sample = match self {
-            Self::Boxplot(marks) => &marks.sample,
-            Self::Violin(marks) => &marks.sample,
-            Self::Supplied(_) => {
-                return Err(Error::Data(
-                    "supplied Raincloud has no positioned series domain".into(),
+    pub(crate) fn series_center(
+        &self,
+        chart: &crate::builder::PlotDescription,
+        category: &str,
+        series: &str,
+    ) -> Result<f64, Error> {
+        match self {
+            Self::Violin(marks) if chart.kind() == PlotKind::Violin => {
+                let profile = marks
+                    .profiles
+                    .iter()
+                    .find(|p| {
+                        p.category_label == category && p.series_label.as_deref() == Some(series)
+                    })
+                    .ok_or_else(|| {
+                        Error::Data(
+                            "annotation category-series pair is absent from the actual distribution"
+                                .into(),
+                        )
+                    })?;
+                let placement = crate::plots::violin::geometry::resolve_placement(chart)?;
+                let body_width_override =
+                    crate::elements::primary_emit::resolve_body_width_override(
+                        chart,
+                        crate::elements::ElementRole::ViolinBody,
+                    );
+                let slot = crate::plots::violin::geometry::compute_slot_geometry(
+                    chart,
+                    placement,
+                    profile.x_index,
+                    profile.series_label.as_deref(),
+                    profile.full_series_index,
+                    marks.sample.group_levels.len(),
+                    profile.slot_series_index,
+                    profile.slot_series_count,
+                    body_width_override,
+                );
+                Ok(slot.center)
+            }
+            Self::Boxplot(marks) => {
+                let sample = &marks.sample;
+                let group = sample
+                    .groups
+                    .iter()
+                    .find(|group| {
+                        group.label == category && group.group_label.as_deref() == Some(series)
+                    })
+                    .ok_or_else(|| {
+                        Error::Data(
+                            "annotation category-series pair is absent from the actual distribution"
+                                .into(),
+                        )
+                    })?;
+                Ok(crate::plots::distribution_sample::center(
+                    group,
+                    sample.group_levels.len(),
                 ))
             }
-        };
-        let group = sample
-            .groups
-            .iter()
-            .find(|group| group.label == category && group.group_label.as_deref() == Some(series))
-            .ok_or_else(|| {
-                Error::Data(
-                    "annotation category-series pair is absent from the actual distribution".into(),
-                )
-            })?;
-        Ok(crate::plots::distribution_sample::center(
-            group,
-            sample.group_levels.len(),
-        ))
+            Self::Violin(marks) => {
+                let sample = &marks.sample;
+                let group = sample
+                    .groups
+                    .iter()
+                    .find(|group| {
+                        group.label == category && group.group_label.as_deref() == Some(series)
+                    })
+                    .ok_or_else(|| {
+                        Error::Data(
+                            "annotation category-series pair is absent from the actual distribution"
+                                .into(),
+                        )
+                    })?;
+                Ok(crate::plots::distribution_sample::center(
+                    group,
+                    sample.group_levels.len(),
+                ))
+            }
+            Self::Supplied(_) => Err(Error::Data(
+                "supplied Raincloud has no positioned series domain".into(),
+            )),
+        }
     }
     pub(crate) fn alpha_guide(
         &self,
@@ -116,8 +174,12 @@ impl PreparedDistribution {
             return binding.resolve(parent.iter().map(String::as_str), theme, resources);
         }
         let keys = binding.axis_categories(axes).unwrap_or_else(|| {
+            let cat_axis = usize::from(
+                chart.kind() == PlotKind::Violin
+                    && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal,
+            );
             &axes
-                .groups(0)
+                .groups(cat_axis)
                 .expect("prepared distribution categories")
                 .raw
         });
@@ -173,6 +235,39 @@ impl PreparedDistribution {
         };
         let mut entries = Vec::new();
         crate::data::source::reserve_source(&mut entries, binding.local_len())?;
+        if let Self::Violin(prepared) = self {
+            if !prepared.series_keys.is_empty()
+                && prepared.series_keys.len() == prepared.sample.group_levels.len()
+            {
+                let field_name = chart.hue_dimension_key().unwrap_or("series");
+                let field = crate::data::category::RawField::new(field_name)?;
+                for (key, label) in prepared
+                    .series_keys
+                    .iter()
+                    .zip(&prepared.sample.group_levels)
+                {
+                    let color = if colors.index_of_key(key).is_some() {
+                        colors.color_key(key)?
+                    } else {
+                        colors.color(label)?
+                    };
+                    let identity = crate::decorations::legend::GuideEntryIdentity::Category {
+                        field: field.clone(),
+                        value: crate::data::category::RawCategory::from_key(
+                            crate::data::category::shared_text(label)?,
+                            key.clone(),
+                        ),
+                    };
+                    let entry = GuideSourceKey::hue_only(identity)?.with_fill(
+                        theme.marks.get_fills().get_bodies().get_violin_body(),
+                        color,
+                        FillRole::ViolinBody,
+                    );
+                    entries.push(entry);
+                }
+                return Ok(entries);
+            }
+        }
         for label in sample.observed_hue_levels(binding.local_values()) {
             let color = colors.color(label)?;
             let key = GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?;
@@ -239,6 +334,14 @@ impl PreparedDistribution {
             PlotKind::Raincloud if chart.raincloud_geometry_input().is_some() => {
                 let (marks, categories, hues) = crate::plots::violin::precomputed::prepare(chart)?;
                 Ok((Self::Supplied(marks), categories, hues))
+            }
+            PlotKind::Violin if chart.violin_curves_input().is_some() => {
+                let profiles = chart
+                    .violin_curves_input()
+                    .expect("checked supplied violin curves");
+                let (marks, categories, hues) =
+                    crate::plots::violin::curves::prepare_curves(chart, profiles, data, facet)?;
+                Ok((Self::Violin(marks), categories, hues))
             }
             PlotKind::Violin | PlotKind::Raincloud => {
                 let (marks, categories, hues) = crate::plots::violin::prepare(chart, data, facet)?;

@@ -487,6 +487,120 @@ pub(super) const HISTOGRAM_GEOMETRY: &[Field] = &[
     optional::<Option<String>>("height_dimension").example(Example::Literal(r#""height""#)),
 ];
 
+pub(super) const VIOLIN_CURVE_NODES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("coordinate", true),
+    numeric("density", true),
+];
+pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("q1", true),
+    numeric("median", true),
+    numeric("q3", true),
+    numeric("low", true),
+    numeric("high", true),
+    numeric("lower_fence", false),
+    numeric("upper_fence", false),
+];
+pub(super) const VIOLIN_CURVE_OBSERVATIONS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("value", true),
+];
+pub(super) const VIOLIN_CURVE_COUNTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("count", true),
+];
+pub(super) const VIOLIN_CURVE_MEANS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("mean", true),
+];
+pub(super) const VIOLIN_CURVE_EXTREMA: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("low", true),
+    numeric("high", true),
+];
+pub(super) const VIOLIN_CURVE_QUANTILES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("probability", true),
+    numeric("value", true),
+];
+pub(super) const VIOLIN_CURVES: &[Field] = &[
+    custom("curves", true, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_NODES))
+    })
+    .example(Example::Group(VIOLIN_CURVE_NODES)),
+    custom("summaries", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_SUMMARIES))
+    })
+    .example(Example::Group(VIOLIN_CURVE_SUMMARIES)),
+    custom("observations", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    custom("outliers", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    custom("counts", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_COUNTS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_COUNTS)),
+    custom("means", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_MEANS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_MEANS)),
+    custom("extrema", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_EXTREMA))
+    })
+    .example(Example::Group(VIOLIN_CURVE_EXTREMA)),
+    custom("quantiles", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_QUANTILES))
+    })
+    .example(Example::Group(VIOLIN_CURVE_QUANTILES)),
+];
+
 pub(super) const RAINCLOUD_SUMMARY: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -555,8 +669,18 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("samples", HISTOGRAM_SAMPLES),
             geometry(HISTOGRAM_GEOMETRY),
         ],
-        K::Boxplot | K::Violin => vec![
+        K::Boxplot => vec![
             group("samples", DISTRIBUTION),
+            group("wide", WIDE_DISTRIBUTION),
+            group("columns", COLUMNS),
+        ],
+        K::Violin => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "curves",
+                fields: VIOLIN_CURVES,
+                grouped: false,
+            },
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
         ],

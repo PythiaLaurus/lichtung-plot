@@ -148,6 +148,10 @@ arguments!(ViolinArgs {
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
     numeric_only: bool, unset: &'a Bound<'py, PyAny>,
 });
+arguments!(ViolinCurvesArgs {
+    category: &'a Bound<'py, PyAny>, coordinate: &'a Bound<'py, PyAny>,
+    density: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(RaincloudArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool, numeric_only: bool,

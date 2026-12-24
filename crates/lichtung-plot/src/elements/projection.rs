@@ -802,6 +802,13 @@ fn capture_series(
             })
         }
         FamilyRef::Distribution { marks, .. } => {
+            if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) =
+                marks
+            {
+                if registered.source.kind() == crate::spec::PlotKind::Violin {
+                    return capture_violin_series(registered, violin, category_count);
+                }
+            }
             let Some((groups, group_levels)) = marks.projection_groups() else {
                 return Ok(CategorySeriesProjection::Unsupported);
             };
@@ -855,4 +862,57 @@ fn capture_series(
         }
         _ => Ok(CategorySeriesProjection::Unsupported),
     }
+}
+
+fn capture_violin_series(
+    registered: &PlotRegistration<'_>,
+    violin: &crate::plots::violin::PreparedViolin,
+    category_count: usize,
+) -> Result<CategorySeriesProjection> {
+    let placement = crate::plots::violin::geometry::resolve_placement(registered.source)?;
+    let body_width_override = crate::elements::primary_emit::resolve_body_width_override(
+        registered.source,
+        crate::elements::ElementRole::ViolinBody,
+    );
+    let group_count = violin.sample.group_levels.len();
+    let mut centers: HashMap<usize, HashMap<RawKey, f64>> = HashMap::new();
+    reserve_map(
+        &mut centers,
+        violin.profiles.len().min(category_count),
+        "distribution projected category index",
+    )?;
+    for profile in &violin.profiles {
+        crate::operation::check()?;
+        let Some(series_key) = &profile.series_key else {
+            continue;
+        };
+        if profile.x_index >= category_count {
+            return Err(Error::Data(
+                format!(
+                    "distribution category {:?} has no original projection key",
+                    profile.category_key
+                )
+                .into(),
+            ));
+        }
+        let slot = crate::plots::violin::geometry::compute_slot_geometry(
+            registered.source,
+            placement,
+            profile.x_index,
+            profile.series_label.as_deref(),
+            profile.full_series_index,
+            group_count,
+            profile.slot_series_index,
+            profile.slot_series_count,
+            body_width_override,
+        );
+        let by_series = centers.entry(profile.x_index).or_default();
+        reserve_map(by_series, 1, "distribution projected series index")?;
+        if by_series.insert(series_key.clone(), slot.center).is_some() {
+            return Err(Error::Data(
+                "distribution projected series contains duplicate original keys".into(),
+            ));
+        }
+    }
+    Ok(CategorySeriesProjection::Distribution { centers })
 }

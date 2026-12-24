@@ -36,7 +36,7 @@ source walkthrough in this guide:
 | `stacked_bar` | Vertical stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
 | `stacked_horizontal_bar` | Horizontal stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
 | `boxplot` | Grouped sample quartile summaries | [Distribution diagnostics](#distribution-diagnostics) |
-| `violin` | Grouped mirrored sample-density estimates | [Distribution diagnostics](#distribution-diagnostics) |
+| `violin` | Grouped mirrored, single-sided, or split sample-density or supplied-curve violins with real inner marks | [Distribution diagnostics](#distribution-diagnostics) |
 | `raincloud` | Grouped samples with density, summary and points, or complete supplied geometry | [Beyond the average](#distributions) |
 | `regression` | Numeric relationship with a fitted display regression line | [Calibration](#calibration) |
 | `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |

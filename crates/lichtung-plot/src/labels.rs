@@ -360,6 +360,18 @@ impl Labels {
         if let Some(display) = self.aliases.as_ref().and_then(|aliases| aliases.get(raw)) {
             return Some(display);
         }
+        self.captured_alias_display(raw)
+    }
+
+    fn host_alias_display(&self, raw: &str, key: &crate::data::RawKey) -> Option<&str> {
+        if matches!(key, crate::data::RawKey::String(_)) {
+            self.alias_display(raw)
+        } else {
+            self.captured_alias_display(raw)
+        }
+    }
+
+    fn captured_alias_display(&self, raw: &str) -> Option<&str> {
         let capture = self.captured.as_ref()?.get(raw)?;
         if let Some((axis, index)) = capture.position {
             if let Some(label) = self
@@ -691,7 +703,7 @@ impl Labels {
             let (display, used_humanize_only) = if let Some(label) = overrides.get(key) {
                 (label.label_content()?, false)
             } else if from_host {
-                if let Some(alias) = self.alias_display(raw) {
+                if let Some(alias) = self.host_alias_display(raw, key) {
                     (copy_label(alias)?, false)
                 } else if self.mode == LabelMode::Humanized {
                     match key {

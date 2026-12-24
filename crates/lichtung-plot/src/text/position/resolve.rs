@@ -263,7 +263,7 @@ pub(crate) fn data(
                         _ => None,
                     })
                     .ok_or_else(|| Error::Data("annotation distribution scope is absent".into()))?;
-                return marks.series_center(cat_token, &series_token);
+                return marks.series_center(registered.source, cat_token, &series_token);
             }
             let crate::orchestrator::registration::FamilyRef::Bars { marks, .. } =
                 registered.family.as_ref()

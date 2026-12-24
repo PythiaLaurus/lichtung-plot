@@ -191,6 +191,110 @@ pub(crate) fn prepare_pair_axes(
     prepare_category_pair(build, ranges, [x_categories, y_categories])
 }
 
+fn install_distribution_colors_and_axes(
+    panel: &mut PlotRegistrationBuild<'_>,
+    source: &PlotDescription,
+    marks: &crate::plots::categorical_distribution::PreparedDistribution,
+    categories: Vec<String>,
+    domains: Vec<String>,
+) -> Result<(), Error> {
+    let categorical = panel.categorical.as_mut().expect("prepared color binding");
+    if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) = marks {
+        if !violin.series_keys.is_empty()
+            && violin.series_keys.len() == violin.sample.group_levels.len()
+        {
+            let field_name = source.hue_dimension_key().unwrap_or("series");
+            let field = crate::data::category::RawField::new(field_name)?;
+            let ordered = violin
+                .series_keys
+                .iter()
+                .zip(&violin.sample.group_levels)
+                .map(|(key, label)| {
+                    Ok(crate::data::category::CategoryKey::from_raw(
+                        field.clone(),
+                        crate::data::category::RawCategory::from_key(
+                            crate::data::category::shared_text(label)?,
+                            key.clone(),
+                        ),
+                    ))
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            categorical.set_local_keys(ordered)?;
+        } else if violin.supplied.is_some()
+            && !violin.category_keys.is_empty()
+            && violin.category_keys.len() == categories.len()
+        {
+            let field_name = source
+                .violin_curves_input()
+                .and_then(|p| p.groups().columns().first())
+                .map_or("category", crate::data::AxisValues::name);
+            let field = crate::data::category::RawField::new(field_name)?;
+            let ordered = violin
+                .category_keys
+                .iter()
+                .zip(&categories)
+                .map(|(key, label)| {
+                    Ok(crate::data::category::CategoryKey::from_raw(
+                        field.clone(),
+                        crate::data::category::RawCategory::from_key(
+                            crate::data::category::shared_text(label)?,
+                            key.clone(),
+                        ),
+                    ))
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            categorical.set_local_keys(ordered)?;
+        } else {
+            categorical.set_local_hues(domains)?;
+        }
+    } else {
+        categorical.set_local_hues(domains)?;
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "category lengths are admitted source rows"
+    )]
+    let slots = (0.0, categories.len() as f64);
+    let horizontal = source.kind() == PlotKind::Violin
+        && source.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+    let ranges = if horizontal {
+        [marks.range(), slots]
+    } else {
+        [slots, marks.range()]
+    };
+    if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) = marks {
+        if !violin.category_keys.is_empty() && violin.category_keys.len() == categories.len() {
+            let labels = source.get_labels();
+            let source_displays = categories
+                .iter()
+                .zip(&violin.category_keys)
+                .map(|(raw, key)| labels.source_explicit_display(raw, key).map(str::to_owned))
+                .collect();
+            let cat_source = PreparedCategorySource {
+                raw: categories,
+                keys: violin.category_keys.clone(),
+                source_displays,
+                ticks: Vec::new(),
+            };
+            let cat_pair = if horizontal {
+                [None, Some(cat_source)]
+            } else {
+                [Some(cat_source), None]
+            };
+            panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cat_pair)?);
+            return Ok(());
+        }
+    }
+    let cats = if horizontal {
+        [None, Some(categories)]
+    } else {
+        [Some(categories), None]
+    };
+    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+    Ok(())
+}
+
 // Stage occurrences are rows in legacy delta mode, and distinct declared stages
 // in staged mode. Total shelf labels have no input rows and never participate in this axis.
 fn waterfall_pair(
@@ -467,21 +571,7 @@ pub(crate) fn prepare_plot_registration(
                 crate::plots::categorical_distribution::PreparedDistribution::new(
                     source, data, None,
                 )?;
-            panel
-                .categorical
-                .as_mut()
-                .expect("prepared color binding")
-                .set_local_hues(domains)?;
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "category lengths are admitted source rows"
-            )]
-            let slots = (0.0, categories.len() as f64);
-            panel.axes = Some(prepare_pair_axes(
-                panel,
-                [slots, marks.range()].map(Some),
-                [Some(categories), None],
-            )?);
+            install_distribution_colors_and_axes(panel, source, &marks, categories, domains)?;
             Ok(PreparedFamily::Distribution {
                 kind: source.kind(),
                 marks,
@@ -1300,21 +1390,9 @@ pub(crate) fn prepare_registered(
                             data,
                             Some(facet),
                         )?;
-                    panel
-                        .categorical
-                        .as_mut()
-                        .expect("prepared color binding")
-                        .set_local_hues(domains)?;
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "category lengths are admitted source rows"
-                    )]
-                    let slots = (0.0, categories.len() as f64);
-                    panel.axes = Some(prepare_pair_axes(
-                        panel,
-                        [slots, marks.range()].map(Some),
-                        [Some(categories), None],
-                    )?);
+                    install_distribution_colors_and_axes(
+                        panel, source, &marks, categories, domains,
+                    )?;
                     PreparedFamily::Distribution {
                         kind: source.kind(),
                         marks,
@@ -1428,6 +1506,24 @@ pub(crate) fn finish_facets(
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     let source = panels[0].source;
+    if source.kind() == PlotKind::Violin {
+        let mut violin_panels: Vec<&mut crate::plots::violin::PreparedViolin> = Vec::new();
+        for panel in panels.iter_mut() {
+            if let Some(PreparedFamily::Distribution {
+                marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
+                ..
+            }) = &mut panel.family
+            {
+                violin_panels.push(marks);
+            }
+        }
+        if !violin_panels.is_empty() {
+            crate::plots::violin::curves::apply_cross_panel_normalization(
+                source,
+                &mut violin_panels,
+            )?;
+        }
+    }
     for panel in panels.iter_mut() {
         if let Some(PreparedFamily::Waterfall(marks)) = &mut panel.family {
             marks.prepare_totals(
@@ -1787,22 +1883,28 @@ fn prepare(
         }
         PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
             let marks = marks!(reference, PreparedFamily::Distribution { marks, .. } => marks, "categorical distribution axes require retained semantics");
+            let horizontal = chart.kind() == PlotKind::Violin
+                && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+            let cat_axis = usize::from(horizontal);
+            let val_axis = 1 - cat_axis;
             let levels = take_host_categories(
                 prepared_axes
                     .as_mut()
                     .expect("prepared distribution axes")
-                    .sources_mut()[0]
+                    .sources_mut()[cat_axis]
                     .categories
                     .take()
                     .expect("prepared distribution categories"),
             );
             let values = marks.range();
             let slots = (0.0, levels.len() as f64);
-            categories[0] = Some(levels);
-            [
-                slots,
-                crate::layout::continuous_auto_range(values, windows[1])?,
-            ]
+            categories[cat_axis] = Some(levels);
+            let val_range = crate::layout::continuous_auto_range(values, windows[val_axis])?;
+            if horizontal {
+                [val_range, slots]
+            } else {
+                [slots, val_range]
+            }
         }
         PlotKind::Dumbbell => {
             let marks = marks!(reference, PreparedFamily::Dumbbell(marks) => marks, "Dumbbell axes require prepared semantics");
