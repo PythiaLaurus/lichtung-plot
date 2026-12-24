@@ -1,6 +1,6 @@
 #[path = "../support/visual.rs"]
 mod support;
 
-use support::{parse_first_clip_rect, parse_text_elements};
+use support::parse_first_clip_rect;
 
 mod contract;
