@@ -471,13 +471,75 @@ fn box_and_violin_results_retain_fences_actual_densities_and_members() {
     assert!(result.density().get(0).unwrap().unwrap() > 0.);
     assert_eq!(result.normalized_width().get(0), Some(Some(0.)));
     let counts = result.get_counts().unwrap();
-    assert_eq!(counts.counts().len(), 2);
+    let group_count = counts.groups().len();
+    assert_eq!(group_count, 2);
+    assert_eq!(counts.counts().len(), group_count);
     let curve = &result.domains()[0];
-    assert_eq!(curve.shape(), &[128]);
-    let first = result.members_in(curve.reference(), 0).unwrap().unwrap();
-    let last = result.members_in(curve.reference(), 63).unwrap().unwrap();
-    assert_eq!(
-        first.entries()[0].members().unwrap().as_ptr(),
-        last.entries()[0].members().unwrap().as_ptr()
-    );
+    let total_nodes = curve.shape()[0];
+    assert_eq!(total_nodes, result.density().len());
+    assert!(total_nodes.is_multiple_of(group_count));
+    let nodes_per_group = total_nodes / group_count;
+    assert!(nodes_per_group > 1);
+    let members_at = |slot: usize| {
+        let members = result.members_in(curve.reference(), slot).unwrap().unwrap();
+        members.entries()[0].members().unwrap().as_ptr()
+    };
+    assert_eq!(members_at(0), members_at(nodes_per_group - 1));
+    assert_eq!(members_at(nodes_per_group), members_at(total_nodes - 1));
+    assert_ne!(members_at(0), members_at(nodes_per_group));
+}
+
+#[test]
+fn narrow_marginal_peaks_survive_composition_and_frozen_publication() -> lichtung_plot::Result<()> {
+    use lichtung_plot::output::Format;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    // Several nodes near each peak project to one physical position. The
+    // exact density curve must remain accessible after closing the polygon.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    let marginal = Plot::marginal(
+        NumericValues::new("x", [0., 1000.]),
+        NumericValues::new("y", [1000., 0.]),
+    )
+    .kernel(Kernel::Triangular)
+    .bandwidth(Bandwidth::function(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(0.01)
+    }));
+    let run = Canvas::grid(1, 1)?
+        .panel(0, 0, marginal)?
+        .render_with_results()?;
+    assert_eq!(run.results().len(), 2);
+    for entry in run.results() {
+        let ScientificResult::Density(result) = entry.value() else {
+            panic!("marginal strip")
+        };
+        let column = |field| match result.fields().values(field).unwrap() {
+            DataPayload::Numeric(values) => values.iter().flatten().collect::<Vec<_>>(),
+            _ => panic!("numeric density curve"),
+        };
+        let x = column(DensityField::X);
+        let y = column(DensityField::Density);
+        for center in [0., 1000.] {
+            let peak = x
+                .iter()
+                .position(|v| (*v - center).abs() < f64::EPSILON)
+                .unwrap();
+            assert!((y[peak] - 50.).abs() < 1e-10);
+        }
+        let area: f64 = x
+            .windows(2)
+            .zip(y.windows(2))
+            .map(|(x, y)| (x[1] - x[0]) * f64::midpoint(y[0], y[1]))
+            .sum();
+        assert!((area - 1.).abs() < 0.001);
+    }
+    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
+    assert!(!run.output().encode(Format::svg())?.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    Ok(())
 }

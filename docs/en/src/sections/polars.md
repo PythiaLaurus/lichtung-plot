@@ -117,7 +117,12 @@ bandwidth policies are Scott, Silverman and `Absolute(h)` in source units.
 The same `.kernel(...)`, `.bandwidth(...)` and `.adjust(...)` methods
 configure sample Violin and Raincloud, internal Histogram KDE and native
 Matrix and Marginal densities. The bandwidth function sees each variable
-in its original unit.
+in its original unit. Automatic grids keep nominal nodes when they leave at
+least four intervals per fitted bandwidth; otherwise they add nodes near the
+samples for each bandwidth, preserve exact endpoints, and skip a gap only when
+the kernel has fallen to zero at both ends. If the grid cannot provide that
+resolution within 2,048 nodes, or the support cannot be represented,
+preparation fails.
 
 Use `.kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))`
 to supply a triangular shape. `get_kernel()` borrows the declaration.

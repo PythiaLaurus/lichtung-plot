@@ -6,6 +6,7 @@ use crate::{builder::PlotDescription, layout::RawWindow, plots::kde_units::KdeUn
 #[derive(Debug)]
 pub(super) struct StripMeasure {
     kernels: Vec<crate::stats::distribution::Evaluator>,
+    kernel: crate::stats::Kernel,
     pub(super) units: KdeUnits,
     original_range: Option<(f64, f64)>,
     pub(super) display_range: Option<(f64, f64)>,
@@ -32,17 +33,16 @@ impl StripMeasure {
             chart.axis_equivalency(side),
             kde,
         )?;
+        let kernel = chart.density_kernel_spec().clone();
         let kernels = if kde {
             crate::data::source::collect_source(groups.iter().map(|g| {
-                crate::stats::distribution::Evaluator::prepare(chart.density_kernel_spec()).map_err(
-                    |e| {
-                        e.with_prefix(&format!(
-                            "marginal: {} distribution for {}",
-                            if side == 0 { "x" } else { "y" },
-                            g.identity.description(g.collapsed)
-                        ))
-                    },
-                )
+                crate::stats::distribution::Evaluator::prepare(&kernel).map_err(|e| {
+                    e.with_prefix(&format!(
+                        "marginal: {} distribution for {}",
+                        if side == 0 { "x" } else { "y" },
+                        g.identity.description(g.collapsed)
+                    ))
+                })
             }))?
         } else {
             Vec::new()
@@ -77,11 +77,12 @@ impl StripMeasure {
                 )),
             )
         } else {
-            let raw = range_from_groups(&kernels, groups, side)?;
+            let raw = range_from_groups(&kernels, &kernel, groups, side)?;
             (Some(raw), Some(units.display_range(raw)?))
         };
         Ok(Self {
             kernels,
+            kernel,
             units,
             original_range,
             display_range,
@@ -99,7 +100,7 @@ impl StripMeasure {
                 Some(raw) if self.display_range == Some(display) => raw,
                 _ => self.units.source_range(display)?,
             };
-            region_curves(&self.kernels, groups, range, side)?
+            region_curves(&self.kernels, &self.kernel, groups, range, side)?
         } else {
             (Vec::new(), Vec::new())
         };

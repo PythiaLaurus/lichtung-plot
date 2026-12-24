@@ -245,10 +245,14 @@ For a mapped constructor, validate the supplied geometry against each
 panel's actual bins or summary. A density or point group absent from that
 summary is still an error; do not filter or recompute component data.
 Sampled violin/raincloud retain the nominal 64-node shared support and closing
-seams. At a narrow representable support, repeated rounded coordinates are
-omitted; when a group's interior densities all underflow to zero, additional
-actual observation coordinates are evaluated using its retained bandwidth on
-the same common grid. No artificial positive density or divisor is introduced.
+seams when the nominal nodes leave at least four intervals per fitted
+bandwidth. Otherwise add nodes near the samples for the fitted bandwidths on
+the same common support, skipping a gap only when the kernel values at both
+endpoints round to zero. At a narrow representable support, repeated rounded
+coordinates are omitted and exact endpoints retained. The generated nodes and
+their zero-valued gap endpoints use the actual fitted observations, positive
+mass and retained bandwidths; no artificial positive density or divisor is
+introduced.
 The resulting raincloud geometry obeys the same group/member admission as
 supplied geometry. Unrepresentable Tukey fences fail scientific preparation.
 Scientific zero, missing, finite-filtering and availability policies belong to
@@ -2920,18 +2924,28 @@ measurement unit; `adjust` multiplies the selected width by a positive finite
 factor. Explicit positive absolute widths permit singleton and constant groups,
 while automatic Scott and Silverman still reject them. The automatic grid
 uses 128–2,048 nodes over the three-bandwidth outer extension. If a uniform
-grid would leave fewer than four intervals per bandwidth, resolve the occupied
-regions separately, skipping only gaps whose endpoint kernel values round to
-zero. If that resolution cannot fit, preparation fails for the affected group.
+grid would leave fewer than four intervals per bandwidth, add nodes around the
+samples for each bandwidth separately, skipping a gap only when the kernel
+values at both endpoints round to zero. If no grid within that limit provides
+the resolution, preparation fails for the affected group.
 Violin, Raincloud, internal Histogram KDE, native Marginal strips and native
 Matrix diagonals accept the same kernel, bandwidth and adjustment policies.
-Their defaults remain Gaussian and Scott. Categorical profiles retain the
+Their defaults remain Gaussian and Scott. Each family keeps its own support,
+shared grid and ordinary nominal nodes when those nodes leave at least four
+intervals per fitted bandwidth; otherwise it adds nodes near the samples for
+each fitted bandwidth on the same support. Grids use the actual fitted
+observations, positive weights and actual adjusted bandwidths, retain distinct
+finite coordinates and exact endpoints, and skip a gap only when the kernel
+values at both endpoints round to zero. If no grid within 2,048 nodes provides
+the resolution, or the support cannot be represented, preparation fails for
+the affected group. Categorical profiles retain the
 existing Scott fallback for a constant cell in a nonconstant panel. An
 absolute width also allows a wholly constant panel. Each estimator fits in
 the source unit and uses its family's own grid, peak scaling and denominator.
 Each fitted sample needs only one bandwidth selection and one kernel
-normalization, including when extra coordinates are evaluated for a sparse
-profile or a marginal strip. Inactive regions do not invoke estimators.
+normalization, including when generated nodes resolve a sparse profile or a
+marginal visible-support probe reuses the retained fit. Inactive regions do
+not invoke estimators.
 Supplied Histogram and Raincloud geometry and supplied Histogram curves
 reject nondefault estimation policies without running them.
 Frozen scientific results keep the actual bandwidth and kernel. Q-Q results retain the original plotting
@@ -3135,7 +3149,10 @@ the bin key and, when IDs were bound, the reducer's actual contributing
 source rows, including on a gathered projection. A bin ordinal never
 identifies a sample row. Matrix evaluates only the selected
 diagonal group after determining that variable's common support and total
-count. Both evaluate distinct representable coordinates of their nominal grids.
+count. Both evaluate distinct finite increasing coordinates of their shared grids.
+Marginal projects strip amplitudes at the same spatial precision as the
+linked measurement axis. Coincident adjacent polygon vertices are stored once;
+the scientific result retains every distinct evaluation coordinate.
 
 Supplied estimate-family results retain the admitted original values,
 including null tuples for explicitly unavailable estimates. Category ordering

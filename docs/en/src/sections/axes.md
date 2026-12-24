@@ -252,9 +252,16 @@ kernel and bandwidth.
 The same settings apply to sample violins and rainclouds, internal histogram
 KDEs, native matrix diagonals and marginal strips. They retain the Gaussian
 kernel and Scott rule by default. Each uses its own evaluation grid and
-display scaling. For a categorical profile use `g.category()` and
-`g.series()` in the bandwidth callback. Mounted panels have independent
-settings. Supplied geometry and curves reject nondefault fitting options.
+display scaling. A family keeps its nominal evaluation nodes when they leave
+at least four intervals per fitted bandwidth; otherwise it adds nodes near
+the samples for each bandwidth, preserves distinct exact endpoints, and skips
+a gap only when the kernel has already fallen to zero at both ends. If the
+grid cannot provide that resolution within 2,048 nodes, or the support cannot
+be represented, preparation fails; each fit uses its actual observations,
+positive weights and adjusted bandwidth. For a categorical profile use
+`g.category()` and `g.series()`
+in the bandwidth callback. Mounted panels have independent settings. Supplied
+geometry and curves reject nondefault fitting options.
 
 `Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.))` defines a
 triangular kernel. These limits apply to the standardized offset

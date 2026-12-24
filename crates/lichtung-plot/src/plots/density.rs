@@ -21,17 +21,13 @@ use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
 
-mod grid;
-use grid::density_grid;
+use super::kde::grid::{density_grid, SUPPORT_BANDWIDTHS};
+#[cfg(test)]
+use super::kde::grid::{MAX_GRID_POINTS, MIN_GRID_POINTS};
 mod population;
 pub(crate) use population::Plan;
 pub(crate) mod result;
 pub use result::DensityResult;
-
-const MIN_GRID_POINTS: usize = 128;
-const MAX_GRID_POINTS: usize = 2_048;
-const POINTS_PER_BANDWIDTH: f64 = 12.0;
-const SUPPORT_BANDWIDTHS: f64 = 3.0;
 
 #[derive(Debug)]
 struct DensityCurve {
@@ -1149,11 +1145,6 @@ fn scaled_lerp(first: f64, second: f64, fraction: f64) -> f64 {
     }
     let scale = first.abs().max(second.abs()).max(f64::MIN_POSITIVE);
     ((first / scale) * (1.0 - fraction) + (second / scale) * fraction) * scale
-}
-
-fn scaled_difference_ratio(high: f64, low: f64, denominator: f64) -> f64 {
-    let scale = high.abs().max(low.abs()).max(f64::MIN_POSITIVE);
-    ((high / scale - low / scale) / denominator) * scale
 }
 
 #[cfg(test)]

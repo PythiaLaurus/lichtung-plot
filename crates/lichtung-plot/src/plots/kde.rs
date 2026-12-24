@@ -1,4 +1,5 @@
 //! Shared bandwidth fitting for source-space KDE consumers.
+pub(crate) mod grid;
 use crate::{
     builder::PlotDescription,
     data::{source::collect_source, GroupDimension},

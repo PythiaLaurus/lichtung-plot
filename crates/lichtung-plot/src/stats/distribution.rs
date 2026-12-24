@@ -373,6 +373,19 @@ pub(crate) fn representable_grid(
     }
     let mut grid = Vec::new();
     crate::data::source::reserve_source(&mut grid, count)?;
+    append_grid(&mut grid, range, count)?;
+    Ok(grid)
+}
+
+/// Append a finite increasing subinterval to a preallocated grid. Adjacent
+/// intervals can share their endpoint, and rounded interior nodes may coincide.
+pub(crate) fn append_grid(
+    grid: &mut Vec<f64>,
+    range: (f64, f64),
+    count: usize,
+) -> Result<(), crate::Error> {
+    debug_assert!(count >= 2 && range.0 < range.1);
+    debug_assert!(grid.last().is_none_or(|x| *x <= range.0));
     for index in 0..count - 1 {
         if index.is_multiple_of(64) {
             crate::operation::checkpoint()?;
@@ -385,7 +398,7 @@ pub(crate) fn representable_grid(
     }
     crate::operation::check()?;
     grid.push(range.1);
-    Ok(grid)
+    Ok(())
 }
 
 pub(crate) fn tukey_fences(q1: f64, q3: f64) -> Result<(f64, f64), crate::Error> {

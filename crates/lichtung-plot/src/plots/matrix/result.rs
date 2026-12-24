@@ -142,6 +142,7 @@ fn prepare_result(
             .map(crate::CategoryValues::original_name),
     )?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
+    let grid = super::matrix_density_grid(chart, &groups, 0, range.domain, name)?;
     let mut groups = if let Some(selected) = selected {
         let mut retained = Vec::new();
         for group in groups {
@@ -161,8 +162,7 @@ fn prepare_result(
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let (density, _) =
-        super::prepare_density(chart, &mut groups, 0, name, range.domain, count, units)?;
+    let (density, _) = super::prepare_density(chart, &mut groups, 0, name, grid, count, units)?;
     diagonal_results(chart, owner, &groups, column, 0, &density)
 }
 

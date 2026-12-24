@@ -161,7 +161,7 @@ impl Coverage {
                 .width
                 .map(|width| (groups[i].sample.values.as_slice(), width))
         });
-        super::grid::shared_grid(groups, lo, hi, policy.kernel)
+        crate::plots::kde::grid::shared_grid(groups, lo, hi, policy.kernel)
     }
 }
 

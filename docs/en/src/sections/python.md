@@ -235,7 +235,12 @@ identifies the kernel as `Kernel.FUNCTION`.
 The same three settings apply to `violin`, `raincloud`, `histogram`,
 `matrix` and `marginal`. For example,
 `histogram(samples=[1., 2., 4.], kernel=k, bandwidth=1.).stat("density").composite("kde_and_rug")`
-fits a triangular density on the histogram grid. For categorical samples
+fits a triangular density on the histogram grid. Automatic grids keep
+nominal nodes when they leave at least four intervals per fitted bandwidth;
+otherwise they add nodes near the samples for each bandwidth, preserve exact
+distinct endpoints, and skip a gap only when the kernel has fallen to zero at
+both ends. If the grid cannot provide that resolution within 2,048 nodes, or
+the support cannot be represented, preparation fails. For categorical samples
 the bandwidth function can read `g.category` and `g.series`. Supplied curves
 and replacement panels retain their own values and settings.
 

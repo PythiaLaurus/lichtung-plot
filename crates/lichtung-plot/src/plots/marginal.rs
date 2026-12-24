@@ -40,7 +40,6 @@ use crate::orchestrator::registration::{
 };
 use crate::render::backend::{with_clip, Backend, FillStyle, Point2D};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
-use crate::stats::distribution::representable_grid;
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 #[cfg(test)]
@@ -53,6 +52,7 @@ pub(crate) mod result;
 
 const MARGINAL_KDE_CUT: f64 = 3.0;
 const MARGINAL_KDE_GRID_POINTS: usize = 256;
+const MARGINAL_KDE_REGION_GRID_POINTS: usize = 80;
 const MARGINAL_KDE_VISIBLE_FRACTION: f64 = 0.02;
 const MARGINAL_DATA_MARGIN_FRACTION: f64 = 0.06;
 
@@ -1079,24 +1079,24 @@ pub(crate) fn measure(
                     .into());
             }
             let (grid, densities) = curves.region(side);
-            let point = |coordinate, height| {
+            // The measurement coordinate already uses the panel's spatial
+            // quantum. Project the independent strip amplitude at the same
+            // precision before deciding whether it adds a vertex.
+            let mut polygon = Vec::new();
+            crate::data::source::reserve_source(&mut polygon, grid.len())?;
+            let display = crate::stats::distribution::closed_density(&densities[gi]);
+            for (&coordinate, height) in grid.iter().zip(display) {
                 let amplitude = baseline + height / maximum * fraction * span;
-                if side == 0 {
+                let amplitude = layout::kernel::nearest_spatial_quanta(amplitude)? as f64 / 1024.;
+                let point = if side == 0 {
                     Point2D::new(panel.projection.project(coordinate, 0.).0, amplitude)
                 } else {
                     Point2D::new(amplitude, panel.projection.project(0., coordinate).1)
+                };
+                if polygon.last() != Some(&point) {
+                    polygon.push(point);
                 }
-            };
-            let mut polygon = Vec::new();
-            crate::data::source::reserve_source(&mut polygon, grid.len() + 2)?;
-            polygon.push(point(grid[0], 0.));
-            let display = crate::stats::distribution::closed_density(&densities[gi]);
-            polygon.extend(
-                grid.iter()
-                    .zip(display)
-                    .map(|(&value, density)| point(value, density)),
-            );
-            polygon.push(point(*grid.last().expect("evaluated grid"), 0.));
+            }
             Ok(polygon)
         };
         let mut polygons = [Vec::new(), Vec::new()];
@@ -1393,12 +1393,20 @@ pub(crate) fn finish(
 
 fn region_curves(
     kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     range: (f64, f64),
     side: usize,
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
-    let grid = representable_grid(range, 80)?;
     let channel = if side == 0 { "x" } else { "y" };
+    let grid = super::kde::grid::resolved_grid(
+        groups.iter().map(|group| group.distribution(side)),
+        range.0,
+        range.1,
+        kernel,
+        MARGINAL_KDE_REGION_GRID_POINTS,
+    )
+    .map_err(|error| error.with_prefix(&format!("marginal: {channel} distribution")))?;
     let densities =
         crate::data::source::collect_source(groups.iter().zip(kernels).map(|(group, kernel)| {
             let (samples, bandwidth) = group.distribution(side);
@@ -1419,6 +1427,7 @@ fn region_curves(
 
 fn range_from_groups(
     kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     side: usize,
 ) -> Result<(f64, f64), Error> {
@@ -1428,7 +1437,7 @@ fn range_from_groups(
             .flat_map(|group| group.samples(side).iter().copied()),
         "marginal",
     )?;
-    let range = marginal_display_range(kernels, groups, side, range)?;
+    let range = marginal_display_range(kernels, kernel, groups, side, range)?;
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
         return Err(Error::Data(
@@ -1588,12 +1597,13 @@ fn build_groups(
 
 fn marginal_display_range(
     kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     side: usize,
     data_range: (f64, f64),
 ) -> Result<(f64, f64), Error> {
     let data_display_range = marginal_data_display_range(data_range);
-    let Some(visible_kde_range) = kde_visible_support_range(kernels, groups, side)? else {
+    let Some(visible_kde_range) = kde_visible_support_range(kernels, kernel, groups, side)? else {
         return Ok(data_display_range);
     };
 
@@ -1623,6 +1633,7 @@ fn marginal_data_display_range(data_range: (f64, f64)) -> (f64, f64) {
 
 fn kde_visible_support_range(
     kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     side: usize,
 ) -> Result<Option<(f64, f64)>, Error> {
@@ -1643,7 +1654,15 @@ fn kde_visible_support_range(
         support_low = support_low.min(lower);
         support_high = support_high.max(upper);
     }
-    let grid = representable_grid((support_low, support_high), MARGINAL_KDE_GRID_POINTS)?;
+    let channel = if side == 0 { "x" } else { "y" };
+    let grid = super::kde::grid::resolved_grid(
+        groups.iter().map(|group| group.distribution(side)),
+        support_low,
+        support_high,
+        kernel,
+        MARGINAL_KDE_GRID_POINTS,
+    )
+    .map_err(|error| error.with_prefix(&format!("marginal: {channel} distribution")))?;
 
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;

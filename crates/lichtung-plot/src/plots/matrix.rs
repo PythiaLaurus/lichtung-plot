@@ -890,8 +890,9 @@ pub(crate) fn prepare_axes(
             )?;
             support.push(Some(units.display_range(raw)?));
             let display = units.display_range(range)?;
+            let grid = matrix_density_grid(chart, &groups, index, range, column)?;
             let (density, maximum) =
-                prepare_density(chart, &mut groups, index, column, range, count, units)?;
+                prepare_density(chart, &mut groups, index, column, grid, count, units)?;
             if maximum <= 0.0 {
                 return Err(Error::Data(
                     format!("matrix: column {column:?} produced no positive finite KDE density")
@@ -1674,16 +1675,37 @@ fn convert_groups(
     Ok(())
 }
 
+fn matrix_density_grid(
+    chart: &crate::builder::PlotDescription,
+    groups: &[HueGroup],
+    col_idx: usize,
+    range: (f64, f64),
+    column: &str,
+) -> Result<Vec<f64>, Error> {
+    super::kde::grid::resolved_grid(
+        groups.iter().map(|group| {
+            (
+                group.samples(col_idx),
+                group.bandwidths[col_idx].expect("active Matrix diagonal"),
+            )
+        }),
+        range.0,
+        range.1,
+        chart.density_kernel_spec(),
+        KDE_POINTS,
+    )
+    .map_err(|error| error.with_prefix(&format!("matrix: column {column:?}")))
+}
+
 fn prepare_density(
     chart: &crate::builder::PlotDescription,
     groups: &mut [HueGroup],
     col_idx: usize,
     column: &str,
-    range: (f64, f64),
+    mut grid_pts: Vec<f64>,
     count: usize,
     units: super::kde_units::KdeUnits,
 ) -> Result<(MatrixDensity, f64), Error> {
-    let mut grid_pts = crate::stats::distribution::representable_grid(range, KDE_POINTS)?;
     // The common denominator spans all groups, even if only one group is
     // requested for an independent scientific result.
     let n_total = count as f64;
@@ -1767,7 +1789,7 @@ fn select_diagonal_kde(
     }
     for ((curve, &color), group) in density.curves.iter().zip(group_colors).zip(groups) {
         let mut poly = Vec::new();
-        crate::data::source::reserve_source(&mut poly, KDE_POINTS + 2)?;
+        crate::data::source::reserve_source(&mut poly, density.positions.len() + 2)?;
         poly.push(Point2D::new(x0, y0));
         for (i, (&x, d)) in density
             .positions

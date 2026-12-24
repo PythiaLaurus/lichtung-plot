@@ -829,7 +829,14 @@ fn prepare_density_curve(
                 .estimate(sample, weights, rows.iter().copied())
                 .map_err(|error| error.with_prefix("histogram KDE"))?;
             actual_bandwidth = Some(bandwidth);
-            let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
+            let grid = super::kde::grid::resolved_grid(
+                std::iter::once((sample, bandwidth)),
+                x_range.0,
+                x_range.1,
+                chart.density_kernel_spec(),
+                KDE_GRID_POINTS,
+            )
+            .map_err(|error| error.with_prefix("histogram KDE"))?;
             let densities = crate::stats::distribution::probability::Distribution {
                 weights,
                 share,

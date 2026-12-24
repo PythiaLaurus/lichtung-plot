@@ -454,8 +454,18 @@ pub(crate) fn prepare(
         support_range.0.min(data_y_min.next_down()),
         support_range.1.max(data_y_max.next_up()),
     );
-    let mut grid = crate::stats::distribution::representable_grid(support_range, 64)
-        .map_err(|error| error.with_prefix(family))?;
+    let grid_groups = extent_groups
+        .iter()
+        .zip(&widths)
+        .map(|(values, &bandwidth)| (values.as_slice(), bandwidth));
+    let mut grid = super::kde::grid::resolved_grid(
+        grid_groups,
+        support_range.0,
+        support_range.1,
+        chart.density_kernel_spec(),
+        64,
+    )
+    .map_err(|error| error.with_prefix(family))?;
     let kernels = crate::data::source::collect_source(sample.groups.iter().map(|group| {
         crate::stats::distribution::Evaluator::prepare(chart.density_kernel_spec())
             .map_err(|e| e.with_prefix(&format!("{family}: group {:?}", group.label)))
@@ -478,7 +488,11 @@ pub(crate) fn prepare(
                 })
             },
         ))?;
-    complete_density_grid(&kernels, &extent_groups, &mut grid, &mut densities)?;
+    if densities.iter().any(|density| density.maximum <= 0.0) {
+        return Err(Error::Data(
+            "categorical density cannot represent a positive interior width".into(),
+        ));
+    }
     if let Some(units) = measure.as_deref() {
         for density in &mut densities {
             let stat = &mut density.summary;
@@ -527,54 +541,6 @@ fn interior_peak(densities: &[f64]) -> f64 {
         .iter()
         .copied()
         .fold(0.0_f64, f64::max)
-}
-
-/// Preserve the shared nominal grid. If the common support is much wider than
-/// one group's bandwidth, evaluate additional actual observation coordinates
-/// for groups whose interior samples all rounded to zero. No density value or
-/// display divisor is invented, and the nodes already evaluated are reused.
-fn complete_density_grid(
-    kernels: &[crate::stats::distribution::Evaluator],
-    groups: &[Vec<f64>],
-    grid: &mut Vec<f64>,
-    densities: &mut [ViolinDensity],
-) -> Result<(), Error> {
-    let mut extra = crate::data::source::collect_source(
-        groups
-            .iter()
-            .zip(densities.iter())
-            .filter(|(_, density)| density.maximum <= 0.0)
-            .map(|(values, _)| Ok(values[0])),
-    )?;
-    let locate = |points: &[f64], value: f64| {
-        points.binary_search_by(|point| point.partial_cmp(&value).expect("finite KDE coordinate"))
-    };
-    crate::data::source::sort_numeric_source(&mut extra)?;
-    extra.dedup_by(|left, right| f64::partial_cmp(left, right) == Some(std::cmp::Ordering::Equal));
-    extra.retain(|&point| locate(grid, point).is_err());
-    if !extra.is_empty() {
-        let mut merged =
-            crate::data::source::collect_source(grid.iter().chain(&extra).copied().map(Ok))?;
-        crate::data::source::sort_numeric_source(&mut merged)?;
-        for ((values, density), kernel) in groups.iter().zip(densities.iter_mut()).zip(kernels) {
-            let added = evaluate_fitted(kernel, values, &extra, density.bandwidth)?;
-            density.densities = crate::data::source::collect_source(merged.iter().map(|&point| {
-                Ok(if let Ok(index) = locate(grid, point) {
-                    density.densities[index]
-                } else {
-                    added[locate(&extra, point).expect("actual new KDE node")]
-                })
-            }))?;
-            density.maximum = interior_peak(&density.densities);
-        }
-        *grid = merged;
-    }
-    if densities.iter().any(|density| density.maximum <= 0.0) {
-        return Err(Error::Data(
-            "categorical density cannot represent a positive interior width".into(),
-        ));
-    }
-    Ok(())
 }
 
 pub(crate) fn measure_marks(

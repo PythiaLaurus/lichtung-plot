@@ -117,7 +117,10 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 
 样本 Violin 和 Raincloud、Histogram 内部 KDE、Matrix 和 Marginal 原生密度
 也提供 `.kernel(...)`、`.bandwidth(...)` 与 `.adjust(...)`。带宽回调按
-各变量的原单位接收样本。
+各变量的原单位接收样本。自动网格在常规节点对每个拟合带宽仍提供至少
+四个区间时保留这些节点；否则在样本附近按带宽加密网格，保留精确端点，
+并只在空隙两端的核值均已降为零时跳过空隙。若网格在 2,048 个节点内仍无法
+提供该分辨率，或支撑无法表示，准备会失败。
 
 用 `.kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))`
 传入自定义三角核。`get_kernel()` 借用原声明。
