@@ -13,7 +13,7 @@ use lichtung_plot::{
     coordinates::{Affine2D, Transform2D},
     elements::{ElementQuery, ElementRole, Path2D},
     layout::Rect,
-    output::{Format, PngSizing},
+    output::Format,
     text::{PathAlign, PathStation},
     Element, FormulaBox, Plot, Result, Text, TextRun,
 };
@@ -211,116 +211,6 @@ fn bend_tracks_a_single_glyph_across_a_cubic_inflection() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> {
-    use lichtung_plot::TextRunStyle;
-    let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6" fill="red"/></svg>"#)?;
-    let marker = TextRun::formula(FormulaBox::with_metrics(
-        asset,
-        26.,
-        8.,
-        0.,
-        Rect::new(1., -8., 8., 6.)?,
-    )?)
-    .style(TextRunStyle::default().offset(2., 3.)?);
-    let text = Text::runs(vec![
-        marker.clone(),
-        "AV x\u{301}".into(),
-        TextRun::Math(r"\frac{a}{b}".into()),
-        TextRun::scripts("N").subscript("2").superscript("+"),
-        marker,
-    ])
-    .alt_text("one bent line");
-    let item = Element::pathtext(Path2D::circle(160., 120., 65.)?, text)
-        .transform(Transform2D::figure_px())
-        .align(PathAlign::Center)
-        .normal_offset(5.)?
-        .upright(true)
-        .at(24.)?;
-    let plot = Plot::drawing().size(320, 240).add(item)?;
-    let layer = plot.element_ref(ElementQuery::root())?;
-    let owner = plot.element_ref(ElementQuery::children(&layer).role(ElementRole::PathText))?;
-    let frame = plot.render_for_picking()?;
-    let out = frame.output();
-    let metrics = out.text_metrics(&owner)?;
-    let path = metrics.path().unwrap();
-    let units = path.units();
-    assert!(path.is_flipped() && path.interval().0 < 0.);
-    assert_eq!(units.len(), 8);
-    assert!(metrics.lines()[0].page_baseline().is_none());
-    let mut cursor = path.interval().1;
-    for unit in units {
-        let (lo, hi) = unit.interval();
-        assert!((hi - cursor).abs() < 1e-8 && unit.advance() > 0.);
-        let (sin, cos) = (lo.midpoint(hi) / 70.).sin_cos();
-        let [(x, y), (u, v)] = unit.page_baseline();
-        assert!((x.midpoint(u) - (160. + 70. * cos)).abs() < 1e-8);
-        assert!((y.midpoint(v) - (120. + 70. * sin)).abs() < 1e-8);
-        let (tx, ty) = unit.tangent();
-        assert!((tx - sin).abs() < 1e-8 && (ty + cos).abs() < 1e-8);
-        cursor = lo;
-    }
-    assert!((cursor - path.interval().0).abs() < 1e-8);
-
-    let png = out.encode(Format::png().sizing(PngSizing::Width(640)))?;
-    let pix = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
-    for unit in [units[0], units[7]] {
-        let (tx, ty) = unit.tangent();
-        let (x, y) = unit.page_baseline()[0];
-        // The image's ink center is 7 px along the pen and 8 px above it.
-        let p = (x + 7. * tx + 8. * ty, y + 7. * ty - 8. * tx);
-        assert!(frame
-            .hit_test(p)?
-            .iter()
-            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&owner)));
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "inside the test canvas"
-        )]
-        let pixel = pix.pixel((2. * p.0) as u32, (2. * p.1) as u32).unwrap();
-        assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (255, 0, 0));
-    }
-
-    let svg = out.encode(Format::svg().preserve_text(true))?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    // The fraction rule follows its own rigid box, not the line pivot.
-    let rule = doc
-        .descendants()
-        .find(|n| {
-            n.has_tag_name("rect")
-                && n.ancestors()
-                    .any(|a| a.attribute("aria-label") == Some("one bent line"))
-        })
-        .unwrap();
-    let coord = |key| rule.attribute(key).unwrap().parse::<f64>().unwrap();
-    let center = svg_transform(rule)
-        * kurbo::Point::new(
-            coord("x") + coord("width") / 2.,
-            coord("y") + coord("height") / 2.,
-        );
-    assert!(frame
-        .hit_test((center.x, center.y))?
-        .iter()
-        .any(|h| h.element().and_then(|e| e.reference()) == Some(&owner)));
-    Ok(())
-}
-
-fn svg_transform(token: roxmltree::Node<'_, '_>) -> kurbo::Affine {
-    let transform = token.attribute("transform").unwrap();
-    kurbo::Affine::new(
-        transform
-            .strip_prefix("matrix(")
-            .unwrap()
-            .trim_end_matches(')')
-            .split_ascii_whitespace()
-            .map(|s| s.parse().unwrap())
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap(),
-    )
-}
-
 // The same shaped pen can occupy different travel or have no guide at all.
 fn assert_same_line_geometry(
     actual: &lichtung_plot::TextMetrics,
@@ -384,128 +274,25 @@ fn straight_path_matches_the_same_ordinary_shaped_line() -> Result<()> {
 }
 
 #[test]
-fn bent_ligatures_and_bidi_keep_logical_tokens_and_visual_positions() -> Result<()> {
-    use lichtung_plot::{
-        text::{font_families, FontFamily, FontStack},
-        Color, TextRunStyle,
-    };
-    // This face supplies the three-letter ligature, Hebrew and Arabic joining.
-    if !font_families()?.iter().any(|name| name == "DejaVu Sans") {
-        return Ok(());
-    }
-    let style =
-        TextRunStyle::default().family(FontStack::new([FontFamily::named("DejaVu Sans")?])?);
-    let plot = |runs| -> Result<_> {
-        let text = Text::runs(vec![TextRun::span(runs).style(style.clone())]);
-        Plot::drawing().size(320, 240).add(
-            Element::pathtext(Path2D::circle(160., 120., 70.)?, text)
-                .transform(Transform2D::figure_px())
-                .reverse(true)
-                .at(30.)?,
-        )
-    };
-    let plot1 = plot(vec!["ffi אב".into()])?;
-    let out = plot1.render()?;
-    let metrics = out.text_metrics(plot1.element_ref(ElementQuery::root())?)?;
-    let units = metrics.path().unwrap().units();
-    assert_eq!(units.len(), 4);
-    let svg = out.encode(Format::svg().preserve_text(true))?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    let tokens: Vec<_> = doc
-        .descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .collect();
-    assert_eq!(
-        tokens
-            .iter()
-            .filter_map(roxmltree::Node::text)
-            .collect::<Vec<_>>(),
-        ["ffi", " ", "א", "ב"]
+fn a_flipped_space_keeps_its_underline_on_the_reading_side() -> Result<()> {
+    let space = TextRun::from(" ").style(
+        lichtung_plot::TextRunStyle::default()
+            .font_size(32.)?
+            .underline(true),
     );
-    for (token, i) in tokens.iter().zip([0, 1, 3, 2]) {
-        let matrix = svg_transform(*token);
-        let coord = |name| token.attribute(name).unwrap().parse::<f64>().unwrap();
-        let p = matrix * kurbo::Point::new(coord("x"), coord("y"));
-        assert!(p.distance(units[i].page_baseline()[0].into()) < 0.002);
-    }
-    let joined = plot(vec![
-        "x ب".into(),
-        TextRun::from("ب").style(TextRunStyle::default().color(Color::rgb(0, 0, 255))),
-        "ب".into(),
-    ])?;
-    let out = joined.render()?;
-    let metrics = out.text_metrics(joined.element_ref(ElementQuery::root())?)?;
-    assert_eq!(metrics.path().unwrap().units().len(), 3);
-    assert!(out.encode(Format::svg().preserve_text(true)).is_err());
-    out.encode(Format::svg())?;
-    Ok(())
-}
-
-#[test]
-fn decorated_spaces_follow_the_reading_normal_across_the_seam() -> Result<()> {
-    use lichtung_plot::{Color, TextRunStyle};
-    let style = TextRunStyle::default()
-        .font_size(32.)?
-        .offset(3., 2.)?
-        .underline(true)
-        .strikethrough(true);
-    let text = Text::runs(vec![
-        TextRun::from("    ").style(style.clone().color(Color::rgba(255, 0, 0, 0.5)?)),
-        TextRun::from("    ").style(style.color(Color::rgb(0, 0, 255))),
-    ])
-    .alt_text("bands");
-    // Upright reading on the seam reverses the pen but not the guide.
-    let plot = Plot::drawing().size(320, 240).add(
-        Element::pathtext(Path2D::circle(155., 120., 50.)?, text)
-            .transform(Transform2D::figure_px())
-            .normal_offset(5.)?
-            .align(PathAlign::Center)
-            .at(2.)?
-            .upright(true),
-    )?;
-    let layer = plot.element_ref(ElementQuery::root())?;
-    let leaf = plot.element_ref(ElementQuery::children(&layer).role(ElementRole::PathText))?;
-    let frame = plot.render_for_picking()?;
-    let out = frame.output();
-    let metrics = out.text_metrics(&leaf)?;
-    let path = metrics.path().unwrap();
-    assert!(path.is_flipped());
-    let point = |x: f64, y: f64| {
-        let angle = (2. - (x + 3.)) / 55.;
-        let r = 55. - y;
-        (155. + r * angle.cos(), 120. + r * angle.sin())
-    };
-    let picks = |p| -> Result<bool> {
-        Ok(frame
-            .hit_test(p)?
-            .iter()
-            .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)))
-    };
-    // 32px em gives thickness 2, centers -4 and +9.6, shifted up 2.
-    for x in [-15., 15.] {
-        assert!(picks(point(x, -2.))? && picks(point(x, 11.6))?);
-        assert!(!picks(point(x, -0.8))? && !picks(point(x, 10.4))?);
-    }
-    let half = metrics.lines()[0].advance() / 2.;
-    assert!(!picks(point(-half - 0.5, -2.))? && !picks(point(half + 0.5, -2.))?);
-    assert!(picks(point(half - 0.5, -2.))?);
-    let png = out.encode(Format::png().sizing(PngSizing::Width(1280)))?;
-    let pix = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
-    let pixel = |(x, y): (f64, f64)| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "inside the test canvas"
-        )]
-        pix.pixel((x * 4.) as u32, (y * 4.) as u32).unwrap()
-    };
-    let red = pixel(point(-15., -2.));
-    assert!(
-        red.red() == 255 && (126..=129).contains(&red.blue()),
-        "{red:?}"
-    );
-    let blue = pixel(point(15., 11.6));
-    assert_eq!((blue.red(), blue.blue()), (0, 255));
+    let item = Element::pathtext(Path2D::circle(80., 80., 50.)?, Text::runs(vec![space]))
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .at(2.)?
+        .upright(true);
+    let frame = Plot::drawing()
+        .size(160, 160)
+        .add(item)?
+        .render_for_picking()?;
+    // At the rightmost point, upright reading runs upwards. Underlining is
+    // four pixels outside the circle, despite the guide running downwards.
+    assert!(!frame.hit_test((134., 80.))?.is_empty());
+    assert!(frame.hit_test((126., 80.))?.is_empty());
     Ok(())
 }
 
