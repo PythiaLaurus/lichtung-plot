@@ -52,7 +52,10 @@ pub(super) fn supplied_geometry(
     }
     let mut permutation = None;
     if position.is_decreasing() {
-        let membership = geometry.membership()?;
+        let membership = geometry.membership(
+            chart.payload.native_scale,
+            chart.source_unit(chart.payload.axis_order.pair([0, 1])[0]),
+        )?;
         let data = std::sync::Arc::make_mut(&mut geometry.data);
         let mut order = collect_source((0..data.density_y.len()).map(Ok))?;
         for rows in membership.groups {

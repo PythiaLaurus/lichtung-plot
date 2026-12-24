@@ -185,6 +185,7 @@ impl<K: kind::TextAnnotation> PlotAdapter<'_, K> {
 forward!(text_annotation(annotation: PlotTextAnnotation) => TextAnnotation);
 forward!(x_category_labels(selection: CategoryLabelSelection) => CategoricalX);
 forward!(y_category_labels(selection: CategoryLabelSelection) => CategoricalY);
+forward!(native_scale(enabled:bool)=>NativeScale);
 forward!(category_order(order: impl Into<CategoryOrder>) => CategoryOrder);
 forward!(x_category_order(order: impl Into<CategoryOrder>) => HeatmapOptions);
 forward!(y_category_order(order: impl Into<CategoryOrder>) => HeatmapOptions);
@@ -561,6 +562,15 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     #[must_use]
     pub fn get_floating_axes(&self) -> &[lichtung_plot::coordinates::FloatingAxis] {
         self.plot.get_floating_axes()
+    }
+
+    /// Whether groups use the declared numeric or temporal positions.
+    #[must_use]
+    pub fn get_native_scale(&self) -> bool
+    where
+        K: kind::NativeScale,
+    {
+        self.plot.get_native_scale()
     }
 
     /// Forward native `get_x_scale` inspection.

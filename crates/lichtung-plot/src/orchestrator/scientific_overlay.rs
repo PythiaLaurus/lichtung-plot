@@ -1749,9 +1749,11 @@ fn measure_registered_marks(
             let PreparedFamily::Beeswarm(ref prepared) = registered.family else {
                 return Err(Error::Render("Beeswarm overlay preparation missing".into()).into());
             };
+            let positioned = registered.axes.mark_projection(projection);
+            let projection = positioned.as_ref().unwrap_or(projection);
             let levels = &registered
                 .axes
-                .categories(1)
+                .groups(1)
                 .ok_or_else(|| Error::Render("Beeswarm overlay categories missing".into()))?
                 .raw;
             crate::plots::beeswarm::measure_overlay_marks(

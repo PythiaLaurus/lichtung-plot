@@ -24,12 +24,6 @@ fn require_fields(
     Ok(())
 }
 
-fn transposable(kind: PlotKind) -> bool {
-    kind != PlotKind::Marginal
-        && Capability::NumericX.admits(kind)
-        && Capability::NumericY.admits(kind)
-}
-
 const INCOMPATIBLE_AXES: &[&str] = &[
     "facet",
     "secondary_axes",
@@ -46,7 +40,7 @@ pub(super) fn read_row_slots(
         return Ok(None);
     };
     let input = fields.get("input").and_then(Item::as_table_like);
-    if !transposable(kind)
+    if !AxisOrder::supports_transposition(kind)
         || fields.contains_key("facet")
         || !input.is_some_and(|i| i.contains_key("xy") || i.contains_key("samples"))
     {
@@ -63,7 +57,7 @@ pub(super) fn read_row_slots(
 pub(super) fn projection_schema() -> serde_json::Value {
     let kinds = crate::recipe::figure::FAMILIES
         .iter()
-        .filter_map(|(kind, name)| transposable(*kind).then_some(*name))
+        .filter_map(|(kind, name)| AxisOrder::supports_transposition(*kind).then_some(*name))
         .collect::<Vec<_>>();
     let numeric = serde_json::json!({"properties":{
         "x_type":{"const":"numeric"}, "y_type":{"const":"numeric"}
@@ -172,7 +166,7 @@ pub(super) fn read_axis_order(
     let order =
         AxisOrder::decode(item, None).map_err(|e| e.with_prefix(&format!("{path}.axis_order")))?;
     if order == AxisOrder::Transposed
-        && (!transposable(kind)
+        && (!AxisOrder::supports_transposition(kind)
             || !coordinates.is_cartesian()
             || fields
                 .get("input")
@@ -239,6 +233,7 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             &["significance_mark_style", "significance"],
         ),
         (Cap::Guides, &["guides"]),
+        (Cap::NativeScale, &["native_scale"]),
         (Cap::CategoryOrder, &["category_order"]),
         (Cap::SignedBars, &["color_by_sign"]),
         (Cap::ZeroLine, &["zero_line"]),

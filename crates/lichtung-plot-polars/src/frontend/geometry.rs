@@ -6,7 +6,7 @@ use super::PlotAdapter;
 use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::{
-    binding::{CategoryInput, NumericInput},
+    binding::{AxisInput, CategoryInput, NumericInput},
     kind,
     plots::{
         HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde, RaincloudGeometry,
@@ -177,21 +177,21 @@ impl<'source> PlotAdapter<'source, kind::Histogram> {
 }
 
 columnar_geometry!(Raincloud, geometry, geometry_from_data, raincloud_geometry,
-(category: CategoryInput => bind_category, q1: NumericInput => bind_numeric,
+(category: AxisInput => bind_axis, q1: NumericInput => bind_numeric,
     median: NumericInput => bind_numeric, q3: NumericInput => bind_numeric),
-((density_source => density_category: CategoryInput => bind_category,
+((density_source => density_category: AxisInput => bind_axis,
     density_y: NumericInput => bind_numeric, normalized_width: NumericInput => bind_numeric),
- (points_source => point_category: CategoryInput => bind_category,
+ (points_source => point_category: AxisInput => bind_axis,
     point_y: NumericInput => bind_numeric, normalized_strip: NumericInput => bind_numeric)),
 (category_dimension, value_dimension), Some(point_y.len()),
 Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry::new(category_dimension, value_dimension, category, q1, median, q3, density_category, density_y, normalized_width, point_category, point_y, normalized_strip))));
 
 columnar_geometry!(Raincloud, geometry_with_hue, geometry_with_hue_from_data, hued_raincloud_geometry,
-(category: CategoryInput => bind_category, hue: CategoryInput => bind_category,
+(category: AxisInput => bind_axis, hue: CategoryInput => bind_category,
     q1: NumericInput => bind_numeric, median: NumericInput => bind_numeric, q3: NumericInput => bind_numeric),
-((density_source => density_category: CategoryInput => bind_category, density_hue: CategoryInput => bind_category,
+((density_source => density_category: AxisInput => bind_axis, density_hue: CategoryInput => bind_category,
     density_y: NumericInput => bind_numeric, normalized_width: NumericInput => bind_numeric),
- (points_source => point_category: CategoryInput => bind_category, point_hue: CategoryInput => bind_category,
+ (points_source => point_category: AxisInput => bind_axis, point_hue: CategoryInput => bind_category,
     point_y: NumericInput => bind_numeric, normalized_strip: NumericInput => bind_numeric)),
 (category_dimension, value_dimension, hue_dimension), Some(point_y.len()),
 Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry::new(category_dimension, value_dimension, category, q1, median, q3, density_category, density_y, normalized_width, point_category, point_y, normalized_strip).with_hue(hue_dimension, hue, density_hue, point_hue))));

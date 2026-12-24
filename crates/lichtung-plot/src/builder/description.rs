@@ -1814,6 +1814,7 @@ pub(crate) struct SharedPayload {
     pub(super) annotation_values: Option<crate::data::CellBinding<AnnotationValues>>,
     pub(crate) estimate_labels: bool,
     pub(super) estimate_label_format: Option<Arc<NumericFormat>>,
+    pub(crate) native_scale: bool,
     pub(super) category_orders: CategoryOrders,
     pub(super) color_by_sign: bool,
     pub(crate) zero_line: bool,
@@ -1998,6 +1999,7 @@ impl PlotDescription {
         dst.group.clone_from(&src.group);
         dst.facet.clone_from(&src.facet);
         dst.panel_themes.clone_from(&src.panel_themes);
+        dst.native_scale = src.native_scale;
         dst.category_orders.clone_from(&src.category_orders);
         dst.labels.clone_from(&src.labels);
         dst.theme.clone_from(&src.theme);
@@ -2251,6 +2253,7 @@ impl PlotDescription {
                 annotation_values: None,
                 estimate_labels: false,
                 estimate_label_format: None,
+                native_scale: false,
                 category_orders: CategoryOrders::default(),
                 color_by_sign: false,
                 zero_line: false,

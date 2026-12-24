@@ -249,7 +249,7 @@ fn capture_distribution(
         // Verify that the constructor-owned category generation belongs to
         // this same declaration even though the mode already implies it.
         context.category(
-            category.groups()?,
+            category.groups(false)?,
             "category",
             &format!("{prefix}.category"),
         )?;

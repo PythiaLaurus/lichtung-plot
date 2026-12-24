@@ -327,6 +327,20 @@ impl DataComponentInfo {
         self.unit.as_deref()
     }
 
+    pub(crate) fn position(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
+        match values {
+            AxisValues::Numeric(values) => Self::numeric(path, values),
+            AxisValues::Category(values) => match values.key_values() {
+                KeyValues::Strings(_) => Self::category(path, values),
+                KeyValues::Raw(keys) => Self::raw_keys(path, &keys, values.field_key()),
+            },
+            AxisValues::Keys(values) => Self::raw_keys(path, values, None),
+            AxisValues::Date(values) => Self::date(path, values),
+            AxisValues::Instant(values) => Self::instant(path, values),
+            AxisValues::Duration(values) => Self::duration(path, values),
+        }
+    }
+
     pub(crate) fn numeric(path: Vec<ComponentPathPart>, values: &NumericValues) -> Self {
         let mut info = Self::vector(
             path,

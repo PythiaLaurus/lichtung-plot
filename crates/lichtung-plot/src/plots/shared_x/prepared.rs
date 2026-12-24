@@ -50,6 +50,23 @@ pub(crate) fn category_metadata_for_source(
     (keys, displays)
 }
 
+fn group_source(levels: Vec<CategoryEntry>, ticks: Vec<AxisTick>) -> PreparedCategorySource {
+    let mut raw = Vec::with_capacity(levels.len());
+    let mut keys = Vec::with_capacity(levels.len());
+    let mut source_displays = Vec::with_capacity(levels.len());
+    for entry in levels {
+        raw.push(entry.raw);
+        keys.push(entry.key);
+        source_displays.push(entry.source_display);
+    }
+    PreparedCategorySource {
+        raw,
+        keys,
+        source_displays,
+        ticks,
+    }
+}
+
 fn take_host_categories(source: PreparedCategorySource) -> Vec<CategoryEntry> {
     source
         .raw
@@ -1463,7 +1480,7 @@ fn reconcile_facet_axis(
                 ));
             }
         }
-        if first.sources()[side].temporal.is_some() {
+        if first.sources()[side].temporal.is_some() && first.sources()[side].positions.is_none() {
             for panel in retained.iter_mut() {
                 let axes = panel.axes.as_mut().expect("prepared facet axes");
                 if axes.sources()[side].base_provenance
@@ -1832,6 +1849,30 @@ fn prepare(
             ))
         }
     };
+    if let Some((_, side)) = chart.native_positions() {
+        let entries = categories[side].take().expect("group positions");
+        let source = &mut prepared_axes.as_mut().expect("grouped axes").sources_mut()[side];
+        let groups = group_source(entries, Vec::new());
+        let positions = super::positions::NativePositions::prepare(
+            chart,
+            side,
+            groups,
+            source.temporal.as_ref(),
+            &specs[side].scale,
+        )?;
+        ranges[side] = if let Some(window) = windows[side] {
+            window
+        } else if specs[side].temporal_window.is_some() {
+            source
+                .temporal
+                .as_ref()
+                .expect("typed temporal window")
+                .display_extent()?
+        } else {
+            positions.extent(chart, source.temporal.as_ref())?
+        };
+        source.positions = Some(Box::new(positions));
+    }
     let ReferenceAxisConfig {
         members,
         linked,
@@ -1844,7 +1885,9 @@ fn prepare(
     // display seed of this panel or of another member of its range group.
     if explicit_training {
         for (side, input) in inputs.iter().enumerate() {
-            if !input.spec.scale.is_nonlinear() {
+            if !input.spec.scale.is_nonlinear()
+                || chart.native_positions().is_some_and(|(_, i)| i == side)
+            {
                 continue;
             }
             if let Some(extent) = family.and_then(|marks| marks.statistical_extent(side)) {
@@ -2027,20 +2070,7 @@ fn prepare(
                 );
             let retained =
                 crate::layout::panel::category_ticks(display, is_drawing, reverse, AxisTick::new)?;
-            let mut raw = Vec::with_capacity(levels.len());
-            let mut keys = Vec::with_capacity(levels.len());
-            let mut source_displays = Vec::with_capacity(levels.len());
-            for entry in levels {
-                raw.push(entry.raw);
-                keys.push(entry.key);
-                source_displays.push(entry.source_display);
-            }
-            prepared_categories[side] = Some(PreparedCategorySource {
-                raw,
-                keys,
-                source_displays,
-                ticks: retained,
-            });
+            prepared_categories[side] = Some(group_source(levels, retained));
         }
         let spec = &specs[side];
         if let Some(exact) = &spec.exact_ticks {
@@ -2081,6 +2111,7 @@ fn prepare(
                 base_seed: None,
                 base_provenance: provenance[side],
                 categories: None,
+                positions: None,
                 temporal: temporal_axes[side].cloned(),
                 label: std::sync::OnceLock::new(),
             }),
@@ -2097,7 +2128,9 @@ fn prepare(
                 AxisScale::Linear
             })
         };
-        source.range_policy = if categories.is_some() {
+        source.range_policy = if source.positions.is_some() {
+            crate::layout::RangePolicy::ContinuousMargin
+        } else if categories.is_some() {
             crate::layout::RangePolicy::CategorySlots
         } else {
             policies[side]

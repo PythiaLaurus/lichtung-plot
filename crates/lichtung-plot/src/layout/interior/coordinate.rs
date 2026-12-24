@@ -423,7 +423,7 @@ impl InteriorRoute {
                     | OneCategoricalAxis::HorizontalBar
                     | OneCategoricalAxis::StackedHorizontalBar => 1,
                 };
-                inputs.categories(category_side).is_some()
+                inputs.groups(category_side).is_some()
                     && inputs.categories(1 - category_side).is_none()
                     && (!inputs.logarithmic()
                         || (family == OneCategoricalAxis::Forest && inputs.categories(0).is_none()))

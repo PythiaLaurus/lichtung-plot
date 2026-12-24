@@ -77,7 +77,7 @@ pub(crate) fn intrinsic_body_minimum(
     let x_levels = &registered
         .expect("prepared Boxplot occurrence")
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared distribution categories")
         .raw;
     if x_levels.is_empty() || prepared.stats.len() != sample.groups.len() {
@@ -368,7 +368,7 @@ pub(crate) fn measure_marks(
     let x_levels = &context
         .registered
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared distribution categories")
         .raw;
     let group_levels = &sample.group_levels;
@@ -480,8 +480,13 @@ pub(crate) fn measure_marks(
 
         let x_center_data =
             crate::plots::distribution_sample::center(&sample.groups[i], group_levels.len());
-        let (xc, _) = proj.project(x_center_data, 0.0);
-        let box_w_px = (proj.project(box_w_data, 0.0).0 - proj.project(0.0, 0.0).0).abs();
+        let proj = proj.for_mark_slot(group.x_index);
+        let (xc, _) = proj.try_project(x_center_data, stat.median)?;
+        let x_edge = |sign: f64| {
+            proj.try_project(x_center_data + sign * box_w_data / 2., stat.median)
+                .map(|p| p.0)
+        };
+        let box_w_px = (x_edge(1.)? - x_edge(-1.)?).abs();
         let (_, y_lo) = proj.project(x_center_data, stat.lo_whisker);
         let (_, y_q1) = proj.project(x_center_data, stat.q1);
         let (_, y_med) = proj.project(x_center_data, stat.median);
@@ -617,6 +622,7 @@ pub(crate) fn measure_marks(
     }
     if overlay.is_visible() {
         for group in &sample.groups {
+            let proj = proj.for_mark_slot(group.x_index);
             let center = crate::plots::distribution_sample::center(group, group_levels.len());
             let points = crate::data::source::collect_source(group.observations.iter().map(
                 |observation| {

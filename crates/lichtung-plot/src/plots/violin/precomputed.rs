@@ -21,6 +21,7 @@ pub(crate) struct PreparedRaincloud {
     pub(super) density_slots: Option<Vec<usize>>,
     pub(crate) range: (f64, f64),
     groups: Vec<PreparedRaincloudGroup>,
+    series_count: usize,
 }
 
 pub(crate) fn intrinsic_body_minimum(
@@ -40,7 +41,7 @@ pub(crate) fn intrinsic_body_minimum(
     let categories = &registered
         .expect("prepared supplied Raincloud occurrence")
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared distribution categories")
         .raw;
     if prepared.groups.is_empty() || prepared.groups.len() != categories.len() {
@@ -49,7 +50,7 @@ pub(crate) fn intrinsic_body_minimum(
         ));
     }
 
-    let width = 0.8_f64;
+    let width = super::group_width(prepared.series_count);
     let cloud_style = theme
         .marks
         .get_fills()
@@ -240,6 +241,7 @@ pub(crate) fn guide_entries(
 
 #[derive(Debug)]
 struct PreparedRaincloudGroup {
+    series: usize,
     category: String,
     hue: Option<String>,
     density: Vec<(f64, f64)>,
@@ -257,7 +259,11 @@ pub(crate) fn prepare(
 ) -> Result<(PreparedRaincloud, Vec<String>, Vec<String>), Error> {
     let (geometry, density_slots) = super::measure::supplied_geometry(chart)?;
     let input = &geometry;
-    let membership = input.membership()?;
+    let membership = input.membership(
+        chart.payload.native_scale,
+        chart.source_unit(chart.payload.axis_order.pair([0, 1])[0]),
+    )?;
+    let category_values = input.data.category.groups(chart.payload.native_scale)?;
     let range = membership.range;
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let mut fields = Vec::new();
@@ -277,7 +283,7 @@ pub(crate) fn prepare(
     let categories =
         crate::data::source::collect_source((0..input.data.category.len()).map(|row| {
             crate::data::source::copy_source_string(category_value(
-                &input.data.category,
+                category_values,
                 row,
                 "raincloud category",
             )?)
@@ -293,12 +299,17 @@ pub(crate) fn prepare(
                     .as_ref()
                     .map(|hue| category_value(hue, row, "raincloud hue"))
                     .transpose()?;
-                if let Some(hue) = hue {
-                    if !hues.iter().any(|level| level == hue) {
+                let series = if let Some(hue) = hue {
+                    if let Some(index) = hues.iter().position(|level| level == hue) {
+                        index
+                    } else {
                         crate::data::source::reserve_source(&mut hues, 1)?;
                         hues.push(crate::data::source::copy_source_string(hue)?);
+                        hues.len() - 1
                     }
-                }
+                } else {
+                    0
+                };
                 let alphas =
                     crate::data::source::collect_source(rows.points.iter().map(|&slot| {
                         Ok(ObservationAlpha {
@@ -311,9 +322,7 @@ pub(crate) fn prepare(
                 crate::data::source::reserve_source(&mut units, fields.len())?;
                 units.push((
                     fields[0].clone(),
-                    input
-                        .data
-                        .category
+                    category_values
                         .key_at(row)
                         .expect("validated summary category"),
                 ));
@@ -324,6 +333,7 @@ pub(crate) fn prepare(
                     ));
                 }
                 Ok(PreparedRaincloudGroup {
+                    series,
                     alphas,
                     line_alpha: line_alpha.keyed(&units)?,
                     fill_alpha: fill_alpha.keyed(&units)?,
@@ -351,12 +361,20 @@ pub(crate) fn prepare(
                 })
             },
         ))?;
+    // Match sampled series offsets even if each position has only
+    // one observed series and the missing combinations never occur.
+    let series_count = if chart.native_positions().is_some() {
+        hues.len()
+    } else {
+        0
+    };
     Ok((
         PreparedRaincloud {
             geometry,
             density_slots,
             range,
             groups,
+            series_count,
         },
         categories,
         hues,
@@ -387,21 +405,29 @@ pub(super) fn measure_marks(
             false,
         )?;
 
-    let box_width_override = crate::elements::primary_emit::resolve_body_width_override(
-        chart,
-        crate::elements::ElementRole::BoxBody,
-    );
+    let (width, box_half) = super::resolved_widths(chart, input.series_count);
+    let placement = |index, group: &PreparedRaincloudGroup| {
+        let center = crate::plots::distribution_sample::group_center(
+            index,
+            group.series,
+            input.series_count,
+        );
+        CloudSlot {
+            center,
+            width,
+            box_half,
+        }
+    };
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
     for (index, group) in input.groups.iter().enumerate() {
         let color = colors.color(group.hue.as_deref().unwrap_or(&group.category))?;
         let gk = chart.resolve_mark_group_key(group.hue.as_deref(), None, Some(&group.category));
         project_cloud_and_summary(
-            layout,
+            &layout.projection.for_mark_slot(index),
             group,
             gk,
             color,
-            index,
-            box_width_override,
+            placement(index, group),
             theme,
             &mut payload,
         )?;
@@ -410,7 +436,7 @@ pub(super) fn measure_marks(
         let color = colors.color(group.hue.as_deref().unwrap_or(&group.category))?;
         let gk = chart.resolve_mark_group_key(group.hue.as_deref(), None, Some(&group.category));
         project_strip(
-            layout,
+            &layout.projection.for_mark_slot(index),
             group,
             gk,
             &chart.distribution_point_style(
@@ -419,6 +445,7 @@ pub(super) fn measure_marks(
                 color,
             ),
             index,
+            placement(index, group),
             theme,
             &mut payload,
             context.fit_scope(),
@@ -427,47 +454,51 @@ pub(super) fn measure_marks(
     payload.retain(layout, context)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "precomputed raincloud geometry projection carries resolved group key and style"
-)]
+#[derive(Clone, Copy)]
+struct CloudSlot {
+    center: f64,
+    width: f64,
+    box_half: f64,
+}
+
 fn project_cloud_and_summary(
-    layout: &Layout,
+    projection: &crate::layout::Projection,
     prepared: &PreparedRaincloudGroup,
     gk: Option<crate::data::GroupKey>,
     color: (u8, u8, u8),
-    index: usize,
-    box_width_override: Option<f64>,
+    slot: CloudSlot,
     theme: &crate::text::TextRequestContext<'_, '_>,
     payload: &mut DistributionPayload,
 ) -> Result<(), Error> {
     let group = prepared;
-    let center = index as f64 + 0.5;
-    let width = 0.8;
+    let CloudSlot {
+        center,
+        width,
+        box_half,
+    } = slot;
     let baseline = center - width * 0.10;
     let mut cloud = Vec::new();
     let mut left = baseline;
-    let mut projected_left = f64::INFINITY;
     crate::data::source::reserve_source(&mut cloud, group.density.len() + 2)?;
     for point in &group.density {
         let offset = point.1 * width * 0.40;
-        let (x, y) = layout.projection.project(baseline - offset, point.0);
+        let (x, y) = projection.project(baseline - offset, point.0);
         left = left.min(baseline - offset);
-        projected_left = projected_left.min(x);
         cloud.push(Point2D::new(x, y));
     }
     let support_low = group.density[0].0;
     let support_high = group.density[group.density.len() - 1].0;
-    let (baseline_high_x, baseline_high_y) = layout.projection.project(baseline, support_high);
-    let (baseline_low_x, baseline_low_y) = layout.projection.project(baseline, support_low);
-    layout.projection.validate_span(
+    let (baseline_high_x, baseline_high_y) = projection.project(baseline, support_high);
+    let (baseline_low_x, baseline_low_y) = projection.project(baseline, support_low);
+    let (projected_left, _) = projection.project(left, support_low);
+    projection.validate_span(
         crate::layout::AxisSide::Bottom,
         (left, baseline),
         (projected_left, baseline_low_x),
         true,
         "raincloud polygon width",
     )?;
-    layout.projection.validate_span(
+    projection.validate_span(
         crate::layout::AxisSide::Left,
         (support_low, support_high),
         (baseline_low_y, baseline_high_y),
@@ -478,7 +509,7 @@ fn project_cloud_and_summary(
         &mut cloud,
         Point2D::new(baseline_low_x, baseline_low_y),
         Point2D::new(baseline_high_x, baseline_high_y),
-        !layout.projection.has_custom_coordinates(),
+        !projection.has_custom_coordinates(),
     );
     payload.polygon_tagged(
         cloud,
@@ -498,13 +529,12 @@ fn project_cloud_and_summary(
     )?;
 
     let box_center = center + width * 0.02;
-    let box_half_width = box_width_override.map_or(width * 0.08, |w| w * 0.5);
-    let (box_left, _) = layout.projection.project(box_center - box_half_width, 0.0);
-    let (box_right, _) = layout.projection.project(box_center + box_half_width, 0.0);
-    let (_, q1) = layout.projection.project(box_center, group.q1);
-    let (_, q3) = layout.projection.project(box_center, group.q3);
-    let (_, median) = layout.projection.project(box_center, group.median);
-    layout.projection.validate_span(
+    let (box_left, _) = projection.project(box_center - box_half, 0.0);
+    let (box_right, _) = projection.project(box_center + box_half, 0.0);
+    let (_, q1) = projection.project(box_center, group.q1);
+    let (_, q3) = projection.project(box_center, group.q3);
+    let (_, median) = projection.project(box_center, group.median);
+    projection.validate_span(
         crate::layout::AxisSide::Left,
         (group.q1, group.q3),
         (q1, q3),
@@ -555,11 +585,12 @@ fn project_cloud_and_summary(
     reason = "precomputed raincloud strip projection carries resolved group key and style"
 )]
 fn project_strip(
-    layout: &Layout,
+    projection: &crate::layout::Projection,
     prepared: &PreparedRaincloudGroup,
     gk: Option<crate::data::GroupKey>,
     style: &crate::render::backend::PointStyle,
     index: usize,
+    slot: CloudSlot,
     theme: &crate::text::TextRequestContext<'_, '_>,
     payload: &mut DistributionPayload,
 
@@ -567,11 +598,14 @@ fn project_strip(
 ) -> Result<(), crate::layout::fit::PlanError> {
     let group = prepared;
     crate::alpha::marks::require_aligned_points(group.points.len(), prepared.alphas.len())?;
-    let center = index as f64 + 0.5;
-    let width = 0.8;
-    let (box_right, _) = layout.projection.project(center + width * 0.10, 0.0);
-    let (strip_left, _) = layout.projection.project(center + width * 0.24, 0.0);
-    let (strip_right, _) = layout.projection.project(center + width * 0.46, 0.0);
+    let CloudSlot {
+        center,
+        width,
+        box_half,
+    } = slot;
+    let (box_right, _) = projection.project(center + width * 0.02 + box_half, 0.0);
+    let (strip_left, _) = projection.project(center + width * 0.24, 0.0);
+    let (strip_right, _) = projection.project(center + width * 0.46, 0.0);
     let point_ink = crate::alpha::marks::point_ink(
         style,
         group
@@ -581,28 +615,18 @@ fn project_strip(
             .map(|(point, &alpha)| (0.0, point.0, alpha)),
     )?
     .map(|ink| ink.bounds);
-    let point_left = point_ink.map_or(0.0, |ink| (-ink.left).max(0.0));
-    let point_right = point_ink.map_or(0.0, |ink| ink.right.max(0.0));
-    let box_right_ink = crate::render::geometry::rectangular_fill_ink_bounds(
-        &theme
-            .marks
-            .get_fills()
-            .get_bodies()
-            .get_inner_summary()
-            .backend_style(),
-    )?
-    .map_or(0.0, |ink| ink.right.max(0.0));
-    let strip_min = strip_left + point_left;
-    let strip_max = strip_right - point_right;
-    if strip_min - point_left <= box_right + box_right_ink || strip_max < strip_min {
-        return Err(scope.child(crate::layout::AddressRole::CategoricalSeriesSlot, index)?.failure(
-            crate::layout::fit::FitKind::SpecializedGeometry,
-            "raincloud: panel is too narrow to separate the complete observation strip from the IQR box; increase width",
-        ).into());
-    }
+    let (strip_min, strip_max) = super::strip_centers(
+        theme,
+        point_ink,
+        box_right,
+        strip_left,
+        strip_right,
+        scope,
+        index,
+    )?;
     let points = crate::data::source::collect_source(group.points.iter().map(|point| {
         let x = strip_min + point.1 * (strip_max - strip_min);
-        let (_, y) = layout.projection.project(center, point.0);
+        let (_, y) = projection.project(center, point.0);
         Ok(Point2D::new(x, y))
     }))?;
     Ok(payload.scatter_tagged(

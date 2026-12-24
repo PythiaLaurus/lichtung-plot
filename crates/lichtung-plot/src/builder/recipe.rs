@@ -559,6 +559,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::guides::LegendContent>("legend_content"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<HeatmapLayout>("heatmap_layout"),
+    grammar::optional::<bool>("native_scale"),
     grammar::optional::<CategoryOrder>("category_order"),
     grammar::optional::<CategoryOrder>("x_order"),
     grammar::optional::<CategoryOrder>("y_order"),
@@ -924,6 +925,7 @@ impl Blueprint {
         )?;
         let legend_policy = field(fields, "legend", Some(LegendPolicy::Automatic))?;
         let heatmap_layout = field(fields, "heatmap_layout", Some(HeatmapLayout::default()))?;
+        let native_scale = field(fields, "native_scale", Some(false))?;
         let category_order = field(fields, "category_order", Some(CategoryOrder::default()))?;
         let x_order = field(fields, "x_order", Some(CategoryOrder::default()))?;
         let y_order = field(fields, "y_order", Some(CategoryOrder::default()))?;
@@ -1113,6 +1115,7 @@ impl Blueprint {
                 payload.legend_policy = legend_policy;
                 payload.legend_content = legend_content;
                 payload.heatmap_layout = heatmap_layout;
+                payload.native_scale = native_scale;
                 payload.category_orders = super::CategoryOrders {
                     primary: category_order,
                     x: x_order,
@@ -2305,6 +2308,7 @@ impl PlotDescription {
             &payload.heatmap_layout,
             &HeatmapLayout::default(),
         );
+        authored(&mut fields, "native_scale", &payload.native_scale, &false);
         authored(
             &mut fields,
             "category_order",

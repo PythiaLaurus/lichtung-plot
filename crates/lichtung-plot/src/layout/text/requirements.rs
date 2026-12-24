@@ -1891,13 +1891,18 @@ fn automatic_category_labels(
     kind: PlotKind,
     x_axis: bool,
 ) -> Result<Option<Vec<String>>, Error> {
+    if plot
+        .native_positions()
+        .is_some_and(|(_, i)| x_axis == (i == 0))
+    {
+        return Ok(None);
+    }
     if kind == PlotKind::Raincloud && x_axis {
         if let Some(input) = plot.raincloud_geometry_input() {
             return plot
                 .resolve_label_domain(
                     "x-axis categories",
-                    (0..input.data.category.len())
-                        .filter_map(|row| input.data.category.get(row).flatten()),
+                    input.data.category.groups(false)?.iter().flatten(),
                 )
                 .map(Some);
         }

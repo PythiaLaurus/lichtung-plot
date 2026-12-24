@@ -23,6 +23,17 @@ pub(crate) enum AxisOrder {
 }
 
 impl AxisOrder {
+    /// Strip factories can exchange the axes of an XY or univariate
+    /// producer. A continuous grouping axis still owns a family-specific
+    /// orientation and is not an XY producer.
+    pub(crate) fn supports_transposition(kind: PlotKind) -> bool {
+        use crate::kind::Capability;
+        kind != PlotKind::Marginal
+            && !Capability::NativeScale.admits(kind)
+            && Capability::NumericX.admits(kind)
+            && Capability::NumericY.admits(kind)
+    }
+
     /// The permutation is its own inverse (also maps physical windows back to a reducer).
     pub(crate) fn pair<T>(self, [a, b]: [T; 2]) -> [T; 2] {
         match self {
@@ -115,9 +126,10 @@ impl PlotDescription {
         } else {
             plot_axis_domain_kinds(self)
         };
-        if !kinds
-            .iter()
-            .all(|kind| matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any))
+        if !AxisOrder::supports_transposition(self.kind())
+            || !kinds
+                .iter()
+                .all(|kind| matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any))
             || !self.coordinates_spec().is_cartesian()
             || !self.secondary_axes_spec().is_empty()
             || !self.floating_axes_spec().is_empty()

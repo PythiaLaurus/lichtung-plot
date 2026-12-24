@@ -202,6 +202,49 @@ binds `.band(lower, upper)?`; native Line still takes `.band(Bounds)`. There is 
 `band_bounds` compatibility method. Regression's same-name setter remains its
 different native RegressionBand policy.
 
+### Grouping at measured positions
+
+`Bar`, `HorizontalBar`, both stacked bars, `Boxplot`, `Violin`, `Raincloud`,
+`Beeswarm`, `PointInterval` and `Dumbbell` accept `impl Into<AxisValues>` for
+`category`. The adapters use `AxisInput`. The data role retains the bound
+type and source. A wide selector repeats its positions by source row,
+while a captured record vector is already aligned to the expanded records.
+Column-name grouping generates categories.
+
+`native_scale(bool)` controls placement. The default is false. Python's
+constructor keyword and setter change the same declaration; `get_native_scale()`
+reads it even for string data. With the flag off, the ordinary category order
+applies. With it on, numeric values, dates, instants and durations train a
+continuous axis. String and raw category keys keep their categorical semantics.
+Use axis reversal for a continuous axis; reject explicit category reordering.
+Groups compare original positions before display conversion, with signed zeros
+equal and instants compared in UTC. Retain the first representative and the
+original observation values. Group and series keys remain discrete for paint,
+comparisons and supplemental points.
+
+Relative widths use the smallest positive spacing of distinct anchors across
+the declaration's facets, independent of the visible window. On a log axis
+take spacing and relative offsets in transformed coordinates. A singleton
+uses one scale unit, one calendar day, 24 hours for an instant, or one declared
+duration unit (one second when unspecified). Subtract integer timestamps
+before projecting. A fractional day or nanosecond at the edge of a mark is
+geometry; only in-window integer temporal coordinates are eligible as ticks.
+The mark offset applies only to the owning family. Independent coordinates,
+axis ticks and inverse projection use the actual axis. Each mark's two
+edges refer to its own group even at or beyond a full slot width.
+Picking an individual point, endpoint or supplied bar retains its typed
+position before any dodge or jitter. Use the point columns of supplied
+raincloud geometry for strip points. An aggregate does not stand in for
+an individual observation.
+
+Recipes persist `native_scale`. A position column uses `category_type`
+(`category` when omitted, `numeric`, `date`, `instant` or `duration`), with
+`category_cf_time` and `category_duration_unit` following the corresponding
+axis binding rules. This also applies to each supplied raincloud domain and
+the category of a supplemental bar point layer. An entire raincloud result
+binding records the summary position type for measured and temporal axes;
+the replacement result must match that type.
+
 ### Supplied Columnar Distribution Geometry
 
 Histogram `geometry(lower, upper, height, stat)` binds only supplied bins.
@@ -222,8 +265,11 @@ point_category/point_y/normalized_strip, followed by category_dimension/value_di
 domains and a final hue_dimension. The Raincloud `geometry_from_data` /
 `geometry_with_hue_from_data` signatures prefix the summary source and two
 optional independent auxiliary sources. None means direct columns in that domain.
-Every data role uses the ordinary NumericInput/CategoryInput protocol, including
-native per-column values.
+Each domain binds its own position through `AxisInput`, hue through
+`CategoryInput` and remaining columns through `NumericInput`. The native
+`category()`, `density_category()` and `point_category()` accessors return
+`&AxisValues`. Match dependent positions to the summary in its source
+representation, converting compatible units for the join only.
 
 Polars retains `&'source DataFrame` for the main source; ndarray retains
 `impl ArraySource + 'source`. Histogram auxiliary sources are call-local
@@ -233,7 +279,7 @@ No selector falls back to another domain's source. Direct values and selectors
 may be mixed. Each domain is equal-length independently; domains may have
 different lengths. Binding snapshots only used columns and performs structural
 length checks. The core owns scientific completeness, finite/null/support
-validation, raw-string membership and group order. It never joins indexes,
+validation, original-key membership and group order. It never joins indexes,
 fills missing components, sorts child records or compares independently encoded
 dictionary codes. Scientific dimension strings stay distinct from authored
 display titles and raw field identities.
@@ -2588,7 +2634,9 @@ carry their own order. Reading the snapshot or mounting it as an independent
 Moving a strip drawing between Right and either Top or a univariate Matrix
 cell exchanges them once, in either direction. Transposition requires
 one Cartesian pair of numeric primary axes, without secondary or floating
-axes, coordinate grids or a projected window.
+axes, coordinate grids or a projected window. Grouped producers have
+their own orientation even with a continuous grouping axis; a strip
+factory cannot exchange their axes.
 
 For a detached projected `xy` or `samples` Plot, `row_slots = [0, 2, 3]`, for
 example, gathers those distinct zero-based observations in order from the

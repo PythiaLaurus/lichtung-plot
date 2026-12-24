@@ -52,10 +52,7 @@ impl PlotDescription {
                     .into(),
                 ));
             }
-            if self
-                .automatic_axis_category_values(self.kind(), side == 0)
-                .is_some()
-            {
+            if self.categorical_axis(side) {
                 return Err(Error::Data(
                     format!("{axis}: inset source_window cannot address a categorical parent axis")
                         .into(),
@@ -350,6 +347,13 @@ impl PlotDescription {
         &self,
         kind: PlotKind,
     ) -> Result<(), Error> {
+        if self.native_positions().is_some()
+            && !matches!(self.category_order_spec(), CategoryOrder::Observed)
+        {
+            return Err(Error::Data(
+                "category_order cannot reorder native positions; reverse the axis instead".into(),
+            ));
+        }
         if !matches!(self.category_order_spec(), CategoryOrder::Observed)
             && !matches!(
                 kind,
@@ -562,7 +566,7 @@ impl PlotDescription {
         };
         // Grouping must succeed before the optional column lookups used by marks.
         if let Some((positions, _)) = self.input_ref().positions() {
-            positions.groups()?;
+            positions.groups(self.payload.native_scale)?;
         }
         for values in self.aligned_columns()? {
             if values.len() != expected {

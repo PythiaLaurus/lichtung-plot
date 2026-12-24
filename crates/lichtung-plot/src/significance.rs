@@ -103,7 +103,11 @@ pub(crate) fn plan<'a>(
         None,
         &targets,
         y_range,
-        registered.raw_windows()[0].map(|window| window.pair()),
+        registered
+            .axes
+            .categories(0)
+            .and(registered.raw_windows()[0])
+            .map(|window| window.pair()),
         registered.raw_windows()[1].map(|window| window.pair()),
         projection,
         LegendAnnotationConstraint::NoObstacle,
@@ -976,11 +980,11 @@ fn plan_grouped_oriented<'a>(
         Some(&positions),
         &targets,
         numeric_range,
-        if horizontal {
-            registered.raw_windows()[1].map(|window| window.pair())
-        } else {
-            registered.raw_windows()[0].map(|window| window.pair())
-        },
+        registered
+            .axes
+            .categories(usize::from(horizontal))
+            .and(registered.raw_windows()[usize::from(horizontal)])
+            .map(|window| window.pair()),
         if horizontal {
             registered.raw_windows()[0].map(|window| window.pair())
         } else {

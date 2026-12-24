@@ -840,6 +840,11 @@ impl AxisDomainKind {
 
 /// Determine `[x_domain, y_domain]` for any [`PlotDescription`] across all `PlotKind`s.
 pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
+    if let Some((values, side)) = desc.native_positions() {
+        let mut domains = [AxisDomainKind::Numeric, AxisDomainKind::Numeric];
+        domains[side] = AxisDomainKind::from_axis_values(values);
+        return domains;
+    }
     match desc.input_ref() {
         PlotInput::Scatter { x, y }
         | PlotInput::Line { x, y }

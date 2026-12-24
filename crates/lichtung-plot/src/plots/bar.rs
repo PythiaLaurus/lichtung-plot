@@ -39,7 +39,7 @@ pub(crate) fn measure_marks(
     let categories = &context
         .registered
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared Bar categories")
         .raw;
     let (colors, accents) = bar_data::resolved_colors(
@@ -168,7 +168,7 @@ pub(crate) fn measure_marks(
 
     let mut payload = bar_data::BarPayload {
         clip: layout.projection.panel_box(),
-        domain_expansion,
+        domain_expansions: [None, domain_expansion],
         zero: None,
         zero_style: theme
             .marks
@@ -197,7 +197,8 @@ pub(crate) fn measure_marks(
             .unwrap_or(default_width);
         let (color, slot) =
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
-        let polygon = project_bar(&layout.projection, x_center, width, bar)?;
+        let projection = layout.projection.for_mark_slot(bar.category_index);
+        let polygon = project_bar(&projection, x_center, width, bar)?;
         payload.bars.push(bar_data::BarShape {
             observation: bar.observation(chart, data),
             polygon,
@@ -225,9 +226,9 @@ pub(crate) fn measure_marks(
                 .drawn_interval()
                 .map(|(lower, upper)| {
                     project_error_bar(
-                        &layout.projection,
+                        &projection,
                         x_center,
-                        width,
+                        (polygon[2].x - polygon[0].x).abs(),
                         lower,
                         upper,
                         theme
@@ -256,7 +257,10 @@ pub(crate) fn measure_marks(
             mode,
             theme.marks.get_extents().get_categories().group_span(false),
         );
-        let projected = layout.projection.project(x_center, point.value);
+        let projected = layout
+            .projection
+            .for_mark_slot(point.category_index)
+            .project(x_center, point.value);
         payload.points.push(bar_data::BarPointPayload {
             point: Point2D::new(projected.0, projected.1),
             style: point.style.clone(),
@@ -264,10 +268,9 @@ pub(crate) fn measure_marks(
             row_index: point.row_index,
         });
     }
-    payload.domain_expansion = bar_data::automatic_numeric_ink_expansion(
+    payload.domain_expansions = bar_data::automatic_ink_expansions(
         context.registered,
         prepared,
-        categories,
         &payload,
         &layout.projection,
         context.fit_scope(),
@@ -317,7 +320,10 @@ fn place_bar_significance(
 ) -> Result<PlacedText, Error> {
     let gap = attached.appearance.gap_pixels()?;
     let x = attached.center(mark, series_count);
-    let (x, edge_y) = layout.projection.project(x, mark.edge);
+    let (x, edge_y) = layout
+        .projection
+        .for_mark_slot(mark.category_index)
+        .project(x, mark.edge);
     let y = if mark.positive {
         edge_y + gap
     } else {
@@ -365,7 +371,7 @@ fn project_bar(
 fn project_error_bar(
     proj: &Projection,
     x_center: f64,
-    width: f64,
+    breadth_px: f64,
     lower: f64,
     upper: f64,
     cap_ratio: f64,
@@ -379,7 +385,7 @@ fn project_error_bar(
         lower < upper,
         "bar interval",
     )?;
-    let cap_px = (proj.project(width, 0.0).0 - proj.project(0.0, 0.0).0).abs() * cap_ratio;
+    let cap_px = breadth_px * cap_ratio;
     Ok([
         [Point2D::new(x_px, y_top_px), Point2D::new(x_px, y_bot_px)],
         [

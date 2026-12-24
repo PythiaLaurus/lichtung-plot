@@ -1405,6 +1405,14 @@ impl<'src> PlotRegistration<'src> {
             .map(|&index| &self.source.significance_annotations()[index])
     }
 
+    /// Measured group positions participate in the same automatic ink
+    /// clearance as other continuous axes, including exact time windows.
+    pub(crate) fn position_can_expand(&self, side: usize) -> bool {
+        self.axes.sources()[side].positions.is_some()
+            && self.fixed_raw_windows.is_none()
+            && self.axes.axis(self.source, side).can_expand()
+    }
+
     pub(crate) fn raw_windows(&self) -> [Option<&crate::layout::RawWindow>; 2] {
         if let Some([x_window, y_window]) = &self.fixed_raw_windows {
             return [Some(x_window), Some(y_window)];

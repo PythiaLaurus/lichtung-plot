@@ -963,11 +963,17 @@ fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
         PlotInput::Boxplot { category, .. }
         | PlotInput::Violin { category, .. }
         | PlotInput::Bar { category, .. }
-        | PlotInput::HorizontalBar { category, .. } => category.groups().ok(),
+        | PlotInput::HorizontalBar { category, .. } => {
+            category.groups(desc.payload.native_scale).ok()
+        }
         PlotInput::Raincloud { input } => input
             .samples_input()
-            .and_then(|(cat, _)| cat.groups().ok())
-            .or_else(|| input.geometry_input().map(|g| &g.data.category)),
+            .and_then(|(cat, _)| cat.groups(desc.payload.native_scale).ok())
+            .or_else(|| {
+                input
+                    .geometry_input()
+                    .and_then(|g| g.data.category.groups(desc.payload.native_scale).ok())
+            }),
         _ => None,
     };
     [None, category, None]
@@ -4275,7 +4281,7 @@ fn scope_primary_child_data(
 fn extract_interval_layer(
     mut l: AuthoredLayer,
     role: ElementRole,
-    category: &CategoryValues,
+    category: crate::data::AxisValues,
     estimate: &crate::NumericValues,
     bounds: &crate::data::Bounds,
     hue: Option<CategoryValues>,
@@ -4283,13 +4289,13 @@ fn extract_interval_layer(
     l.hue = hue;
     if role == ElementRole::Point {
         l.x = Some(estimate.clone().into());
-        l.y = Some(category.clone().into());
+        l.y = Some(category);
         (Element::point(), l)
     } else {
         l.x0 = Some(bounds.lower().clone().into());
         l.x1 = Some(bounds.upper().clone().into());
-        l.y0 = Some(category.clone().into());
-        l.y1 = Some(category.clone().into());
+        l.y0 = Some(category.clone());
+        l.y1 = Some(category);
         (Element::segment_template(), l)
     }
 }
@@ -4412,8 +4418,8 @@ fn build_closed_primary_child(
             let mut l = observation_layer();
             l.x0 = Some(left.clone().into());
             l.x1 = Some(right.clone().into());
-            l.y0 = Some(category.groups().map_err(|e| e.to_string())?.clone().into());
-            l.y1 = Some(category.groups().map_err(|e| e.to_string())?.clone().into());
+            l.y0 = Some(category.axis(p.native_scale).map_err(|e| e.to_string())?);
+            l.y1 = Some(category.axis(p.native_scale).map_err(|e| e.to_string())?);
             Ok((Element::segment_template(), l))
         }
         (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Endpoint) => {
@@ -4423,7 +4429,7 @@ fn build_closed_primary_child(
             };
             let mut l = observation_layer();
             l.x = Some(vals.into());
-            l.y = Some(category.groups().map_err(|e| e.to_string())?.clone().into());
+            l.y = Some(category.axis(p.native_scale).map_err(|e| e.to_string())?);
             Ok((Element::point(), l))
         }
         (
@@ -4435,11 +4441,11 @@ fn build_closed_primary_child(
             ,
             ElementRole::Point | ElementRole::ErrorBar,
         ) => {
-            let category = category.groups().map_err(|e| e.to_string())?;
+            let category = category.axis(p.native_scale).map_err(|e| e.to_string())?;
             Ok(extract_interval_layer(observation_layer(), role, category, estimate, bounds, p.hue.clone()))
         }
         (PlotInput::Forest {estimate,term,bounds,..},ElementRole::Point | ElementRole::ErrorBar) => {
-            Ok(extract_interval_layer(observation_layer(), role, term, estimate, bounds, p.hue.clone()))
+            Ok(extract_interval_layer(observation_layer(), role, term.clone().into(), estimate, bounds, p.hue.clone()))
         }
         (PlotInput::Coefficient { input, term }, ElementRole::Point) => {
             let mut l = observation_layer();
@@ -8202,11 +8208,17 @@ pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> 
             PlotInput::Boxplot { category, .. }
             | PlotInput::Violin { category, .. }
             | PlotInput::Bar { category, .. }
-            | PlotInput::HorizontalBar { category, .. } => category.groups().ok(),
+            | PlotInput::HorizontalBar { category, .. } => {
+                category.groups(desc.payload.native_scale).ok()
+            }
             PlotInput::Raincloud { input } => input
                 .samples_input()
-                .and_then(|(cat, _)| cat.groups().ok())
-                .or_else(|| input.geometry_input().map(|g| &g.data.point_category)),
+                .and_then(|(cat, _)| cat.groups(desc.payload.native_scale).ok())
+                .or_else(|| {
+                    input
+                        .geometry_input()
+                        .and_then(|g| g.data.point_category.groups(desc.payload.native_scale).ok())
+                }),
             _ => None,
         };
         if let Some(c) = cat {

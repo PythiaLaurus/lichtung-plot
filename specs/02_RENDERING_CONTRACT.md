@@ -236,9 +236,11 @@ The sample and supplied KDE/rug paths apply the same geometry admission.
 Nominal sampled grids retain distinct representable coordinates and their
 exact endpoints. A sampled rug with zero representable height has no segments.
 Raincloud aligns summary, density and points in three independent domains.
-Summary order determines group order; child membership uses raw category/hue
-strings, retaining within-group input order and original point rows for
-observation alpha. Nullable columns preserve validity, but supplied geometry
+Summary order determines group order; child membership uses the original
+position and hue keys, retaining within-group input order and original point
+rows for observation alpha. On a native axis reserve one offset per hue in
+summary first-seen order at every position, including positions with missing
+series. The density, quartile box and strip share that offset. Nullable columns preserve validity, but supplied geometry
 requires present finite values. Private prepared marks/groups are operation
 results; the supplied geometry getters retain original native columns.
 For a mapped constructor, validate the supplied geometry against each

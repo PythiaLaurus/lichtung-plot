@@ -1,6 +1,7 @@
 //! Closed semantic inputs for supported plot families.
 
 mod position;
+pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
 
 use crate::{
@@ -118,7 +119,7 @@ pub struct RaincloudInput {
 #[derive(Debug, Clone)]
 enum RaincloudSource {
     Samples {
-        category: Positions,
+        category: Box<Positions>,
         values: NumericValues,
     },
     Geometry(std::sync::Arc<RaincloudGeometry>),
@@ -130,7 +131,7 @@ impl RaincloudInput {
     pub fn samples(category: impl Into<AxisValues>, values: NumericValues) -> Self {
         Self {
             source: RaincloudSource::Samples {
-                category: Positions::new(category),
+                category: Box::new(Positions::new(category)),
                 values,
             },
         }
@@ -492,7 +493,10 @@ impl PlotInput {
             | Self::Dumbbell { category, .. }
             | Self::PointInterval { category, .. }
             | Self::Beeswarm { category, .. } => Some((category, 1)),
-            Self::Raincloud { input } => input.samples_input().map(|(category, _)| (category, 0)),
+            Self::Raincloud { input } => input
+                .samples_input()
+                .map(|(category, _)| (category, 0))
+                .or_else(|| input.geometry_input().map(|g| (&g.data.category, 0))),
             _ => None,
         }
     }
@@ -508,6 +512,12 @@ impl PlotInput {
     /// Samples whose statistical reduction precedes display conversion.
     pub(crate) fn reduction_samples(&mut self, logical: usize) -> Option<&mut NumericValues> {
         use crate::spec::BarSource;
+        if self
+            .positions()
+            .is_some_and(|(_, position)| position == logical)
+        {
+            return None;
+        }
         match self {
             Self::Regression { x, y } | Self::Marginal { x, y } => {
                 Some(if logical == 0 { x } else { y })

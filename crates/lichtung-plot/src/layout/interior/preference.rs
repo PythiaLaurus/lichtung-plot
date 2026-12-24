@@ -28,6 +28,19 @@ pub(crate) struct CategoricalSizePreference {
     pub(crate) body_quanta: (i64, i64),
 }
 
+fn continuous_width(theme: &crate::text::TextRequestContext<'_, '_>) -> Result<f64, Error> {
+    let ch = theme
+        .measure_text(
+            "0",
+            &theme.typography.axes.tick_label,
+            PhysicalTextAlignment::Start,
+            "standard panel 66ch preference",
+            false,
+        )?
+        .width();
+    Ok(66. * ch)
+}
+
 fn ceil_ratio(numerator: i128, denominator: i128) -> Result<i64, Error> {
     if numerator < 0 || denominator <= 0 {
         return Err(Error::Render(
@@ -67,7 +80,7 @@ pub(crate) fn categorical_preference(
                 crate::layout::AxisSide::Left,
                 registered
                     .axes
-                    .categories(1)
+                    .groups(1)
                     .expect("prepared Estimate categories")
                     .raw
                     .len(),
@@ -80,7 +93,7 @@ pub(crate) fn categorical_preference(
                 crate::layout::AxisSide::Left,
                 registered
                     .axes
-                    .categories(1)
+                    .groups(1)
                     .expect("prepared Dumbbell categories")
                     .raw
                     .len(),
@@ -102,7 +115,7 @@ pub(crate) fn categorical_preference(
                 axis,
                 registered
                     .axes
-                    .categories(usize::from(axis == crate::layout::AxisSide::Left))
+                    .groups(usize::from(axis == crate::layout::AxisSide::Left))
                     .expect("prepared Bar categories")
                     .raw
                     .len(),
@@ -115,7 +128,7 @@ pub(crate) fn categorical_preference(
                 crate::layout::AxisSide::Bottom,
                 registered
                     .axes
-                    .categories(0)
+                    .groups(0)
                     .expect("prepared distribution categories")
                     .raw
                     .len(),
@@ -128,7 +141,7 @@ pub(crate) fn categorical_preference(
                 crate::layout::AxisSide::Bottom,
                 registered
                     .axes
-                    .categories(0)
+                    .groups(0)
                     .expect("prepared Interaction categories")
                     .raw
                     .len(),
@@ -177,6 +190,16 @@ pub(crate) fn categorical_preference(
                 .max(i128::from(ceil_ratio(height * 4, 3)?)),
             height,
         )
+    };
+    // Measured group positions use two continuous axes. Keep space
+    // for their ticks even when there are just two or three anchors.
+    let (width, height) = if plot.native_positions().is_some() {
+        let width = width.max(i128::from(crate::layout::kernel::ceil_spatial_quanta(
+            continuous_width(theme)?,
+        )?));
+        (width, height.max(i128::from(ceil_ratio(width * 3, 4)?)))
+    } else {
+        (width, height)
     };
     Ok(CategoricalSizePreference {
         axis,
@@ -348,16 +371,7 @@ pub(crate) fn mark_preference(
     let em = theme.typography.axes.tick_label.font_size;
     let mark_pitch = em.max(primary_ink);
     let density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
-    let ch = theme
-        .measure_text(
-            "0",
-            &theme.typography.axes.tick_label,
-            PhysicalTextAlignment::Start,
-            "standard panel 66ch preference",
-            false,
-        )?
-        .width();
-    let width = hard.0.max(66.0 * ch).max(density_side);
+    let width = hard.0.max(continuous_width(theme)?).max(density_side);
     let width_quanta = crate::layout::kernel::ceil_spatial_quanta(width)?;
     let height_quanta = ((i128::from(width_quanta) * 3 + 3) / 4)
         .max(i128::from(crate::layout::kernel::ceil_spatial_quanta(

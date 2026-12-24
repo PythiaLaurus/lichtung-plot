@@ -236,7 +236,7 @@ impl CategoricalBinding {
         match self.local {
             CategoricalDomainSource::Axis(super::AxisSlot::Pair(side)) => Some(
                 &axes
-                    .categories(usize::from(side == crate::layout::AxisSide::Left))
+                    .groups(usize::from(side == crate::layout::AxisSide::Left))
                     .expect("prepared categorical color axis")
                     .raw,
             ),
@@ -465,7 +465,7 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
             CategoricalDomainSource::DistributionFacetCategories
         ) {
             let categories = &axes
-                .categories(0)
+                .groups(0)
                 .expect("prepared distribution categories")
                 .raw;
             let has_added = !panel.source.added_layers_spec().is_empty();

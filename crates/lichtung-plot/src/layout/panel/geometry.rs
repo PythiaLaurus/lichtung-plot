@@ -240,7 +240,7 @@ impl crate::coordinates::time::PreparedTemporalAxis {
                 projection.panel_box().height(),
             ),
         };
-        let bounds = self.effective_bounds(range);
+        let bounds = self.tick_bounds(range);
         if let Some(exact) = authored.temporal_exact_ticks.as_deref() {
             let ticks = self.validate_exact_ticks(exact, bounds, axis_name)?;
             let values = if capture_values {

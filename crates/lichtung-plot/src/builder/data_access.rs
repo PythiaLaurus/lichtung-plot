@@ -533,7 +533,7 @@ pub(crate) fn bar_point_layer_data(
     owner: &ElementRef,
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.category_values().len());
-    roles.category(Role::Category, layer.category_values());
+    roles.axis(Role::Category, layer.category_values());
     roles.numeric(Role::Value, layer.values());
     roles.point_split(layer.get_split());
     if let Some(series) = layer.series_values() {
@@ -1477,7 +1477,7 @@ impl<'a> RoleInventory<'a> {
 
     fn raincloud(&mut self, geometry: &RaincloudGeometry) {
         let mut summary = vec![
-            category_field("category", &geometry.data.category),
+            DataComponentInfo::position(vec!["category".into()], geometry.category()),
             numeric_field("q1", &geometry.data.q1),
             numeric_field("median", &geometry.data.median),
             numeric_field("q3", &geometry.data.q3),
@@ -1486,7 +1486,10 @@ impl<'a> RoleInventory<'a> {
             summary.push(category_field("hue", hue));
         }
         let mut density = vec![
-            category_field("density_category", &geometry.data.density_category),
+            DataComponentInfo::position(
+                vec!["density_category".into()],
+                geometry.density_category(),
+            ),
             numeric_field("density_y", &geometry.data.density_y),
             numeric_field("normalized_width", &geometry.data.normalized_width),
         ];
@@ -1494,7 +1497,7 @@ impl<'a> RoleInventory<'a> {
             density.push(category_field("density_hue", hue));
         }
         let mut points = vec![
-            category_field("point_category", &geometry.data.point_category),
+            DataComponentInfo::position(vec!["point_category".into()], geometry.point_category()),
             numeric_field("point_y", &geometry.data.point_y),
             numeric_field("normalized_strip", &geometry.data.normalized_strip),
         ];

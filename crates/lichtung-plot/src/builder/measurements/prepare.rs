@@ -52,6 +52,10 @@ impl PlotDescription {
         }
     }
 
+    fn primary_measurements(&self) -> impl Iterator<Item = &NumericValues> {
+        (0..2).filter_map(|side| self.measurement(side))
+    }
+
     pub(super) fn has_measured_axes(&self) -> bool {
         self.has_secondary_measurements()
             || self
@@ -76,10 +80,7 @@ impl PlotDescription {
                 .authored_layers()
                 .any(crate::elements::AuthoredLayer::has_measurements)
             || self
-                .input_ref()
-                .measurements()
-                .into_iter()
-                .flatten()
+                .primary_measurements()
                 .any(|v| v.get_unit().is_some() || v.variable_units().is_some())
             || self
                 .payload
@@ -241,7 +242,11 @@ impl PlotDescription {
                 let values = [&points.x, &points.y][side];
                 visit(plot, values.get_unit().or(source), values)?;
             }
-            if plot.measurement(side).is_some() || plot.custom_bar_axis(side) {
+            if plot
+                .input_ref()
+                .positions()
+                .is_some_and(|(_, pos)| plot.payload.axis_order.pair([0, 1])[side] != pos)
+            {
                 for points in &plot.payload.bar_point_layers {
                     let values = points.values();
                     visit(plot, values.get_unit().or(source), values)?;
@@ -939,48 +944,55 @@ impl PlotDescription {
             });
             let logical = self.payload.axis_order.pair([0, 1])[side];
             let relation = self.axis_equivalency(side);
+            let native = self
+                .native_positions()
+                .is_some_and(|(_, position)| position == logical);
             let payload = self.payload_mut();
             let spec = &mut payload.axes[side];
             if let Some(reference) = &reference {
                 spec.capture_pending(reference);
             }
             if let Some(source) = &source {
-                if distribution && !derived {
+                if native || (distribution && !derived) {
                     spec.units_mut().source = Some(source.clone());
                 }
             }
             spec.units_mut().equivalency = relation;
             spec.convert_axis(target)?;
             if let Some(source) = &source {
-                let input = Arc::make_mut(&mut payload.input);
-                if matches!(
-                    input,
-                    PlotInput::Waterfall { .. }
-                        | PlotInput::Bar { .. }
-                        | PlotInput::HorizontalBar { .. }
-                ) {
-                    // The base belongs to the original position space, even
-                    // when the working column holds converted estimates or deltas.
-                    spec.units_mut().source = Some(source.clone());
-                }
-                let rows = payload.measurement_rows[side].as_deref();
-                input.convert_measurement(logical, source, target, relation, rows)?;
-                if logical == 1 {
-                    if let Some(band) = &mut payload.line_band {
-                        convert_bounds(band, source, target, relation, rows)?;
+                // The estimator groups in the authored representation. Convert
+                // only the finished anchors, independently of the response.
+                if !native {
+                    let input = Arc::make_mut(&mut payload.input);
+                    if matches!(
+                        input,
+                        PlotInput::Waterfall { .. }
+                            | PlotInput::Bar { .. }
+                            | PlotInput::HorizontalBar { .. }
+                    ) {
+                        // The base belongs to the original position space, even
+                        // when the working column holds converted estimates or deltas.
+                        spec.units_mut().source = Some(source.clone());
                     }
-                }
-                if let PlotInput::Coefficient { .. } = input {
-                    if let Some(value) = &mut payload.coefficient_reference_line {
-                        *value = source.converter_in(target, relation)?.convert(*value)?;
+                    let rows = payload.measurement_rows[side].as_deref();
+                    input.convert_measurement(logical, source, target, relation, rows)?;
+                    if logical == 1 {
+                        if let Some(band) = &mut payload.line_band {
+                            convert_bounds(band, source, target, relation, rows)?;
+                        }
                     }
-                }
-                if matches!(
-                    input,
-                    PlotInput::Bar { .. } | PlotInput::HorizontalBar { .. }
-                ) {
-                    for points in &mut payload.bar_point_layers {
-                        convert(&mut points.value, source, target, relation)?;
+                    if let PlotInput::Coefficient { .. } = input {
+                        if let Some(value) = &mut payload.coefficient_reference_line {
+                            *value = source.converter_in(target, relation)?.convert(*value)?;
+                        }
+                    }
+                    if matches!(
+                        input,
+                        PlotInput::Bar { .. } | PlotInput::HorizontalBar { .. }
+                    ) {
+                        for points in &mut payload.bar_point_layers {
+                            convert(&mut points.value, source, target, relation)?;
+                        }
                     }
                 }
             }

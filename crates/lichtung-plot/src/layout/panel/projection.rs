@@ -43,6 +43,7 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
+            mark_slot: None,
             category_counts: [None; 2],
             transforms: None,
         }
@@ -126,6 +127,7 @@ impl Projection {
             x_range: x.range,
             y_range: y.range,
             pixel_box: self.pixel_box,
+            mark_slot: None,
             category_counts: [x.category_count, y.category_count],
             transforms: Some(std::sync::Arc::new(transforms)),
         }
@@ -204,6 +206,7 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
+            mark_slot: None,
             category_counts: if target_horizontal {
                 [category_count, None]
             } else {
@@ -278,6 +281,7 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
+            mark_slot: None,
             category_counts: if target_horizontal {
                 [category_count, None]
             } else {
@@ -320,7 +324,7 @@ impl Projection {
                     }
                 }
                 if t.slot_remap[0].is_some() || t.slot_remap[1].is_some() {
-                    updated = updated.with_category_slot_remap(t.slot_remap.clone());
+                    updated = updated.with_slots(t.slot_remap.clone());
                 }
                 return updated;
             }
@@ -334,8 +338,34 @@ impl Projection {
     /// while preserving bar widths, dodges, violin curves, and jitter offsets.
     #[must_use]
     pub(crate) fn with_category_slot_remap(
-        mut self,
+        self,
         remap: [Option<std::sync::Arc<[f64]>>; 2],
+    ) -> Self {
+        self.with_slots(remap.map(|m| {
+            m.map(|centers| {
+                std::sync::Arc::new(crate::plots::shared_x::positions::SlotMap::categorical(
+                    centers,
+                ))
+            })
+        }))
+    }
+
+    pub(crate) fn with_position_slots(
+        self,
+        side: usize,
+        slots: std::sync::Arc<crate::plots::shared_x::positions::SlotMap>,
+    ) -> Self {
+        let mut remap = self
+            .transforms
+            .as_ref()
+            .map_or([None, None], |t| t.slot_remap.clone());
+        remap[side] = Some(slots);
+        self.with_slots(remap)
+    }
+
+    fn with_slots(
+        mut self,
+        remap: [Option<std::sync::Arc<crate::plots::shared_x::positions::SlotMap>>; 2],
     ) -> Self {
         if remap[0].is_none() && remap[1].is_none() {
             return self;
@@ -809,6 +839,15 @@ impl Projection {
         self
     }
 
+    /// All points of a positioned mark, including its outer edges, belong
+    /// to one slot even when the next slot is not adjacent in data space.
+    pub(crate) fn for_mark_slot(&self, index: usize) -> Self {
+        Self {
+            mark_slot: Some(index),
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn has_slot_remap(&self, axis: usize) -> bool {
         self.transforms
             .as_ref()
@@ -871,16 +910,16 @@ impl Projection {
         Ok(())
     }
 
-    fn remap_axis_value(&self, slot: usize, value: f64) -> f64 {
-        match &self.transforms {
-            Some(t) => remap_category_slot(value, t.slot_remap[slot].as_deref()),
-            None => value,
-        }
+    fn remap_axis_value(&self, slot: usize, value: f64) -> Result<f64, crate::Error> {
+        self.transforms
+            .as_ref()
+            .and_then(|t| t.slot_remap[slot].as_ref())
+            .map_or(Ok(value), |map| map.place(value, self.mark_slot))
     }
 
     fn try_project_native_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
         let axis = self.native_axis(side);
-        let value = self.remap_axis_value(axis.slot, value);
+        let value = self.remap_axis_value(axis.slot, value)?;
         self.axis_mapping(side).try_project(
             value,
             axis.start,
@@ -905,8 +944,8 @@ impl Projection {
         self.validate_pixel_box()?;
         if let Some(t) = &self.transforms {
             if let Some(coords) = &t.coordinates {
-                let x = self.remap_axis_value(0, x);
-                let y = self.remap_axis_value(1, y);
+                let x = self.remap_axis_value(0, x)?;
+                let y = self.remap_axis_value(1, y)?;
                 return self.try_project_coordinates(t, coords, x, y);
             }
         }
@@ -1087,14 +1126,24 @@ impl Projection {
         x: f64,
         y: f64,
     ) -> ((f64, f64), (Option<f64>, Option<f64>)) {
+        let x = self.remap_axis_value(0, x).unwrap_or(f64::NAN);
+        let y = self.remap_axis_value(1, y).unwrap_or(f64::NAN);
+        self.project_physical_with_scaled(x, y)
+    }
+
+    /// Axis-domain feedback already uses physical coordinates. Do not
+    /// interpret a physical boundary as a local category index.
+    pub(crate) fn project_physical_with_scaled(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> ((f64, f64), (Option<f64>, Option<f64>)) {
         #[cfg(test)]
         PROJECT_CALLS.with(|calls| calls.set(calls.get() + 1));
         let (x_min, x_max) = self.x_range;
         let (y_min, y_max) = self.y_range;
         let (x0, x1, y0, y1) = self.pixel_box;
         if let Some(t) = &self.transforms {
-            let x = remap_category_slot(x, t.slot_remap[0].as_deref());
-            let y = remap_category_slot(y, t.slot_remap[1].as_deref());
             if let (Some(coords), Some((prx, pry))) = (&t.coordinates, t.coord_projected_ranges) {
                 if !x.is_finite()
                     || !y.is_finite()
@@ -1165,6 +1214,11 @@ impl Projection {
             AxisSide::Bottom => self.x_range,
             AxisSide::Left => self.y_range,
         };
+        let slot = usize::from(axis == AxisSide::Left);
+        let source = (
+            self.remap_axis_value(slot, source.0)?,
+            self.remap_axis_value(slot, source.1)?,
+        );
         // Wholly off-domain spans are not quantized by project_axis. Keep their
         // existing backend validation, without treating clipping as degeneracy.
         if nonzero
@@ -1372,31 +1426,6 @@ impl Projection {
             && y >= self.y_range.0
             && y <= self.y_range.1
     }
-}
-
-fn remap_category_slot(value: f64, centers: Option<&[f64]>) -> f64 {
-    let Some(centers) = centers else {
-        return value;
-    };
-    if centers.is_empty() || !value.is_finite() {
-        return value;
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "category counts fit safely within f64 exact integer range"
-    )]
-    let max_idx_f = (centers.len() - 1) as f64;
-    let floored = value.floor();
-    // Exact upper boundary `k` of the final bin `[n-1, n]` stays attached to bin `n-1`.
-    let clamped = floored.clamp(0.0, max_idx_f);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped is in [0, centers.len() - 1]"
-    )]
-    let idx = clamped as usize;
-    let delta = value - (clamped + 0.5);
-    centers[idx] + delta
 }
 
 #[allow(clippy::float_cmp, reason = "exact domain endpoint identity")]

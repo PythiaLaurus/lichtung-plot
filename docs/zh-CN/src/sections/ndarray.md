@@ -78,6 +78,18 @@ ndarray 只有一种元素类型，所以数值列不会自动变成分类色；
 `AdapterError`；终端方法返回原生错误，在组合的 `?` 工作流中可自动转换为
 `AdapterError`。
 
+### 按实测位置排列各组
+
+用实测剂量确定每个箱体的位置。剂量列和响应列按观测行对齐。
+
+```rust
+use lichtung_plot_ndarray::Boxplot;
+
+let boxes = Boxplot::from_data(a.view(), 0usize, 1usize)?
+    .native_scale(true)
+    .x_unit("mg")?;
+```
+
 ### 给数组视图声明单位
 
 用 `binding::with_unit` 给直接视图或选中的列声明单位，例如

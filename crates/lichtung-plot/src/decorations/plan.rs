@@ -1489,7 +1489,7 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Marginal(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Estimate(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Dumbbell(payload) => payload.domain_expansions,
-            crate::layout::interior::MarkPayload::Bars(payload) => [payload.domain_expansion, None],
+            crate::layout::interior::MarkPayload::Bars(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Distribution(payload) => {
                 crate::layout::interior::merge_mark_domain_expansions(
                     payload.domain_expansions,

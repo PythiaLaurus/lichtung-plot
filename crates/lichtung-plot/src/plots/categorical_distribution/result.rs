@@ -24,7 +24,8 @@ pub(crate) fn keys_for_slots(chart: &PlotDescription, slots: &[usize]) -> Result
         .cloned()
         .unwrap_or_else(|| RawKey::from(category.original_name()));
     let mut dimensions = vec![GroupDimensionRef::Named(dimension)];
-    let mut columns = vec![AxisValues::Category(category.select(slots)?)];
+    let (position, _) = chart.input_ref().positions().expect("sampled distribution");
+    let mut columns = vec![position.values().select_positions(slots)?];
     if let Some(series) = chart.legend_group_values() {
         dimensions.push(GroupDimension::Series.into());
         columns.push(AxisValues::Category(series.select(slots)?));

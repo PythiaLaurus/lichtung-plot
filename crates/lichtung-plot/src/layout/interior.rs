@@ -164,6 +164,18 @@ pub(crate) fn measure_selected_interior(
     request: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
     let plot = context.registered.source;
+    let placed;
+    let layout =
+        if let Some(projection) = context.registered.axes.mark_projection(&layout.projection) {
+            placed = crate::layout::Layout {
+                projection,
+                x_axis: layout.x_axis.clone(),
+                y_axis: layout.y_axis.clone(),
+            };
+            &placed
+        } else {
+            layout
+        };
     match plot.kind() {
         PlotKind::Scatter => crate::plots::scatter::measure_marks(plot, context, request, layout),
         PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
@@ -350,7 +362,7 @@ impl PlotDescription {
                         &registered
                             .expect("prepared Estimate occurrence")
                             .axes
-                            .categories(1)
+                            .groups(1)
                             .expect("prepared Estimate categories")
                             .raw,
                         theme,
@@ -572,8 +584,8 @@ fn ink_expansions(
     }
     // Pixel distances are proportional to scaled coordinates. Reuse the
     // projected operands, including those of user-defined scale functions.
-    let (low, start) = projection.project_with_scaled(source[0].0, source[1].0);
-    let (high, end) = projection.project_with_scaled(source[0].1, source[1].1);
+    let (low, start) = projection.project_physical_with_scaled(source[0].0, source[1].0);
+    let (high, end) = projection.project_physical_with_scaled(source[0].1, source[1].1);
     let panel = projection.panel_box();
     let reversed = [projection.x_reversed(), projection.y_reversed()];
     for (index, (axis, side, pixels, raw, scaled, ink)) in [

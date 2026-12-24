@@ -142,7 +142,7 @@ pub(crate) fn intrinsic_body_minimum(
     let categories = &registered
         .expect("prepared Bar occurrence")
         .axes
-        .categories(usize::from(horizontal))
+        .groups(usize::from(horizontal))
         .expect("prepared Bar categories")
         .raw;
     if categories.is_empty() || prepared.bars.is_empty() {
@@ -583,7 +583,7 @@ pub(crate) fn resolved_colors(
         )?
     } else if binding.local_len() == 0 {
         let categories = &axes
-            .categories(usize::from(matches!(
+            .groups(usize::from(matches!(
                 chart.kind(),
                 crate::plots::PlotKind::HorizontalBar
                     | crate::plots::PlotKind::StackedHorizontalBar
@@ -700,7 +700,7 @@ pub(crate) struct BarPointPayload {
 #[derive(Debug)]
 pub(crate) struct BarPayload {
     pub(crate) clip: crate::layout::PixelRect,
-    pub(crate) domain_expansion: Option<crate::layout::interior::DomainExpansion>,
+    pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
     pub(crate) zero: Option<[crate::render::backend::Point2D; 2]>,
     pub(crate) zero_style: crate::render::backend::LineStyle,
     pub(super) members: Vec<result::BarMembers>,
@@ -709,28 +709,23 @@ pub(crate) struct BarPayload {
     pub(crate) points: Vec<BarPointPayload>,
 }
 
-/// One numeric-axis request from the selected complete bar, interval and
-/// supplemental-point paints, merged with its existing significance domain.
-pub(crate) fn automatic_numeric_ink_expansion(
+/// Combine significance and mark clearances on each physical axis.
+pub(crate) fn automatic_ink_expansions(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     prepared: &PreparedBars,
-    categories: &[String],
     payload: &BarPayload,
     projection: &crate::layout::Projection,
-
     scope: &crate::layout::fit::FitScope,
-) -> Result<Option<crate::layout::interior::DomainExpansion>, crate::layout::fit::PlanError> {
+) -> Result<[Option<crate::layout::interior::DomainExpansion>; 2], crate::layout::fit::PlanError> {
     let horizontal = matches!(
         registered.source.kind(),
         crate::plots::PlotKind::HorizontalBar | crate::plots::PlotKind::StackedHorizontalBar
     );
-    let automatic = if horizontal {
-        registered.raw_windows()[0].is_none()
-    } else {
-        registered.raw_windows()[1].is_none()
-    };
-    if !automatic {
-        return Ok(payload.domain_expansion);
+    let group = usize::from(horizontal);
+    let mut automatic = registered.raw_windows().map(|window| window.is_none());
+    automatic[group] = registered.position_can_expand(group);
+    if !automatic[0] && !automatic[1] {
+        return Ok(payload.domain_expansions);
     }
     let mut ink = crate::render::geometry::GeometrySnapshot::new();
 
@@ -752,37 +747,23 @@ pub(crate) fn automatic_numeric_ink_expansion(
         .copied()
         .reduce(crate::render::geometry::GeometryBox::union)
     else {
-        return Ok(payload.domain_expansion);
+        return Ok(payload.domain_expansions);
     };
-    let count = u32::try_from(categories.len())
-        .map_err(|_| Error::Render("bar category count exceeds coordinate range".into()))?;
     let mut numeric = prepared.value_range;
 
     for point in &prepared.points {
         numeric.0 = numeric.0.min(point.value);
         numeric.1 = numeric.1.max(point.value);
     }
-    let source = if horizontal {
-        [numeric, (0.0, f64::from(count))]
-    } else {
-        [(0.0, f64::from(count)), numeric]
-    };
+    let mut source = [projection.x_range(), projection.y_range()];
+    source[1 - group] = numeric;
     let proposals = crate::layout::interior::automatic_absolute_ink_expansions(
-        source,
-        projection,
-        bounds,
-        if horizontal {
-            [true, false]
-        } else {
-            [false, true]
-        },
-        scope,
+        source, projection, bounds, automatic, scope,
     )?;
-    let merged = crate::layout::interior::merge_mark_domain_expansions(
-        [payload.domain_expansion, None],
+    Ok(crate::layout::interior::merge_mark_domain_expansions(
+        payload.domain_expansions,
         proposals,
-    );
-    Ok(merged.into_iter().flatten().next())
+    ))
 }
 
 impl BarPayload {
@@ -877,7 +858,6 @@ impl BarPayload {
             registered.source.kind(),
             crate::plots::PlotKind::HorizontalBar | crate::plots::PlotKind::StackedHorizontalBar
         );
-        let numeric_axis = usize::from(!horizontal);
         let automatic = if horizontal {
             registered.raw_windows()[0].is_none()
         } else {
@@ -949,14 +929,10 @@ impl BarPayload {
                     },
                     scope,
                 )?;
-                self.domain_expansion = crate::layout::interior::merge_mark_domain_expansions(
-                    if horizontal {
-                        [self.domain_expansion, None]
-                    } else {
-                        [None, self.domain_expansion]
-                    },
+                self.domain_expansions = crate::layout::interior::merge_mark_domain_expansions(
+                    self.domain_expansions,
                     requests,
-                )[numeric_axis];
+                );
             }
         }
         Ok(())
@@ -981,7 +957,7 @@ impl BarPayload {
             &context
                 .registered
                 .axes
-                .categories(usize::from(matches!(
+                .groups(usize::from(matches!(
                     chart.kind(),
                     crate::plots::PlotKind::HorizontalBar
                         | crate::plots::PlotKind::StackedHorizontalBar
@@ -1757,6 +1733,16 @@ fn prepare_point_layers(
             ));
         }
         let style = layer.point_style(theme);
+        let (host, logical) = source.input_ref().positions().expect("bar positions");
+        let address = crate::input::PositionLookup::new(
+            host.values(),
+            layer.category_values(),
+            source.payload.native_scale,
+            source.source_unit(source.payload.axis_order.pair([0, 1])[logical]),
+        )?;
+        let keys = crate::data::source::collect_source(
+            category_keys.iter().map(|key| address.identity(key)),
+        )?;
         let slots = layer.route.slots(panel.as_ref(), count)?;
         crate::data::source::reserve_source(&mut points, slots.len())?;
         for row in slots {
@@ -1777,7 +1763,10 @@ fn prepare_point_layers(
                     Error::Data(format!("{context}: unknown {role} {key:?} at row {row}").into())
                 })
             };
-            let category_index = resolve(layer.category_values(), &category_keys, "category")?;
+            let key = address.get(row)?;
+            let category_index = keys.iter().position(|other| other == &key).ok_or_else(|| {
+                Error::Data(format!("{context}: unknown category {key:?} at row {row}").into())
+            })?;
             let series_index = layer
                 .series_values()
                 .map(|values| resolve(values, &series_keys, "series"))

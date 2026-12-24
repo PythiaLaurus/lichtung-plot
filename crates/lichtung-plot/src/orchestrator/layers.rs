@@ -30,13 +30,12 @@ impl PlotDescription {
         for layer in self.bar_point_layers() {
             layer.check_route(self)?;
         }
-        let [numeric_x, numeric_y] = numeric_axes(self, kind);
-        if self.explicit_x_ticks().is_some() && !numeric_x {
+        if self.explicit_x_ticks().is_some() && !self.numeric_axis(0) {
             return Err(Error::Data(
                 format!("{kind:?}: explicit numeric x ticks require a numeric x axis").into(),
             ));
         }
-        if self.explicit_y_ticks().is_some() && !numeric_y {
+        if self.explicit_y_ticks().is_some() && !self.numeric_axis(1) {
             return Err(Error::Data(
                 format!("{kind:?}: explicit numeric y ticks require a numeric y axis").into(),
             ));
@@ -802,46 +801,6 @@ pub(crate) fn clip_segment(
 
 fn same_coordinate(left: f64, right: f64) -> bool {
     left.to_bits() == right.to_bits() || (left == 0.0 && right == 0.0)
-}
-
-pub(super) fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> [bool; 2] {
-    let (base_x, base_y) = match kind {
-        PlotKind::Scatter
-        | PlotKind::Histogram
-        | PlotKind::Density
-        | PlotKind::Qq
-        | PlotKind::Regression
-        | PlotKind::Marginal
-        | PlotKind::Line
-        | PlotKind::LinePath
-        | PlotKind::Drawing => (true, true),
-        PlotKind::Trajectory => {
-            let numeric_x = chart
-                .x_col()
-                .and_then(|column| chart.data_column(column))
-                .is_some_and(crate::data::DataColumn::is_numeric);
-            (numeric_x, true)
-        }
-        PlotKind::PointInterval
-        | PlotKind::Coefficient
-        | PlotKind::Forest
-        | PlotKind::Dumbbell
-        | PlotKind::HorizontalBar
-        | PlotKind::StackedHorizontalBar
-        | PlotKind::Beeswarm
-        | PlotKind::Waterfall => (true, false),
-        PlotKind::Interaction
-        | PlotKind::Bar
-        | PlotKind::StackedBar
-        | PlotKind::Boxplot
-        | PlotKind::Violin
-        | PlotKind::Raincloud => (false, true),
-        PlotKind::Table | PlotKind::Heatmap | PlotKind::Matrix => (false, false),
-    };
-    [
-        base_x && chart.temporal_axis_kind(true).is_none(),
-        base_y && chart.temporal_axis_kind(false).is_none(),
-    ]
 }
 
 #[cfg(test)]

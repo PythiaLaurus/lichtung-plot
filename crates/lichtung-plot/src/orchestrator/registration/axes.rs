@@ -317,6 +317,24 @@ impl PreparedAxesOwner {
         self.sources()[side].categories.as_ref()
     }
 
+    /// The grouping domain of marks is independent of the tick domain.
+    pub(crate) fn groups(&self, side: usize) -> Option<&PreparedCategorySource> {
+        let axis = &self.sources()[side];
+        axis.categories
+            .as_ref()
+            .or_else(|| axis.positions.as_ref().map(|p| &p.groups))
+    }
+
+    pub(crate) fn mark_projection(
+        &self,
+        projection: &crate::layout::Projection,
+    ) -> Option<crate::layout::Projection> {
+        self.sources().iter().enumerate().find_map(|(side, axis)| {
+            let slots = &axis.positions.as_ref()?.slots;
+            Some(projection.clone().with_position_slots(side, slots.clone()))
+        })
+    }
+
     pub(crate) fn label(&self, side: usize) -> Option<&Text> {
         self.sources()[side].label.get().and_then(Text::provided)
     }
@@ -417,6 +435,7 @@ pub(crate) struct PreparedAxisSource {
     pub(crate) base_seed: Option<DisplayExtent>,
     pub(crate) base_provenance: RangeProvenance,
     pub(crate) categories: Option<PreparedCategorySource>,
+    pub(crate) positions: Option<Box<crate::plots::shared_x::positions::NativePositions>>,
     pub(crate) temporal: Option<crate::coordinates::time::PreparedTemporalAxis>,
     pub(crate) label: std::sync::OnceLock<Text>,
 }
@@ -536,6 +555,7 @@ pub(crate) fn prepare_axis_source(
         base_seed: seed,
         base_provenance: provenance,
         categories,
+        positions: None,
         temporal,
         label: std::sync::OnceLock::new(),
     })

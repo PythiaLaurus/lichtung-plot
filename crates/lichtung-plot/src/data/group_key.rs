@@ -379,17 +379,7 @@ impl GroupKeys {
         }
         let keys = super::source::collect_source((0..length).map(|row| {
             let mut fields = super::source::collect_source(columns.iter().map(|column| {
-                match column {
-                    AxisValues::Numeric(values) => values.get(row).flatten().map(RawKey::Float),
-                    AxisValues::Category(values) => values.get(row).flatten().map(RawKey::from),
-                    AxisValues::Keys(values) => values.get(row).flatten().cloned(),
-                    AxisValues::Date(values) => values.get(row).flatten().map(RawKey::Date),
-                    AxisValues::Instant(values) => {
-                        values.get(row).flatten().cloned().map(RawKey::Instant)
-                    }
-                    AxisValues::Duration(values) => values.get(row).flatten().map(RawKey::Duration),
-                }
-                .ok_or_else(|| {
+                column.position_key(row).ok_or_else(|| {
                     crate::Error::Data(
                         format!(
                             "group key column {:?} is missing at row {row}",

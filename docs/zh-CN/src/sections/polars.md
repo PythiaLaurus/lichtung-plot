@@ -85,6 +85,18 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 空值有效性互相独立。多 y 折线的上下界需要匹配的列集合。分别设置 x、y 与
 行标签时会保留先前设置；`.labels(...)` 替换完整原生标签策略，不会恢复旧别名。
 
+### 按实测位置排列各组
+
+用实测剂量确定每个箱体的位置。剂量列和响应列按观测行对齐。
+
+```rust
+use lichtung_plot_polars::Boxplot;
+
+let boxes = Boxplot::from_data(&df, "dose", "response")?
+    .native_scale(true)
+    .x_unit("mg")?;
+```
+
 ### 单位与给定分布
 
 用 `binding::with_unit` 给选中的列声明单位，例如

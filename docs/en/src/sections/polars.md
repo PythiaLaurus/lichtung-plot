@@ -101,6 +101,19 @@ Line bounds require matching column collections. Setting x, y and row labels
 independently keeps earlier settings, while `.labels(...)` replaces the full
 native label policy without reviving old aliases.
 
+### Unevenly spaced groups
+
+Use the measured dose to position each box. The dose and response columns
+share the same observation rows.
+
+```rust
+use lichtung_plot_polars::Boxplot;
+
+let boxes = Boxplot::from_data(&df, "dose", "response")?
+    .native_scale(true)
+    .x_unit("mg")?;
+```
+
 ### Units and supplied distributions
 
 Use `binding::with_unit` to declare a unit on a selected column, for example

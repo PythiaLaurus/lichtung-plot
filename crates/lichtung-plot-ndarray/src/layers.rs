@@ -3,7 +3,7 @@ use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::frontend::{context, Context};
 use crate::{
-    binding::{ArraySource, CategoryInput, NumericInput},
+    binding::{ArraySource, AxisInput, CategoryInput, NumericInput},
     elements::{BarPointLayer, PointLayer, ViewTarget},
     layout::{FacetBinding, FacetCell},
     text::TextLayout,
@@ -248,7 +248,7 @@ pub struct BarPointLayerAdapter<'source> {
 impl<'source> BarPointLayerAdapter<'source> {
     /// Bind direct categories and values.
     pub fn new(
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         Self::bind(None, category, value)
@@ -256,19 +256,19 @@ impl<'source> BarPointLayerAdapter<'source> {
     /// Bind this layer's own source, independently of parent bar observations.
     pub fn from_data(
         source: impl ArraySource + 'source,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         Self::bind(context(source)?, category, value)
     }
     fn bind(
         source: Context<'source>,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
         let category = capture.bind(category, 1, |input, source| {
-            input.bind_category(source, "bar point layer category")
+            input.bind_axis(source, "bar point layer category")
         })?;
         let value = capture.bind(value, 1, |input, source| {
             input.bind_numeric(source, "bar point layer value")
@@ -357,7 +357,7 @@ impl<'source> BarPointLayerAdapter<'source> {
         self.layer.get_split()
     }
     /// Inspect native categories.
-    pub fn category_values(&self) -> &CategoryValues {
+    pub fn category_values(&self) -> &crate::data::AxisValues {
         self.layer.category_values()
     }
     /// Inspect optional native positioned-series values.

@@ -566,6 +566,11 @@ width in the same4:3 preference. Hard body dimensions are maxima of one quantum
 and actual representability/mark/interval/cell/annotation/text requirements, not
 a universal panel floor. Categorical hard pitch is max(one quantum,occupied slot
 span), preferred pitch max(hard,2em); multiply by semantic slots without compaction.
+Groups on a native continuous scale also use the continuous 66ch width
+preference and the corresponding 4:3 height, retaining the larger family
+requirements for the positioned marks. Temporal tick selection uses the whole
+instants within the displayed extent. Proportional facet spans and inset
+connectors retain fractional mark edges across temporal origins.
 Occupancy excludes outside axes/guides. Heatmap/Matrix prefer square cells;
 standard/categorical/Beeswarm/Waterfall/Marginal central prefer4:3. These are soft,
 not exact-aspect requirements. No hidden640x480/960x640 default exists.

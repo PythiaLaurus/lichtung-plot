@@ -318,7 +318,7 @@ impl Scalar {
     }
 
     pub(super) fn dimension(&self, fallback: &str) -> String {
-        if self.named {
+        if self.named && !self.name.trim().is_empty() {
             self.name.clone()
         } else {
             fallback.to_owned()

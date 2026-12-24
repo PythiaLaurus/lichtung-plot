@@ -1042,7 +1042,7 @@ pub(crate) fn alpha_sources(
                 }
             })?;
             let categories = &axes
-                .categories(usize::from(matches!(
+                .groups(usize::from(matches!(
                     chart.kind(),
                     PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
                 )))

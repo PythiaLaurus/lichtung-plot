@@ -8586,7 +8586,7 @@ fn guide_projection(
         // Frozen placements have already checked their selected axis metadata.
         if frame.frozen_panel.is_none() {
             let numeric = if is_primary {
-                source.is_none_or(|s| super::layers::numeric_axes(s, s.kind())[side])
+                source.is_none_or(|s| s.numeric_axis(side))
             } else {
                 !frame
                     .secondary_temporal

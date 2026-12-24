@@ -47,7 +47,7 @@ fn retained<'v>(
             &registered
                 .expect("prepared Beeswarm occurrence")
                 .axes
-                .categories(1)
+                .groups(1)
                 .expect("prepared Beeswarm categories")
                 .raw,
         )),
@@ -540,7 +540,7 @@ pub(crate) fn natural_body_height(
     let height = quanta_pixels(packed.hard_pitch)
         .max(2.0 * theme.typography.axes.tick_label.font_size)
         * axes
-            .categories(1)
+            .groups(1)
             .expect("prepared Beeswarm categories")
             .raw
             .len() as f64;
@@ -602,12 +602,22 @@ pub(crate) fn measure(
         .coordinate()
         .ok_or_else(|| Error::Render("Beeswarm axes require preparation".into()))?;
     let range = context.axis_range(crate::layout::AxisSide::Bottom)?;
-    let projection = crate::layout::interior::tracks::projection(
-        context.registered,
-        range,
-        (0.0, levels.len() as f64),
-        panel,
-    )?;
+    let native = axes.sources()[1].positions.is_some();
+    let projection = if native {
+        crate::layout::interior::coordinate::projection_for_panel(
+            context.registered,
+            panel,
+            [range, context.axis_range(crate::layout::AxisSide::Left)?],
+            [None, None],
+        )?
+    } else {
+        crate::layout::interior::tracks::projection(
+            context.registered,
+            range,
+            (0.0, levels.len() as f64),
+            panel,
+        )?
+    };
     let source = context.registered.source;
     let pair = [axes.axis(source, 0), axes.axis(source, 1)];
     let radius = packing_radius(chart, theme)?;
@@ -619,88 +629,111 @@ pub(crate) fn measure(
         &projection,
         radius,
     )?;
-    let labels = &axes
-        .categories(1)
-        .ok_or_else(|| Error::Render("Beeswarm category labels missing".into()))?;
-    let labels = &labels.ticks;
-    let mut hard_pitch = packed.hard_pitch;
     let width = context.assignment.local.axis_label_width.max(1.0 / 1024.0);
-    let tick_appearance = theme.tick_text_appearance(crate::layout::AxisSide::Left);
-    if crate::orchestrator::registration::axis_tick_labels_visible(Some(context.registered), 1)
-        && !tick_appearance.hidden()
-        && !tick_appearance.layout.is_some_and(|request| {
-            request
-                .instructions()
-                .visibility
-                .as_ref()
-                .is_some_and(crate::text::TextVisibility::reduces)
-        })
-    {
-        let mut heights = crate::data::source::collect_source(labels.iter().map(|_| Ok(0.0)))?;
-        for index in pair[1]
-            .authored()
-            .expect("coordinate authored intent")
-            .category_labels
-            .indices(labels.len())
+    let bands = if let Some(placed) = axes.mark_projection(&projection) {
+        let centers = crate::data::source::collect_source(
+            (0..levels.len())
+                .map(|i| placed.try_project_axis(crate::layout::AxisSide::Left, i as f64 + 0.5)),
+        )?;
+        let mut sorted = centers.clone();
+        crate::data::source::sort_source_by(&mut sorted, f64::total_cmp)?;
+        if sorted
+            .windows(2)
+            .any(|pair| pair[1] - pair[0] < quanta_pixels(packed.hard_pitch))
         {
-            let plan = crate::layout::fit::measured(crate::layout::fit::text(
-                theme,
-                &labels[index].label,
-                tick_appearance,
-                width,
-                PhysicalTextAlignment::End,
-                "y-axis tick label",
-                &context
-                    .fit_scope()
-                    .child(crate::layout::AddressRole::AxisLeft, 0)?,
-            ))?;
-            if !plan.lines.is_empty() {
-                heights[index] = plan.occupied_size().1 + 2.0 * crate::layout::LABEL_CLEARANCE;
-            }
+            return Err(context
+                .fit_scope()
+                .failure(
+                    crate::layout::fit::FitKind::SpecializedGeometry,
+                    "Beeswarm clusters do not fit between native positions; increase panel height",
+                )
+                .into());
         }
-        let span = crate::layout::category_label_span(
-            &pair[1]
+        crate::data::source::collect_source(centers.into_iter().map(|center| Ok((center, center))))?
+    } else {
+        let labels = &axes
+            .groups(1)
+            .ok_or_else(|| Error::Render("Beeswarm category labels missing".into()))?;
+        let labels = &labels.ticks;
+        let mut hard_pitch = packed.hard_pitch;
+        let tick_appearance = theme.tick_text_appearance(crate::layout::AxisSide::Left);
+        if crate::orchestrator::registration::axis_tick_labels_visible(Some(context.registered), 1)
+            && !tick_appearance.hidden()
+            && !tick_appearance.layout.is_some_and(|request| {
+                request
+                    .instructions()
+                    .visibility
+                    .as_ref()
+                    .is_some_and(crate::text::TextVisibility::reduces)
+            })
+        {
+            let mut heights = crate::data::source::collect_source(labels.iter().map(|_| Ok(0.0)))?;
+            for index in pair[1]
                 .authored()
                 .expect("coordinate authored intent")
-                .category_labels,
-            labels.len(),
-            |index| Ok(heights[index]),
-        )?;
-        hard_pitch = hard_pitch.max(crate::layout::kernel::ceil_spatial_quanta(
-            span / labels.len() as f64,
+                .category_labels
+                .indices(labels.len())
+            {
+                let plan = crate::layout::fit::measured(crate::layout::fit::text(
+                    theme,
+                    &labels[index].label,
+                    tick_appearance,
+                    width,
+                    PhysicalTextAlignment::End,
+                    "y-axis tick label",
+                    &context
+                        .fit_scope()
+                        .child(crate::layout::AddressRole::AxisLeft, 0)?,
+                ))?;
+                if !plan.lines.is_empty() {
+                    heights[index] = plan.occupied_size().1 + 2.0 * crate::layout::LABEL_CLEARANCE;
+                }
+            }
+            let span = crate::layout::category_label_span(
+                &pair[1]
+                    .authored()
+                    .expect("coordinate authored intent")
+                    .category_labels,
+                labels.len(),
+                |index| Ok(heights[index]),
+            )?;
+            hard_pitch = hard_pitch.max(crate::layout::kernel::ceil_spatial_quanta(
+                span / labels.len() as f64,
+            )?);
+        }
+        let preferred = hard_pitch.max(crate::layout::kernel::ceil_spatial_quanta(
+            2.0 * theme.typography.axes.tick_label.font_size,
         )?);
-    }
-    let preferred = hard_pitch.max(crate::layout::kernel::ceil_spatial_quanta(
-        2.0 * theme.typography.axes.tick_label.font_size,
-    )?);
-    let tracks = crate::data::source::collect_source(levels.iter().map(|_| {
-        Ok(crate::layout::kernel::TrackSpec {
-            min: hard_pitch,
-            preferred,
-            max: None,
-            flexible: true,
-            sizing: crate::layout::kernel::TrackSizing::Legacy,
-            weight: 0.0,
-        })
-    }))?;
-    let bands = crate::layout::interior::tracks::assign(
-        &tracks,
-        (panel.y0, panel.y1),
-        0.0,
-        context.registered.local_ticks(1).0.reversed,
-        context.fit_scope(),
-    )?;
+        let tracks = crate::data::source::collect_source(levels.iter().map(|_| {
+            Ok(crate::layout::kernel::TrackSpec {
+                min: hard_pitch,
+                preferred,
+                max: None,
+                flexible: true,
+                sizing: crate::layout::kernel::TrackSizing::Legacy,
+                weight: 0.0,
+            })
+        }))?;
+        crate::layout::interior::tracks::assign(
+            &tracks,
+            (panel.y0, panel.y1),
+            0.0,
+            context.registered.local_ticks(1).0.reversed,
+            context.fit_scope(),
+        )?
+    };
     let mut result = crate::layout::interior::InteriorRoute::measure_pair(
         context,
         theme,
         projection,
-        Some((&bands, width)),
+        (!native).then_some((&bands, width)),
     )?;
     let layout = &result.layout;
     let x_range = layout.projection.x_range();
     let zero = if chart.zero_line_visible() && x_range.0 <= 0.0 && x_range.1 >= 0.0 {
-        let (x, y0) = layout.projection.project(0.0, 0.0);
-        let (_, y1) = layout.projection.project(0.0, levels.len() as f64);
+        let (lo, hi) = layout.projection.y_range();
+        let (x, y0) = layout.projection.project(0.0, lo);
+        let (_, y1) = layout.projection.project(0.0, hi);
         Some((
             [Point2D::new(x, y0), Point2D::new(x, y1)],
             theme
@@ -775,7 +808,9 @@ pub(crate) fn measure(
         .copied()
         .reduce(crate::render::geometry::GeometryBox::union)
     {
-        if bounds.bottom < panel.y0 || bounds.top > panel.y1 {
+        if (!native || context.registered.raw_windows()[1].is_none())
+            && (bounds.bottom < panel.y0 || bounds.top > panel.y1)
+        {
             return Err(context
                 .fit_scope()
                 .failure(

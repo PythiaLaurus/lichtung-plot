@@ -1146,7 +1146,7 @@ fn project(
     let labels = &context
         .registered
         .axes
-        .categories(1)
+        .groups(1)
         .expect("prepared Estimate categories")
         .raw;
     let estimates = &prepared.estimates;

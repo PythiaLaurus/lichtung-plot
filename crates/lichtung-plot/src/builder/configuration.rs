@@ -1004,6 +1004,26 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Place groups at their original numeric, date, instant or duration values.
+    /// Text categories keep their existing slots. The default is `false`.
+    #[must_use]
+    pub fn native_scale(mut self, enabled: bool) -> Self
+    where
+        K: crate::kind::NativeScale,
+    {
+        self.description.payload_mut().native_scale = enabled;
+        self
+    }
+
+    /// Whether the declaration requests positions on their original scale.
+    #[must_use]
+    pub fn get_native_scale(&self) -> bool
+    where
+        K: crate::kind::NativeScale,
+    {
+        self.description.payload.native_scale
+    }
+
     /// Set the primary categorical display order.
     ///
     /// Passing [`crate::coordinates::ValueSort`] selects value-derived ordering after the

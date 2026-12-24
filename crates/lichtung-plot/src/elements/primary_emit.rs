@@ -90,6 +90,85 @@ pub(crate) struct PrimaryMarkTag {
     pub(crate) is_chrome: bool,
 }
 
+/// A mark's scientific position is independent of its slot offset or jitter.
+/// The supplied raincloud strip indexes the point table, never the summary.
+fn positioned_observation(source: &PlotDescription, tag: &PrimaryMarkTag) -> Option<DataPosition> {
+    use crate::coordinates::{DataCoordinate, NumericCoordinate};
+    use crate::data::AxisValues;
+    use crate::input::PlotInput;
+
+    let row = tag.row_slot?;
+    let (mut positions, side) = source.native_positions()?;
+    let response = match (source.input_ref(), tag.role) {
+        (PlotInput::Bar { .. } | PlotInput::HorizontalBar { .. }, ElementRole::Point) => {
+            let (_, id) = tag.auxiliary_layer.as_ref()?;
+            let layer = source
+                .bar_point_layers()
+                .iter()
+                .find(|layer| &layer.identity == id)?;
+            positions = layer.category_values();
+            layer.values()
+        }
+        (
+            PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. },
+            ElementRole::Bar,
+        ) if !input.is_samples() => input.values(),
+        (
+            PlotInput::Beeswarm { value, .. }
+            | PlotInput::PointInterval {
+                estimate: value, ..
+            },
+            ElementRole::Point,
+        )
+        | (PlotInput::Boxplot { value, .. }, ElementRole::RawPoint | ElementRole::Outlier)
+        | (PlotInput::Violin { value, .. }, ElementRole::RawPoint) => value,
+        (PlotInput::Dumbbell { left, right, .. }, ElementRole::Endpoint) => match tag.side? {
+            ElementSide::Left => left,
+            ElementSide::Right => right,
+            _ => return None,
+        },
+        (PlotInput::Raincloud { input }, ElementRole::StripPoint | ElementRole::RawPoint) => {
+            if let Some(geometry) = input.geometry_input() {
+                positions = geometry.point_category();
+                geometry.point_y()
+            } else {
+                input.samples_input()?.1
+            }
+        }
+        _ => return None,
+    };
+    let measured = |values: &crate::NumericValues, logical: usize| {
+        let value = values.get(row).flatten()?;
+        let physical = source.payload.axis_order.pair([0, 1])[logical];
+        let unit = values.get_unit().or_else(|| source.source_unit(physical));
+        let target = source.estimate_unit(logical);
+        let displayed = match (unit, target) {
+            (Some(from), Some(to)) if !from.same_representation(to) => from
+                .converter_in(to, source.axis_equivalency(physical))
+                .ok()?
+                .convert(value)
+                .ok()?,
+            _ => value,
+        };
+        DataCoordinate::numeric(NumericCoordinate(displayed, target.or(unit).cloned())).ok()
+    };
+    let anchor = match positions {
+        AxisValues::Numeric(v) => measured(v, side)?,
+        AxisValues::Date(v) => DataCoordinate::date(v.get(row).flatten()?),
+        AxisValues::Instant(v) => DataCoordinate::instant(v.get(row).flatten()?.clone()),
+        AxisValues::Duration(v) => DataCoordinate::duration(v.get(row).flatten()?),
+        AxisValues::Category(_) | AxisValues::Keys(_) => return None,
+    };
+    let value = measured(response, 1 - side)?;
+    let logical = if side == 0 {
+        [anchor, value]
+    } else {
+        [value, anchor]
+    };
+    let [x, y] = source.payload.axis_order.pair(logical);
+    Some(DataPosition::new(x, y))
+}
+
 fn resolve_exact_tag_data_position(
     source: &PlotDescription,
     row_slot: Option<usize>,
@@ -1371,7 +1450,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .as_deref()
             .cloned()
             .or_else(|| tag.row_id.and_then(|id| SourceRows::new([id]).ok()));
-        let data_position = if tag.auxiliary_layer.is_some() {
+        let data_position = if self.source.native_positions().is_some() {
+            positioned_observation(self.source, tag).or_else(|| tag.data_pos.clone())
+        } else if tag.auxiliary_layer.is_some() {
             tag.data_pos.clone()
         } else {
             resolve_exact_tag_data_position(self.source, tag.row_slot, tag.data_pos.as_ref())

@@ -102,11 +102,11 @@ const DENSITY: &[Field] = &[
     custom("grid", false, |ctx| grammar::group(ctx, EVALUATION_GRID))
         .example(Example::Group(EVALUATION_GRID)),
 ];
-const POSITION_TYPE: Field = custom("category_type", false, |_| {
+pub(crate) const POSITION_TYPE: Field = custom("category_type", false, |_| {
     grammar::choices(&["category", "numeric", "date", "instant", "duration"])
 });
-const POSITION_CF: Field = optional::<crate::data::CfTimeReference>("category_cf_time");
-const POSITION_DURATION: Field = custom("category_duration_unit", false, |_| {
+pub(crate) const POSITION_CF: Field = optional::<crate::data::CfTimeReference>("category_cf_time");
+pub(crate) const POSITION_DURATION: Field = custom("category_duration_unit", false, |_| {
     grammar::choices(DURATION_UNITS)
 });
 const DISTRIBUTION: &[Field] = &[
@@ -361,6 +361,9 @@ pub(super) const HISTOGRAM_GEOMETRY: &[Field] = &[
 
 pub(super) const RAINCLOUD_SUMMARY: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     category("hue", false),
     numeric("q1", true),
     numeric("median", true),
@@ -368,32 +371,39 @@ pub(super) const RAINCLOUD_SUMMARY: &[Field] = &[
 ];
 pub(super) const RAINCLOUD_DENSITY: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     category("hue", false),
     numeric("y", true),
     numeric("normalized_width", true),
 ];
 pub(super) const RAINCLOUD_POINTS: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     category("hue", false),
     numeric("y", true),
     numeric("normalized_strip", true),
 ];
-pub(super) const RAINCLOUD_RESULT: &[Field] = &[custom(
-    "result",
-    true,
-    crate::recipe::keys::object_reference_schema,
-)];
+pub(super) const RAINCLOUD_RESULT: &[Field] = &[
+    custom("result", true, crate::recipe::keys::object_reference_schema),
+    POSITION_TYPE,
+];
 pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
     custom("summary", true, |ctx| {
-        grammar::group(ctx, RAINCLOUD_SUMMARY)
+        super::position::schema(grammar::group(ctx, RAINCLOUD_SUMMARY))
     })
     .example(Example::Group(RAINCLOUD_SUMMARY)),
     custom("density", true, |ctx| {
-        grammar::group(ctx, RAINCLOUD_DENSITY)
+        super::position::schema(grammar::group(ctx, RAINCLOUD_DENSITY))
     })
     .example(Example::Group(RAINCLOUD_DENSITY)),
-    custom("points", true, |ctx| grammar::group(ctx, RAINCLOUD_POINTS))
-        .example(Example::Group(RAINCLOUD_POINTS)),
+    custom("points", true, |ctx| {
+        super::position::schema(grammar::group(ctx, RAINCLOUD_POINTS))
+    })
+    .example(Example::Group(RAINCLOUD_POINTS)),
     mandatory::<String>("category_dimension").example(Example::Literal(r#""category""#)),
     mandatory::<String>("value_dimension").example(Example::Literal(r#""value""#)),
     optional::<Option<String>>("hue_dimension").example(Example::Literal(r#""group""#)),
@@ -481,6 +491,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
                     "then":{"required":[kind],"properties":{(kind):{"const":"instant"}}}
                 }));
             }
+        }
+        if shape["properties"].get("category_type").is_some(){
+            shape=super::position::schema(shape);
         }
         if shape["properties"].get("weight_kind").is_some(){
             shape=grammar::with(shape,json!({"dependentRequired":{"weight_kind":["weights"]}}));

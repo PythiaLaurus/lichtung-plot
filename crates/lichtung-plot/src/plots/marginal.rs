@@ -1325,6 +1325,7 @@ pub(crate) fn prepare(
         base_seed: range,
         base_provenance,
         categories: None,
+        positions: None,
         temporal: None,
         label,
     };

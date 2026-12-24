@@ -1854,9 +1854,35 @@ impl PreparedTemporalAxis {
         }
     }
 
-    /// Reconstruct exact `(lower, upper)` domain matching an assigned display extent
-    /// (supporting shared `range_group` shifts while keeping exact `i128` for unshifted axes).
-    pub(crate) fn effective_bounds(&self, assigned: (f64, f64)) -> (i128, i128) {
+    // Compare geometry at full binary precision across temporal origins.
+    // Exact instants stay integers. Fractional mark edges are never tick values.
+    fn geometry_units(&self, display: f64) -> Result<num_bigint::BigInt> {
+        use num_bigint::BigInt;
+        if let Some(tick) = self.display_to_nearest_exact(display) {
+            if self.to_display(tick)?.to_bits() == display.to_bits() {
+                return Ok(BigInt::from(tick) << 1074);
+            }
+        }
+        Ok((BigInt::from(self.origin) << 1074)
+            + crate::numeric::binary::units(display)? * self.divisor)
+    }
+
+    pub(crate) fn geometry_span(&self, window: (f64, f64)) -> Result<f64> {
+        crate::numeric::binary::signed_ratio(
+            self.geometry_units(window.1)? - self.geometry_units(window.0)?,
+            num_bigint::BigUint::from(1_u8) << 1074,
+        )
+    }
+
+    pub(crate) fn rebase_edge(&self, display: f64, parent: &Self) -> Result<f64> {
+        crate::numeric::binary::signed_ratio(
+            self.geometry_units(display)? - (num_bigint::BigInt::from(parent.origin) << 1074),
+            num_bigint::BigUint::from(parent.divisor) << 1074,
+        )
+    }
+
+    /// Inclusive integer tick limits within the assigned display window.
+    pub(crate) fn tick_bounds(&self, assigned: (f64, f64)) -> (i128, i128) {
         let base = self.display_extent().unwrap_or((0.0, 1.0));
         if assigned.0.to_bits() == base.0.to_bits() && assigned.1.to_bits() == base.1.to_bits() {
             return (self.lower, self.upper);
@@ -1867,7 +1893,20 @@ impl PreparedTemporalAxis {
         let hi = self
             .display_to_nearest_exact(assigned.1)
             .unwrap_or(self.upper);
-        if lo < hi {
+        // A mark can occupy a fraction of a day or a nanosecond beyond
+        // the last observation. Only whole ticks inside that window are
+        // eligible. Compare in the same projection as the tick renderer.
+        let lo = if self.to_display(lo).is_ok_and(|v| v < assigned.0) {
+            lo.saturating_add(1)
+        } else {
+            lo
+        };
+        let hi = if self.to_display(hi).is_ok_and(|v| v > assigned.1) {
+            hi.saturating_sub(1)
+        } else {
+            hi
+        };
+        if lo <= hi {
             (lo, hi)
         } else {
             (self.lower, self.upper)
@@ -2292,7 +2331,7 @@ impl PreparedTemporalAxis {
             AxisRef::Secondary { .. } => "secondary-axis",
             AxisRef::Floating(_) => "floating-axis",
         };
-        let (lo, hi) = self.effective_bounds(assigned_extent);
+        let (lo, hi) = self.tick_bounds(assigned_extent);
         let zone = self.effective_zone(policy);
         let view = self.with_bounds(lo, hi);
         let labels = fits.is_some();
@@ -2362,7 +2401,7 @@ impl PreparedTemporalAxis {
                     return Ok((set, values));
                 }
                 // The widest possible pair still goes through normal final fit.
-                let fallback = vec![lo, hi];
+                let fallback = if lo == hi { vec![lo] } else { vec![lo, hi] };
                 let set = format_set(&fallback)?;
                 let values = view.maybe_axis_values(&fallback, policy, capture_values)?;
                 Ok((set, values))

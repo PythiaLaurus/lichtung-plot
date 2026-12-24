@@ -26,17 +26,20 @@ fn raincloud() -> RaincloudGeometry {
             category_dimension: "x".into(),
             value_dimension: "y".into(),
             hue_dimension: Some("cohort".into()),
-            category: CategoryValues::new("x", ["a", "b"]).unwrap(),
+            category: crate::input::Positions::new(CategoryValues::new("x", ["a", "b"]).unwrap()),
             hue: Some(CategoryValues::new("cohort", ["same"; 2]).unwrap()),
             q1: NumericValues::new("q1", [-1.0; 2]),
             median: NumericValues::new("median", [0.0; 2]),
             q3: NumericValues::new("q3", [1.0; 2]),
-            density_category: CategoryValues::new("density category", ["b", "a", "b", "a"])
-                .unwrap(),
+            density_category: crate::input::Positions::new(
+                CategoryValues::new("density category", ["b", "a", "b", "a"]).unwrap(),
+            ),
             density_hue: Some(CategoryValues::new("cohort", ["same"; 4]).unwrap()),
             density_y: NumericValues::new("y", [-2.0, -2.0, 2.0, 2.0]),
             normalized_width: NumericValues::new("width", [0.5; 4]),
-            point_category: CategoryValues::new("point category", ["b", "a"]).unwrap(),
+            point_category: crate::input::Positions::new(
+                CategoryValues::new("point category", ["b", "a"]).unwrap(),
+            ),
             point_hue: Some(CategoryValues::new("cohort", ["same"; 2]).unwrap()),
             point_y: NumericValues::new("y", [0.0; 2]),
             normalized_strip: NumericValues::new("strip", [0.5; 2]),
@@ -109,22 +112,23 @@ fn supplied_strip_alpha_follows_the_point_domain_instead_of_summary_order() {
 #[test]
 fn raincloud_membership_matches_raw_keys_and_retains_child_order() {
     let mut input = raincloud();
-    let prepared = input.membership().unwrap();
+    let prepared = input.membership(false, None).unwrap();
     assert_eq!(prepared.groups[0].density, [1, 3]);
     assert_eq!(prepared.groups[1].density, [0, 2]);
     assert_eq!(prepared.groups[0].points, [1]);
     assert_eq!(prepared.groups[1].points, [0]);
-    std::sync::Arc::make_mut(&mut input.data).point_category =
-        CategoryValues::new("point category", ["unknown", "a"]).unwrap();
+    std::sync::Arc::make_mut(&mut input.data).point_category = crate::input::Positions::new(
+        CategoryValues::new("point category", ["unknown", "a"]).unwrap(),
+    );
     assert!(input
-        .membership()
+        .membership(false, None)
         .unwrap_err()
         .to_string()
         .contains("unknown summary group"));
     std::sync::Arc::make_mut(&mut input.data).point_category =
-        CategoryValues::new("point category", ["a", "a"]).unwrap();
+        crate::input::Positions::new(CategoryValues::new("point category", ["a", "a"]).unwrap());
     assert!(input
-        .membership()
+        .membership(false, None)
         .unwrap_err()
         .to_string()
         .contains("at least one raw point"));
@@ -144,11 +148,17 @@ fn column_domains_reject_misalignment_missing_values_and_incomplete_hue() {
     }
     let mut raincloud = raincloud();
     std::sync::Arc::make_mut(&mut raincloud.data).density_hue = None;
-    assert!(matches!(raincloud.membership(), Err(Error::Data(_))));
+    assert!(matches!(
+        raincloud.membership(false, None),
+        Err(Error::Data(_))
+    ));
     std::sync::Arc::make_mut(&mut raincloud.data).density_hue =
         Some(CategoryValues::new("cohort", ["same"; 4]).unwrap());
     std::sync::Arc::make_mut(&mut raincloud.data).q1 = NumericValues::new("q1", [-1.0]);
-    assert!(matches!(raincloud.membership(), Err(Error::Data(_))));
+    assert!(matches!(
+        raincloud.membership(false, None),
+        Err(Error::Data(_))
+    ));
 }
 
 #[test]

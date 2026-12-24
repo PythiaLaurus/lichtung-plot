@@ -504,7 +504,7 @@ impl PlotDescription {
                     let mut tuple = Vec::with_capacity(2);
                     for row in 0..geom.data.category.len() {
                         tuple.clear();
-                        let Some(ck) = geom.data.category.key_at(row) else {
+                        let Some(ck) = geom.category().position_key(row) else {
                             continue;
                         };
                         tuple.push((RawKey::from(&geom.data.category_dimension), ck));

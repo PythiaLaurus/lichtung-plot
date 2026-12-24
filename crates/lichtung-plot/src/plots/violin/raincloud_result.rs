@@ -22,9 +22,11 @@ impl super::PreparedViolin {
             .get_observations()
             .expect("actual sampled observations");
         let input = sample_value(chart, owner)?;
-        let category = chart
-            .automatic_axis_category_values(chart.kind(), true)
-            .expect("actual category");
+        let (positions, _) = chart
+            .input_ref()
+            .positions()
+            .expect("sampled raincloud positions");
+        let category = positions.values();
         let slots = group_slots(&self.sample)?;
         let n = self.grid.len();
         let density_slots = crate::data::source::collect_source(
@@ -41,7 +43,7 @@ impl super::PreparedViolin {
         let point_slots = crate::data::source::collect_source(
             observations().map(|observation| Ok(observation.alpha.slot)),
         )?;
-        let category_dimension = category.original_name();
+        let category_dimension = category.name();
         let value_name = input.info().name().unwrap_or("value");
         let mut strip = numeric_column(
             "normalized_strip",
@@ -63,14 +65,14 @@ impl super::PreparedViolin {
             } else {
                 value_name
             },
-            category.select(&slots)?,
+            category.select_positions(&slots)?,
             summaries.q1().clone(),
             summaries.median().clone(),
             summaries.q3().clone(),
-            category.select(&density_slots)?,
+            category.select_positions(&density_slots)?,
             profiles.coordinate().clone(),
             profiles.normalized_width().clone(),
-            category.select(&point_slots)?,
+            category.select_positions(&point_slots)?,
             points.values().clone(),
             strip,
         );

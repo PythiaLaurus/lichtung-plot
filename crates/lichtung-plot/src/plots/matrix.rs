@@ -835,6 +835,7 @@ pub(crate) fn prepare_axes(
         base_seed: Some(DisplayExtent { lower, upper }),
         base_provenance: layout::RangeProvenance::Automatic,
         categories: None,
+        positions: None,
         temporal: None,
         label: std::sync::OnceLock::from(label),
     };

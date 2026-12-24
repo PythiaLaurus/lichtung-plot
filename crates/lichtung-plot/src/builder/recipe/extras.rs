@@ -1117,6 +1117,9 @@ const BAR_POINT_FIELDS: &[grammar::Field] = &[
     grammar::role("split_row", false),
     grammar::role("split_column", false),
     grammar::role("category", true),
+    crate::recipe::plot_input::POSITION_TYPE,
+    crate::recipe::plot_input::POSITION_CF,
+    crate::recipe::plot_input::POSITION_DURATION,
     grammar::role("value", true),
     grammar::role("series", false),
     grammar::optional::<Option<crate::Color>>("color"),
@@ -1182,7 +1185,9 @@ pub(super) fn point_layers_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 pub(super) fn bar_points_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("BarPointLayerDeclarations", |ctx| {
-        grammar::array(point_route_schema(grammar::group(ctx, BAR_POINT_FIELDS)))
+        grammar::array(point_route_schema(
+            crate::recipe::plot_input::position::schema(grammar::group(ctx, BAR_POINT_FIELDS)),
+        ))
     })
 }
 pub(crate) fn status_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -1607,14 +1612,14 @@ pub(super) fn read_bar_point_layer(
         fallback,
         requirements,
     )?;
-    let category = group.required("category", Category)?;
+    let category = crate::recipe::plot_input::position::Position::read(&mut group, false)?;
     let value = group.required("value", Numeric)?;
     let route = read_point_route(&mut group, path)?;
     let series = group.optional("series", Category)?;
     let color = field(group.fields, "color", Some(None))?;
     let radius = field(group.fields, "radius", Some(None))?;
     Ok(Box::new(move |r| {
-        let mut layer = BarPointLayer::new(category.category(r)?, value.numeric(r)?);
+        let mut layer = BarPointLayer::new(category.resolve(r)?, value.numeric(r)?);
         layer.route = route(r)?;
         if let Some(series) = series {
             layer = layer.series(series.category(r)?);
@@ -1643,14 +1648,13 @@ pub(super) fn capture_bar_point_layer(
             capture,
             path,
         )?;
-        fields.insert(
-            "category",
-            capture.category(
-                layer.category_values(),
-                "points_category",
-                &format!("{path}.category"),
-            )?,
-        );
+        crate::recipe::plot_input::position::capture_as(
+            &layer.category,
+            path,
+            "points_category",
+            &mut fields,
+            capture,
+        )?;
         fields.insert(
             "value",
             capture.numeric(layer.values(), "points_value", &format!("{path}.value"))?,

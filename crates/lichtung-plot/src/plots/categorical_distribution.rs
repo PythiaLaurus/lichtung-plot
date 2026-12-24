@@ -117,7 +117,7 @@ impl PreparedDistribution {
         }
         let keys = binding.axis_categories(axes).unwrap_or_else(|| {
             &axes
-                .categories(0)
+                .groups(0)
                 .expect("prepared distribution categories")
                 .raw
         });
@@ -479,7 +479,10 @@ impl DistributionPayload {
             .copied()
             .reduce(crate::render::geometry::GeometryBox::union)
         {
-            if bounds.left < clip.x0 || bounds.right > clip.x1 {
+            if context.registered.axes.categories(0).is_some()
+                && context.registered.raw_windows()[0].is_none()
+                && (bounds.left < clip.x0 || bounds.right > clip.x1)
+            {
                 return Err(context
                     .fit_scope()
                     .failure(
@@ -488,28 +491,20 @@ impl DistributionPayload {
                     )
                     .into());
             }
-            if context.registered.raw_windows()[1].is_none() {
-                let categories = categorical_distribution_count(
-                    Some(context.family()?),
-                    &context
-                        .registered
-                        .axes
-                        .categories(0)
-                        .expect("prepared distribution categories")
-                        .raw,
-                )?;
-                self.domain_expansions =
-                    crate::layout::interior::automatic_absolute_ink_expansions(
-                        [
-                            (0.0, f64::from(categories)),
-                            retained(Some(context.family()?))?.range(),
-                        ],
-                        &layout.projection,
-                        bounds,
-                        [false, true],
-                        context.fit_scope(),
-                    )?;
-            }
+            let automatic = [
+                context.registered.position_can_expand(0),
+                context.registered.raw_windows()[1].is_none(),
+            ];
+            self.domain_expansions = crate::layout::interior::automatic_absolute_ink_expansions(
+                [
+                    layout.projection.x_range(),
+                    retained(Some(context.family()?))?.range(),
+                ],
+                &layout.projection,
+                bounds,
+                automatic,
+                context.fit_scope(),
+            )?;
         }
         Ok(crate::layout::interior::MeasuredCoordinateMarks::new(
             crate::data::source::source_arc(crate::layout::interior::SelectedMarkPlan {
@@ -518,14 +513,4 @@ impl DistributionPayload {
             })?,
         ))
     }
-}
-
-fn categorical_distribution_count(
-    family: Option<crate::orchestrator::registration::FamilyRef<'_>>,
-    categories: &[String],
-) -> Result<u32, Error> {
-    retained(family)?;
-    u32::try_from(categories.len()).map_err(|_| {
-        Error::Render("categorical distribution count exceeds coordinate range".into())
-    })
 }

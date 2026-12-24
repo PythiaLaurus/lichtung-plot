@@ -287,7 +287,13 @@ pub(crate) fn raincloud(
             )?
         };
     }
-    let category = column!(source.as_ref(), &mut roots, category, Category);
+    let category = columns::axis(
+        source.as_ref(),
+        args.category,
+        "category",
+        &mut roots,
+        &mut aliases,
+    )?;
     let hue = hues[0]
         .map(|value| {
             Scalar::prepare(
@@ -303,13 +309,13 @@ pub(crate) fn raincloud(
     let q1 = column!(source.as_ref(), &mut roots, q1, Numeric).numeric("q1")?;
     let median = column!(source.as_ref(), &mut roots, median, Numeric).numeric("median")?;
     let q3 = column!(source.as_ref(), &mut roots, q3, Numeric).numeric("q3")?;
-    let density_category = column!(
+    let density_category = columns::axis(
         density_source.as_ref(),
+        args.density_category,
+        "density_category",
         &mut density_roots,
-        density_category,
-        Category
-    )
-    .category("density_category")?;
+        &mut aliases,
+    )?;
     let density_hue = hues[1]
         .map(|value| {
             Scalar::prepare(
@@ -337,13 +343,13 @@ pub(crate) fn raincloud(
         Numeric
     )
     .numeric("normalized_width")?;
-    let point_category = column!(
+    let point_category = columns::axis(
         point_source.as_ref(),
+        args.point_category,
+        "point_category",
         &mut point_roots,
-        point_category,
-        Category
-    )
-    .category("point_category")?;
+        &mut aliases,
+    )?;
     let point_hue = hues[2]
         .map(|value| {
             Scalar::prepare(
@@ -365,10 +371,14 @@ pub(crate) fn raincloud(
         Numeric
     )
     .numeric("normalized_strip")?;
-    let category_dimension = category.dimension("category");
+    let category_dimension = if category.name().trim().is_empty() {
+        "category"
+    } else {
+        category.name()
+    }
+    .to_owned();
     let value_dimension = point_y.dimension("value");
     let hue_dimension = hue.as_ref().map(|hue| hue.dimension("hue"));
-    let category = category.category("category")?;
     let hue = hue.map(|hue| hue.category("hue")).transpose()?;
     let point_y = point_y.numeric("point_y")?;
     let config = match (hue, density_hue, point_hue, hue_dimension) {

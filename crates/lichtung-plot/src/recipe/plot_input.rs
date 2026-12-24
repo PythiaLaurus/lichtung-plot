@@ -27,11 +27,11 @@ use super::{
 
 mod cf_time;
 mod collection;
-mod position;
+pub(crate) mod position;
 use position::Position;
 pub(super) mod modes;
 pub(crate) use collection::{mode as collection_mode, CollectionMode};
-pub(crate) use modes::schema;
+pub(crate) use modes::{schema, POSITION_CF, POSITION_DURATION, POSITION_TYPE};
 
 pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInput>>;
 
@@ -927,6 +927,17 @@ fn read_raincloud_geometry(
     grammar::record_fields(item, modes::RAINCLOUD_RESULT)
         .map_err(|error| error.with_prefix(path))?;
     let role = format!("{path}.result");
+    let position_type = item
+        .get("category_type")
+        .map(|v| {
+            v.as_str()
+                .ok_or_else(|| invalid("expected raincloud category_type"))
+                .map(str::to_owned)
+        })
+        .transpose()?;
+    if let Some(kind) = &position_type {
+        axis_binding_type(kind, true)?;
+    }
     table(result, &["binding", "key", "index"]).map_err(|error| error.with_prefix(&role))?;
     let requirement =
         BindingRequirement::content_role(result, role, BindingValueType::RaincloudGeometry, None)?;
@@ -935,6 +946,14 @@ fn read_raincloud_geometry(
         let geometry = resolver
             .raincloud_geometry(&requirement.reference)
             .map_err(|error| requirement.context(error))?;
+        if position_type
+            .as_deref()
+            .is_some_and(|kind| kind != position::kind(geometry.category()))
+        {
+            return Err(requirement.context(invalid(
+                "raincloud result position type does not match category_type",
+            )));
+        }
         Ok(PlotInput::Raincloud {
             input: RaincloudInput::geometry(geometry),
         })
@@ -959,7 +978,7 @@ fn read_raincloud_components(
         fallback,
         requirements,
     )?;
-    let category = summary.required("category", Category)?;
+    let category = position::Position::read(&mut summary, false)?;
     let q1 = summary.required("q1", Numeric)?;
     let median = summary.required("median", Numeric)?;
     let q3 = summary.required("q3", Numeric)?;
@@ -972,7 +991,7 @@ fn read_raincloud_components(
         fallback,
         requirements,
     )?;
-    let density_category = density.required("category", Category)?;
+    let density_category = position::Position::read(&mut density, false)?;
     let density_y = density.required("y", Numeric)?;
     let normalized_width = density.required("normalized_width", Numeric)?;
     let density_hue = density.optional("hue", Category)?;
@@ -984,7 +1003,7 @@ fn read_raincloud_components(
         fallback,
         requirements,
     )?;
-    let point_category = points.required("category", Category)?;
+    let point_category = position::Position::read(&mut points, false)?;
     let point_y = points.required("y", Numeric)?;
     let normalized_strip = points.required("normalized_strip", Numeric)?;
     let point_hue = points.optional("hue", Category)?;
@@ -1004,14 +1023,14 @@ fn read_raincloud_components(
         let mut geometry = RaincloudGeometry::new(
             category_dimension,
             value_dimension,
-            category.category(resolver)?,
+            category.resolve(resolver)?,
             q1.numeric(resolver)?,
             median.numeric(resolver)?,
             q3.numeric(resolver)?,
-            density_category.category(resolver)?,
+            density_category.resolve(resolver)?,
             density_y.numeric(resolver)?,
             normalized_width.numeric(resolver)?,
-            point_category.category(resolver)?,
+            point_category.resolve(resolver)?,
             point_y.numeric(resolver)?,
             normalized_strip.numeric(resolver)?,
         );
@@ -1398,6 +1417,10 @@ fn capture_raincloud(
     };
     if let Some(result) = result {
         fields.insert("result", result);
+        let kind = position::kind(geometry.category());
+        if kind != "category" {
+            fields.insert("category_type", kind.into());
+        }
         return Ok(group_record("geometry", fields));
     }
     let data = &geometry.data;
@@ -1436,14 +1459,13 @@ fn capture_raincloud(
         ),
     ] {
         let mut values = InlineTable::new();
-        values.insert(
-            "category",
-            context.category(
-                category,
-                &format!("{domain}_category"),
-                &format!("{prefix}.{domain}.category"),
-            )?,
-        );
+        position::capture_as(
+            category,
+            &format!("{prefix}.{domain}"),
+            &format!("{domain}_category"),
+            &mut values,
+            context,
+        )?;
         if let Some(hue) = hue {
             values.insert(
                 "hue",

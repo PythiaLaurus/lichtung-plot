@@ -211,14 +211,17 @@ pub(crate) fn prepare_scoped(
     clippy::cast_precision_loss,
     reason = "validated category counts are bounded by native input and rendering limits"
 )]
-pub(crate) fn center(group: &DistributionGroup, group_count: usize) -> f64 {
-    if group_count == 0 {
-        group.x_index as f64 + 0.5
+pub(crate) fn group_center(slot: usize, group: usize, count: usize) -> f64 {
+    let center = slot as f64 + 0.5;
+    if count == 0 {
+        center
     } else {
-        group.x_index as f64
-            + 0.5
-            + ((group.group_index as f64 + 0.5) / group_count as f64 - 0.5) * 0.72
+        center + ((group as f64 + 0.5) / count as f64 - 0.5) * 0.72
     }
+}
+
+pub(crate) fn center(group: &DistributionGroup, group_count: usize) -> f64 {
+    group_center(group.x_index, group.group_index, group_count)
 }
 
 pub(crate) fn overlay_x(

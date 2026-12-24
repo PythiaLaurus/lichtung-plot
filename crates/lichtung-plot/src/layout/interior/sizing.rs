@@ -261,7 +261,7 @@ pub(crate) fn body_preference(
                 .width();
             let count = registered
                 .and_then(|registered| registered.axes.coordinate())
-                .and_then(|axes| axes.categories(1))
+                .and_then(|axes| axes.groups(1))
                 .map_or(0, |categories| categories.raw.len());
             let count = u32::try_from(count).map_err(|_| {
                 Error::Render("specialized category preference count overflow".into())

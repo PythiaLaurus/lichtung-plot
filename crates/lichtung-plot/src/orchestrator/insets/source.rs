@@ -230,10 +230,9 @@ fn auto_axis_display(
                     .into(),
                 ));
             }
-            let (child_lower_raw, child_upper_raw) =
-                child_temporal.effective_bounds(projection_range(child_projection, side));
-            let lower = parent_temporal.to_display(child_lower_raw)?;
-            let upper = parent_temporal.to_display(child_upper_raw)?;
+            let range = projection_range(child_projection,side);
+            let lower = child_temporal.rebase_edge(range.0, parent_temporal)?;
+            let upper = child_temporal.rebase_edge(range.1, parent_temporal)?;
             if !lower.is_finite() || !upper.is_finite() || lower >= upper {
                 return Err(Error::Data(
                     format!(

@@ -242,7 +242,22 @@ impl PlotDescription {
         )
     }
 
+    /// Group position axis in producer order. Category and raw-key variables
+    /// retain a categorical domain regardless of the declared setting.
+    pub(crate) fn native_positions(&self) -> Option<(&AxisValues, usize)> {
+        let (positions, logical) = self.input_ref().positions()?;
+        (self.payload.native_scale
+            && !matches!(
+                positions.values(),
+                AxisValues::Category(_) | AxisValues::Keys(_)
+            ))
+        .then_some((positions.values(), logical))
+    }
+
     pub(crate) fn temporal_axis_values(&self, x: bool) -> Option<&AxisValues> {
+        if let Some((axis, side)) = self.native_positions() {
+            return (x == (side == 0) && axis.temporal_kind().is_some()).then_some(axis);
+        }
         let axis = match (self.payload.input.as_ref(), x) {
             (
                 PlotInput::Scatter { x, .. }
@@ -785,7 +800,7 @@ impl PlotDescription {
         if let Some(column) = Self::axis_column(position.values()) {
             return Ok(column);
         }
-        Ok(DataColumn::Category(position.groups()?))
+        Ok(DataColumn::Category(position.groups(false)?))
     }
 
     fn x_data_column(&self) -> Option<DataColumn<'_>> {
@@ -837,10 +852,13 @@ impl PlotDescription {
             | PlotInput::Violin {
                 category: condition,
                 ..
-            } => condition.groups().ok().map(DataColumn::Category),
+            } => condition
+                .groups(self.payload.native_scale)
+                .ok()
+                .map(DataColumn::Category),
             PlotInput::Raincloud { input } => input
                 .samples_input()
-                .and_then(|(category, _)| category.groups().ok())
+                .and_then(|(category, _)| category.groups(self.payload.native_scale).ok())
                 .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Drawing | PlotInput::Table(_) | PlotInput::Matrix { .. } => None,
@@ -857,7 +875,10 @@ impl PlotDescription {
                 Some(DataColumn::Numeric(y))
             }
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
-                category.groups().ok().map(DataColumn::Category)
+                category
+                    .groups(self.payload.native_scale)
+                    .ok()
+                    .map(DataColumn::Category)
             }
             PlotInput::Coefficient { term: category, .. }
             | PlotInput::Forest { term: category, .. } => Some(DataColumn::Category(category)),
@@ -907,7 +928,8 @@ impl PlotDescription {
                     } else if let PlotInput::Raincloud { input } = self.payload.input.as_ref() {
                         input
                             .geometry_input()
-                            .map(|g| DataColumn::Category(&g.data.category))
+                            .and_then(|g| g.data.category.groups(self.payload.native_scale).ok())
+                            .map(DataColumn::Category)
                     } else {
                         None
                     }
@@ -1319,6 +1341,21 @@ impl PlotDescription {
         slot.as_deref()
     }
 
+    pub(crate) fn categorical_axis(&self, index: usize) -> bool {
+        self.native_positions()
+            .is_none_or(|(_, side)| side != index)
+            && self
+                .automatic_axis_category_values(self.kind(), index == 0)
+                .is_some()
+    }
+
+    pub(crate) fn numeric_axis(&self, index: usize) -> bool {
+        use crate::kind::Capability;
+        [Capability::NumericX, Capability::NumericY][index].admits(self.kind())
+            && !self.categorical_axis(index)
+            && self.temporal_axis_kind(index == 0).is_none()
+    }
+
     pub(crate) fn validate_numeric_target(
         &self,
         target: &crate::formatting::NumericTarget,
@@ -1326,16 +1363,8 @@ impl PlotDescription {
         use crate::{kind::Capability, numeric::target::Target};
         let kind = self.kind();
         let supported = match &target.0 {
-            Target::XTick | Target::XMinorTick => {
-                Capability::NumericX.admits(kind)
-                    && self.automatic_axis_category_values(kind, true).is_none()
-                    && self.temporal_axis_kind(true).is_none()
-            }
-            Target::YTick | Target::YMinorTick => {
-                Capability::NumericY.admits(kind)
-                    && self.automatic_axis_category_values(kind, false).is_none()
-                    && self.temporal_axis_kind(false).is_none()
-            }
+            Target::XTick | Target::XMinorTick => self.numeric_axis(0),
+            Target::YTick | Target::YMinorTick => self.numeric_axis(1),
             Target::SecondaryTick(axis_ref) | Target::SecondaryMinorTick(axis_ref) => {
                 self.get_secondary_axis_spec(axis_ref).is_some()
             }
@@ -2493,8 +2522,9 @@ impl PlotDescription {
                     _ => None,
                 })
                 .or_else(|| {
-                    self.raincloud_geometry_input()
-                        .map(|input| &input.data.category)
+                    self.raincloud_geometry_input().and_then(|input| {
+                        input.data.category.groups(self.payload.native_scale).ok()
+                    })
                 }),
             _ => None,
         }

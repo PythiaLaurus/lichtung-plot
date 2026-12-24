@@ -100,6 +100,44 @@ positions. In Python,
 accepts plain `str` and `int` keys; booleans are rejected. Supplying data in
 memory bypasses the file's reading options, file units and key map.
 
+### Place groups at measured doses
+
+A dose of 4 mg is closer to 2 mg than to 10 mg. Set `native_scale=True`
+to show the two gaps in a 1:3 ratio. The two measurements at 2 mg give
+one mean of 2. An independent point at 7 mg sits halfway between 4 and 10 mg.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+from lichtung_plot.stats import SummaryField
+
+dose = NumericValues.measured([2., 2., 4., 10.], "mg")
+p = lp.bar(category=dose, samples=[1., 3., 5., 7.], native_scale=True)
+p.add(lp.Layer(lp.Element.point(),
+               x=NumericValues.measured([7.], "mg"), y=[6.]))
+assert list(p.stat_result().values(SummaryField.ESTIMATE)) == [2., 5., 7.]
+svg = p.render().encode("svg")
+```
+
+```rust
+use lichtung_plot::{NumericValues, Plot};
+
+let dose = NumericValues::new("dose", [2., 2., 4., 4., 10., 10.]);
+let response = NumericValues::new("response", [1., 3., 4., 6., 5., 9.]);
+let boxes = Plot::boxplot(dose, response).native_scale(true).x_unit("mg")?;
+assert!(boxes.get_native_scale());
+```
+
+The default spacing is even. Use `p.native_scale(False)` to return to
+it on a plot of grouped observations. Strings such as `"001"` always stay
+categorical. To reverse measured positions use `x_reversed(True)` or
+`y_reversed(True)` on the position axis.
+
+Relative widths use the closest pair of distinct positions across facets.
+On a log axis, equal ratios give equal spacing. Dates follow calendar days;
+timestamps follow elapsed time, so two local times with different UTC offsets
+can denote the same instant. Supply a typed time column to retain nanoseconds.
+
 ### Samples, estimates and supplied geometry
 
 - `BarInput::samples` displays each cell's arithmetic mean with a deterministic

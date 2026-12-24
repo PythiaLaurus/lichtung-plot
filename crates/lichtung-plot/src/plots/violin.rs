@@ -155,6 +155,68 @@ impl PreparedViolin {
     }
 }
 
+fn resolved_widths(chart: &PlotDescription, count: usize) -> (f64, f64) {
+    use crate::elements::{primary_emit::resolve_body_width_override, ElementRole};
+    let width = resolve_body_width_override(chart, ElementRole::ViolinBody)
+        .unwrap_or_else(|| group_width(count));
+    let half =
+        resolve_body_width_override(chart, ElementRole::BoxBody).map_or(width * 0.08, |w| w * 0.5);
+    (width, half)
+}
+
+fn group_width(count: usize) -> f64 {
+    if count == 0 {
+        0.8
+    } else {
+        (0.72 / count as f64).min(0.34)
+    }
+}
+
+/// Trim both ends by the resolved ink footprint in screen order, then
+/// restore the authored strip direction for jitter and supplied offsets.
+fn strip_centers(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    ink: Option<crate::render::geometry::GeometryBox>,
+    box_edge: f64,
+    start: f64,
+    end: f64,
+    scope: &crate::layout::fit::FitScope,
+    index: usize,
+) -> Result<(f64, f64), crate::layout::fit::PlanError> {
+    let reversed = start > end;
+    let left = ink.map_or(0., |p| (-p.left).max(0.));
+    let right = ink.map_or(0., |p| p.right.max(0.));
+    let outline = crate::render::geometry::rectangular_fill_ink_bounds(
+        &theme
+            .marks
+            .get_fills()
+            .get_bodies()
+            .get_inner_summary()
+            .backend_style(),
+    )?
+    .map_or(0., |b| {
+        if reversed {
+            (-b.left).max(0.)
+        } else {
+            b.right.max(0.)
+        }
+    });
+    let clearance = if reversed {
+        box_edge - start
+    } else {
+        start - box_edge
+    };
+    let lo = start.min(end) + left;
+    let hi = start.max(end) - right;
+    if clearance <= outline || hi < lo {
+        return Err(scope.child(crate::layout::AddressRole::CategoricalSeriesSlot,index)?.failure(
+            crate::layout::fit::FitKind::SpecializedGeometry,
+            "raincloud: panel is too narrow to separate the complete observation strip from the IQR box; increase width or reduce series"
+        ).into());
+    }
+    Ok(if reversed { (hi, lo) } else { (lo, hi) })
+}
+
 /// The strip's occupied physical width and the final IQR-box separation use
 /// the complete resolved point/box stroke, not the historical 2px point hint.
 pub(crate) fn raincloud_strip_pitch(
@@ -195,7 +257,7 @@ pub(crate) fn intrinsic_body_minimum(
     let x_levels = &registered
         .expect("prepared sampled distribution occurrence")
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared distribution categories")
         .raw;
     if x_levels.is_empty()
@@ -209,11 +271,7 @@ pub(crate) fn intrinsic_body_minimum(
     let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
     let group_levels = &sample.group_levels;
     let grouped = !group_levels.is_empty();
-    let width = if grouped {
-        (0.72 / group_levels.len() as f64).min(0.34)
-    } else {
-        0.8
-    };
+    let width = group_width(group_levels.len());
     let cloud_style = theme
         .marks
         .get_fills()
@@ -568,7 +626,7 @@ pub(crate) fn measure_marks(
     let x_levels = &context
         .registered
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared distribution categories")
         .raw;
     let group_levels = &sample.group_levels;
@@ -624,9 +682,10 @@ pub(crate) fn measure_marks(
             context.fit_scope(),
         )?
     };
-    let group_active = !group_levels.is_empty();
+
     let proj = &layout.projection;
 
+    let (violin_w_data, box_half_width) = resolved_widths(chart, group_levels.len());
     let n_grid = prepared.grid.len();
     let (support_low, support_high) = support_range;
 
@@ -637,17 +696,8 @@ pub(crate) fn measure_marks(
         let grid = &prepared.grid;
         let max_d = density.maximum;
 
+        let proj = proj.for_mark_slot(group.x_index);
         let center_x_data = crate::plots::distribution_sample::center(group, group_levels.len());
-        let default_violin_w = if group_active {
-            (0.72 / group_levels.len() as f64).min(0.34)
-        } else {
-            0.8
-        };
-        let violin_w_data = crate::elements::primary_emit::resolve_body_width_override(
-            chart,
-            crate::elements::ElementRole::ViolinBody,
-        )
-        .unwrap_or(default_violin_w);
 
         let fill = crate::alpha::marks::fill_style(
             group.fill_alpha,
@@ -698,14 +748,9 @@ pub(crate) fn measure_marks(
                 )?;
 
                 // Inner box-and-whisker mark, matching seaborn's default inner="box" cue.
-                let (cx_px, _) = proj.project(center_x_data, 0.0);
-                let box_half_data = crate::elements::primary_emit::resolve_body_width_override(
-                    chart,
-                    crate::elements::ElementRole::BoxBody,
-                )
-                .map_or(violin_w_data * 0.08, |w| w * 0.5);
-                let box_w_px =
-                    (proj.project(box_half_data, 0.0).0 - proj.project(0.0, 0.0).0).abs();
+                let (cx_px, _) = proj.try_project(center_x_data, summary.median)?;
+                let (edge, _) = proj.try_project(center_x_data + box_half_width, summary.median)?;
+                let box_w_px = (edge - cx_px).abs();
                 let cap_w_px = box_w_px;
                 let (_, lo_whisker_px) = proj.project(center_x_data, summary.lo_whisker);
                 let (_, q1_px) = proj.project(center_x_data, summary.q1);
@@ -866,11 +911,6 @@ pub(crate) fn measure_marks(
                 )?;
 
                 let box_center = center_x_data + violin_w_data * 0.02;
-                let box_half_width = crate::elements::primary_emit::resolve_body_width_override(
-                    chart,
-                    crate::elements::ElementRole::BoxBody,
-                )
-                .map_or(violin_w_data * 0.08, |w| w * 0.5);
                 let (box_left, _) = proj.project(box_center - box_half_width, 0.0);
                 let (box_right, _) = proj.project(box_center + box_half_width, 0.0);
                 let (_, q1) = proj.project(box_center, summary.q1);
@@ -933,19 +973,10 @@ pub(crate) fn measure_marks(
         }
     }
     if distribution_layout == DistributionLayout::Raincloud {
-        let default_violin_w = if group_active {
-            (0.72 / group_levels.len() as f64).min(0.34)
-        } else {
-            0.8
-        };
-        let violin_w_data = crate::elements::primary_emit::resolve_body_width_override(
-            chart,
-            crate::elements::ElementRole::ViolinBody,
-        )
-        .unwrap_or(default_violin_w);
         for (index, group) in sample.groups.iter().enumerate() {
+            let proj = proj.for_mark_slot(group.x_index);
             let center = crate::plots::distribution_sample::center(group, group_levels.len());
-            let (box_right, _) = proj.project(center + violin_w_data * 0.10, 0.0);
+            let (box_right, _) = proj.project(center + violin_w_data * 0.02 + box_half_width, 0.0);
             let (strip_left, _) = proj.project(center + violin_w_data * 0.24, 0.0);
             let (strip_right, _) = proj.project(center + violin_w_data * 0.46, 0.0);
             let color = group_color(group, &colors)?;
@@ -962,24 +993,15 @@ pub(crate) fn measure_marks(
                     .map(|observation| (0.0, observation.value, observation.alpha)),
             )?
             .map(|ink| ink.bounds);
-            let point_left = point_ink.map_or(0.0, |ink| (-ink.left).max(0.0));
-            let point_right = point_ink.map_or(0.0, |ink| ink.right.max(0.0));
-            let box_right_ink = crate::render::geometry::rectangular_fill_ink_bounds(
-                &theme
-                    .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_inner_summary()
-                    .backend_style(),
-            )?
-            .map_or(0.0, |ink| ink.right.max(0.0));
-            let strip_min = strip_left + point_left;
-            let strip_max = strip_right - point_right;
-            if strip_min - point_left <= box_right + box_right_ink || strip_max < strip_min {
-                return Err(context.fit_scope().child(crate::layout::AddressRole::CategoricalSeriesSlot, index)?.failure(crate::layout::fit::FitKind::SpecializedGeometry,
-                        "raincloud: panel is too narrow to separate the complete observation strip from the IQR box; increase width or reduce series"
-                    ).into());
-            }
+            let (strip_min, strip_max) = strip_centers(
+                theme,
+                point_ink,
+                box_right,
+                strip_left,
+                strip_right,
+                context.fit_scope(),
+                index,
+            )?;
             let points = crate::data::source::collect_source(group.observations.iter().map(
                 |observation| {
                     let unit = crate::plots::distribution_sample::source_row_unit(
@@ -1014,17 +1036,8 @@ pub(crate) fn measure_marks(
         }
     }
     if overlay.is_visible() {
-        let default_violin_w = if group_active {
-            (0.72 / group_levels.len() as f64).min(0.34)
-        } else {
-            0.8
-        };
-        let violin_w_data = crate::elements::primary_emit::resolve_body_width_override(
-            chart,
-            crate::elements::ElementRole::ViolinBody,
-        )
-        .unwrap_or(default_violin_w);
         for group in &sample.groups {
+            let proj = proj.for_mark_slot(group.x_index);
             let center = crate::plots::distribution_sample::center(group, group_levels.len());
             let color = group_color(group, &colors)?;
             let points = crate::data::source::collect_source(group.observations.iter().map(

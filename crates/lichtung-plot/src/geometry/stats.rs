@@ -75,9 +75,18 @@ impl RaincloudGeometry {
                 },
             )
         };
-        let mut summary = vec![key_component("category", self.category())?];
-        let mut density = vec![key_component("density_category", self.density_category())?];
-        let mut points = vec![key_component("point_category", self.point_category())?];
+        let mut summary = vec![DataComponentInfo::position(
+            vec!["category".into()],
+            self.category(),
+        )];
+        let mut density = vec![DataComponentInfo::position(
+            vec!["density_category".into()],
+            self.density_category(),
+        )];
+        let mut points = vec![DataComponentInfo::position(
+            vec!["point_category".into()],
+            self.point_category(),
+        )];
         for (components, name, keys) in [
             (&mut summary, "hue", self.hue()),
             (&mut density, "density_hue", self.density_hue()),

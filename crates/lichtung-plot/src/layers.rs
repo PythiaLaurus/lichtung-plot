@@ -755,7 +755,7 @@ enum LayerLabels {
 pub struct BarPointLayer {
     pub(crate) route: PointRoute,
     pub(crate) identity: crate::data::InstanceId,
-    category: CategoryValues,
+    pub(crate) category: crate::input::Positions,
     series: Option<CategoryValues>,
     pub(crate) value: NumericValues,
     pub(crate) color: Option<Color>,
@@ -766,11 +766,11 @@ impl BarPointLayer {
     /// Construct independent observations at their native category slots.
     /// Omitted paint and radius are resolved from the effective plot theme.
     #[must_use]
-    pub fn new(category: CategoryValues, value: NumericValues) -> Self {
+    pub fn new(category: impl Into<crate::data::AxisValues>, value: NumericValues) -> Self {
         Self {
             route: PointRoute::Local,
             identity: crate::data::InstanceId::new(),
-            category,
+            category: crate::input::Positions::new(category),
             series: None,
             value,
             color: None,
@@ -801,8 +801,8 @@ impl BarPointLayer {
 
     /// Categories resolved against prepared bar categories.
     #[must_use]
-    pub const fn category_values(&self) -> &CategoryValues {
-        &self.category
+    pub fn category_values(&self) -> &crate::data::AxisValues {
+        self.category.values()
     }
 
     /// Optional series values resolved against prepared bar series.

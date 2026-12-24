@@ -22,7 +22,7 @@ pub(crate) fn prepare(
 ) -> Result<Vec<PointIntervalRow>, Error> {
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let line_alpha = chart.prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Observation, &[])?;
-    if chart.y_axis_spec() != &AuthoredAxisSpec::default() {
+    if chart.native_positions().is_none() && chart.y_axis_spec() != &AuthoredAxisSpec::default() {
         return Err(Error::Data(
             "point_interval: categorical y-axis limits are not supported".into(),
         ));

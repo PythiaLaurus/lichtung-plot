@@ -470,10 +470,9 @@ fn append_bar<'py, K: kind::Marker>(
         ],
     )?;
     let mut aliases = Vec::new();
-    let category = Scalar::prepare(
+    let category = columns::axis(
         source.as_ref(),
         args.category,
-        Role::Category,
         "bar point layer category",
         &mut local_roots,
         &mut aliases,
@@ -487,7 +486,6 @@ fn append_bar<'py, K: kind::Marker>(
         &mut aliases,
     )?;
     let layer: core::elements::BarPointLayer = if polars {
-        let category = category.category_on_route("bar point layer category", 1, true)?;
         let value = value.numeric_on_route("bar point layer value", 1, true)?;
         let mut layer =
             pl::elements::BarPointLayerAdapter::new(category, value).map_err(super::pl_error)?;
@@ -511,7 +509,6 @@ fn append_bar<'py, K: kind::Marker>(
         }
         layer.into()
     } else {
-        let category = category.category("bar point layer category")?;
         let value = value.numeric("bar point layer value")?;
         let mut layer =
             nd::elements::BarPointLayerAdapter::new(category, value).map_err(super::nd_error)?;

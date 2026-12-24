@@ -51,7 +51,7 @@ pub(crate) fn intrinsic_body_minimum(
     let categories = &registered
         .expect("prepared Dumbbell occurrence")
         .axes
-        .categories(1)
+        .groups(1)
         .expect("prepared Dumbbell categories")
         .raw;
     if categories.is_empty() || prepared.group_count == 0 || prepared.rows.is_empty() {
@@ -262,7 +262,7 @@ pub(crate) fn measure_marks(
     let categories = &context
         .registered
         .axes
-        .categories(1)
+        .groups(1)
         .expect("prepared Dumbbell categories")
         .raw;
     let mut result = project(chart, prepared, categories, layout, request)?;
@@ -399,7 +399,7 @@ pub(crate) fn prepare(
     let source = chart;
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let line_alpha = chart.prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Observation, &[])?;
-    if source.y_axis_spec() != &AuthoredAxisSpec::default() {
+    if source.native_positions().is_none() && source.y_axis_spec() != &AuthoredAxisSpec::default() {
         return Err(Error::Data(
             "dumbbell: categorical y-axis limits are not supported".into(),
         ));

@@ -70,13 +70,21 @@ macro_rules! numeric_kinds {
     (NumericX, $consumer:ident, $native:expr, $($args:tt)*) => {
         $consumer!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
             Trajectory, LinePath, Coefficient, Forest, Dumbbell, HorizontalBar,
-            StackedHorizontalBar, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing],
-            $($args)*)
+            StackedHorizontalBar, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing,
+            Bar, StackedBar, Boxplot, Violin, Raincloud], $($args)*)
     };
     (NumericY, $consumer:ident, $native:expr, $($args:tt)*) => {
         $consumer!($native, [Scatter, Histogram, Density, Qq, Line, Trajectory,
             LinePath, Interaction, Bar, StackedBar, Boxplot, Violin, Raincloud,
-            Regression, Marginal, MappedMarginal, Drawing], $($args)*)
+            Regression, Marginal, MappedMarginal, Drawing, HorizontalBar, StackedHorizontalBar,
+            PointInterval, Dumbbell, Beeswarm], $($args)*)
+    };
+}
+
+macro_rules! position_kinds {
+    ($consumer:ident, $native:expr, $($args:tt)*) => {
+        $consumer!($native, [Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
+            Boxplot, Violin, Raincloud, Beeswarm, PointInterval, Dumbbell], $($args)*)
     };
 }
 

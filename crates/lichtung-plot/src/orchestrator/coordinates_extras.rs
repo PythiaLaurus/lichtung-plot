@@ -2589,7 +2589,7 @@ fn emit_secondary_axis(
         let temp = temporal_axis.ok_or_else(|| {
             Error::Data(format!("{ctx_name}: exact temporal ticks require a temporal axis").into())
         })?;
-        Some(temp.validate_exact_ticks(exact, temp.effective_bounds(sec_range), &ctx_name)?)
+        Some(temp.validate_exact_ticks(exact, temp.tick_bounds(sec_range), &ctx_name)?)
     } else {
         None
     };

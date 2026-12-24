@@ -84,6 +84,42 @@ Rust 中把 `BindingSelector::index(-1)` 传给 `BindingSource::schema` 和
 只接受普通 `str` 和 `int` 键，会拒绝布尔值。直接用内存数据覆盖绑定时，文件读取
 选项、文件单位和键映射都不会生效。
 
+### 按实际剂量放置各组
+
+4 mg 距离 2 mg 比距离 10 mg 更近。设置 `native_scale=True` 后，两个间距
+之比为 1:3。2 mg 处的两次观测合并成一根均值为 2 的柱。另加的 7 mg
+观测点正好落在 4 mg 和 10 mg 中间。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+from lichtung_plot.stats import SummaryField
+
+dose = NumericValues.measured([2., 2., 4., 10.], "mg")
+p = lp.bar(category=dose, samples=[1., 3., 5., 7.], native_scale=True)
+p.add(lp.Layer(lp.Element.point(),
+               x=NumericValues.measured([7.], "mg"), y=[6.]))
+assert list(p.stat_result().values(SummaryField.ESTIMATE)) == [2., 5., 7.]
+svg = p.render().encode("svg")
+```
+
+```rust
+use lichtung_plot::{NumericValues, Plot};
+
+let dose = NumericValues::new("dose", [2., 2., 4., 4., 10., 10.]);
+let response = NumericValues::new("response", [1., 3., 4., 6., 5., 9.]);
+let boxes = Plot::boxplot(dose, response).native_scale(true).x_unit("mg")?;
+assert!(boxes.get_native_scale());
+```
+
+默认各组等距。对分组图调用 `p.native_scale(False)` 可恢复等距排列。
+`"001"` 等字符串始终按类别处理。要颠倒实际位置的显示方向，在对应轴上
+使用 `x_reversed(True)` 或 `y_reversed(True)`。
+
+相对宽度取各分面中不同位置的最小正间距。对数轴上，相同倍数对应相同
+间距。日期按公历日定位，瞬间按实际经过的时间定位，时区偏移不同的两个
+当地时间可能是同一瞬间。使用带时间类型的列可以保留纳秒精度。
+
 ### 样本、估计与给定几何
 
 - `BarInput::samples` 默认显示每个单元的算术均值，并给出确定性的 95% 百分位

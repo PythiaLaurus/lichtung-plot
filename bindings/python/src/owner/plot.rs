@@ -4417,6 +4417,18 @@ owner_api! {
         Ok(values::PyLegendContent::new(content, roots))
     }
 
+    fn native_scale(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            position_kinds!(map_kinds, native, plot => plot.native_scale(enabled))
+        })
+    }
+
+    fn get_native_scale(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        position_kinds!(read_generation, native.as_ref(), get_native_scale)
+            .ok_or_else(|| PyTypeError::new_err("plot does not have grouped positions"))
+    }
+
     fn category_order(slf: &Bound<'_, Self>, order: &Bound<'_, PyAny>) -> PyResult<()> {
         let order = policy::category_order(order)?;
         Self::update(slf, |native| {

@@ -192,6 +192,11 @@ impl PlotDescription {
     }
 
     pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {
+        if let Some((values, logical)) = self.native_positions() {
+            if self.payload.axis_order.pair([0, 1])[logical] == side {
+                return values.as_numeric();
+            }
+        }
         self.payload
             .axis_order
             .pair(self.input_ref().measurements())[side]

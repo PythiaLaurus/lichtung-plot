@@ -39,20 +39,25 @@ pub(crate) struct RaincloudMembership {
     pub(crate) groups: Vec<RaincloudRows>,
 }
 
-fn group_key(
-    category: &crate::data::KeyValues,
-    hue: Option<&crate::data::KeyValues>,
-    row: usize,
-) -> Result<(crate::data::RawKey, Option<crate::data::RawKey>), Error> {
-    let key = |values: &crate::data::KeyValues, role| {
-        values
-            .key_at(row)
-            .ok_or_else(|| Error::Data(format!("raincloud {role} is missing at row {row}").into()))
-    };
-    Ok((
-        key(category, "category")?,
-        hue.map(|hue| key(hue, "hue")).transpose()?,
-    ))
+struct GroupAddress<'a> {
+    position: crate::input::PositionLookup<'a>,
+    hue: Option<crate::data::KeyValues>,
+}
+
+impl GroupAddress<'_> {
+    fn get(&self, row: usize) -> crate::Result<(crate::data::RawKey, Option<crate::data::RawKey>)> {
+        let key = self.position.get(row)?;
+        let hue = self
+            .hue
+            .as_ref()
+            .map(|h| {
+                h.key_at(row).ok_or_else(|| {
+                    Error::Data(format!("raincloud hue is missing at row {row}").into())
+                })
+            })
+            .transpose()?;
+        Ok((key, hue))
+    }
 }
 
 fn retain_row(rows: &mut Vec<usize>, row: usize) -> Result<(), Error> {
@@ -72,14 +77,14 @@ impl RaincloudGeometry {
     pub fn new(
         category_dimension: impl Into<String>,
         value_dimension: impl Into<String>,
-        category: CategoryValues,
+        category: impl Into<crate::data::AxisValues>,
         q1: crate::NumericValues,
         median: crate::NumericValues,
         q3: crate::NumericValues,
-        density_category: CategoryValues,
+        density_category: impl Into<crate::data::AxisValues>,
         density_y: crate::NumericValues,
         normalized_width: crate::NumericValues,
-        point_category: CategoryValues,
+        point_category: impl Into<crate::data::AxisValues>,
         point_y: crate::NumericValues,
         normalized_strip: crate::NumericValues,
     ) -> Self {
@@ -88,16 +93,16 @@ impl RaincloudGeometry {
                 category_dimension: category_dimension.into(),
                 value_dimension: value_dimension.into(),
                 hue_dimension: None,
-                category,
+                category: crate::input::Positions::new(category),
                 hue: None,
                 q1,
                 median,
                 q3,
-                density_category,
+                density_category: crate::input::Positions::new(density_category),
                 density_hue: None,
                 density_y,
                 normalized_width,
-                point_category,
+                point_category: crate::input::Positions::new(point_category),
                 point_hue: None,
                 point_y,
                 normalized_strip,
@@ -139,16 +144,16 @@ impl RaincloudGeometry {
         self.data.hue_dimension.as_deref()
     }
     /// Original category keys of the category domain.
-    pub fn category(&self) -> crate::data::KeyValues {
-        self.data.category.key_values()
+    pub fn category(&self) -> &crate::data::AxisValues {
+        self.data.category.values()
     }
     /// Original category keys of the density domain.
-    pub fn density_category(&self) -> crate::data::KeyValues {
-        self.data.density_category.key_values()
+    pub fn density_category(&self) -> &crate::data::AxisValues {
+        self.data.density_category.values()
     }
     /// Original category keys of the point domain.
-    pub fn point_category(&self) -> crate::data::KeyValues {
-        self.data.point_category.key_values()
+    pub fn point_category(&self) -> &crate::data::AxisValues {
+        self.data.point_category.values()
     }
     /// Original hue keys of the hue domain, if supplied.
     pub fn hue(&self) -> Option<crate::data::KeyValues> {
@@ -203,10 +208,17 @@ impl RaincloudGeometry {
     /// Actual renderer projections of the geometry's category and hue labels.
     #[doc(hidden)]
     pub fn label_columns(&self) -> impl Iterator<Item = &CategoryValues> {
-        std::iter::once(&self.data.category).chain(self.data.hue.as_ref())
+        self.category()
+            .get_category()
+            .into_iter()
+            .chain(self.data.hue.as_ref())
     }
 
-    pub(crate) fn membership(&self) -> Result<RaincloudMembership, Error> {
+    pub(crate) fn membership(
+        &self,
+        physical: bool,
+        unit: Option<&crate::units::Unit>,
+    ) -> Result<RaincloudMembership, Error> {
         self.validate_columns()?;
         let mut index = HashMap::new();
         index
@@ -214,10 +226,20 @@ impl RaincloudGeometry {
             .map_err(|error| {
                 Error::Render(format!("raincloud group index reservation: {error}").into())
             })?;
-        let category = self.category();
-        let hue = self.hue();
+        let address = |column, hue| -> crate::Result<_> {
+            Ok(GroupAddress {
+                position: crate::input::PositionLookup::new(
+                    self.category(),
+                    column,
+                    physical,
+                    unit,
+                )?,
+                hue,
+            })
+        };
+        let summary = address(self.category(), self.hue())?;
         let mut groups = collect_source((0..self.data.category.len()).map(|row| {
-            let key = group_key(&category, hue.as_ref(), row)?;
+            let key = summary.get(row)?;
             if index.insert(key.clone(), row).is_some() {
                 return Err(Error::Data(
                     format!("raincloud geometry contains duplicate category-hue identity {key:?}")
@@ -229,20 +251,17 @@ impl RaincloudGeometry {
                 points: Vec::new(),
             })
         }))?;
-        let density_category = self.density_category();
-        let density_hue = self.density_hue();
-        let point_category = self.point_category();
-        let point_hue = self.point_hue();
         for (category, hue, is_density) in [
-            (&density_category, density_hue.as_ref(), true),
-            (&point_category, point_hue.as_ref(), false),
+            (self.density_category(), self.density_hue(), true),
+            (self.point_category(), self.point_hue(), false),
         ] {
+            let address = address(category, hue)?;
             for row in 0..category.len() {
                 if row.is_multiple_of(1024) {
                     crate::operation::checkpoint()?;
                 }
                 crate::operation::check()?;
-                let key = group_key(category, hue, row)?;
+                let key = address.get(row)?;
                 let group = index.get(&key).ok_or_else(|| {
                     let domain = if is_density { "density" } else { "point" };
                     Error::Data(

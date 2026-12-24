@@ -94,6 +94,19 @@ frozen `Output` never reads the source again. Binding errors use
 `AdapterError`; terminal methods return native errors, which convert into
 `AdapterError` for a combined `?` workflow.
 
+### Unevenly spaced groups
+
+Use the measured dose to position each box. The dose and response columns
+share the same observation rows.
+
+```rust
+use lichtung_plot_ndarray::Boxplot;
+
+let boxes = Boxplot::from_data(a.view(), 0usize, 1usize)?
+    .native_scale(true)
+    .x_unit("mg")?;
+```
+
 ### Units on array views
 
 Use `binding::with_unit` to declare a unit on a direct view or a selected

@@ -28,16 +28,16 @@ pub(super) fn declaration(field: StatField, column: Option<&AxisValues>) -> Stat
 }
 
 pub(crate) fn select(column: &AxisValues, slots: &[usize]) -> Result<DataPayload> {
-    Ok(match column {
-        AxisValues::Numeric(v) => DataPayload::Numeric(v.select(slots)?),
+    Ok(match column.select_positions(slots)? {
+        AxisValues::Numeric(v) => DataPayload::Numeric(v),
         AxisValues::Category(v) => match v.key_values() {
-            KeyValues::Strings(_) => DataPayload::Category(v.select(slots)?),
-            KeyValues::Raw(keys) => DataPayload::RawKeys(keys.select(slots)?),
+            KeyValues::Strings(_) => DataPayload::Category(v),
+            KeyValues::Raw(keys) => DataPayload::RawKeys(keys),
         },
-        AxisValues::Keys(v) => DataPayload::RawKeys(v.select(slots)?),
-        AxisValues::Date(v) => DataPayload::Date(v.select(slots)?),
-        AxisValues::Instant(v) => DataPayload::Instant(v.select(slots)?),
-        AxisValues::Duration(v) => DataPayload::Duration(v.select(slots)?),
+        AxisValues::Keys(v) => DataPayload::RawKeys(v),
+        AxisValues::Date(v) => DataPayload::Date(v),
+        AxisValues::Instant(v) => DataPayload::Instant(v),
+        AxisValues::Duration(v) => DataPayload::Duration(v),
     })
 }
 

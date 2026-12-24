@@ -5,7 +5,7 @@ use polars_core::prelude::DataFrame;
 use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::{
-    binding::{CategoryInput, NumericInput},
+    binding::{AxisInput, CategoryInput, NumericInput},
     elements::{BarPointLayer, PointLayer, ViewTarget},
     layout::{FacetBinding, FacetCell},
     text::TextLayout,
@@ -256,7 +256,7 @@ pub struct BarPointLayerAdapter<'source> {
 impl<'source> BarPointLayerAdapter<'source> {
     /// Bind direct category and value variables.
     pub fn new(
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         Self::bind(None, category, value)
@@ -264,19 +264,19 @@ impl<'source> BarPointLayerAdapter<'source> {
     /// Bind this layer's own source, independently of parent bar observations.
     pub fn from_data(
         source: &'source DataFrame,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         Self::bind(Some(source), category, value)
     }
     fn bind(
         source: Option<&'source DataFrame>,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source);
         let category = capture.bind(category, 1, |input, source| {
-            input.bind_category(source, "bar point layer category")
+            input.bind_axis(source, "bar point layer category")
         })?;
         let value = capture.bind(value, 1, |input, source| {
             input.bind_numeric(source, "bar point layer value")
@@ -365,7 +365,7 @@ impl<'source> BarPointLayerAdapter<'source> {
         self.layer.get_split()
     }
     /// Inspect categories used to resolve prepared native bar cells.
-    pub fn category_values(&self) -> &CategoryValues {
+    pub fn category_values(&self) -> &crate::data::AxisValues {
         self.layer.category_values()
     }
     /// Inspect optional native positioned-series values.

@@ -197,7 +197,7 @@ pub(crate) fn collect_family_results(
             ));
             let categories = &registered
                 .axes
-                .categories(axis)
+                .groups(axis)
                 .expect("actual bar categories")
                 .raw;
             let value = marks.scientific_result(

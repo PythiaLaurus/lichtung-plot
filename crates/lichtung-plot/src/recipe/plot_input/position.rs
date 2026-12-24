@@ -9,13 +9,39 @@ use crate::{
     input::Positions,
 };
 
-pub(super) struct Position {
+pub(crate) fn schema(mut shape: serde_json::Value) -> serde_json::Value {
+    for (name, kind) in [
+        ("category_cf_time", "instant"),
+        ("category_duration_unit", "duration"),
+    ] {
+        shape = crate::recipe::schema::with(
+            shape,
+            serde_json::json!({
+                "if":{"required":[name]},
+                "then":{"required":["category_type"],"properties":{"category_type":{"const":kind}}}
+            }),
+        );
+    }
+    shape
+}
+
+pub(super) fn kind(values: &AxisValues) -> &'static str {
+    match values {
+        AxisValues::Category(_) | AxisValues::Keys(_) => "category",
+        AxisValues::Numeric(_) => "numeric",
+        AxisValues::Date(_) => "date",
+        AxisValues::Instant(_) => "instant",
+        AxisValues::Duration(_) => "duration",
+    }
+}
+
+pub(crate) struct Position {
     column: BindingRequirement,
     kind: String,
     duration: DurationUnit,
 }
 impl Position {
-    pub(super) fn read(group: &mut Group<'_, '_>, wide: bool) -> Result<Self> {
+    pub(crate) fn read(group: &mut Group<'_, '_>, wide: bool) -> Result<Self> {
         let kind = field(group.fields, "category_type", Some("category".to_owned()))?;
         let duration = read_duration_unit(group.fields, "category_duration_unit", &kind)?;
         let ty = axis_binding_type(&kind, true)?;
@@ -31,7 +57,7 @@ impl Position {
         })
     }
 
-    pub(super) fn resolve(&self, resolver: &mut Resolver<'_>) -> Result<AxisValues> {
+    pub(crate) fn resolve(&self, resolver: &mut Resolver<'_>) -> Result<AxisValues> {
         resolve_axis(&self.column, &self.kind, self.duration, resolver)
     }
 
@@ -46,12 +72,22 @@ pub(super) fn capture(
     fields: &mut InlineTable,
     context: &mut Capture,
 ) -> Result<()> {
+    capture_as(position, prefix, "category", fields, context)
+}
+
+pub(crate) fn capture_as(
+    position: &Positions,
+    prefix: &str,
+    name: &str,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+) -> Result<()> {
     let path = format!("{prefix}.category");
     match position.values() {
         AxisValues::Category(_) | AxisValues::Keys(_) => {
             fields.insert(
                 "category",
-                context.category(position.groups()?, "category", &path)?,
+                context.category(position.groups(false)?, name, &path)?,
             );
         }
         values => {

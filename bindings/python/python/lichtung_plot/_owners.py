@@ -2368,6 +2368,19 @@ class _Outline(_Handle):
         return self
 
 
+class _NativeScale(_Handle):
+    __slots__ = ()
+
+    def native_scale(self: _H, enabled: bool) -> _H:
+        """Place groups at measured or temporal positions. Strings stay categorical."""
+        self._owner.native_scale(enabled)
+        return self
+
+    def get_native_scale(self) -> bool:
+        """Return the declared setting, independent of the input column type."""
+        return self._owner.get_native_scale()
+
+
 class _CategoryOrder(_Handle):
     __slots__ = ()
 
@@ -2927,7 +2940,7 @@ class _BarPointLayer(_Handle):
 
     def point_layer(
         self: _H, data: _DataSource | None = None, *,
-        category: _CategoryInput, value: _NumericInput,
+        category: _PositionColumn, value: _NumericInput,
         color: _ColorInput | None = None, radius: int | None = None,
         series: _CategoryInput | None = None,
         facet: _FacetAddress | None = None,
@@ -3524,7 +3537,7 @@ class Qq(
 
 class PointInterval(
     _IntervalSelection, _StatResult,
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _CategoryOrder, _ZeroLine, _EstimateDetails, _EstimateStatusMethods,
     _PointAlpha, _LineAlpha, Plot,
 ):
@@ -3743,7 +3756,7 @@ class Forest(
 
 
 class Dumbbell(
-    _NumericX, _CategoricalY, _Group, _Facet, _Guides, _Annotations, _Outline,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Group, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3898,7 +3911,7 @@ class _WeightedSamples(_Handle):
 
 class Bar(
     _IntervalSelection, _StatResult, _WeightedSamples,
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
 ):
@@ -3928,7 +3941,7 @@ class Bar(
 
 class HorizontalBar(
     _IntervalSelection, _StatResult, _WeightedSamples,
-    _NumericX, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
 ):
@@ -3962,7 +3975,7 @@ class HorizontalBar(
 
 class StackedBar(
     _StatResult,
-    _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _FillAlpha, _PairwiseSignificance, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3971,7 +3984,7 @@ class StackedBar(
 
 class StackedHorizontalBar(
     _StatResult,
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _ZeroLine, _FillAlpha, _PairwiseSignificance, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3979,7 +3992,7 @@ class StackedHorizontalBar(
 
 
 class Boxplot(
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -3992,7 +4005,7 @@ class Boxplot(
 
 
 class Violin(
-    _KernelDensity, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -4005,7 +4018,7 @@ class Violin(
 
 
 class Raincloud(
-    _KernelDensity, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -4213,7 +4226,7 @@ class Matrix(_KernelDensity, _RegionalDensity, _Hue, _Group, _Outline, _Categori
 
 
 class Beeswarm(
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _ContinuousColor, _ZeroLine, _PointAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -4656,10 +4669,11 @@ def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:
 def point_interval(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
+    native_scale: bool = False,
 ) -> PointInterval:
     return PointInterval._from_owner(_native._PlotOwner.point_interval(
         data, category=category, estimate=estimate, lower=lower, upper=upper,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
@@ -4772,6 +4786,7 @@ def dumbbell(
     left: _NumericInput, right: _NumericInput,
     left_label: str, left_color: _ColorInput, right_label: str, right_color: _ColorInput,
     group: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Dumbbell:
     """Create a horizontal dumbbell comparison plot.
 
@@ -4783,7 +4798,7 @@ def dumbbell(
         data, category=category, left=left, right=right,
         left_label=left_label, left_color=left_color,
         right_label=right_label, right_color=right_color, group=group,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
@@ -4819,6 +4834,7 @@ def bar(
     weights: _NumericColumnInput | None = None,
     weight_kind: Literal["case"] = "case",
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
@@ -4830,6 +4846,7 @@ def bar(
     weights: _Frequencies,
     weight_kind: Literal["frequency"],
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
@@ -4837,6 +4854,7 @@ def bar(
 def bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
@@ -4845,6 +4863,7 @@ def bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
@@ -4853,6 +4872,7 @@ def bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
@@ -4868,6 +4888,7 @@ def bar(
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Bar:
     plot = Bar._from_owner(_native._PlotOwner.bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
@@ -4876,7 +4897,7 @@ def bar(
     ))
     if weights is not None or weight_kind != "case":
         plot._owner.sample_weights(weights, weight_kind)
-    return plot
+    return plot.native_scale(native_scale)
 
 
 @overload
@@ -4887,6 +4908,7 @@ def horizontal_bar(
     weights: _NumericColumnInput | None = None,
     weight_kind: Literal["case"] = "case",
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
@@ -4898,6 +4920,7 @@ def horizontal_bar(
     weights: _Frequencies,
     weight_kind: Literal["frequency"],
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
@@ -4905,6 +4928,7 @@ def horizontal_bar(
 def horizontal_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
@@ -4913,6 +4937,7 @@ def horizontal_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
@@ -4921,6 +4946,7 @@ def horizontal_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
@@ -4936,6 +4962,7 @@ def horizontal_bar(
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar:
     plot = HorizontalBar._from_owner(_native._PlotOwner.horizontal_bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
@@ -4944,25 +4971,27 @@ def horizontal_bar(
     ))
     if weights is not None or weight_kind != "case":
         plot._owner.sample_weights(weights, weight_kind)
-    return plot
+    return plot.native_scale(native_scale)
 
 
 def stacked_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, series: _CategoryInput,
+    native_scale: bool = False,
 ) -> StackedBar:
     return StackedBar._from_owner(_native._PlotOwner.stacked_bar(
         data, category=category, value=value, series=series,
-    ))
+    )).native_scale(native_scale)
 
 
 def stacked_horizontal_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, series: _CategoryInput,
+    native_scale: bool = False,
 ) -> StackedHorizontalBar:
     return StackedHorizontalBar._from_owner(_native._PlotOwner.stacked_horizontal_bar(
         data, category=category, value=value, series=series,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
@@ -4971,6 +5000,7 @@ def boxplot(
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    native_scale: bool = False,
 ) -> Boxplot: ...
 
 
@@ -4979,6 +5009,7 @@ def boxplot(
     data: _DataSource | None = None, *, value: _NumericRectangle,
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    native_scale: bool = False,
 ) -> Boxplot: ...
 
 
@@ -4986,6 +5017,7 @@ def boxplot(
 def boxplot(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Boxplot: ...
 
 
@@ -4995,11 +5027,12 @@ def boxplot(
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
+    native_scale: bool = False,
 ) -> Boxplot:
     return Boxplot._from_owner(_native._PlotOwner.boxplot(
         data, category=category, value=value, series=series,
         by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
@@ -5010,6 +5043,7 @@ def violin(
     numeric_only: Literal[False] = False,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Violin: ...
 
 
@@ -5020,6 +5054,7 @@ def violin(
     numeric_only: Literal[False] = False,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Violin: ...
 
 
@@ -5029,6 +5064,7 @@ def violin(
     series: _CategoryInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Violin: ...
 
 
@@ -5040,11 +5076,12 @@ def violin(
     numeric_only: bool = False,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Violin:
     return Violin._from_owner(_native._PlotOwner.violin(
         data, category=category, value=value, series=series,
         by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust).native_scale(native_scale)
 
 
 @overload
@@ -5052,6 +5089,7 @@ def raincloud(
     *, geometry: RaincloudGeometry,
     category_label: TextInput = ..., value_label: TextInput = ...,
     hue_label: TextInput = ...,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
@@ -5063,6 +5101,7 @@ def raincloud(
     numeric_only: Literal[False] = False,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
@@ -5073,6 +5112,7 @@ def raincloud(
     numeric_only: Literal[False] = False,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
@@ -5082,34 +5122,37 @@ def raincloud(
     series: _CategoryInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
 @overload
 def raincloud(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     q1: _NumericInput, median: _NumericInput, q3: _NumericInput,
-    density_category: _CategoryInput, density_y: _NumericInput,
-    normalized_width: _NumericInput, point_category: _CategoryInput,
+    density_category: _PositionColumn, density_y: _NumericInput,
+    normalized_width: _NumericInput, point_category: _PositionColumn,
     point_y: _NumericInput, normalized_strip: _NumericInput,
     density_data: _DataSource | None = None, point_data: _DataSource | None = None,
     hue: None = None, density_hue: None = None, point_hue: None = None,
     category_label: TextInput = ..., value_label: TextInput = ...,
     hue_label: TextInput = ...,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
 @overload
 def raincloud(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     q1: _NumericInput, median: _NumericInput, q3: _NumericInput,
-    density_category: _CategoryInput, density_y: _NumericInput,
-    normalized_width: _NumericInput, point_category: _CategoryInput,
+    density_category: _PositionColumn, density_y: _NumericInput,
+    normalized_width: _NumericInput, point_category: _PositionColumn,
     point_y: _NumericInput, normalized_strip: _NumericInput,
     hue: _CategoryInput, density_hue: _CategoryInput, point_hue: _CategoryInput,
     density_data: _DataSource | None = None, point_data: _DataSource | None = None,
     category_label: TextInput = ..., value_label: TextInput = ...,
     hue_label: TextInput = ...,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
@@ -5123,10 +5166,10 @@ def raincloud(
     q1: _NumericInput = cast("_NumericInput", _UNSET),
     median: _NumericInput = cast("_NumericInput", _UNSET),
     q3: _NumericInput = cast("_NumericInput", _UNSET),
-    density_category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    density_category: _PositionColumn = cast("_PositionColumn", _UNSET),
     density_y: _NumericInput = cast("_NumericInput", _UNSET),
     normalized_width: _NumericInput = cast("_NumericInput", _UNSET),
-    point_category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    point_category: _PositionColumn = cast("_PositionColumn", _UNSET),
     point_y: _NumericInput = cast("_NumericInput", _UNSET),
     normalized_strip: _NumericInput = cast("_NumericInput", _UNSET),
     hue: _CategoryInput | None = None, density_hue: _CategoryInput | None = None,
@@ -5137,6 +5180,7 @@ def raincloud(
     hue_label: TextInput = cast(TextInput, _UNSET),
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud:
     return Raincloud._from_owner(_native._PlotOwner.raincloud(
         data, geometry=geometry, category=category, value=value, series=series,
@@ -5148,7 +5192,7 @@ def raincloud(
         density_data=density_data, point_data=point_data,
         category_label=category_label, value_label=value_label, hue_label=hue_label,
         unset=_UNSET,
-    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust).native_scale(native_scale)
 
 
 def regression(
@@ -5244,10 +5288,11 @@ def matrix(
 def beeswarm(
     data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, color: _NumericInput | Color | None = None,
+    native_scale: bool = False,
 ) -> Beeswarm:
     return Beeswarm._from_owner(_native._PlotOwner.beeswarm(
         data, category=category, value=value, color=color,
-    ))
+    )).native_scale(native_scale)
 
 
 def waterfall(
