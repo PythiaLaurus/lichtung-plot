@@ -2708,7 +2708,11 @@ bare numbers in that field are already in the declared unit. Field labels
 are independent of declaration identity.
 
 For an independently bound authored `Layer`, `Stat::compute` partitions the
-actual source rows by observed hue and group keys, in first-occurrence order.
+actual source rows by observed keys in first-occurrence order. Statistical
+layers use (group, hue) in this order for results, selection and drawing,
+omitting unbound roles. Two roles bound to one original field must agree on
+all selected rows and contribute one group key. Ordinary line connection
+keys retain their own order.
 It calls the function once per nonempty group, preserving input order,
 validity, native measurements and optional record IDs. Missing partition keys
 fail before any invocation. The callback builds its result through

@@ -30,6 +30,9 @@ pub(crate) fn groups(
     layer: &AuthoredLayer,
     line: Option<&Element>,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if layer.statistical_groups().is_some() {
+        return layer.authored_group_keys();
+    }
     let Some(col) = column(layer) else {
         return (Vec::new(), Vec::new());
     };
@@ -78,13 +81,21 @@ pub(crate) fn line_layer(layer: &AuthoredLayer) -> bool {
 }
 
 pub(crate) fn shared(layer: &AuthoredLayer) -> bool {
-    layer.group.is_none() || layer.hue.is_none() || line_layer(layer)
+    layer.statistical_groups().is_some()
+        || layer.group.is_none()
+        || layer.hue.is_none()
+        || line_layer(layer)
 }
 
 pub(crate) fn domain(layer: &AuthoredLayer) -> Option<Arc<LineGroupDomain>> {
     let field = column(layer)?.original_field();
     Some(Arc::new(LineGroupDomain {
-        fields: if layer.group.is_some() {
+        fields: if layer.statistical_groups().is_some() {
+            [
+                layer.hue.as_ref().map(CategoryValues::original_field),
+                layer.group.as_ref().map(CategoryValues::original_field),
+            ]
+        } else if layer.group.is_some() {
             [None, Some(field)]
         } else {
             [Some(field), None]

@@ -9729,7 +9729,7 @@ fn group_indices(
             .filter(|&i| mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
             .collect()]);
     };
-    Ok(group_indices_with_keys(n, l, mask)?
+    Ok(polyline::partitions(n, l, mask)?
         .into_iter()
         .map(|(idx, _)| idx)
         .collect())
@@ -9742,15 +9742,22 @@ fn group_indices_with_keys(
     layer: &AuthoredLayer,
     mask: Option<&[bool]>,
 ) -> Result<Vec<(Vec<usize>, Option<RawKey>)>> {
-    let col = crate::elements::ops::polyline::column(layer);
+    grouped_indices(n, mask, |i| row_group_key(layer, i))
+}
+
+fn grouped_indices<K: Clone + Eq + std::hash::Hash>(
+    n: usize,
+    mask: Option<&[bool]>,
+    key_at: impl Fn(usize) -> Option<K>,
+) -> Result<Vec<(Vec<usize>, Option<K>)>> {
     let mut by_key = std::collections::HashMap::new();
-    let mut groups: Vec<(Vec<usize>, Option<RawKey>)> = Vec::new();
+    let mut groups = Vec::new();
     for i in 0..n {
         crate::operation::check()?;
         if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
             continue;
         }
-        let key = col.and_then(|c| c.key_at(i));
+        let key = key_at(i);
         let index = *by_key.entry(key.clone()).or_insert_with(|| {
             groups.push((Vec::new(), key));
             groups.len() - 1

@@ -1,6 +1,7 @@
 //! Exact group keys, independent of display labels and renderer tokens.
 
 use super::RawKey;
+use crate::CategoryValues;
 use std::sync::Arc;
 
 /// Original fields of a primary line's Hue and Group roles, respectively.
@@ -93,6 +94,72 @@ impl From<&str> for GroupKey {
 impl From<String> for GroupKey {
     fn from(key: String) -> Self {
         Self::single(key)
+    }
+}
+
+/// Ordered statistical partition shared by authored statistics and distribution
+/// plots. Ordinary line connection keys have a separate channel order.
+#[derive(Clone, Copy)]
+pub(crate) struct StatisticalGroups<'a> {
+    group: Option<&'a CategoryValues>,
+    hue: Option<&'a CategoryValues>,
+    collapsed: bool,
+}
+
+impl<'a> StatisticalGroups<'a> {
+    pub(crate) fn new(group: Option<&'a CategoryValues>, hue: Option<&'a CategoryValues>) -> Self {
+        let collapsed = group
+            .zip(hue)
+            .is_some_and(|(g, h)| g.original_field() == h.original_field());
+        Self {
+            group,
+            hue,
+            collapsed,
+        }
+    }
+
+    pub(crate) fn validate_alias(
+        self,
+        mask: Option<&[bool]>,
+        ids: Option<&super::SourceRows>,
+    ) -> crate::Result<()> {
+        if let Some((group, hue)) = self.group.zip(self.hue).filter(|_| self.collapsed) {
+            for slot in 0..group.len() {
+                crate::operation::check()?;
+                if mask.is_none_or(|m| m.get(slot) == Some(&true))
+                    && group.key_at(slot) != hue.key_at(slot)
+                {
+                    let row = ids.and_then(|ids| ids.get(slot)).unwrap_or(slot);
+                    return Err(crate::Error::Data(
+                        format!(
+                            "group and hue share field {:?} but differ at source row {row}",
+                            group.original_name()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn columns(self) -> Vec<(GroupDimensionRef, &'a CategoryValues)> {
+        let mut columns = Vec::new();
+        if let Some(g) = self.group {
+            columns.push((GroupDimension::Group.into(), g));
+        }
+        if let Some(h) = self.hue.filter(|_| !self.collapsed) {
+            columns.push((GroupDimension::Hue.into(), h));
+        }
+        columns
+    }
+
+    pub(crate) fn key_at(self, slot: usize) -> Option<GroupKey> {
+        match (self.group, self.hue.filter(|_| !self.collapsed)) {
+            (Some(g), Some(h)) => Some(GroupKey::tuple([g.key_at(slot)?, h.key_at(slot)?])),
+            (Some(v), None) | (None, Some(v)) => v.key_at(slot).map(GroupKey::single),
+            (None, None) => None,
+        }
     }
 }
 

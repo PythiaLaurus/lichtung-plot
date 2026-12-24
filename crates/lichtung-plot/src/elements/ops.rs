@@ -25,6 +25,7 @@ use crate::builder::description::{
     primary_single_point_role, LineWidthDeclaration, PointSizeDeclaration,
 };
 use crate::builder::{AddedLayerEntry, PlotDescription};
+use crate::data::group_key::StatisticalGroups;
 use crate::data::{
     DataValue, DomainSlot, GroupDimension, GroupDimensionRef, GroupKey, InstanceId, RawKey,
 };
@@ -918,27 +919,30 @@ fn primary_group_columns(
 
 /// Distribution results, drawn marks and authored selections all use the
 /// same (group, hue) order, folding two roles bound to one actual variable.
-fn sample_groups(desc: &PlotDescription) -> Option<Vec<(GroupDimensionRef, &CategoryValues)>> {
-    if !matches!(desc.kind(), PlotKind::Histogram | PlotKind::Density) {
-        return None;
+fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
+    matches!(desc.kind(), PlotKind::Histogram | PlotKind::Density)
+        .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
+}
+
+impl AuthoredLayer {
+    pub(crate) fn statistical_groups(&self) -> Option<StatisticalGroups<'_>> {
+        (self.stat.is_some() || self.mapped_result.is_some())
+            .then(|| StatisticalGroups::new(self.group.as_ref(), self.hue.as_ref()))
     }
-    let mut columns = Vec::new();
-    if let Some(g) = desc.legend_group_values() {
-        columns.push((GroupDimension::Group.into(), g));
-    }
-    if !desc.same_group_hue_field() {
-        if let Some(h) = desc.legend_hue_values() {
-            columns.push((GroupDimension::Hue.into(), h));
+
+    pub(crate) fn authored_group_keys(&self) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+        if let Some(groups) = self.statistical_groups() {
+            return observed_group_keys(&groups.columns());
         }
+        collect_group_keys(self.hue.as_ref(), self.group.as_ref(), None)
     }
-    Some(columns)
 }
 
 pub(crate) fn primary_group_keys(
     desc: &PlotDescription,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
-    if let Some(columns) = sample_groups(desc) {
-        return observed_group_keys(&columns);
+    if let Some(groups) = sample_groups(desc) {
+        return observed_group_keys(&groups.columns());
     }
     let [hue, group, series] = group_key_columns(desc);
     collect_group_keys(hue, group, series)
@@ -3024,7 +3028,7 @@ pub(crate) fn validate_selection(
             let l = desc.payload.added_layers[*vec_index]
                 .as_authored()
                 .expect("authored layer entry");
-            let (_, gk) = collect_group_keys(l.hue.as_ref(), l.group.as_ref(), None);
+            let (_, gk) = l.authored_group_keys();
             let sr = l
                 .source_rows
                 .as_ref()
@@ -3043,7 +3047,7 @@ pub(crate) fn validate_selection(
             let l = desc.payload.added_layers[*vec_index]
                 .as_authored()
                 .expect("authored layer entry");
-            let (_, gk) = collect_group_keys(l.hue.as_ref(), l.group.as_ref(), None);
+            let (_, gk) = l.authored_group_keys();
             let marker = l.markers_at_path(path);
             let sr = marker
                 .and_then(|(_, _, msr)| msr)
@@ -3196,10 +3200,10 @@ pub(crate) fn element_info(
         } else if let Some((dims, keys)) = label_groups {
             (dims, keys, Vec::new())
         } else if record::owner(desc, &target).is_some() {
-            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
+            let (dims, keys) = layer.authored_group_keys();
             (dims, keys, Vec::new())
         } else {
-            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
+            let (dims, keys) = layer.authored_group_keys();
             (
                 dims,
                 keys,
@@ -6831,6 +6835,9 @@ pub(crate) fn authored_row_group_key(
     layer: &AuthoredLayer,
     row_slot: usize,
 ) -> Option<crate::data::GroupKey> {
+    if let Some(groups) = layer.statistical_groups() {
+        return groups.key_at(row_slot);
+    }
     let mut keys = Vec::new();
     if let Some(h) = &layer.hue {
         keys.push(h.key_at(row_slot)?);
@@ -8113,13 +8120,8 @@ pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
 /// Look up the effective group key for observation `row_slot` on `desc`.
 #[must_use]
 pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> Option<GroupKey> {
-    if let Some(columns) = sample_groups(desc) {
-        return match columns.as_slice() {
-            [] => None,
-            [(_, a)] => Some(GroupKey::single(a.key_at(row_slot)?)),
-            [(_, a), (_, b)] => Some(GroupKey::tuple([a.key_at(row_slot)?, b.key_at(row_slot)?])),
-            _ => unreachable!("two distribution channels"),
-        };
+    if let Some(groups) = sample_groups(desc) {
+        return groups.key_at(row_slot);
     }
     let mut keys: Vec<RawKey> = Vec::new();
     let (hue, group, series) = primary_group_columns(desc);

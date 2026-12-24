@@ -95,6 +95,20 @@ struct Partition {
     keyed: bool,
 }
 
+pub(super) fn partitions(
+    n: usize,
+    layer: &AuthoredLayer,
+    mask: Option<&[bool]>,
+) -> Result<Vec<(Vec<usize>, Option<GroupKey>)>> {
+    let statistical = layer.statistical_groups();
+    super::grouped_indices(n, mask, |i| match statistical {
+        Some(groups) => groups.key_at(i),
+        None => polyline::column(layer)
+            .and_then(|c| c.key_at(i))
+            .map(GroupKey::single),
+    })
+}
+
 impl Partitions {
     pub(crate) fn prepare(
         source: &PlotDescription,
@@ -121,9 +135,8 @@ impl Partitions {
                 let n = polyline::rows(layer, native.leaf);
                 let mut by_key = HashMap::new();
                 let mut rows = Vec::new();
-                for (slots, key) in super::group_indices_with_keys(n, layer, mask.as_deref())? {
+                for (slots, key) in self::partitions(n, layer, mask.as_deref())? {
                     crate::operation::check()?;
-                    let key = key.map(GroupKey::single);
                     if let Some(k) = &key {
                         by_key.insert(k.clone(), rows.len());
                     }
@@ -281,10 +294,10 @@ pub(super) fn visit(
         }
     } else {
         let layer = layer.expect("keyed line");
-        for (indices, key) in super::group_indices_with_keys(coords.len(), layer, mask)? {
+        for (indices, key) in partitions(coords.len(), layer, mask)? {
             let route = Route::from_rows(indices.into_iter().map(|i| (i, coords[i])))?;
             if let Some(first) = route.first {
-                draw(&route.path, first, key.map(GroupKey::single))?;
+                draw(&route.path, first, key)?;
             }
         }
     }

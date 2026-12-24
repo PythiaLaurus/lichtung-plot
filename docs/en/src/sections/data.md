@@ -238,6 +238,10 @@ assert list(result.values(height)) == [3, 7]
 assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 34]
 ```
 
+With both `group` and `hue`, `group.key.keys` holds the original group
+then the hue, in the same order as for a histogram or density curve.
+Binding both roles to the same field gives one key.
+
 Reuse each `StatField` declaration wherever you select that column. A new
 field with the same name has its own identity. `group.take` uses positions
 within the current group; use `group.take([])` for a known empty set and

@@ -9,7 +9,7 @@ use crate::{
         AxisValues, DataDomainRef, DataPayload, DataRole, DataValue, DateValues, DurationValues,
         GroupKey, InstanceId, IntegerValues, RawKeyValues, SourceMembers, SourceRows, TimeValues,
     },
-    elements::{ops::authored_row_group_key, AuthoredLayer, ElementRef, LayerDeclaration},
+    elements::{AuthoredLayer, ElementRef, LayerDeclaration},
     operation::{self, OperationOptions},
     BooleanValues, CategoryValues, Error, Layer, NumericValues, Result,
 };
@@ -235,15 +235,21 @@ impl Stat {
                 ));
             }
         }
+        let columns = crate::data::group_key::StatisticalGroups::new(
+            layer.group.as_ref(),
+            layer.hue.as_ref(),
+        );
+        let mask = layer.row_mask(facet);
+        columns.validate_alias(mask.as_deref(), layer.source_rows.as_ref())?;
         let compute = match &self.producer {
             Producer::Function(compute) => compute,
             Producer::Points(op) => {
-                let result = op.compute(layer, owner, &inputs, rows, facet)?;
+                let result = op.compute(layer, owner, &inputs, rows, mask.as_deref())?;
                 return Ok(vec![consume(None, result)?]);
             }
         };
         let sources: Arc<[DataValue]> = inputs.into();
-        let groups = partition(layer, rows, facet)?;
+        let groups = partition(layer, columns, rows, mask.as_deref())?;
         collect_source(groups.into_iter().map(|(key, slots)| {
             operation::checkpoint()?;
             let domain = DataDomainRef::scientific(owner, key.as_ref());
@@ -268,10 +274,10 @@ impl Stat {
 
 fn partition(
     layer: &AuthoredLayer,
+    columns: crate::data::group_key::StatisticalGroups<'_>,
     rows: usize,
-    facet: Option<&crate::layout::FacetCell>,
+    mask: Option<&[bool]>,
 ) -> Result<Vec<(Option<GroupKey>, Vec<usize>)>> {
-    let mask = layer.row_mask(facet);
     let mut indices = HashMap::new();
     let mut groups: Vec<(Option<GroupKey>, Vec<usize>)> = Vec::new();
     for slot in 0..rows {
@@ -286,12 +292,17 @@ fn partition(
                 .as_ref()
                 .is_some_and(|v| v.is_valid(slot) != Some(true))
             {
+                let row = layer
+                    .source_rows
+                    .as_ref()
+                    .and_then(|ids| ids.get(slot))
+                    .unwrap_or(slot);
                 return Err(Error::Data(
-                    format!("missing {role} at statistical input row {slot}").into(),
+                    format!("missing {role} at source row {row}").into(),
                 ));
             }
         }
-        let key = authored_row_group_key(layer, slot);
+        let key = columns.key_at(slot);
         let index = if let Some(&index) = indices.get(&key) {
             index
         } else {
@@ -331,7 +342,7 @@ impl StatGroup {
     pub fn slots(&self) -> &[usize] {
         &self.slots
     }
-    /// Original hue and grouping keys; absent for an ungrouped sample.
+    /// Original group then hue, with an aligned common field represented once; absent for an ungrouped sample.
     pub fn key(&self) -> Option<&GroupKey> {
         self.domain.group_key()
     }
@@ -588,8 +599,8 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             keys,
-            [("red", "b"), ("red", "a"), ("blue", "b")]
-                .map(|(h, g)| GroupKey::tuple([h.into(), g.into()]))
+            [("b", "red"), ("a", "red"), ("b", "blue")]
+                .map(|(g, h)| GroupKey::tuple([g.into(), h.into()]))
         );
         let relations = results[0].get_members(&n)?;
         let entries = relations[0].as_ref().unwrap().entries();
@@ -607,6 +618,21 @@ mod tests {
         }
         assert!(relations[1].as_ref().unwrap().entries().is_empty());
         assert!(relations[2].is_none());
+        let alias = layer
+            .clone()
+            .hue(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?;
+        let collapsed = stat.compute(&alias)?;
+        assert_eq!(collapsed.len(), 2);
+        assert_eq!(
+            collapsed[0].domains()[0].reference().group_key(),
+            Some(&GroupKey::single("b"))
+        );
+        let conflict = layer.hue(CategoryValues::new("batch", ["b", "a", "b", "a"])?)?;
+        assert!(stat
+            .compute(&conflict)
+            .unwrap_err()
+            .to_string()
+            .contains("source row 9"));
         Ok(())
     }
 

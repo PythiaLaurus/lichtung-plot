@@ -8141,11 +8141,7 @@ impl PortableOverrideEntry {
                         crate::builder::AddedLayerContent::Authored(layer) => {
                             let rc = layer.row_count().unwrap_or(0);
                             let sr = layer.source_rows.clone();
-                            let (_, gkeys) = crate::elements::ops::collect_group_keys(
-                                layer.hue.as_ref(),
-                                layer.group.as_ref(),
-                                None,
-                            );
+                            let (_, gkeys) = layer.authored_group_keys();
                             if sel.element_path.is_empty() {
                                 let allowed = crate::elements::ops::editable_fields_for_role(
                                     ElementRole::Layer,
@@ -8281,11 +8277,7 @@ impl PortableOverrideEntry {
                     crate::builder::AddedLayerContent::Authored(layer) => {
                         let rc = layer.row_count().unwrap_or(0);
                         let sr = layer.source_rows.clone();
-                        let (_, gkeys) = crate::elements::ops::collect_group_keys(
-                            layer.hue.as_ref(),
-                            layer.group.as_ref(),
-                            None,
-                        );
+                        let (_, gkeys) = layer.authored_group_keys();
                         if sel.element_path.is_empty() {
                             let allowed =
                                 crate::elements::ops::editable_fields_for_role(ElementRole::Layer);

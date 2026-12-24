@@ -151,6 +151,7 @@ impl Reduction {
         rows: usize,
         mask: Option<&[bool]>,
         paints: Option<&[crate::Color]>,
+        ids: Option<&crate::data::SourceRows>,
     ) -> Result<Partition> {
         let mut indices = HashMap::<Vec<Cell>, usize>::new();
         let mut cells = Partition::default();
@@ -164,20 +165,21 @@ impl Reduction {
             if mask.is_some_and(|m| m.get(slot) != Some(&true)) {
                 continue;
             }
+            let row = ids.and_then(|ids| ids.get(slot)).unwrap_or(slot);
             key.clear();
             let mut omit = false;
             for (role, column) in columns {
                 let cell = Cell::at(column, slot);
                 if matches!(role, DataRole::Hue | DataRole::Group) && cell == Cell::Null {
                     return Err(Error::Data(
-                        format!("missing {} at input row {slot}", role.as_str()).into(),
+                        format!("missing {} at source row {row}", role.as_str()).into(),
                     ));
                 }
                 if let Self::Count { omit_null } = self {
                     if cell == Cell::Null {
                         if !omit_null {
                             return Err(Error::Data(
-                                format!("missing {} at input row {slot}", role.as_str()).into(),
+                                format!("missing {} at source row {row}", role.as_str()).into(),
                             ));
                         }
                         omit = true;
@@ -186,7 +188,7 @@ impl Reduction {
                         if let Some(n) = v.get(slot).flatten() {
                             if !n.is_finite() || (*role == DataRole::Weights && n < 0.) {
                                 return Err(Error::Data(
-                                    format!("invalid {} at input row {slot}: {n}", role.as_str())
+                                    format!("invalid {} at source row {row}: {n}", role.as_str())
                                         .into(),
                                 ));
                             }
@@ -233,7 +235,7 @@ impl Reduction {
         owner: &ElementRef,
         inputs: &[DataValue],
         rows: usize,
-        facet: Option<&crate::layout::FacetCell>,
+        mask: Option<&[bool]>,
     ) -> Result<StatResult> {
         if layer.x.is_none() || layer.y.is_none() {
             return Err(Error::Data("point reductions require both x and y".into()));
@@ -265,7 +267,7 @@ impl Reduction {
             }
             _ => None,
         };
-        let cells = self.partition(&columns, rows, layer.row_mask(facet).as_deref(), paints)?;
+        let cells = self.partition(&columns, rows, mask, paints, layer.source_rows.as_ref())?;
         columns.truncate(scalar_count);
         let slots = &cells.representatives;
         let mut output = Vec::new();
@@ -389,13 +391,14 @@ mod tests {
             ],
         );
         let columns = [(DataRole::CompareKey, AxisValues::Numeric(input.clone()))];
-        let cells = Reduction::Unique.partition(&columns, 6, None, None)?;
+        let cells = Reduction::Unique.partition(&columns, 6, None, None, None)?;
         assert_eq!(cells.members, [vec![0, 2], vec![1, 3], vec![4, 5]]);
         assert_eq!(cells.representatives, [0, 1, 4]);
         let reversed = input.select(&[5, 4, 3, 2, 1, 0])?;
         let cells = Reduction::Unique.partition(
             &[(DataRole::CompareKey, reversed.clone().into())],
             6,
+            None,
             None,
             None,
         )?;
@@ -417,6 +420,7 @@ mod tests {
         let cells = Reduction::Count { omit_null: false }.partition(
             &[(DataRole::X, AxisValues::Instant(times))],
             3,
+            None,
             None,
             None,
         )?;
@@ -455,7 +459,8 @@ mod tests {
             ),
             (DataRole::Weights, layer.weights.clone().unwrap().into()),
         ];
-        let cells = Reduction::Count { omit_null: false }.partition(&columns, 6, None, None)?;
+        let cells =
+            Reduction::Count { omit_null: false }.partition(&columns, 6, None, None, None)?;
         assert_eq!(cells.representatives, [0, 2, 3, 4, 5]);
         assert_eq!(cells.members[0], [0, 1]);
         let (masses, shares) = cells.mass(&layer)?;
@@ -484,16 +489,29 @@ mod tests {
         )];
         let selected = [true, true, true, false, false];
         assert!(Reduction::Count { omit_null: false }
-            .partition(&columns, 5, Some(&selected), None)
+            .partition(&columns, 5, Some(&selected), None, None)
             .is_err());
         let op = Reduction::Count { omit_null: true };
         assert_eq!(
-            op.partition(&columns, 5, Some(&selected), None)?.members,
+            op.partition(&columns, 5, Some(&selected), None, None)?
+                .members,
             [vec![1, 2]]
         );
-        assert!(op.partition(&columns, 5, None, None).is_err());
+        let ids = crate::data::SourceRows::new([21, 22, 23, 987, 25])?;
         assert!(op
-            .partition(&columns, 5, Some(&[false, false, false, false, true]), None)
+            .partition(&columns, 5, None, None, Some(&ids))
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("source row 987"));
+        assert!(op
+            .partition(
+                &columns,
+                5,
+                Some(&[false, false, false, false, true]),
+                None,
+                None
+            )
             .is_err());
         Ok(())
     }

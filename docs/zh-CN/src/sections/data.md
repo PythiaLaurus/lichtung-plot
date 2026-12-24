@@ -195,6 +195,9 @@ assert list(result.values(height)) == [3, 7]
 assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 34]
 ```
 
+同时绑定 `group` 和 `hue` 时，`group.key.keys` 依次给出分组和色相的原键，
+顺序与直方图和密度曲线一致。两个角色绑定同一个字段时只有一个键。
+
 选取同一列时要复用原来的 `StatField`。重新声明的同名字段有独立的身份。
 `group.take` 接收组内位置；已知没有成员时用 `group.take([])`，
 成员未知时用 `None`。读取 `stat.outputs()` 或导出已定稿的 `page.output`
