@@ -324,6 +324,57 @@ Rust 使用 `MappingExpression::function(inputs, DataRole::Y, f)?`，
 可读回原输入、目标和回调。函数仅在当前进程有效。定稿可以导出，
 完整配方无法保存回调。
 
+### 在统计之后派生元素画笔
+
+元素可以把统计输出映射为画笔颜色，并从同一份已解析的基准描边派生完整填料。
+下面的线色把汇总的色相经本层类别颜色标尺映射为颜色；填料复制已解析的描边画料，
+再应用自己的透明度系数，不会把渐变或纹理压成实色。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import AestheticProperty, after_scale, after_stat
+from lichtung_plot.stats import Stat, SummaryField as S
+
+band = (
+    Element.ribbon(
+        x=after_stat(S.X),
+        lower=after_stat(S.LOWER),
+        upper=after_stat(S.UPPER),
+        line_color=after_stat(S.HUE),
+        fill=after_scale(AestheticProperty.STROKE_PAINT).with_alpha(0.4),
+    )
+)
+layer = Layer(
+    [band],
+    x=[1, 1, 2, 2, 1, 1, 2, 2],
+    y=[1, 2, 3, 30, 4, 6, 8, 10],
+    hue=["a", "a", "a", "a", "b", "b", "b", "b"],
+    stat=Stat.summary("mean", interval="sd"),
+)
+Drawing(axes=("x", "y")).add(layer).render()
+```
+
+`Element.get_mappings()` 返回每项不可变的 `MappingExpression` 及其具类型目标
+`MappingTarget`：坐标使用 `MappingTarget::Data(DataRole)`，画笔及其他基准属性
+使用 `MappingTarget::Property(AestheticProperty)`。从图层读回的元素以
+`inherited` 标出该元素实际继承的坐标、连线分组、大小、线宽和颜色映射。
+例如，使用 `Stat.count_points()` 的点默认按 `CountPointsField.WEIGHT_SUM`
+映射面积。显式选择同一个字段时，`inherited` 为假。已绑定的开始输入引用原列，
+替换该列后要明确绑定新来源才能重用表达式。需要可移植配方时，先将开始向量绑定
+到图层角色，再在 `stage` 中选择该角色。普通字符串按唯一的输入名称选择。
+在表中，`col[7]` 和 `col["7"]` 选择不同类型的原键。
+
+`after_scale(AestheticProperty)` 读取本元素实际已解析的基准属性，包括固定值、主题
+和显式成员覆盖；未启用或不存在的材料会失败，不会捏造实色。
+`mix(other, fraction)` 在两个可插值的实色之间混合；
+`stage(start=..., after_stat=..., after_scale=...)` 记录各阶段分支，例如原表类别、
+`SummaryField` 或 `IntervalField` 以及派生画笔材料；每个已声明分支都在自阶段
+解析，开始输入须匹配本层原始对齐绑定，每个映射的画笔色尺都按其跨统计组的完整
+实际域和确切原键训练一次。`after_stat` 分支中的 `NormalizeMax` 与 `Function`
+子表达式沿用坐标映射相同的分区、回调及配方规则。明选 Group 或 Hue 的画笔按
+实际映射的原键、颜色、材料和有效透明度准备自己的图例；连续画笔域使用原生连续
+图例通路。完整配方保存表达式树及其字段／属性所属族。
+
 ### 汇总重复测量
 
 第 1 天的读数是 0 和 8，中位数为 4，中间 50% 的区间是 [2, 6]，

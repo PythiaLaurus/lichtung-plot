@@ -2346,6 +2346,14 @@ impl PlotDescription {
         }
         for entry in &payload.added_layers {
             if let Some(layer) = entry.as_authored() {
+                // Verify references before reducing them to portable role names.
+                if layer
+                    .elements
+                    .iter()
+                    .any(crate::elements::Element::has_paint_mapping)
+                {
+                    layer.validate_mappings(true)?;
+                }
                 if layer.has_custom_callback() {
                     let has_pixel_norm = layer
                         .elements
@@ -2361,7 +2369,7 @@ impl PlotDescription {
                     }
                     for (i, element) in layer.elements.iter().enumerate() {
                         if let Some(mapping) = element
-                            .get_mappings()
+                            .mappings
                             .iter()
                             .find(|mapping| mapping.expression().has_function())
                         {

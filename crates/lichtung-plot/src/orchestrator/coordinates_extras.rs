@@ -17,6 +17,9 @@ use crate::numeric::set::FormattedSet;
 use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
 };
+use crate::orchestrator::paint_scales::{
+    ContinuousPaintGuide, PaintGuideMaterial, PreparedPaintGuide,
+};
 use crate::orchestrator::registration::{
     local_category_count, CategoryRows, PlotRegistration, PreparedCategoryChannel,
 };
@@ -217,6 +220,10 @@ fn push_registered_channels<'a>(
 
 // Inset estimates precede the scientific projection. Retain the authored
 // title for the perpendicular intrinsic; the actual stack uses fitted plans.
+#[expect(
+    clippy::too_many_lines,
+    reason = "measures primary and all authored overlay channel blocks including paint mapping guides"
+)]
 fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<&'a crate::Text>)> {
     let source = registered.source;
     let original_facet = registered.scope.numeric_owner.original_facet.as_ref();
@@ -271,8 +278,8 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
                 if layer.line_width.is_some() {
                     blocks.push((Kind::Width.estimated_height(), None));
                 }
+                let slot = crate::elements::LayerSlot::Added(entry.slot);
                 if let Some(ch) = layer.point_color.as_ref() {
-                    let slot = crate::elements::LayerSlot::Added(entry.slot);
                     let prepared = registered
                         .scope
                         .scales
@@ -295,6 +302,31 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
                     };
                     if let Some(h) = estimate_color_channel_height(ch, local_categories) {
                         blocks.push((h, None));
+                    }
+                }
+                if let Some(preparations) = registered.scope.scales.paint_mappings(slot) {
+                    for (_, mapping) in preparations.ordered() {
+                        let Some(guide) = mapping.guide() else {
+                            continue;
+                        };
+                        let height = if let Some(channel) = &guide.categorical {
+                            if channel.entries().is_empty() {
+                                continue;
+                            }
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "bounded categorical count"
+                            )]
+                            let n = channel.entries().len() as f64;
+                            Some(24.0 + n * 13.0)
+                        } else if guide.continuous.is_some() {
+                            Some(Kind::Color.estimated_height())
+                        } else {
+                            None
+                        };
+                        if let Some(h) = height {
+                            blocks.push((h, guide.title.provided()));
+                        }
                     }
                 }
             }
@@ -627,6 +659,46 @@ pub(crate) fn collect_channel_guide_census_texts(
                             }
                         }
                         ColorChannel::Fixed(_) | ColorChannel::Literal(_) => {}
+                    }
+                }
+                if let Some(preparations) = registered.scope.scales.paint_mappings(slot) {
+                    for (_, mapping) in preparations.ordered() {
+                        let Some(guide) = mapping.guide() else {
+                            continue;
+                        };
+                        if guide.title.provided().is_some() {
+                            let alphabet = if guide.continuous.is_some() {
+                                GUIDE_NUMERIC_ALPHABET
+                            } else {
+                                &[]
+                            };
+                            push(
+                                ChannelText::Title(
+                                    &guide.title,
+                                    slot,
+                                    Kind::Color,
+                                    Some(guide.component),
+                                ),
+                                alphabet,
+                            )?;
+                        }
+                        if let Some(channel) = &guide.categorical {
+                            for label in channel.labels() {
+                                if !label.is_empty() {
+                                    push(ChannelText::Literal(label), &[])?;
+                                }
+                            }
+                        }
+                        if guide.continuous.is_some() {
+                            push_guide_format_census(
+                                &mut push,
+                                registered
+                                    .scope
+                                    .scales
+                                    .color_format(slot, guide.channel, Some(guide.component))
+                                    .map(std::sync::Arc::as_ref),
+                            )?;
+                        }
                     }
                 }
             }
@@ -3987,6 +4059,8 @@ fn emit_plot_source_channel_guides(
                 &selection,
                 domain,
                 fmt_arc.as_deref(),
+                None,
+                1.0,
                 layout_cursor,
                 request,
                 scope,
@@ -4037,6 +4111,8 @@ fn emit_plot_source_channel_guides(
                         &selection,
                         domain,
                         fmt_arc.as_deref(),
+                        None,
+                        1.0,
                         layout_cursor,
                         request,
                         scope,
@@ -4071,9 +4147,10 @@ fn emit_plot_source_channel_guides(
                     source, theme,
                 );
             emit_categorical_color_block(
-                binding.owner.layer_slot,
+                ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointColor),
                 channel,
                 use_auxiliary_point_shape,
+                None,
                 &title,
                 layout_cursor,
                 theme,
@@ -4272,6 +4349,8 @@ fn emit_authored_layer_channel_guides(
                         &selection,
                         domain,
                         fmt_arc.as_deref(),
+                        None,
+                        1.0,
                         layout_cursor,
                         request,
                         scope,
@@ -4305,9 +4384,10 @@ fn emit_authored_layer_channel_guides(
                     )
                 {
                     emit_categorical_color_block(
-                        slot,
+                        ScaleGuide::new(slot, ScaleChannel::PointColor),
                         channel,
                         false,
+                        None,
                         &title,
                         layout_cursor,
                         theme,
@@ -4364,6 +4444,113 @@ fn emit_authored_layer_channel_guides(
                 }
             }
             ColorChannel::Fixed(_) | ColorChannel::Literal(_) => {}
+        }
+    }
+    if let Some(preparations) = host_scales.paint_mappings(slot) {
+        for (_, mapping) in preparations.ordered() {
+            let Some(guide) = mapping.guide() else {
+                continue;
+            };
+            emit_prepared_paint_guide(
+                host,
+                host_scales,
+                slot,
+                guide,
+                layout_cursor,
+                seen_full,
+                theme,
+                request,
+                scope,
+                binding,
+                snap,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders one paint mapping channel guide block"
+)]
+fn emit_prepared_paint_guide(
+    host: &PlotDescription,
+    host_scales: &crate::orchestrator::registration::EffectiveScaleOverrides,
+    slot: crate::elements::LayerSlot,
+    guide: &PreparedPaintGuide,
+    layout_cursor: &mut GuideColumnCursor,
+    seen_full: &mut Vec<EmittedFullGuide>,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    binding: NumericBinding<'_>,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> std::result::Result<(), fit::PlanError> {
+    if let Some(channel) = &guide.categorical {
+        if channel.entries().is_empty() {
+            return Ok(());
+        }
+        if !should_dedup_full(
+            seen_full,
+            host_scales.full_group(slot, guide.channel, Some(guide.component)),
+            "color_cat_paint",
+            format!("{}:{}", guide.property.as_str(), channel.dedup_signature()),
+            Vec::new(),
+            vec![guide.title.try_copy()?],
+            Vec::new(),
+        ) {
+            emit_categorical_color_block(
+                ScaleGuide::new(slot, guide.channel).component(guide.component),
+                channel,
+                false,
+                Some(guide.material),
+                &guide.title,
+                layout_cursor,
+                theme,
+                request,
+                scope,
+                snap,
+            )?;
+        }
+    } else if let Some(ContinuousPaintGuide {
+        selection,
+        domain,
+        alpha,
+    }) = &guide.continuous
+    {
+        let format = host_scales
+            .color_format(slot, guide.channel, Some(guide.component))
+            .cloned()
+            .or_else(|| host_scales.color_format(slot, guide.channel, None).cloned())
+            .or_else(|| host.color_label_format_spec().cloned());
+        if !should_dedup_full(
+            seen_full,
+            host_scales.full_group(slot, guide.channel, Some(guide.component)),
+            "color_num_paint",
+            format!(
+                "{}:{selection:?}:{}:{}",
+                guide.property.as_str(),
+                domain.0.to_bits(),
+                domain.1.to_bits()
+            ),
+            vec![*domain],
+            vec![guide.title.try_copy()?],
+            vec![format.clone()],
+        ) {
+            emit_numeric_colorbar_block(
+                guide.channel,
+                &guide.title,
+                selection,
+                *domain,
+                format.as_deref(),
+                Some(guide.component),
+                *alpha,
+                layout_cursor,
+                request,
+                scope,
+                binding,
+                snap,
+            )?;
         }
     }
     Ok(())
@@ -4481,7 +4668,8 @@ fn emit_width_guide_block(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "renders one continuous colorbar block with extremes and ticks"
+    clippy::too_many_lines,
+    reason = "renders one continuous paint guide block with native scale colors and effective alpha"
 )]
 fn emit_numeric_colorbar_block(
     channel: ScaleChannel,
@@ -4489,6 +4677,8 @@ fn emit_numeric_colorbar_block(
     selection: &crate::theme::ContinuousColorScale,
     domain: (f64, f64),
     format: Option<&crate::numeric::format::NumericFormat>,
+    component: Option<usize>,
+    alpha: f64,
     layout_cursor: &mut GuideColumnCursor,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -4500,10 +4690,14 @@ fn emit_numeric_colorbar_block(
         selection.get_center(),
         Some(selection),
     )?;
+    let mut scale_guide = ScaleGuide::new(binding.owner.layer_slot, channel);
+    if let Some(component) = component {
+        scale_guide = scale_guide.component(component);
+    }
     let (base_x, numbers, key) = layout_cursor.start_block(
         title,
         Key::Color(&fracs),
-        ScaleGuide::new(binding.owner.layer_slot, channel),
+        scale_guide,
         request,
         scope,
         snap,
@@ -4529,9 +4723,13 @@ fn emit_numeric_colorbar_block(
             fill,
         ));
     };
+    let alpha = alpha.clamp(0.0, 1.0);
     match resolved_color.guide_paint([])? {
         crate::theme::ColorbarPaint::Bins(blocks) => {
             for &(f0, f1, paint) in blocks.iter() {
+                let paint = paint
+                    .alpha((paint.get_alpha() * alpha).clamp(0.0, 1.0))
+                    .unwrap_or(paint);
                 block(f0, f1, FillStyle::tile(paint));
             }
         }
@@ -4540,7 +4738,10 @@ fn emit_numeric_colorbar_block(
         {
             // Keep the established opaque constant swatch geometry. A
             // translucent swatch needs a single fill to avoid seams.
-            let paint = stops[0].color();
+            let color = stops[0].color();
+            let paint = color
+                .alpha((color.get_alpha() * alpha).clamp(0.0, 1.0))
+                .unwrap_or(color);
             for i in 0..24 {
                 block(
                     f64::from(i) / 24.,
@@ -4549,7 +4750,13 @@ fn emit_numeric_colorbar_block(
                 );
             }
         }
-        crate::theme::ColorbarPaint::Gradient(stops) => {
+        crate::theme::ColorbarPaint::Gradient(mut stops) => {
+            if alpha < 1.0 {
+                let stops = Arc::make_mut(&mut stops);
+                for stop in stops {
+                    stop.scale_alpha(alpha);
+                }
+            }
             let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, bar_top);
             let start = Point2D::new(base_x + 0.5 * bar_w, bar_bot);
             let end = Point2D::new(base_x + 0.5 * bar_w, bar_top);
@@ -4602,12 +4809,14 @@ fn emit_numeric_colorbar_block(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "renders one categorical point_color channel block from resolved local members and raw-key slots"
+    clippy::too_many_lines,
+    reason = "renders one categorical paint material guide block from resolved local members and raw-key slots"
 )]
 fn emit_categorical_color_block(
-    layer: crate::elements::LayerSlot,
+    guide: ScaleGuide,
     channel: &PreparedCategoryChannel,
     use_auxiliary_point_shape: bool,
+    material: Option<PaintGuideMaterial>,
     title: &crate::Text,
     layout_cursor: &mut GuideColumnCursor,
     theme: &ResolvedTheme,
@@ -4615,7 +4824,6 @@ fn emit_categorical_color_block(
     scope: &fit::FitScope,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    let guide = ScaleGuide::new(layer, ScaleChannel::PointColor);
     let entries = channel.entries();
     let resolved_cat_labels = channel.labels();
     if entries.is_empty() {
@@ -4666,32 +4874,52 @@ fn emit_categorical_color_block(
         let col = Color::rgb(red, green, blue).with_alpha(channel.key_alpha);
         let cy = cursor_y - offset;
         let half = 0.5 * swatch;
-        if use_auxiliary_point_shape {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "positive legend swatch half-size in CSS pixels"
-            )]
-            let radius = half.round().max(1.0) as u32;
-            snap.unclipped_points.push((
-                Point2D::new(base_x + half, cy),
-                PointStyle {
-                    color: col,
-                    radius,
-                    shape: CategoryColors::auxiliary_point_shape(entry.slot),
-                    outline: None,
-                },
-            ));
-        } else {
-            snap.unclipped_polygons.push((
-                vec![
-                    Point2D::new(base_x, cy - half),
-                    Point2D::new(base_x + swatch, cy - half),
-                    Point2D::new(base_x + swatch, cy + half),
-                    Point2D::new(base_x, cy + half),
-                ],
-                FillStyle::new(col, col, 0.0),
-            ));
+        match material {
+            None | Some(PaintGuideMaterial::Fill) if use_auxiliary_point_shape => {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "positive legend swatch half-size in CSS pixels"
+                )]
+                let radius = half.round().max(1.0) as u32;
+                snap.unclipped_points.push((
+                    Point2D::new(base_x + half, cy),
+                    PointStyle {
+                        color: col,
+                        radius,
+                        shape: CategoryColors::auxiliary_point_shape(entry.slot),
+                        outline: None,
+                    },
+                ));
+            }
+            Some(PaintGuideMaterial::Line) => {
+                snap.unclipped_lines.push((
+                    vec![Point2D::new(base_x, cy), Point2D::new(base_x + swatch, cy)],
+                    solid_line(col, 2.0),
+                ));
+            }
+            Some(PaintGuideMaterial::PointOutline) => {
+                snap.unclipped_polygons.push((
+                    vec![
+                        Point2D::new(base_x, cy - half),
+                        Point2D::new(base_x + swatch, cy - half),
+                        Point2D::new(base_x + swatch, cy + half),
+                        Point2D::new(base_x, cy + half),
+                    ],
+                    FillStyle::new(Color::TRANSPARENT, col, 1.5),
+                ));
+            }
+            None | Some(PaintGuideMaterial::Fill) => {
+                snap.unclipped_polygons.push((
+                    vec![
+                        Point2D::new(base_x, cy - half),
+                        Point2D::new(base_x + swatch, cy - half),
+                        Point2D::new(base_x + swatch, cy + half),
+                        Point2D::new(base_x, cy + half),
+                    ],
+                    FillStyle::new(col, col, 0.0),
+                ));
+            }
         }
         if let Some(placed) = placed {
             snap.push_guide_text(

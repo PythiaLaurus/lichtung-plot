@@ -2794,6 +2794,76 @@ together with `Element::segment_template()` and a marker; they compute no
 statistic and expose no synthetic source members. An author range-strip
 library composes these public primitives without registering a plot family.
 
+### Recursive staged mappings and paint properties
+
+`ElementMapping::target()` is a `MappingTarget::Data(DataRole)` for
+coordinates and non-visual slots or `MappingTarget::Property(AestheticProperty)`
+for a base visual property. `AestheticProperty` names the 23 declared visual
+properties, including complete `StrokePaint`/`FillPaint` materials,
+`PointColor`, line width/pattern/alpha, fill pattern/alpha, independent edge
+and text properties. `Element::get_mappings()` returns the owned ordered
+mapping declarations; editing a target replaces it in place.
+`MappingExpression` is one immutable recursive value shared by Rust and Python:
+direct `Input`, `Stat(StatField)`, `Literal`, `Property(AestheticProperty)`,
+`Binary`, `Function`, `NormalizeMax`, `WithAlpha` replacements of the material
+role coefficient (preserving gradient and texture spatial structure), `Mix`
+interpolation of usable solid colors, and `Stage` with optional start input,
+`after_stat`, and `after_scale` branches. Paint data branches accept the same
+arithmetic, normalization and row-function subexpressions as coordinate
+mappings; their projection runs once over every contributing group and panel,
+preserves exact values, keys, units and declared partitions, and invokes each
+callback once per result row with operation cancellation, retry and GC rules.
+Simple mappings project `stat_field`, `scale_property`, `scale_alpha`, and
+single start input without flattening the complete expression; simple getters
+return `None` for branches they cannot describe losslessly.
+
+Paint mappings cover point, line and ribbon elements. `line_color` writes the
+main stroke paint slot (including color-valued mappings); `fill_color` and
+`point_color` accept color values only and reject non-solid paint materials;
+`fill` accepts a complete paint expression, so
+`fill=after_scale(AestheticProperty::StrokePaint).with_alpha(0.4)` derives a
+complete material without converting gradients or textures to a solid color.
+`after_scale` reads the same element's mapped baseline snapshot: fixed, theme,
+level-of-member explicit overrides and earlier start/stat property mappings
+participate, while an explicit member or local override of the same target
+field wins over an older derivation. Reading a property whose material is
+disabled or absent fails before drawing; reading another element's or a
+name-matching property is never substituted. `stage` resolves every declared
+branch at its own stage: original input references must resolve against the
+layer's actual aligned bindings even when a later branch overrides them,
+statistical branches produce the data-stage paint baseline, and `after_scale`
+derivations read the same frozen baseline without overwriting one another.
+Each branch accepts only references allowed at that stage, and nested stages
+or wrong-stage references reject while the original categories, statistical
+output fields, and base properties remain distinct types. Categorical and
+continuous paint color scales are prepared once from each mapping's complete
+actual domain across statistical groups, using exact raw keys and aligned panel
+row masks; guides and materials bind the same keys and domains. Explicit Group
+or Hue paint mappings prepare their own categorical legend from the actual
+mapping keys, colors, material and effective alpha; continuous paint domains use
+the existing native continuous guide path rather than substituting a repeated
+`point_color` channel. A layer with no paint mapping adds no extra legend.
+Reading the elements of an authored layer preserves each mark's source
+bindings and statistical producer. `get_mappings()` marks each inherited
+coordinate, connection key, size, width and single-column paint mapping with
+`inherited=true` on the receiving mark. This includes the default count
+mass-to-area mapping and the ordinary line's fallback to Hue when Group is
+absent. Rank connects by Group and uses Hue for paint only on request.
+Fixed properties have no mapping entry. An explicit selection of the same
+field remains local. Readback does not turn inferred defaults into overrides.
+A bound start names a specific binding revision; replacing that column or
+importing its reference into a different layer requires rebinding. A directly
+supplied vector retains its own values and identity. Portable recipes require
+a layer binding for this input; a namesake column cannot stand in for it.
+A bare string selects an unambiguous input name. `col[key]` preserves its
+original selector, including the type of a table key or the signed index of
+an array. Matching selectors by display text is forbidden.
+Paint and staged mappings are retained in
+full recipes with producer families, property names, alpha fractions, and
+stage branches; readback restores the same native expression and reinstalling
+it through the same element setter is valid. Mapped base properties never
+retrain data scales or feed back into statistical inputs.
+
 An element selects its row domain through the mapped coordinate fields.
 All its coordinates and any mapped marker size must belong to the same
 actual domain, even when two domains have equal lengths. Separate elements

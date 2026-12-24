@@ -2,7 +2,8 @@
 //! their native columns; intermediate scalars never enter the result table.
 use super::{
     value::{Arithmetic, ValueType},
-    AuthoredLayer, MappingExpression as Expr, MappingOp, MappingValue as Scalar,
+    AestheticProperty, AuthoredLayer, MappingExpression as Expr, MappingOp, MappingTarget,
+    MappingValue as Scalar, PaintLeaf,
 };
 use crate::{
     coordinates::AxisValue,
@@ -14,6 +15,7 @@ use crate::{
     stats::{DistributionScope, Partition, PopulationKeys, StatField, StatResult},
     Error, NumericValues, Result,
 };
+use std::collections::HashMap;
 
 pub(crate) struct MappingTable<'a> {
     pub(crate) result: &'a StatResult,
@@ -24,7 +26,10 @@ pub(crate) struct MappingTable<'a> {
 /// Computed columns for one mark on one table. A direct selection needs no
 /// scratch column and is bound directly to the producer in `mapped_element`.
 #[derive(Default)]
-pub(crate) struct Computed(Vec<(DataRole, AxisValues)>);
+pub(crate) struct Computed {
+    axes: Vec<(DataRole, AxisValues)>,
+    paints: Vec<(AestheticProperty, Vec<Option<AxisValues>>)>,
+}
 
 impl Computed {
     pub(super) fn axis(
@@ -36,13 +41,17 @@ impl Computed {
         if let Expr::Stat(field) = expression {
             return super::axis_value(result, field);
         }
-        self.0
+        self.axes
             .iter()
             .find(|(r, _)| *r == role)
             .map(|(_, v)| v.clone())
             .ok_or_else(|| {
                 Error::Data(format!("missing computed {} mapping", role.as_str()).into())
             })
+    }
+
+    pub(crate) fn paint_columns(&self) -> HashMap<AestheticProperty, Vec<Option<AxisValues>>> {
+        self.paints.iter().cloned().collect()
     }
 }
 
@@ -72,17 +81,62 @@ pub(crate) fn project_mappings(
         for marks in &mut output {
             push_source(marks, Computed::default())?;
         }
-        for mapping in element.get_mappings() {
-            if matches!(mapping.expression(), Expr::Stat(_)) {
-                continue;
-            }
-            let target = mapping.target;
-            let column = batch
-                .evaluate(mapping.expression())
-                .map_err(|e| e.with_prefix(target.as_str()))?;
-            for (marks, values) in output.iter_mut().zip(column.values) {
-                let axis = axis(target, &column.ty, values)?;
-                push_source(&mut marks.last_mut().expect("mark").0, (target, axis))?;
+        for mapping in &element.mappings {
+            match mapping.target() {
+                MappingTarget::Data(target) => {
+                    if matches!(mapping.expression(), Expr::Stat(_)) {
+                        continue;
+                    }
+                    let column = batch
+                        .evaluate(mapping.expression())
+                        .map_err(|e| e.with_prefix(target.as_str()))?;
+                    for (marks, values) in output.iter_mut().zip(column.values) {
+                        let axis = axis(MappingTarget::Data(target), &column.ty, values)?;
+                        push_source(&mut marks.last_mut().expect("mark").axes, (target, axis))?;
+                    }
+                }
+                MappingTarget::Property(property) => {
+                    let mut leaves = Vec::new();
+                    super::collect_paint_leaves(mapping.expression(), &mut leaves);
+                    let mut pending = Vec::new();
+                    for (index, leaf) in leaves.iter().enumerate() {
+                        match leaf {
+                            PaintLeaf::Input(_) => {}
+                            PaintLeaf::Stat(field) => {
+                                pending.push((index, Expr::Stat((*field).clone())));
+                            }
+                            PaintLeaf::Derived(expression) => {
+                                pending.push((index, (*expression).clone()));
+                            }
+                        }
+                    }
+                    if pending.is_empty() {
+                        continue;
+                    }
+                    for marks in &mut output {
+                        push_source(
+                            &mut marks.last_mut().expect("mark").paints,
+                            (property, vec![None; leaves.len()]),
+                        )?;
+                    }
+                    for (leaf_index, expression) in pending {
+                        crate::operation::checkpoint()?;
+                        let column = batch
+                            .evaluate(&expression)
+                            .map_err(|e| e.with_prefix(property.as_str()))?;
+                        for (marks, values) in output.iter_mut().zip(column.values) {
+                            let values =
+                                axis(MappingTarget::Property(property), &column.ty, values)?;
+                            let computed = marks.last_mut().expect("mark");
+                            let entry = computed
+                                .paints
+                                .iter_mut()
+                                .find(|(target, _)| *target == property)
+                                .expect("paint column entry");
+                            entry.1[leaf_index] = Some(values);
+                        }
+                    }
+                }
             }
         }
     }
@@ -94,7 +148,7 @@ impl AuthoredLayer {
     /// the selected panel ultimately contains no observations.
     pub(crate) fn validate_mapping_scopes(&self, keys: &PopulationKeys<'_>) -> Result<()> {
         for element in self.elements.iter().filter(|el| el.visible != Some(false)) {
-            for mapping in element.get_mappings() {
+            for mapping in &element.mappings {
                 let mut valid = Ok(());
                 mapping.expression().visit(&mut |node| {
                     if let Expr::NormalizeMax { scope, .. } = node {
@@ -103,7 +157,7 @@ impl AuthoredLayer {
                         }
                     }
                 });
-                valid.map_err(|e| e.with_prefix(mapping.target.as_str()))?;
+                valid.map_err(|e| e.with_prefix(mapping.target().as_str()))?;
             }
         }
         Ok(())
@@ -112,9 +166,12 @@ impl AuthoredLayer {
     pub(crate) fn has_computed_mappings(&self) -> bool {
         self.elements.iter().any(|e| {
             e.visible != Some(false)
-                && e.get_mappings()
-                    .iter()
-                    .any(|m| !matches!(m.expression(), Expr::Stat(_)))
+                && e.mappings.iter().any(|m| match m.target() {
+                    MappingTarget::Data(_) => !matches!(m.expression(), Expr::Stat(_)),
+                    MappingTarget::Property(_) => {
+                        super::expression::paint_has_projected_leaves(m.expression())
+                    }
+                })
         })
     }
 }
@@ -172,17 +229,30 @@ impl Batch<'_> {
                 column.normalize(self.tables, scope)?;
                 Ok(column)
             }
+            Expr::Input(_)
+            | Expr::Property(_)
+            | Expr::WithAlpha { .. }
+            | Expr::Mix { .. }
+            | Expr::Stage { .. } => Err(Error::Data(
+                "nested paint-stage expression was not evaluated at its own stage".into(),
+            )),
         }
     }
 
     fn function(
         &self,
         inputs: &[Expr],
-        output: super::MappingTarget,
+        output: MappingTarget,
         function: &super::MappingFunction,
     ) -> Result<Column> {
-        let super::MappingTarget::Data(role) = output;
-        let ty = super::function::declaration(self.stat, role, inputs, output)?;
+        let ty = match output {
+            MappingTarget::Data(role) => {
+                super::function::declaration(self.stat, role, inputs, output)?
+            }
+            MappingTarget::Property(property) => {
+                super::function::paint_declaration(self.stat, property, inputs, output)?
+            }
+        };
         let columns = collect_source(inputs.iter().map(|input| self.evaluate(input)))?;
         let mut args = Vec::new();
         crate::data::source::reserve_source(&mut args, columns.len())?;
@@ -198,7 +268,7 @@ impl Batch<'_> {
                 }
                 let (value, kind) = function
                     .apply(&args)
-                    .and_then(|value| ty.accept(value, role))
+                    .and_then(|value| ty.accept(value, output))
                     .map_err(|e| e.with_prefix(&format!("mapping at result row {row}")))?;
                 if returned
                     .replace(kind)
@@ -327,8 +397,8 @@ impl Column {
     }
 }
 
-fn axis(role: DataRole, ty: &ValueType, values: Values) -> Result<AxisValues> {
-    let name = role.as_str();
+fn axis(target: MappingTarget, ty: &ValueType, values: Values) -> Result<AxisValues> {
+    let name = target.as_str();
     let invalid = || Error::Data(format!("invalid {name} result type").into());
     macro_rules! temporal {
         ($variant:ident) => {
@@ -355,7 +425,7 @@ fn axis(role: DataRole, ty: &ValueType, values: Values) -> Result<AxisValues> {
                 column
             })
         }
-        Kind::RawKeys => AxisValues::Keys(crate::data::RawKeyValues::nullable(
+        Kind::RawKeys | Kind::Category => AxisValues::Keys(crate::data::RawKeyValues::nullable(
             name,
             collect_source(values.into_iter().map(|value| match value {
                 None => Ok(None),

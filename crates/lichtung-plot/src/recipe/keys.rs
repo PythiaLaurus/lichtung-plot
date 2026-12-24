@@ -415,7 +415,7 @@ pub(crate) fn object_reference_schema(ctx: &mut Schema) -> serde_json::Value {
     selector_shape(ctx, &[grammar::mandatory::<String>("binding")], &selectors)
 }
 
-pub(super) fn single_selector_schema(ctx: &mut Schema) -> serde_json::Value {
+pub(crate) fn single_selector_schema(ctx: &mut Schema) -> serde_json::Value {
     let fields: Vec<_> = SELECTOR_FIELDS
         .iter()
         .filter(|field| matches!(field.name, "key" | "index"))
@@ -442,7 +442,7 @@ pub(super) fn selector_record(selector: &BindingSelector) -> InlineTable {
     fields
 }
 
-pub(super) fn selector_pending(selector: &BindingSelector) -> bool {
+pub(crate) fn selector_pending(selector: &BindingSelector) -> bool {
     match selector {
         BindingSelector::Key(key) => unresolved(key),
         BindingSelector::Keys(keys) => keys.iter().any(unresolved),

@@ -316,6 +316,13 @@ impl Default for SizeScale {
 }
 
 impl SizeScale {
+    /// Coincident point counts represent zero mass by zero area.
+    pub(crate) fn point_mass() -> Self {
+        let mut scale = Self::default();
+        scale.radius_range.0 = 0.;
+        scale
+    }
+
     /// Map values linearly to marker area between the given CSS pixel radii.
     /// The minimum may be zero (no ink); the maximum must be positive.
     pub fn area(min_radius: f64, max_radius: f64) -> Result<Self> {

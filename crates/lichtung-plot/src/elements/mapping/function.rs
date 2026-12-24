@@ -1,5 +1,6 @@
 //! Process-local value mappings, referenced by allocation identity.
-use super::{value::ValueType, MappingExpression as Expr, MappingValue};
+use super::value::ValueType;
+use super::{AestheticProperty, MappingExpression as Expr, MappingTarget, MappingValue};
 use crate::{
     data::{
         source::{collect_source, source_arc},
@@ -9,27 +10,6 @@ use crate::{
     Error, Result,
 };
 use std::sync::Arc;
-
-/// The actual slot written by an expression.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum MappingTarget {
-    /// A coordinate or data role in the mark's schema.
-    Data(DataRole),
-}
-impl MappingTarget {
-    /// Name used in diagnostics.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Data(role) => role.as_str(),
-        }
-    }
-}
-impl From<DataRole> for MappingTarget {
-    fn from(role: DataRole) -> Self {
-        Self::Data(role)
-    }
-}
 
 type MapFn =
     dyn Fn(&[MappingValue]) -> Result<MappingValue> + Send + Sync + std::panic::RefUnwindSafe;
@@ -112,12 +92,13 @@ pub(super) fn declaration(
     inputs: &[Expr],
     output: MappingTarget,
 ) -> Result<ValueType> {
-    if output != MappingTarget::Data(target) {
+    let expected = MappingTarget::Data(target);
+    if output != expected {
         return Err(Error::Data(
             format!(
                 "mapping function declares {} but is installed on {}",
                 output.as_str(),
-                target.as_str()
+                expected.as_str()
             )
             .into(),
         ));
@@ -150,13 +131,60 @@ pub(super) fn declaration(
     })
 }
 
+/// Reject temporal or boolean callback outputs on a paint color mapping.
+pub(super) fn paint_declaration(
+    stat: &Stat,
+    installed: AestheticProperty,
+    inputs: &[Expr],
+    output: MappingTarget,
+) -> Result<ValueType> {
+    if !installed.is_paint() {
+        return Err(Error::Data(
+            format!(
+                "{} does not accept a color mapping function",
+                installed.as_str()
+            )
+            .into(),
+        ));
+    }
+    let expected = MappingTarget::Property(installed);
+    if output != expected {
+        return Err(Error::Data(
+            format!(
+                "mapping function declares {} but is installed on {}",
+                output.as_str(),
+                expected.as_str()
+            )
+            .into(),
+        ));
+    }
+    let mut types = inputs.iter().map(|expr| expr.paint_output(stat, installed));
+    let first = types
+        .next()
+        .ok_or_else(|| Error::Data("a mapping function needs at least one input".into()))??;
+    for ty in types {
+        ty?;
+    }
+    match first.kind {
+        Kind::Numeric | Kind::Integer => Ok(first),
+        Kind::Category | Kind::RawKeys => Ok(ValueType::bare(Kind::RawKeys)),
+        other => Err(Error::Data(
+            format!(
+                "paint mapping function inputs must be numbers or categorical keys, not {}",
+                other.as_str()
+            )
+            .into(),
+        )),
+    }
+}
+
 impl ValueType {
     /// Checking happens before the next row. Keep population-wide consistency
     /// and accept compatible units only via their actual conversion.
     pub(super) fn accept(
         &self,
         value: MappingValue,
-        target: DataRole,
+        target: MappingTarget,
     ) -> Result<(MappingValue, Kind)> {
         if self.kind == Kind::RawKeys {
             // Numeric and temporal objects on a categorical axis are keys.

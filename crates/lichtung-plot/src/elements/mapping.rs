@@ -1,7 +1,9 @@
-//! Typed selections from a layer's statistical result.
+//! Typed recursive mappings for statistical coordinates and native paints.
 
 use super::{AuthoredLayer, Element, ElementKind};
 use crate::scales::{ColorChannel, SizeScale};
+use crate::style::{OpaqueColor, Paint, StyleOverride};
+use crate::Color;
 use crate::{
     data::{AxisValues, DataPayload, DataRole, DataValueType},
     stats::{Stat, StatField, StatResult},
@@ -9,83 +11,106 @@ use crate::{
 };
 
 mod expression;
+pub use expression::{
+    after_scale, after_stat, stage, AestheticProperty, MappingExpression, MappingExpressionKind,
+    MappingInput, MappingTarget,
+};
+pub(crate) use expression::{collect_paint_leaves, count_paint_leaves, PaintLeaf};
 mod function;
-pub use function::{MappingFunction, MappingTarget};
+pub use function::MappingFunction;
+pub(crate) mod input;
+pub(crate) use input::resolve_mapping_input;
 mod project;
-mod value;
 pub(crate) use project::{project_mappings, Computed, MappingTable};
-use std::sync::Arc;
+mod validation;
+mod value;
 pub use value::{MappingOp, MappingValue};
 
-/// A typed expression evaluated on one domain of a statistical result.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum MappingExpression {
-    /// A column of the layer's actual producer.
-    Stat(StatField),
-    /// A fixed typed operand.
-    Literal(MappingValue),
-    /// Arithmetic over aligned values.
-    Binary {
-        /// Operation in the represented units.
-        op: MappingOp,
-        /// Left operand.
-        left: Arc<Self>,
-        /// Right operand.
-        right: Arc<Self>,
-    },
-    /// A process-local mapping evaluated on aligned cells.
-    Function {
-        /// Ordered inputs on the same domain.
-        inputs: Arc<[Self]>,
-        /// The mark slot for which the function was declared.
-        output: MappingTarget,
-        /// Shared function identity, retained across snapshots.
-        function: MappingFunction,
-    },
-    /// Ratio to the observed maximum.
-    NormalizeMax {
-        /// Unnormalized expression.
-        value: Arc<Self>,
-        /// Keys defining a shared maximum.
-        scope: crate::stats::DistributionScope,
-    },
-}
-
-/// Select an output by its declaration, independently of input column names.
-#[must_use]
-pub fn after_stat(field: impl Into<StatField>) -> MappingExpression {
-    MappingExpression::Stat(field.into())
-}
-
-/// An element's mapping of one coordinate to a producer output.
+/// An element's mapping of one coordinate or visual property to an expression.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementMapping {
-    target: DataRole,
+    target: MappingTarget,
     expression: MappingExpression,
     size: Option<Box<SizeScale>>,
+    color_only: bool,
+    inherited: bool,
 }
 
 impl ElementMapping {
-    /// Point-size scale supplied with an explicit size mapping.
+    /// Declared point-size scale, before training on observations or computed masses.
     pub fn size_scale(&self) -> Option<&SizeScale> {
         self.size.as_deref()
     }
 
-    /// Role populated by the expression.
-    pub const fn target(&self) -> DataRole {
+    /// Target role or base visual property written by this mapping.
+    #[must_use]
+    pub const fn target(&self) -> MappingTarget {
         self.target
     }
 
-    /// The expression supplied to the coordinate setter.
+    /// The complete expression supplied to the setter.
     pub const fn expression(&self) -> &MappingExpression {
         &self.expression
     }
 
-    /// Field identity used by a direct statistical mapping.
-    pub const fn stat_field(&self) -> Option<&StatField> {
+    /// Whether this mapping writes through a color-only channel and therefore
+    /// refuses non-solid paint materials.
+    #[must_use]
+    pub const fn is_color_only(&self) -> bool {
+        self.color_only
+    }
+
+    /// True when this target uses its enclosing layer's default mapping.
+    #[must_use]
+    pub const fn inherited(&self) -> bool {
+        self.inherited
+    }
+
+    /// The direct statistical leaf, including a stage's statistical branch.
+    pub fn stat_field(&self) -> Option<&StatField> {
         match &self.expression {
-            MappingExpression::Stat(field) => Some(field),
+            MappingExpression::Stage { after_stat, .. } => after_stat.as_deref()?.get_stat(),
+            expr => expr.get_stat(),
+        }
+    }
+
+    /// Single start input convenience projection.
+    pub fn start(&self) -> Option<&MappingInput> {
+        fn start_of(expression: &MappingExpression) -> Option<&MappingInput> {
+            match expression {
+                MappingExpression::Input(input) => Some(input),
+                MappingExpression::Stage { start, .. } => start.as_deref().and_then(start_of),
+                _ => None,
+            }
+        }
+        start_of(&self.expression)
+    }
+
+    fn scale_branch(&self) -> Option<&MappingExpression> {
+        match &self.expression {
+            MappingExpression::Stage { after_scale, .. } => after_scale.as_deref(),
+            expr => Some(expr),
+        }
+    }
+
+    /// Convenience projection of a direct property read.
+    pub fn scale_property(&self) -> Option<AestheticProperty> {
+        match self.scale_branch()? {
+            MappingExpression::Property(property) => Some(*property),
+            MappingExpression::WithAlpha { value, .. } => match value.as_ref() {
+                MappingExpression::Property(property) => Some(*property),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Convenience projection of an immediately applied alpha proportion.
+    pub fn scale_alpha(&self) -> Option<f64> {
+        match self.scale_branch()? {
+            MappingExpression::WithAlpha { alpha, .. } if self.scale_property().is_some() => {
+                Some(*alpha)
+            }
             _ => None,
         }
     }
@@ -93,12 +118,104 @@ impl ElementMapping {
 
 macro_rules! setters {
     ($($method:ident => $role:ident),+ $(,)?) => {$(
-        #[doc = concat!("Populate `",stringify!($method),"` from a typed expression.")]
+        #[doc = concat!("Populate ", stringify!($method), " from a staged expression.")]
         #[must_use]
         pub fn $method(self, expression:MappingExpression) -> Self {
-            self.map_role(DataRole::$role,expression,None)
+            self.map_data_role(DataRole::$role,expression)
         }
     )+};
+}
+
+/// Conversion accepted by Element::fill for complete paints or map expressions.
+pub trait IntoElementFill {
+    #[doc(hidden)]
+    fn into_element_fill(self) -> ElementFillRequest;
+}
+
+#[doc(hidden)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "conversion payload keeps expressions inline for direct element setters"
+)]
+pub enum ElementFillRequest {
+    Override(StyleOverride<Paint>),
+    Expression(MappingExpression),
+}
+
+impl IntoElementFill for StyleOverride<Paint> {
+    fn into_element_fill(self) -> ElementFillRequest {
+        ElementFillRequest::Override(self)
+    }
+}
+impl IntoElementFill for Paint {
+    fn into_element_fill(self) -> ElementFillRequest {
+        ElementFillRequest::Override(StyleOverride::Set(self))
+    }
+}
+impl IntoElementFill for Color {
+    fn into_element_fill(self) -> ElementFillRequest {
+        ElementFillRequest::Override(StyleOverride::Set(Paint::Solid(self)))
+    }
+}
+impl IntoElementFill for OpaqueColor {
+    fn into_element_fill(self) -> ElementFillRequest {
+        ElementFillRequest::Override(StyleOverride::Set(Paint::Solid(self.into())))
+    }
+}
+impl IntoElementFill for MappingExpression {
+    fn into_element_fill(self) -> ElementFillRequest {
+        ElementFillRequest::Expression(self)
+    }
+}
+impl IntoElementFill for &MappingExpression {
+    fn into_element_fill(self) -> ElementFillRequest {
+        ElementFillRequest::Expression(self.clone())
+    }
+}
+impl<T: Into<Paint>> IntoElementFill for Option<T> {
+    fn into_element_fill(self) -> ElementFillRequest {
+        ElementFillRequest::Override(match self {
+            None => StyleOverride::Inherited,
+            Some(paint) => StyleOverride::Set(paint.into()),
+        })
+    }
+}
+
+/// Conversion accepted by color convenience setters on a native element.
+pub trait IntoElementPaintColor {
+    #[doc(hidden)]
+    fn into_element_color(self) -> ElementColorRequest;
+}
+
+#[doc(hidden)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "conversion payload keeps expressions inline for color setters"
+)]
+pub enum ElementColorRequest {
+    Fixed(Color),
+    Expression(MappingExpression),
+}
+
+impl IntoElementPaintColor for Color {
+    fn into_element_color(self) -> ElementColorRequest {
+        ElementColorRequest::Fixed(self)
+    }
+}
+impl IntoElementPaintColor for OpaqueColor {
+    fn into_element_color(self) -> ElementColorRequest {
+        ElementColorRequest::Fixed(self.into())
+    }
+}
+impl IntoElementPaintColor for MappingExpression {
+    fn into_element_color(self) -> ElementColorRequest {
+        ElementColorRequest::Expression(self)
+    }
+}
+impl IntoElementPaintColor for &MappingExpression {
+    fn into_element_color(self) -> ElementColorRequest {
+        ElementColorRequest::Expression(self.clone())
+    }
 }
 
 /// Select the connection key of a statistical line.
@@ -113,34 +230,323 @@ pub trait LineGrouping {
 
 impl LineGrouping for Element {
     fn group(self, expression: MappingExpression) -> Self {
-        self.map_role(DataRole::Group, expression, None)
+        self.map_data_role(DataRole::Group, expression)
     }
 }
 
 impl Element {
     setters!(x=>X, y=>Y, lower=>Lower, upper=>Upper);
 
-    /// Mappings in declaration order. Editing a target replaces it in place.
-    pub fn get_mappings(&self) -> &[ElementMapping] {
-        &self.mappings
+    /// Inspect owned declarations, including defaults supplied by the enclosing layer.
+    /// Resolving a snapshot here never installs a default as a local override.
+    #[must_use]
+    pub fn get_mappings(&self) -> Vec<ElementMapping> {
+        let mut mappings = self.mappings.clone();
+        let Some(env) = &self.closed_env else {
+            return mappings;
+        };
+        let Some(layer) = &env.authored_layer else {
+            return mappings;
+        };
+        let Ok(roles) = self.required_roles() else {
+            return mappings;
+        };
+        for mapping in &mut mappings {
+            input::visit_starts(&mut mapping.expression, &mut |start| {
+                input::close_start(start, &env.data_values);
+            });
+        }
+        self.inherited_mappings(layer, &env.data_values, roles, &mut mappings);
+        mappings
+    }
+
+    fn inherited_expression(
+        &self,
+        layer: &AuthoredLayer,
+        columns: &[crate::data::DataValue],
+        coordinates: &[DataRole],
+        target: MappingTarget,
+        source: DataRole,
+    ) -> Option<MappingExpression> {
+        if let Some(stat) = &layer.stat {
+            if source == DataRole::PointSize && stat.is_count() && layer.point_size.is_none() {
+                return Some(after_stat(crate::stats::CountPointsField::WeightSum));
+            }
+            let field = if source == DataRole::Hue {
+                let intervals = self.uses_intervals();
+                stat.outputs()
+                    .iter()
+                    .map(crate::stats::StatFieldInfo::field)
+                    .find(|field| {
+                        field.is_hue() && matches!(field, StatField::Interval(_)) == intervals
+                    })
+            } else {
+                stat.coordinate(source)
+            };
+            if let Some(field) = field {
+                return Some(after_stat(field));
+            }
+            if coordinates.contains(&source) {
+                return None;
+            }
+        }
+        let original = columns.iter().find(|v| v.info().role() == Some(source))?;
+        let reference = original.info().reference().clone();
+        Some(match target {
+            MappingTarget::Property(_) => stage(reference),
+            MappingTarget::Data(_) => MappingExpression::input(reference),
+        })
+    }
+
+    fn inherits_point_color(&self) -> bool {
+        if self
+            .point_shape
+            .as_ref()
+            .is_some_and(crate::style::PointShape::is_stroke_only)
+        {
+            matches!(self.point_outline, StyleOverride::Inherited)
+                && matches!(self.stroke, StyleOverride::Inherited)
+                && !self.mappings.iter().any(|m| {
+                    matches!(
+                        m.target,
+                        MappingTarget::Property(
+                            AestheticProperty::StrokePaint | AestheticProperty::PointColor
+                        )
+                    )
+                })
+        } else {
+            matches!(self.fill, StyleOverride::Inherited)
+                && !self.mappings.iter().any(|m| {
+                    matches!(
+                        m.target,
+                        MappingTarget::Property(
+                            AestheticProperty::FillPaint | AestheticProperty::PointColor
+                        )
+                    )
+                })
+        }
+    }
+
+    fn inherited_mappings(
+        &self,
+        layer: &AuthoredLayer,
+        columns: &[crate::data::DataValue],
+        coordinates: &[DataRole],
+        mappings: &mut Vec<ElementMapping>,
+    ) {
+        use AestheticProperty as Property;
+        use DataRole as Role;
+        let stat = layer.stat.as_ref();
+        let rank = stat.is_some_and(|stat| stat.rank_spec().is_some());
+        let mut inherit = |target: MappingTarget, source: Role| {
+            if mappings.iter().any(|m| m.target == target) {
+                return;
+            }
+            let Some(expression) =
+                self.inherited_expression(layer, columns, coordinates, target, source)
+            else {
+                return;
+            };
+            mappings.push(ElementMapping {
+                target,
+                expression,
+                size: if source == Role::PointSize {
+                    layer
+                        .point_size
+                        .as_ref()
+                        .map(|(_, s)| s.clone())
+                        .or_else(|| {
+                            stat.filter(|s| s.is_count())
+                                .map(|_| SizeScale::point_mass())
+                        })
+                        .map(Box::new)
+                } else {
+                    None
+                },
+                color_only: matches!(
+                    target,
+                    MappingTarget::Property(Property::PointColor | Property::StrokePaint)
+                ),
+                inherited: true,
+            });
+        };
+        for &role in coordinates {
+            inherit(role.into(), role);
+        }
+        let paint = match self.kind {
+            ElementKind::Line { .. } => {
+                // An ordinary polyline falls back to hue only without an explicit group.
+                let key = if layer.group.is_some() || rank {
+                    Role::Group
+                } else {
+                    Role::Hue
+                };
+                inherit(Role::Group.into(), key);
+                if matches!(self.stroke, StyleOverride::Disabled) {
+                    return;
+                }
+                inherit(Property::LineWidth.into(), Role::LineWidth);
+                if !matches!(self.stroke, StyleOverride::Inherited) {
+                    return;
+                }
+                Property::StrokePaint
+            }
+            ElementKind::Point { .. } => {
+                inherit(Role::PointSize.into(), Role::PointSize);
+                if !self.inherits_point_color() {
+                    return;
+                }
+                Property::PointColor
+            }
+            ElementKind::Ribbon { .. } if matches!(self.fill, StyleOverride::Inherited) => {
+                Property::FillPaint
+            }
+            _ => return,
+        };
+        if layer.point_color.is_some() && paint != Property::FillPaint {
+            inherit(paint.into(), Role::PointColor);
+        } else if !rank && layer.hue.is_some() {
+            inherit(paint.into(), Role::Hue);
+        }
     }
 
     /// Train marker size on a numeric output of this layer's producer.
     #[must_use]
     pub fn point_size(self, expression: MappingExpression, scale: SizeScale) -> Self {
-        self.map_role(DataRole::PointSize, expression, Some(Box::new(scale)))
+        self.map_mapping(
+            MappingTarget::Data(DataRole::PointSize),
+            expression,
+            Some(Box::new(scale)),
+            false,
+        )
     }
 
-    pub(crate) fn map_role(
+    /// Set or map the complete fill paint material.
+    #[must_use]
+    pub fn fill(mut self, fill: impl IntoElementFill) -> Self {
+        match fill.into_element_fill() {
+            ElementFillRequest::Override(value) => {
+                self.remove_property_mapping(AestheticProperty::FillPaint);
+                self.remove_property_mapping(AestheticProperty::PointColor);
+                self.fill = value;
+            }
+            ElementFillRequest::Expression(expression) => {
+                self.remove_property_mapping(AestheticProperty::PointColor);
+                self.fill = StyleOverride::Inherited;
+                return self.map_mapping(
+                    MappingTarget::Property(AestheticProperty::FillPaint),
+                    expression,
+                    None,
+                    false,
+                );
+            }
+        }
+        self
+    }
+
+    /// Map a color-valued expression into the fill paint slot.
+    #[must_use]
+    pub fn fill_color(mut self, color: impl IntoElementPaintColor) -> Self {
+        match color.into_element_color() {
+            ElementColorRequest::Fixed(color) => {
+                self.remove_property_mapping(AestheticProperty::FillPaint);
+                self.remove_property_mapping(AestheticProperty::PointColor);
+                self.fill = StyleOverride::Set(Paint::Solid(color));
+            }
+            ElementColorRequest::Expression(expression) => {
+                self.remove_property_mapping(AestheticProperty::PointColor);
+                self.fill = StyleOverride::Inherited;
+                return self.map_mapping(
+                    MappingTarget::Property(AestheticProperty::FillPaint),
+                    expression,
+                    None,
+                    true,
+                );
+            }
+        }
+        self
+    }
+
+    /// Map a color-valued expression into the main stroke paint slot.
+    #[must_use]
+    pub fn line_color(mut self, color: impl IntoElementPaintColor) -> Self {
+        match color.into_element_color() {
+            ElementColorRequest::Fixed(color) => {
+                self.remove_property_mapping(AestheticProperty::StrokePaint);
+                self.set_line_paint(Paint::Solid(color));
+            }
+            ElementColorRequest::Expression(expression) => {
+                return self.map_mapping(
+                    MappingTarget::Property(AestheticProperty::StrokePaint),
+                    expression,
+                    None,
+                    true,
+                );
+            }
+        }
+        self
+    }
+
+    fn set_line_paint(&mut self, paint: Paint) {
+        self.stroke = match &self.stroke {
+            StyleOverride::Set(stroke) => StyleOverride::Set(stroke.clone().paint(paint)),
+            StyleOverride::Disabled | StyleOverride::Inherited => StyleOverride::Set(
+                crate::style::Stroke::new(paint, 1.5).expect("valid default stroke"),
+            ),
+        };
+    }
+
+    /// Map a color-valued expression into the point fill slot.
+    #[must_use]
+    pub fn point_color(mut self, color: impl IntoElementPaintColor) -> Self {
+        match color.into_element_color() {
+            ElementColorRequest::Fixed(color) => {
+                self.remove_property_mapping(AestheticProperty::PointColor);
+                self.remove_property_mapping(AestheticProperty::FillPaint);
+                self.fill = StyleOverride::Set(Paint::Solid(color));
+            }
+            ElementColorRequest::Expression(expression) => {
+                self.remove_property_mapping(AestheticProperty::FillPaint);
+                self.fill = StyleOverride::Inherited;
+                return self.map_mapping(
+                    MappingTarget::Property(AestheticProperty::PointColor),
+                    expression,
+                    None,
+                    true,
+                );
+            }
+        }
+        self
+    }
+
+    fn remove_property_mapping(&mut self, property: AestheticProperty) {
+        self.mappings
+            .retain(|m| m.target != MappingTarget::Property(property));
+    }
+
+    pub(crate) fn map_data_role(self, target: DataRole, expression: MappingExpression) -> Self {
+        self.map_mapping(MappingTarget::Data(target), expression, None, false)
+    }
+
+    fn map_mapping(
         mut self,
-        target: DataRole,
+        target: MappingTarget,
         expression: MappingExpression,
         size: Option<Box<SizeScale>>,
+        color_only: bool,
     ) -> Self {
+        if matches!(
+            target,
+            MappingTarget::Property(AestheticProperty::FillPaint | AestheticProperty::PointColor)
+        ) {
+            self.fill = StyleOverride::Inherited;
+        }
         let next = ElementMapping {
             target,
             expression,
             size,
+            color_only,
+            inherited: false,
         };
         if let Some(mapping) = self.mappings.iter_mut().find(|m| m.target == target) {
             *mapping = next;
@@ -150,10 +556,16 @@ impl Element {
         self
     }
 
+    pub(crate) fn has_paint_mapping(&self) -> bool {
+        self.mappings
+            .iter()
+            .any(|m| matches!(m.target, MappingTarget::Property(_)))
+    }
+
     fn coordinate(&self, stat: &Stat, target: DataRole) -> Option<MappingExpression> {
         self.mappings
             .iter()
-            .find(|m| m.target == target)
+            .find(|m| m.target == MappingTarget::Data(target))
             .map(|m| m.expression.clone())
             .or_else(|| stat.coordinate(target).map(after_stat))
     }
@@ -168,6 +580,13 @@ impl Element {
         {
             if let Some(expr) = self.coordinate(stat, role) {
                 expr.visit_fields(&mut |field| fields.push(field.clone()));
+            }
+        }
+        for mapping in &self.mappings {
+            if matches!(mapping.target, MappingTarget::Property(_)) {
+                mapping
+                    .expression
+                    .visit_fields(&mut |field| fields.push(field.clone()));
             }
         }
         Ok(fields)
@@ -211,92 +630,13 @@ impl Element {
                 x1: None,
                 y1: None,
             } => Ok(&[DataRole::X0, DataRole::Y0, DataRole::X1, DataRole::Y1]),
+            _ if self.has_paint_mapping() => Err(Error::Data(
+                "paint mappings require a point, line or ribbon template".into(),
+            )),
             _ => Err(Error::Data(
                 "statistical coordinates require a point, line, ribbon or segment template".into(),
             )),
         }
-    }
-
-    fn validate_mappings(&self, stat: &Stat, complete: bool) -> Result<()> {
-        let required = self.required_roles()?;
-        for mapping in &self.mappings {
-            let target = mapping.target;
-            let expr = mapping.expression();
-            expr.validate_tree()?;
-            if target == DataRole::Group {
-                if !matches!(self.kind, ElementKind::Line { .. })
-                    || !matches!(
-                        mapping.stat_field(),
-                        Some(StatField::Rank(crate::stats::RankField::Group))
-                    )
-                    || stat.coordinate(target).as_ref() != mapping.stat_field()
-                {
-                    return Err(Error::Data(
-                        "a ranked line connects records by RankField::Group".into(),
-                    ));
-                }
-                continue;
-            }
-            let size =
-                target == DataRole::PointSize && matches!(self.kind, ElementKind::Point { .. });
-            if !size && !required.contains(&target) {
-                return Err(Error::Data(
-                    format!("{} is not a coordinate of this element", target.as_str()).into(),
-                ));
-            }
-            // Some declarations depend on original columns which can still
-            // be bound on a detached layer. Validate all other leaves now.
-            let mut unresolved = false;
-            let mut seen = Vec::new();
-            expr.visit_fields(&mut |field| seen.push(field.clone()));
-            for field in &seen {
-                if !complete && stat.may_bind(field) {
-                    unresolved = true;
-                    continue;
-                }
-                let output = declared_output(stat, target, field)?;
-                unresolved |= !complete && output.value_type() == DataValueType::Axis;
-            }
-            if !unresolved && (complete || mapping.stat_field().is_some()) {
-                validate_type(target, &expr.output(stat, target)?, mapping.stat_field())?;
-            }
-        }
-        let fields = self.fields(stat)?;
-        if self.uses_intervals() {
-            if !matches!(
-                self.kind,
-                ElementKind::Ribbon { .. } | ElementKind::Segment { .. }
-            ) {
-                return Err(Error::Data(
-                    "interval fields require a ribbon or segment".into(),
-                ));
-            }
-            if fields
-                .iter()
-                .any(|field| !matches!(field, StatField::Interval(_)))
-            {
-                return Err(Error::Data("after_stat: summary and interval fields belong to different result domains; use separate marks".into()));
-            }
-        }
-        if complete {
-            for &role in required {
-                if self.coordinate(stat, role).is_none() {
-                    return Err(Error::Data(
-                        format!(
-                            "statistical element requires an output mapping for {}",
-                            role.as_str()
-                        )
-                        .into(),
-                    ));
-                }
-            }
-            if fields.is_empty() {
-                return Err(Error::Data(
-                    "a statistical mark needs an actual output domain".into(),
-                ));
-            }
-        }
-        Ok(())
     }
 }
 
@@ -307,7 +647,7 @@ fn axis_coordinate(role: DataRole) -> bool {
     )
 }
 
-fn validate_type(
+pub(super) fn validate_type(
     target: DataRole,
     output: &value::ValueType,
     field: Option<&StatField>,
@@ -335,7 +675,7 @@ fn validate_type(
     ))
 }
 
-fn declared_output<'a>(
+pub(super) fn declared_output<'a>(
     stat: &'a Stat,
     target: DataRole,
     field: &StatField,
@@ -361,19 +701,34 @@ fn declared_output<'a>(
         })
 }
 
+pub(super) fn declared_paint_output<'a>(
+    stat: &'a Stat,
+    property: AestheticProperty,
+    field: &StatField,
+) -> Result<&'a crate::stats::StatFieldInfo<()>> {
+    stat.outputs()
+        .iter()
+        .find(|info| &info.field() == field)
+        .ok_or_else(|| {
+            let available = stat
+                .outputs()
+                .iter()
+                .map(crate::stats::StatFieldInfo::name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            Error::Data(
+                format!(
+                    "{}: undeclared statistical field {}; declared fields: {available}",
+                    property.as_str(),
+                    field.name()
+                )
+                .into(),
+            )
+        })
+}
 impl AuthoredLayer {
     pub(crate) fn validate_mappings(&self, complete: bool) -> Result<()> {
-        if let Some(stat) = &self.stat {
-            for element in &self.elements {
-                element.validate_mappings(stat, complete)?;
-            }
-        } else if super::ops::authored_declarations(&self.elements).any(|e| !e.mappings.is_empty())
-        {
-            return Err(Error::Data(
-                "after_stat requires a statistical producer on this layer".into(),
-            ));
-        }
-        Ok(())
+        validation::validate_authored_mappings(self, complete)
     }
 
     /// Source row editing is only valid for an actual representative.
@@ -473,8 +828,11 @@ impl AuthoredLayer {
         mapped.name.clone_from(&self.name);
         mapped.stat = None;
         let mut bound = element.try_snapshot()?;
-        bound.mappings.clear();
+        bound
+            .mappings
+            .retain(|m| matches!(m.target, MappingTarget::Property(_)));
         mapped.elements.push(bound);
+        mapped.paint_columns = computed.paint_columns();
         mapped.source_rows = domain.info().source_rows().cloned();
         mapped.mapped_result = Some(domain);
         mapped.weights = None;
@@ -584,7 +942,7 @@ impl AuthoredLayer {
         if let Some(mapping) = element
             .mappings
             .iter()
-            .find(|m| m.target == DataRole::PointSize)
+            .find(|m| m.target == MappingTarget::Data(DataRole::PointSize))
         {
             let field = mapping.stat_field().map_or("expression", StatField::name);
             let numbers = computed.axis(DataRole::PointSize, result, mapping.expression())?;
@@ -609,8 +967,7 @@ impl AuthoredLayer {
                 unreachable!()
             };
             let max = mass.iter().flatten().fold(0., f64::max);
-            let scale = SizeScale::area(0., SizeScale::default().radius_range().1)?
-                .domain(0., if max > 0. { max } else { 1. })?;
+            let scale = SizeScale::point_mass().domain(0., if max > 0. { max } else { 1. })?;
             self.point_size = Some((mass.clone(), scale));
         }
         Ok(())

@@ -103,7 +103,7 @@ impl<'a> ElementCallbacks<'a> {
         marks: &mut CallbackRoots,
     ) -> PyResult<CallbackRoots> {
         let mut projection = Vec::new();
-        if layer.get_elements().is_some() {
+        if layer.local_templates().is_some() {
             return Ok(projection);
         }
         for source in sources {
@@ -223,7 +223,7 @@ impl<'a> ElementCallbacks<'a> {
             None => Vec::new(),
         };
         self.bindings(py, layer.binding_colors(), &mut pins)?;
-        for el in layer.get_elements().unwrap_or_default() {
+        for el in layer.local_templates().unwrap_or_default() {
             Self::subtree(py, el, &mut pins, || Ok(self))?;
             pins.extend(component::layout_root(py, el)?);
         }
@@ -292,6 +292,9 @@ impl<'a> ElementCallbacks<'a> {
                 if mapping.expression().has_function() {
                     pins.extend(sources()?.mapping(py, mapping.expression())?);
                 }
+            }
+            if let Some(stat) = node.binding_stat() {
+                pins.extend(sources()?.stat(py, stat)?);
             }
             let bindings = node.binding_colors();
             if !matches!(bindings, (None, None)) {

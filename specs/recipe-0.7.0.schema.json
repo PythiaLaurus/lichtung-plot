@@ -176,6 +176,33 @@
     "AccentPalette": {
       "$ref": "#/$defs/Vec_OpaqueColor"
     },
+    "AestheticProperty": {
+      "enum": [
+        "stroke_paint",
+        "fill_paint",
+        "point_color",
+        "point_size",
+        "point_shape",
+        "point_alpha",
+        "point_outline",
+        "line_width",
+        "line_pattern",
+        "line_alpha",
+        "fill_pattern",
+        "fill_alpha",
+        "edge_color",
+        "edge_width",
+        "edge_alpha",
+        "text_color",
+        "text_alpha",
+        "font_size",
+        "rotation",
+        "hatch_spacing",
+        "vector_length",
+        "tube_radius",
+        "flow_width"
+      ]
+    },
     "AlignmentBox": {
       "enum": [
         "plot_area",
@@ -9919,7 +9946,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10003,7 +10042,29 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10013,6 +10074,16 @@
             "kind": {
               "const": "point"
             },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "mappings": {
               "$ref": "#/$defs/StatisticalMappings"
             },
@@ -10032,6 +10103,16 @@
             },
             "path_effects": {
               "type": "array"
+            },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
             },
             "point_outline": {},
             "point_radius": {
@@ -10058,16 +10139,30 @@
               "type": "boolean"
             },
             "x": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "y": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             }
           },
           "required": [
@@ -10111,7 +10206,29 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10121,6 +10238,16 @@
             "kind": {
               "const": "line"
             },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "mappings": {
               "$ref": "#/$defs/StatisticalMappings"
             },
@@ -10140,6 +10267,16 @@
             },
             "path_effects": {
               "type": "array"
+            },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
             },
             "point_outline": {},
             "point_radius": {
@@ -10166,16 +10303,30 @@
               "type": "boolean"
             },
             "x": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "y": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             }
           },
           "required": [
@@ -10219,7 +10370,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10354,7 +10517,19 @@
               "minItems": 2,
               "type": "array"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10456,7 +10631,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10571,7 +10758,19 @@
               },
               "type": "array"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10695,7 +10894,19 @@
             "curvature": {
               "$ref": "#/$defs/f64"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10834,7 +11045,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -10942,7 +11165,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11051,7 +11286,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11148,7 +11395,29 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11158,11 +11427,28 @@
             "kind": {
               "const": "ribbon"
             },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "lower": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "mappings": {
               "$ref": "#/$defs/StatisticalMappings"
@@ -11184,6 +11470,16 @@
             "path_effects": {
               "type": "array"
             },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "point_outline": {},
             "point_radius": {
               "$ref": "#/$defs/f64"
@@ -11203,10 +11499,17 @@
             "stroke": {},
             "transform": {},
             "upper": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "viewport": {
               "$ref": "#/$defs/Rect"
@@ -11215,10 +11518,17 @@
               "type": "boolean"
             },
             "x": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             }
           },
           "required": [
@@ -11262,7 +11572,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11363,7 +11685,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11466,7 +11800,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11564,7 +11910,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11661,7 +12019,19 @@
             "coordinate_units": {
               "$ref": "#/$defs/ElementCoordinateUnits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11831,7 +12201,19 @@
               "minItems": 4,
               "type": "array"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -11961,7 +12343,19 @@
               "minItems": 4,
               "type": "array"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -12099,7 +12493,19 @@
               "minItems": 4,
               "type": "array"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -22208,7 +22614,29 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -22217,6 +22645,16 @@
             },
             "kind": {
               "const": "point"
+            },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
             },
             "name": {
               "type": "string"
@@ -22234,6 +22672,16 @@
             },
             "path_effects": {
               "type": "array"
+            },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
             },
             "point_outline": {},
             "point_radius": {
@@ -22291,16 +22739,30 @@
               "type": "boolean"
             },
             "x": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "y": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             }
           },
           "required": [
@@ -22347,7 +22809,29 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -22356,6 +22840,16 @@
             },
             "kind": {
               "const": "line"
+            },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
             },
             "name": {
               "type": "string"
@@ -22373,6 +22867,16 @@
             },
             "path_effects": {
               "type": "array"
+            },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
             },
             "point_outline": {},
             "point_radius": {
@@ -22411,16 +22915,30 @@
               "type": "boolean"
             },
             "x": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "y": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             }
           },
           "required": [
@@ -22467,7 +22985,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -22701,7 +23231,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -22841,7 +23383,19 @@
               },
               "type": "array"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -22999,7 +23553,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -23172,7 +23738,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -23447,7 +24025,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -23567,7 +24157,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -23679,7 +24281,29 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -23689,11 +24313,28 @@
             "kind": {
               "const": "ribbon"
             },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "lower": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "name": {
               "type": "string"
@@ -23711,6 +24352,16 @@
             },
             "path_effects": {
               "type": "array"
+            },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
             },
             "point_outline": {},
             "point_radius": {
@@ -23731,10 +24382,17 @@
             "stroke": {},
             "transform": {},
             "upper": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             },
             "viewport": {
               "anyOf": [
@@ -23755,10 +24413,17 @@
               "type": "boolean"
             },
             "x": {
-              "items": {
-                "$ref": "#/$defs/f64"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
             }
           },
           "required": [
@@ -23805,7 +24470,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -23920,7 +24597,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -24077,7 +24766,19 @@
             "edits": {
               "$ref": "#/$defs/LocalElementEdits"
             },
-            "fill": {},
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
             "fill_rule": {
               "type": "string"
             },
@@ -24544,6 +25245,243 @@
         "keyed",
         "bins"
       ]
+    },
+    "MappingExpression": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "after_stat"
+              ]
+            },
+            {
+              "required": [
+                "after_scale"
+              ]
+            },
+            {
+              "required": [
+                "literal"
+              ]
+            },
+            {
+              "required": [
+                "binary"
+              ]
+            },
+            {
+              "required": [
+                "normalize_max"
+              ]
+            },
+            {
+              "required": [
+                "with_alpha"
+              ]
+            },
+            {
+              "required": [
+                "mix"
+              ]
+            },
+            {
+              "required": [
+                "stage"
+              ]
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "after_scale": {
+          "$ref": "#/$defs/AestheticProperty"
+        },
+        "after_stat": {
+          "$ref": "#/$defs/StatisticalSelection"
+        },
+        "binary": {
+          "additionalProperties": false,
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/MappingExpression"
+            },
+            "op": {
+              "enum": [
+                "add",
+                "subtract",
+                "multiply",
+                "divide"
+              ]
+            },
+            "right": {
+              "$ref": "#/$defs/MappingExpression"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "type": "object"
+        },
+        "literal": {
+          "$ref": "#/$defs/MappingLiteral"
+        },
+        "mix": {
+          "additionalProperties": false,
+          "properties": {
+            "fraction": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "left": {
+              "$ref": "#/$defs/MappingExpression"
+            },
+            "right": {
+              "$ref": "#/$defs/MappingExpression"
+            }
+          },
+          "required": [
+            "left",
+            "right",
+            "fraction"
+          ],
+          "type": "object"
+        },
+        "normalize_max": {
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/DistributionScope"
+            },
+            "value": {
+              "$ref": "#/$defs/MappingExpression"
+            }
+          },
+          "required": [
+            "value",
+            "scope"
+          ],
+          "type": "object"
+        },
+        "stage": {
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "start"
+              ]
+            },
+            {
+              "required": [
+                "after_stat"
+              ]
+            },
+            {
+              "required": [
+                "after_scale"
+              ]
+            }
+          ],
+          "properties": {
+            "after_scale": {
+              "$ref": "#/$defs/MappingExpression"
+            },
+            "after_stat": {
+              "$ref": "#/$defs/MappingExpression"
+            },
+            "start": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "selector": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/String"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "oneOf": [
+                                {
+                                  "required": [
+                                    "key"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "index"
+                                  ]
+                                }
+                              ]
+                            }
+                          ],
+                          "properties": {
+                            "index": {
+                              "$ref": "#/$defs/isize"
+                            },
+                            "key": {
+                              "$ref": "#/$defs/RawKey"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "selector"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "with_alpha": {
+          "additionalProperties": false,
+          "properties": {
+            "alpha": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "value": {
+              "$ref": "#/$defs/MappingExpression"
+            }
+          },
+          "required": [
+            "value",
+            "alpha"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "MappingLiteral": {
       "anyOf": [
@@ -85101,86 +86039,6 @@
         }
       ]
     },
-    "StatisticalExpression": {
-      "additionalProperties": false,
-      "allOf": [
-        {
-          "oneOf": [
-            {
-              "required": [
-                "after_stat"
-              ]
-            },
-            {
-              "required": [
-                "literal"
-              ]
-            },
-            {
-              "required": [
-                "binary"
-              ]
-            },
-            {
-              "required": [
-                "normalize_max"
-              ]
-            }
-          ]
-        }
-      ],
-      "properties": {
-        "after_stat": {
-          "$ref": "#/$defs/StatisticalSelection"
-        },
-        "binary": {
-          "additionalProperties": false,
-          "properties": {
-            "left": {
-              "$ref": "#/$defs/StatisticalExpression"
-            },
-            "op": {
-              "enum": [
-                "add",
-                "subtract",
-                "multiply",
-                "divide"
-              ]
-            },
-            "right": {
-              "$ref": "#/$defs/StatisticalExpression"
-            }
-          },
-          "required": [
-            "op",
-            "left",
-            "right"
-          ],
-          "type": "object"
-        },
-        "literal": {
-          "$ref": "#/$defs/MappingLiteral"
-        },
-        "normalize_max": {
-          "additionalProperties": false,
-          "properties": {
-            "scope": {
-              "$ref": "#/$defs/DistributionScope"
-            },
-            "value": {
-              "$ref": "#/$defs/StatisticalExpression"
-            }
-          },
-          "required": [
-            "value",
-            "scope"
-          ],
-          "type": "object"
-        }
-      },
-      "required": [],
-      "type": "object"
-    },
     "StatisticalMappings": {
       "items": {
         "oneOf": [
@@ -85192,6 +86050,11 @@
                   {
                     "required": [
                       "after_stat"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "after_scale"
                     ]
                   },
                   {
@@ -85208,11 +86071,29 @@
                     "required": [
                       "normalize_max"
                     ]
+                  },
+                  {
+                    "required": [
+                      "with_alpha"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "mix"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stage"
+                    ]
                   }
                 ]
               }
             ],
             "properties": {
+              "after_scale": {
+                "$ref": "#/$defs/AestheticProperty"
+              },
               "after_stat": {
                 "$ref": "#/$defs/StatisticalSelection"
               },
@@ -85220,7 +86101,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "$ref": "#/$defs/StatisticalExpression"
+                    "$ref": "#/$defs/MappingExpression"
                   },
                   "op": {
                     "enum": [
@@ -85231,7 +86112,7 @@
                     ]
                   },
                   "right": {
-                    "$ref": "#/$defs/StatisticalExpression"
+                    "$ref": "#/$defs/MappingExpression"
                   }
                 },
                 "required": [
@@ -85244,6 +86125,28 @@
               "literal": {
                 "$ref": "#/$defs/MappingLiteral"
               },
+              "mix": {
+                "additionalProperties": false,
+                "properties": {
+                  "fraction": {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "left": {
+                    "$ref": "#/$defs/MappingExpression"
+                  },
+                  "right": {
+                    "$ref": "#/$defs/MappingExpression"
+                  }
+                },
+                "required": [
+                  "left",
+                  "right",
+                  "fraction"
+                ],
+                "type": "object"
+              },
               "normalize_max": {
                 "additionalProperties": false,
                 "properties": {
@@ -85251,7 +86154,7 @@
                     "$ref": "#/$defs/DistributionScope"
                   },
                   "value": {
-                    "$ref": "#/$defs/StatisticalExpression"
+                    "$ref": "#/$defs/MappingExpression"
                   }
                 },
                 "required": [
@@ -85260,10 +86163,105 @@
                 ],
                 "type": "object"
               },
+              "stage": {
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "start"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "after_stat"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "after_scale"
+                    ]
+                  }
+                ],
+                "properties": {
+                  "after_scale": {
+                    "$ref": "#/$defs/MappingExpression"
+                  },
+                  "after_stat": {
+                    "$ref": "#/$defs/MappingExpression"
+                  },
+                  "start": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "role"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "selector": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/String"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "allOf": [
+                                  {
+                                    "oneOf": [
+                                      {
+                                        "required": [
+                                          "key"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "index"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "properties": {
+                                  "index": {
+                                    "$ref": "#/$defs/isize"
+                                  },
+                                  "key": {
+                                    "$ref": "#/$defs/RawKey"
+                                  }
+                                },
+                                "required": [],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "selector"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
               "target": {
                 "enum": [
                   "x",
                   "y",
+                  "group",
                   "lower",
                   "upper",
                   "x0",
@@ -85271,6 +86269,24 @@
                   "x1",
                   "y1"
                 ]
+              },
+              "with_alpha": {
+                "additionalProperties": false,
+                "properties": {
+                  "alpha": {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/MappingExpression"
+                  }
+                },
+                "required": [
+                  "value",
+                  "alpha"
+                ],
+                "type": "object"
               }
             },
             "required": [
@@ -85290,6 +86306,11 @@
                   },
                   {
                     "required": [
+                      "after_scale"
+                    ]
+                  },
+                  {
+                    "required": [
                       "literal"
                     ]
                   },
@@ -85302,11 +86323,29 @@
                     "required": [
                       "normalize_max"
                     ]
+                  },
+                  {
+                    "required": [
+                      "with_alpha"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "mix"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stage"
+                    ]
                   }
                 ]
               }
             ],
             "properties": {
+              "after_scale": {
+                "$ref": "#/$defs/AestheticProperty"
+              },
               "after_stat": {
                 "$ref": "#/$defs/StatisticalSelection"
               },
@@ -85314,7 +86353,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "$ref": "#/$defs/StatisticalExpression"
+                    "$ref": "#/$defs/MappingExpression"
                   },
                   "op": {
                     "enum": [
@@ -85325,7 +86364,7 @@
                     ]
                   },
                   "right": {
-                    "$ref": "#/$defs/StatisticalExpression"
+                    "$ref": "#/$defs/MappingExpression"
                   }
                 },
                 "required": [
@@ -85338,6 +86377,28 @@
               "literal": {
                 "$ref": "#/$defs/MappingLiteral"
               },
+              "mix": {
+                "additionalProperties": false,
+                "properties": {
+                  "fraction": {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "left": {
+                    "$ref": "#/$defs/MappingExpression"
+                  },
+                  "right": {
+                    "$ref": "#/$defs/MappingExpression"
+                  }
+                },
+                "required": [
+                  "left",
+                  "right",
+                  "fraction"
+                ],
+                "type": "object"
+              },
               "normalize_max": {
                 "additionalProperties": false,
                 "properties": {
@@ -85345,7 +86406,7 @@
                     "$ref": "#/$defs/DistributionScope"
                   },
                   "value": {
-                    "$ref": "#/$defs/StatisticalExpression"
+                    "$ref": "#/$defs/MappingExpression"
                   }
                 },
                 "required": [
@@ -85388,29 +86449,125 @@
                 },
                 "type": "object"
               },
+              "stage": {
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "start"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "after_stat"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "after_scale"
+                    ]
+                  }
+                ],
+                "properties": {
+                  "after_scale": {
+                    "$ref": "#/$defs/MappingExpression"
+                  },
+                  "after_stat": {
+                    "$ref": "#/$defs/MappingExpression"
+                  },
+                  "start": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "role"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "selector": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/String"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "allOf": [
+                                  {
+                                    "oneOf": [
+                                      {
+                                        "required": [
+                                          "key"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "index"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "properties": {
+                                  "index": {
+                                    "$ref": "#/$defs/isize"
+                                  },
+                                  "key": {
+                                    "$ref": "#/$defs/RawKey"
+                                  }
+                                },
+                                "required": [],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "selector"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
               "target": {
                 "const": "point_size"
+              },
+              "with_alpha": {
+                "additionalProperties": false,
+                "properties": {
+                  "alpha": {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/MappingExpression"
+                  }
+                },
+                "required": [
+                  "value",
+                  "alpha"
+                ],
+                "type": "object"
               }
             },
             "required": [
               "target",
               "scale"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "after_stat": {
-                "$ref": "#/$defs/StatisticalSelection"
-              },
-              "target": {
-                "const": "group"
-              }
-            },
-            "required": [
-              "target",
-              "after_stat"
             ],
             "type": "object"
           }

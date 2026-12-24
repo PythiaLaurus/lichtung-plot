@@ -1436,7 +1436,7 @@ impl PyLayer {
         let native = self.native.as_ref().ok_or_else(Self::cleared)?;
         crate::values::elements::PyElement::selected_children(
             py,
-            native.get_elements(),
+            native.get_elements().as_deref(),
             &self.roots,
         )
     }

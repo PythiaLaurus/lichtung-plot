@@ -82,8 +82,8 @@ impl CallbackSite {
             view.dimension(Hue)
         ))
     }
-    pub(super) fn mapping(role: core::data::DataRole) -> Self {
-        Self(format!("mapping {}", role.as_str()))
+    pub(super) fn mapping(target: core::elements::MappingTarget) -> Self {
+        Self(format!("mapping {}", target.as_str()))
     }
     pub(super) fn stat(key: Option<&core::data::GroupKey>) -> Self {
         Self(format!("statistical group {key:?}"))

@@ -804,6 +804,21 @@ impl std::fmt::Debug for Layer {
     }
 }
 
+impl super::AuthoredLayer {
+    pub(crate) fn local_owner(&self) -> ElementRef {
+        let panel = PanelPath::root();
+        ElementRef::layer(
+            &self.id,
+            &AncestorChain::EMPTY,
+            &self.id,
+            &self.id,
+            LayerSlot::Added(0),
+            &panel,
+            &panel,
+        )
+    }
+}
+
 impl Layer {
     #[allow(
         dead_code,
@@ -925,9 +940,40 @@ impl Layer {
             .result_for_layer(self, group, options)
     }
 
-    /// Inspect ordered element declarations when this is an authored layer.
+    /// Read each authored mark with its original layer bindings and statistical defaults.
     #[must_use]
-    pub fn get_elements(&self) -> Option<&[super::Element]> {
+    pub fn get_elements(&self) -> Option<Vec<super::Element>> {
+        let LayerDeclaration::Authored(layer) = &self.declaration else {
+            return None;
+        };
+        let bindings = std::sync::Arc::new(layer.closed_bindings());
+        let values = self.data_values();
+        Some(
+            layer
+                .elements
+                .iter()
+                .cloned()
+                .map(|mut element| {
+                    let properties = element.properties();
+                    element.closed_env =
+                        Some(std::sync::Arc::new(super::scene::ClosedElementEnv {
+                            data_values: values.clone(),
+                            properties,
+                            label_collection: None,
+                            authored_layer: Some(bindings.clone()),
+                            role_override: None,
+                            dependency_error: None,
+                        }));
+                    element
+                })
+                .collect(),
+        )
+    }
+
+    /// Visit only locally held templates when tracing binding callback ownership.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn local_templates(&self) -> Option<&[super::Element]> {
         match &self.declaration {
             LayerDeclaration::Authored(a) => Some(&a.elements),
             _ => None,
@@ -1324,19 +1370,9 @@ impl Layer {
 
     /// Construct an owned [`Layer`] directly from an internal [`super::AuthoredLayer`].
     pub(crate) fn from_authored(layer: super::AuthoredLayer) -> Self {
-        let id = layer.id.clone();
-        let root_panel = PanelPath::root();
         Self {
+            reference: layer.local_owner(),
             declaration: LayerDeclaration::Authored(Box::new(layer)),
-            reference: ElementRef::layer(
-                &id,
-                &AncestorChain::EMPTY,
-                &id,
-                &id,
-                LayerSlot::Added(0),
-                &root_panel,
-                &root_panel,
-            ),
         }
     }
 
@@ -1641,7 +1677,7 @@ impl ElementSnapshot {
         color_offset: usize,
     ) -> Result<crate::builder::AddedLayerContent> {
         let hosts_layout = match &self {
-            Self::Layer(layer) => layer.get_elements().is_some_and(|elements| {
+            Self::Layer(layer) => layer.local_templates().is_some_and(|elements| {
                 elements
                     .iter()
                     .any(super::Element::has_component_layout_in_tree)

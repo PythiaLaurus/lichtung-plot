@@ -385,6 +385,67 @@ the original inputs, target and callback. A function stays in the current
 process. You can export the frozen figure, but a full recipe cannot store
 the callback.
 
+### Map element paints after statistics
+
+An element can map a statistical output to a paint color and derive its complete
+fill material from the same resolved base stroke. The line color maps the
+summary hue through the layer's categorical color scale; the fill copies the
+resolved stroke paint and applies its own alpha coefficient without flattening
+gradients or textures.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import AestheticProperty, after_scale, after_stat
+from lichtung_plot.stats import Stat, SummaryField as S
+
+band = (
+    Element.ribbon(
+        x=after_stat(S.X),
+        lower=after_stat(S.LOWER),
+        upper=after_stat(S.UPPER),
+        line_color=after_stat(S.HUE),
+        fill=after_scale(AestheticProperty.STROKE_PAINT).with_alpha(0.4),
+    )
+)
+layer = Layer(
+    [band],
+    x=[1, 1, 2, 2, 1, 1, 2, 2],
+    y=[1, 2, 3, 30, 4, 6, 8, 10],
+    hue=["a", "a", "a", "a", "b", "b", "b", "b"],
+    stat=Stat.summary("mean", interval="sd"),
+)
+Drawing(axes=("x", "y")).add(layer).render()
+```
+
+`Element.get_mappings()` returns each immutable `MappingExpression` with its
+typed `MappingTarget`: coordinates use `MappingTarget::Data(DataRole)` and paint
+or other base properties use `MappingTarget::Property(AestheticProperty)`. On
+a mark read from its layer, `inherited` identifies default coordinates,
+connection keys, size, width and color mappings used by that mark. For
+example, a point with `Stat.count_points()` inherits an area mapping from
+`CountPointsField.WEIGHT_SUM`. Selecting the same field explicitly sets
+`inherited` to false. A bound start refers to its original column. After
+replacing that column, bind the new source explicitly before reusing the
+expression. For portable recipes, bind a start vector to a layer role and
+select that role in `stage`. Use a plain string for a unique input name.
+For a table, `col[7]` and `col["7"]` select different keys.
+
+`after_scale(AestheticProperty)` reads the element's resolved
+baseline attribute, including fixed and theme values and explicit member
+overrides; a disabled or absent material fails instead of creating a solid
+substitute. `mix(other, fraction)` interpolates usable solid colors, and
+`stage(start=..., after_stat=..., after_scale=...)` records stage-specific
+branches such as a source category, a `SummaryField` or `IntervalField`, and a
+derived paint material; every declared branch is resolved at its own stage,
+start inputs must match the layer's original aligned bindings, and paint color
+scales train once from each mapping's complete actual domain across statistical
+groups using exact raw keys. `NormalizeMax` and `Function` subexpressions in the
+`after_stat` branch share the same partition, callback and recipe rules as
+coordinate mappings. An explicitly selected Group or Hue paint prepares its own
+legend from the mapping's original keys, colors, material and effective alpha;
+continuous paint domains use the native continuous legend path. Full recipes
+preserve the expression tree and its field/property families.
+
 ### Summarize repeated measurements
 
 At day 1 the readings 0 and 8 have median 4. Their central 50% interval

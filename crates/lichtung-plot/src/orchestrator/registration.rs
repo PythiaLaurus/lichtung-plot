@@ -13,10 +13,11 @@ pub(crate) use axes::{
 };
 pub(crate) use colors::{
     bar_auxiliary_hatch_allowed, channel_guides_visible, line_auxiliary_pattern_allowed,
-    local_category_count, member_categorical_conditions, prepare_panel_categorical_colors,
-    prepare_panel_categorical_colors_over, prepare_scope_categorical_colors,
-    prepare_shared_legend_categorical_colors, scatter_auxiliary_shape_allowed, CategoricalBinding,
-    CategoricalDomainSource, CategoryRows, PreparedCategoryChannel,
+    local_category_count, member_categorical_conditions, prepare_paint_category_channel,
+    prepare_panel_categorical_colors, prepare_panel_categorical_colors_over,
+    prepare_scope_categorical_colors, prepare_shared_legend_categorical_colors,
+    scatter_auxiliary_shape_allowed, CategoricalBinding, CategoricalDomainSource, CategoryRows,
+    PreparedCategoryChannel,
 };
 pub(crate) use policy::{
     ContinuousMaterialization, FacetEdges, GutterOwner, LinkedAxis, PlotScopePolicy,
@@ -76,6 +77,10 @@ pub(crate) struct EffectiveScaleOverrides {
     pub(crate) color_formats: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::numeric::format::NumericFormat>,
+    >,
+    pub(crate) paint_mappings: std::collections::HashMap<
+        crate::elements::LayerSlot,
+        std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>,
     >,
 }
 
@@ -331,6 +336,21 @@ impl EffectiveScaleOverrides {
         self.color_formats
             .get(&(slot, channel, component))
             .or_else(|| component.and_then(|_| self.color_formats.get(&(slot, channel, None))))
+    }
+
+    pub(crate) fn set_paint_mappings(
+        &mut self,
+        slot: crate::elements::LayerSlot,
+        mappings: std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>,
+    ) {
+        self.paint_mappings.insert(slot, mappings);
+    }
+
+    pub(crate) fn paint_mappings(
+        &self,
+        slot: crate::elements::LayerSlot,
+    ) -> Option<&std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>> {
+        self.paint_mappings.get(&slot)
     }
 
     pub(crate) fn from_reconciled(

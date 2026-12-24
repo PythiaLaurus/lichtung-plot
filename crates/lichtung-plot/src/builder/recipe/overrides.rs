@@ -3290,6 +3290,9 @@ fn read_element_template(
                     }
                 ) && matches!(kind_str, "point" | "line" | "ribbon" | "segment");
             }
+            if matches!(k, "line_color" | "fill_color" | "point_color") {
+                return matches!(kind_str, "point" | "line" | "ribbon");
+            }
             if k == "text_position" {
                 return matches!(kind_str, "text" | "panel_tag") && allow_data_bindings;
             }
@@ -3395,16 +3398,28 @@ fn read_element_template(
         "point" => {
             let mut e = Element::point();
             e.kind = ElementKind::Point {
-                x: t.get("x").map(|v| vec_f64_decode(v, "x")).transpose()?,
-                y: t.get("y").map(|v| vec_f64_decode(v, "y")).transpose()?,
+                x: t.get("x")
+                    .filter(|v| !statistical::expression_like(v))
+                    .map(|v| vec_f64_decode(v, "x"))
+                    .transpose()?,
+                y: t.get("y")
+                    .filter(|v| !statistical::expression_like(v))
+                    .map(|v| vec_f64_decode(v, "y"))
+                    .transpose()?,
             };
             e
         }
         "line" => {
             let mut e = Element::line();
             e.kind = ElementKind::Line {
-                x: t.get("x").map(|v| vec_f64_decode(v, "x")).transpose()?,
-                y: t.get("y").map(|v| vec_f64_decode(v, "y")).transpose()?,
+                x: t.get("x")
+                    .filter(|v| !statistical::expression_like(v))
+                    .map(|v| vec_f64_decode(v, "x"))
+                    .transpose()?,
+                y: t.get("y")
+                    .filter(|v| !statistical::expression_like(v))
+                    .map(|v| vec_f64_decode(v, "y"))
+                    .transpose()?,
             };
             e
         }
@@ -3591,13 +3606,18 @@ fn read_element_template(
         "ribbon" => {
             let mut e = Element::ribbon_template();
             e.kind = ElementKind::Ribbon {
-                x: t.get("x").map(|v| vec_f64_decode(v, "x")).transpose()?,
+                x: t.get("x")
+                    .filter(|v| !statistical::expression_like(v))
+                    .map(|v| vec_f64_decode(v, "x"))
+                    .transpose()?,
                 lower: t
                     .get("lower")
+                    .filter(|v| !statistical::expression_like(v))
                     .map(|v| vec_f64_decode(v, "lower"))
                     .transpose()?,
                 upper: t
                     .get("upper")
+                    .filter(|v| !statistical::expression_like(v))
                     .map(|v| vec_f64_decode(v, "upper"))
                     .transpose()?,
             };
@@ -3811,23 +3831,66 @@ fn read_element_template(
     if let Some(n) = t.get("name") {
         el = el.name(String::decode(n, None)?)?;
     }
-    if let (
-        Some(mappings),
-        ElementOwner::Layer {
-            producer: Some(producer),
-            ..
-        },
-    ) = (t.get("mappings"), owner)
-    {
+    let producer = match owner {
+        ElementOwner::Layer { producer, .. } => *producer,
+        _ => None,
+    };
+    if let (Some(mappings), ElementOwner::Layer { .. }) = (t.get("mappings"), &*owner) {
         el = statistical::apply(el, mappings, producer).map_err(|err| err.with_prefix(path))?;
     }
-    Compositing::read(t)?.apply(&mut el);
-    if let Some(f) = t.get("fill") {
-        el.fill = if f.as_bool() == Some(false) {
-            StyleOverride::Disabled
-        } else {
-            StyleOverride::Set(decode_paint(f)?)
+    for (key, role) in [
+        ("x", "x"),
+        ("y", "y"),
+        ("lower", "lower"),
+        ("upper", "upper"),
+    ] {
+        let Some(item) = t.get(key).filter(|v| statistical::expression_like(v)) else {
+            continue;
         };
+        let expression = statistical::decode_expression(item, producer)
+            .map_err(|err| err.with_prefix(&format!("{path}.{role}")))?;
+        el = match role {
+            "x" => el.x(expression),
+            "y" => el.y(expression),
+            "lower" => el.lower(expression),
+            "upper" => el.upper(expression),
+            _ => unreachable!(),
+        };
+    }
+    Compositing::read(t)?.apply(&mut el);
+    for key in ["line_color", "fill_color", "point_color"] {
+        let Some(item) = t.get(key) else { continue };
+        if statistical::expression_like(item) {
+            let expression = statistical::decode_expression(item, producer)
+                .map_err(|err| err.with_prefix(&format!("{path}.{key}")))?;
+            el = match key {
+                "line_color" => el.line_color(expression),
+                "fill_color" => el.fill_color(expression),
+                "point_color" => el.point_color(expression),
+                _ => unreachable!(),
+            };
+        } else {
+            let color = Color::decode(item, None)?;
+            el = match key {
+                "line_color" => el.line_color(color),
+                "fill_color" => el.fill_color(color),
+                "point_color" => el.point_color(color),
+                _ => unreachable!(),
+            };
+        }
+    }
+    if let Some(f) = t.get("fill") {
+        if statistical::expression_like(f) {
+            let expression = statistical::decode_expression(f, producer)
+                .map_err(|err| err.with_prefix(&format!("{path}.fill")))?;
+            el = el.fill(expression);
+        } else {
+            el = el.fill(if f.as_bool() == Some(false) {
+                StyleOverride::Disabled
+            } else {
+                StyleOverride::Set(decode_paint(f)?)
+            });
+        }
     }
     if let Some(s) = t.get("stroke") {
         el.stroke = if s.as_bool() == Some(false) {
@@ -4507,11 +4570,31 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
         let child_ref = element_schema_for(ctx, local);
         let mappings =
             (!local).then(|| ctx.named("StatisticalMappings", statistical::mapping_schema));
+        let expression = statistical::expression_schema(ctx);
         let style_props: Vec<(&str, serde_json::Value)> = vec![
             ("coordinate_units", super::anchor_units::schema(ctx)),
             ("name", serde_json::json!({ "type": "string" })),
             ("visible", serde_json::json!({ "type": "boolean" })),
-            ("fill", serde_json::json!({})),
+            (
+                "fill",
+                grammar::any_of([
+                    expression.clone(),
+                    grammar::literal(false),
+                    ctx.reference::<Paint>(),
+                ]),
+            ),
+            (
+                "line_color",
+                grammar::any_of([expression.clone(), ctx.reference::<Color>()]),
+            ),
+            (
+                "fill_color",
+                grammar::any_of([expression.clone(), ctx.reference::<Color>()]),
+            ),
+            (
+                "point_color",
+                grammar::any_of([expression.clone(), ctx.reference::<Color>()]),
+            ),
             ("stroke", serde_json::json!({})),
             ("fill_rule", serde_json::json!({ "type": "string" })),
             ("point_shape", paths::shape_schema(ctx)),
@@ -4556,6 +4639,8 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
             for (k, v) in &style_props {
                 if (kind == path_text::KIND && !path_text::admits(k))
                     || (kind == "guide" && !GUIDE_ELEMENT_FIELDS.contains(k))
+                    || (matches!(*k, "line_color" | "fill_color" | "point_color")
+                        && !matches!(kind, "point" | "line" | "ribbon"))
                 {
                     continue;
                 }
@@ -4583,12 +4668,18 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
             ),
             variant(
                 "point",
-                vec![("x", num_arr.clone()), ("y", num_arr.clone())],
+                vec![
+                    ("x", grammar::any_of([num_arr.clone(), expression.clone()])),
+                    ("y", grammar::any_of([num_arr.clone(), expression.clone()])),
+                ],
                 &[],
             ),
             variant(
                 "line",
-                vec![("x", num_arr.clone()), ("y", num_arr.clone())],
+                vec![
+                    ("x", grammar::any_of([num_arr.clone(), expression.clone()])),
+                    ("y", grammar::any_of([num_arr.clone(), expression.clone()])),
+                ],
                 &[],
             ),
             variant(
@@ -4682,9 +4773,12 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
             variant(
                 "ribbon",
                 vec![
-                    ("x", num_arr.clone()),
-                    ("lower", num_arr.clone()),
-                    ("upper", num_arr),
+                    ("x", grammar::any_of([num_arr.clone(), expression.clone()])),
+                    (
+                        "lower",
+                        grammar::any_of([num_arr.clone(), expression.clone()]),
+                    ),
+                    ("upper", grammar::any_of([num_arr, expression])),
                 ],
                 &[],
             ),
@@ -5504,9 +5598,7 @@ fn encode_added_layer(
                     &format!("{path}.elements[{el_idx}]"),
                     false,
                 )?;
-                if let Some(stat) = &l.stat {
-                    statistical::capture(e, stat, &mut encoded)?;
-                }
+                statistical::capture(e, l.stat.as_ref(), &mut encoded)?;
                 els.push(encoded);
             }
             t.insert("elements", Value::from(els));

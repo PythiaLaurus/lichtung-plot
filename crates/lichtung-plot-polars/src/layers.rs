@@ -850,7 +850,7 @@ impl<'source> LayerAdapter<'source> {
 
     /// Inspect ordered element templates when backed by an authored layer.
     #[must_use]
-    pub fn get_elements(&self) -> Option<&[crate::Element]> {
+    pub fn get_elements(&self) -> Option<Vec<crate::Element>> {
         self.layer.get_elements()
     }
 

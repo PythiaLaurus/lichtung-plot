@@ -1498,7 +1498,7 @@ where
     match snapshot {
         ElementSnapshot::Layer(layer) => {
             let roots = sources()?;
-            let pins = if layer.get_elements().is_some() {
+            let pins = if layer.local_templates().is_some() {
                 callbacks::ElementCallbacks::index(py, roots)?.layer(py, &layer)?
             } else {
                 // An independent primary layer can also be composed as a

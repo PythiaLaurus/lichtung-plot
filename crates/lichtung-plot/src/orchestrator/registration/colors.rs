@@ -627,6 +627,37 @@ pub(crate) fn resolve_channel_category_labels(
     labels.resolve_key_domain("point color legend", &refs)
 }
 
+pub(crate) fn prepare_paint_category_channel(
+    source: &PlotDescription,
+    colors: Arc<CategoryColors>,
+    keys: &[RawKey],
+    alpha: f64,
+) -> Result<Arc<PreparedCategoryChannel>> {
+    let mut entries = Vec::new();
+    crate::data::source::reserve_source(&mut entries, keys.len())?;
+    for key in keys {
+        crate::operation::check()?;
+        let slot = colors.index_of_key(key).ok_or_else(|| {
+            Error::Render(
+                format!("categorical paint domain is missing used raw key {key:?}").into(),
+            )
+        })?;
+        entries.push(LocalCategoryEntry {
+            token: crate::labels::format_raw_key_display(key),
+            key: key.clone(),
+            slot,
+        });
+    }
+    crate::data::source::sort_source_by(&mut entries, |left, right| left.slot.cmp(&right.slot))?;
+    let labels = resolve_channel_category_labels(source, &entries)?;
+    Ok(Arc::new(PreparedCategoryChannel {
+        colors,
+        entries,
+        labels,
+        key_alpha: alpha.clamp(0.0, 1.0),
+    }))
+}
+
 fn primary_category_rows<'a>(panel: &'a PlotRegistrationBuild<'_>) -> CategoryRows<'a> {
     panel
         .scope
@@ -1329,8 +1360,11 @@ pub(crate) fn prepare_scope_categorical_colors(
             prepare_facet_hue_colors(panels, parent_theme, operation)?;
         }
     }
-    for panel in panels {
+    for panel in panels.iter_mut() {
         prepare_panel_categorical_colors(panel, operation)?;
+    }
+    for panel in panels.iter_mut() {
+        crate::orchestrator::paint_scales::prepare_panel_paint_mappings(panel, operation)?;
     }
     Ok(())
 }

@@ -15,10 +15,11 @@ pub use crate::spec::{PanelTagOptions, PlotTextAnnotation, SignificanceMarkStyle
 mod interval;
 pub use interval::{IntervalDomain, IntervalRule, IntervalSelection, IntervalStride};
 mod bracket;
-mod mapping;
+pub(crate) mod mapping;
 pub use mapping::{
-    after_stat, ElementMapping, LineGrouping, MappingExpression, MappingFunction, MappingOp,
-    MappingTarget, MappingValue,
+    after_scale, after_stat, stage, AestheticProperty, ElementMapping, IntoElementFill,
+    IntoElementPaintColor, LineGrouping, MappingExpression, MappingExpressionKind, MappingFunction,
+    MappingInput, MappingOp, MappingTarget, MappingValue,
 };
 pub(crate) use mapping::{project_mappings, Computed, MappingTable};
 pub(crate) mod measurements;

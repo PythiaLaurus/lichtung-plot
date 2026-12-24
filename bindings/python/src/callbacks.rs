@@ -429,16 +429,16 @@ impl<T> ScopedView<T> {
 
 pub(crate) fn mapping_function(
     inputs: Vec<core::elements::MappingExpression>,
-    role: core::data::DataRole,
+    target: core::elements::MappingTarget,
     callable: &Bound<'_, PyAny>,
 ) -> PyResult<(core::elements::MappingExpression, CallbackRoots)> {
-    let (target, roots) = gc::holder(callable.py(), callable)?;
-    let target = std::panic::AssertUnwindSafe(target);
-    let native = core::elements::MappingExpression::function(inputs, role, move |values| {
+    let (holder, roots) = gc::holder(callable.py(), callable)?;
+    let holder = std::panic::AssertUnwindSafe(holder);
+    let native = core::elements::MappingExpression::function(inputs, target, move |values| {
         invoke(
-            &target,
+            &holder,
             CallbackKind::Mapping,
-            CallbackSite::mapping(role),
+            CallbackSite::mapping(target),
             |py, callback| {
                 use crate::values::elements::mapping;
                 let args = values

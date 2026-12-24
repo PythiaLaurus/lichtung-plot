@@ -1465,6 +1465,8 @@ pub struct Element {
     pub(crate) component_layout: Option<SharedComponentLayout>,
     pub(crate) closed_env: Option<Arc<ClosedElementEnv>>,
     pub(crate) local_edits: Option<Arc<super::ops::local::LocalEdits>>,
+    pub(crate) mapped_fill_alpha: Option<f64>,
+    pub(crate) mapped_stroke_alpha: Option<f64>,
 }
 
 enum ElementCloneFrame<'a> {
@@ -1673,6 +1675,8 @@ impl Element {
             component_layout: None,
             closed_env: None,
             local_edits: None,
+            mapped_fill_alpha: None,
+            mapped_stroke_alpha: None,
         }
     }
 
@@ -1713,6 +1717,8 @@ impl Element {
             component_layout: self.component_layout.clone(),
             closed_env: self.closed_env.clone(),
             local_edits: self.local_edits.clone(),
+            mapped_fill_alpha: self.mapped_fill_alpha,
+            mapped_stroke_alpha: self.mapped_stroke_alpha,
         }
     }
 
@@ -1823,10 +1829,10 @@ impl Element {
         y1: super::MappingExpression,
     ) -> Self {
         Self::segment_template()
-            .map_role(crate::data::DataRole::X0, x0, None)
-            .map_role(crate::data::DataRole::Y0, y0, None)
-            .map_role(crate::data::DataRole::X1, x1, None)
-            .map_role(crate::data::DataRole::Y1, y1, None)
+            .map_data_role(crate::data::DataRole::X0, x0)
+            .map_data_role(crate::data::DataRole::Y0, y0)
+            .map_data_role(crate::data::DataRole::X1, x1)
+            .map_data_role(crate::data::DataRole::Y1, y1)
     }
 
     /// Single finite line segment `(x0, y0) -> (x1, y1)`.
@@ -2244,6 +2250,23 @@ impl Element {
             .map(SharedComponentLayout::layout)
     }
 
+    pub(crate) fn set_mapped_alphas(&mut self, fill: Option<f64>, stroke: Option<f64>) {
+        if fill.is_some() {
+            self.mapped_fill_alpha = fill;
+        }
+        if stroke.is_some() {
+            self.mapped_stroke_alpha = stroke;
+        }
+    }
+
+    pub(crate) const fn mapped_fill_alpha(&self) -> Option<f64> {
+        self.mapped_fill_alpha
+    }
+
+    pub(crate) const fn mapped_stroke_alpha(&self) -> Option<f64> {
+        self.mapped_stroke_alpha
+    }
+
     pub(crate) fn has_component_layout(&self) -> bool {
         self.component_layout.is_some()
     }
@@ -2499,16 +2522,20 @@ impl Element {
         self
     }
 
-    /// Set fill paint override (`Paint`, `Color`, or `StyleOverride::Disabled`).
-    #[must_use]
-    pub fn fill(mut self, fill: impl Into<StyleOverride<Paint>>) -> Self {
-        self.fill = fill.into();
-        self
+    fn clear_property_mappings_for(&mut self, properties: &[super::mapping::AestheticProperty]) {
+        self.mappings.retain(|m| match m.target() {
+            super::mapping::MappingTarget::Property(property) => !properties.contains(&property),
+            super::mapping::MappingTarget::Data(_) => true,
+        });
     }
 
     /// Convenience: set solid or gradient fill from any `impl Into<Paint>`.
     #[must_use]
     pub fn fill_paint(mut self, paint: impl Into<Paint>) -> Self {
+        self.clear_property_mappings_for(&[
+            super::mapping::AestheticProperty::FillPaint,
+            super::mapping::AestheticProperty::PointColor,
+        ]);
         self.fill = StyleOverride::Set(paint.into());
         self
     }
@@ -2516,6 +2543,10 @@ impl Element {
     /// Explicitly disable fill (`fill=False`).
     #[must_use]
     pub fn no_fill(mut self) -> Self {
+        self.clear_property_mappings_for(&[
+            super::mapping::AestheticProperty::FillPaint,
+            super::mapping::AestheticProperty::PointColor,
+        ]);
         self.fill = StyleOverride::Disabled;
         self
     }
@@ -2530,6 +2561,7 @@ impl Element {
     /// Set stroke override (`Stroke` or `StyleOverride::Disabled`).
     #[must_use]
     pub fn stroke(mut self, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        self.clear_property_mappings_for(&[super::mapping::AestheticProperty::StrokePaint]);
         self.stroke = stroke.into();
         self
     }
@@ -2537,6 +2569,7 @@ impl Element {
     /// Explicitly disable stroke (`stroke=False`).
     #[must_use]
     pub fn no_stroke(mut self) -> Self {
+        self.clear_property_mappings_for(&[super::mapping::AestheticProperty::StrokePaint]);
         self.stroke = StyleOverride::Disabled;
         self
     }
@@ -2565,6 +2598,7 @@ impl Element {
     /// Set point outline stroke override.
     #[must_use]
     pub fn point_outline(mut self, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        self.clear_property_mappings_for(&[super::mapping::AestheticProperty::StrokePaint]);
         self.point_outline = stroke.into();
         self
     }
@@ -2788,10 +2822,26 @@ impl Element {
     /// Discover actual original input roles carried by this element snapshot (`02`).
     #[must_use]
     pub fn data_roles(&self) -> Vec<crate::data::DataRoleInfo> {
+        let mut roles = self
+            .closed_env
+            .iter()
+            .flat_map(|e| &e.data_values)
+            .map(|v| v.info().clone())
+            .collect::<Vec<_>>();
+        self.visit_direct_inputs(|value| roles.push(value.info().clone()));
+        roles
+    }
+
+    /// The statistical callbacks retained by a closed leaf.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn binding_stat(&self) -> Option<&crate::stats::Stat> {
         self.closed_env
+            .as_ref()?
+            .authored_layer
+            .as_ref()?
+            .stat
             .as_ref()
-            .map(|e| e.data_values.iter().map(|v| v.info().clone()).collect())
-            .unwrap_or_default()
     }
 
     /// A closed snapshot reuses these bindings even when the selected
@@ -2835,7 +2885,14 @@ impl Element {
             .closed_env
             .as_ref()
             .map_or(&[][..], |e| e.data_values.as_slice());
-        crate::data::select_value(vals, selector.into())
+        let selector = selector.into();
+        if matches!(&selector,crate::data::DataSelector::Reference(r) if r.direct_axis().is_some())
+        {
+            let mut direct = Vec::new();
+            self.visit_direct_inputs(|value| direct.push(value));
+            return crate::data::select_value(&direct, selector);
+        }
+        crate::data::select_value(vals, selector)
     }
 
     /// Read an actual unique numeric vector captured with this element snapshot.
@@ -2874,12 +2931,7 @@ impl Element {
                 ElementKind::PixelImage { pixels } => !pixels.is_portable(),
                 _ => false,
             };
-            if kind_cb
-                || el
-                    .get_mappings()
-                    .iter()
-                    .any(|m| m.expression().has_function())
-            {
+            if kind_cb || el.mappings.iter().any(|m| m.expression().has_function()) {
                 return true;
             }
             if let StyleOverride::Set(p) = &el.fill {
@@ -3618,6 +3670,8 @@ pub(crate) struct AuthoredLayer {
     // Present only on a transient projection. Retains the actual output
     // domain for picking and translates edits to representative input rows.
     pub(crate) mapped_result: Option<crate::stats::results::MappedDomain>,
+    pub(crate) paint_columns:
+        std::collections::HashMap<crate::elements::AestheticProperty, Vec<Option<AxisValues>>>,
     pub(crate) weights: Option<crate::stats::FitWeights>,
     pub(crate) sampling_units: Option<CategoryValues>,
     pub(crate) compare_key: Option<AxisValues>,
@@ -3739,6 +3793,7 @@ impl AuthoredLayer {
         Self {
             stat: None,
             mapped_result: None,
+            paint_columns: std::collections::HashMap::new(),
             weights: None,
             sampling_units: None,
             compare_key: None,
@@ -3790,6 +3845,7 @@ impl AuthoredLayer {
         Self {
             stat: self.stat.clone(),
             mapped_result: self.mapped_result.clone(),
+            paint_columns: self.paint_columns.clone(),
             weights: self.weights.clone(),
             sampling_units: self.sampling_units.clone(),
             compare_key: self.compare_key.clone(),
@@ -3848,7 +3904,8 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn refresh_identity(&mut self, mut record: impl FnMut(InstanceId, InstanceId)) {
-        let old = std::mem::replace(&mut self.id, InstanceId::new());
+        let old = self.id.clone();
+        self.refresh_mapping_owner();
         record(old, self.id.clone());
         for el in &mut self.elements {
             el.refresh_identity(&mut record);

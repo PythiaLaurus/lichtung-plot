@@ -155,6 +155,10 @@ TextLayout orientation replaces that default independently of Theme appearance.
 and a validated f64 opacity coefficient, also Copy/Eq. `rgb` is infallible and
 opaque (alpha 1). `rgba(r,g,b,alpha)` and `alpha(alpha)` validate finite [0, 1]
 coefficients and return Result. `get_alpha()` returns the retained coefficient.
+Complete Paint materials retain native gradient stops, hatch patterns and tiles;
+mapping `with_alpha` applies a role transparency coefficient without flattening
+spatial stop or texture transparency, while an independent alpha instruction
+replaces the target role coefficient after material resolution.
 Read-only RGB queries remain `red()`, `green()` and `blue()`. Strict hex accepts
 exactly ASCII `#RRGGBB` for OpaqueColor and `#RRGGBB`/`#RRGGBBAA` for Color, with
 case-insensitive hex digits, no trimming,

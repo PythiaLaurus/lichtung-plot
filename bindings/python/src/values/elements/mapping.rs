@@ -9,7 +9,8 @@ use crate::{
 };
 use lichtung_plot::data::RawKey;
 use lichtung_plot::elements::{
-    after_stat, Element, ElementMapping, MappingExpression, MappingOp, MappingValue,
+    after_scale, after_stat, AestheticProperty, Element, ElementMapping, MappingExpression,
+    MappingInput, MappingOp, MappingTarget, MappingValue,
 };
 use pyo3::{
     exceptions::PyTypeError,
@@ -69,6 +70,12 @@ pub(super) struct PyMappingExpression {
     pub(super) roots: CallbackRoots,
 }
 
+type StageBranches = (
+    Option<PyMappingExpression>,
+    Option<PyMappingExpression>,
+    Option<PyMappingExpression>,
+);
+
 impl PartialEq for PyMappingExpression {
     fn eq(&self, rhs: &Self) -> bool {
         self.native == rhs.native
@@ -81,6 +88,9 @@ impl PyMappingExpression {
             roots: Vec::new(),
         }
     }
+    fn plain_roots(native: MappingExpression, roots: CallbackRoots) -> Self {
+        Self { native, roots }
+    }
     fn child(&self, py: Python<'_>, native: &MappingExpression) -> PyResult<Self> {
         let roots = ElementCallbacks::index(py, &self.roots)?.mapping(py, native)?;
         Ok(Self {
@@ -89,7 +99,114 @@ impl PyMappingExpression {
         })
     }
 }
+
 type ReadFunction = (Py<PyTuple>, Py<PyAny>, Py<PyAny>);
+
+fn property_object(py: Python<'_>, property: AestheticProperty) -> PyResult<Py<PyAny>> {
+    data::enum_member(
+        py,
+        "lichtung_plot.elements",
+        "AestheticProperty",
+        property.as_str(),
+    )
+}
+
+fn property_input(value: &Bound<'_, PyAny>) -> PyResult<AestheticProperty> {
+    let name =
+        crate::values::data::enum_value(value, "lichtung_plot.elements", "AestheticProperty")?;
+    AestheticProperty::from_name(&name)
+        .ok_or_else(|| PyTypeError::new_err(format!("unsupported AestheticProperty {name:?}")))
+}
+
+fn input_object(py: Python<'_>, input: &MappingInput) -> PyResult<Py<PyAny>> {
+    match input {
+        MappingInput::Bound(reference) => Ok(Py::new(
+            py,
+            crate::values::data::access::PyDataRoleRef {
+                native: reference.clone(),
+            },
+        )?
+        .into_any()),
+        MappingInput::Role(role) => {
+            data::enum_member(py, "lichtung_plot.data", "DataRole", role.as_str())
+        }
+        MappingInput::Named(name) => Ok(pyo3::types::PyString::new(py, name).into_any().unbind()),
+        MappingInput::Selector(selector) => Ok(Py::new(
+            py,
+            crate::values::data::source::PyBindingSelector {
+                native: selector.clone(),
+            },
+        )?
+        .into_any()),
+        _ => Err(PyTypeError::new_err("unsupported mapping input")),
+    }
+}
+
+fn expression_input(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(MappingExpression, CallbackRoots)> {
+    if let Ok(expression) = value.extract::<PyRef<'_, PyMappingExpression>>() {
+        let roots = callbacks::clone_live_roots(py, &expression.roots)?;
+        return Ok((expression.native.clone(), roots));
+    }
+    if let Some(input) = crate::input::mapping_start(value)? {
+        return Ok((MappingExpression::Input(input), Vec::new()));
+    }
+    if let Ok(name) = value.extract::<String>() {
+        return Ok((
+            MappingExpression::Input(MappingInput::Named(name)),
+            Vec::new(),
+        ));
+    }
+    if let Ok(reference) = value.extract::<PyRef<'_, crate::values::data::access::PyDataRoleRef>>()
+    {
+        return Ok((
+            MappingExpression::Input(MappingInput::Bound(reference.native.clone())),
+            Vec::new(),
+        ));
+    }
+    if let Ok(name) = crate::values::data::enum_value(value, "lichtung_plot.data", "DataRole") {
+        let role = lichtung_plot::data::DataRole::from_name(&name)
+            .ok_or_else(|| PyTypeError::new_err(format!("unsupported DataRole {name:?}")))?;
+        return Ok((
+            MappingExpression::Input(MappingInput::Role(role)),
+            Vec::new(),
+        ));
+    }
+    if let Ok(selector) =
+        value.extract::<PyRef<'_, crate::values::data::source::PyBindingSelector>>()
+    {
+        return Ok((
+            MappingExpression::input(selector.native.clone()),
+            Vec::new(),
+        ));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::access::PyAxisValues>>() {
+        return Ok((MappingExpression::input(&values.native), Vec::new()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyCategoryValues>>() {
+        return Ok((MappingExpression::input(&values.native), Vec::new()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
+        return Ok((MappingExpression::input(&values.native), Vec::new()));
+    }
+    Err(PyTypeError::new_err(
+        "mapping expression or stage start requires a typed mapping, role, column selector, or bound column",
+    ))
+}
+
+fn expression_object(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+    label: &str,
+) -> PyResult<(MappingExpression, CallbackRoots)> {
+    let expression = value
+        .extract::<PyRef<'_, PyMappingExpression>>()
+        .map_err(|_| PyTypeError::new_err(format!("{label} must be a MappingExpression")))?;
+    let roots = callbacks::clone_live_roots(py, &expression.roots)?;
+    Ok((expression.native.clone(), roots))
+}
 
 #[pymethods]
 impl PyMappingExpression {
@@ -116,7 +233,7 @@ impl PyMappingExpression {
             .map_err(crate::native_error)?;
         let mut roots = callbacks::clone_live_roots(py, &left.roots)?;
         roots.extend(callbacks::clone_live_roots(py, &right.roots)?);
-        Ok(Self { native, roots })
+        Ok(Self::plain_roots(native, roots))
     }
 
     fn get_binary(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Self, Self)>> {
@@ -144,10 +261,8 @@ impl PyMappingExpression {
             .clone()
             .normalize_max(distribution::scope(scope, by)?)
             .map_err(crate::native_error)?;
-        Ok(Self {
-            native,
-            roots: callbacks::clone_live_roots(py, &self.roots)?,
-        })
+        let roots = callbacks::clone_live_roots(py, &self.roots)?;
+        Ok(Self::plain_roots(native, roots))
     }
 
     fn get_normalize_max(&self, py: Python<'_>) -> PyResult<Option<(Self, Py<PyAny>)>> {
@@ -164,7 +279,11 @@ impl PyMappingExpression {
         function: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let py = inputs.py();
-        let role = data::access::role(output)?;
+        let target = if let Ok(role) = data::access::role(output) {
+            MappingTarget::Data(role)
+        } else {
+            MappingTarget::Property(property_input(output)?)
+        };
         let mut children = Vec::new();
         let mut roots = Vec::new();
         for item in inputs.try_iter()?.take(4096) {
@@ -173,12 +292,9 @@ impl PyMappingExpression {
             children.push(child.native.clone());
             roots.extend(callbacks::clone_live_roots(py, &child.roots)?);
         }
-        let (native, mut owned) = callbacks::mapping_function(children, role, function)?;
+        let (native, mut owned) = callbacks::mapping_function(children, target, function)?;
         owned.extend(roots);
-        Ok(Self {
-            native,
-            roots: owned,
-        })
+        Ok(Self::plain_roots(native, owned))
     }
 
     fn get_function(&self, py: Python<'_>) -> PyResult<Option<ReadFunction>> {
@@ -197,12 +313,129 @@ impl PyMappingExpression {
                 })
             })
             .collect::<PyResult<Vec<_>>>()?;
-        let target = data::enum_member(py, "lichtung_plot.data", "DataRole", output.as_str())?;
+        let target = match output {
+            MappingTarget::Data(role) => {
+                data::enum_member(py, "lichtung_plot.data", "DataRole", role.as_str())?
+            }
+            MappingTarget::Property(property) => property_object(py, property)?,
+            _ => return Err(PyTypeError::new_err("unsupported mapping target")),
+        };
         Ok(Some((
             PyTuple::new(py, children)?.unbind(),
             target,
             callable,
         )))
+    }
+
+    #[getter]
+    fn kind(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        data::enum_member(
+            py,
+            "lichtung_plot.elements",
+            "MappingExpressionKind",
+            self.native.kind().as_str(),
+        )
+    }
+
+    fn get_input(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .get_input()
+            .map(|input| input_object(py, input))
+            .transpose()
+    }
+
+    fn get_stat(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .get_stat()
+            .map(|field| field_object(py, field))
+            .transpose()
+    }
+
+    fn get_property(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .get_property()
+            .map(|property| property_object(py, property))
+            .transpose()
+    }
+
+    fn get_with_alpha(&self, py: Python<'_>) -> PyResult<Option<(Self, f64)>> {
+        self.native
+            .get_with_alpha()
+            .map(|(value, alpha)| Ok((self.child(py, value)?, alpha)))
+            .transpose()
+    }
+
+    fn get_mix(&self, py: Python<'_>) -> PyResult<Option<(Self, Self, f64)>> {
+        self.native
+            .get_mix()
+            .map(|(left, right, fraction)| {
+                Ok((self.child(py, left)?, self.child(py, right)?, fraction))
+            })
+            .transpose()
+    }
+
+    fn get_stage(&self, py: Python<'_>) -> PyResult<Option<StageBranches>> {
+        self.native
+            .get_stage()
+            .map(|(start, after_stat, after_scale)| {
+                Ok((
+                    start.map(|value| self.child(py, value)).transpose()?,
+                    after_stat.map(|value| self.child(py, value)).transpose()?,
+                    after_scale.map(|value| self.child(py, value)).transpose()?,
+                ))
+            })
+            .transpose()
+    }
+
+    #[pyo3(signature=(alpha, /))]
+    fn with_alpha(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] alpha: f64,
+    ) -> PyResult<Self> {
+        let native = self
+            .native
+            .clone()
+            .with_alpha(alpha)
+            .map_err(crate::native_error)?;
+        let roots = callbacks::clone_live_roots(py, &self.roots)?;
+        Ok(Self::plain_roots(native, roots))
+    }
+
+    #[pyo3(signature=(other, fraction, /))]
+    fn mix(
+        &self,
+        py: Python<'_>,
+        other: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] fraction: f64,
+    ) -> PyResult<Self> {
+        let (other_expr, other_roots) = expression_object(py, other, "mix operand")?;
+        let native = self
+            .native
+            .clone()
+            .mix(other_expr, fraction)
+            .map_err(crate::native_error)?;
+        let mut roots = callbacks::clone_live_roots(py, &self.roots)?;
+        roots.extend(other_roots);
+        Ok(Self::plain_roots(native, roots))
+    }
+
+    #[pyo3(signature=(branch, /))]
+    fn after_stat(&self, py: Python<'_>, branch: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (branch_expr, branch_roots) = expression_object(py, branch, "after_stat branch")?;
+        let native = self.native.clone().after_stat(branch_expr);
+        let mut roots = callbacks::clone_live_roots(py, &self.roots)?;
+        roots.extend(branch_roots);
+        Ok(Self::plain_roots(native, roots))
+    }
+
+    #[pyo3(signature=(branch, /))]
+    fn after_scale(&self, py: Python<'_>, branch: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (branch_expr, branch_roots) = expression_object(py, branch, "after_scale branch")?;
+        let native = self.native.clone().after_scale(branch_expr);
+        let mut roots = callbacks::clone_live_roots(py, &self.roots)?;
+        roots.extend(branch_roots);
+        Ok(Self::plain_roots(native, roots))
     }
 
     #[expect(
@@ -215,30 +448,64 @@ impl PyMappingExpression {
         }
         Ok(())
     }
-    #[getter]
-    fn kind(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let name = match &self.native {
-            MappingExpression::Literal(_) => "literal",
-            MappingExpression::Function { .. } => "function",
-            MappingExpression::Stat(_) => "stat",
-            MappingExpression::Binary { .. } => "binary",
-            MappingExpression::NormalizeMax { .. } => "normalize_max",
-            _ => return Err(PyTypeError::new_err("unsupported mapping expression")),
-        };
-        data::enum_member(py, "lichtung_plot.elements", "MappingExpressionKind", name)
-    }
-
-    fn get_stat(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        match &self.native {
-            MappingExpression::Stat(field) => field_object(py, field).map(Some),
-            _ => Ok(None),
-        }
-    }
 }
 
 #[pyfunction(name="after_stat",signature=(field,/))]
 fn select_field(field: &Bound<'_, PyAny>) -> PyResult<PyMappingExpression> {
     Ok(PyMappingExpression::plain(after_stat(field_input(field)?)))
+}
+
+#[pyfunction(name="after_scale",signature=(property,/))]
+fn select_property(property: &Bound<'_, PyAny>) -> PyResult<PyMappingExpression> {
+    Ok(PyMappingExpression::plain(after_scale(property_input(
+        property,
+    )?)))
+}
+
+#[pyfunction(name="stage",signature=(start=None, *, after_stat=None, after_scale=None))]
+fn staged_expression(
+    start: Option<&Bound<'_, PyAny>>,
+    after_stat: Option<&Bound<'_, PyAny>>,
+    after_scale: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyMappingExpression> {
+    let py = start
+        .or(after_stat)
+        .or(after_scale)
+        .map_or_else(|| unreachable!("one branch present"), Bound::py);
+    let mut roots = Vec::new();
+    let start = match start {
+        Some(value) => {
+            let (value, branch_roots) = expression_input(py, value)?;
+            roots.extend(branch_roots);
+            Some(value)
+        }
+        None => None,
+    };
+    let after_stat = match after_stat {
+        Some(branch) => {
+            let (value, branch_roots) = expression_object(py, branch, "stage after_stat")?;
+            roots.extend(branch_roots);
+            Some(value)
+        }
+        None => None,
+    };
+    let after_scale = match after_scale {
+        Some(branch) => {
+            let (value, branch_roots) = expression_object(py, branch, "stage after_scale")?;
+            roots.extend(branch_roots);
+            Some(value)
+        }
+        None => None,
+    };
+    if start.is_none() && after_stat.is_none() && after_scale.is_none() {
+        return Err(PyTypeError::new_err(
+            "stage requires at least one of start, after_stat, or after_scale",
+        ));
+    }
+    Ok(PyMappingExpression::plain_roots(
+        MappingExpression::staged(start, after_stat, after_scale),
+        roots,
+    ))
 }
 
 #[pyclass(name = "ElementMapping", module = "lichtung_plot.elements", frozen)]
@@ -251,13 +518,15 @@ pub(super) struct PyElementMapping {
 impl PyElementMapping {
     #[getter]
     fn target(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        data::enum_member(
-            py,
-            "lichtung_plot.data",
-            "DataRole",
-            self.native.target().as_str(),
-        )
+        match self.native.target() {
+            MappingTarget::Data(role) => {
+                data::enum_member(py, "lichtung_plot.data", "DataRole", role.as_str())
+            }
+            MappingTarget::Property(property) => property_object(py, property),
+            _ => Err(PyTypeError::new_err("unsupported mapping target")),
+        }
     }
+
     #[getter]
     fn expression(&self, py: Python<'_>) -> PyResult<PyMappingExpression> {
         Ok(PyMappingExpression {
@@ -276,6 +545,7 @@ impl PyElementMapping {
         }
         Ok(())
     }
+
     #[getter]
     fn size_scale(&self) -> Option<crate::values::numeric::coords::PySizeScale> {
         self.native
@@ -286,11 +556,37 @@ impl PyElementMapping {
     }
 
     #[getter]
+    fn inherited(&self) -> bool {
+        self.native.inherited()
+    }
+
+    #[getter]
+    fn start(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .start()
+            .map(|input| input_object(py, input))
+            .transpose()
+    }
+
+    #[getter]
     fn stat_field(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native
             .stat_field()
             .map(|field| field_object(py, field))
             .transpose()
+    }
+
+    #[getter]
+    fn scale_property(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .scale_property()
+            .map(|property| property_object(py, property))
+            .transpose()
+    }
+
+    #[getter]
+    fn scale_alpha(&self) -> Option<f64> {
+        self.native.scale_alpha()
     }
 }
 
@@ -337,6 +633,8 @@ pub(super) fn template<const N: usize>(
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(select_field, module)?)?;
+    module.add_function(wrap_pyfunction!(select_property, module)?)?;
+    module.add_function(wrap_pyfunction!(staged_expression, module)?)?;
     module.add_class::<PyMappingExpression>()?;
     module.add_class::<PyElementMapping>()
 }

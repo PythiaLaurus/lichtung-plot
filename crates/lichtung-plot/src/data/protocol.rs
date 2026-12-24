@@ -161,16 +161,106 @@ impl DataDomainRef {
     }
 }
 
+// A standalone vector has no enclosing layer that can retain its data.
+// Its identity, like a role binding's, is the revision, never the samples.
+#[derive(Debug, Clone)]
+struct RoleBinding {
+    revision: InstanceId,
+    direct: Option<Arc<AxisValues>>,
+}
+
+impl PartialEq for RoleBinding {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision
+    }
+}
+impl Eq for RoleBinding {}
+impl std::hash::Hash for RoleBinding {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.revision.hash(state);
+    }
+}
+
 /// A reference to the actual bound instance of an input role.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DataRoleRef {
     role: Option<DataRole>,
     owner: Option<ElementRef>,
-    binding: InstanceId,
+    binding: RoleBinding,
     domain: Option<DataDomainRef>,
 }
 
 impl DataRoleRef {
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        self.binding == other.binding
+            && self.role == other.role
+            && self.owner().map(ElementRef::instance) == other.owner().map(ElementRef::instance)
+    }
+
+    pub(crate) fn direct(values: AxisValues) -> Self {
+        let revision = InstanceId::new();
+        let component = DataComponentInfo::position(Vec::new(), &values);
+        let domain = component.sources().first().map(|source| {
+            DataDomainRef(DomainIdentity::Source {
+                capture: source.reference().clone(),
+                coordinate: SourceCoordinate::Rows,
+                row_identity: Some(revision.clone()),
+            })
+        });
+        Self {
+            role: None,
+            owner: None,
+            binding: RoleBinding {
+                revision,
+                direct: Some(Arc::new(values)),
+            },
+            domain,
+        }
+    }
+
+    pub(crate) fn direct_axis(&self) -> Option<&AxisValues> {
+        self.binding.direct.as_deref()
+    }
+
+    pub(crate) fn direct_value(&self) -> Option<DataValue> {
+        let values = self.direct_axis()?;
+        let payload = match values {
+            AxisValues::Category(v) => match v.key_values() {
+                KeyValues::Strings(v) => DataPayload::Category(v),
+                KeyValues::Raw(v) => DataPayload::RawKeys(v),
+            },
+            AxisValues::Numeric(v) => DataPayload::Numeric(v.clone()),
+            AxisValues::Keys(v) => DataPayload::RawKeys(v.clone()),
+            AxisValues::Date(v) => DataPayload::Date(v.clone()),
+            AxisValues::Instant(v) => DataPayload::Instant(v.clone()),
+            AxisValues::Duration(v) => DataPayload::Duration(v.clone()),
+        };
+        let domains = self
+            .domain
+            .iter()
+            .map(|domain| {
+                DataDomainInfo::bound(
+                    domain.clone(),
+                    values.len(),
+                    None,
+                    vec![DataComponentInfo::position(vec![], values)],
+                )
+            })
+            .collect();
+        let mut value = DataValue::bound(
+            None,
+            None,
+            &self.binding.revision,
+            None,
+            payload,
+            Some(vec![values.len()]),
+            Some(values.name()),
+            domains,
+        );
+        value.info.reference = self.clone();
+        Some(value)
+    }
+
     /// The fixed role of this declaration.
     pub fn role(&self) -> Option<DataRole> {
         self.role
@@ -985,7 +1075,10 @@ impl DataValue {
                 reference: DataRoleRef {
                     role,
                     owner: owner.cloned(),
-                    binding: revision.clone(),
+                    binding: RoleBinding {
+                        revision: revision.clone(),
+                        direct: None,
+                    },
                     domain,
                 },
                 plot_kind,

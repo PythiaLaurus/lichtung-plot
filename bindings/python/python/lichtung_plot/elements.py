@@ -15,7 +15,9 @@ from ._native import (
     ElementInfo,
     ElementMapping,
     MappingExpression,
+    after_scale,
     after_stat,
+    stage,
     ElementProperties,
     ElementRef,
     CellHit,
@@ -45,11 +47,44 @@ from ._native import (
 
 
 class MappingExpressionKind(_Enum):
+    INPUT = "input"
     STAT = "stat"
     LITERAL = "literal"
+    PROPERTY = "property"
     BINARY = "binary"
-    NORMALIZE_MAX = "normalize_max"
     FUNCTION = "function"
+    NORMALIZE_MAX = "normalize_max"
+    WITH_ALPHA = "with_alpha"
+    MIX = "mix"
+    STAGE = "stage"
+
+
+class AestheticProperty(_Enum):
+    """Native base visual properties readable at the after_scale stage."""
+
+    STROKE_PAINT = "stroke_paint"
+    FILL_PAINT = "fill_paint"
+    POINT_COLOR = "point_color"
+    POINT_SIZE = "point_size"
+    POINT_SHAPE = "point_shape"
+    POINT_ALPHA = "point_alpha"
+    POINT_OUTLINE = "point_outline"
+    LINE_WIDTH = "line_width"
+    LINE_PATTERN = "line_pattern"
+    LINE_ALPHA = "line_alpha"
+    FILL_PATTERN = "fill_pattern"
+    FILL_ALPHA = "fill_alpha"
+    EDGE_COLOR = "edge_color"
+    EDGE_WIDTH = "edge_width"
+    EDGE_ALPHA = "edge_alpha"
+    TEXT_COLOR = "text_color"
+    TEXT_ALPHA = "text_alpha"
+    FONT_SIZE = "font_size"
+    ROTATION = "rotation"
+    HATCH_SPACING = "hatch_spacing"
+    VECTOR_LENGTH = "vector_length"
+    TUBE_RADIUS = "tube_radius"
+    FLOW_WIDTH = "flow_width"
 
 
 class MappingOp(str, _Enum):
@@ -263,8 +298,11 @@ __all__ = [
     "ElementMapping",
     "MappingExpression",
     "MappingExpressionKind",
+    "AestheticProperty",
     "MappingOp",
     "after_stat",
+    "after_scale",
+    "stage",
     "ElementProperties",
     "ElementRef",
     "ElementRole",

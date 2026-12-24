@@ -10,6 +10,7 @@
 pub(crate) mod empty_notes;
 mod guide;
 mod measurements;
+mod paint_mapping;
 pub(crate) mod panel_annotation;
 mod path_text;
 mod placement;
@@ -3522,6 +3523,11 @@ fn apply_authored_element_override(
         }
     }
     apply_authored_record(el, &rec, theme);
+    el.set_mapped_alphas(
+        paint_mapping::record_fill_alpha(&rec),
+        paint_mapping::record_stroke_alpha(&rec),
+    );
+    paint_mapping::remove_overridden_mappings(el, &rec);
     if matches!(
         el.kind,
         ElementKind::Point { .. } | ElementKind::Markers { .. }
@@ -6005,7 +6011,22 @@ fn emit_leaf_element(
                     } else {
                         replace_solid_alpha(&mut base_fill, member_point_alpha(mov));
                     }
-                    if !matches!(mov.point_outline, StyleOverride::Inherited) {
+                    if !matches!(mov.fill, StyleOverride::Inherited) {
+                        base_fill = match &mov.fill {
+                            StyleOverride::Set(paint) => {
+                                Some(resolve_paint(paint, &eff_tf, frame, theme)?)
+                            }
+                            StyleOverride::Disabled => None,
+                            StyleOverride::Inherited => unreachable!(),
+                        };
+                    }
+                    if let Some(pattern) = &mov.fill_pattern {
+                        base_fill = Some(resolve_paint(pattern, &eff_tf, frame, theme)?);
+                    }
+                    if !matches!(mov.stroke, StyleOverride::Inherited) {
+                        row_stroke =
+                            resolve_style_stroke(&mov.stroke, None, &eff_tf, frame, theme)?;
+                    } else if !matches!(mov.point_outline, StyleOverride::Inherited) {
                         row_stroke =
                             resolve_style_stroke(&mov.point_outline, None, &eff_tf, frame, theme)?;
                     } else if !matches!(mov.outline, StyleOverride::Inherited) {
@@ -6039,6 +6060,83 @@ fn emit_leaf_element(
                             if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
                                 *c = c.with_alpha(ea.clamp(0.0, 1.0));
                             }
+                        }
+                    }
+                }
+                if el.has_paint_mapping() {
+                    let fallback = row_color.unwrap_or(default_fill_color);
+                    let (mut baseline, skips) = paint_mapping::point_baseline(
+                        el,
+                        fallback,
+                        member_ov.as_ref(),
+                        stroke_only.then_some(fallback),
+                    );
+                    if let Some(alpha) = point_alpha {
+                        baseline.fill = baseline
+                            .fill
+                            .map(|paint| paint_mapping::proportion_alpha(&paint, alpha));
+                    }
+                    let fill_alpha = member_ov
+                        .as_ref()
+                        .and_then(member_point_alpha)
+                        .or_else(|| paint_mapping::element_fill_alpha(el))
+                        .or(point_alpha);
+                    let mapped = paint_mapping::evaluate_paint_mappings(
+                        el,
+                        layer,
+                        layer_scales,
+                        idx,
+                        &baseline,
+                        skips,
+                        fill_alpha,
+                        None,
+                    )?;
+                    if mapped.fill_mapped || mapped.point_mapped {
+                        let paint = mapped
+                            .point_color
+                            .as_ref()
+                            .or(mapped.fill.as_ref())
+                            .expect("mapped paint");
+                        let canonical = resolve_paint(paint, &eff_tf, frame, theme)?;
+                        if stroke_only {
+                            if let Some(st) = row_stroke.as_mut() {
+                                st.paint = canonical;
+                            } else {
+                                row_stroke = Some(CanonicalSvgStroke {
+                                    paint: canonical,
+                                    width: 1.0,
+                                    dasharray: None,
+                                    dashoffset: 0.0,
+                                    gap_paint: None,
+                                    cap: LineCap::Butt,
+                                    join: LineJoin::Miter,
+                                    miter_limit: 4.0,
+                                });
+                            }
+                        } else {
+                            base_fill = Some(canonical);
+                        }
+                    }
+                    if mapped.stroke_mapped {
+                        let canonical = resolve_paint(
+                            mapped.stroke.as_ref().expect("mapped stroke"),
+                            &eff_tf,
+                            frame,
+                            theme,
+                        )?;
+                        if let Some(st) = row_stroke.as_mut() {
+                            st.paint = canonical;
+                        } else {
+                            row_stroke = Some(CanonicalSvgStroke {
+                                paint: canonical,
+                                width: 1.0,
+                                dasharray: None,
+                                dashoffset: 0.0,
+                                gap_paint: None,
+                                cap: LineCap::Butt,
+                                join: LineJoin::Miter,
+                                miter_limit: 4.0,
+                            });
                         }
                     }
                 }
@@ -6145,7 +6243,7 @@ fn emit_leaf_element(
                         let v = vals.get(rep_idx).flatten().filter(|v| v.is_finite())?;
                         Some(sc.map(v, dom))
                     });
-                    let group_stroke = if let Some(rec) = edit {
+                    let mut group_stroke = if let Some(rec) = edit.as_ref() {
                         let mut stroke = match &rec.stroke {
                             StyleOverride::Inherited => match &el.stroke {
                                 StyleOverride::Inherited => {
@@ -6165,7 +6263,7 @@ fn emit_leaf_element(
                                 }
                             }
                         }
-                        apply_stroke_fields(&mut stroke, &rec);
+                        apply_stroke_fields(&mut stroke, rec);
                         resolve_style_stroke(&stroke, None, &eff_tf, frame, theme)?
                     } else {
                         base_stroke.clone().map(|mut st| {
@@ -6189,6 +6287,41 @@ fn emit_leaf_element(
                             st
                         })
                     };
+                    if el.has_paint_mapping() {
+                        let fallback_color = color.unwrap_or(default_stroke_color);
+                        let (baseline, skips) =
+                            paint_mapping::line_baseline(el, fallback_color, edit.as_ref());
+                        let stroke_alpha = edit
+                            .as_ref()
+                            .and_then(paint_mapping::record_stroke_alpha)
+                            .or_else(|| paint_mapping::element_stroke_alpha(el));
+                        let mapped = paint_mapping::evaluate_paint_mappings(
+                            el,
+                            layer,
+                            layer_scales,
+                            rep_idx,
+                            &baseline,
+                            skips,
+                            None,
+                            stroke_alpha,
+                        )?;
+                        if mapped.stroke_mapped {
+                            let canonical = resolve_paint(
+                                mapped.stroke.as_ref().expect("mapped stroke"),
+                                &eff_tf,
+                                frame,
+                                theme,
+                            )?;
+                            if let Some(st) = group_stroke.as_mut() {
+                                st.paint = canonical;
+                            } else {
+                                let stroke =
+                                    Stroke::new(mapped.stroke.expect("mapped stroke"), 1.5)?;
+                                group_stroke =
+                                    Some(resolve_stroke(&stroke, &eff_tf, frame, theme)?);
+                            }
+                        }
+                    }
                     let gap = layer_scales
                         .zip(layer)
                         .and_then(|(ctx, layer)| ctx.lines.gaps.line(layer, el, key.as_ref()));
@@ -6345,8 +6478,9 @@ fn emit_leaf_element(
                     .color_at(first)
                     .unwrap_or(default_fill_color)
                     .alpha(0.3)?;
-                let styled =
+                let (styled, member_record) =
                     ribbon::edited(el, layer, layer_scales, identity.as_ref(), theme, color);
+                let styled = styled.as_ref();
                 if styled.visible == Some(false) {
                     if let (Some(recorder), Some(key)) = (
                         member_recorder.as_deref_mut(),
@@ -6360,13 +6494,52 @@ fn emit_leaf_element(
                     }
                     continue;
                 }
-                let base_fill = match &styled.fill {
+                let mut base_fill = match &styled.fill {
                     StyleOverride::Disabled => None,
                     StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
                     StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(color)),
                 };
-                let base_stroke =
+                let mut base_stroke =
                     resolve_style_stroke(&styled.stroke, None, &eff_tf, frame, theme)?;
+                if styled.has_paint_mapping() {
+                    let (baseline, skips) =
+                        paint_mapping::ribbon_baseline(styled, color, member_record.as_ref());
+                    let fill_alpha = member_record
+                        .as_ref()
+                        .and_then(paint_mapping::record_fill_alpha)
+                        .or_else(|| paint_mapping::element_fill_alpha(styled));
+                    let stroke_alpha = member_record
+                        .as_ref()
+                        .and_then(paint_mapping::record_stroke_alpha)
+                        .or_else(|| paint_mapping::element_stroke_alpha(styled));
+                    let mapped = paint_mapping::evaluate_paint_mappings(
+                        styled,
+                        layer,
+                        layer_scales,
+                        first,
+                        &baseline,
+                        skips,
+                        fill_alpha,
+                        stroke_alpha,
+                    )?;
+                    if mapped.fill_mapped {
+                        base_fill = mapped
+                            .fill
+                            .as_ref()
+                            .map(|paint| resolve_paint(paint, &eff_tf, frame, theme))
+                            .transpose()?;
+                    }
+                    if mapped.stroke_mapped {
+                        let paint = mapped.stroke.expect("mapped stroke");
+                        let canonical = resolve_paint(&paint, &eff_tf, frame, theme)?;
+                        if let Some(st) = base_stroke.as_mut() {
+                            st.paint = canonical;
+                        } else {
+                            let stroke = Stroke::new(paint, 1.5)?;
+                            base_stroke = Some(resolve_stroke(&stroke, &eff_tf, frame, theme)?);
+                        }
+                    }
+                }
                 // A missing estimate opens a gap, even when the cells on both
                 // sides belong to the same group.
                 for rows in track
@@ -9965,6 +10138,9 @@ struct AuthoredLayerScaleContext<'a> {
     categorical_colors: Option<std::sync::Arc<CategoryColors>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     continuous_color_scale_resolved: bool,
+    paint_mappings:
+        Option<std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>>,
+    original_layer: Option<&'a AuthoredLayer>,
 }
 
 #[derive(Default)]
@@ -10052,6 +10228,14 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 scales.continuous_scale(layer_slot, crate::scales::ScaleChannel::PointColor)
             })
             .cloned();
+        let paint_mappings = scope_scales
+            .and_then(|scales| scales.paint_mappings(layer_slot))
+            .cloned();
+        let original_layer = source
+            .added_layers_spec()
+            .iter()
+            .find(|entry| entry.slot == slot)
+            .and_then(|entry| entry.as_authored());
         Self {
             guide_geometry: std::cell::RefCell::new(None),
             shared_size_domain,
@@ -10063,10 +10247,26 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             continuous_color_scale: mounted_color_scale
                 .or_else(|| layer.continuous_color_scale.clone())
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
+            paint_mappings,
+            original_layer,
             source,
             owner,
             lines,
         }
+    }
+
+    fn paint_mapping(
+        &self,
+        element: &crate::data::InstanceId,
+        target: crate::elements::AestheticProperty,
+    ) -> Option<&crate::orchestrator::paint_scales::PreparedPaintMapping> {
+        self.paint_mappings
+            .as_ref()
+            .and_then(|mappings| mappings.mapping(element, target))
+    }
+
+    fn original_layer(&self) -> Option<&'a AuthoredLayer> {
+        self.original_layer
     }
 }
 

@@ -201,6 +201,55 @@ pub(crate) fn extract_geometry_snapshot(
     Ok(None)
 }
 
+fn apply_paint_template_args(
+    py: Python<'_>,
+    mut element: Element,
+    roots: &mut CallbackRoots,
+    fill: Option<&Bound<'_, PyAny>>,
+    line_color: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Element> {
+    if let Some(value) = line_color {
+        if let Ok(expression) = value.extract::<PyRef<'_, mapping::PyMappingExpression>>() {
+            roots.extend(callbacks::clone_live_roots(py, &expression.roots)?);
+            element = element.line_color(expression.native.clone());
+        } else {
+            element = element.line_color(super::color_scales::extract_color_any(value)?);
+        }
+    }
+    if let Some(value) = fill {
+        if let Ok(expression) = value.extract::<PyRef<'_, mapping::PyMappingExpression>>() {
+            roots.extend(callbacks::clone_live_roots(py, &expression.roots)?);
+            element = element.fill(expression.native.clone());
+        } else {
+            element = element.fill(extract_fill_override(value)?);
+        }
+    }
+    Ok(element)
+}
+
+fn with_paint_template_args(
+    py: Python<'_>,
+    mut element: PyElement,
+    fill: Option<&Bound<'_, PyAny>>,
+    line_color: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyElement> {
+    if fill.is_none() && line_color.is_none() {
+        return Ok(element);
+    }
+    let native = element
+        .native
+        .take()
+        .ok_or_else(|| PyRuntimeError::new_err("element snapshot is no longer live"))?;
+    let mut roots = element.roots;
+    let updated = apply_paint_template_args(py, native, &mut roots, fill, line_color)?;
+    let (selected, _) = callbacks::ElementCallbacks::index(py, &roots)?.select(py, &updated)?;
+    Ok(PyElement {
+        native: Some(updated),
+        roots: selected,
+        layout_root: element.layout_root,
+    })
+}
+
 pub(crate) fn extract_fill_override(value: &Bound<'_, PyAny>) -> PyResult<StyleOverride<Paint>> {
     if value.is_none() {
         return Ok(StyleOverride::Inherited);
@@ -2932,11 +2981,11 @@ impl PyElement {
         let index = callbacks::ElementCallbacks::index(py, &self.roots)?;
         let result = native
             .get_mappings()
-            .iter()
+            .into_iter()
             .map(|mapping| {
                 let roots = index.mapping(py, mapping.expression())?;
                 Ok(mapping::PyElementMapping {
-                    native: mapping.clone(),
+                    native: mapping,
                     roots,
                 })
             })
@@ -2950,79 +2999,91 @@ impl PyElement {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (*, x=None, y=None))]
-    fn point(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
-        if let Some(el) = mapping::template(Element::point(), [x, y])? {
-            return Ok(el);
-        }
-        match (x, y) {
-            (None, None) => Ok(Self::plain(Element::point())),
-            (Some(xv), Some(yv)) => {
-                if (xv.is_instance_of::<PyInt>()
-                    || xv.is_instance_of::<PyFloat>()
-                    || xv.is_instance_of::<PyQuantity>())
-                    && !xv.is_instance_of::<PyBool>()
-                {
-                    let fx = coordinate(xv)?;
-                    let fy = coordinate(yv)?;
-                    Element::point_at(fx, fy)
-                        .map(Self::plain)
-                        .map_err(native_error)
-                } else {
-                    Element::points(extract_f64_vec(xv, "x")?, extract_f64_vec(yv, "y")?)
-                        .map(Self::plain)
-                        .map_err(native_error)
+    #[pyo3(signature = (*, x=None, y=None, line_color=None, fill=None))]
+    fn point(
+        py: Python<'_>,
+        x: Option<&Bound<'_, PyAny>>,
+        y: Option<&Bound<'_, PyAny>>,
+        line_color: Option<&Bound<'_, PyAny>>,
+        fill: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let element = if let Some(el) = mapping::template(Element::point(), [x, y])? {
+            el
+        } else {
+            match (x, y) {
+                (None, None) => Self::plain(Element::point()),
+                (Some(xv), Some(yv)) => {
+                    if (xv.is_instance_of::<PyInt>()
+                        || xv.is_instance_of::<PyFloat>()
+                        || xv.is_instance_of::<PyQuantity>())
+                        && !xv.is_instance_of::<PyBool>()
+                    {
+                        let fx = coordinate(xv)?;
+                        let fy = coordinate(yv)?;
+                        Element::point_at(fx, fy)
+                            .map(Self::plain)
+                            .map_err(native_error)?
+                    } else {
+                        Element::points(extract_f64_vec(xv, "x")?, extract_f64_vec(yv, "y")?)
+                            .map(Self::plain)
+                            .map_err(native_error)?
+                    }
                 }
+                _ => return Err(PyValueError::new_err(
+                    "Element.point requires both x and y, or neither for a layer-bound template",
+                )),
             }
-            _ => Err(PyValueError::new_err(
-                "Element.point requires both x and y, or neither for a layer-bound template",
-            )),
-        }
+        };
+        with_paint_template_args(py, element, fill, line_color)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (*, x=None, y=None, group=None))]
+    #[pyo3(signature = (*, x=None, y=None, group=None, line_color=None, fill=None))]
     fn line(
         py: Python<'_>,
         x: Option<&Bound<'_, PyAny>>,
         y: Option<&Bound<'_, PyAny>>,
         group: Option<&mapping::PyMappingExpression>,
+        line_color: Option<&Bound<'_, PyAny>>,
+        fill: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         use lichtung_plot::elements::LineGrouping;
         let template = mapping::template(Element::line(), [x, y])?;
-        if let Some(group) = group {
-            if template.is_none() && (x.is_some() || y.is_some()) {
-                return Err(PyTypeError::new_err(
-                    "cannot combine inline coordinates with a statistical group",
-                ));
-            }
-            let mut element = template.unwrap_or_else(|| Self::plain(Element::line()));
-            element
-                .roots
-                .extend(callbacks::clone_live_roots(py, &group.roots)?);
-            element.native = Some(
+        let element =
+            if let Some(group) = group {
+                if template.is_none() && (x.is_some() || y.is_some()) {
+                    return Err(PyTypeError::new_err(
+                        "cannot combine inline coordinates with a statistical group",
+                    ));
+                }
+                let mut element = template.unwrap_or_else(|| Self::plain(Element::line()));
                 element
-                    .native
-                    .take()
-                    .expect("new line template")
-                    .group(group.native.clone()),
-            );
-            return Ok(element);
-        }
-        if let Some(el) = template {
-            return Ok(el);
-        }
-        match (x, y) {
-            (None, None) => Ok(Self::plain(Element::line())),
-            (Some(xv), Some(yv)) => {
-                Element::line_xy(extract_f64_vec(xv, "x")?, extract_f64_vec(yv, "y")?)
-                    .map(Self::plain)
-                    .map_err(native_error)
-            }
-            _ => Err(PyValueError::new_err(
-                "Element.line requires both x and y, or neither for a layer-bound template",
-            )),
-        }
+                    .roots
+                    .extend(callbacks::clone_live_roots(py, &group.roots)?);
+                element.native = Some(
+                    element
+                        .native
+                        .take()
+                        .expect("new line template")
+                        .group(group.native.clone()),
+                );
+                element
+            } else if let Some(el) = template {
+                el
+            } else {
+                match (x, y) {
+                    (None, None) => Self::plain(Element::line()),
+                    (Some(xv), Some(yv)) => {
+                        Element::line_xy(extract_f64_vec(xv, "x")?, extract_f64_vec(yv, "y")?)
+                            .map(Self::plain)
+                            .map_err(native_error)?
+                    }
+                    _ => return Err(PyValueError::new_err(
+                        "Element.line requires both x and y, or neither for a layer-bound template",
+                    )),
+                }
+            };
+        with_paint_template_args(py, element, fill, line_color)
     }
 
     #[staticmethod]
@@ -3253,28 +3314,35 @@ impl PyElement {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (*, x=None, lower=None, upper=None))]
+    #[pyo3(signature = (*, x=None, lower=None, upper=None, line_color=None, fill=None))]
     fn ribbon(
+        py: Python<'_>,
         x: Option<&Bound<'_, PyAny>>,
         lower: Option<&Bound<'_, PyAny>>,
         upper: Option<&Bound<'_, PyAny>>,
+        line_color: Option<&Bound<'_, PyAny>>,
+        fill: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        if let Some(el) = mapping::template(Element::ribbon_template(), [x, lower, upper])? {
-            return Ok(el);
-        }
-        match (x, lower, upper) {
-            (None, None, None) => Ok(Self::plain(Element::ribbon_template())),
-            (Some(xv), Some(lo), Some(hi)) => Element::ribbon_xy(
-                extract_f64_vec(xv, "x")?,
-                extract_f64_vec(lo, "lower")?,
-                extract_f64_vec(hi, "upper")?,
-            )
-            .map(Self::plain)
-            .map_err(native_error),
-            _ => Err(PyValueError::new_err(
-                "Element.ribbon requires x, lower, and upper together, or none for a layer-bound template",
-            )),
-        }
+        let element = if let Some(el) =
+            mapping::template(Element::ribbon_template(), [x, lower, upper])?
+        {
+            el
+        } else {
+            match (x, lower, upper) {
+                (None, None, None) => Self::plain(Element::ribbon_template()),
+                (Some(xv), Some(lo), Some(hi)) => Element::ribbon_xy(
+                    extract_f64_vec(xv, "x")?,
+                    extract_f64_vec(lo, "lower")?,
+                    extract_f64_vec(hi, "upper")?,
+                )
+                .map(Self::plain)
+                .map_err(native_error)?,
+                _ => return Err(PyValueError::new_err(
+                    "Element.ribbon requires x, lower, and upper together, or none for a layer-bound template",
+                )),
+            }
+        };
+        with_paint_template_args(py, element, fill, line_color)
     }
 
     #[staticmethod]
@@ -3593,12 +3661,71 @@ impl PyElement {
     }
 
     fn fill(&self, py: Python<'_>, fill: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots, layout_root) = self.snapshot_owned(py)?;
-        Ok(Self::from_parts_with_layout(
-            native.fill(extract_fill_override(fill)?),
-            roots,
-            layout_root,
-        ))
+        let (native, mut roots, layout_root) = self.snapshot_owned(py)?;
+        if let Ok(expression) = fill.extract::<PyRef<'_, mapping::PyMappingExpression>>() {
+            roots.extend(callbacks::clone_live_roots(py, &expression.roots)?);
+            let updated = native.fill(expression.native.clone());
+            let (selected, _) =
+                callbacks::ElementCallbacks::index(py, &roots)?.select(py, &updated)?;
+            Ok(Self::from_parts_with_layout(updated, selected, layout_root))
+        } else {
+            Ok(Self::from_parts_with_layout(
+                native.fill(extract_fill_override(fill)?),
+                roots,
+                layout_root,
+            ))
+        }
+    }
+
+    fn line_color(&self, py: Python<'_>, color: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, mut roots, layout_root) = self.snapshot_owned(py)?;
+        if let Ok(expression) = color.extract::<PyRef<'_, mapping::PyMappingExpression>>() {
+            roots.extend(callbacks::clone_live_roots(py, &expression.roots)?);
+            let updated = native.line_color(expression.native.clone());
+            let (selected, _) =
+                callbacks::ElementCallbacks::index(py, &roots)?.select(py, &updated)?;
+            Ok(Self::from_parts_with_layout(updated, selected, layout_root))
+        } else {
+            Ok(Self::from_parts_with_layout(
+                native.line_color(super::color_scales::extract_color_any(color)?),
+                roots,
+                layout_root,
+            ))
+        }
+    }
+
+    fn fill_color(&self, py: Python<'_>, color: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, mut roots, layout_root) = self.snapshot_owned(py)?;
+        if let Ok(expression) = color.extract::<PyRef<'_, mapping::PyMappingExpression>>() {
+            roots.extend(callbacks::clone_live_roots(py, &expression.roots)?);
+            let updated = native.fill_color(expression.native.clone());
+            let (selected, _) =
+                callbacks::ElementCallbacks::index(py, &roots)?.select(py, &updated)?;
+            Ok(Self::from_parts_with_layout(updated, selected, layout_root))
+        } else {
+            Ok(Self::from_parts_with_layout(
+                native.fill_color(super::color_scales::extract_color_any(color)?),
+                roots,
+                layout_root,
+            ))
+        }
+    }
+
+    fn point_color(&self, py: Python<'_>, color: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, mut roots, layout_root) = self.snapshot_owned(py)?;
+        if let Ok(expression) = color.extract::<PyRef<'_, mapping::PyMappingExpression>>() {
+            roots.extend(callbacks::clone_live_roots(py, &expression.roots)?);
+            let updated = native.point_color(expression.native.clone());
+            let (selected, _) =
+                callbacks::ElementCallbacks::index(py, &roots)?.select(py, &updated)?;
+            Ok(Self::from_parts_with_layout(updated, selected, layout_root))
+        } else {
+            Ok(Self::from_parts_with_layout(
+                native.point_color(super::color_scales::extract_color_any(color)?),
+                roots,
+                layout_root,
+            ))
+        }
     }
 
     fn fill_rule(&self, py: Python<'_>, rule: &str) -> PyResult<Self> {

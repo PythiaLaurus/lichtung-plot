@@ -86,16 +86,20 @@ pub(super) fn edited<'a>(
     meta: Option<&ScatterPointMeta>,
     theme: &ResolvedTheme,
     color: crate::Color,
-) -> Cow<'a, Element> {
+) -> (
+    Cow<'a, Element>,
+    Option<crate::elements::model::LocalEditRecord>,
+) {
     use crate::elements::model::OverrideKey;
     let (Some(layer), Some(ctx), Some(meta)) = (layer, ctx, meta) else {
-        return Cow::Borrowed(el);
+        return (Cow::Borrowed(el), None);
     };
     let members = &ctx.lines.members;
     if members.member_overrides.is_empty() {
-        return Cow::Borrowed(el);
+        return (Cow::Borrowed(el), None);
     }
     let mut result = Cow::Borrowed(el);
+    let mut merged_record: Option<crate::elements::model::LocalEditRecord> = None;
     for selection in [
         meta.group_key.clone().map(ElementSelection::Group),
         meta.member_key.clone().map(ElementSelection::Member),
@@ -117,9 +121,13 @@ pub(super) fn edited<'a>(
                             crate::style::StyleOverride::Set(crate::style::Paint::Solid(color));
                     }
                     apply_authored_record(styled, record, theme);
+                    super::paint_mapping::remove_overridden_mappings(styled, record);
+                    merged_record
+                        .get_or_insert_with(Default::default)
+                        .merge_from(record);
                 }
             }
         }
     }
-    result
+    (result, merged_record)
 }

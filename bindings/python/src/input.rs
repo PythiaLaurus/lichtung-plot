@@ -61,7 +61,7 @@ pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
     LinePointLayerArgs,
 };
-pub(crate) use selectors::register;
+pub(crate) use selectors::{mapping_start, register};
 pub(crate) use significance::{
     significance_attached, significance_pairwise, AttachedArgs, PairwiseArgs, ResultMarksArgs,
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,

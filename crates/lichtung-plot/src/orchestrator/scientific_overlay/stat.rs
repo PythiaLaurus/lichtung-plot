@@ -9,7 +9,7 @@ use crate::{
 };
 
 pub(crate) struct PreparedStat {
-    pub(super) views: Vec<AuthoredLayer>,
+    pub(crate) views: Vec<AuthoredLayer>,
     pub(super) owner: crate::elements::ElementRef,
     pub(super) results: Vec<StatResult>,
     size_guides: Vec<usize>,
@@ -298,10 +298,9 @@ fn project(tables: PanelTables<'_>, computed: &[Vec<Computed>]) -> Result<Prepar
             .get(start)
             .is_some_and(|view| view.point_size.is_some())
         {
-            let mapping = element
-                .get_mappings()
-                .iter()
-                .find(|m| m.target() == crate::data::DataRole::PointSize);
+            let mapping = element.mappings.iter().find(|m| {
+                m.target() == crate::elements::MappingTarget::Data(crate::data::DataRole::PointSize)
+            });
             if !mappings.contains(&mapping) {
                 reserve_source(&mut size_guides, 1)?;
                 reserve_source(&mut mappings, 1)?;

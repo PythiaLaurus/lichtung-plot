@@ -1,14 +1,16 @@
 //! Full recipes retain the producer, output family and scale of each selection.
 
 use super::{
-    array_items, decode_size_scale, encode_size_scale, grammar, invalid, size_scale_schema,
+    array_items, decode_size_scale, encode_size_scale, grammar, invalid, num, size_scale_schema,
     str_field, table, Array, Element, InlineTable, Item, Result, Schema, Value,
 };
 use crate::{
     data::DataRole,
-    elements::LineGrouping,
+    elements::{AestheticProperty, LineGrouping, MappingTarget},
     stats::{CountPointsField, IntervalField, Stat, StatField, SummaryField},
 };
+
+pub(crate) use expression::{decode_expression, expression_like, expression_schema};
 
 mod bin;
 mod density;
@@ -248,21 +250,43 @@ fn selection(field: &StatField, kind: &str) -> Result<InlineTable> {
     Ok(selection)
 }
 
-pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Result<()> {
+pub(super) fn capture(element: &Element, stat: Option<&Stat>, encoded: &mut Value) -> Result<()> {
+    let producer = stat
+        .map(|stat| {
+            stat.builtin_name()
+                .ok_or_else(|| invalid("non-portable statistical producer"))
+        })
+        .transpose()?;
     let mut mappings = Array::new();
-    for mapping in element.get_mappings() {
-        let kind = stat
-            .builtin_name()
-            .ok_or_else(|| invalid("non-portable statistical producer"))?;
-        let mut t = InlineTable::new();
-        t.insert("target", Value::from(mapping.target().as_str()));
-        for (key, value) in &expression::encode(mapping.expression(), kind)? {
-            t.insert(key, value.clone());
+    for mapping in &element.mappings {
+        match mapping.target() {
+            MappingTarget::Property(property) => {
+                let key = match property {
+                    AestheticProperty::StrokePaint => "line_color",
+                    AestheticProperty::FillPaint if mapping.is_color_only() => "fill_color",
+                    AestheticProperty::FillPaint => "fill",
+                    AestheticProperty::PointColor => "point_color",
+                    _ => return Err(invalid("incompatible mapped visual property")),
+                };
+                let expression = expression::encode_expression(mapping.expression(), producer)?;
+                encoded
+                    .as_inline_table_mut()
+                    .ok_or_else(|| invalid("expected element table"))?
+                    .insert(key, Value::from(expression));
+            }
+            MappingTarget::Data(target) => {
+                let mut t = InlineTable::new();
+                t.insert("target", Value::from(target.as_str()));
+                let expression = expression::encode_expression(mapping.expression(), producer)?;
+                for (key, value) in expression {
+                    t.insert(&key, value);
+                }
+                if let Some(scale) = mapping.size_scale() {
+                    t.insert("scale", encode_size_scale(scale)?);
+                }
+                mappings.push(Value::from(t));
+            }
         }
-        if let Some(scale) = mapping.size_scale() {
-            t.insert("scale", encode_size_scale(scale)?);
-        }
-        mappings.push(Value::from(t));
     }
     if !mappings.is_empty() {
         encoded
@@ -325,28 +349,28 @@ fn output(item: &Item, producer: &str) -> Result<StatField> {
     }
 }
 
-pub(super) fn apply(mut element: Element, item: &Item, producer: &str) -> Result<Element> {
+pub(super) fn apply(mut element: Element, item: &Item, producer: Option<&str>) -> Result<Element> {
     for entry in array_items(item)? {
-        let expr = expression::decode(entry, producer)?;
         let fields = entry.as_table_like().expect("validated mapping table");
         let target = str_field(fields, "target")?;
         if element
-            .get_mappings()
+            .mappings
             .iter()
             .any(|m| m.target().as_str() == target)
         {
             return Err(invalid(format!("duplicate mapping for {target}")));
         }
+        let expr = expression::decode_mapping(entry, producer)?;
         element = match (target, fields.get("scale")) {
             ("x", None) => element.x(expr),
             ("y", None) => element.y(expr),
             ("group", None) => element.group(expr),
             ("lower", None) => element.lower(expr),
             ("upper", None) => element.upper(expr),
-            ("x0", None) => element.map_role(DataRole::X0, expr, None),
-            ("y0", None) => element.map_role(DataRole::Y0, expr, None),
-            ("x1", None) => element.map_role(DataRole::X1, expr, None),
-            ("y1", None) => element.map_role(DataRole::Y1, expr, None),
+            ("x0", None) => element.map_data_role(DataRole::X0, expr),
+            ("y0", None) => element.map_data_role(DataRole::Y0, expr),
+            ("x1", None) => element.map_data_role(DataRole::X1, expr),
+            ("y1", None) => element.map_data_role(DataRole::Y1, expr),
             ("point_size", Some(scale)) => element.point_size(expr, decode_size_scale(scale)?),
             _ => {
                 return Err(invalid(format!(

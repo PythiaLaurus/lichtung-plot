@@ -163,6 +163,19 @@ impl From<WaterfallField> for StatField {
 }
 
 impl StatField {
+    pub(crate) fn is_hue(&self) -> bool {
+        matches!(
+            self,
+            Self::Summary(SummaryField::Hue)
+                | Self::Interval(IntervalField::Hue)
+                | Self::CountPoints(CountPointsField::Hue)
+                | Self::Percentile(PercentileField::Hue)
+                | Self::Density(DensityField::Hue)
+                | Self::Bin(BinField::Hue)
+                | Self::Original(DataRole::Hue)
+        )
+    }
+
     /// Field spelling within its own scientific family.
     pub fn name(&self) -> &str {
         match self {
