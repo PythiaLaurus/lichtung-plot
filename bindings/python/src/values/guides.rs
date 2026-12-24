@@ -21,13 +21,10 @@ use super::{
     data::{capture_key, enum_member, key_object},
     elements::{extract_line_pattern, extract_point_shape},
     is_omitted, map_ordered_sequence,
-    numeric::{
-        coords::{extract_scale_channel, PyAxisRef},
-        PyNumericFormat,
-    },
+    numeric::coords::{extract_scale_channel, PyAxisRef},
     omitted, ordered_sequence, text_value,
     theme::{PyOutlineTheme, PyPointOutlineTheme, PyQualitativePalette},
-    PyAlphaMapping, PyColor, PyColorDomain, PyContinuousColorScale, PyText,
+    PyAlphaMapping, PyColor, PyContinuousColorScale, PyText,
 };
 use crate::callbacks::{self, CallbackRoots, PyNumericOperand};
 use crate::{input::numeric_argument, native_error};
@@ -1614,17 +1611,18 @@ impl PyLegendSymbol {
 #[pymethods]
 impl PyLegendSymbol {
     /// A marker with an integral CSS-pixel radius. Pass outline=None to disable the theme outline.
+    /// `color` accepts `Color`, `OpaqueColor`, hex `#RRGGBB[AA]`, or namespaced color string (`css:`, `xkcd:`, `crayon:`).
     #[staticmethod]
     #[pyo3(signature = (color=None, *, shape=None, radius=None, outline=omitted()),
         text_signature = "(color=None, *, shape=None, radius=None, outline=...)")]
     fn point(
         py: Python<'_>,
-        color: Option<&PyColor>,
+        color: Option<&Bound<'_, PyAny>>,
         shape: Option<&Bound<'_, PyAny>>,
         #[pyo3(from_py_with = numeric_argument)] radius: Option<u32>,
         outline: Py<PyAny>,
     ) -> PyResult<Self> {
-        let mut native = LegendSymbol::point(color.map(|c| c.native));
+        let mut native = LegendSymbol::point(color.map(extract_color_any).transpose()?);
         if let Some(shape) = shape {
             native = native
                 .shape(extract_point_shape(shape)?)
@@ -1646,14 +1644,15 @@ impl PyLegendSymbol {
     }
 
     /// A series stroke with optional CSS-pixel width and native dash pattern.
+    /// `color` accepts `Color`, `OpaqueColor`, hex `#RRGGBB[AA]`, or namespaced color string (`css:`, `xkcd:`, `crayon:`).
     #[staticmethod]
     #[pyo3(signature = (color=None, *, width=None, pattern=None))]
     fn line(
-        color: Option<&PyColor>,
+        color: Option<&Bound<'_, PyAny>>,
         #[pyo3(from_py_with = numeric_argument)] width: Option<f32>,
         pattern: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let mut native = LegendSymbol::line(color.map(|c| c.native));
+        let mut native = LegendSymbol::line(color.map(extract_color_any).transpose()?);
         if let Some(width) = width {
             native = native.width(width).map_err(native_error)?;
         }
@@ -1666,11 +1665,16 @@ impl PyLegendSymbol {
     }
 
     /// A literal swatch or the theme's bar body. Pass outline=None to disable its outline.
+    /// `color` accepts `Color`, `OpaqueColor`, hex `#RRGGBB[AA]`, or namespaced color string (`css:`, `xkcd:`, `crayon:`).
     #[staticmethod]
     #[pyo3(signature = (color=None, *, outline=omitted()),
         text_signature = "(color=None, *, outline=...)")]
-    fn fill(py: Python<'_>, color: Option<&PyColor>, outline: Py<PyAny>) -> PyResult<Self> {
-        let mut native = LegendSymbol::fill(color.map(|c| c.native));
+    fn fill(
+        py: Python<'_>,
+        color: Option<&Bound<'_, PyAny>>,
+        outline: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let mut native = LegendSymbol::fill(color.map(extract_color_any).transpose()?);
         let outline = &outline.into_bound(py);
         if !is_omitted(outline) {
             let style = outline
@@ -1953,19 +1957,24 @@ impl PyLegendGroup {
         Self::new(native, title, Vec::new())
     }
 
-    /// Explain a continuous scale, optionally supplying its exact domain.
+    /// Explain a continuous scale, optionally supplying its exact domain and numeric format.
+    ///
+    /// `domain` accepts `ColorDomain`, a `(minimum, maximum)` 2-tuple of `float | Quantity`, or `None`.
+    /// `format` accepts `NumericFormat`, a format specifier `str` (parsed via `NumericFormat.from_specifier(...)`), or `None`.
     #[staticmethod]
     #[pyo3(signature = (scale, *, domain=None, title=None, format=None, orientation="vertical"))]
     fn colorbar(
         py: Python<'_>,
         scale: &PyContinuousColorScale,
-        domain: Option<&PyColorDomain>,
+        domain: Option<&Bound<'_, PyAny>>,
         title: Option<&Bound<'_, PyAny>>,
-        format: Option<&PyNumericFormat>,
+        format: Option<&Bound<'_, PyAny>>,
         orientation: &str,
     ) -> PyResult<Self> {
         let orientation = guide_orientation(orientation)?;
-        let requested = domain.map(|domain| domain.native.clone());
+        let requested = domain
+            .map(super::policy::extract_color_domain)
+            .transpose()?;
         let (scale, mut roots) = scale.snapshot(py)?;
         let scale = if let Some(domain) = requested {
             if let Some(existing) = scale.get_domain() {
@@ -1996,7 +2005,7 @@ impl PyLegendGroup {
             .map_err(crate::native_error)?
             .orientation(orientation);
         if let Some(format) = format {
-            let (policy, callbacks) = format.snapshot(py)?;
+            let (policy, callbacks) = super::numeric::extract_numeric_format(py, format)?;
             native = native.format(policy);
             roots
                 .try_reserve(callbacks.len())
@@ -2007,6 +2016,8 @@ impl PyLegendGroup {
     }
 
     /// Explain an explicit alpha mapping using a native legend symbol.
+    ///
+    /// `format` accepts `NumericFormat`, a format specifier `str` (parsed via `NumericFormat.from_specifier(...)`), or `None`.
     #[staticmethod]
     #[pyo3(signature = (mapping, symbol, *, component=None, title=None, examples=None, format=None))]
     fn alpha(
@@ -2016,7 +2027,7 @@ impl PyLegendGroup {
         component: Option<&Bound<'_, PyAny>>,
         title: Option<&Bound<'_, PyAny>>,
         examples: Option<&Bound<'_, PyAny>>,
-        format: Option<&PyNumericFormat>,
+        format: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let (symbol, mut roots) = symbol.snapshot(py)?;
         let mut native =
@@ -2032,7 +2043,7 @@ impl PyLegendGroup {
             native = native.examples(samples).map_err(crate::native_error)?;
         }
         if let Some(format) = format {
-            let (policy, callbacks) = format.snapshot(py)?;
+            let (policy, callbacks) = super::numeric::extract_numeric_format(py, format)?;
             native = native.format(policy);
             roots
                 .try_reserve(callbacks.len())

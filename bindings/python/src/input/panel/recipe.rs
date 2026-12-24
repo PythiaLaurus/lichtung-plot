@@ -52,7 +52,8 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Vec<Selecte
                     Source::Pandas(table) => {
                         crate::values::data::capture_key(&table.keys[index])? == *query
                     }
-                    Source::Polars { names, .. } => {
+                    Source::Polars { names, .. }
+                    | Source::External(crate::input::external::Table { names, .. }) => {
                         matches!(query, RawKey::String(key) if key == &names[index])
                     }
                     Source::Numpy { .. } => false,
@@ -290,6 +291,7 @@ pub(super) fn plan<'a>(
         let temporal = req.temporal_type().is_some();
         let kind = match req.value_type() {
             Type::NumericVariables => Type::Numeric,
+            Type::Frequency => Type::RecordId,
             Type::Key if !temporal => Type::Category,
             kind => kind,
         };

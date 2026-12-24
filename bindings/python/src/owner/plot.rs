@@ -37,12 +37,14 @@ use crate::values::numeric::{
 };
 use crate::values::object_model::PyDrawnElement;
 use crate::values::text_owners::PyTextPanel;
+use crate::values::units::{extract_target, extract_unit, PyEquivalency, PyUnit, PyUnitTarget};
 use crate::values::{
-    self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
-    PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend, PyLegendEntry, PyLegendGroup,
-    PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle, PyText, PyTextLayout, PyTheme,
-    TextIntent,
+    self, PyAlphaEncoding, PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend,
+    PyLegendEntry, PyLegendGroup, PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle,
+    PyText, PyTextLayout, PyTheme, TextIntent,
 };
+
+type PhysicalLimits = ((f64, Option<PyUnit>), (f64, Option<PyUnit>));
 
 mod matrix;
 pub(super) use matrix::MatrixRoots;
@@ -193,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath,
+            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -354,18 +356,27 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Density, Line, Trajectory, LinePath,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Density, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+    };
+    (IntervalArms, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
+    };
+    (DistributionSamples, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [Histogram, Density, Ecdf], $config => $body)
+    };
+    (SampleWeights, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [Bar, HorizontalBar, SummaryLine], $config => $body)
     };
     (Series, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud], $config => $body)
+        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval,
-            Line, Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
+            Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
@@ -380,17 +391,17 @@ macro_rules! prepare_capability {
             Boxplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Trajectory, LinePath,
+        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Qq, PointInterval, Line, Trajectory,
-            LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
+            LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Line, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall], $config => $body)
     };
@@ -406,6 +417,38 @@ macro_rules! prepare_owner_input {
     ($capability:ident, $slf:ident, $prepare:expr) => {
         Self::prepare_input($slf, $prepare)
     };
+}
+
+macro_rules! kde_kinds {
+    ($dispatch:ident, $native:expr, $plot:ident => $body:expr) => {
+        $dispatch!($native, [Density, Histogram, Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix], $plot => $body)
+    };
+}
+
+macro_rules! read_kde {
+    ($native:expr, [$($kind:ident),+], $plot:ident => $body:expr) => {
+        match $native {
+            $(NativePlot::$kind(config) => {
+                let $plot = &config.native;
+                $body
+            }),+,
+            _ => return Err(PyTypeError::new_err("plot has no native kernel density estimator")),
+        }
+    };
+}
+
+macro_rules! matrix_measurement {
+    ($owner:expr, $variable:expr, $getter:ident, $convert:expr) => {{
+        let key = values::data::capture_key($variable)?;
+        let native = native_snapshot($owner.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Matrix(config) => config.native.$getter(key),
+            NativePlot::MappedMatrix(config) => config.native.$getter(key),
+            _ => return Err(PyTypeError::new_err("expected a Matrix plot")),
+        }
+        .map_err(crate::native_error)?
+        .map($convert)
+    }};
 }
 
 // Compile-time method plumbing only. Signatures and exact Args fields remain
@@ -441,7 +484,7 @@ macro_rules! owner_api {
                     ) -> PyResult<Self> {
                         let default_theme = PyTheme::capture_default($first.py())?;
                         let prepared = input::$constructor(data, input::$args { $($field),* })?;
-                        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::$kind), default_theme))
+                        Ok(Self::from_initial(prepared,NativePlot::$kind,default_theme))
                     }
                 )*
                 $(
@@ -789,6 +832,23 @@ impl PyPlotOwner {
             )?;
         }
         super::faceted::restore_panel(py, plot, roots, input::InputRoots::default())
+    }
+
+    fn from_initial<K: kind::Marker>(
+        initial: impl Into<input::InitialPlot<K>>,
+        wrap: fn(input::Config<K>) -> NativePlot,
+        default_theme: Option<core::Theme>,
+    ) -> Self {
+        let initial = initial.into();
+        let mut owner =
+            Self::from_prepared(PreparedPlot::new(initial.prepared, wrap), default_theme);
+        owner
+            .roots
+            .replace(CallbackSlot::SampleSummary, initial.summary);
+        owner
+            .roots
+            .replace(CallbackSlot::SampleInterval, initial.interval);
+        owner
     }
 
     fn from_prepared(prepared: PreparedPlot, default_theme: Option<core::Theme>) -> Self {
@@ -1440,6 +1500,26 @@ owner_api! {
             value: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
             group: Option<&Bound<'_, PyAny>>,
         ) => Density, DensityArgs { value, hue, group };
+        #[pyo3(signature = (data=None, *, x, density, hue=None, group=None))]
+        fn density_curve(
+            x: &Bound<'_, PyAny>, density: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => Density, DensityCurveArgs { x, density, hue, group };
+        #[pyo3(signature = (data=None, *, samples, hue=None, group=None))]
+        fn ecdf(
+            samples: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
+            group: Option<&Bound<'_, PyAny>>,
+        ) => Ecdf, EcdfArgs { samples, hue, group };
+        #[pyo3(signature = (data=None, *, x, value, series, series_keys, thickness))]
+        fn stackplot(
+            x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,
+            series_keys: &Bound<'_, PyAny>, thickness: &Bound<'_, PyAny>,
+        ) => Stackplot, StackplotArgs { x, value, series, series_keys, thickness };
+        #[pyo3(signature = (data=None, *, x, value, hue=None, group=None))]
+        fn summary_line(
+            x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => SummaryLine, SummaryLineArgs { x, value, hue, group };
         #[pyo3(signature = (data=None, *, value))]
         fn qq(value: &Bound<'_, PyAny>) => Qq, QqArgs { value };
         #[pyo3(signature = (data=None, *, category, estimate, lower, upper))]
@@ -1465,6 +1545,11 @@ owner_api! {
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, group: Option<&Bound<'_, PyAny>>,
             hue: Option<&Bound<'_, PyAny>>,
         ) => LinePath, LinePathArgs { x, y, group, hue };
+        #[pyo3(signature = (data=None, *, position, value, hue=None, group=None))]
+        fn stem(
+            position: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => Stem, StemArgs { position, value, hue, group };
         #[pyo3(signature = (data=None, *, condition, estimate, group, lower, upper, hue=None))]
         fn interaction(
             condition: &Bound<'_, PyAny>, estimate: &Bound<'_, PyAny>,
@@ -1486,26 +1571,65 @@ owner_api! {
             grid: &Bound<'_, PyAny>, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
             fill: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
         ) => Heatmap, HeatmapArgs { grid, x, y, fill, unset };
-        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper,
-            error_bar, series=None, unset))]
+        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
+            error_bar, statistic, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate Bar alternatives")]
         fn bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
-            upper: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
-            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
-        ) => Bar, BarArgs { category, samples, estimate, lower, upper, error_bar, series, unset };
-        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper,
-            error_bar, series=None, unset))]
+            upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
+            statistic: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
+            unset: &Bound<'_, PyAny>,
+        ) => Bar, BarArgs { category, samples, estimate, lower, upper, interval, error_bar, statistic, series, unset };
+        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
+            error_bar, statistic, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate HorizontalBar alternatives")]
         fn horizontal_bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
-            upper: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
-            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+            upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
+            statistic: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
+            unset: &Bound<'_, PyAny>,
         ) => HorizontalBar, HorizontalBarArgs {
-            category, samples, estimate, lower, upper, error_bar, series, unset
+            category, samples, estimate, lower, upper, interval, error_bar, statistic, series, unset
         };
+        #[pyo3(signature = (data=None, *, category, height, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete height-bar alternatives")]
+        fn bar_heights(
+            category: &Bound<'_, PyAny>, height: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => Bar, BarHeightsArgs { category, height, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, category, start, end, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete span-bar alternatives")]
+        fn bar_spans(
+            category: &Bound<'_, PyAny>, start: &Bound<'_, PyAny>, end: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => Bar, BarSpansArgs { category, start, end, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, category, height, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete horizontal height-bar alternatives")]
+        fn horizontal_bar_heights(
+            category: &Bound<'_, PyAny>, height: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => HorizontalBar, BarHeightsArgs { category, height, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, category, start, end, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete horizontal span-bar alternatives")]
+        fn horizontal_bar_spans(
+            category: &Bound<'_, PyAny>, start: &Bound<'_, PyAny>, end: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => HorizontalBar, BarSpansArgs { category, start, end, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, categories, series_keys, values, estimates=false, unset))]
+        fn bar_matrix(
+            categories: &Bound<'_, PyAny>, series_keys: &Bound<'_, PyAny>,
+            values: &Bound<'_, PyAny>, estimates: bool, unset: &Bound<'_, PyAny>,
+        ) => Bar, BarMatrixArgs { categories, series_keys, values, estimates, unset };
         #[pyo3(signature = (data=None, *, category, value, series))]
         fn stacked_bar(
             category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,
@@ -1528,6 +1652,11 @@ owner_api! {
             series: Option<&Bound<'_, PyAny>>, by_column_name: bool,
             numeric_only: bool, unset: &Bound<'_, PyAny>,
         ) => Violin, ViolinArgs { category, value, series, by_column_name, numeric_only, unset };
+        #[pyo3(signature = (data=None, *, category, coordinate, density, series=None))]
+        fn violin_curves_data(
+            category: &Bound<'_, PyAny>, coordinate: &Bound<'_, PyAny>,
+            density: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
+        ) => Violin, ViolinCurvesArgs { category, coordinate, density, series };
         #[pyo3(signature = (data=None, *, x, y))]
         fn regression(
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
@@ -1548,10 +1677,15 @@ owner_api! {
         fn beeswarm(
             category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, color: Option<&Bound<'_, PyAny>>,
         ) => Beeswarm, BeeswarmArgs { category, value, color };
-        #[pyo3(signature = (data=None, *, category, delta, base))]
+        #[pyo3(signature = (data=None, *, category, delta=None, value=None, measure=None, series=None, base=None))]
         fn waterfall(
-            category: &Bound<'_, PyAny>, delta: &Bound<'_, PyAny>, base: &Bound<'_, PyAny>,
-        ) => Waterfall, WaterfallArgs { category, delta, base };
+            category: &Bound<'_, PyAny>,
+            delta: Option<&Bound<'_, PyAny>>,
+            value: Option<&Bound<'_, PyAny>>,
+            measure: Option<&Bound<'_, PyAny>>,
+            series: Option<&Bound<'_, PyAny>>,
+            base: Option<&Bound<'_, PyAny>>,
+        ) => Waterfall, WaterfallArgs { category, delta, value, measure, series, base };
     }
     inputs (slf, native, config, roots) {
         fn hue_cells(values: &Bound<'_, PyAny>): Hue => input::hue_cells(config, roots, values);
@@ -1570,7 +1704,20 @@ owner_api! {
         fn x_labels(labels: &Bound<'_, PyAny>): Heatmap => input::x_labels(config, roots, labels);
         fn y_labels(labels: &Bound<'_, PyAny>): Heatmap => input::y_labels(config, roots, labels);
 
+        fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
+            input::panel::interval_selection(config, roots, rule, value, by_series, drawn);
+        fn distribution_weights(values: &Bound<'_, PyAny>): DistributionSamples =>
+            input::panel::distribution_weights(config,roots,values);
+        fn sample_weights(values: &Bound<'_, PyAny>, kind: &str): SampleWeights =>
+            input::panel::sample_weights(config,roots,values,kind,|plot,binding| match binding{
+                Some((values,kind))=>plot.weights(values,kind),
+                None=>plot.clear_weights(),
+            });
+        fn summary_sampling_units(values: &Bound<'_, PyAny>): SummaryLine =>
+            input::panel::summary_sampling_units(config, roots, values);
         fn highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::highlight_cells(config, roots, values);
+        fn display_mask(values: &Bound<'_, PyAny>): Heatmap => input::display_mask(config, roots, values);
+        fn annotation_values(values: &Bound<'_, PyAny>): Heatmap => input::annotation_values(config, roots, values);
 
         fn labels_at(
             values: &Bound<'_, PyAny>, layout: &Bound<'_, PyAny>, color: &Bound<'_, PyAny>,
@@ -2237,7 +2384,9 @@ owner_api! {
         show_markers: Markers;
         x_reversed: NumericX;
         y_reversed: NumericY;
-        connectors: Interaction;
+        connectors: Connectors;
+        terminal_total: Waterfall;
+        direction_cues: Waterfall;
         annotations: Heatmap;
         estimate_labels: Coefficient;
     }
@@ -2656,6 +2805,8 @@ owner_api! {
         clear_minor_format=false,
         title=None,
         visible=None,
+        unit=None, target_unit=None, equivalency=None,
+        clear_units=(false, false),
         result_unit=None,
         clear_result_unit=false,
     ))]
@@ -2682,7 +2833,11 @@ owner_api! {
         clear_minor_format: bool,
         title: Option<&Bound<'_, PyAny>>,
         visible: Option<bool>,
-        result_unit: Option<String>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&crate::values::units::PyEquivalency>,
+        clear_units: (bool, bool),
+        result_unit: Option<&Bound<'_, PyAny>>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
         // Target iteration and numeric conversions may edit this same plot.
@@ -2726,6 +2881,7 @@ owner_api! {
             clear_minor_format,
             title,
             visible,
+            unit, target_unit, equivalency, clear_units,
             result_unit,
             clear_result_unit,
         )?;
@@ -2779,20 +2935,14 @@ owner_api! {
     #[pyo3(signature = (format, *, target, variable=None, owner=None))]
     fn numeric_format(
         slf: &Bound<'_, Self>,
-        format: Option<PyRef<'_, PyNumericFormat>>,
+        format: Option<&Bound<'_, PyAny>>,
         target: &str,
         variable: Option<&Bound<'_, PyAny>>,
         owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let (format, roots) = values::numeric::extract_optional_numeric_format(slf.py(), format)?;
         Self::update_callback(slf, move |native| {
             let (target, slot) = numeric_target(target, variable, owner)?;
-            let (format, roots) = match format {
-                Some(format) => {
-                    let (native, roots) = format.snapshot(slf.py())?;
-                    (Some(native), roots)
-                }
-                None => (None, Vec::new()),
-            };
             let edited = all_families!(map_configs, native.clone(), config => {
                 let mut config = config;
                 config.native = config.native.numeric_format(format.as_ref(), target)
@@ -3269,6 +3419,49 @@ owner_api! {
             config.native.get_significance_layout().map(|native| values::significance::PySignificanceLayout { native })))
     }
 
+    fn get_display_mask_table(&self)->PyResult<Option<input::PyCellValues>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("display_mask requires a Heatmap"));
+        };
+        Ok(config.native.get_display_mask_table().cloned().map(|native| input::PyCellValues{native}))
+    }
+
+    fn get_annotation_values_table(&self)->PyResult<Option<input::PyCellValues>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("annotation_values requires a Heatmap"));
+        };
+        Ok(config.native.get_annotation_values_table().cloned().map(|native| input::PyCellValues{native}))
+    }
+
+    fn get_display_mask(&self)->PyResult<Option<values::data::PyBooleanValues>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("display_mask requires a Heatmap"));
+        };
+        Ok(config.native.get_display_mask().cloned().map(|native|values::data::PyBooleanValues{native}))
+    }
+
+    fn get_annotation_values(&self,py:Python<'_>)->PyResult<Option<Py<PyAny>>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Heatmap(config)=native.as_ref() else {
+            return Err(PyTypeError::new_err("annotation_values requires a Heatmap"));
+        };
+        match config.native.get_annotation_values().cloned(){
+            None=>Ok(None),
+            Some(core::AnnotationValues::Numeric(native))=>Ok(Some(Py::new(py,values::data::PyNumericValues{native})?.into_any())),
+            Some(core::AnnotationValues::Text(native))=>Ok(Some(Py::new(py,values::data::PyTextValues{native})?.into_any())),
+            _ => Err(PyTypeError::new_err("unsupported heatmap annotation source")),
+        }
+    }
+
+    fn get_interval_selection(&self) -> PyResult<Option<values::intervals::PyIntervalSelection>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_interval_selection().cloned().map(|native| values::intervals::PyIntervalSelection { native })))
+    }
+
     fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {
         let native = native_snapshot(self.native.as_ref())?;
         Ok(all_families!(call_configs, native.as_ref(), config =>
@@ -3295,6 +3488,167 @@ owner_api! {
             return Err(PyTypeError::new_err("histogram geometry requires a Histogram"));
         };
         Ok(config.native.get_geometry().cloned().map(|native| PyHistogramGeometry { native }))
+    }
+
+    fn get_kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = kde_kinds!(read_kde, native.as_ref(), plot => plot.get_kernel());
+        values::kernel_config(
+            py,
+            value,
+            self.roots.for_slot(&CallbackSlot::Kernel),
+        )
+    }
+
+    fn get_bandwidth(&self, py: Python<'_>) -> PyResult<values::PyBandwidth> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = kde_kinds!(read_kde, native.as_ref(), plot => plot.get_bandwidth());
+        values::PyBandwidth::from_native(py, value, self.roots.for_slot(&CallbackSlot::Bandwidth))
+    }
+
+    fn get_distribution_weights(&self) -> PyResult<Option<values::data::PyNumericValues>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let weights = match native.as_ref() {
+            NativePlot::Density(config) => config.native.get_weights(),
+            NativePlot::Histogram(config) => config.native.get_weights(),
+            NativePlot::Ecdf(config) => config.native.get_weights(),
+            _ => return Err(PyTypeError::new_err("weights require a sample distribution")),
+        };
+        Ok(weights.cloned().map(|native| values::data::PyNumericValues {native}))
+    }
+
+    fn get_density_grid(&self) -> PyResult<Option<values::data::access::PyEvaluationGrid>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("evaluation grid requires a Density"));
+        };
+        Ok(config.native.get_grid().cloned().map(|native| {
+            values::data::access::PyEvaluationGrid { native }
+        }))
+    }
+
+    fn density_grid(slf: &Bound<'_, Self>, grid: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("evaluation grid requires a Density"));
+            };
+            config.native = if grid.is_none() {
+                config.native.clear_grid()
+            } else {
+                let points=values::distribution::grid(grid)?;
+                config.native.grid(points).map_err(crate::native_error)?
+            };
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn get_distribution_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let scope = match native.as_ref() {
+            NativePlot::Density(config) => config.native.get_grid_scope(),
+            NativePlot::Histogram(config) => config.native.get_bin_scope(),
+            _ => return Err(PyTypeError::new_err("scope requires a sample distribution")),
+        };
+        values::distribution::get_scope(py,scope)
+    }
+
+    fn get_distribution_normalization(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let policy = match native.as_ref() {
+            NativePlot::Density(config) => config.native.get_normalization(),
+            NativePlot::Histogram(config) => config.native.get_normalization(),
+            NativePlot::Ecdf(config) => config.native.get_normalization(),
+            _ => return Err(PyTypeError::new_err("normalization requires a sample distribution")),
+        };
+        values::distribution::get_normalization(py,policy)
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn distribution_scope(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let policy=values::distribution::scope(scope,by)?;
+            match native {
+                NativePlot::Density(mut config) => {
+                    if config.native.is_supplied_density() {
+                        return Err(crate::native_error(core::Error::Data(
+                            "density_curve: supplied density curves do not accept sample option 'grid_scope'".into(),
+                        )));
+                    }
+                    config.native = config.native.grid_scope(policy);
+                    Ok(NativePlot::Density(config))
+                }
+                NativePlot::Histogram(mut config) => {
+                    config.native = config.native.bin_scope(policy);
+                    Ok(NativePlot::Histogram(config))
+                }
+                _ => Err(PyTypeError::new_err("scope requires a sample distribution")),
+            }
+        })
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn distribution_normalization(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let policy=values::distribution::normalization(scope,by)?;
+            match native {
+                NativePlot::Density(mut config) => {
+                    if config.native.is_supplied_density() {
+                        return Err(crate::native_error(core::Error::Data(
+                            "density_curve: supplied density curves do not accept sample option 'normalization'".into(),
+                        )));
+                    }
+                    config.native = config.native.normalization(policy);
+                    Ok(NativePlot::Density(config))
+                }
+                NativePlot::Histogram(mut config) => {
+                    config.native = config.native.normalization(policy);
+                    Ok(NativePlot::Histogram(config))
+                }
+                NativePlot::Ecdf(mut config) => {
+                    config.native = config.native.normalization(policy);
+                    Ok(NativePlot::Ecdf(config))
+                }
+                _ => Err(PyTypeError::new_err("normalization requires a sample distribution")),
+            }
+        })
+    }
+
+    fn get_density_support(&self) -> PyResult<Option<(f64, f64)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density support requires a Density"));
+        };
+        Ok(config.native.get_support())
+    }
+
+    fn get_density_boundary(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density boundary requires a Density"));
+        };
+        values::distribution::get_boundary(config.native.get_boundary())
+    }
+
+    fn get_density_support_norm(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("density normalization requires a Density"));
+        };
+        values::distribution::get_support_norm(config.native.get_support_norm())
+    }
+
+    fn get_density_cumulative(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Density(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("cumulative density requires a Density"));
+        };
+        Ok(config.native.get_cumulative())
+    }
+
+    fn get_adjust(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = kde_kinds!(read_kde, native.as_ref(), plot => plot.get_adjust());
+        Ok(value)
     }
 
     #[staticmethod]
@@ -3332,16 +3686,14 @@ owner_api! {
         left: &Bound<'_, PyAny>,
         right: &Bound<'_, PyAny>,
         left_label: String,
-        left_color: PyRef<'_, PyColor>,
+        left_color: &Bound<'_, PyAny>,
         right_label: String,
-        right_color: PyRef<'_, PyColor>,
+        right_color: &Bound<'_, PyAny>,
         group: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(category.py())?;
-        let native_left_color = left_color.native;
-        let native_right_color = right_color.native;
-        drop(left_color);
-        drop(right_color);
+        let native_left_color = values::color_scales::extract_color_any(left_color)?;
+        let native_right_color = values::color_scales::extract_color_any(right_color)?;
         let endpoints = core::plots::DumbbellEndpoints::new(
             left_label, native_left_color, right_label, native_right_color,
         ).map_err(crate::native_error)?;
@@ -3352,7 +3704,7 @@ owner_api! {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (data=None, *, geometry=None, samples, bin_lower, bin_upper, bin_height, bin_stat,
+    #[pyo3(signature = (data=None, *, geometry=None, samples, bin_lower, bin_upper, bin_height, decade_widths, bin_stat,
         kde_x, kde_y, rug_x, rug_baseline, rug_top, kde_data, rug_data,
         value_dimension, height_dimension, value_label, density_label, unset))]
     #[allow(clippy::too_many_arguments, reason = "supplied bins and optional independent component contexts with real Text labels")]
@@ -3363,6 +3715,7 @@ owner_api! {
         bin_lower: &Bound<'_, PyAny>,
         bin_upper: &Bound<'_, PyAny>,
         bin_height: &Bound<'_, PyAny>,
+        decade_widths: &Bound<'_, PyAny>,
         bin_stat: &Bound<'_, PyAny>,
         kde_x: &Bound<'_, PyAny>,
         kde_y: &Bound<'_, PyAny>,
@@ -3395,7 +3748,7 @@ owner_api! {
             if data.is_some_and(|data| !data.is_none())
                 || kde_data.is_some_and(|data| !data.is_none())
                 || rug_data.is_some_and(|data| !data.is_none())
-                || [samples, bin_lower, bin_upper, bin_height, kde_x, kde_y, rug_x, rug_baseline, rug_top].iter().any(|value| !value.is(unset))
+                || [samples, bin_lower, bin_upper, bin_height, decade_widths, kde_x, kde_y, rug_x, rug_baseline, rug_top].iter().any(|value| !value.is(unset))
                 || bin_stat.is_some() || value_dimension.is_some() || height_dimension.is_some()
             {
                 return Err(PyTypeError::new_err("geometry is exclusive with histogram samples and component inputs"));
@@ -3406,7 +3759,7 @@ owner_api! {
             }
         } else {
             input::histogram(data, input::HistogramArgs {
-                samples, bin_lower, bin_upper, bin_height, bin_stat, value_dimension, height_dimension,
+                samples, bin_lower, bin_upper, bin_height, decade_widths, bin_stat, value_dimension, height_dimension,
                 kde_data, kde_x, kde_y, rug_data, rug_x, rug_baseline, rug_top, unset,
             })?
         };
@@ -3551,6 +3904,29 @@ owner_api! {
         Self::update(slf, |native| {
             map_capability!(All, native, plot => plot.width(width))
         })
+    }
+
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.height(height))
+        })
+    }
+
+    fn clear_size(
+        slf: &Bound<'_, Self>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.clear_size())
+        })
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let request = all_families!(call_configs, native.as_ref(), config => config.native.get_size());
+        super::policy::size_request(py, request)
     }
 
     fn max_width(
@@ -3838,13 +4214,171 @@ owner_api! {
         })
     }
 
+    fn matrix_unit(
+        slf: &Bound<'_, Self>, variable: &Bound<'_, PyAny>, unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let key = values::data::capture_key(variable)?;
+        let unit = unit.map(extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Matrix, MappedMatrix], plot => match unit {
+                Some(unit) => plot.matrix_unit(key, unit),
+                None => plot.clear_matrix_unit(key),
+            })
+        })
+    }
+
+    #[pyo3(signature = (variable, unit, *, equivalency=None))]
+    fn matrix_target_unit(
+        slf: &Bound<'_, Self>, variable: &Bound<'_, PyAny>, unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let key = values::data::capture_key(variable)?;
+        let target = unit.map(extract_target).transpose()?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Matrix, MappedMatrix], plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.matrix_target_unit_with(key, unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.matrix_target_unit(key, unit),
+                (None, None) => plot.clear_matrix_target_unit(key),
+            })
+        })
+    }
+
+    fn get_matrix_unit(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyUnit>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_unit, Into::into))
+    }
+
+    fn get_matrix_target_unit(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyUnitTarget>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_target_unit, Into::into))
+    }
+
+    fn get_matrix_equivalency(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyEquivalency>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_equivalency, PyEquivalency))
+    }
+
+    fn x_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let unit = unit.map(extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => match unit {
+                Some(unit) => plot.x_unit(unit),
+                None => plot.clear_x_unit(),
+            })
+        })
+    }
+
+    fn get_x_unit(&self) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_unit().map(Into::into)))
+    }
+
+    #[pyo3(signature = (unit, *, equivalency=None))]
+    fn x_target_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.x_target_unit_with(unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.x_target_unit(unit),
+                (None, None) => plot.clear_x_target_unit(),
+            })
+        })
+    }
+
+    fn get_x_equivalency(&self) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_equivalency().map(PyEquivalency)))
+    }
+
+    fn get_x_target_unit(&self) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_target_unit().map(Into::into)))
+    }
+
+    fn get_x_unit_declaration(&self) -> PyResult<Option<String>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_unit_declaration().map(str::to_owned)))
+    }
+
+    fn get_x_physical_limits(&self) -> PyResult<Option<PhysicalLimits>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let limits = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_physical_limits());
+        Ok(limits.map(|[(lo, a), (hi, b)]| ((lo, a.map(Into::into)), (hi, b.map(Into::into)))))
+    }
+
+    fn y_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let unit = unit.map(extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericY, try_map_kinds, native, plot => match unit {
+                Some(unit) => plot.y_unit(unit),
+                None => plot.clear_y_unit(),
+            })
+        })
+    }
+
+    fn get_y_unit(&self) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_unit().map(Into::into)))
+    }
+
+    #[pyo3(signature = (unit, *, equivalency=None))]
+    fn y_target_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericY, try_map_kinds, native, plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.y_target_unit_with(unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.y_target_unit(unit),
+                (None, None) => plot.clear_y_target_unit(),
+            })
+        })
+    }
+
+    fn get_y_equivalency(&self) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_equivalency().map(PyEquivalency)))
+    }
+
+    fn get_y_target_unit(&self) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_target_unit().map(Into::into)))
+    }
+
+    fn get_y_unit_declaration(&self) -> PyResult<Option<String>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_unit_declaration().map(str::to_owned)))
+    }
+
+    fn get_y_physical_limits(&self) -> PyResult<Option<PhysicalLimits>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let limits = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_physical_limits());
+        Ok(limits.map(|[(lo, a), (hi, b)]| ((lo, a.map(Into::into)), (hi, b.map(Into::into)))))
+    }
+
     fn x_limits(
         slf: &Bound<'_, Self>,
         minimum: &Bound<'_, PyAny>,
         maximum: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let minimum = values::data::capture_axis_value(minimum)?;
-        let maximum = values::data::capture_axis_value(maximum)?;
+        let minimum = values::data::capture_axis_bound(minimum)?;
+        let maximum = values::data::capture_axis_bound(maximum)?;
         Self::update(slf, |native| {
             map_capability!(NumericX, native, plot => plot.x_limits(minimum, maximum))
         })
@@ -3855,8 +4389,8 @@ owner_api! {
         minimum: &Bound<'_, PyAny>,
         maximum: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let minimum = values::data::capture_axis_value(minimum)?;
-        let maximum = values::data::capture_axis_value(maximum)?;
+        let minimum = values::data::capture_axis_bound(minimum)?;
+        let maximum = values::data::capture_axis_bound(maximum)?;
         Self::update(slf, |native| {
             map_capability!(NumericY, native, plot => plot.y_limits(minimum, maximum))
         })
@@ -3975,6 +4509,18 @@ owner_api! {
         Ok(values::PyLegendContent::new(content, roots))
     }
 
+    fn native_scale(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            position_kinds!(map_kinds, native, plot => plot.native_scale(enabled))
+        })
+    }
+
+    fn get_native_scale(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        position_kinds!(read_generation, native.as_ref(), get_native_scale)
+            .ok_or_else(|| PyTypeError::new_err("plot does not have grouped positions"))
+    }
+
     fn category_order(slf: &Bound<'_, Self>, order: &Bound<'_, PyAny>) -> PyResult<()> {
         let order = policy::category_order(order)?;
         Self::update(slf, |native| {
@@ -4017,20 +4563,37 @@ owner_api! {
     }
 
     fn categorical_color_scale(
-        slf: &Bound<'_, Self>, scale: PyRef<'_, PyCategoricalColorScale>,
+        slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let scale_native = scale.native.clone();
-        drop(scale);
+        let scale_native = values::extract_categorical_color_scale(scale)?;
         Self::update(slf, |native| {
             map_capability!(CategoricalScale, native, plot => plot.categorical_color_scale(scale_native))
         })
     }
 
+    fn color_range(slf: &Bound<'_,Self>,range:PyRef<'_,values::policy::PyColorRange>)->PyResult<()>{
+        let policy=range.native;
+        drop(range);
+        Self::update(slf,|native|continuous_color!(try_map_kinds,native,plot=>plot.color_range(policy)))
+    }
+
+    fn get_color_range(&self)->PyResult<values::policy::PyColorRange>{
+        macro_rules! read_range {
+            ($native:expr,[$($kind:ident),+],$getter:ident)=>{
+                match $native {
+                    $(NativePlot::$kind(config)=>Ok(values::policy::PyColorRange{native:config.native.$getter()})),+,
+                    _ => Err(PyTypeError::new_err("this family has no continuous color scale")),
+                }
+            }
+        }
+        let native=native_snapshot(self.native.as_ref())?;
+        continuous_color!(read_range,native.as_ref(),get_color_range)
+    }
+
     fn continuous_color_scale(
-        slf: &Bound<'_, Self>, scale: PyRef<'_, PyContinuousColorScale>,
+        slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let (scale_native, scale_roots) = scale.snapshot(slf.py())?;
-        drop(scale);
+        let (scale_native, scale_roots) = values::extract_continuous_color_scale(slf.py(), scale)?;
         Self::update_callback(slf, move |native| {
             let edited = map_capability!(ContinuousColor, native.clone(),
                 plot => plot.continuous_color_scale(scale_native))?;
@@ -4081,25 +4644,259 @@ owner_api! {
         })
     }
 
+    fn get_sample_weights(&self,py:Python<'_>)->PyResult<Option<Py<PyAny>>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let weights=match native.as_ref(){
+            NativePlot::Bar(config) => config.native.get_weights(),
+            NativePlot::HorizontalBar(config) => config.native.get_weights(),
+            NativePlot::SummaryLine(config) => config.native.get_weights(),
+            _ => return Err(PyTypeError::new_err("sample weights require an ordinary bar or summary_line plot")),
+        };
+        match weights{
+            None=>Ok(None),
+            Some(core::stats::FitWeights::Frequency(w))=>Ok(Some(Py::new(py,values::data::PyIntegerValues{native:w.clone()})?.into_any())),
+            Some(core::stats::FitWeights::Numeric(w))=>Ok(Some(Py::new(py,values::data::PyNumericValues{native:w.clone()})?.into_any())),
+            _ => Err(PyTypeError::new_err("unsupported weight type")),
+        }
+    }
+    fn statistic(slf: &Bound<'_, Self>, statistic: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            let (statistic, roots) = crate::values::summary(statistic)?;
+            let edited = try_map_kinds!(native.clone(), [Bar, HorizontalBar, SummaryLine],
+                plot => plot.statistic(statistic))?;
+            Ok((CallbackSlot::SampleSummary, roots, edited))
+        })
+    }
+
+    fn get_statistic(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let policy = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_statistic(),
+            NativePlot::HorizontalBar(config) => config.native.get_statistic(),
+            NativePlot::SummaryLine(config) => Some(config.native.get_statistic()),
+            _ => return Err(PyTypeError::new_err(
+                "statistic is supported only on bar, horizontal_bar, and summary_line plots",
+            )),
+        };
+        let roots = self.roots.for_slot(&CallbackSlot::SampleSummary);
+        policy.map(|p| crate::values::summary_value(py, p, roots)).transpose()
+    }
+
+    fn summary_interval(slf: &Bound<'_, Self>, interval: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            let parsed = crate::values::results::interval::PyDisplayInterval::extract(interval)?;
+            let edited = try_map_kinds!(native.clone(), [SummaryLine],
+                plot => plot.interval(parsed.native))?;
+            Ok((CallbackSlot::SampleInterval, parsed.roots, edited))
+        })
+    }
+
+    fn get_summary_interval(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Option<crate::values::results::interval::PyDisplayInterval>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "interval is supported only on summary_line plots",
+            ));
+        };
+        let roots = self.roots.for_slot(&CallbackSlot::SampleInterval);
+        crate::values::results::interval::PyDisplayInterval::from_native_and_roots(
+            py,
+            config.native.get_interval(),
+            roots,
+        )
+    }
+
+    fn summary_omit_null(slf: &Bound<'_, Self>, omit: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::SummaryLine(mut config) = native else {
+                return Err(PyTypeError::new_err("missing requires a SummaryLine"));
+            };
+            config.native = config.native.omit_null(omit);
+            Ok(NativePlot::SummaryLine(config))
+        })
+    }
+
+    fn get_summary_omit_null(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("missing requires a SummaryLine"));
+        };
+        Ok(config.native.get_omit_null())
+    }
+
+    fn summary_output_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let parsed = unit.map(crate::values::units::extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            let NativePlot::SummaryLine(mut config) = native else {
+                return Err(PyTypeError::new_err("output_unit requires a SummaryLine"));
+            };
+            config.native = match parsed {
+                Some(u) => config.native.output_unit(u).map_err(crate::native_error)?,
+                None => config.native.clear_output_unit(),
+            };
+            Ok(NativePlot::SummaryLine(config))
+        })
+    }
+
+    fn get_summary_output_unit(&self) -> PyResult<Option<crate::values::units::PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("output_unit requires a SummaryLine"));
+        };
+        Ok(config
+            .native
+            .get_output_unit()
+            .cloned()
+            .map(crate::values::units::PyUnit))
+    }
+
+    fn get_summary_sampling_units(
+        &self,
+    ) -> PyResult<Option<crate::values::data::PyCategoryValues>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::SummaryLine(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "sampling_units requires a SummaryLine",
+            ));
+        };
+        Ok(config
+            .native
+            .get_sampling_units()
+            .cloned()
+            .map(|native| crate::values::data::PyCategoryValues { native }))
+    }
+
+    fn error_bar(slf: &Bound<'_, Self>, policy: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            let (policy, roots) = crate::values::error_bar(policy)?;
+            let edited = try_map_kinds!(native.clone(), [Bar, HorizontalBar],
+                plot => plot.error_bar(policy))?;
+            Ok((CallbackSlot::SampleInterval, roots, edited))
+        })
+    }
+
+    fn get_error_bar(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let policy = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_error_bar(),
+            NativePlot::HorizontalBar(config) => config.native.get_error_bar(),
+            _ => return Err(PyTypeError::new_err(
+                "error_bar is supported only on bar and horizontal_bar plots",
+            )),
+        };
+        let roots = self.roots.for_slot(&CallbackSlot::SampleInterval);
+        policy.map(|p| crate::values::error_bar_value(py, p, roots)).transpose()
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "explicit, mutually exclusive histogram bin selectors")]
     fn bins(
         slf: &Bound<'_, Self>,
         count: &Bound<'_, PyAny>,
         width: &Bound<'_, PyAny>,
+        edges: &Bound<'_, PyAny>,
+        discrete: bool,
+        center: &Bound<'_, PyAny>,
+        boundary: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let count_present = !count.is(unset);
-        let width_present = !width.is(unset);
-        let bins = match (count_present, width_present) {
-            (false, false) => core::stats::HistogramBins::Auto,
-            (true, false) => core::stats::HistogramBins::Count(crate::input::numeric_argument(count)?),
-            (false, true) => core::stats::HistogramBins::Width(crate::input::numeric_argument(width)?),
-            (true, true) => return Err(PyTypeError::new_err(
-                "histogram count and width are mutually exclusive",
-            )),
-        };
-        Self::update(slf, |native| {
-            map_capability!(Histogram, native, plot => plot.bins(bins))
+        let (bins, roots) = values::bins::Rules {
+            count: (!count.is(unset)).then_some(count),
+            width: (!width.is(unset)).then_some(width),
+            edges: (!edges.is(unset)).then_some(edges),
+            center: (!center.is(unset)).then_some(center),
+            boundary: (!boundary.is(unset)).then_some(boundary),
+            discrete,
+        }.parse()?;
+        Self::update_callback(slf, move |native| {
+            let edited = map_capability!(Histogram, native.clone(), plot => plot.bins(bins))?;
+            Ok((CallbackSlot::HistogramBins, roots, edited))
         })
+    }
+
+    fn get_histogram_bins(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin selection requires a Histogram"));
+        };
+        values::bins::read(
+            py,
+            config.native.get_bins(),
+            self.roots.for_slot(&CallbackSlot::HistogramBins),
+        )
+    }
+
+    fn histogram_bin_space(slf: &Bound<'_, Self>, kind: &str, reference: Option<f64>) -> PyResult<()> {
+        let space = values::bins::space(kind, reference)?;
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.bin_space(space))
+        })
+    }
+
+    fn get_histogram_bin_space(&self) -> PyResult<(&'static str, Option<f64>)> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin space requires a Histogram"));
+        };
+        Ok(values::bins::get_space(config.native.get_bin_space()))
+    }
+
+    fn histogram_bin_measure(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let measure = values::bins::measure(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.bin_measure(measure))
+        })
+    }
+
+    fn get_histogram_bin_measure(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin measure requires a Histogram"));
+        };
+        Ok(values::bins::get_measure(config.native.get_bin_measure()))
+    }
+
+    fn histogram_bin_closure(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let closure = values::bins::closure(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.bin_closure(closure))
+        })
+    }
+
+    fn get_histogram_bin_closure(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin closure requires a Histogram"));
+        };
+        Ok(values::bins::get_closure(config.native.get_bin_closure()))
+    }
+
+    fn histogram_cumulative(slf: &Bound<'_, Self>, direction: &str) -> PyResult<()> {
+        let direction = values::bins::cumulative(direction)?;
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.cumulative(direction))
+        })
+    }
+
+    fn get_histogram_cumulative(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin accumulation requires a Histogram"));
+        };
+        Ok(config.native.get_cumulative().name())
+    }
+
+    fn get_histogram_stat(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin statistic requires a Histogram"));
+        };
+        Ok(config.native.get_stat().name())
     }
 
     fn stat(slf: &Bound<'_, Self>, stat: &str) -> PyResult<()> {
@@ -4120,6 +4917,242 @@ owner_api! {
         Self::update(slf, |native| {
             map_capability!(Histogram, native, plot => plot.composite(composite))
         })
+    }
+
+    fn histogram_kde_overlay(slf: &Bound<'_, Self>, mode: Option<&str>) -> PyResult<()> {
+        let overlay = match mode {
+            None => None,
+            Some("match_area") => Some(core::plots::KdeOverlay::MatchArea),
+            Some("expected_bin_mass") => Some(core::plots::KdeOverlay::ExpectedBinMass),
+            Some(_) => {
+                return Err(PyValueError::new_err(
+                    "kde_overlay must be 'match_area' or 'expected_bin_mass'",
+                ))
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Histogram(config) = native else {
+                return Err(PyTypeError::new_err(
+                    "kde_overlay requires a Histogram",
+                ));
+            };
+            let mut config = config;
+            config.native = if let Some(overlay) = overlay {
+                config.native.kde_overlay(overlay)
+            } else {
+                config.native.clear_kde_overlay()
+            };
+            Ok(NativePlot::Histogram(config))
+        })
+    }
+
+    fn get_histogram_kde_overlay(&self) -> PyResult<Option<&'static str>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("kde_overlay requires a Histogram"));
+        };
+        Ok(config.native.get_kde_overlay().map(core::plots::KdeOverlay::name))
+    }
+
+    fn histogram_element(slf: &Bound<'_, Self>, element: &str) -> PyResult<()> {
+        let parsed = match element {
+            "bars" => core::plots::HistogramElement::Bars,
+            "step" => core::plots::HistogramElement::Step,
+            "frequency_polygon" => core::plots::HistogramElement::FrequencyPolygon,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "element must be 'bars', 'step', or 'frequency_polygon'",
+                ))
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Histogram(mut config) = native else {
+                return Err(PyTypeError::new_err("element requires a Histogram"));
+            };
+            config.native = config.native.element(parsed);
+            Ok(NativePlot::Histogram(config))
+        })
+    }
+
+    fn get_histogram_element(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("element requires a Histogram"));
+        };
+        Ok(config.native.get_element().name())
+    }
+
+    fn kernel(slf: &Bound<'_, Self>, kernel: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            if matches!(native, NativePlot::Density(config) if config.native.is_supplied_density()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'kernel'".into(),
+                )));
+            }
+            let (kernel,roots)=values::distribution::kernel(kernel)?;
+            let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.kernel(kernel))?;
+            Ok((CallbackSlot::Kernel, roots, edited))
+        })
+    }
+
+    fn bandwidth(slf: &Bound<'_, Self>, bandwidth: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update_callback(slf, |native| {
+            if matches!(native, NativePlot::Density(config) if config.native.is_supplied_density()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'bandwidth'".into(),
+                )));
+            }
+            let (bandwidth, roots) = values::bandwidth(bandwidth)?;
+            let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.bandwidth(bandwidth))?;
+            Ok((CallbackSlot::Bandwidth, roots, edited))
+        })
+    }
+
+    fn adjust(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] adjust: f64,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            if matches!(&native, NativePlot::Density(config) if config.native.is_supplied_density()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'adjust'".into(),
+                )));
+            }
+            kde_kinds!(map_kinds, native, plot => plot.adjust(adjust))
+        })
+    }
+
+    fn density_support(slf: &Bound<'_, Self>, support: &Bound<'_, PyAny>) -> PyResult<()> {
+        let limits=values::distribution::support(support)?;
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density support requires a Density"));
+            };
+            if limits.is_some() && config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'support'".into(),
+                )));
+            }
+            config.native = if let Some((lo,hi)) = limits {config.native.support(lo,hi)} else {config.native.clear_support()};
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn density_boundary(slf: &Bound<'_, Self>, boundary: &str) -> PyResult<()> {
+        let policy=values::distribution::boundary(boundary)?;
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density boundary requires a Density"));
+            };
+            if config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'boundary'".into(),
+                )));
+            }
+            config.native = config.native.boundary(policy);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn density_support_norm(slf: &Bound<'_, Self>, norm: &str) -> PyResult<()> {
+        let policy=values::distribution::support_norm(norm)?;
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("density normalization requires a Density"));
+            };
+            if config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'support_norm'".into(),
+                )));
+            }
+            config.native = config.native.support_norm(policy);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn density_cumulative(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Density(mut config) = native else {
+                return Err(PyTypeError::new_err("cumulative density requires a Density"));
+            };
+            if config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'cumulative'".into(),
+                )));
+            }
+            config.native = config.native.cumulative(enabled);
+            Ok(NativePlot::Density(config))
+        })
+    }
+
+    fn ecdf_complementary(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Ecdf(mut config) = native else {
+                return Err(PyTypeError::new_err("complementary requires an Ecdf"));
+            };
+            config.native = config.native.complementary(enabled);
+            Ok(NativePlot::Ecdf(config))
+        })
+    }
+
+    fn ecdf_tail(slf: &Bound<'_, Self>, tail: &str) -> PyResult<()> {
+        let tail = match tail {
+            "at_or_below" => lichtung_plot::stats::EcdfTail::AtOrBelow,
+            "above" => lichtung_plot::stats::EcdfTail::Above,
+            "at_or_above" => lichtung_plot::stats::EcdfTail::AtOrAbove,
+            _ => return Err(PyValueError::new_err(
+                "tail must be 'at_or_below', 'above' or 'at_or_above'",
+            )),
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Ecdf(mut config) = native else {
+                return Err(PyTypeError::new_err("tail requires an Ecdf"));
+            };
+            config.native = config.native.tail(tail);
+            Ok(NativePlot::Ecdf(config))
+        })
+    }
+
+    fn ecdf_stat(slf: &Bound<'_, Self>, stat: &str) -> PyResult<()> {
+        let stat = match stat {
+            "proportion" => lichtung_plot::stats::EcdfStat::Proportion,
+            "count" => lichtung_plot::stats::EcdfStat::Count,
+            "percent" => lichtung_plot::stats::EcdfStat::Percent,
+            _ => return Err(PyValueError::new_err(
+                "stat must be 'proportion', 'count' or 'percent'",
+            )),
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Ecdf(mut config) = native else {
+                return Err(PyTypeError::new_err("stat requires an Ecdf"));
+            };
+            config.native = config.native.stat(stat);
+            Ok(NativePlot::Ecdf(config))
+        })
+    }
+
+    fn get_ecdf_tail(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ecdf(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("tail requires an Ecdf"));
+        };
+        Ok(config.native.get_tail().name())
+    }
+
+    fn get_ecdf_complementary(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ecdf(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("complementary requires an Ecdf"));
+        };
+        Ok(config.native.get_complementary())
+    }
+
+    fn get_ecdf_stat(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ecdf(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("stat requires an Ecdf"));
+        };
+        Ok(config.native.get_stat().name())
     }
 
     fn qq_reference_line(slf: &Bound<'_, Self>, line: &str) -> PyResult<()> {
@@ -4145,11 +5178,482 @@ owner_api! {
         })
     }
 
+    fn stack_alignment(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let mode = policy::stack_alignment(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Stackplot, native, plot => plot.alignment(mode))
+        })
+    }
+
+    fn get_stack_alignment(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stackplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Stackplot"));
+        };
+        Ok(match config.native.get_alignment() {
+            core::plots::StackAlignment::Exact => "exact",
+            core::plots::StackAlignment::Interpolate => "interpolate",
+            core::plots::StackAlignment::UnionSupport => "union_support",
+        })
+    }
+
+    fn stack_baseline(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let mode = policy::stack_baseline(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Stackplot, native, plot => plot.baseline(mode))
+        })
+    }
+
+    fn get_stack_baseline(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stackplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Stackplot"));
+        };
+        Ok(match config.native.get_baseline() {
+            core::plots::StackBaseline::Zero => "zero",
+            core::plots::StackBaseline::Sym => "sym",
+            core::plots::StackBaseline::Wiggle => "wiggle",
+            core::plots::StackBaseline::WeightedWiggle => "weighted_wiggle",
+        })
+    }
+
+    fn stack_normalization(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let mode = policy::stack_normalization(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Stackplot, native, plot => plot.normalization(mode))
+        })
+    }
+
+    fn get_stack_normalization(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stackplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Stackplot"));
+        };
+        Ok(match config.native.get_normalization() {
+            core::plots::StackNorm::None => "none",
+            core::plots::StackNorm::Total => "total",
+            core::plots::StackNorm::Sign => "sign",
+        })
+    }
+
     fn style(slf: &Bound<'_, Self>, style: &str) -> PyResult<()> {
         let style = policy::line_path_style(style)?;
         Self::update(slf, |native| {
             map_capability!(LinePath, native, plot => plot.style(style))
         })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, x, y, r#where="post", group=None, hue=None))]
+    fn step(
+        data: Option<&Bound<'_, PyAny>>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        r#where: &str,
+        group: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(x.py())?;
+        let where_ = policy::step_where(r#where)?;
+        let prepared = input::step(
+            data,
+            input::StepArgs {
+                x,
+                y,
+                where_,
+                group,
+                hue,
+            },
+        )?;
+        Ok(Self::from_initial(
+            prepared,
+            NativePlot::Step,
+            default_theme,
+        ))
+    }
+
+    fn step_where(slf: &Bound<'_, Self>, r#where: &str) -> PyResult<()> {
+        let where_ = policy::step_where(r#where)?;
+        Self::update(slf, |native| {
+            map_capability!(Step, native, plot => plot.step_where(where_))
+        })
+    }
+
+    fn get_step_where(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Step(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("where requires a Step"));
+        };
+        Ok(config.native.get_step_where().name())
+    }
+
+    fn position(
+        slf: &Bound<'_, Self>,
+        position: Option<&crate::values::moves::PyPosition>,
+    ) -> PyResult<()> {
+        let declaration = position.map(|p| p.0.clone()).unwrap_or_default();
+        let roots = match position {
+            Some(p) => callbacks::clone_live_roots(slf.py(), &p.1)?,
+            None => Vec::new(),
+        };
+        Self::update_callback(slf, |native| {
+            let edited = map_kinds!(native.clone(), [Scatter, Histogram, Density, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
+            Ok((CallbackSlot::Position, roots, edited))
+        })
+    }
+
+    fn get_position(&self, py: Python<'_>) -> PyResult<Option<crate::values::moves::PyPosition>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let declared = match native.as_ref() {
+            NativePlot::Scatter(config) => config.native.get_position(),
+            NativePlot::Histogram(config) => config.native.get_position(),
+            NativePlot::Density(config) => config.native.get_position(),
+            NativePlot::Bar(config) => config.native.get_position(),
+            NativePlot::HorizontalBar(config) => config.native.get_position(),
+            NativePlot::Violin(config) => config.native.get_position(),
+            _ => None,
+        };
+        let roots = callbacks::clone_live_roots(py, self.roots.for_slot(&CallbackSlot::Position))?;
+        Ok(declared.cloned().map(|v| crate::values::moves::PyPosition(v, roots)))
+    }
+
+    #[staticmethod]
+    fn violin_curves(profiles: &crate::values::results::PyDensityProfiles) -> Self {
+        let prepared = crate::input::owned_violin_curves(&profiles.native);
+        Self::from_initial(prepared, NativePlot::Violin, None)
+    }
+
+    #[pyo3(signature = (side, *, sides=None, spine=None))]
+    fn violin_side(
+        slf: &Bound<'_, Self>,
+        side: &str,
+        sides: Option<&Bound<'_, pyo3::types::PyDict>>,
+        spine: Option<&str>,
+    ) -> PyResult<()> {
+        let parsed = match side {
+            "both" => {
+                if sides.is_some() || spine.is_some() {
+                    return Err(PyValueError::new_err(
+                        "sides and spine are only valid with side='split'",
+                    ));
+                }
+                lichtung_plot::plots::ViolinSide::Both
+            }
+            "left" => {
+                if sides.is_some() || spine.is_some() {
+                    return Err(PyValueError::new_err(
+                        "sides and spine are only valid with side='split'",
+                    ));
+                }
+                lichtung_plot::plots::ViolinSide::Left
+            }
+            "right" => {
+                if sides.is_some() || spine.is_some() {
+                    return Err(PyValueError::new_err(
+                        "sides and spine are only valid with side='split'",
+                    ));
+                }
+                lichtung_plot::plots::ViolinSide::Right
+            }
+            "split" => {
+                let mut vs = if let Some(map) = sides {
+                    let mut pairs = Vec::with_capacity(map.len());
+                    for (k, v) in map.iter() {
+                        let key: String = k.extract()?;
+                        let val: String = v.extract()?;
+                        let s = lichtung_plot::plots::Side::from_name(&val).ok_or_else(|| {
+                            PyValueError::new_err(format!(
+                                "unknown side {val:?} for key {key:?}; expected 'left' or 'right'"
+                            ))
+                        })?;
+                        pairs.push((key, s));
+                    }
+                    lichtung_plot::plots::ViolinSide::split_by(pairs).map_err(crate::native_error)?
+                } else {
+                    lichtung_plot::plots::ViolinSide::split()
+                };
+                if let Some(sp) = spine {
+                    let parsed_spine =
+                        lichtung_plot::plots::ViolinSpine::from_name(sp).ok_or_else(|| {
+                            PyValueError::new_err(format!(
+                                "unknown spine {sp:?}; expected 'slot_edge' or 'center'"
+                            ))
+                        })?;
+                    vs = vs.spine(parsed_spine);
+                }
+                vs
+            }
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown violin side {other:?}; expected 'both', 'left', 'right', or 'split'"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.side(parsed))
+        })
+    }
+
+    fn get_violin_side(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("side requires a Violin plot"));
+        };
+        match config.native.get_side() {
+            lichtung_plot::plots::ViolinSide::Both => {
+                Ok("both".into_pyobject(py)?.into_any().unbind())
+            }
+            lichtung_plot::plots::ViolinSide::Left => {
+                Ok("left".into_pyobject(py)?.into_any().unbind())
+            }
+            lichtung_plot::plots::ViolinSide::Right => {
+                Ok("right".into_pyobject(py)?.into_any().unbind())
+            }
+            lichtung_plot::plots::ViolinSide::Split {
+                sides: None,
+                spine: lichtung_plot::plots::ViolinSpine::SlotEdge,
+            } => Ok("split".into_pyobject(py)?.into_any().unbind()),
+            lichtung_plot::plots::ViolinSide::Split { sides, spine } => {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("mode", "split")?;
+                d.set_item("spine", spine.as_str())?;
+                if let Some(entries) = sides {
+                    let sm = pyo3::types::PyDict::new(py);
+                    for (k, s) in entries {
+                        sm.set_item(k, s.as_str())?;
+                    }
+                    d.set_item("sides", sm)?;
+                }
+                Ok(d.into_any().unbind())
+            }
+        }
+    }
+
+    fn violin_inner(slf: &Bound<'_, Self>, inner: &str) -> PyResult<()> {
+        let parsed = lichtung_plot::plots::ViolinInner::from_name(inner).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown violin inner {inner:?}; expected 'auto', 'box', 'quartiles', 'points', 'stick', or 'none'"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.inner(parsed))
+        })
+    }
+
+    fn get_violin_inner(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("inner requires a Violin plot"));
+        };
+        Ok(config.native.get_inner().as_str())
+    }
+
+    fn violin_normalization(slf: &Bound<'_, Self>, normalization: &str) -> PyResult<()> {
+        let parsed =
+            lichtung_plot::plots::ViolinNormalization::from_name(normalization).ok_or_else(
+                || {
+                    PyValueError::new_err(format!(
+                        "unknown violin normalization {normalization:?}; expected 'width', 'area', or 'count'"
+                    ))
+                },
+            )?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.normalization(parsed))
+        })
+    }
+
+    fn get_violin_normalization(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("normalization requires a Violin plot"));
+        };
+        Ok(config.native.get_normalization().as_str())
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn violin_profile_scope(
+        slf: &Bound<'_, Self>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let policy = values::distribution::scope(scope, by)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.profile_scope(policy))
+        })
+    }
+
+    fn get_violin_profile_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("profile_scope requires a Violin plot"));
+        };
+        values::distribution::get_scope(py, config.native.get_profile_scope())
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn violin_grid_scope(
+        slf: &Bound<'_, Self>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let policy = values::distribution::scope(scope, by)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.grid_scope(policy))
+        })
+    }
+
+    fn get_violin_grid_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("grid_scope requires a Violin plot"));
+        };
+        values::distribution::get_scope(py, config.native.get_grid_scope())
+    }
+
+    fn violin_gap(slf: &Bound<'_, Self>, gap: f64) -> PyResult<()> {
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Violin], plot => plot.gap(gap))
+        })
+    }
+
+    fn get_violin_gap(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("gap requires a Violin plot"));
+        };
+        Ok(config.native.get_gap())
+    }
+
+    fn violin_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let parsed = match orientation {
+            "vertical" => lichtung_plot::coordinates::Orientation::Vertical,
+            "horizontal" => lichtung_plot::coordinates::Orientation::Horizontal,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown orientation {other:?}; expected 'vertical' or 'horizontal'"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.orientation(parsed))
+        })
+    }
+
+    fn get_violin_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Violin plot"));
+        };
+        Ok(match config.native.get_orientation() {
+            lichtung_plot::coordinates::Orientation::Vertical => "vertical",
+            lichtung_plot::coordinates::Orientation::Horizontal => "horizontal",
+        })
+    }
+
+    fn violin_series_order(slf: &Bound<'_, Self>, order: Option<Vec<String>>) -> PyResult<()> {
+        Self::update(slf, |native| match order {
+            Some(levels) => try_map_kinds!(native, [Violin], plot => plot.series_order(levels)),
+            None => map_kinds!(native, [Violin], plot => plot.clear_series_order()),
+        })
+    }
+
+    fn get_violin_series_order<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("series_order requires a Violin plot"));
+        };
+        config
+            .native
+            .get_series_order()
+            .map(|levels| PyTuple::new(py, levels))
+            .transpose()
+    }
+
+    fn violin_show_means(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.show_means(enabled))
+        })
+    }
+
+    fn get_violin_show_means(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_means requires a Violin plot"));
+        };
+        Ok(config.native.get_show_means())
+    }
+
+    fn violin_show_extrema(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.show_extrema(enabled))
+        })
+    }
+
+    fn get_violin_show_extrema(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_extrema requires a Violin plot"));
+        };
+        Ok(config.native.get_show_extrema())
+    }
+
+    fn violin_show_medians(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Violin], plot => plot.show_medians(enabled))
+        })
+    }
+
+    fn get_violin_show_medians(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_medians requires a Violin plot"));
+        };
+        Ok(config.native.get_show_medians())
+    }
+
+    fn violin_quantiles(slf: &Bound<'_, Self>, probabilities: Vec<f64>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Violin], plot => plot.quantiles(probabilities))
+        })
+    }
+
+    fn get_violin_quantiles<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("quantiles requires a Violin plot"));
+        };
+        PyTuple::new(py, config.native.get_quantiles())
+    }
+
+    fn violin_get_profiles(&self) -> PyResult<Option<crate::values::results::PyDensityProfiles>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Violin(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("get_profiles requires a Violin plot"));
+        };
+        Ok(config
+            .native
+            .get_profiles()
+            .cloned()
+            .map(|native| crate::values::results::PyDensityProfiles { native }))
+    }
+
+    fn connection(slf: &Bound<'_, Self>, connection: &Bound<'_, PyAny>) -> PyResult<()> {
+        let template = crate::values::connection::extract(connection)?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Line, LinePath], plot => plot.connection(template.clone()))
+        })
+    }
+
+    fn get_connection(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let declared = match native.as_ref() {
+            NativePlot::Line(config) => config.native.get_connection(),
+            NativePlot::LinePath(config) => config.native.get_connection(),
+            _ => None,
+        };
+        declared
+            .map(|template| crate::values::connection::to_object(py, template))
+            .transpose()
     }
 
     fn x_scale(slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -4250,33 +5754,19 @@ owner_api! {
         py: Python<'_>,
         axis: &Bound<'_, PyAny>,
         panel: Option<&crate::values::data::access::PyPanelPath>,
-    ) -> PyResult<Option<crate::values::numeric::coords::PySecondaryAxis>> {
+    ) -> PyResult<crate::values::numeric::coords::PySecondaryAxis> {
         let axis_ref = crate::values::numeric::coords::extract_axis_ref(axis)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let found = if let Some(p) = panel {
-            let exists = all_families!(call_configs, native.as_ref(), config =>
-                config.native.get_secondary_axis(&axis_ref).is_some());
-            if exists {
-                Some(
-                    all_families!(call_configs, native.as_ref(), config =>
-                        config.native.get_secondary_axis_in(&p.native, &axis_ref))
-                    .map_err(crate::native_error)?,
-                )
-            } else {
-                None
-            }
+        let sec = if let Some(p) = panel {
+            all_families!(call_configs, native.as_ref(), config =>
+                config.native.get_secondary_axis_in(&p.native, &axis_ref))
         } else {
             all_families!(call_configs, native.as_ref(), config =>
                 config.native.get_secondary_axis(&axis_ref).cloned())
-        };
-        found
-            .map(|sec| {
-                Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
-                    sec,
-                    callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendProjection))?,
-                ))
-            })
-            .transpose()
+        }.map_err(crate::native_error)?;
+        Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
+            sec, callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendProjection))?,
+        ))
     }
 
     fn coordinates(
@@ -4441,7 +5931,7 @@ owner_api! {
         frame: Option<&str>,
         u_count: usize,
         v_count: usize,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<f32>,
         visible: bool,
     ) -> PyResult<()> {
@@ -4492,7 +5982,7 @@ owner_api! {
         grid: Option<String>,
         extent: Option<(f64, f64)>,
         label: Option<&Bound<'_, PyAny>>,
-        format: Option<&PyNumericFormat>,
+        format: Option<&Bound<'_, PyAny>>,
         visible: bool,
         scale: Option<&Bound<'_, PyAny>>,
         reversed: Option<bool>,
@@ -4572,6 +6062,95 @@ owner_api! {
                 config
             }))
         })
+    }
+
+    #[pyo3(signature = (reference, unit, *, equivalency=None))]
+    fn scale_target_unit(
+        slf: &Bound<'_, Self>,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        if equivalency.is_some()
+            && target
+                .as_ref()
+                .and_then(core::units::UnitTarget::fixed_unit)
+                .is_none()
+        {
+            return Err(PyValueError::new_err(
+                "equivalency requires a fixed scale target",
+            ));
+        }
+        let key = &reference.native;
+        Self::update(slf, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = match (target, equivalency) {
+                    (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => {
+                        config.native.scale_target_unit_with(key, unit, eq.0)
+                    }
+                    (Some(target), _) => config.native.scale_target_unit(key, target),
+                    (None, _) => config.native.clear_scale_target_unit(key),
+                }.map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    fn get_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit::from))
+    }
+
+    fn get_scale_target_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_target_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnitTarget::from))
+    }
+
+    fn get_scale_equivalency(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_equivalency(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyEquivalency))
+    }
+
+    fn get_scale_physical_domain(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<crate::values::units::PyPhysicalDomain>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_physical_domain(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(|(domain, unit)| (domain, unit.map(PyUnit::from))))
+    }
+
+    fn get_effective_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_effective_scale_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit))
     }
 
     fn get_scale(
@@ -4683,19 +6262,24 @@ owner_api! {
         clippy::too_many_arguments,
         reason = "supports fixed, numeric, categories, literal colors, or multi-component ColorChannel"
     )]
-    #[pyo3(signature = (fixed=None, numeric=None, categories=None, colors=None, components=None, scale=None, unit=None, units=None, name="Color"))]
+    #[pyo3(signature = (fixed=None, numeric=None, categories=None, colors=None, components=None, scale=None, unit=None, units=None, name=""))]
     fn point_color(
         slf: &Bound<'_, Self>,
-        fixed: Option<PyRef<'_, PyColor>>,
+        fixed: Option<&Bound<'_, PyAny>>,
         numeric: Option<&Bound<'_, PyAny>>,
         categories: Option<&Bound<'_, PyAny>>,
-        colors: Option<Vec<PyRef<'_, PyColor>>>,
+        colors: Option<&Bound<'_, PyAny>>,
         components: Option<&Bound<'_, PyAny>>,
         scale: Option<PyRef<'_, crate::values::color_scales::PyComponentColorScale>>,
-        unit: Option<String>,
-        units: Option<Vec<Option<String>>>,
+        unit: Option<&Bound<'_,PyAny>>,
+        units: Option<Vec<Option<Bound<'_,PyAny>>>>,
         name: &str,
     ) -> PyResult<()> {
+        if unit.is_some() && numeric.is_none() || units.is_some() && components.is_none() {
+            return Err(PyTypeError::new_err("unit requires numeric=; units requires components="));
+        }
+        let unit=unit.map(extract_unit).transpose()?;
+        let units=crate::values::units::component_units(units)?;
         let count = usize::from(fixed.is_some())
             + usize::from(numeric.is_some())
             + usize::from(categories.is_some())
@@ -4708,8 +6292,7 @@ owner_api! {
         }
         let py = slf.py();
         if let Some(c) = fixed {
-            let channel = core::scales::ColorChannel::fixed(c.native);
-            drop(c);
+            let channel = core::scales::ColorChannel::fixed(values::color_scales::extract_color_any(c)?);
             return Self::update_callback(slf, move |native| match native {
                 NativePlot::Scatter(config) => Ok((
                     CallbackSlot::PointColor,
@@ -4722,9 +6305,16 @@ owner_api! {
             });
         }
         if let Some(cols) = colors {
-            let channel =
-                core::scales::ColorChannel::literal(cols.iter().map(|c| c.native).collect());
-            drop(cols);
+            if cols.is_instance_of::<PyString>() || cols.is_instance_of::<pyo3::types::PyBytes>() {
+                return Err(PyTypeError::new_err(
+                    "point_color colors= expects a sequence of colors, not str or bytes",
+                ));
+            }
+            let parsed: Vec<core::Color> = cols
+                .try_iter()?
+                .map(|item| values::color_scales::extract_color_any(&item?))
+                .collect::<PyResult<_>>()?;
+            let channel = core::scales::ColorChannel::literal(parsed);
             return Self::update_callback(slf, move |native| match native {
                 NativePlot::Scatter(config) => Ok((
                     CallbackSlot::PointColor,
@@ -4767,7 +6357,7 @@ owner_api! {
                 Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
             } else {
                 let cats = categories.expect("categories present");
-                let prepared = input::point_color_categorical(config, roots, cats)?;
+                let prepared = input::point_color_categorical(config, roots, cats, name)?;
                 Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
             }
         })
@@ -4854,6 +6444,55 @@ owner_api! {
         })
     }
 
+    fn waterfall_base(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        if !value.is_instance_of::<pyo3::types::PyBool>()
+            && (value.is_instance_of::<pyo3::types::PyFloat>()
+                || value.is_instance_of::<pyo3::types::PyInt>())
+        {
+            let scalar: f64 = value.extract()?;
+            return Self::update(slf, |native| {
+                map_capability!(Waterfall, native, plot => plot.base(scalar))
+            });
+        }
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::Waterfall(config) => input::waterfall_base(config, roots, value)
+                .map(|prepared| PreparedPlot::new(prepared, NativePlot::Waterfall)),
+            _ => Err(PyTypeError::new_err(
+                "base() is only supported on Waterfall",
+            )),
+        })
+    }
+
+    fn get_connectors(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Waterfall(config) => Ok(config.native.get_connectors()),
+            _ => Err(PyTypeError::new_err(
+                "get_connectors() requires a Waterfall plot",
+            )),
+        }
+    }
+
+    fn get_terminal_total(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Waterfall(config) => Ok(config.native.get_terminal_total()),
+            _ => Err(PyTypeError::new_err(
+                "get_terminal_total() requires a Waterfall plot",
+            )),
+        }
+    }
+
+    fn get_direction_cues(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Waterfall(config) => Ok(config.native.get_direction_cues()),
+            _ => Err(PyTypeError::new_err(
+                "get_direction_cues() requires a Waterfall plot",
+            )),
+        }
+    }
+
     fn total_labels(
         slf: &Bound<'_, Self>,
         base: &Bound<'_, PyAny>,
@@ -4874,11 +6513,30 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (length, *, unit=None, anchor="bottom_left", axis="x", facet=None, target=None))]
+    fn scale_bar(
+        slf: &Bound<'_, Self>,
+        length: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+        anchor: &str,
+        axis: &str,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let (length, options) = annotations::scale_bar(
+                length, unit, anchor, axis, facet, target,
+                |selection| select_panel_target(&native, selection),
+            )?;
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => plot.scale_bar_with(length, options))
+        })
+    }
+
     #[allow(clippy::too_many_arguments, reason = "scientific guide geometry, styling and facet targeting")]
     fn guide_horizontal(
         slf: &Bound<'_, Self>,
         y: &Bound<'_, PyAny>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -4902,7 +6560,7 @@ owner_api! {
     fn guide_vertical(
         slf: &Bound<'_, Self>,
         x: &Bound<'_, PyAny>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -4929,7 +6587,7 @@ owner_api! {
         y_start: &Bound<'_, PyAny>,
         x_end: &Bound<'_, PyAny>,
         y_end: &Bound<'_, PyAny>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -4958,7 +6616,7 @@ owner_api! {
         slope: Option<&Bound<'_, PyAny>>,
         direction: Option<&Bound<'_, PyAny>>,
         space: Option<&Bound<'_, PyAny>>,
-        color: Option<PyRef<'_, PyColor>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -4984,8 +6642,8 @@ owner_api! {
         slf: &Bound<'_, Self>,
         lower: &Bound<'_, PyAny>,
         upper: &Bound<'_, PyAny>,
-        fill: Option<PyRef<'_, PyColor>>,
-        color: Option<PyRef<'_, PyColor>>,
+        fill: Option<&Bound<'_, PyAny>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -5010,8 +6668,8 @@ owner_api! {
         slf: &Bound<'_, Self>,
         lower: &Bound<'_, PyAny>,
         upper: &Bound<'_, PyAny>,
-        fill: Option<PyRef<'_, PyColor>>,
-        color: Option<PyRef<'_, PyColor>>,
+        fill: Option<&Bound<'_, PyAny>>,
+        color: Option<&Bound<'_, PyAny>>,
         width: Option<&Bound<'_, PyAny>>,
         pattern: Option<&Bound<'_, PyAny>>,
         alpha: Option<&Bound<'_, PyAny>>,
@@ -5645,7 +7303,7 @@ owner_api! {
             let entries = input::entries(positions, "table column positions")?;
             let positions = entries
                 .iter()
-                .map(|value| values::data::capture_axis_value(value))
+                .map(values::data::capture_axis_bound)
                 .collect::<PyResult<Vec<_>>>()?;
             match native {
                 NativePlot::Table(mut config) => {
@@ -5703,8 +7361,49 @@ owner_api! {
         Ok(Some(result.into_any().unbind()))
     }
 
-    fn column_position_unit(slf: &Bound<'_, Self>, unit: &str) -> PyResult<()> {
-        let unit = unit.to_owned();
+    fn column_position_reference(slf: &Bound<'_, Self>, unit: &Bound<'_, PyAny>) -> PyResult<()> {
+        let unit = extract_unit(unit)?;
+        Self::update(slf, move |native| match native {
+            NativePlot::Table(mut config) => {
+                config.native = config
+                    .native
+                    .column_position_reference(unit)
+                    .map_err(crate::native_error)?;
+                Ok(NativePlot::Table(config))
+            }
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        })
+    }
+
+    fn get_column_position_references<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Table(config) => config
+                .native
+                .get_column_position_references()
+                .map(|units| PyTuple::new(py, units.iter().map(PyUnit::from)))
+                .transpose(),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    fn column_position_unit(slf: &Bound<'_, Self>, unit: &Bound<'_, PyAny>) -> PyResult<()> {
+        let unit = if let Ok(py_unit) = unit.cast::<PyUnit>() {
+            py_unit.get().0.expression().to_owned()
+        } else if let Ok(text) = unit.extract::<String>() {
+            text
+        } else {
+            return Err(PyTypeError::new_err(
+                "column_position_unit expects Unit or str",
+            ));
+        };
         Self::update(slf, move |native| match native {
             NativePlot::Table(mut config) => {
                 config.native = config
@@ -5857,7 +7556,20 @@ owner_api! {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Density),
-                NativePlot::Histogram(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Histogram),
+                NativePlot::Drawing(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::Histogram(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Histogram),
+                NativePlot::Ecdf(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Ecdf),
+                NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
+                NativePlot::SummaryLine(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Stat),
                 NativePlot::Qq(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::ProbabilityPlot),
                 NativePlot::Regression(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Fit),
                 NativePlot::Bar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
@@ -5908,6 +7620,239 @@ owner_api! {
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
         super::publication::save_format(slf.as_any(), path, crate::output::region::format_frame(lichtung_plot::output::Format::png().sizing(lichtung_plot::output::PngSizing::Source), region, pad, transparent, matte)?, operation::options(cancel))
+    }
+
+    fn bar_width(slf: &Bound<'_, Self>, unit: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let (width, roots) = input::bar_controls::from_roots_width(roots, slf.py(), unit, value)?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.bar_width(width))?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn clear_bar_width(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let roots = roots.stage(slf.py())?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.clear_bar_width())?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn get_bar_width(&self) -> PyResult<Option<crate::values::bar::PyMarkWidth>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let width = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_bar_width().cloned(),
+            NativePlot::HorizontalBar(config) => config.native.get_bar_width().cloned(),
+            NativePlot::StackedBar(config) => config.native.get_bar_width().cloned(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_bar_width().cloned(),
+            _ => return Err(PyTypeError::new_err("this family has no bar width")),
+        };
+        Ok(width.map(|native| crate::values::bar::PyMarkWidth { native }))
+    }
+
+    fn baseline(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let (baseline, roots) = input::bar_controls::from_roots_baseline(roots, slf.py(), value)?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem],
+                plot => plot.baseline(baseline))?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn clear_baseline(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let roots = roots.stage(slf.py())?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem],
+                plot => plot.clear_baseline())?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn get_baseline(&self) -> PyResult<Option<crate::values::bar::PyBaseline>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let baseline = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_baseline().cloned(),
+            NativePlot::HorizontalBar(config) => config.native.get_baseline().cloned(),
+            NativePlot::StackedBar(config) => config.native.get_baseline().cloned(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_baseline().cloned(),
+            NativePlot::Stairs(config) => config.native.get_baseline().cloned(),
+            NativePlot::Stem(config) => config.native.get_baseline().cloned(),
+            _ => return Err(PyTypeError::new_err("this family has no baseline")),
+        };
+        Ok(baseline.map(|native| crate::values::bar::PyBaseline { native }))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, edges, values, baseline=None, fill=false, close_chord=false, orientation="vertical", indexed=false, unset))]
+    #[allow(clippy::too_many_arguments, reason = "complete Stairs roles and options")]
+    fn stairs(
+        data: Option<&Bound<'_, PyAny>>,
+        edges: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        baseline: Option<&Bound<'_, PyAny>>,
+        fill: bool,
+        close_chord: bool,
+        orientation: &str,
+        indexed: bool,
+        unset: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(values.py())?;
+        let orientation = policy::orientation(orientation)?;
+        let prepared = input::stairs(
+            data,
+            input::StairsArgs {
+                edges,
+                values,
+                baseline,
+                fill,
+                close_chord,
+                orientation,
+                indexed,
+                unset,
+            },
+        )?;
+        Ok(Self::from_initial(
+            prepared,
+            NativePlot::Stairs,
+            default_theme,
+        ))
+    }
+
+    fn stairs_fill(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(Stairs, native, plot => plot.fill(enabled))
+        })
+    }
+
+    fn get_stairs_fill(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stairs(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("fill requires a Stairs"));
+        };
+        Ok(config.native.get_fill())
+    }
+
+    fn stairs_close_chord(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(Stairs, native, plot => plot.close_chord(enabled))
+        })
+    }
+
+    fn get_stairs_close_chord(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stairs(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("close_chord requires a Stairs"));
+        };
+        Ok(config.native.get_close_chord())
+    }
+
+    fn stairs_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = policy::orientation(orientation)?;
+        Self::update(slf, |native| {
+            map_capability!(Stairs, native, plot => plot.orientation(orientation))
+        })
+    }
+
+    fn get_stairs_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stairs(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Stairs"));
+        };
+        Ok(config.native.get_orientation().name())
+    }
+
+    fn stem_head(slf: &Bound<'_, Self>, head: &str) -> PyResult<()> {
+        let head = core::plots::StemHead::from_name(head).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "stem head must be 'circle' or 'none', got {head:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Stem(mut config) = native else {
+                return Err(PyTypeError::new_err("head requires a Stem"));
+            };
+            config.native = config.native.head(head);
+            Ok(NativePlot::Stem(config))
+        })
+    }
+
+    fn get_stem_head(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stem(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("head requires a Stem"));
+        };
+        Ok(config.native.get_head().name())
+    }
+
+    fn stem_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = core::coordinates::Orientation::from_name(orientation).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "stem orientation must be 'vertical' or 'horizontal', got {orientation:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Stem(mut config) = native else {
+                return Err(PyTypeError::new_err("orientation requires a Stem"));
+            };
+            config.native = config.native.orientation(orientation);
+            Ok(NativePlot::Stem(config))
+        })
+    }
+
+    fn get_stem_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stem(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Stem"));
+        };
+        Ok(config.native.get_orientation().name())
+    }
+
+    fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {
+        let align = match align {
+            "center" => core::plots::BarAlign::Center,
+            "start" => core::plots::BarAlign::Start,
+            "end" => core::plots::BarAlign::End,
+            other => return Err(PyTypeError::new_err(format!("bar_align must be center, start or end; got {other:?}"))),
+        };
+        Self::update(slf, |native| {
+            map_kinds!(native, [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.bar_align(align))
+        })
+    }
+
+    fn get_bar_align(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let align = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_bar_align(),
+            NativePlot::HorizontalBar(config) => config.native.get_bar_align(),
+            NativePlot::StackedBar(config) => config.native.get_bar_align(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_bar_align(),
+            _ => return Err(PyTypeError::new_err("this family has no bar alignment")),
+        };
+        Ok(align.name())
+    }
+
+    fn spacing_value(slf: &Bound<'_, Self>, unit: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let (spacing, roots) = input::bar_controls::from_roots_spacing(roots, slf.py(), unit, value)?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar],
+                plot => plot.spacing(spacing))?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn get_spacing(&self) -> PyResult<crate::values::bar::PyBarSpacing> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let spacing = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_spacing().clone(),
+            NativePlot::HorizontalBar(config) => config.native.get_spacing().clone(),
+            NativePlot::StackedBar(config) => config.native.get_spacing().clone(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_spacing().clone(),
+            _ => return Err(PyTypeError::new_err("this family has no bar spacing")),
+        };
+        Ok(crate::values::bar::PyBarSpacing { native: spacing })
     }
 
     #[expect(

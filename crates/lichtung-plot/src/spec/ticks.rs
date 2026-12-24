@@ -119,6 +119,66 @@ enum IntervalBinding {
 }
 
 impl TickGeneration {
+    pub(crate) fn has_data_positions(&self) -> bool {
+        matches!(
+            self.primary,
+            Primary::Interval {
+                space: TickSpace::Data,
+                ..
+            } | Primary::ExactCount {
+                space: TickSpace::Data,
+                singleton: TickSingleton::Position(_),
+                ..
+            } | Primary::Multiplicative { .. }
+        )
+    }
+
+    pub(crate) fn convert_positions(
+        &mut self,
+        from: &crate::units::Unit,
+        to: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
+        let points = from.converter_in(to, relation)?;
+        match &mut self.primary {
+            Primary::Interval {
+                step,
+                origin,
+                space: TickSpace::Data,
+                ..
+            } => {
+                if !points.is_affine() {
+                    return Err(Error::Data("a nonlinear conversion cannot preserve a constant tick interval; set ticks in target units".into()));
+                }
+                let differences = from
+                    .difference()?
+                    .converter_in(&to.difference()?, relation)?;
+                *step = differences.convert(*step)?;
+                *origin = points.convert(*origin)?;
+                if *step <= 0.0 {
+                    return Err(Error::Data("converted tick step must be positive".into()));
+                }
+            }
+            Primary::ExactCount {
+                space: TickSpace::Data,
+                singleton: TickSingleton::Position(position),
+                ..
+            } => {
+                *position = points.convert(*position)?;
+            }
+            Primary::Multiplicative { anchor, .. } => {
+                if points.convert(0.0)? != 0.0 {
+                    return Err(Error::Data(
+                        "a multiplicative tick lattice cannot change its physical zero".into(),
+                    ));
+                }
+                *anchor = points.convert(*anchor)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Generate positions from the final domain and actual assigned span.
     /// Clones share the immutable callback; exact ticks suppress it entirely.
     pub fn function<F>(function: F) -> Self
@@ -155,6 +215,11 @@ impl TickGeneration {
     /// Inspect whether the complete request is Automatic without an explicit cap.
     pub const fn is_automatic(&self) -> bool {
         matches!(self.primary, Primary::Automatic) && self.maximum.is_none()
+    }
+
+    /// Whether this locator respects visible frame corner clearance on unanchored axes.
+    pub(crate) const fn uses_corner_clearance(&self) -> bool {
+        matches!(self.primary, Primary::Automatic | Primary::Target(_))
     }
 
     /// Prefer a finite strictly positive additive step on a linear numeric axis.

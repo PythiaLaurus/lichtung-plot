@@ -133,7 +133,7 @@ impl AxisSemanticInputs {
 
 pub(crate) fn range_policies(kind: PlotKind) -> [RangePolicy; 2] {
     match kind {
-        PlotKind::Bar | PlotKind::StackedBar | PlotKind::Density => {
+        PlotKind::Bar | PlotKind::StackedBar | PlotKind::Density | PlotKind::Ecdf => {
             [RangePolicy::ContinuousMargin, RangePolicy::AnchoredZero]
         }
         PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar => {

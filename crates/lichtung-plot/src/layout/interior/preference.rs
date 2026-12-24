@@ -28,6 +28,19 @@ pub(crate) struct CategoricalSizePreference {
     pub(crate) body_quanta: (i64, i64),
 }
 
+fn continuous_width(theme: &crate::text::TextRequestContext<'_, '_>) -> Result<f64, Error> {
+    let ch = theme
+        .measure_text(
+            "0",
+            &theme.typography.axes.tick_label,
+            PhysicalTextAlignment::Start,
+            "standard panel 66ch preference",
+            false,
+        )?
+        .width();
+    Ok(66. * ch)
+}
+
 fn ceil_ratio(numerator: i128, denominator: i128) -> Result<i64, Error> {
     if numerator < 0 || denominator <= 0 {
         return Err(Error::Render(
@@ -67,7 +80,7 @@ pub(crate) fn categorical_preference(
                 crate::layout::AxisSide::Left,
                 registered
                     .axes
-                    .categories(1)
+                    .groups(1)
                     .expect("prepared Estimate categories")
                     .raw
                     .len(),
@@ -80,7 +93,7 @@ pub(crate) fn categorical_preference(
                 crate::layout::AxisSide::Left,
                 registered
                     .axes
-                    .categories(1)
+                    .groups(1)
                     .expect("prepared Dumbbell categories")
                     .raw
                     .len(),
@@ -102,7 +115,7 @@ pub(crate) fn categorical_preference(
                 axis,
                 registered
                     .axes
-                    .categories(usize::from(axis == crate::layout::AxisSide::Left))
+                    .groups(usize::from(axis == crate::layout::AxisSide::Left))
                     .expect("prepared Bar categories")
                     .raw
                     .len(),
@@ -111,11 +124,19 @@ pub(crate) fn categorical_preference(
         }
         PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
             let marks = family!("distribution preference lacks preparation", "Distribution", F::Distribution { marks, .. } => marks);
+            let horizontal = registered.source.kind() == PlotKind::Violin
+                && registered.source.violin_orientation()
+                    == crate::coordinates::Orientation::Horizontal;
+            let side = if horizontal {
+                crate::layout::AxisSide::Left
+            } else {
+                crate::layout::AxisSide::Bottom
+            };
             (
-                crate::layout::AxisSide::Bottom,
+                side,
                 registered
                     .axes
-                    .categories(0)
+                    .groups(usize::from(horizontal))
                     .expect("prepared distribution categories")
                     .raw
                     .len(),
@@ -128,7 +149,7 @@ pub(crate) fn categorical_preference(
                 crate::layout::AxisSide::Bottom,
                 registered
                     .axes
-                    .categories(0)
+                    .groups(0)
                     .expect("prepared Interaction categories")
                     .raw
                     .len(),
@@ -177,6 +198,16 @@ pub(crate) fn categorical_preference(
                 .max(i128::from(ceil_ratio(height * 4, 3)?)),
             height,
         )
+    };
+    // Measured group positions use two continuous axes. Keep space
+    // for their ticks even when there are just two or three anchors.
+    let (width, height) = if plot.native_positions().is_some() {
+        let width = width.max(i128::from(crate::layout::kernel::ceil_spatial_quanta(
+            continuous_width(theme)?,
+        )?));
+        (width, height.max(i128::from(ceil_ratio(width * 3, 4)?)))
+    } else {
+        (width, height)
     };
     Ok(CategoricalSizePreference {
         axis,
@@ -262,7 +293,24 @@ pub(crate) fn mark_preference(
                 point_ink(theme.marks.get_points().get_radii().get_scatter())?,
             )
         }
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Stem => {
+            let marks = standard!("Stem", F::Stem(marks) => marks);
+            let stem_w = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_strokes()
+                    .get_connectors()
+                    .get_dumbbell_connector()
+                    .backend_style(),
+            )?;
+            let head_w = if plot.stem_head_spec() == crate::plots::StemHead::None {
+                0.0
+            } else {
+                point_ink(theme.marks.get_points().get_radii().get_scatter())?
+            };
+            (marks.checked_primary_mark_count()?, stem_w.max(head_w))
+        }
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = standard!("Line", F::Line { marks, .. } => marks);
             let stroke = if plot.kind() == PlotKind::Line {
                 theme.marks.get_data_lines().get_series_line()
@@ -281,17 +329,51 @@ pub(crate) fn mark_preference(
             };
             (marks.checked_primary_mark_count()?, line.max(marker))
         }
-        PlotKind::Histogram => {
-            let marks = standard!("Histogram", F::Histogram(marks) => marks);
-            let (x, y) = crate::render::geometry::rectangular_fill_ink_outset(
+        PlotKind::SummaryLine => {
+            let marks = standard!("SummaryLine", F::SummaryLine(marks) => marks);
+            let line = crate::render::geometry::line_ink_width(
                 &theme
                     .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_histogram_bin()
+                    .get_data_lines()
+                    .get_series_line()
                     .backend_style((0, 0, 0)),
             )?;
-            (marks.primary_mark_count(), x.max(y))
+            let marker = if plot.markers_visible() {
+                point_ink(theme.marks.get_points().get_radii().get_path())?
+            } else {
+                0.0
+            };
+            (marks.primary_mark_count(), line.max(marker))
+        }
+        PlotKind::Histogram => {
+            let marks = standard!("Histogram", F::Histogram(marks) => marks);
+            let element = registered.map_or(crate::spec::HistogramElement::Bars, |r| {
+                r.source.histogram_element_spec()
+            });
+            let span = match element {
+                crate::spec::HistogramElement::Bars => {
+                    let (x, y) = crate::render::geometry::rectangular_fill_ink_outset(
+                        &theme
+                            .marks
+                            .get_fills()
+                            .get_bodies()
+                            .get_histogram_bin()
+                            .backend_style((0, 0, 0)),
+                    )?;
+                    x.max(y)
+                }
+                crate::spec::HistogramElement::Step
+                | crate::spec::HistogramElement::FrequencyPolygon => {
+                    crate::render::geometry::line_ink_width(
+                        &theme
+                            .marks
+                            .get_data_lines()
+                            .get_density_line()
+                            .backend_style((0, 0, 0)),
+                    )?
+                }
+            };
+            (marks.primary_mark_count(), span)
         }
         PlotKind::Density => {
             let marks = standard!("Density", F::Density(marks) => marks);
@@ -312,6 +394,35 @@ pub(crate) fn mark_preference(
             )?;
             (marks.primary_mark_count(), line.max(x).max(y))
         }
+        PlotKind::Ecdf => {
+            let marks = standard!("Ecdf", F::Ecdf(marks) => marks);
+            let line = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_data_lines()
+                    .get_density_line()
+                    .backend_style((0, 0, 0)),
+            )?;
+            (marks.primary_mark_count(), line)
+        }
+        PlotKind::Stairs => {
+            let marks = standard!("Stairs", F::Stairs(marks) => marks);
+            let line = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_data_lines()
+                    .get_density_line()
+                    .backend_style((0, 0, 0)),
+            )?;
+            (marks.primary_mark_count(), line)
+        }
+        PlotKind::Stackplot => (
+            standard!("Stackplot", F::Stackplot(marks) => marks)
+                .result
+                .spans()
+                .len() as u128,
+            0.,
+        ),
         PlotKind::Qq => {
             let marks = standard!("Qq", F::Qq(marks) => marks);
             (
@@ -347,17 +458,27 @@ pub(crate) fn mark_preference(
     };
     let em = theme.typography.axes.tick_label.font_size;
     let mark_pitch = em.max(primary_ink);
-    let density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
-    let ch = theme
-        .measure_text(
-            "0",
-            &theme.typography.axes.tick_label,
-            PhysicalTextAlignment::Start,
-            "standard panel 66ch preference",
-            false,
-        )?
-        .width();
-    let width = hard.0.max(66.0 * ch).max(density_side);
+    let mut density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
+    let mut width = hard.0.max(continuous_width(theme)?).max(density_side);
+    let swarm_extent = if plot.kind() == PlotKind::Scatter {
+        let F::Scatter(marks) = panel(registered, "Scatter")? else {
+            return Err(Error::Render(
+                "Scatter mark preference lacks preparation".into(),
+            ));
+        };
+        let initial_height = (0.75 * width).max(hard.1).max(density_side);
+        marks.swarm_preferred_extent(occurrence, plot, theme, [width, initial_height])?
+    } else {
+        [None, None]
+    };
+    let swarm_margin = 2.0 * em + 32.0;
+    if let Some(required) = swarm_extent[0] {
+        width = width.max(required + swarm_margin);
+    }
+    if let Some(required) = swarm_extent[1] {
+        density_side = density_side.max(required + swarm_margin);
+        width = width.max(density_side);
+    }
     let width_quanta = crate::layout::kernel::ceil_spatial_quanta(width)?;
     let height_quanta = ((i128::from(width_quanta) * 3 + 3) / 4)
         .max(i128::from(crate::layout::kernel::ceil_spatial_quanta(

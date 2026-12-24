@@ -144,7 +144,13 @@ fn replace_selects_ordered_pair_fields_and_keys() -> Result<()> {
 
 #[test]
 fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()> {
-    use lichtung_plot::{formatting::NumericLabels, NumericFormat};
+    use lichtung_plot::{
+        formatting::{NumericLabels, NumericRangeOrigin},
+        guides::LegendPolicy,
+        layout::RectRef,
+        scales::{ContinuousColorScale, ScaleShare},
+        NumericFormat,
+    };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -154,6 +160,9 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
     let seen = calls.clone();
     let format = NumericFormat::default().set_function(move |ctx| {
         assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
+        let domain = ctx.domain().unwrap();
+        assert_eq!(domain.origin(), NumericRangeOrigin::ParentResolved);
+        assert_eq!(domain.data_limits(), Some((1., 10.)));
         seen.fetch_add(1, Ordering::SeqCst);
         Ok(NumericLabels::new(
             ctx.values()
@@ -163,23 +172,35 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
                 .collect(),
         ))
     });
-    let heat = |values: [f64; 2], format: &NumericFormat| -> Result<_> {
+    let heat = |values: [f64; 2], unit| -> Result<_> {
         Ok(Plot::heatmap(
             CategoryValues::new("x", ["A", "B"])?,
             CategoryValues::new("y", ["r", "r"])?,
-            NumericValues::new("temperature", values),
+            NumericValues::new("temperature", values).unit(unit)?,
         )
+        .color_label("Temperature")
         .color_label_format(format.clone()))
     };
-    let page = Canvas::grid(1, 2)?
-        .size(1100, 480)
+    let receiver = heat([41., 50.], "°F")?
+        .scale_target_unit(ScaleChannel::FillColor, "°C")?
+        .legend(LegendPolicy::Hidden);
+    let publication = lichtung_plot::Theme::publication();
+    let authored = ContinuousColorScale::sequential(
+        Some(publication.color_scales().get_sequential().clone()),
+        None,
+    )?;
+    let authored_heat = heat([5., 9.], "degC")?.continuous_color_scale(authored);
+    let page = Canvas::grid(1, 3)?
+        .size(1500, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, heat([1., 5.], &format)?)?
-        .panel(0, 1, heat([5., 9.], &format)?)?;
+        .panel(0, 0, heat([1., 5.], "°C")?)?
+        .panel(0, 1, authored_heat)?
+        .panel(0, 2, receiver)?
+        .scale_group_channel_with(ScaleShare::Full, ScaleChannel::FillColor, [(0, 1), (0, 2)])?;
     let valid = LegendRef::group(LegendGroupKind::Colorbar)
         .field("temperature")
         .channel(ScaleChannel::FillColor)
-        .domain(1., 9.)?
+        .domain(1., 10.)?
         .owner((0, 0));
     let out = page
         .clone()
@@ -195,8 +216,24 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         .visible_bounds()
         .is_some());
 
+    // Every cell representing 5 °C uses the same mapping as the shared
+    // scientific source, including the hidden Full receiver of 41 °F.
+    let pixels = out.pixels()?;
+    let report = out.layout_report()?;
+    let color_at = |column, fraction| -> Result<[u8; 4]> {
+        let area = report.rect(&RectRef::plot_area(PanelPath::from((0, column))))?;
+        let x = area.left() + area.width() * fraction;
+        let y = area.top() + area.height() / 2.;
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let offset = y as usize * pixels.stride() + x as usize * 4;
+        Ok(pixels.as_bytes()[offset..offset + 4].try_into().unwrap())
+    };
+    let common = color_at(0, 0.75)?;
+    assert_eq!([color_at(1, 0.25)?, color_at(2, 0.25)?], [common; 2]);
+    assert_ne!(color_at(0, 0.25)?, common);
+
     calls.store(0, Ordering::SeqCst);
-    let one_ulp = valid.clone().domain(1., 9.0_f64.next_up())?;
+    let one_ulp = valid.clone().domain(1., 10.0_f64.next_up())?;
     let miss_ulp = LegendContent::replace([one_ulp])?;
     assert!(page.clone().legend_content(miss_ulp).render().is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);

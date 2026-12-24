@@ -5,14 +5,19 @@ use std::ops::RangeFull;
 
 use polars_core::prelude::{Column, DataFrame, DataType, IntoColumn, Series};
 
-use crate::error::{binding, BindingResult};
+use crate::error::{binding, length, BindingResult};
 use crate::{
-    data::{AxisValues, SourceRows},
+    data::{AxisValues, DataSourceRef, QuantityValues, SourceRows},
+    plots::{BarSpacing, Baseline, GapUnit, MarkWidth, WidthUnit},
     AdapterError, BooleanValues, CategoryValues, NumericValues,
 };
 
 pub(crate) mod sealed {
     pub trait Sealed {
+        fn projected_units(&self) -> crate::unit_input::ColumnUnits {
+            Vec::new()
+        }
+
         fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
             None
         }
@@ -645,6 +650,36 @@ pub trait AxisInput: sealed::Sealed {
             .repeat_rows(copies)
             .map_err(|error| binding(role, error.to_string()))
     }
+    /// Bind one bar-matrix axis while preserving exact original keys.
+    fn bind_matrix_axis(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        _keys_only: bool,
+    ) -> BindingResult<AxisValues>
+    where
+        Self: Sized,
+    {
+        self.bind_axis(source, role)
+    }
+}
+
+fn matrix_column_axis(
+    column: &Column,
+    source: Option<&DataFrame>,
+    role: &'static str,
+    keys_only: bool,
+) -> BindingResult<AxisValues> {
+    let dtype = column.dtype();
+    if dtype.is_integer()
+        || *dtype == DataType::Boolean
+        || (keys_only && dtype.is_primitive_numeric())
+    {
+        return Ok(AxisValues::Keys(crate::recipe_input::primitive_keys(
+            column,
+        )?));
+    }
+    column.bind_axis(source, role)
 }
 
 impl AxisInput for &Column {
@@ -672,6 +707,14 @@ impl AxisInput for &Column {
             _ => self.bind_numeric(source, role).map(AxisValues::Numeric),
         }
     }
+    fn bind_matrix_axis(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        matrix_column_axis(self, source, role, keys_only)
+    }
 }
 impl AxisInput for &Series {
     fn bind_axis(
@@ -680,6 +723,14 @@ impl AxisInput for &Series {
         role: &'static str,
     ) -> BindingResult<AxisValues> {
         (&self.clone().into_column()).bind_axis(source, role)
+    }
+    fn bind_matrix_axis(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        matrix_column_axis(&self.clone().into_column(), source, role, keys_only)
     }
 }
 impl AxisInput for &str {
@@ -690,6 +741,14 @@ impl AxisInput for &str {
     ) -> BindingResult<AxisValues> {
         lookup(source, self, role)?.bind_axis(source, role)
     }
+    fn bind_matrix_axis(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        matrix_column_axis(lookup(source, self, role)?, source, role, keys_only)
+    }
 }
 impl AxisInput for &String {
     fn bind_axis(
@@ -698,6 +757,14 @@ impl AxisInput for &String {
         role: &'static str,
     ) -> BindingResult<AxisValues> {
         self.as_str().bind_axis(source, role)
+    }
+    fn bind_matrix_axis(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        self.as_str().bind_matrix_axis(source, role, keys_only)
     }
 }
 impl AxisInput for AxisValues {
@@ -737,6 +804,32 @@ impl AxisInput for CategoryValues {
         _: usize,
     ) -> BindingResult<AxisValues> {
         Ok(AxisValues::Category(self))
+    }
+}
+impl AxisInput for crate::data::RawKeyValues {
+    fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Keys(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Keys(self))
+    }
+    fn bind_matrix_axis(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: bool,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Keys(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::RawKeyValues {
+    fn native_slots(&self) -> bool {
+        true
     }
 }
 impl sealed::Sealed for lichtung_plot::data::DateValues {
@@ -1142,4 +1235,462 @@ pub(crate) fn columns_shape(columns: &[Column]) -> BindingResult<Option<(usize, 
         crate::error::length("cell grid", column.name().as_str(), rows, column.len())?;
     }
     Ok(Some((rows, columns.len())))
+}
+
+/// Numbers or literal strings aligned with a heatmap's records or grid.
+pub trait AnnotationInput: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues>;
+}
+
+impl<I: AxisInput> AnnotationInput for I {
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        self.bind_axis(source, "annotation_values")
+    }
+}
+
+impl AnnotationInput for &DataFrame {
+    fn bind_annotations(self, _: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        annotation_grid(self.columns())
+    }
+}
+impl<const N: usize> AnnotationInput for [&str; N] {
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        annotation_grid(&self.bind_columns(source)?)
+    }
+}
+impl AnnotationInput for &[&str] {
+    fn bind_annotations(self, source: Option<&DataFrame>) -> BindingResult<AxisValues> {
+        annotation_grid(&self.bind_columns(source)?)
+    }
+}
+
+fn annotation_grid(columns: &[Column]) -> BindingResult<AxisValues> {
+    const ROLE: &str = "annotation_values";
+    let rows = columns
+        .first()
+        .ok_or_else(|| binding(ROLE, "empty annotation grid"))?
+        .len();
+    let text = columns.iter().any(|c| {
+        matches!(
+            c.dtype(),
+            DataType::String | DataType::Categorical(..) | DataType::Enum(..)
+        )
+    });
+    let mut numeric = Vec::new();
+    let mut labels = Vec::new();
+    for col in columns {
+        crate::error::length(ROLE, col.name().as_str(), rows, col.len())?;
+        if text {
+            if !matches!(
+                col.dtype(),
+                DataType::String | DataType::Categorical(..) | DataType::Enum(..) | DataType::Null
+            ) {
+                return Err(binding(
+                    ROLE,
+                    "annotation columns must all be numeric or all be text",
+                ));
+            }
+            labels.push(crate::category::values(col)?);
+        } else {
+            numeric.push(crate::numeric::values(col)?);
+        }
+    }
+    if text {
+        let entries = (0..rows).flat_map(|row| labels.iter().map(move |v| v[row].as_deref()));
+        Ok(AxisValues::Category(CategoryValues::nullable(
+            ROLE, entries,
+        )?))
+    } else {
+        let entries = (0..rows).flat_map(|row| numeric.iter().map(move |v| v[row]));
+        Ok(AxisValues::Numeric(NumericValues::nullable(ROLE, entries)))
+    }
+}
+
+fn check_control_length(
+    quantity: &QuantityValues,
+    expected: Option<usize>,
+    role: &'static str,
+) -> BindingResult<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    match quantity {
+        QuantityValues::Vector(values) => length(role, values.name(), expected, values.len()),
+        QuantityValues::Matrix(values) => length(role, role, expected, values.len()),
+        _ => Ok(()),
+    }
+}
+
+pub trait BarWidthInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_bar_width(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<MarkWidth>;
+}
+impl sealed::Sealed for MarkWidth {}
+impl BarWidthInput for MarkWidth {
+    fn bind_bar_width(
+        self,
+        _: Option<&DataFrame>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<MarkWidth> {
+        check_control_length(self.get_value(), expected, role)?;
+        Ok(self)
+    }
+}
+impl<B: AxisInput> sealed::Sealed for (WidthUnit, B) {}
+impl<B: AxisInput> BarWidthInput for (WidthUnit, B) {
+    fn bind_bar_width(
+        self,
+        source: Option<&DataFrame>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<MarkWidth> {
+        let (unit, input) = self;
+        let axis = input.bind_axis(source, role)?;
+        let quantity = QuantityValues::Vector(axis);
+        check_control_length(&quantity, expected, role)?;
+        let width = match unit {
+            WidthUnit::Slot => MarkWidth::slot(quantity),
+            WidthUnit::Data => MarkWidth::data(quantity),
+            WidthUnit::Duration => MarkWidth::duration(quantity),
+            WidthUnit::Px => MarkWidth::px(quantity),
+        };
+        width.map_err(|error| crate::error::binding(role, error.to_string()))
+    }
+}
+
+pub trait BaselineInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_baseline(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<Baseline>;
+}
+impl sealed::Sealed for Baseline {}
+impl BaselineInput for Baseline {
+    fn bind_baseline(
+        self,
+        _: Option<&DataFrame>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<Baseline> {
+        if let Some(values) = self.get_values() {
+            check_control_length(values, expected, role)?;
+        }
+        Ok(self)
+    }
+}
+impl BaselineInput for f64 {
+    fn bind_baseline(
+        self,
+        _: Option<&DataFrame>,
+        _: Option<&DataSourceRef>,
+        _: Option<usize>,
+        _: &'static str,
+    ) -> BindingResult<Baseline> {
+        Ok(Baseline::constant(self))
+    }
+}
+fn axis_baseline(
+    axis: AxisValues,
+    expected: Option<usize>,
+    role: &'static str,
+) -> BindingResult<Baseline> {
+    let quantity = QuantityValues::Vector(axis);
+    check_control_length(&quantity, expected, role)?;
+    match quantity {
+        QuantityValues::Vector(axis) => Ok(Baseline::values(axis)),
+        _ => unreachable!("constructed vector quantity"),
+    }
+}
+macro_rules! direct_baseline {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl BaselineInput for $ty {
+            fn bind_baseline(
+                self,
+                _: Option<&DataFrame>,
+                _: Option<&DataSourceRef>,
+                expected: Option<usize>,
+                role: &'static str,
+            ) -> BindingResult<Baseline> {
+                axis_baseline(self.bind_axis(None, role)?, expected, role)
+            }
+        }
+    )+};
+}
+direct_baseline!(
+    AxisValues,
+    NumericValues,
+    CategoryValues,
+    lichtung_plot::data::DateValues,
+    lichtung_plot::data::TimeValues,
+    lichtung_plot::data::DurationValues,
+);
+macro_rules! column_baseline {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl BaselineInput for $ty {
+            fn bind_baseline(
+                self,
+                source: Option<&DataFrame>,
+                _: Option<&DataSourceRef>,
+                expected: Option<usize>,
+                role: &'static str,
+            ) -> BindingResult<Baseline> {
+                axis_baseline(self.bind_axis(source, role)?, expected, role)
+            }
+        }
+    )+};
+}
+column_baseline!(&str, &String, &Column, &Series);
+
+pub trait GapInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_gap(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<BarSpacing>;
+}
+impl sealed::Sealed for BarSpacing {}
+impl GapInput for BarSpacing {
+    fn bind_gap(
+        self,
+        _: Option<&DataFrame>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<BarSpacing> {
+        if let Some((_, value)) = self.get_gap() {
+            check_control_length(value, expected, role)?;
+        }
+        Ok(self)
+    }
+}
+impl<B: AxisInput> sealed::Sealed for (GapUnit, B) {}
+impl<B: AxisInput> GapInput for (GapUnit, B) {
+    fn bind_gap(
+        self,
+        source: Option<&DataFrame>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<BarSpacing> {
+        let (unit, input) = self;
+        let axis = input.bind_axis(source, role)?;
+        let quantity = QuantityValues::Vector(axis);
+        check_control_length(&quantity, expected, role)?;
+        let spacing = match unit {
+            GapUnit::Fraction => BarSpacing::gap_fraction(quantity),
+            GapUnit::Data => BarSpacing::gap_data(quantity),
+            GapUnit::Duration => BarSpacing::gap_duration(quantity),
+            GapUnit::Px => BarSpacing::gap_px(quantity),
+        };
+        spacing.map_err(|error| crate::error::binding(role, error.to_string()))
+    }
+}
+
+/// Waterfall stage measures: typed `WaterfallMeasure` slices or categorical string columns.
+pub trait MeasureInput: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn bind_measures(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )>;
+}
+
+fn parse_measure_categories(
+    cats: CategoryValues,
+    role: &'static str,
+    category: &CategoryValues,
+) -> BindingResult<(
+    Vec<lichtung_plot::plots::WaterfallMeasure>,
+    Option<CategoryValues>,
+)> {
+    let mut out = Vec::with_capacity(cats.len());
+    for i in 0..cats.len() {
+        let stage = match category.key_values() {
+            lichtung_plot::data::KeyValues::Raw(raw) => raw.get(i).map(|k| format!("{k:?}")),
+            lichtung_plot::data::KeyValues::Strings(s) => {
+                s.get(i).flatten().map(|k| format!("{k:?}"))
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| format!("row {i}"));
+        let raw = cats.get(i).flatten().ok_or_else(|| {
+            binding(
+                role,
+                format!("missing waterfall measure at stage {stage} (row {i})"),
+            )
+        })?;
+        let m = lichtung_plot::plots::WaterfallMeasure::parse(raw).ok_or_else(|| {
+            binding(
+                role,
+                format!(
+                    "unknown waterfall measure {raw:?} at stage {stage} (row {i}); expected 'relative', 'absolute', or 'total'"
+                ),
+            )
+        })?;
+        out.push(m);
+    }
+    Ok((out, Some(cats)))
+}
+
+impl sealed::Sealed for Vec<lichtung_plot::plots::WaterfallMeasure> {}
+impl MeasureInput for Vec<lichtung_plot::plots::WaterfallMeasure> {
+    fn bind_measures(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self, None))
+    }
+}
+impl sealed::Sealed for &[lichtung_plot::plots::WaterfallMeasure] {}
+impl MeasureInput for &[lichtung_plot::plots::WaterfallMeasure] {
+    fn bind_measures(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.to_vec(), None))
+    }
+}
+impl sealed::Sealed for &Vec<lichtung_plot::plots::WaterfallMeasure> {}
+impl MeasureInput for &Vec<lichtung_plot::plots::WaterfallMeasure> {
+    fn bind_measures(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.clone(), None))
+    }
+}
+impl<const N: usize> sealed::Sealed for [lichtung_plot::plots::WaterfallMeasure; N] {}
+impl<const N: usize> MeasureInput for [lichtung_plot::plots::WaterfallMeasure; N] {
+    fn bind_measures(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.to_vec(), None))
+    }
+}
+impl<const N: usize> sealed::Sealed for &[lichtung_plot::plots::WaterfallMeasure; N] {}
+impl<const N: usize> MeasureInput for &[lichtung_plot::plots::WaterfallMeasure; N] {
+    fn bind_measures(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.to_vec(), None))
+    }
+}
+impl MeasureInput for &str {
+    fn bind_measures(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for &String {
+    fn bind_measures(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for &Column {
+    fn bind_measures(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for &Series {
+    fn bind_measures(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for CategoryValues {
+    fn bind_measures(
+        self,
+        _: Option<&DataFrame>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        parse_measure_categories(self, role, category)
+    }
 }

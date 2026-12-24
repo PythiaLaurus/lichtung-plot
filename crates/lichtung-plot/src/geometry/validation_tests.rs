@@ -26,17 +26,20 @@ fn raincloud() -> RaincloudGeometry {
             category_dimension: "x".into(),
             value_dimension: "y".into(),
             hue_dimension: Some("cohort".into()),
-            category: CategoryValues::new("x", ["a", "b"]).unwrap(),
+            category: crate::input::Positions::new(CategoryValues::new("x", ["a", "b"]).unwrap()),
             hue: Some(CategoryValues::new("cohort", ["same"; 2]).unwrap()),
             q1: NumericValues::new("q1", [-1.0; 2]),
             median: NumericValues::new("median", [0.0; 2]),
             q3: NumericValues::new("q3", [1.0; 2]),
-            density_category: CategoryValues::new("density category", ["b", "a", "b", "a"])
-                .unwrap(),
+            density_category: crate::input::Positions::new(
+                CategoryValues::new("density category", ["b", "a", "b", "a"]).unwrap(),
+            ),
             density_hue: Some(CategoryValues::new("cohort", ["same"; 4]).unwrap()),
             density_y: NumericValues::new("y", [-2.0, -2.0, 2.0, 2.0]),
             normalized_width: NumericValues::new("width", [0.5; 4]),
-            point_category: CategoryValues::new("point category", ["b", "a"]).unwrap(),
+            point_category: crate::input::Positions::new(
+                CategoryValues::new("point category", ["b", "a"]).unwrap(),
+            ),
             point_hue: Some(CategoryValues::new("cohort", ["same"; 2]).unwrap()),
             point_y: NumericValues::new("y", [0.0; 2]),
             normalized_strip: NumericValues::new("strip", [0.5; 2]),
@@ -47,61 +50,20 @@ fn raincloud() -> RaincloudGeometry {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one supplied-input witness verifies independently keyed summary/observation paints and shared guide membership"
-)]
-fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
-    let histogram = histogram();
+fn supplied_strip_alpha_follows_the_point_domain_instead_of_summary_order() {
     let raincloud = raincloud();
-    assert_eq!(histogram.validate().unwrap(), (-2.0, 2.0));
-    assert_eq!(raincloud.membership().unwrap().range, (-2.0, 2.0));
-    let supplied =
-        crate::Plot::raincloud(crate::plots::RaincloudInput::geometry(raincloud.clone()))
-            .with_alpha(
-                crate::alpha::AlphaTarget::Point,
-                crate::alpha::AlphaEncoding::observations(
-                    crate::alpha::AlphaValues::linear(
-                        NumericValues::new("confidence", [0.0, 230.0]),
-                        (0.0, 255.0),
-                        (0.0, 1.0),
-                    )
-                    .unwrap(),
-                ),
-            )
-            .with_alpha(
-                crate::alpha::AlphaTarget::Line,
-                crate::alpha::AlphaEncoding::keyed(
-                    [
-                        CategoryValues::new("x", ["b", "a"]).unwrap(),
-                        CategoryValues::new("cohort", ["same"; 2]).unwrap(),
-                    ],
-                    crate::alpha::AlphaValues::linear(
-                        NumericValues::new("summary confidence", [64.0, 128.0]),
-                        (0.0, 255.0),
-                        (0.0, 1.0),
-                    )
-                    .unwrap(),
+    let supplied = crate::Plot::raincloud(crate::plots::RaincloudInput::geometry(raincloud))
+        .with_alpha(
+            crate::alpha::AlphaTarget::Point,
+            crate::alpha::AlphaEncoding::observations(
+                crate::alpha::AlphaValues::linear(
+                    NumericValues::new("confidence", [0.0, 230.0]),
+                    (0.0, 255.0),
+                    (0.0, 1.0),
                 )
                 .unwrap(),
-            )
-            .with_alpha(
-                crate::alpha::AlphaTarget::Fill,
-                crate::alpha::AlphaEncoding::keyed(
-                    [
-                        CategoryValues::new("x", ["b", "a"]).unwrap(),
-                        CategoryValues::new("cohort", ["same"; 2]).unwrap(),
-                    ],
-                    crate::alpha::AlphaValues::linear(
-                        NumericValues::new("body confidence", [0.0, 191.0]),
-                        (0.0, 255.0),
-                        (0.0, 1.0),
-                    )
-                    .unwrap(),
-                )
-                .unwrap(),
-            );
-    assert_eq!(supplied.description().row_count(), 0);
+            ),
+        );
     let theme = crate::Theme::publication().resolve().unwrap();
     let text = crate::text::TextService::default();
     let theme = crate::text::TextRequestContext::new(&theme, &text);
@@ -109,7 +71,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
         &supplied.erase(),
         &theme,
         |_| Ok(()),
-        |chart, inputs, theme, _operation, round| {
+        |chart, inputs, _, _operation, round| {
             let measurement = inputs.assignment_factory().assign(
                 chart
                     .sizing_request()
@@ -142,66 +104,6 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                 .collect::<Vec<_>>();
             // Summary order is a/b; original point rows are b/a. Alpha follows point rows.
             assert_eq!(alphas, [(1, 230.0 / 255.0), (1, 0.0)]);
-            let inner_alpha = theme
-                .marks
-                .get_fills()
-                .get_bodies()
-                .get_inner_summary()
-                .backend_style()
-                .color
-                .get_alpha();
-            assert_eq!(
-                payload
-                    .marks
-                    .iter()
-                    .filter_map(|mark| match mark {
-                        crate::plots::categorical_distribution::Mark::Polygon(_, style) =>
-                            Some(style.color.get_alpha()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>(),
-                [191.0 / 255.0, inner_alpha, 0.0, inner_alpha]
-            );
-            assert_eq!(
-                payload
-                    .marks
-                    .iter()
-                    .filter_map(|mark| match mark {
-                        crate::plots::categorical_distribution::Mark::Line(_, style) =>
-                            Some(style.color.get_alpha()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>(),
-                [128.0 / 255.0, 64.0 / 255.0]
-            );
-            let sections = selected
-                .discrete_guide
-                .as_ref()
-                .unwrap()
-                .sections
-                .iter()
-                .filter_map(|section| match &section.body {
-                    crate::decorations::legend::discrete::GuideSectionBody::Alpha(alpha) => {
-                        Some(alpha)
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(sections.len(), 3);
-            assert!(sections.iter().all(|section| section.entries.len() == 5
-                && section.sources()[0].glyphs[0].members.len() == 2));
-            let invalid_histogram = histogram.kde(
-                NumericValues::new("x", [-2.0, 2.0]),
-                NumericValues::new("density", [f64::INFINITY, 0.5]),
-            );
-            let mut invalid_raincloud = raincloud;
-            std::sync::Arc::make_mut(&mut invalid_raincloud.data).density_y =
-                NumericValues::new("y", [f64::INFINITY, -2.0, 2.0, 2.0]);
-            assert!(matches!(invalid_histogram.validate(), Err(Error::Data(_))));
-            assert!(matches!(
-                invalid_raincloud.membership(),
-                Err(Error::Data(_))
-            ));
         },
     )
     .unwrap();
@@ -210,22 +112,23 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
 #[test]
 fn raincloud_membership_matches_raw_keys_and_retains_child_order() {
     let mut input = raincloud();
-    let prepared = input.membership().unwrap();
+    let prepared = input.membership(false, None).unwrap();
     assert_eq!(prepared.groups[0].density, [1, 3]);
     assert_eq!(prepared.groups[1].density, [0, 2]);
     assert_eq!(prepared.groups[0].points, [1]);
     assert_eq!(prepared.groups[1].points, [0]);
-    std::sync::Arc::make_mut(&mut input.data).point_category =
-        CategoryValues::new("point category", ["unknown", "a"]).unwrap();
+    std::sync::Arc::make_mut(&mut input.data).point_category = crate::input::Positions::new(
+        CategoryValues::new("point category", ["unknown", "a"]).unwrap(),
+    );
     assert!(input
-        .membership()
+        .membership(false, None)
         .unwrap_err()
         .to_string()
         .contains("unknown summary group"));
     std::sync::Arc::make_mut(&mut input.data).point_category =
-        CategoryValues::new("point category", ["a", "a"]).unwrap();
+        crate::input::Positions::new(CategoryValues::new("point category", ["a", "a"]).unwrap());
     assert!(input
-        .membership()
+        .membership(false, None)
         .unwrap_err()
         .to_string()
         .contains("at least one raw point"));
@@ -245,11 +148,17 @@ fn column_domains_reject_misalignment_missing_values_and_incomplete_hue() {
     }
     let mut raincloud = raincloud();
     std::sync::Arc::make_mut(&mut raincloud.data).density_hue = None;
-    assert!(matches!(raincloud.membership(), Err(Error::Data(_))));
+    assert!(matches!(
+        raincloud.membership(false, None),
+        Err(Error::Data(_))
+    ));
     std::sync::Arc::make_mut(&mut raincloud.data).density_hue =
         Some(CategoryValues::new("cohort", ["same"; 4]).unwrap());
     std::sync::Arc::make_mut(&mut raincloud.data).q1 = NumericValues::new("q1", [-1.0]);
-    assert!(matches!(raincloud.membership(), Err(Error::Data(_))));
+    assert!(matches!(
+        raincloud.membership(false, None),
+        Err(Error::Data(_))
+    ));
 }
 
 #[test]

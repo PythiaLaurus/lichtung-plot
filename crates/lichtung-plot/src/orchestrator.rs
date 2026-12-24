@@ -13,6 +13,7 @@ pub(crate) mod coordinates_extras;
 pub(crate) mod elements_draw;
 pub(crate) mod facets;
 pub(crate) mod insets;
+pub(crate) mod paint_scales;
 mod table;
 pub(crate) use facets::{prepare_discrete_guide, prepare_facet_scopes};
 pub(crate) mod layers;
@@ -311,22 +312,15 @@ fn finish_selected_interior(
                 result.marks.as_ref().map(|marks| &marks.payload)
             {
                 // The outer envelope is not a data projection. Start each
-                // occupied cell's pick bucket with its assigned axes.
-                for (x, y, projection) in matrix.region_projections() {
+                // occupied cell with its own pick order.
+                for (x, y, _) in matrix.region_projections() {
                     guard.reset_panel_primary(
                         &panel_path.clone().matrix(x.clone(), y.clone()),
-                        projection.clone(),
-                        root_h,
                         source.layer_draw_order_spec().to_vec(),
                     );
                 }
             } else {
-                guard.ensure_panel_projection(
-                    &panel_path,
-                    result.layout.projection.clone(),
-                    root_h,
-                    source.layer_draw_order_spec().to_vec(),
-                );
+                guard.set_panel_order(&panel_path, source.layer_draw_order_spec().to_vec());
             }
         }
     }

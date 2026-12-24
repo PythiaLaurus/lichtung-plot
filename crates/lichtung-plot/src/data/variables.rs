@@ -17,9 +17,17 @@ pub struct NamedNumericValues {
     pub values: NumericValues,
 }
 
+impl NamedNumericValues {
+    /// Unit of this original variable, independent of the other columns.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.values.get_unit()
+    }
+}
+
 /// One immutable directory. X is the leading slice, Y references the same
 /// slots (possibly reordered) and appends only previously unseen variables.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Catalog {
     variables: Vec<NamedNumericValues>,
     x_len: usize,
@@ -60,6 +68,22 @@ fn same_binding(a: &NumericValues, b: &NumericValues) -> bool {
 }
 
 impl VariableValues {
+    pub(crate) fn with_source_units<'a>(
+        &'a self,
+        source: impl Fn(&'a NamedNumericValues) -> Option<&'a crate::units::Unit>,
+    ) -> Self {
+        let mut original = self.clone();
+        for (i, variable) in self.variables().iter().enumerate() {
+            if variable.get_unit().is_none() || variable.values.unspecified_temperature() {
+                if let Some(unit) = source(variable) {
+                    Arc::make_mut(&mut original.catalog).variables[i].values =
+                        variable.values.with_default_unit(unit);
+                }
+            }
+        }
+        original
+    }
+
     pub(crate) fn from_columns(values: Vec<NumericValues>) -> Self {
         Self::new(values, None, None)
     }

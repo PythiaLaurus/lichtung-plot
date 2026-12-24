@@ -10,6 +10,7 @@ mod encoding;
 mod guide;
 pub(crate) mod marks;
 mod materialize;
+mod physical;
 
 pub use encoding::{AlphaEncoding, AlphaUnitKind};
 pub(crate) use encoding::{PreparedAlpha, ResolvedAlpha};
@@ -234,8 +235,9 @@ impl PartialEq for AlphaMapping {
 impl Eq for AlphaMapping {}
 
 /// The mapping and its already-computed whole-set guide presentation.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Clone)]
 struct AlphaDeclaration {
+    reference: Option<crate::units::Unit>,
     mapping: AlphaMapping,
     examples: Vec<(f64, f64)>,
     labels: Vec<String>,

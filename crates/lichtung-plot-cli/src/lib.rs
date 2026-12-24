@@ -8,6 +8,7 @@ mod args;
 mod composite;
 mod fonts;
 mod latex;
+mod publication;
 mod recipes;
 
 pub use latex::{LocalLatex, LocalLatexError};
@@ -28,6 +29,7 @@ Commands:
   run FILE [--action image|pages|animation|layout] [-o PATH]
   template TASK [--input-mode MODE] [-o FILE]
   check FILE
+  publication-report RECIPE (--preset PRESET --columns N | --width-mm MM) [OPTIONS]
 
 Use COMMAND --help for command options. Use --version for the package version.
 ";
@@ -73,6 +75,7 @@ fn command(args: &mut args::Arguments, stdout: &mut dyn Write) -> Result<()> {
         "composite" => composite::command(args, stdout)?,
         "run" => recipes::run(args, stdout)?,
         "template" => recipes::template(args, stdout)?,
+        "publication-report" => publication::command(args, stdout)?,
         "check" => recipes::check(args, stdout)?,
         _ => return Err(usage(format!("unknown command {command:?}; use --help"))),
     }

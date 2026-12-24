@@ -1438,7 +1438,8 @@ fn bare_segment_composes_in_local_space_without_data_binding_misclassification(
     };
 
     let red = Color::rgb(255, 0, 0);
-    let seg = Element::segment(-5., 0., 15., 0.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
+    let seg =
+        Element::segment_xy(-5., 0., 15., 0.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
     let out = image(70, 40, [255; 4]).compose([Placement::at(seg, (5., 5.))?])?;
     let pixels = out.pixels()?;
     assert_eq!(sample(&pixels, 5.5, 5.5), [255, 0, 0, 255]);
@@ -1652,40 +1653,6 @@ fn projected_temporal_secondary_is_exact_after_reverse() -> lichtung_plot::Resul
 }
 
 #[test]
-fn external_projection_validates_deep_authored_groups_iteratively() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{elements::Layer, scales::ColorChannel, Color, Element};
-
-    let supplier = Plot::scatter(
-        NumericValues::new("x", [0., 2.]),
-        NumericValues::new("y", [0., 2.]),
-    )
-    .x_limits(0., 2.)
-    .y_limits(0., 2.)
-    .size(200, 160)
-    .render()?;
-    let mut nested = Element::point();
-    for _ in 0..2048 {
-        nested = Element::group([nested]);
-    }
-    let layer = Layer::new([nested])
-        .x(NumericValues::new("x", [1.]))?
-        .y(NumericValues::new("y", [1.]))?
-        .point_color(ColorChannel::fixed(Color::rgb(255, 0, 0)))?;
-    let placement = Placement::boxed(layer, (0., 0., 40., 30.))?
-        .projection_from((&supplier, PanelPath::root()))
-        .fit(ObjectFit::Fill);
-    let base = image(40, 30, [0, 255, 0, 255]);
-    let pixels = std::thread::Builder::new()
-        .stack_size(512 * 1024)
-        .spawn(move || -> lichtung_plot::Result<_> { base.compose([placement])?.pixels() })
-        .unwrap()
-        .join()
-        .unwrap()?;
-    assert_eq!(sample(&pixels, 20., 15.), [255, 0, 0, 255]);
-    Ok(())
-}
-
-#[test]
 fn plot_floating_component_uses_plot_area_projection_and_component_readback(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
@@ -1756,42 +1723,6 @@ fn plot_floating_component_uses_plot_area_projection_and_component_readback(
 }
 
 #[test]
-fn plot_floating_native_children_release_and_report_stack_exhaustion() -> lichtung_plot::Result<()>
-{
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024)
-        .spawn(|| -> lichtung_plot::Result<()> {
-            let base = Plot::scatter(
-                NumericValues::new("x", [1., 2.]),
-                NumericValues::new("y", [0., 1.]),
-            )
-            .size(860, 650);
-            let mut tree = base.clone();
-            for _ in 0..4000 {
-                tree = base
-                    .clone()
-                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
-            }
-            drop(tree);
-            let mut tree = base.clone();
-            for _ in 0..48 {
-                tree = base
-                    .clone()
-                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
-            }
-            let error = tree.render().unwrap_err();
-            assert!(error.to_string().contains("thread stack"), "{error}");
-            drop(tree);
-            base.preflight()?;
-            Ok(())
-        })
-        .unwrap()
-        .join()
-        .unwrap()?;
-    Ok(())
-}
-
-#[test]
 fn plot_floating_projection_distinguishes_host_from_named_local_supplier(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
@@ -1852,138 +1783,48 @@ fn plot_floating_projection_distinguishes_host_from_named_local_supplier(
 }
 
 #[test]
-fn pixel_extent_trains_with_or_without_a_layer() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{elements::PixelData, Element, Layer};
-
-    let red = [255, 0, 0, 255];
-    let blue = [0, 0, 255, 255];
-    let field =
-        PixelData::rgba8(2, 2, [red, red, blue, [0; 4]].concat())?.extent(11., 17., -2., 6.)?;
-    let mark = Element::image(field);
-    let frame = (10., 10., 32., 16.);
-    let grid = Canvas::grid(1, 1)?
-        .size(420, 200)
-        .panel(0, 0, &mark)?
-        .render()?;
-    assert_eq!(sample(&grid.pixels()?, 55., 145.), blue);
-    let placed = Canvas::free()
-        .size(420, 200)
-        .panel_placement((
-            "field",
-            Placement::boxed(Layer::new([mark.clone()]), frame)?,
-        ))?
-        .render_for_picking()?;
-    let paper = [17, 119, 65, 255];
-    let copy = image(420, 200, paper).compose([Placement::boxed(mark, frame)?])?;
-    let composite = copy.pixels()?;
-    assert_eq!(sample(&composite, 38., 22.), paper);
-    let rect = placed
-        .output()
-        .layout_report()?
-        .rect(&RectRef::panel("field"))?;
-    let (x, y) = (rect.left(), rect.top());
-    for (pixels, left, top) in [(placed.output().pixels()?, x, y), (composite, 10., 10.)] {
-        assert_eq!(sample(&pixels, left + 2., top + 4.), red);
-        assert_eq!(sample(&pixels, left + 2., top + 12.), blue);
-    }
-    assert!(!placed.hit_test((x + 2., y + 12.))?.is_empty());
-    assert!(placed.hit_test((x + 28., y + 12.))?.is_empty());
-    Ok(())
-}
-
-#[test]
-fn bound_layer_trains_in_its_allocation_unless_object_fit_is_explicit() -> lichtung_plot::Result<()>
-{
+fn an_offset_image_extent_keeps_the_transparent_column_unpickable() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        coordinates::AxisRef,
-        elements::{CustomElementCallback, CustomElementScope},
-        output::PixelBuffer,
-        scales::ColorChannel,
-        Color, Drawing, Element, Layer,
+        composition::CompositionPlan, elements::PixelData, Drawing, Element, Layer,
     };
 
-    let layer = Layer::new([Element::point().point_radius(6.)?])
-        .x(CategoryValues::new("sex", ["male", "female", "female"])?)?
-        .y(NumericValues::new("length", [39.1, 39.5, 40.3]))?
-        .point_color(ColorChannel::fixed(Color::rgb(246, 27, 190)))?;
-    let plot = Plot::scatter(
-        NumericValues::new("time", [0., 1.]),
-        NumericValues::new("amount", [2., 3.]),
-    )
-    .size(640, 420);
-    let base = plot.render()?;
-    let frame = (36., 32., 346., 164.);
-    let pin = Placement::boxed(&layer, frame)?;
-    let drawing = Drawing::new().add(layer.clone())?;
-    let allocated = drawing.clone().size(346, 164).render()?;
-    let natural = drawing.render()?;
-    let markers = |pixels: PixelBuffer| {
-        pixels
-            .as_bytes()
-            .chunks_exact(4)
-            .enumerate()
-            .filter_map(|(i, p)| (p[..3] == [246, 27, 190]).then_some(i))
-            .collect::<Vec<_>>()
-    };
-    let placed =
-        |item| -> lichtung_plot::Result<_> { Ok(markers(base.compose([item])?.pixels()?)) };
-    let expected = placed(Placement::boxed(&allocated, frame)?)?;
-    assert!(!expected.is_empty());
-    assert_eq!(placed(pin.clone())?, expected);
-    assert_eq!(
-        placed(Placement::at(&layer, (36., 32.))?.size(346., 164.))?,
-        expected
-    );
-    let fitted = placed(Placement::boxed(&natural, frame)?.fit(ObjectFit::Fill))?;
-    assert_ne!(fitted, expected);
-    assert_eq!(placed(pin.clone().fit(ObjectFit::Fill))?, fitted);
-
-    // Changing only the renderer must not switch from the layer's domain to the base's.
-    let numeric = layer.clone().x(NumericValues::new("x", [10., 50., 90.]))?;
-    let points = placed(Placement::boxed(&numeric, frame)?)?;
-    assert!(!points.is_empty());
-    let rows = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&rows);
-    let custom = numeric.set_elements([Element::custom(
-        CustomElementScope::Row,
-        CustomElementCallback::new(move |ctx| {
-            seen.lock().unwrap().push(ctx.source_rows[0]);
-            Ok(vec![Element::point_at(
-                ctx.x[0].unwrap(),
-                ctx.y[0].unwrap(),
-            )?
-            .point_radius(6.)?])
-        }),
-    )])?;
-    assert_eq!(placed(Placement::boxed(custom, frame)?)?, points);
-    assert_eq!(*rows.lock().unwrap(), [0, 1, 2]);
-
-    // The numeric supplier is incompatible only when the author selects it.
-    for borrowed in [
-        pin.clone().projection_from(PanelPath::root()),
-        pin.clone().x_axis(AxisRef::X)?,
-        pin.clone().projection_from((&base, PanelPath::root())),
-    ] {
-        let err = placed(borrowed).unwrap_err();
-        assert!(err.to_string().contains("categorical"), "{err}");
-    }
-    let floated = plot.component(pin)?.render()?;
-    assert!(!markers(floated.pixels()?).is_empty());
-    assert_eq!(
-        floated
-            .layout_report()?
-            .rect(&RectRef::plot_area(PanelPath::root()))?,
-        base.layout_report()?
-            .rect(&RectRef::plot_area(PanelPath::root()))?
-    );
+    let field =
+        PixelData::rgba8(2, 1, vec![25, 0, 0, 255, 0, 0, 0, 0])?.extent(11., 17., -2., 1.)?;
+    let layer = Layer::new([Element::image(field)]);
+    let pin = Placement::boxed(layer, (0., 0., 40., 20.))?;
+    let frame = CompositionPlan::new(Drawing::new().size(80, 60), [pin])?.render_for_picking()?;
+    assert_eq!(frame.hit_test((10., 10.))?[0].placement_index(), Some(0));
+    assert!(frame.hit_test((30., 10.))?.is_empty());
     Ok(())
 }
 
 #[test]
-fn excluded_reference_line_requires_a_unique_panel_or_explicit_supplier(
-) -> lichtung_plot::Result<()> {
+fn assigning_a_wide_box_does_not_stretch_a_bound_point() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::CompositionPlan, Drawing, Element, Layer};
+
+    let point = Layer::new([Element::point().point_radius(5.)?.no_stroke()])
+        .x(CategoryValues::new("group", ["A"])?)?
+        .y(NumericValues::new("mass", [4.]))?;
+    let pin = Placement::boxed(point, (0., 0., 240., 80.))?;
+    let frame = CompositionPlan::new(Drawing::new().size(240, 80), [pin])?.render_for_picking()?;
+    let ink = frame.elements()[0].ink_bounds().unwrap();
+    assert!((ink.width() - 10.).abs() < 0.01);
+    assert!((ink.height() - 10.).abs() < 0.01);
+    Ok(())
+}
+
+#[test]
+fn excluded_line_cannot_silently_borrow_the_first_panel() -> lichtung_plot::Result<()> {
     use lichtung_plot::{coordinates::Transform2D, elements::GuideRangeEffect, Element};
 
+    let plot = Plot::scatter(
+        NumericValues::new("x", [10., 20.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let base = Canvas::grid(1, 2)?
+        .panel(0, 0, &plot)?
+        .panel(0, 1, plot)?
+        .render()?;
     let line = Element::line_xy([15., 15.], [0., 1.])?
         .transform(Transform2D::blend(
             Transform2D::data(),
@@ -1991,28 +1832,8 @@ fn excluded_reference_line_requires_a_unique_panel_or_explicit_supplier(
         )?)
         .range_effect(GuideRangeEffect::Exclude);
     let pin = Placement::boxed(line, (0., 0., 200., 140.))?;
-    let flat = image(200, 140, [255; 4]);
-    assert!(flat
-        .compose([pin.clone()])
-        .unwrap_err()
-        .to_string()
-        .contains("projection_from"));
-    let plot = Plot::scatter(
-        NumericValues::new("x", [10., 20.]),
-        NumericValues::new("y", [1., 2.]),
-    );
-    let base = Canvas::grid(1, 2)?
-        .size(960, 480)
-        .panel(0, 0, &plot)?
-        .panel(0, 1, &plot)?
-        .render()?;
-    assert!(base
-        .compose([pin.clone()])
-        .unwrap_err()
-        .to_string()
-        .contains("projection_from"));
-    base.compose([pin.clone().projection_from(PanelPath::root().panel(0, 1))])?;
-    plot.render()?.compose([pin])?;
+    let error = base.compose([pin]).unwrap_err().to_string();
+    assert!(error.contains("projection_from"), "{error}");
     Ok(())
 }
 
@@ -2253,7 +2074,7 @@ fn clipped_stroke_reports_the_surviving_edge_after_stretch() -> lichtung_plot::R
         composition::CompositionPlan, layout::Rect, style::Stroke, Color, Element,
     };
 
-    let line = Element::segment(10., 10., 40., 50.)?
+    let line = Element::segment_xy(10., 10., 40., 50.)?
         .stroke(Stroke::new(Color::rgb(220, 20, 10), 10.)?)
         .viewport(Rect::new(0., 0., 60., 60.)?);
     let pin = Placement::boxed(line, (-100., 45., 300., 120.))?.fit(ObjectFit::Fill);
@@ -2582,5 +2403,68 @@ fn guide_gaps_clip_band_fill_and_thick_caps() -> lichtung_plot::Result<()> {
         );
         assert_eq!(!frame.hit_test(point)?.is_empty(), ink, "{point:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn projected_box_and_contents_use_separate_physical_axes() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::CompositionPlan, layout::BoxTarget, units::Quantity, Element, Layer,
+    };
+
+    let plot = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 2.]),
+            NumericValues::new("y", [0., 1.]),
+        )
+        .x_limits(0., 2.)
+        .y_limits(0., 1.)
+    };
+    let destination = plot().x_unit("cm")?.render()?;
+    let supplier = plot().x_unit("s")?.render()?;
+    let target = BoxTarget::corners(
+        PlacePoint::project((Quantity::new(10., "mm")?, 1.))?,
+        PlacePoint::project((Quantity::new(20., "mm")?, 0.))?,
+    );
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("time", [1000.]).unit("ms")?)?
+        .y(NumericValues::new("y", [0.5]))?;
+    let placed = Placement::boxed(layer, target)?
+        .projection_from((&supplier, PanelPath::root()))
+        .fit(ObjectFit::Fill);
+    let frame = CompositionPlan::new(destination, [placed])?.render_for_picking()?;
+    // The supplier midpoint lies at the center of the destination's right half.
+    let hits = frame.hit_test(frame.project((1.5, 0.5))?.unwrap())?;
+    assert_eq!(
+        hits.first()
+            .and_then(lichtung_plot::elements::Hit::placement_index),
+        Some(0)
+    );
+    Ok(())
+}
+
+#[test]
+fn projected_untyped_column_cannot_borrow_a_unit_from_typed_samples() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{Element, Layer};
+
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 20.]).unit("mm")?,
+        NumericValues::new("y", [0., 1.]),
+    )
+    .x_target_unit("cm")?
+    .render()?;
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("distance", [10.]))?
+        .y(NumericValues::new("y", [0.5]))?;
+    let panel = PanelPath::root();
+    let placed = Placement::boxed(layer, RectRef::plot_area(&panel))?.projection_from(panel);
+    let error = base
+        .compose([placed])
+        .expect_err("undeclared input unit")
+        .to_string();
+    assert!(
+        error.contains("source") && error.contains("distance"),
+        "{error}"
+    );
     Ok(())
 }

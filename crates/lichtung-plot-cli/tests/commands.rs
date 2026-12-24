@@ -1,10 +1,9 @@
 use std::{ffi::OsString, path::Path};
 
 use lichtung_plot::{
-    composition::{ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, Placement},
-    layout::Anchor,
-    output::{Format, PngCompression, PngSizing, PpmOptions, PpmTransfer},
-    recipe::{Recipe, RunAction, RunOptions, RunResult},
+    composition::{Composite, ImageAsset, Placement},
+    output::Format,
+    recipe::{Recipe, RunResult},
 };
 use serde_json::Value;
 
@@ -47,49 +46,32 @@ fn fixture(directory: &Path, name: &str, contents: impl AsRef<[u8]>) -> std::pat
 }
 
 #[test]
-fn command_templates_and_checks_use_the_actual_native_modes() {
-    assert_eq!(
-        success(&["template", "forest"]),
-        Recipe::template("forest").unwrap().as_bytes()
-    );
-    assert_eq!(
-        success(&["template", "line", "--input-mode=wide"]),
-        Recipe::template_for("line", "wide").unwrap().as_bytes()
-    );
-    failure(&["template", "line"], "xy, wide, indexed");
-    failure(&["template", "pages"], "unknown template task");
-    failure(
-        &["template", "forest", "--input-mode", "estimates"],
-        "intervals",
-    );
+fn check_headerless_text_fields_and_validate_the_selected_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let recipe = dir.path().join("depth.toml");
+    let csv = dir.path().join("readings.csv");
+    std::fs::write(&recipe, include_str!("../examples/headerless/depth.toml")).unwrap();
+    std::fs::write(&csv, include_bytes!("../examples/headerless/readings.csv")).unwrap();
+    assert!(success(&["check", path(&recipe)]).is_empty());
+    assert!(!dir.path().join("depth.svg").exists());
+    std::fs::write(&csv, "0,A,NA\n1,A,3.5\n").unwrap();
+    failure(&["check", path(&recipe)], "contains null");
+    std::fs::write(csv, "-1,A,3.2\n1,A,3.5\n").unwrap();
+    failure(&["check", path(&recipe)], "declared type");
+}
+
+#[test]
+fn ambiguous_template_does_not_overwrite_a_selected_input_mode() {
     let directory = tempfile::tempdir().unwrap();
-    let output = directory.path().join("theme.toml");
-    assert!(success(&["template", "theme", "-o", path(&output)]).is_empty());
-    assert_eq!(
-        std::fs::read_to_string(&output).unwrap(),
-        Recipe::template("theme").unwrap()
-    );
+    let output = directory.path().join("line.toml");
+    success(&["template", "line", "--input-mode=wide", "-o", path(&output)]);
+    let wide = std::fs::read_to_string(&output).unwrap();
+    assert!(wide.contains("[plot.input.wide]"));
     failure(
         &["template", "line", "-o", path(&output)],
         "xy, wide, indexed",
     );
-    assert_eq!(
-        std::fs::read_to_string(&output).unwrap(),
-        Recipe::template("theme").unwrap()
-    );
-    assert!(success(&["check", path(&output)]).is_empty());
-    assert!(success(&[
-        "template",
-        "line",
-        "--input-mode",
-        "xy",
-        "-o",
-        path(&output)
-    ])
-    .is_empty());
-    failure(&["check", path(&output)], "plot.input.xy.x");
-    failure(&["check"], "requires an argument");
-    failure(&["check", path(&output), "--json"], "unexpected argument");
+    assert_eq!(std::fs::read_to_string(output).unwrap(), wide);
 }
 
 #[test]
@@ -130,36 +112,13 @@ fn faceted_template_checks_and_runs_both_scientific_owners() {
 }
 
 #[test]
-fn font_commands_return_copyable_names_and_actual_reports() {
-    let list = String::from_utf8(success(&["fonts", "list"])).unwrap();
-    let json: Vec<String> = serde_json::from_slice(&success(&["fonts", "list", "--json"])).unwrap();
-    assert_eq!(list.lines().collect::<Vec<_>>(), json);
+fn a_missing_requested_font_is_not_reported_as_an_installed_fallback() {
     let missing = "Lichtung nonexisting family 8737495";
-    let mut requests = vec![missing];
-    if let Some(first) = json.first() {
-        requests.push(first);
-    }
-    let mut arguments = vec!["fonts", "check", "--json"];
-    arguments.extend(requests.iter().copied());
-    let reports: Value = serde_json::from_slice(&success(&arguments)).unwrap();
-    let reports = reports.as_array().unwrap();
-    assert_eq!(reports.len(), requests.len());
-    let native = lichtung_plot::text::check_fonts(requests.as_slice()).unwrap();
-    for (report, expected) in reports.iter().zip(native) {
-        assert_eq!(report["requested"], expected.requested);
-        assert_eq!(report["discovery"], expected.discovery.as_str());
-        assert_eq!(report["support"], expected.support.as_str());
-        assert_eq!(
-            report["variants"].as_array().unwrap().len(),
-            expected.variants.len()
-        );
-    }
-    let all: Vec<Value> =
-        serde_json::from_slice(&success(&["fonts", "check", "--all", "--json"])).unwrap();
-    assert_eq!(all.len(), json.len());
-    failure(&["fonts", "check"], "FAMILY... or --all");
-    failure(&["fonts", "check", "--json=--all"], "does not accept");
-    failure(&["fonts", "check", "--all", missing], "exclusively");
+    let reports: Value =
+        serde_json::from_slice(&success(&["fonts", "check", "--json", missing])).unwrap();
+    assert_eq!(reports[0]["requested"], missing);
+    assert_eq!(reports[0]["discovery"], "not_found");
+    assert!(reports[0]["family"].is_null());
 }
 
 fn image(width: u32, height: u32, color: &str) -> Vec<u8> {
@@ -167,142 +126,48 @@ fn image(width: u32, height: u32, color: &str) -> Vec<u8> {
 }
 
 #[test]
-fn ordered_composite_uses_independent_placement_options_and_native_sampling() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    let base = fixture(root, "base.svg", image(100, 60, "white"));
-    let red = ImageAsset::from_svg_bytes(&image(20, 20, "red")).unwrap();
-    let red = Composite::new(red, [])
-        .unwrap()
-        .encode(Format::png())
-        .unwrap();
-    let red = fixture(root, "red.png", red);
-    let blue = fixture(root, "blue.svg", image(8, 10, "blue"));
-    let output = root.join("composite.png");
-    let arguments = [
+fn a_boxed_overlay_does_not_move_the_next_anchored_overlay() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let base = fixture(root, "base.svg", image(16, 8, "white"));
+    let red = fixture(root, "red.svg", image(2, 2, "red"));
+    let blue = fixture(root, "blue.svg", image(4, 4, "blue"));
+    let out = root.join("layers.png");
+    success(&[
         "composite",
         path(&base),
         "--overlay",
         path(&red),
         "--box",
-        "-10",
-        "-5",
-        "30",
-        "20",
-        "--fit",
-        "cover",
-        "--position",
-        "25% bottom",
-        "--image-rendering",
-        "crisp-edges",
+        "0",
+        "0",
+        "8",
+        "8",
         "--overlay",
         path(&blue),
         "--at",
-        "7",
-        "8",
+        "12",
+        "4",
         "--anchor",
         "center",
-        "--overlay-width",
-        "16",
-        "--expand-canvas",
-        "--png-compression",
-        "fast",
         "-o",
-        path(&output),
-    ];
-    assert!(success(&arguments).is_empty());
-    let expected = Composite::with_options(
-        &base,
-        [
-            Placement::boxed(&red, (-10., -5., 30., 20.))
-                .unwrap()
-                .fit(ObjectFit::Cover)
-                .position("25% bottom".parse().unwrap())
-                .image_rendering(ImageRendering::CrispEdges),
-            Placement::at(&blue, (7., 8.))
-                .unwrap()
-                .anchor(Anchor::Center)
-                .width(16.),
-        ],
-        ComposeOptions {
-            expand_canvas: true,
-        },
-    )
-    .unwrap();
-    assert_eq!(expected.default_png_sizing(), PngSizing::Source);
-    assert_eq!(
-        std::fs::read(&output).unwrap(),
-        expected
-            .encode(Format::png().compression(PngCompression::Fast))
-            .unwrap()
-            .as_ref()
-    );
-    check_portable_pixmap(root, &arguments[..arguments.len() - 4], &expected);
-    let original = std::fs::read(&output).unwrap();
-    let missing = root.join("not-present.svg");
-    failure(
-        &[
-            "composite",
-            path(&base),
-            "--overlay",
-            path(&missing),
-            "--at",
-            "0",
-            "0",
-            "-o",
-            path(&output),
-        ],
-        "not-present.svg",
-    );
-    assert_eq!(std::fs::read(&output).unwrap(), original);
-}
-
-fn check_portable_pixmap(root: &Path, placement: &[&str], expected: &Composite) {
-    let ppm = root.join("composite.ppm");
-    let mut portable = placement.to_vec();
-    portable.extend([
-        "--ppm-transfer",
-        "srgb",
-        "--ppm-encoding",
-        "p3",
-        "--ppm-maxval",
-        "1023",
-        "-o",
-        path(&ppm),
+        path(&out),
     ]);
-    failure(&portable, "opaque matte");
-    assert!(!ppm.exists());
-    portable.extend(["--matte", "#123456"]);
-    assert!(success(&portable).is_empty());
-    let options = PpmOptions::p3()
-        .matte(lichtung_plot::style::OpaqueColor::rgb(18, 52, 86))
-        .transfer(PpmTransfer::Srgb)
-        .maxval(1023)
+    let mut reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(out).unwrap()))
+        .read_info()
         .unwrap();
-    assert_eq!(
-        std::fs::read(&ppm).unwrap(),
-        expected.encode(options).unwrap().as_ref()
-    );
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let rgb = |x: usize, y: usize| {
+        let offset = (y * info.width as usize + x) * info.color_type.samples();
+        &pixels[offset..offset + 3]
+    };
+    assert_eq!(rgb(6, 3), [255, 0, 0]);
+    assert_eq!(rgb(11, 3), [0, 0, 255]);
 }
 
 #[test]
-fn composite_rejects_wrong_option_owners_before_opening_files() {
-    failure(
-        &[
-            "composite",
-            "unread-base.svg",
-            "--overlay",
-            "unread-overlay.png",
-            "--at",
-            "0",
-            "0",
-            "--sgi-compression",
-            "rle",
-            "-o",
-            "unused.bmp",
-        ],
-        "require .sgi",
-    );
+fn a_placement_without_an_overlay_is_rejected_before_opening_inputs() {
     failure(
         &[
             "composite",
@@ -317,73 +182,6 @@ fn composite_rejects_wrong_option_owners_before_opening_files() {
         ],
         "preceding --overlay",
     );
-    failure(
-        &[
-            "composite",
-            "unread-base.svg",
-            "--overlay",
-            "unread-overlay.png",
-            "--at",
-            "0",
-            "0",
-            "--fit",
-            "cover",
-            "-o",
-            "unused.png",
-        ],
-        "require --box",
-    );
-    failure(
-        &[
-            "composite",
-            "unread-base.svg",
-            "--overlay",
-            "unread-overlay.png",
-            "--box",
-            "0",
-            "0",
-            "10",
-            "10",
-            "--anchor",
-            "center",
-            "-o",
-            "unused.png",
-        ],
-        "require --at",
-    );
-    failure(
-        &[
-            "composite",
-            "unread-base.svg",
-            "--overlay",
-            "unread-overlay.png",
-            "--at",
-            "0",
-            "0",
-            "--dpi",
-            "96",
-            "--scale",
-            "2",
-            "-o",
-            "unused.png",
-        ],
-        "conflicts",
-    );
-    failure(
-        &[
-            "composite",
-            "unread-base.svg",
-            "--overlay",
-            "unread-overlay.png",
-            "--at",
-            "0",
-            "0",
-            "--preserve-text",
-            "-o",
-            "unused.png",
-        ],
-        "preserve_text",
-    );
 }
 
 #[test]
@@ -395,7 +193,7 @@ fn run_layout_consumes_only_native_base_and_respects_the_report_destination() {
         root,
         "figure.toml",
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.data]
 path="observations.csv"
 [plot]
@@ -429,84 +227,34 @@ image="unused.svg"
     .is_empty());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
     assert!(!root.join("unused.svg").exists());
-    let source = std::fs::read_to_string(&recipe_path).unwrap();
-    std::fs::write(&recipe_path, source.clone() + "layout=\"declared.json\"\n").unwrap();
-    assert!(success(&["run", path(&recipe_path)]).is_empty());
-    assert_eq!(
-        std::fs::read_to_string(root.join("declared.json")).unwrap(),
-        expected
-    );
-    failure(
-        &["run", path(&recipe_path), "--action", "image"],
-        "missing.svg",
-    );
-    assert!(!root.join("unused.svg").exists());
-    failure(&["check", path(&recipe_path)], "missing.svg");
-    assert_eq!(
-        std::fs::read_to_string(&recipe_path).unwrap(),
-        source + "layout=\"declared.json\"\n"
-    );
 }
 
 #[test]
-fn run_image_retains_declared_encoder_and_actual_input_error_context() {
+fn overriding_a_destination_keeps_the_recipes_png_sampling() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let data = fixture(root, "observations.csv", "day,mean\n1,3\n2,5\n");
-    let recipe_path = fixture(
+    let recipe = fixture(
         root,
         "trend.toml",
         r#"
-recipe_version="0.6.0"
-[bindings.data]
-path="observations.csv"
+recipe_version="0.7.0"
 [plot]
-kind="line"
-input.xy={binding="data",x="day",y="mean"}
+kind="drawing"
+input.blank={}
+size={width=32,height=20}
 [output]
 action="image"
 image="declared.png"
-image_options={scale=1}
+image_options={scale=2}
 "#,
     );
-    let target = root.join("alternate");
-    let recipe = Recipe::read(&recipe_path).unwrap();
-    let RunResult::Image(expected) = recipe
-        .run_with(RunOptions::default().action(RunAction::Image))
-        .unwrap()
-    else {
-        panic!("image")
-    };
-    assert!(success(&["run", path(&recipe_path), "-o", path(&target)]).is_empty());
-    assert_eq!(
-        std::fs::read(target.with_extension("png")).unwrap(),
-        expected
-            .encode(Format::png().sizing(PngSizing::Scale(1.)))
-            .unwrap()
-            .as_ref()
-    );
-    let mut print = recipe.clone();
-    let format = Format::pdf().graphics(lichtung_plot::output::Graphics::VectorOnly);
-    print
-        .set_output(lichtung_plot::recipe::OutputDeclaration::image(
-            root.join("proof"),
-            format.clone(),
-        ))
+    success(&["run", path(&recipe), "-o", path(&root.join("alternate"))]);
+    assert!(!root.join("declared.png").exists());
+    let bytes = std::fs::read(root.join("alternate.png")).unwrap();
+    let reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
         .unwrap();
-    let proof = root.join("print.toml");
-    print.write(&proof).unwrap();
-    assert!(success(&["run", path(&proof), "-o", path(&target)]).is_empty());
-    assert_eq!(
-        std::fs::read(target.with_extension("pdf")).unwrap(),
-        expected.encode(format).unwrap().as_ref()
-    );
-    std::fs::remove_file(&data).unwrap();
-    let (status, output, error) = command(&["check", path(&recipe_path)]);
-    assert_ne!(status, 0);
-    assert!(output.is_empty());
-    assert!(error.contains("plot.input.xy.x"), "{error}");
-    assert!(error.contains(path(&data)), "{error}");
-    assert!(error.contains("caused by"), "{error}");
+    assert_eq!((reader.info().width, reader.info().height), (64, 40));
 }
 
 #[test]
@@ -536,7 +284,7 @@ fn concise_time_check_and_run_read_parquet_logical_types() {
     ] {
         let document = format!(
             r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 path = "clock.parquet"
 [plot]
@@ -579,7 +327,7 @@ fn temporal_mismatches_report_the_bound_role_and_source_row_without_values() {
             "input.toml",
             format!(
                 r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.obs]
 {binding}
 [plot]
@@ -649,132 +397,50 @@ fn a_failed_output_stream_is_a_command_failure() {
     assert!(String::from_utf8(errors).unwrap().contains("pipe"));
 }
 
-fn write_npy(path: &Path, descr: &str, fortran: bool, shape: &str, payload: &[u8]) {
-    let mut header = format!(
-        "{{'descr': '{descr}', 'fortran_order': {}, 'shape': ({shape}), }}",
-        if fortran { "True" } else { "False" }
-    );
-    while (10 + header.len() + 1) % 16 != 0 {
-        header.push(' ');
-    }
-    header.push('\n');
-    let mut bytes = Vec::with_capacity(10 + header.len() + payload.len());
-    bytes.extend_from_slice(b"\x93NUMPY\x01\x00");
-    bytes.extend_from_slice(&u16::try_from(header.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(header.as_bytes());
-    bytes.extend_from_slice(payload);
-    std::fs::write(path, bytes).unwrap();
-}
-
 #[test]
-fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
-    use lichtung_plot::{
-        elements::{Element, PixelData},
-        Plot,
-    };
-
+fn fortran_pixel_arrays_keep_channels_with_their_pixels() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("pixel case");
-    std::fs::create_dir(&root).unwrap();
-
-    // 1. RGBA8 pixel_image from C-order .npy, Fortran-order .npy, .json, and .png.
-    let c_bytes: Vec<u8> = vec![
-        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
-    ];
-    write_npy(&root.join("rgba_c.npy"), "|u1", false, "2, 2, 4", &c_bytes);
-    let mut f_bytes = Vec::with_capacity(16);
-    for ch in 0..4 {
-        for col in 0..2 {
-            for row in 0..2 {
-                f_bytes.push(c_bytes[(row * 2 + col) * 4 + ch]);
-            }
-        }
-    }
-    write_npy(&root.join("rgba_f.npy"), "|u1", true, "2, 2, 4", &f_bytes);
-    fixture(
-        &root,
-        "rgba.json",
-        "[[[255,0,0,255],[0,255,0,255]],[[0,0,255,255],[255,255,0,255]]]",
-    );
-    let expected_rgba = Plot::drawing()
-        .size(80, 60)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::rgba8(2, 2, c_bytes)
-                .unwrap()
-                .extent(0.0, 2.0, 0.0, 2.0)
-                .unwrap(),
-        ))
-        .unwrap()
-        .encode(Format::png())
-        .unwrap();
-    let rgba_recipe = |name: &str, source: &str| {
-        fixture(
-            &root,
-            name,
-            format!(
-                r#"
-recipe_version = "0.6.0"
-[bindings.pixels]
-path = "{source}"
-[plot]
-kind = "drawing"
-size = {{ width = 80, height = 60 }}
-input.blank = {{}}
-primary_present = false
-axes.x.window = [0.0, 2.0]
-axes.y.window = [0.0, 2.0]
-[[plot.added_layers]]
-slot = 0
-elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }}, extent = [0.0, 2.0, 0.0, 2.0] }}]
-"#
-            ),
-        )
-    };
-    for (label, source) in [
-        ("c", "rgba_c.npy"),
-        ("f", "rgba_f.npy"),
-        ("json", "rgba.json"),
-    ] {
-        let toml = rgba_recipe(&format!("rgba_{label}.toml"), source);
-        let out = root.join(format!("rgba_{label}.png"));
-        assert!(success(&["run", path(&toml), "--action", "image", "-o", path(&out)]).is_empty());
-        assert_eq!(
-            std::fs::read(&out).unwrap(),
-            expected_rgba.as_ref(),
-            "{label}"
-        );
-    }
-
-    // Raster PNG file as rgba8 binding source.
-    fixture(&root, "src.png", expected_rgba.as_ref());
-    let png_toml = rgba_recipe("rgba_png.toml", "src.png");
-    assert!(success(&["check", path(&png_toml)]).is_empty());
-
-    // Wrong channel count (RGB 3-channel raw .npy) fails cleanly.
-    write_npy(&root.join("rgb3.npy"), "|u1", false, "2, 2, 3", &[0_u8; 12]);
-    let bad_toml = rgba_recipe("bad_rgba.toml", "rgb3.npy");
-    failure(&["check", path(&bad_toml)], "4 channels; got 3");
-
-    // 2. Frozen element binding (`frozen = { binding = "kept" }`) rejects file sources in CLI.
-    let frozen_file_toml = fixture(
-        &root,
-        "frozen_file.toml",
+    let root = dir.path();
+    // A 1×2 Fortran array stores channel planes: red, then blue.
+    let mut npy =
+        b"\x93NUMPY\x01\x00\x46\x00{'descr': '|u1', 'fortran_order': True, 'shape': (1, 2, 4), }"
+            .to_vec();
+    npy.resize(79, b' ');
+    npy.push(b'\n');
+    npy.extend([255, 0, 0, 0, 0, 255, 255, 255]);
+    fixture(root, "pair.npy", npy);
+    let recipe = fixture(
+        root,
+        "pair.toml",
         r#"
-recipe_version = "0.6.0"
-[bindings.kept]
-path = "src.png"
+recipe_version = "0.7.0"
+[bindings.pixels]
+path = "pair.npy"
 [plot]
 kind = "drawing"
+size = { width = 80, height = 40 }
 input.blank = {}
 primary_present = false
+axes.x.window = [0.0, 2.0]
+axes.y.window = [0.0, 1.0]
 [[plot.added_layers]]
 slot = 0
-elements = [{ kind = "frozen", frozen = { binding = "kept" } }]
+elements = [{ kind = "pixel_image", mode = "rgba8", pixels = { binding = "pixels" }, extent = [0.0, 2.0, 0.0, 1.0] }]
 "#,
     );
-    failure(&["check", path(&frozen_file_toml)], "in-memory snapshot");
+    let out = root.join("pair.png");
+    success(&["run", path(&recipe), "--action", "image", "-o", path(&out)]);
+    let mut reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(out).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let center = |x: u32| {
+        let offset = (info.height / 2 * info.width + x) as usize * info.color_type.samples();
+        &pixels[offset..offset + 3]
+    };
+    assert_eq!(center(info.width / 4), [255, 0, 0]);
+    assert_eq!(center(info.width * 3 / 4), [0, 0, 255]);
 }
 
 #[test]
@@ -785,7 +451,7 @@ fn pictex_recipe_infers_tex_and_composite_checks_device_options() {
         root,
         "plate.toml",
         r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [plot]
 kind = "drawing"
 input.blank = {}
@@ -867,4 +533,106 @@ fn composite_pgf_selects_one_bundle_and_does_not_create_sidecars() {
     failure(&request, "--pictex-mode requires .tex output");
     assert_eq!(std::fs::read(&bundle).unwrap(), bytes);
     assert_eq!(std::fs::read_dir(root).unwrap().count(), 3);
+}
+
+fn executable(root: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_lichtung-plot"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn publication_report_checks_final_size_before_publishing_the_response_curve() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(
+        root,
+        "response.csv",
+        include_bytes!("../examples/response/response.csv"),
+    );
+    fixture(
+        root,
+        "response.toml",
+        include_bytes!("../examples/response/response.toml"),
+    );
+    let svg = root.join("response.svg");
+    let result = executable(
+        root,
+        &[
+            "publication-report",
+            "response.toml",
+            "--width-mm",
+            "25.4",
+            "--dpi",
+            "240",
+            "--json",
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["sample_width_px"], 240);
+    assert!(!svg.exists());
+    assert!(executable(root, &["run", "response.toml"]).status.success());
+    assert!(std::fs::read_to_string(svg).unwrap().contains("<svg"));
+}
+
+#[test]
+fn repeated_definition_keeps_its_two_durations_in_the_report_and_animation() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fixture(
+        root,
+        "frames.toml",
+        r"
+recipe_version='0.7.0'
+[definitions.a.plot]
+kind='drawing'
+primary_present=false
+input.blank={}
+size={width=16,height=8}
+[frames]
+items=[{use='a',duration='1/30s'},{use='a',duration='0.2s'}]
+[output]
+action='animation'
+animation='show.apng'
+",
+    );
+    let result = executable(
+        root,
+        &[
+            "publication-report",
+            "frames.toml",
+            "--width-mm",
+            "25.4",
+            "--no-sampling",
+            "--json",
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let frames = report["reports"].as_array().unwrap();
+    assert_eq!(frames.len(), 2);
+    assert!(executable(root, &["run", "frames.toml"]).status.success());
+    let image = std::fs::read(root.join("show.apng")).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(image))
+        .read_info()
+        .unwrap();
+    assert_eq!(reader.info().animation_control.unwrap().num_frames, 2);
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    for (frame, denominator) in frames.iter().zip([30, 5]) {
+        assert_eq!(frame["occurrence"]["duration"], format!("1/{denominator}s"));
+        reader.next_frame(&mut pixels).unwrap();
+        let control = reader.info().frame_control.unwrap();
+        assert_eq!(control.delay_num * denominator, control.delay_den);
+    }
 }

@@ -317,6 +317,24 @@ impl PreparedAxesOwner {
         self.sources()[side].categories.as_ref()
     }
 
+    /// The grouping domain of marks is independent of the tick domain.
+    pub(crate) fn groups(&self, side: usize) -> Option<&PreparedCategorySource> {
+        let axis = &self.sources()[side];
+        axis.categories
+            .as_ref()
+            .or_else(|| axis.positions.as_ref().map(|p| &p.groups))
+    }
+
+    pub(crate) fn mark_projection(
+        &self,
+        projection: &crate::layout::Projection,
+    ) -> Option<crate::layout::Projection> {
+        self.sources().iter().enumerate().find_map(|(side, axis)| {
+            let slots = &axis.positions.as_ref()?.slots;
+            Some(projection.clone().with_position_slots(side, slots.clone()))
+        })
+    }
+
     pub(crate) fn label(&self, side: usize) -> Option<&Text> {
         self.sources()[side].label.get().and_then(Text::provided)
     }
@@ -359,11 +377,41 @@ impl super::PlotRegistration<'_> {
 }
 
 pub(crate) fn prepare_axis_labels(
-    registered: &super::PlotRegistration<'_>,
+    plot: &crate::builder::PlotDescription,
+    plots: &[super::PlotRegistration<'_>],
 ) -> Result<[Option<Text>; 2], Error> {
-    registered
-        .source
-        .prepare_axis_labels(Some(&registered.policy.labels))
+    let policy = plots.first().map(|registered| &registered.policy.labels);
+    plot.prepare_axis_labels(policy, |side| {
+        if plot.text_layouts().ticks[side]
+            .as_ref()
+            .is_some_and(crate::text::TextLayout::hidden)
+        {
+            return false;
+        }
+        // Exact text bypasses the numeric formatter. A shared facet title
+        // can omit its unit only if every visible tick owner supplies one.
+        let supplies_unit = |spec: &AuthoredAxisSpec| {
+            !spec.has_exact()
+                && spec
+                    .format
+                    .as_deref()
+                    .is_some_and(crate::NumericFormat::presents_unit)
+        };
+        if plots.is_empty() {
+            return supplies_unit([plot.x_axis_spec(), plot.y_axis_spec()][side]);
+        }
+        let mut any_visible = false;
+        for registered in plots {
+            let (spec, visible) = registered.effective_ticks(side);
+            if visible {
+                if !supplies_unit(&spec) {
+                    return false;
+                }
+                any_visible = true;
+            }
+        }
+        any_visible
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -387,6 +435,7 @@ pub(crate) struct PreparedAxisSource {
     pub(crate) base_seed: Option<DisplayExtent>,
     pub(crate) base_provenance: RangeProvenance,
     pub(crate) categories: Option<PreparedCategorySource>,
+    pub(crate) positions: Option<Box<crate::plots::shared_x::positions::NativePositions>>,
     pub(crate) temporal: Option<crate::coordinates::time::PreparedTemporalAxis>,
     pub(crate) label: std::sync::OnceLock<Text>,
 }
@@ -506,6 +555,7 @@ pub(crate) fn prepare_axis_source(
         base_seed: seed,
         base_provenance: provenance,
         categories,
+        positions: None,
         temporal,
         label: std::sync::OnceLock::new(),
     })
@@ -662,15 +712,15 @@ impl<'a> BaseAxisRef<'a> {
 }
 
 impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
-    /// A shared automatic domain still owns its local locator. Configured
-    /// windows and truly anchored axes retain their complete endpoint sources.
+    /// Unanchored continuous numeric axes respect visible frame corner
+    /// clearance even when explicit limits are set. Truly anchored baselines
+    /// and categorical axes retain their complete endpoint sources.
     pub(crate) fn automatic_tick_frame(
         self,
         frame: Option<&crate::theme::FrameTheme>,
     ) -> Option<&crate::theme::FrameTheme> {
         frame.filter(|_| {
-            self.domain.provenance != RangeProvenance::Configured
-                && self.base.raw_window().is_none()
+            !matches!(self.base.witness().space, AxisSpace::Categorical)
                 && !matches!(
                     self.base.source.range_policy,
                     RangePolicy::AnchoredZero | RangePolicy::CategorySlots

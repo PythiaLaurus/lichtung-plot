@@ -15,12 +15,29 @@ use super::capture::Command;
 use super::paint::{poly, PublicationPaint, PublicationStroke};
 use super::{Mark, Op, Page, PublicationFont, PublicationImage, PublicationPage, PublicationPath};
 
+#[derive(Default, PartialEq)]
+pub(super) enum TextOrder {
+    #[default]
+    Visual,
+    Logical,
+}
+
+#[derive(Default, Clone, Copy)]
+pub(super) enum MarkOrigin {
+    #[default]
+    Ordinary,
+    Surface,
+    ScatterMarker(f64),
+    InnerStroke(f64),
+}
+
 #[derive(Default)]
 pub(super) struct Builder {
     base: Option<usize>,
     node: Option<usize>,
     report: Option<crate::output::AccessibilityReport>,
     pub(super) transparent: bool,
+    pub(super) text_order: TextOrder,
     pub(super) items: Vec<Mark>,
     pub(super) fonts: Vec<PublicationFont>,
     pub(super) images: Vec<PublicationImage>,
@@ -31,7 +48,11 @@ pub(super) struct Builder {
     layer: Option<Arc<str>>,
     depth: usize,
     root_clip: Option<PublicationPath>,
+    color_review: Option<crate::output::audit::color::ColorScopeReview>,
+    placement_ordinal: Option<usize>,
     implicit_clips: usize,
+    pub(super) next_text_id: usize,
+    pub(super) next_mark: MarkOrigin,
 }
 
 pub(super) fn matrix([a, b, c, d, tx, ty]: [f64; 6]) -> Result<Affine2D> {
@@ -43,22 +64,48 @@ pub(super) fn rect_path(rect: Rect) -> Result<PublicationPath> {
 }
 
 impl Builder {
-    pub(super) fn finish(mut self, output: &Output) -> Result<PublicationPage> {
+    pub(super) fn finish(self, output: &Output) -> Result<PublicationPage> {
+        self.build(output).map(|(page, _)| page)
+    }
+
+    pub(super) fn finish_audit(
+        mut self,
+        output: &Output,
+        spec: crate::output::audit::PublicationSpec,
+    ) -> Result<(
+        PublicationPage,
+        crate::output::audit::color::ColorScopeReview,
+    )> {
+        self.color_review = Some(crate::output::audit::color::ColorScopeReview::new(spec));
+        self.build(output)
+            .map(|(page, review)| (page, review.expect("audit review enabled")))
+    }
+
+    fn build(
+        mut self,
+        output: &Output,
+    ) -> Result<(
+        PublicationPage,
+        Option<crate::output::audit::color::ColorScopeReview>,
+    )> {
         self.root_clip = Some(rect_path(output.scene().viewport()?)?);
         self.base = Some(0);
         self.output(output)?;
         if self.depth != 0 {
             return Err(Error::Render("unbalanced publication page".into()));
         }
-        Ok(PublicationPage(Arc::new(Page {
-            size: (output.width(), output.height()),
-            physical: output.physical_size(),
-            items: self.items,
-            accessibility: output.accessibility().clone(),
-            fonts: self.fonts,
-            images: self.images,
-            description: self.description,
-        })))
+        Ok((
+            PublicationPage(Arc::new(Page {
+                size: (output.width(), output.height()),
+                physical: output.physical_size(),
+                items: self.items,
+                accessibility: output.accessibility().clone(),
+                fonts: self.fonts,
+                images: self.images,
+                description: self.description,
+            })),
+            self.color_review,
+        ))
     }
 
     pub(super) fn push(&mut self, op: Op) -> Result<()> {
@@ -97,9 +144,24 @@ impl Builder {
             Op::Fill(..) | Op::Stroke(..) | Op::Image(..) | Op::GlyphRun(_) => self.node,
             _ => None,
         };
+        let origin = match &op {
+            Op::Fill(..) | Op::Stroke(..) => std::mem::take(&mut self.next_mark),
+            _ => MarkOrigin::Ordinary,
+        };
+        let (marker_size, inner_stroke_width, surface) = match origin {
+            MarkOrigin::Ordinary => (None, None, false),
+            MarkOrigin::Surface => (None, None, matches!(&op, Op::Fill(..))),
+            MarkOrigin::ScatterMarker(size) => (Some(size), None, false),
+            MarkOrigin::InnerStroke(width) => {
+                (None, matches!(&op, Op::Fill(..)).then_some(width), false)
+            }
+        };
         self.items.push(Mark {
             node,
             layer: self.layer.clone(),
+            marker_size,
+            inner_stroke_width,
+            surface,
             op,
         });
         Ok(())
@@ -155,6 +217,12 @@ impl Builder {
         inserts: &[(usize, &FrozenPlacement)],
         extent: Option<Rect>,
     ) -> Result<()> {
+        if let Some(review) = &mut self.color_review {
+            for mapping in output.scene().color_scales.as_deref().unwrap_or_default() {
+                crate::operation::check()?;
+                review.mapping(mapping, self.placement_ordinal, self.base)?;
+            }
+        }
         let source = output.scene().native_outline_source()?;
         let fonts = source.fonts();
         let mut inserts = inserts.iter().peekable();
@@ -208,7 +276,9 @@ impl Builder {
             .base
             .zip(self.report.as_ref().and_then(|r| r.placement(index)))
             .map(|(a, b)| a + b);
+        let parent_placement = self.placement_ordinal.replace(index);
         self.fixed(&item.content)?;
+        self.placement_ordinal = parent_placement;
         self.layer = previous;
         if clip != extent {
             self.push(Op::Pop)?;
@@ -316,7 +386,10 @@ impl Builder {
                 }
                 Command::Surface(..) if self.transparent => {}
                 Command::Surface(rect, color) => {
-                    self.shape(rect_path(*rect)?, *color, false, None)?;
+                    self.next_mark = MarkOrigin::Surface;
+                    let result = self.shape(rect_path(*rect)?, *color, false, None);
+                    self.next_mark = MarkOrigin::Ordinary;
+                    result?;
                 }
                 Command::Path(path) if self.diagnostic_names => {
                     let previous = self.layer.clone();
@@ -346,12 +419,7 @@ impl Builder {
                         },
                     ))?;
                 }
-                Command::Polygon(points, style) => self.shape(
-                    poly(points, true)?,
-                    style.color,
-                    style.crisp_edges,
-                    Some((style.stroke, style.stroke_width.value())),
-                )?,
+                Command::Polygon(points, style) => self.polygon(points, style)?,
                 Command::Rounded(rounded) => self.rounded(rounded)?,
                 Command::Bracket(points, color, width) => {
                     let [a, b, c, d] = **points;

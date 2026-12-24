@@ -28,6 +28,32 @@ pub(crate) enum RootSource<'src> {
     Canvas(&'src Canvas),
 }
 
+/// An operation may own converted data, but a unitless plot keeps borrowing
+/// its original description. Both branches enter the same layout lifecycle.
+pub(crate) enum MeasurementRoot<'src> {
+    Original(RootSource<'src>),
+    Plot(Box<PlotDescription>),
+    Canvas(Box<Canvas>),
+}
+
+impl<'src> MeasurementRoot<'src> {
+    pub(crate) fn prepare(source: RootSource<'src>) -> crate::Result<Self> {
+        Ok(match source {
+            RootSource::Plot(plot) => plot.measured_copy()?.map(Self::Plot),
+            RootSource::Canvas(canvas) => canvas.measured_copy()?.map(Self::Canvas),
+        }
+        .unwrap_or(Self::Original(source)))
+    }
+
+    pub(crate) fn source(&self) -> RootSource<'_> {
+        match self {
+            Self::Original(source) => *source,
+            Self::Plot(plot) => RootSource::Plot(plot),
+            Self::Canvas(canvas) => RootSource::Canvas(canvas),
+        }
+    }
+}
+
 impl RootSource<'_> {
     pub(crate) fn request(&self) -> RootRequest {
         match self {
@@ -110,8 +136,8 @@ pub(crate) struct CanvasDomains {
     pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
     pub(crate) y_group_index_by_slot: std::collections::HashMap<usize, usize>,
     /// Once-per-round resolved shared destinations read by every member assignment.
-    pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
-    pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
+    pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<crate::canvas::measurements::Domain>>>,
+    pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<crate::canvas::measurements::Domain>>>,
 }
 
 impl CanvasDomains {
@@ -133,7 +159,10 @@ impl CanvasDomains {
         let range = cache
             .get(index)
             .ok_or_else(|| Error::Render("Canvas shared domain cache is missing".into()))?;
-        Ok(range.unwrap_or_else(|| plot.axes.ranges()[side]))
+        match range {
+            Some(domain) => domain.in_unit(plot.source.payload.axes[side].effective_unit()),
+            None => Ok(plot.axes.ranges()[side]),
+        }
     }
 }
 

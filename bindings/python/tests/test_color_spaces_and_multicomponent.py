@@ -6,23 +6,23 @@ from __future__ import annotations
 
 from xml.etree import ElementTree
 
+import numpy as np
 import pandas as pd
 import pytest
 
 import lichtung_plot as lp
 from lichtung_plot import DataError, NumericFormat
+from lichtung_plot.data import CategoryValues
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ComponentColorScale, ScaleChannel, ScaleRef
 
 
-def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
+def test_component_color_rejects_a_present_nan_but_excludes_a_masked_pair() -> None:
     lut_2x3 = [
         [(0, 0, 0), (255, 0, 0), (255, 255, 0)],
         [(0, 0, 255), (255, 0, 255), (255, 255, 255)],
     ]
     bi_df = ComponentColorScale.table(lut_2x3, sampling="cells", shape="circle")
-
-    # Present float64 NaN (not a true null mask) MUST fail validation rather than masquerading as missing!
     obs_nan = pd.DataFrame(
         {
             "east": [1.0, 2.0, 3.0],
@@ -35,9 +35,6 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         lp.scatter(obs_nan, x="east", y="north").point_color(
             components=("temperature", "humidity"), scale=bi_df
         ).render()
-
-    # Nullable Float64 column with true null mask trains joint valid-tuple domains [0, 1] x [0, 1]
-    # and independent second-axis guide formatting (`owner=ScaleRef.component(1)`)!
     obs = pd.DataFrame(
         {
             "east": [1.0, 2.0, 3.0],
@@ -64,6 +61,44 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         for node in ElementTree.fromstring(svg_guide).iter("{http://www.w3.org/2000/svg}text")
     ]
     assert not any("999" in text for text in guide_texts)
-    assert ">temperature</text>" in svg_guide and ">humidity</text>" in svg_guide
-    # First axis must NOT get the RH= formatter!
-    assert svg_guide.count("RH=") == 2
+
+
+def test_publish_categorical_color_keys_and_reuse_the_chart_with_new_groups(tmp_path) -> None:
+    import polars as pl
+    from lichtung_plot.recipe import Recipe
+
+    def groups():
+        return lp.scatter(x=[0., 1.], y=[2., 3.])
+
+    frame = pd.DataFrame({"east": [0., 1.], "north": [2., 3.], "site": ["A", "B"]})
+    cases = [
+        (groups(), ["A", "B"], "K"),
+        (groups(), np.array(["A", "B"]), "K"),
+        (groups(), pd.Series(["A", "B"]), "K"),
+        (groups(), pl.Series(["A", "B"]), "K"),
+        (groups(), pd.Series(["A", "B"], name="Cohort"), "Cohort"),
+        (groups(), pl.Series("Batch", ["A", "B"]), "Batch"),
+        (groups(), CategoryValues("Material", ["A", "B"]), "Material"),
+        (lp.scatter(frame, x="east", y="north"), "site", "site"),
+    ]
+
+    def publish(chart, stem):
+        path = tmp_path / f"{stem}.svg"
+        chart.svg(path, preserve_text=True)
+        return {node.text for node in ElementTree.parse(path).findall(".//{*}text")}
+
+    for i, (chart, categories, expected) in enumerate(cases):
+        chart.point_color(categories=categories, name="K")
+        assert chart.element_properties(chart.element_ref()).point_color.category_values.name == expected
+        words = publish(chart, i)
+        assert {expected, "A", "B"} <= words
+        assert ("K" in words) == (expected == "K")
+
+    recipe = tmp_path / "cohorts.toml"
+    cases[0][0].recipe(recipe)
+    rebuilt = Recipe.read(recipe).build(
+        {"x": [1., 2.], "y": [3., 4.], "point_color": ["control", "treated"]}
+    )
+    words = publish(rebuilt, "rebound")
+    assert {"K", "Control", "Treated"} <= words
+    assert {"A", "B"}.isdisjoint(words)

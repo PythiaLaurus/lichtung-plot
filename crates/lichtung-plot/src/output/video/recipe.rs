@@ -1,5 +1,5 @@
 //! Flatten the native sample and codec settings into one animation declaration.
-use super::{MkvOptions, MovOptions, MovProfile, Mp4Options, VideoOptions, WebmOptions};
+use super::{FrameRate, MkvOptions, MovOptions, MovProfile, Mp4Options, VideoOptions, WebmOptions};
 use crate::{
     output::{region::pad_schema, ExportRegion, PixelOptions, PngSizing},
     recipe::{
@@ -49,6 +49,19 @@ fn pixels(fields: &dyn TableLike) -> Result<PixelOptions> {
         matte: field(fields, "matte", Some(None))?,
         ..PixelOptions::default()
     })
+}
+
+fn frame_rate(item: &Item) -> Result<FrameRate> {
+    if let Some(text) = item.as_str() {
+        let bad = || invalid("expected a positive fps ratio such as 30000/1001");
+        let (n, d) = text.split_once('/').ok_or_else(bad)?;
+        if !n.bytes().chain(d.bytes()).all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+        return FrameRate::from_ratio(n.parse().map_err(|_| bad())?, d.parse().map_err(|_| bad())?)
+            .map_err(|_| bad());
+    }
+    u32::decode(item, None).map(FrameRate::from)
 }
 
 impl VideoOptions {
@@ -114,7 +127,7 @@ impl VideoOptions {
         }
         let fps = fields
             .get("fps")
-            .map(|value| u32::decode(value, None).map_err(|e| e.with_prefix("fps")))
+            .map(|value| frame_rate(value).map_err(|e| e.with_prefix("fps")))
             .transpose()?;
         let pixels = pixels(fields)?;
         let preserve_alpha = match fields.get("alpha") {
@@ -160,7 +173,10 @@ impl Codec for VideoOptions {
             let mut shape = grammar::record(ctx, &device.fields());
             shape["properties"]["device"] = grammar::literal(device.name());
             shape["properties"]["codec"] = grammar::literal(device.codec_name());
-            shape["properties"]["fps"] = json!({"type":"integer","minimum":1,"maximum":device.max_fps()});
+            shape["properties"]["fps"] = json!({"anyOf":[
+                {"type":"integer","minimum":1,"maximum":device.max_fps()},
+                {"type":"string","pattern":"^0*[1-9][0-9]*/0*[1-9][0-9]*$"}
+            ]});
             if matches!(device, Self::Mov(_)) {
                 shape = grammar::with(shape, json!({
                     "if":{"required":["alpha"]},
@@ -216,7 +232,14 @@ impl Encode for VideoOptions {
         fields.insert("device", self.name().into());
         fields.insert("codec", self.codec_name().into());
         if let Some(fps) = self.fps() {
-            fields.insert("fps", fps.encode());
+            fields.insert(
+                "fps",
+                if fps.denominator() == 1 {
+                    fps.numerator().encode()
+                } else {
+                    format!("{}/{}", fps.numerator(), fps.denominator()).into()
+                },
+            );
         }
         let preserve_alpha = match self {
             Self::Mp4(_) => false,

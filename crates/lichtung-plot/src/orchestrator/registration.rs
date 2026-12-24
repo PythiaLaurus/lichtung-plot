@@ -11,7 +11,14 @@ pub(crate) use axes::{
     PreparedAxes, PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource, PrimaryInput,
     SharedUnit,
 };
-pub(crate) use colors::{CategoricalBinding, CategoricalDomainSource};
+pub(crate) use colors::{
+    bar_auxiliary_hatch_allowed, channel_guides_visible, line_auxiliary_pattern_allowed,
+    local_category_count, member_categorical_conditions, prepare_paint_category_channel,
+    prepare_panel_categorical_colors, prepare_panel_categorical_colors_over,
+    prepare_scope_categorical_colors, prepare_shared_legend_categorical_colors,
+    scatter_auxiliary_shape_allowed, CategoricalBinding, CategoricalDomainSource, CategoryRows,
+    PreparedCategoryChannel,
+};
 pub(crate) use policy::{
     ContinuousMaterialization, FacetEdges, GutterOwner, LinkedAxis, PlotScopePolicy,
 };
@@ -57,9 +64,23 @@ pub(crate) struct EffectiveScaleOverrides {
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::scales::CategoricalColorScale>,
     >,
+    pub(crate) categorical_auxiliary_cues:
+        std::collections::HashSet<crate::scales::resolve::SharedScaleKey>,
+    pub(crate) continuous_scales: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<crate::scales::ContinuousColorScale>,
+    >,
+    pub(crate) categorical_channels: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<PreparedCategoryChannel>,
+    >,
     pub(crate) color_formats: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::numeric::format::NumericFormat>,
+    >,
+    pub(crate) paint_mappings: std::collections::HashMap<
+        crate::elements::LayerSlot,
+        std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>,
     >,
 }
 
@@ -89,16 +110,6 @@ impl EffectiveScaleOverrides {
     }
 
     #[must_use]
-    pub(crate) fn categorical_order_arc(
-        &self,
-        slot: crate::elements::LayerSlot,
-        channel: crate::scales::ScaleChannel,
-        component: Option<usize>,
-    ) -> Option<&std::sync::Arc<Vec<crate::data::RawKey>>> {
-        self.categorical_orders.get(&(slot, channel, component))
-    }
-
-    #[must_use]
     pub(crate) fn full_group(
         &self,
         slot: crate::elements::LayerSlot,
@@ -118,6 +129,59 @@ impl EffectiveScaleOverrides {
         self.categorical_scales
             .get(&(slot, channel, component))
             .map(std::sync::Arc::as_ref)
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_auxiliary_cue(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> bool {
+        self.categorical_auxiliary_cues
+            .contains(&(slot, channel, component))
+    }
+
+    #[must_use]
+    pub(crate) fn primary_categorical_auxiliary_cue(&self) -> bool {
+        self.categorical_auxiliary_cues
+            .iter()
+            .any(|(slot, _, component)| {
+                *slot == crate::elements::LayerSlot::Primary && component.is_none()
+            })
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_channel(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&std::sync::Arc<PreparedCategoryChannel>> {
+        self.categorical_channels.get(&(slot, channel, component))
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_colors(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&std::sync::Arc<crate::theme::CategoryColors>> {
+        self.categorical_channels
+            .get(&(slot, channel, component))
+            .map(|channel| channel.colors_arc())
+    }
+
+    pub(crate) fn insert_categorical_channel(
+        &mut self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+        prepared: std::sync::Arc<PreparedCategoryChannel>,
+    ) {
+        self.categorical_channels
+            .insert((slot, channel, component), prepared);
     }
 
     #[must_use]
@@ -144,6 +208,124 @@ impl EffectiveScaleOverrides {
             })
     }
 
+    pub(crate) fn continuous_scale(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+    ) -> Option<&crate::scales::ContinuousColorScale> {
+        self.continuous_scales
+            .get(&(slot, channel, None))
+            .map(std::sync::Arc::as_ref)
+    }
+
+    pub(crate) fn continuous_selection(
+        &self,
+        source: &PlotDescription,
+        owner: &crate::theme::ColorScales,
+        channel: crate::scales::ScaleChannel,
+    ) -> Result<crate::scales::ContinuousColorScale, Error> {
+        self.continuous_scale(crate::elements::LayerSlot::Primary, channel)
+            .map_or_else(
+                || source.continuous_selection_in(owner),
+                |scale| Ok(scale.clone()),
+            )
+    }
+
+    fn native_numeric_color_channel(
+        source: &PlotDescription,
+    ) -> Option<crate::scales::ScaleChannel> {
+        use crate::{
+            plots::PlotKind,
+            scales::{ColorChannel, ScaleChannel},
+        };
+        match source.kind() {
+            PlotKind::Heatmap => Some(ScaleChannel::FillColor),
+            PlotKind::Beeswarm if source.color_col().is_some() => Some(ScaleChannel::PointColor),
+            PlotKind::Scatter
+                if matches!(
+                    source.point_color_spec(),
+                    Some(ColorChannel::Numeric { .. })
+                ) =>
+            {
+                Some(ScaleChannel::PointColor)
+            }
+            _ => None,
+        }
+    }
+
+    /// Install unconstrained continuous selections at the same boundary as
+    /// coordinated selections, including native layers on a borrowed projection.
+    pub(crate) fn install_local_continuous(
+        &mut self,
+        source: &PlotDescription,
+        theme: &crate::theme::ResolvedTheme,
+        destination: Option<&crate::theme::ResolvedTheme>,
+    ) -> Result<(), Error> {
+        use crate::{
+            elements::LayerSlot,
+            scales::{ColorChannel, ScaleChannel},
+        };
+        if let Some(channel) = Self::native_numeric_color_channel(source) {
+            if let std::collections::hash_map::Entry::Vacant(slot) =
+                self.continuous_scales
+                    .entry((LayerSlot::Primary, channel, None))
+            {
+                let selection = source.continuous_selection_in(theme.color_scales())?;
+                let point_use = crate::scales::color_plan::native_point_use(
+                    &selection,
+                    source,
+                    theme,
+                    destination,
+                );
+                let selection = crate::scales::color_plan::choose_local(selection, point_use)?;
+                slot.insert(std::sync::Arc::new(selection));
+            }
+        }
+        for entry in source.added_layers_spec() {
+            crate::operation::check()?;
+            let Some(layer) = entry.as_authored().filter(|layer| layer.visible) else {
+                continue;
+            };
+            if !matches!(layer.point_color, Some(ColorChannel::Numeric { .. })) {
+                continue;
+            }
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.continuous_scales.entry((
+                LayerSlot::Added(entry.slot),
+                ScaleChannel::PointColor,
+                None,
+            )) {
+                let default = crate::scales::ContinuousColorScale::sequential(None, None)?;
+                let selection = layer
+                    .continuous_color_scale
+                    .as_ref()
+                    .or_else(|| source.continuous_color_scale_spec())
+                    .unwrap_or(&default);
+                let theme_is_explicit = match selection.kind() {
+                    crate::scales::ContinuousScaleKind::Diverging => {
+                        theme.color_scales().diverging_is_explicit()
+                    }
+                    _ => theme.color_scales().sequential_is_explicit(),
+                };
+                if selection.has_gradient() || theme_is_explicit {
+                    continue;
+                }
+                let Some(point_use) = crate::scales::color_plan::authored_point_use(
+                    selection,
+                    source,
+                    layer,
+                    destination,
+                ) else {
+                    continue;
+                };
+                let selection = selection.resolved_in(theme.color_scales())?;
+                let selection =
+                    crate::scales::color_plan::choose_local(selection, Some(point_use))?;
+                slot.insert(std::sync::Arc::new(selection));
+            }
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub(crate) fn color_format(
         &self,
@@ -154,6 +336,21 @@ impl EffectiveScaleOverrides {
         self.color_formats
             .get(&(slot, channel, component))
             .or_else(|| component.and_then(|_| self.color_formats.get(&(slot, channel, None))))
+    }
+
+    pub(crate) fn set_paint_mappings(
+        &mut self,
+        slot: crate::elements::LayerSlot,
+        mappings: std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>,
+    ) {
+        self.paint_mappings.insert(slot, mappings);
+    }
+
+    pub(crate) fn paint_mappings(
+        &self,
+        slot: crate::elements::LayerSlot,
+    ) -> Option<&std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>> {
+        self.paint_mappings.get(&slot)
     }
 
     pub(crate) fn from_reconciled(
@@ -188,6 +385,17 @@ impl EffectiveScaleOverrides {
                             out.categorical_scales
                                 .insert((*slot, *ch, *comp), std::sync::Arc::clone(scale));
                         }
+                        if reconciled.categorical_full_auxiliary_cue(gid) {
+                            out.categorical_auxiliary_cues.insert((*slot, *ch, *comp));
+                        }
+                    }
+                }
+            }
+            if let Some(entries) = reconciled.continuous_scales.get(&panel_idx) {
+                for ((panel, slot, ch, comp), scale) in entries {
+                    if panel == target {
+                        out.continuous_scales
+                            .insert((*slot, *ch, *comp), std::sync::Arc::clone(scale));
                     }
                 }
             }
@@ -225,6 +433,23 @@ impl EffectiveScaleOverrides {
             if *slot == target {
                 out.categorical_scales
                     .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
+            }
+        }
+        for &(slot, ch, comp) in &self.categorical_auxiliary_cues {
+            if slot == target {
+                out.categorical_auxiliary_cues.insert((primary, ch, comp));
+            }
+        }
+        for ((slot, ch, comp), scale) in &self.continuous_scales {
+            if *slot == target {
+                out.continuous_scales
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
+            }
+        }
+        for ((slot, ch, comp), channel) in &self.categorical_channels {
+            if *slot == target {
+                out.categorical_channels
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(channel));
             }
         }
         child_source.collect_normalized_color_formats_for_panel(
@@ -401,6 +626,625 @@ pub(crate) struct PlotRegistration<'src> {
     /// Frozen content-provider axes have fixed domains; measurement must not
     /// treat their unset source windows as automatic expansion opportunities.
     pub(crate) fixed_raw_windows: Option<[crate::layout::RawWindow; 2]>,
+}
+
+impl PlotRegistration<'_> {
+    fn surface_stack(&self, legend_inside: bool) -> crate::output::audit::FrozenSurfaceStack {
+        crate::output::audit::FrozenSurfaceStack {
+            canvas: self
+                .appearance
+                .canvas_surface_override
+                .unwrap_or(self.appearance.surfaces.get_canvas_root()),
+            panel: self.appearance.surfaces.get_plot_panel(),
+            legend_frame: self
+                .appearance
+                .legend
+                .get_frame()
+                .map(crate::theme::LegendFrameTheme::get_fill),
+            legend_inside,
+        }
+    }
+
+    fn discrete_legend_inside(&self) -> bool {
+        let pos = self.source.legend_position_spec();
+        !matches!(pos, crate::guides::LegendPosition::Auto)
+            && !crate::decorations::plan::is_outside(pos)
+    }
+
+    fn numeric_alpha_state(
+        registered: &Self,
+        channel: crate::scales::ScaleChannel,
+        scale: Option<&crate::scales::ContinuousColorScale>,
+    ) -> (Option<f64>, Option<f64>, bool) {
+        use crate::alpha::AlphaTarget;
+        let target = if channel == crate::scales::ScaleChannel::FillColor {
+            AlphaTarget::Fill
+        } else {
+            AlphaTarget::Point
+        };
+        let encoding = registered.source.alpha_inputs().get(target);
+        if !encoding.is_theme() && encoding.get_fixed().is_none() {
+            return (None, None, true);
+        }
+        if let Some(fixed) = encoding.get_fixed() {
+            return (Some(fixed), None, false);
+        }
+        let mark_alpha = if target == AlphaTarget::Point
+            && scale.is_none_or(|s| s.get_alpha_range().is_none())
+        {
+            registered
+                .appearance
+                .marks
+                .get_points()
+                .get_primary()
+                .lookup_rgb_alpha()
+        } else {
+            None
+        };
+        (mark_alpha, None, false)
+    }
+
+    fn categorical_hue_channel(kind: crate::plots::PlotKind) -> crate::scales::ScaleChannel {
+        use crate::plots::PlotKind;
+        use crate::scales::ScaleChannel;
+        match kind {
+            PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => ScaleChannel::PointColor,
+            PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::SummaryLine
+            | PlotKind::Trajectory
+            | PlotKind::LinePath
+            | PlotKind::Stem
+            | PlotKind::Interaction
+            | PlotKind::Ecdf => ScaleChannel::LineColor,
+            _ => ScaleChannel::FillColor,
+        }
+    }
+
+    fn categorical_alphas(registered: &Self) -> (Option<f64>, Option<f64>, bool) {
+        use crate::alpha::AlphaTarget;
+        use crate::plots::PlotKind;
+
+        let marks = &registered.appearance.marks;
+        let (target, role) = match registered.source.kind() {
+            PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => {
+                let mark = marks.get_points().get_primary().get_fill_alpha();
+                (AlphaTarget::Point, mark)
+            }
+            PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::SummaryLine
+            | PlotKind::Trajectory
+            | PlotKind::LinePath
+            | PlotKind::Stem
+            | PlotKind::Interaction => {
+                let a = marks.get_data_lines().get_series_line().get_alpha();
+                (AlphaTarget::Line, a)
+            }
+            PlotKind::Boxplot => {
+                let a = marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_box_body()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a)
+            }
+            PlotKind::Violin | PlotKind::Raincloud => {
+                let a = marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_violin_body()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a)
+            }
+            PlotKind::Histogram => {
+                let a = match registered.source.histogram_element_spec() {
+                    crate::spec::HistogramElement::Bars => marks
+                        .get_fills()
+                        .get_bodies()
+                        .get_histogram_bin()
+                        .get_fill_alpha(),
+                    crate::spec::HistogramElement::Step
+                    | crate::spec::HistogramElement::FrequencyPolygon => {
+                        marks.get_data_lines().get_density_line().get_alpha()
+                    }
+                };
+                (AlphaTarget::Fill, a)
+            }
+            PlotKind::Density | PlotKind::Stairs => {
+                let a = marks
+                    .get_fills()
+                    .get_densities()
+                    .get_density_area()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a)
+            }
+            PlotKind::Ecdf => {
+                let a = marks.get_data_lines().get_density_line().get_alpha();
+                (AlphaTarget::Line, a)
+            }
+            _ => {
+                let a = marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_bar_body()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a)
+            }
+        };
+        let encoding = registered.source.alpha_inputs().get(target);
+        let key = encoding.discrete_key_alpha(role);
+        let independent = encoding.values().is_some();
+        ((!independent).then_some(key), Some(key), independent)
+    }
+
+    fn categorical_auxiliary_cues(
+        registered: &Self,
+        cat_colors: &crate::theme::CategoryColors,
+    ) -> (bool, Option<usize>) {
+        use crate::plots::PlotKind;
+
+        if let Some(styles) = registered.source.interaction_styles_spec() {
+            let mut distinct = Vec::new();
+            for style in styles {
+                let pair = (style.get_point_shape(), style.get_line_pattern());
+                if !distinct.contains(&pair) {
+                    distinct.push(pair);
+                }
+            }
+            if distinct.len() > 1 {
+                return (true, Some(distinct.len()));
+            }
+        }
+        match registered.source.kind() {
+            PlotKind::Scatter => {
+                let use_aux = cat_colors.uses_auxiliary_cue()
+                    && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
+                (
+                    use_aux,
+                    use_aux.then_some(crate::theme::CategoryColors::AUXILIARY_POINT_SHAPE_COUNT),
+                )
+            }
+            PlotKind::Line => {
+                let use_aux = cat_colors.uses_auxiliary_cue()
+                    && line_auxiliary_pattern_allowed(registered.source, &registered.appearance);
+                (
+                    use_aux,
+                    use_aux.then_some(crate::theme::CategoryColors::AUXILIARY_LINE_PATTERN_COUNT),
+                )
+            }
+            PlotKind::Bar
+            | PlotKind::HorizontalBar
+            | PlotKind::StackedBar
+            | PlotKind::StackedHorizontalBar => {
+                let use_aux = cat_colors.uses_auxiliary_cue()
+                    && bar_auxiliary_hatch_allowed(registered.source, &registered.appearance);
+                (
+                    use_aux,
+                    use_aux.then_some(crate::theme::CategoryColors::AUXILIARY_AREA_HATCH_COUNT),
+                )
+            }
+            _ => (cat_colors.uses_auxiliary_cue(), None),
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "captures static scope summaries across primary, scientific overlay and authored layers in one pass"
+    )]
+    pub(crate) fn capture_color_scales(
+        &self,
+        panel: &crate::layout::PanelPath,
+        legends: Option<&crate::decorations::legend::CapturedLegends>,
+        summary: &mut Vec<crate::output::audit::FrozenColorScale>,
+    ) -> Result<(), Error> {
+        use crate::{
+            builder::AddedLayerContent,
+            decorations::legend::discrete::GuideSectionBody,
+            elements::{LayerKey, LayerSlot},
+            guides::LegendPolicy,
+            output::audit::{FrozenColorKind, FrozenColorScale, FrozenColorSummary, ScaleEvidence},
+            scales::{ColorChannel, ScaleChannel},
+        };
+
+        let mut push = |layer, channel, evidence, scope_summary| {
+            crate::layout::fit::reserve_growth(summary, 1, "frozen color scale summaries")?;
+            summary.push(FrozenColorScale {
+                panel: panel.clone(),
+                layer: self.source.layer_mount(layer).layer_slot(),
+                channel,
+                evidence,
+                summary: scope_summary,
+            });
+            Ok::<_, Error>(())
+        };
+        let numeric_channel = |source: &PlotDescription| {
+            EffectiveScaleOverrides::native_numeric_color_channel(source).or_else(|| {
+                matches!(
+                    source.point_color_spec(),
+                    Some(ColorChannel::Numeric { .. } | ColorChannel::Components { .. })
+                )
+                .then_some(ScaleChannel::PointColor)
+            })
+        };
+        let panel_legend = legends
+            .map(|legends| legends.panel(panel))
+            .transpose()?
+            .flatten();
+        let shared_legend = legends.and_then(crate::decorations::legend::CapturedLegends::shared);
+        let has_continuous_legend = |ch: ScaleChannel| -> bool {
+            let check_leg = |leg: &crate::decorations::legend::FrozenLegend| {
+                leg.descriptor.sections.iter().any(|section| {
+                    matches!(
+                        &section.body,
+                        GuideSectionBody::ContinuousColor(g)
+                            if g.channel.is_none() || g.channel == Some(ch)
+                    )
+                })
+            };
+            panel_legend.is_some_and(check_leg) || shared_legend.is_some_and(check_leg)
+        };
+        let has_discrete_legend = || panel_legend.is_some() || shared_legend.is_some();
+
+        let capture_numeric_scope =
+            |registered: &Self,
+             host: &Self,
+             layer: LayerSlot,
+             channel: ScaleChannel,
+             guide_allowed: bool|
+             -> Result<(ScaleEvidence, Option<FrozenColorSummary>), Error> {
+                let surfaces = host.surface_stack(false);
+                if let Some(ColorChannel::Components { scale, .. }) =
+                    registered.source.point_color_spec()
+                {
+                    let (mark_alpha, guide_alpha, has_independent_alpha) =
+                        Self::numeric_alpha_state(registered, channel, None);
+                    let kind = scale.audit_summary_kind(registered.appearance.color_scales())?;
+                    return Ok((
+                        ScaleEvidence::Unsupported,
+                        Some(FrozenColorSummary {
+                            surfaces,
+                            has_guide: guide_allowed,
+                            mark_alpha,
+                            guide_alpha,
+                            has_independent_alpha,
+                            kind,
+                        }),
+                    ));
+                }
+                let Some(selected) = registered.scope.scales.continuous_scale(layer, channel)
+                else {
+                    return Ok((ScaleEvidence::Missing, None));
+                };
+                let paint = Self::captured_bin_paint(panel_legend, selected, channel);
+                let evidence = crate::theme::ContinuousColors::source_evidence(selected, paint)?;
+                let kind = crate::theme::ContinuousColors::audit_summary_kind(selected, paint)?;
+                let has_guide = if !guide_allowed {
+                    false
+                } else if matches!(
+                    registered.source.kind(),
+                    crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
+                ) {
+                    if legends.is_some() {
+                        has_continuous_legend(channel)
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                };
+                let (mark_alpha, guide_alpha, has_independent_alpha) =
+                    Self::numeric_alpha_state(registered, channel, Some(selected));
+                let scope_summary = kind.map(|kind| FrozenColorSummary {
+                    surfaces,
+                    has_guide,
+                    mark_alpha,
+                    guide_alpha,
+                    has_independent_alpha,
+                    kind,
+                });
+                Ok((evidence, scope_summary))
+            };
+
+        let capture_categorical_scope = |registered: &Self,
+                                         host: &Self,
+                                         guide_allowed: bool|
+         -> Result<
+            Option<(ScaleChannel, FrozenColorSummary)>,
+            Error,
+        > {
+            if let Some(ColorChannel::Categorical(_)) = registered.source.point_color_spec() {
+                let Some(channel) = registered.scope.scales.categorical_channel(
+                    LayerSlot::Primary,
+                    ScaleChannel::PointColor,
+                    None,
+                ) else {
+                    return Ok(None);
+                };
+                let mut colors = Vec::new();
+                crate::layout::fit::reserve_growth(
+                    &mut colors,
+                    channel.entries().len(),
+                    "frozen categorical point colors",
+                )?;
+                for entry in channel.entries() {
+                    crate::operation::check()?;
+                    let (r, g, b) = channel.colors_arc().color_at(entry.slot)?;
+                    colors.push(crate::style::OpaqueColor::rgb(r, g, b));
+                }
+                let (mark_alpha, _, has_independent_alpha) = Self::categorical_alphas(registered);
+                let use_aux = channel.colors_arc().uses_auxiliary_cue()
+                    && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
+                return Ok(Some((
+                    ScaleChannel::PointColor,
+                    FrozenColorSummary {
+                        surfaces: host.surface_stack(false),
+                        has_guide: guide_allowed && !colors.is_empty(),
+                        mark_alpha,
+                        guide_alpha: Some(channel.key_alpha),
+                        has_independent_alpha,
+                        kind: FrozenColorKind::Categorical {
+                            colors,
+                            has_auxiliary_cue: use_aux,
+                            auxiliary_cue_count: use_aux.then_some(
+                                crate::theme::CategoryColors::AUXILIARY_POINT_SHAPE_COUNT,
+                            ),
+                        },
+                    },
+                )));
+            }
+            if registered.source.point_color_spec().is_some() || registered.source.colors_by_sign()
+            {
+                return Ok(None);
+            }
+            let Some(cat_colors) = registered
+                .categorical
+                .as_ref()
+                .and_then(CategoricalBinding::resolved_colors)
+            else {
+                return Ok(None);
+            };
+            if cat_colors.is_position_accent() {
+                return Ok(None);
+            }
+            let mut colors = Vec::new();
+            for color in cat_colors.resolved_colors() {
+                crate::operation::check()?;
+                crate::layout::fit::reserve_growth(&mut colors, 1, "frozen categorical colors")?;
+                colors.push(color);
+            }
+            if colors.is_empty() {
+                return Ok(None);
+            }
+            let (mark_alpha, guide_alpha, has_independent_alpha) =
+                Self::categorical_alphas(registered);
+            let (has_auxiliary_cue, auxiliary_cue_count) =
+                Self::categorical_auxiliary_cues(registered, cat_colors);
+            let has_guide = guide_allowed
+                && if legends.is_some() {
+                    has_discrete_legend()
+                } else {
+                    true
+                };
+            Ok(Some((
+                Self::categorical_hue_channel(registered.source.kind()),
+                FrozenColorSummary {
+                    surfaces: host.surface_stack(host.discrete_legend_inside()),
+                    has_guide,
+                    mark_alpha,
+                    guide_alpha,
+                    has_independent_alpha,
+                    kind: FrozenColorKind::Categorical {
+                        colors,
+                        has_auxiliary_cue,
+                        auxiliary_cue_count,
+                    },
+                },
+            )))
+        };
+
+        let host_guides_allowed = legend_policy(self.source, Some(self)) != LegendPolicy::Hidden;
+        if self.source.primary_visible_spec() {
+            if let Some(channel) = numeric_channel(self.source) {
+                let (evidence, scope_summary) = capture_numeric_scope(
+                    self,
+                    self,
+                    LayerSlot::Primary,
+                    channel,
+                    host_guides_allowed,
+                )?;
+                push(LayerSlot::Primary, channel, Some(evidence), scope_summary)?;
+            } else if let Some((channel, scope_summary)) =
+                capture_categorical_scope(self, self, host_guides_allowed)?
+            {
+                push(LayerSlot::Primary, channel, None, Some(scope_summary))?;
+            }
+        }
+        for overlay in self
+            .scientific_overlays
+            .iter()
+            .filter_map(super::scientific_overlay::ScientificOverlaySlot::prepared)
+        {
+            crate::operation::check()?;
+            let registered = &overlay.registration;
+            if overlay.target_panels.contains(panel)
+                && overlay.has_visible_target(self)
+                && registered.source.primary_visible_spec()
+            {
+                let overlay_key_hidden = self
+                    .source
+                    .added_layers_spec()
+                    .iter()
+                    .find(|entry| entry.slot == overlay.slot)
+                    .is_some_and(|entry| matches!(entry.content.layer_key(), LayerKey::Hidden));
+                let overlay_guides_allowed = host_guides_allowed
+                    && registered.source.legend_policy_spec() != LegendPolicy::Hidden
+                    && !overlay_key_hidden;
+                if let Some(channel) = numeric_channel(registered.source) {
+                    let (evidence, scope_summary) = capture_numeric_scope(
+                        registered,
+                        self,
+                        LayerSlot::Primary,
+                        channel,
+                        overlay_guides_allowed,
+                    )?;
+                    push(
+                        LayerSlot::Added(overlay.slot),
+                        channel,
+                        Some(evidence),
+                        scope_summary,
+                    )?;
+                } else if let Some((channel, scope_summary)) =
+                    capture_categorical_scope(registered, self, overlay_guides_allowed)?
+                {
+                    push(
+                        LayerSlot::Added(overlay.slot),
+                        channel,
+                        None,
+                        Some(scope_summary),
+                    )?;
+                }
+            }
+        }
+        let local_panel = self.scope.local_panel_path();
+        let facet = self.scope.numeric_owner.original_facet.as_ref();
+        for entry in self.source.added_layers_spec() {
+            crate::operation::check()?;
+            if let AddedLayerContent::Authored(layer) = &entry.content {
+                if layer.visible && layer.matches_destination(self.source, facet, &local_panel) {
+                    let slot = LayerSlot::Added(entry.slot);
+                    let layer_guides_allowed = host_guides_allowed
+                        && !matches!(entry.content.layer_key(), LayerKey::Hidden);
+                    let surfaces = self.surface_stack(false);
+                    let element_opacity = match layer.elements.as_slice() {
+                        [elem] => elem.get_opacity(),
+                        _ => None,
+                    };
+                    match &layer.point_color {
+                        Some(ColorChannel::Numeric { .. }) => {
+                            let selected = self
+                                .scope
+                                .scales
+                                .continuous_scale(slot, ScaleChannel::PointColor);
+                            let (evidence, scope_summary) = if let Some(selected) = selected {
+                                let paint = Self::captured_bin_paint(
+                                    panel_legend,
+                                    selected,
+                                    ScaleChannel::PointColor,
+                                );
+                                let ev = crate::theme::ContinuousColors::source_evidence(
+                                    selected, paint,
+                                )?;
+                                let kind = crate::theme::ContinuousColors::audit_summary_kind(
+                                    selected, paint,
+                                )?;
+                                let scope = kind.map(|kind| FrozenColorSummary {
+                                    surfaces,
+                                    has_guide: layer_guides_allowed,
+                                    mark_alpha: element_opacity.filter(|&op| op < 1.0),
+                                    guide_alpha: None,
+                                    has_independent_alpha: false,
+                                    kind,
+                                });
+                                (ev, scope)
+                            } else {
+                                (ScaleEvidence::Missing, None)
+                            };
+                            push(
+                                slot,
+                                ScaleChannel::PointColor,
+                                Some(evidence),
+                                scope_summary,
+                            )?;
+                        }
+                        Some(ColorChannel::Components { scale, .. }) => {
+                            let kind = scale.audit_summary_kind(self.appearance.color_scales())?;
+                            push(
+                                slot,
+                                ScaleChannel::PointColor,
+                                Some(ScaleEvidence::Unsupported),
+                                Some(FrozenColorSummary {
+                                    surfaces,
+                                    has_guide: layer_guides_allowed,
+                                    mark_alpha: element_opacity.filter(|&op| op < 1.0),
+                                    guide_alpha: None,
+                                    has_independent_alpha: false,
+                                    kind,
+                                }),
+                            )?;
+                        }
+                        Some(ColorChannel::Categorical(_)) | None
+                            if layer.point_color.is_some() || layer.hue.is_some() =>
+                        {
+                            if let Some(channel) = self.scope.scales.categorical_channel(
+                                slot,
+                                ScaleChannel::PointColor,
+                                None,
+                            ) {
+                                let mut colors = Vec::new();
+                                crate::layout::fit::reserve_growth(
+                                    &mut colors,
+                                    channel.entries().len(),
+                                    "frozen authored categorical colors",
+                                )?;
+                                for item in channel.entries() {
+                                    crate::operation::check()?;
+                                    let (r, g, b) = channel.colors_arc().color_at(item.slot)?;
+                                    colors.push(crate::style::OpaqueColor::rgb(r, g, b));
+                                }
+                                if !colors.is_empty() {
+                                    let use_aux = channel.colors_arc().uses_auxiliary_cue();
+                                    push(
+                                        slot,
+                                        ScaleChannel::PointColor,
+                                        None,
+                                        Some(FrozenColorSummary {
+                                            surfaces,
+                                            has_guide: layer_guides_allowed
+                                                && layer.point_color.is_some(),
+                                            mark_alpha: Some(element_opacity.unwrap_or(1.0)),
+                                            guide_alpha: Some(1.0),
+                                            has_independent_alpha: false,
+                                            kind: FrozenColorKind::Categorical {
+                                                colors,
+                                                has_auxiliary_cue: use_aux,
+                                                auxiliary_cue_count: None,
+                                            },
+                                        }),
+                                    )?;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn captured_bin_paint<'a>(
+        legend: Option<&'a crate::decorations::legend::FrozenLegend>,
+        selection: &crate::theme::ContinuousColorScale,
+        channel: crate::scales::ScaleChannel,
+    ) -> Option<&'a crate::theme::ColorbarPaint> {
+        use crate::decorations::legend::discrete::GuideSectionBody;
+        // Detachment substitutes linear normalization for a callback. Only
+        // reuse exact, data-only bin paint for the very same selection.
+        if !matches!(
+            selection.get_normalization(),
+            crate::theme::Normalization::Binned { .. }
+        ) {
+            return None;
+        }
+        legend?.descriptor.sections.iter().find_map(|section| {
+            let GuideSectionBody::ContinuousColor(guide) = &section.body else {
+                return None;
+            };
+            (guide.channel == Some(channel) && guide.selection == *selection)
+                .then_some(&guide.paint)
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -602,6 +1446,14 @@ impl<'src> PlotRegistration<'src> {
             .map(|&index| &self.source.significance_annotations()[index])
     }
 
+    /// Measured group positions participate in the same automatic ink
+    /// clearance as other continuous axes, including exact time windows.
+    pub(crate) fn position_can_expand(&self, side: usize) -> bool {
+        self.axes.sources()[side].positions.is_some()
+            && self.fixed_raw_windows.is_none()
+            && self.axes.axis(self.source, side).can_expand()
+    }
+
     pub(crate) fn raw_windows(&self) -> [Option<&crate::layout::RawWindow>; 2] {
         if let Some([x_window, y_window]) = &self.fixed_raw_windows {
             return [Some(x_window), Some(y_window)];
@@ -690,7 +1542,7 @@ impl<'src> PlotRegistrationBuild<'src> {
         operation: &crate::font::canonical::OperationContext,
         scales: &crate::scales::resolve::ReconciledScales,
         occurrence: usize,
-    ) {
+    ) -> Result<(), Error> {
         self.scope.scales = EffectiveScaleOverrides::from_reconciled(
             scales,
             occurrence,
@@ -700,12 +1552,19 @@ impl<'src> PlotRegistrationBuild<'src> {
         if let Some(frame) = &operation.frame {
             frame.install(self);
         }
+        self.scope.scales.install_local_continuous(
+            self.source,
+            &self.appearance,
+            Some(&self.appearance),
+        )?;
         if let Some(binding) = self.categorical.as_mut() {
             binding.install_shared(
                 self.scope.scales.primary_categorical_scale_arc().cloned(),
                 self.scope.scales.primary_categorical_order().cloned(),
+                self.scope.scales.primary_categorical_auxiliary_cue(),
             );
         }
+        Ok(())
     }
 
     pub(crate) fn has_canvas_axis(&self) -> bool {
@@ -877,8 +1736,13 @@ pub(crate) enum PreparedFamily {
         kind: crate::plots::PlotKind,
         marks: crate::plots::line::PreparedLine,
     },
+    Stem(crate::plots::stem::PreparedStem),
     Histogram(crate::plots::histogram::HistogramSemantics),
+    SummaryLine(crate::plots::summary_line::PreparedSummaryLine),
     Density(crate::plots::density::PreparedDensity),
+    Ecdf(crate::plots::ecdf::PreparedEcdf),
+    Stackplot(crate::plots::stackplot::PreparedStack),
+    Stairs(crate::plots::stairs::PreparedStairs),
     Qq(crate::plots::qq::PreparedQq),
     Regression(crate::plots::regression::PreparedRegression),
     Bars {
@@ -913,7 +1777,11 @@ impl PreparedFamily {
         use crate::plots::PlotKind;
         match self {
             Self::Histogram(marks) => Some(marks.source_ranges[side]),
+            Self::SummaryLine(marks) => Some(marks.mark_ranges()[side]),
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
+            Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
+            Self::Stackplot(marks) => Some(marks.ranges[side]),
+            Self::Stairs(marks) => Some(marks.mark_ranges()[side]),
             Self::Qq(marks) => Some(marks.mark_ranges()[side]),
             Self::Regression(marks) => Some(marks.mark_ranges[side]),
             Self::Bars { kind, marks, .. } => {
@@ -934,15 +1802,16 @@ impl PreparedFamily {
         match self {
             Self::Scatter(marks) => FamilyRef::Scatter(marks),
             Self::Line { kind, marks } => FamilyRef::Line { kind: *kind, marks },
+            Self::Stem(marks) => FamilyRef::Stem(marks),
             Self::Histogram(marks) => FamilyRef::Histogram(marks),
+            Self::SummaryLine(marks) => FamilyRef::SummaryLine(marks),
             Self::Density(marks) => FamilyRef::Density(marks),
+            Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
+            Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
+            Self::Stairs(marks) => FamilyRef::Stairs(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
             Self::Regression(marks) => FamilyRef::Regression(marks),
-            Self::Bars { kind, mode, marks } => FamilyRef::Bars {
-                kind: *kind,
-                mode: *mode,
-                marks,
-            },
+            Self::Bars { kind, marks, .. } => FamilyRef::Bars { kind: *kind, marks },
             Self::Estimate { kind, marks } => FamilyRef::Estimate { kind: *kind, marks },
             Self::Dumbbell(marks) => FamilyRef::Dumbbell(marks),
             Self::Distribution { kind, marks } => FamilyRef::Distribution { kind: *kind, marks },
@@ -968,13 +1837,17 @@ pub(crate) enum FamilyRef<'v> {
         kind: crate::plots::PlotKind,
         marks: &'v crate::plots::line::PreparedLine,
     },
+    Stem(&'v crate::plots::stem::PreparedStem),
     Histogram(&'v crate::plots::histogram::HistogramSemantics),
+    SummaryLine(&'v crate::plots::summary_line::PreparedSummaryLine),
     Density(&'v crate::plots::density::PreparedDensity),
+    Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
+    Stackplot(&'v crate::plots::stackplot::PreparedStack),
+    Stairs(&'v crate::plots::stairs::PreparedStairs),
     Qq(&'v crate::plots::qq::PreparedQq),
     Regression(&'v crate::plots::regression::PreparedRegression),
     Bars {
         kind: crate::plots::PlotKind,
-        mode: crate::plots::bar_data::BarMode,
         marks: &'v crate::plots::bar_data::PreparedBars,
     },
     Estimate {
@@ -1000,6 +1873,7 @@ impl<'v> FamilyRef<'v> {
         match self {
             Self::Bars { marks, .. } => Some(&marks.series),
             Self::Distribution { marks, .. } => marks.positioned_groups(),
+            Self::Waterfall(marks) => marks.positioned_groups(),
             _ => None,
         }
     }
@@ -1007,7 +1881,11 @@ impl<'v> FamilyRef<'v> {
         match self {
             Self::Scatter(_) => crate::plots::PlotKind::Scatter,
             Self::Histogram(_) => crate::plots::PlotKind::Histogram,
+            Self::SummaryLine(_) => crate::plots::PlotKind::SummaryLine,
             Self::Density(_) => crate::plots::PlotKind::Density,
+            Self::Ecdf(_) => crate::plots::PlotKind::Ecdf,
+            Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,
+            Self::Stairs(_) => crate::plots::PlotKind::Stairs,
             Self::Qq(_) => crate::plots::PlotKind::Qq,
             Self::Regression(_) => crate::plots::PlotKind::Regression,
             Self::Line { kind, .. }
@@ -1015,6 +1893,7 @@ impl<'v> FamilyRef<'v> {
             | Self::Estimate { kind, .. }
             | Self::Distribution { kind, .. } => kind,
             Self::Dumbbell(_) => crate::plots::PlotKind::Dumbbell,
+            Self::Stem(_) => crate::plots::PlotKind::Stem,
             Self::Interaction(_) => crate::plots::PlotKind::Interaction,
             Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
             Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,

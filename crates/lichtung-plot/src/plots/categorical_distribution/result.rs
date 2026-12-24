@@ -16,15 +16,18 @@ use crate::{
 };
 
 pub(crate) fn keys_for_slots(chart: &PlotDescription, slots: &[usize]) -> Result<GroupKeys> {
+    let is_x = !(chart.kind() == crate::plots::PlotKind::Violin
+        && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal);
     let category = chart
-        .automatic_axis_category_values(chart.kind(), true)
+        .automatic_axis_category_values(chart.kind(), is_x)
         .expect("actual distribution category");
     let dimension = category
         .field_key()
         .cloned()
         .unwrap_or_else(|| RawKey::from(category.original_name()));
     let mut dimensions = vec![GroupDimensionRef::Named(dimension)];
-    let mut columns = vec![AxisValues::Category(category.select(slots)?)];
+    let (position, _) = chart.input_ref().positions().expect("sampled distribution");
+    let mut columns = vec![position.values().select_positions(slots)?];
     if let Some(series) = chart.legend_group_values() {
         dimensions.push(GroupDimension::Series.into());
         columns.push(AxisValues::Category(series.select(slots)?));
@@ -90,6 +93,7 @@ pub(crate) fn observations<'a>(
     chart: &PlotDescription,
     owner: &ElementRef,
     input: &DataValue,
+    unit: Option<&crate::units::Unit>,
     observations: impl Iterator<Item = &'a DistributionObservation>,
 ) -> Result<GroupedObservations> {
     let observations = crate::data::source::collect_source(observations.map(Ok))?;
@@ -99,7 +103,13 @@ pub(crate) fn observations<'a>(
             .map(|observation| Ok(observation.alpha.slot)),
     )?;
     let groups = keys_for_slots(chart, &slots)?;
-    let values = input.numeric()?.select(&slots)?;
+    let mut values = input.numeric()?.select(&slots)?;
+    if let Some(unit) = unit {
+        values = values.measured_result(
+            observations.iter().map(|observation| observation.value),
+            unit,
+        )?;
+    }
     let members = crate::data::source::collect_source(
         slots
             .iter()
@@ -144,7 +154,174 @@ pub(crate) struct BoxColumns {
     pub(crate) fences: Option<Bounds>,
 }
 
+impl BoxColumns {
+    pub(crate) fn measured(mut self, unit: Option<&crate::units::Unit>) -> crate::Result<Self> {
+        if let Some(unit) = unit {
+            self.q1 = self.q1.unit(unit)?;
+            self.median = self.median.unit(unit)?;
+            self.q3 = self.q3.unit(unit)?;
+            self.low = self.low.unit(unit)?;
+            self.high = self.high.unit(unit)?;
+            if let Some(fences) = self.fences {
+                self.fences = Some(Bounds::new(
+                    fences.lower.unit(unit)?,
+                    fences.upper.unit(unit)?,
+                ));
+            }
+        }
+        Ok(self)
+    }
+}
+
 impl BoxSummary {
+    /// Construct caller-supplied box summaries keyed by one category/position column.
+    pub fn new(
+        category: impl Into<AxisValues>,
+        q1: NumericValues,
+        median: NumericValues,
+        q3: NumericValues,
+        low: NumericValues,
+        high: NumericValues,
+    ) -> Result<Self> {
+        let category = category.into();
+        let dim = GroupDimensionRef::Named(RawKey::from(category.name()));
+        let groups = GroupKeys::new(vec![dim], vec![category])?;
+        Self::from_groups(groups, q1, median, q3, low, high)
+    }
+
+    /// Construct caller-supplied box summaries keyed by arbitrary group dimensions.
+    pub fn from_groups(
+        groups: GroupKeys,
+        q1: NumericValues,
+        median: NumericValues,
+        q3: NumericValues,
+        low: NumericValues,
+        high: NumericValues,
+    ) -> Result<Self> {
+        let n = groups.len();
+        if n == 0 {
+            return Err(crate::Error::Data(
+                "box summary requires at least one group".into(),
+            ));
+        }
+        for (name, col) in [
+            ("q1", &q1),
+            ("median", &median),
+            ("q3", &q3),
+            ("low", &low),
+            ("high", &high),
+        ] {
+            if col.len() != n {
+                return Err(crate::Error::Data(
+                    format!(
+                        "box summary: {name} length ({}) differs from groups length ({n})",
+                        col.len()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::with_capacity(n);
+        for row in 0..n {
+            if !seen.insert(groups.keys()[row].clone()) {
+                return Err(crate::Error::Data(
+                    format!("box summary: duplicate group key at row {row}").into(),
+                ));
+            }
+            let read = |col: &NumericValues, name: &str| -> Result<f64> {
+                match col.get(row).flatten() {
+                    Some(v) if v.is_finite() => Ok(v),
+                    Some(v) => Err(crate::Error::Data(
+                        format!("box summary: non-finite {name} value {v} at row {row}").into(),
+                    )),
+                    None => Err(crate::Error::Data(
+                        format!("box summary: missing {name} value at row {row}").into(),
+                    )),
+                }
+            };
+            let lo = read(&low, "low")?;
+            let q1v = read(&q1, "q1")?;
+            let med = read(&median, "median")?;
+            let q3v = read(&q3, "q3")?;
+            let hi = read(&high, "high")?;
+            if !(lo <= q1v && q1v <= med && med <= q3v && q3v <= hi) {
+                return Err(crate::Error::Data(
+                    format!(
+                        "box summary: row {row} must satisfy low <= q1 <= median <= q3 <= high \
+                         (got {lo}, {q1v}, {med}, {q3v}, {hi})"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        Ok(Self(crate::data::source::source_arc(BoxData {
+            groups,
+            q1,
+            median,
+            q3,
+            low,
+            high,
+            fences: None,
+            outliers: None,
+            domains: ResultDomains::default(),
+        })?))
+    }
+
+    /// Attach or replace theoretical fences aligned to this summary's group domain.
+    pub fn fences(&self, lower: NumericValues, upper: NumericValues) -> Result<Self> {
+        let n = self.0.groups.len();
+        if lower.len() != n || upper.len() != n {
+            return Err(crate::Error::Data(
+                format!(
+                    "box summary fences: length ({}, {}) differs from summary groups ({n})",
+                    lower.len(),
+                    upper.len()
+                )
+                .into(),
+            ));
+        }
+        for row in 0..n {
+            let lo = lower.get(row).flatten().ok_or_else(|| {
+                crate::Error::Data(format!("box summary fences: missing lower at row {row}").into())
+            })?;
+            let hi = upper.get(row).flatten().ok_or_else(|| {
+                crate::Error::Data(format!("box summary fences: missing upper at row {row}").into())
+            })?;
+            if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                return Err(crate::Error::Data(
+                    format!("box summary fences: invalid bounds ({lo}, {hi}) at row {row}").into(),
+                ));
+            }
+        }
+        Ok(Self(crate::data::source::source_arc(BoxData {
+            groups: self.0.groups.clone(),
+            q1: self.0.q1.clone(),
+            median: self.0.median.clone(),
+            q3: self.0.q3.clone(),
+            low: self.0.low.clone(),
+            high: self.0.high.clone(),
+            fences: Some(Bounds::new(lower, upper)),
+            outliers: self.0.outliers.clone(),
+            domains: ResultDomains::default(),
+        })?))
+    }
+
+    /// Attach or replace independent outlier observations.
+    pub fn outliers(&self, keys: GroupKeys, values: NumericValues) -> Result<Self> {
+        let obs = GroupedObservations::new(keys, values, None)?;
+        Ok(Self(crate::data::source::source_arc(BoxData {
+            groups: self.0.groups.clone(),
+            q1: self.0.q1.clone(),
+            median: self.0.median.clone(),
+            q3: self.0.q3.clone(),
+            low: self.0.low.clone(),
+            high: self.0.high.clone(),
+            fences: self.0.fences.clone(),
+            outliers: Some(obs),
+            domains: ResultDomains::default(),
+        })?))
+    }
+
     /// Actual ordered scientific groups.
     pub fn groups(&self) -> &GroupKeys {
         &self.0.groups

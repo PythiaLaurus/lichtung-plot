@@ -17,10 +17,6 @@ enum Units {
     Bands,
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "subtract exact temporal endpoints before converting the length"
-)]
 fn span(
     plot: &PlotRegistration<'_>,
     side: usize,
@@ -35,8 +31,21 @@ fn span(
                 format!("FacetSpace {axis} requires an unbroken linear temporal axis").into(),
             ));
         }
-        let (lo, hi) = time.effective_bounds(window);
-        return Ok((Units::Temporal(time.kind), hi.abs_diff(lo) as f64));
+        // A continuous group slot can have fractional edges. Other temporal
+        // producers have whole time units; their pixel clearance is not an
+        // additional fraction of a day or nanosecond in the scientific span.
+        let length = if source.positions.is_some() {
+            time.geometry_span(window)?
+        } else {
+            let (lo, hi) = time.tick_bounds(window);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "subtract exact temporal endpoints first"
+            )]
+            let span = hi.abs_diff(lo) as f64;
+            span
+        };
+        return Ok((Units::Temporal(time.kind), length));
     }
     if source.categories.is_some() {
         if !options.scale.is_linear() || !options.breaks.is_empty() {

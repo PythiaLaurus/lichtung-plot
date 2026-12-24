@@ -23,7 +23,7 @@ fn scatter() -> Plot<crate::kind::Scatter> {
 
 fn nested_child() -> crate::Result<Canvas> {
     let geometry =
-        Element::segment(0., 0., 20., 0.)?.stroke(Stroke::new(Color::rgb(220, 30, 30), 2.)?);
+        Element::segment_xy(0., 0., 20., 0.)?.stroke(Stroke::new(Color::rgb(220, 30, 30), 2.)?);
     Ok(Canvas::grid(2, 3)?
         .panel_span(0, 0, 1, 3, scatter())?
         .name_panel(0, 0, "plot")?
@@ -445,7 +445,7 @@ fn counting_key(calls: &Arc<AtomicUsize>) -> LegendSymbol {
     let seen = calls.clone();
     LegendSymbol::build(move || {
         seen.fetch_add(1, Ordering::SeqCst);
-        Ok(Element::segment(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
+        Ok(Element::segment_xy(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
     })
 }
 
@@ -1118,14 +1118,23 @@ fn shared_y_ticks_use_raw_positions_in_the_group_window() -> crate::Result<()> {
         .output()
         .layout_report()?
         .rect(&RectRef::plot_area(&path))?;
-    let y = frame.project_in(&path, (1., 100.))?.unwrap().1;
-    let label = frame
-        .output()
-        .text_metrics_in(&path, TextTarget::tick_label(AxisRef::Y, 1))?
-        .page_logical_bounds()
-        .unwrap();
-    assert!((y - area.top() - area.height() / 2.).abs() < 0.01);
-    assert!((label.top() + label.height() / 2. - y).abs() < 0.01);
+    for (index, (value, expected)) in [
+        (10., area.top() + area.height()),
+        (100., area.top() + area.height() / 2.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = frame.project_in(&path, (1., value))?.unwrap().1;
+        assert!((y - expected).abs() < 0.01);
+        let ink = frame
+            .output()
+            .text_metrics_in(&path, TextTarget::tick_label(AxisRef::Y, index))?
+            .page_ink_bounds()
+            .unwrap();
+        // Default unrotated tick labels center their painted ink on the tick.
+        assert!((ink.top() + ink.height() / 2. - y).abs() < 0.01);
+    }
     Ok(())
 }
 
@@ -1245,7 +1254,8 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     let left = child([[50.0, 0.0, 50.0], [50.0, 100.0, 50.0]])?;
     let right = child([[2000.0, 1000.0, 2000.0], [2000.0, 3000.0, 2000.0]])?;
     let root = Canvas::grid(2, 2)?
-        .size(900, 560)
+        // Leave room for four lower-row plot areas, their axes, and visible color guides.
+        .size(1600, 640)
         .panel(0, 0, plot([10100.0, 10000.0, 10100.0]))?
         .panel(0, 1, plot([10100.0, 10200.0, 10100.0]))?
         .subgrid(1, 0, left)?
@@ -1494,7 +1504,7 @@ fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate:
             NumericValues::new("y", [2.0, 5.0]),
         )
         .point_color(if let Some(unit) = unit {
-            channel.unit(unit)
+            channel.unit(unit).unwrap()
         } else {
             channel
         })
@@ -1504,9 +1514,15 @@ fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate:
     let b = PanelPath::root().panel(0, 0).panel(0, 1);
     let c = PanelPath::root().panel(0, 1);
     for share in [ScaleShare::Full, ScaleShare::Domain] {
+        let pair = Canvas::grid(1, 2)?
+            .panel(0, 0, chart(1., Some("kg")))?
+            .panel(0, 1, chart(5., None))?;
+        assert!(pair
+            .scale_group_channel_with(share, ScaleChannel::PointColor, [(0, 0), (0, 1)])
+            .is_err());
         let child = Canvas::grid(1, 2)?
             .panel(0, 0, chart(1.0, Some("kg")))?
-            .panel(0, 1, chart(5.0, None))?
+            .panel(0, 1, chart(5.0, Some("kg")))?
             .scale_group_channel_with(
                 ScaleShare::Domain,
                 ScaleChannel::PointColor,

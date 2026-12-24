@@ -1,17 +1,19 @@
 <a id="python"></a>
-## Python：普通输入、精确图族与可复用输出
+## Python：输入、绘图与可复用输出
 
 [English](../en/index.html#python)
 
-从一组测量值、一个 NumPy 数组或一张数据表开始。在[25 个图族](#families)中
-选择合适的图形，加上标签，再导出图片。同一段代码既能生成预览，也能输出定稿。
-使用 CPython 3.10 或更新版本，详见[安装](#installation)。
+可以从一组测量值、NumPy 数组或数据表开始，在[31 个图族](#families)中选择图形，
+添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
+CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
-面板命名、坐标轴格式和图例摆放的示例见 `bindings/python/REFERENCE.md`。
-编辑器会根据当前图形的类型提示可用选项。
+面板命名、坐标轴格式和图例摆放的示例见 `bindings/python/REFERENCE.md`；
+编辑器也可以借助随包安装的类型提示，显示每个精确图类可用的选项。
 
-先用三次观测画一条折线。将以下代码保存为 `trend.py`，在安装包的环境中运行
-`python trend.py`，然后用浏览器打开当前目录中的 `trend.svg`。
+### 绘制第一张图
+
+把下面代码保存为 `trend.py`，在安装该包的环境中运行 `python trend.py`，
+然后用浏览器打开 `trend.svg`：
 
 ```python
 from lichtung_plot import line
@@ -21,120 +23,604 @@ out = trend.svg("trend.svg")
 out.pdf("trend.pdf")
 ```
 
-在 uv 项目中用 `uv run python trend.py`。PDF 复用 SVG 导出时返回的定稿。
-更多格式和动画示例见[输出](#output)。
+在 uv 项目中用 `uv run python trend.py` 运行。PDF 导出沿用 SVG 导出返回的
+冻结 `Output`，不会重新计算统计量、布局或调用回调。更多格式、尺寸和动画见
+[输出文件](#output)。
 
-### 选择变量
+### 选择数据与变量
 
-四条输入路线是原生 Python list／tuple、NumPy 数组（含 MaskedArray）、
-pandas DataFrame／Series 和 eager Polars DataFrame／Series。提供库为可选依赖，
-Polars 路线不要求 PyArrow。在构造函数及独立来源加变量的调用中，`data` 是唯一位置参数，
-科学字段使用关键字；直接变量与来源选择器可以混用。
+可以直接传入 Python 列表和元组、NumPy 数组（包括 `MaskedArray`），以及 pandas
+或 eager Polars 的 DataFrame／Series。Pint、Astropy、Pint-Pandas 和 PyArrow
+的用法见[从表格读取测量值](#data)；这些都是可选的数据提供库，使用 Polars
+不需要 PyArrow。在构造函数和“来源加变量”调用中，`data` 是唯一的位置参数，
+科学字段都通过关键字传入；同一次调用可以混用直接变量和来源选择器。Arrow C Data
+和 C Stream 用于已支持的数据提供库；任意对象仅实现这些协议并不足以成为受支持的来源。
+请先将其他来源转换为上述类型之一。
 
-`col[key]` 选择一个变量；`cols[...]` 选择非空有序集合，即使集合只有一列也仍是集合。
-裸 list／tuple 一律表示数据，不表示选择器集合。NumPy 来源的整数表示位置；
-pandas 使用完整、精确的原始标签，包括合法的非字符串键，整数键不会被重新解释为位置。
-带符号步长切片按逻辑列位置选择，越界边界报错而不是裁剪。
-展示标签和别名不会替换查询身份或科学成员关系。
+`col[key]` 选择一个变量，`cols[...]` 选择一个非空且有序的变量集合，即使
+其中只有一列也仍是集合。裸 list／tuple 始终表示数据，不表示选择器集合。
+对 NumPy 来源，整数表示列位置；对 pandas，键是完整的原始标签，包括合法的
+非字符串键，因此整数键不会被重新解释成位置。对按位置选择的情况，带正负步长的
+切片按逻辑列顺序选择，越界时直接报错，不会裁剪。显示标签和别名不会改变按列名
+查找的方式，也不会改变观测所属的系列。
 
-支持的原始数值类型保留 null 槽位；bool 不是数值观测。NumPy MaskedArray 的 true mask
-表示缺失。pandas object 列只允许字符串／null 分类，不是任意对象转换通道。
-日期、带时区的 datetime 与时长作为精确时间坐标绑定；无时区 datetime（包括 NumPy
-`datetime64`）会被拒绝，不会被指派时区。decimal 或嵌套值须先在上游显式投影。
-表中未绑定的字段不会仅因存在于来源中就被导入。
+数值输入保留缺失项，`bool` 不算数值观测。NumPy `MaskedArray` 中被掩码的位置
+视为缺失。pandas 的 object 列只接受字符串或空值作为分类，不能用来转换任意对象。
+日期、带时区的 datetime 和时长会按精确时间坐标绑定。无时区 datetime 会被拒绝，
+不会被擅自指定时区；NumPy `datetime64[D]` 和 `datetime64[W]` 数组提供日历
+日期，而精度低于天的 `datetime64` 数组不带时区，不能表示时刻。Decimal、嵌套值
+和 NumPy object 数组需要先在上游显式转换。表中有某列，并不代表它会被读取或转换；
+只有实际绑定的列才会进入绘图。
 
-每次绑定都会快照其所绑定的槽位。保留的主 `data` 可供后续 `.hue("condition")` 等显式编辑
-重新查询，但不会刷新旧坐标。直接 Series 不会隐式安装父表；
-独立 `data=None` 只允许直接输入，绝不回退到主来源。
+每次绑定都会复制它用到的值。如果图保留了主数据表作为来源，之后显式执行
+`.hue("condition")` 或 `.source_rows(...)` 时，会从这张当前表中重新查找列，
+但不会刷新此前已经绑定好的值。单独传入一个 Series 时，无法通过它访问原表。
+`data=None` 只接受直接传入的值，绝不会回退到主来源。
 
-### 拥有者、配置值与渲染操作
+### Plot 与 Canvas 对象
 
-Plot 和 Canvas 的配置方法修改并返回同一个拥有者。`.copy()` 得到独立配置，
-不是重新读取观测。Canvas 插入时捕获 Plot 当时的原生配置及回调根引用，
-不保留外部 Python Plot 对象；随后修改该 Plot 不影响已插入面板。
+Plot 和 Canvas 的配置方法会原地修改对象并返回它，方便连续调用。需要一份独立配置时
+用 `.copy()`，它不会重新读取观测数据。把 Plot 放进 Canvas 时，会记录当时的配置、
+回调和投影来源；之后修改原 Plot 不会影响已经放入的面板。
 
-`Canvas.split(*, x_cuts=(), y_cuts=())` 创建带显式分轴切线的普通 `Canvas` 网格：
-切线为有序 `Sequence`，元素是 CSS 像素数（不含 bool）或 `layout.PositionComponent`
-值（`fraction(f)`、`percent(v)`、`px(v)` 或 `PositionComponent(fraction, offset)`），
-并保留声明顺序中的 CSS 像素与显式比例。`get_x_cuts()`／`get_y_cuts()` 返回
-`PositionComponent`，由 `get_fraction()`／`get_offset()` 读取声明。split canvas
-的默认主题、面板、copy、overwrite 及网格间距规则与 `Canvas.grid` 相同；无效切线
-直接失败，不会被排序或忽略。与普通 grid 不同，Full 与 Layout 配方捕获拒绝 split
-canvas（包括携带切线的 placement 与 composition plan）；Style 捕获与 `apply_style`
-则保留已声明的切线。
+`Theme`、`Text` 和数值策略等不可变设置通过仅限关键字参数的 `.copy_with(...)`
+生成新值。省略的字段保持不变；只有接口允许时，`None` 才会清除字段。设置文字的
+方法在省略 `style` 和 `layout` 时保留现有设置；显式传 `None` 会清除这一层设置，
+让它重新采用父级设置或主题默认值。
 
-`Canvas.free()` 创建无网格画布；用 `canvas.panel(item, *, rect, name=None)`
-放置面板，`rect` 可为父内容框比例四元组或 `layout.LayoutRect.fraction(...)`／
-`.pixels(...)`，也可使用原生 `Placement` 简写
-`canvas.panel(item, *, at=… | box=…, name=None)`。`at` 接裸 CSS 像素点或
-`PlacePoint`；`box` 接 CSS 像素 `(left, top, width, height)` 矩形、`RectRef` 或
-`BoxTarget`。两者沿用 `Placement` 的真实放置参数（`fit`、`position`、`anchor`、
-`width`、`height`、`boundary`、`projection_from`、`x_axis`、`y_axis` 与
-`image_rendering`）。完整 `Placement` 用 `canvas.panel(placement, name=...)` 登记；
-`rect`、`at`、`box` 与完整 `Placement` 四者互斥，重复目标或冲突选项即使显式给出
-默认值也会拒绝。`free_panels()` 按当前绘制顺序返回带有真实 `PanelPath`、可选名称和可选声明
-`LayoutRect`（placement 自由项为 `None`）的自由项；`get_rect(path)` 读取声明，`set_rect(path, new_rect)` 对 LayoutRect 声明返回原
-Canvas。`move_free_panels(targets, /, *, before=None, after=None, to=None)` 按稳定
-绘制顺序重排直接自由板，`remove_free_panels(targets, /)` 原子删除直接自由板且
-不复用规范身份，`replace_free_panel(path, item, /)` 替换单个自由板内容或完整
-`Placement` 声明但保留规范路径、名称与声明，并使旧元素引用失效。目标可为单个
-`PanelPath`／名称或可迭代对象；`before`／`after` 指向自由板，`to` 为
-`"above"`／`"below"`。三者均返回原 Canvas；重复、跨层级、依赖或过期失败不提交
-任何变更，回调根按规范拥有者路径同步：受影响根立即释放，未触及兄弟与保留快照继续存活。
-有名与无名自由板可与 grid／split 同画面使用；`Output.layout_report()` 中
-`RectRef.panel(path)` 给出冻结实测的 `Rect`，区别于作者声明的矩形。原网格面板调用、
-具名模板和图片选项保持不变，混用或非法输入会明确报错。
+对 Plot 或 Canvas 调用任何最终的渲染或导出方法，都会开始一次新的渲染；无论成功
+还是失败，对象之后仍可继续使用。`Output` 保存一个不可变的冻结场景，再次发布
+不会重新执行回调、统计或布局。Python 回调在准备和渲染阶段运行，发布冻结的
+`Output` 时不会再次运行。如果准备过程中 Python 回调抛出异常，会原样抛出该异常，
+不会被后续的低层错误替换。
+
+### 标签、单位与给定结果
+
+Scatter 图和 Line 的附加点层都接受 `labels_at`。传入字符串显示字面文字，传入
+`Text` 显示公式或富文本。在 Scatter 图上，
+`plot.labels_at(col["equation"], syntax="math")` 会把选中的字符串列解析为公式；
+省略 `syntax` 时按字面字符串显示。像
+`[Text.math("x_1"), "control", None]` 这样的列表依次表示公式、普通标签和无标签项，
+每项对应一条原始观测。可用 `plot.data(DataRole.LABELS).value` 查看捕获到的值。
+
+在 Line 上，
+`line.point_layer(samples, x="t", y="v", labels_at=col["eq"], label_syntax="math", label_alpha=0.8)`
+只读取 `samples` 的行和字段。`label_layout`、`label_color` 和 `label_alpha`
+只覆盖标签外观，不改变点的绘制。原来的字面类别绑定仍单独使用 `labels=`。用
+`line.read_element(line.element_ref(0))` 读取第一个附加层；其中
+`values(DataRole.LABELS)` 返回输入的标签，`get_point_labels()` 返回显式设置的
+选项。Full 配方会保存标签请求和选择器。重建配方时，要按新坐标和行 ID 的顺序提供
+替换标签，缺失标签用 `None` 占位：
 
 ```python
-from lichtung_plot import Canvas, Text, line
-from lichtung_plot.composition import Placement
-from lichtung_plot.layout import LayoutRect, PlacePoint, RectRef
+from lichtung_plot import Text, scatter
+from lichtung_plot.data import DataRole
 
-left = line(x=[1, 2, 3], y=[2, 4, 3])
-right = line(x=[1, 2, 3], y=[3, 5, 4])
-updated_plot = left.copy().title("Spring")
-badge = Text("A")
-board = (Canvas.free().size(1280, 720)
-    .panel(left, rect=LayoutRect.fraction(0.0, 0.0, 0.55, 1.0), name="left")
-    .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right")
-    .panel(badge, at=PlacePoint.on(RectRef.viewport(), "top_left"), anchor="top_left", name="mark"))
-assert board.move_free_panels("right", before="left") is board
-board.replace_free_panel("left", updated_plot)  # 保留路径、名称和声明矩形
-board.replace_free_panel("mark", Placement(badge, at=(20, 20)))
-board.remove_free_panels("right")                # 释放 right 的回调根
+plot = scatter(x=[0, 1], y=[2, 3]).source_rows([19, 904])
+plot.labels_at([Text.math("x_1"), None])
+recipe = plot.get_recipe()
+rows = {"x": [1, 0], "y": [3, 2], "source_rows": [904, 19]}
+updated = recipe.build({**rows, "labels_at": [None, Text.math("x_2")]})
+trees = updated.data(DataRole.LABELS).value
+again = recipe.build({**rows, "labels_at": trees})
 ```
 
-`canvas.subgrid(row, column, child, *, row_span=1, column_span=1)` 在网格锚点
-放入嵌套 `Canvas` 并返回原画布；`canvas.panel` 也以与 `Plot` 相同的网格、跨度、
-按名覆盖和自由 `rect` 形式接受子 `Canvas`（拒绝图片选项）。插入时捕获子画布
-当时的真实声明、回调根与 projection roots，不保留活别名；复制、覆盖释放、GC、
-重入与失败均保持独立与原子性，冻结输出只保留生效的自定义 projection roots。
-在 `LayoutReport.rect`、`Output.text_metrics`、`PickFrame.project`／
-`unproject` 与拾取命中中使用完整带前缀的 `PanelPath`，同级子网格可复用相同
-局部名称。嵌套预留槽或待填槽使用 `RectRef.slot(row, column, *, owner=None)`
-绑定所属子网格（默认根网格，支持 `PanelPath`、`(row, column)` 或面板名，
-含规范自由板路径），并可直接传入 `LayoutReport.rect`、
-`Placement(..., slot=/box=)`、`Canvas.panel(Placement)` 与 `Output.compose`。
-嵌套 Canvas 各级支持独立轴、借用轴、Plot `GridLines` 与本地 `Element` 边轨组件、
-固定图像与冻结内容，沿用同一原生管线。单步借用名称只在声明所在层级解析，绝不回退到外层
-Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与冻结内容保留
-自身画框，不把旧图内部轴或投影变成外层 Canvas 的图层。共享嵌套 Canvas
-契约与其余明确拒绝项见 `specs/05_LAYOUT_SYSTEM.md`。
+用 `recipe.bindings()` 查看绑定名称，以及每项要求的 `value_type`。`category`
+绑定接收原始字符串，只按保存的 `syntax` 解析。绑定选中某个表字段时，
+替换数据要使用相同的字段键。`text_values` 绑定接受 `TextValues`，或至少包含一个
+`Text` 的 list／tuple；这类替换中的字符串会变成字面 `Text`（需要标记时用
+`Text.from_markup`）。Line 的直接附加点层会把 `points_labels_at` 与
+`points_x`、`points_y` 一起绑定。
 
-`plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` 将子图 `Plot` 快照到本图最终科学绘图区内，并返回原父 `Plot`。裸 `(left, top, width, height)` 四元组为父绘图区比例；固定 CSS 像素须传 `layout.LayoutRect.pixels(...)`（也可用 `LayoutRect.fraction(...)`）。分面父图必须显式传 `facet`（一个字面原始或交叉分面键；`facet="all"` 只匹配名为 `"all"` 的字面键，绝不广播）或 `target`（`"all"` 广播、单个 `PanelPath`、`PanelSelection` 或 `PanelPath` 序列）；两关键字互斥，显式目标须指向真实占用面板，配方导出尚不支持插图。Matrix 和 Marginal 可作为插图子图。要在复合图内部放置插图，给 `target` 传一个或多个实际区域路径，例如 `PanelPath.root().marginal(MarginalRegion.RIGHT)`。各区域使用自己的最终绘图区和同一个原始插图槽号。`connectors=True` 将源区域边框连到插图；省略 `source_window` 时，仅在父子两轴确实对应的情况下由原生基础从子图当次实际窗推断父图标框。传入 `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` 作为 `source_window`，在父图数据坐标中标出明确区域且不改子图窗口；其数值／日期／时刻／时长端点的有类型解析、只读 `x`/`y` 回读与校验复用原生轴值逻辑（保留纳秒、时区元数据与 fold）。每个被选中的子图位于 `PanelPath.root().facet(key).inset(index)`（单面板父图为 `PanelPath.root().inset(index)`），递归嵌套按声明顺序追加 `.inset(...)`；广播在每个占用面板挂载独立实例，`PanelPath.inset(index)` 按现有非负整数协议接受 `SupportsIndex`。子图文字度量／轮廓、元素发现／读回／编辑、投影、拾取、嵌套与重复挂载均通过各自真实 `PanelPath` 解析。插入时先在任意 rect／target 转换与 `PanelSelection` 解析（可能重入并编辑父图）之前快照接收图，并快照子图配置及回调／投影根而不保留外部子 `Plot` 对象；各板编辑与 GC 只回收自身实例根，替换分面布局时从保留的基础子图根重建并释放旧编辑根，仅重排显示顺序时保留现有编辑，嵌套 Canvas 与重复挂载分别克隆带前缀的独立根，过期提交原子失败，原 Python 异常原样传播，冻结输出只保留生效自定义投影根。
+Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点，可带标签、
+`Color`、半径、透明度和整层共用的图例标签。设置图例样式或布局时必须提供
+`legend_label`；把其中任一项显式设为 `None` 会清除该项设置。
+`Bar` 和 `HorizontalBar` 则必须提供 `category` 与 `value`，可选 `Color`、
+正半径和定位系列；它们不接受点的标签、图例设置或单独的透明度。每个附加层都有
+自己的行数和来源。数值参考线也可以单独指定颜色、线宽和线型；视口之外的有限几何
+只会被裁剪，不会改变数据范围。
 
-分面地址使用 `layout` 中共享的仅层级模型：`FacetKey.raw(key)` 把完整原始键（包括元组）保留为单个层级，`FacetKey.nested(*levels)` 组合至少两个原始或总计层级，`FacetMargin.total()` 选择与字面值 `"all"` 不同的汇总总计。`FacetCell.single(level)` 与 `FacetCell.grid(row, column)` 构造地址；`.single_level`／`.grid_levels` 读取 `FacetKey` 值，回调短借 `FacetCellView` 返回同型键。相等与哈希按原生类型保留 `True`、`1`、`1.0`、`-0.0` 与 `0.0` 的区别。`PanelPath.facet` 接受单个键、`FacetKey` 或 `FacetCell`、显式行列实参（位置或 `row=`／`column=` 关键字），或运行时一元／二元地址元组；二元元组是网格地址，单侧原 tuple 键须用 `FacetCell.single(...)`／`FacetKey.raw(...)`。overlay、`source_view`、参考线、显著性与路径共用该校验；字面 `"all"` 仍是原始键，`target="all"` 才是广播。旧的 `FacetCell.get_single()`／`get_grid()` 读取方法已移除。
+在分面图上，`point_layer` 使用与叠加相同的互斥路由参数。`facet=` 选择一个
+原始面板或有类型的交叉地址（单个 tuple 键请用 `FacetKey.raw(...)` 或
+`FacetCell.single(...)`）；`target="all"` 广播到所有占用面板；`target=path`
+或非空路径序列选择实际面板。`split="site"` 从本层自己的来源列给每个点分配
+分面，`split=["A", "B", "A"]` 直接给出键，`split_row=` 与 `split_column=`
+一起使用交叉形式。split 绝不会读取宿主图的字段。`facet`／`target`、`split`
+以及成对的 `split_row`／`split_column` 互斥。添加图层前会先验证这些路由，
+因此键、维度、长度、空值或交集有误时，原图不会被修改。可用
+`layer.get_point_target()` 读回路由（`None`、`"all"`、`FacetCell` 或
+`PanelPath` 元组），用 `layer.get_point_split()` 读回
+`FacetBinding.get_wrap()` 或 `get_grid()`；`DataRole.SPLIT` 与
+`FACET_COLUMN` 提供相同的来源，Full 配方会为点层自己的目标和 split 字段换绑。
 
-用 `p.facet_grid("site", "season").facet_empty("keep")` 保留已有层级之间的空交叉，
-例如用 `p.text_annotation(TextPosition.axes(0.5, 0.5), "无样本", facet=("S", "dry"))`
-在板心标注。比例坐标从左下角起算。空板可以设主题、明确放置相对文字，但没有数据轴。
-默认策略为 `"drop"`；`Plot` 与 `Faceted` 均以 `get_facet_empty()` 读回该策略，
-独立根通过 `Faceted.facet_empty("drop" | "keep")` 设置并返回同一接收者。
+用 `x_unit`、`y_unit` 和目标单位方法处理带单位的测量值；
+[换单位后的分布](#distribution-units)展示了样本与分箱边界的单位，以及如何通过
+`stat_result()` 读回。已有的 `NumericValues` 可以直接作为 `samples`、
+`value` 或给定几何的数值列传入，并保留原有单位。
 
-### 按分面观测作图
+样本直方图的 `.bins(edges=[0., 1., 4.])` 按 `[0, 1)` 和 `[1, 4]` 分箱。
+对 `[-1., 0., 1., 2., 4., 5.]`，两箱计数分别为 1 和 3。
+选择 `.stat("density")` 时两箱高度均为 0.25。内部 KDE 和 rug
+只使用入箱的四个样本。若要保留所有样本并放大局部，可设置坐标轴显示窗。
+`get_bins()` 读回原声明，`.bins()` 恢复自动分箱。
 
-`facet_map` 从表或数组构造 `Faceted`。用局部名称到来源选择器的映射声明函数需要的列。
-例如，按站点绘制质量与时间的关系，再按地区汇总：
+沿用上述箱界时，`.bin_closure("right")` 得到 `[0, 1]` 和 `(1, 4]`，各有两个观测。
+整数样本可用 `.bins(discrete=True)`，范围内每个整数各为一箱的中心。
+要在偶数处设箱界，可选 `.bins(width=2., center=1.)` 或 `.bins(width=2., boundary=0.)`。
+
+若要按样本量选择箱宽，可用 `.bins(width=lambda s: 0.5 if len(s) >= 100 else 1.0)`。
+每个需要分箱的 `bin_scope` 总体对应一次调用，参数为 `SampleView`。
+用 `.bins(edges=f)` 可让 `f` 按原单位选择箱界。各组共用分母时，
+每组也只计入自身箱界内的观测。`get_bins()` 返回原函数。
+要保存完整配方，须先将函数替换为固定规则。
+
+为上面的样本直方图添加 `weights=[100., 1., 2., 1., 2., 100.]`，
+两箱质量变为 1 和 5。`.stat("density")` 给出高度 1/6 和 5/18，
+两箱面积之和为 1。`.stat("frequency")` 给出每单位测量值上的质量 1 和 5/3。
+用 `.stat("percent")` 可按百分数显示份额。`BinField.COUNT` 仍为 1 和 3，
+`BinField.MASS` 读回 1 和 5。
+
+比较各处理组的贡献时，可用
+`histogram(data, samples="rain", hue="arm").stat("probability").normalization("within_panel")`。
+每种颜色表示该处理组在各箱中占面板全部观测的比例。
+`.stat_result(group="X")` 读取 X 组的箱表。若 `group` 和 `hue` 来自不同字段，
+使用 `GroupKey.tuple((group, hue))` 选择。
+
+用 `position="fill"` 比较每箱内各组的份额：
+
+```python
+import lichtung_plot as lp
+
+p = lp.histogram(
+    samples=[0.2, 0.3, 1.2, 1.3], weights=[2., 6., 2., 6.],
+    hue=["X", "Y", "X", "Y"], position="fill",
+).bins(edges=[0., 1., 2.])
+counts = p.render()
+probabilities = p.stat("probability").render()
+```
+
+每箱总权重为 8，X 贡献 2，所以第一幅图中 X 占 1/4。
+各处理组都把自身一半的权重分配到每箱。改用组内概率后，
+两组箱高相同，X 占每根柱的一半。`.position("stack")` 将各组箱高相加，
+`.position("dodge")` 将各组柱子并排放置。板内各组须使用相同的箱界。
+`.position(None)` 恢复默认的重叠绘制。
+
+分面时，`.bin_scope("plot")` 让各面板共用箱界；默认的 `.bin_scope("panel")`
+在各面板单独定箱。`.bin_scope(by=["site"]).normalization(by=["period"])`
+按站点共用箱界，按采样时段的总质量计算份额。两项设置相互独立。
+
+同一组权重下，`.stat("density").cumulative("reverse")` 给出
+`[1., 5/6]`，最右箱包含自身的质量。改用 `.cumulative(True)`，高度为
+`[1/6, 1.]`。两个方向都按实际箱宽积分，`.cumulative(False)` 恢复密度高度。
+
+用 `.bin_space("log10", reference=1.).bins(width=1., boundary=0.)`
+可按 10 的幂对正值分箱，参考值使用样本原单位。
+加上 `.stat("density").bin_measure("transformed")` 可得到每个数量级的概率密度。
+统计字段给出对数坐标，`result.geometry.get_bins()` 给出实际显示的箱界和高度。
+
+给定直方图使用
+`histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`。
+给定每个数量级的密度时，在同表传入 `decade_widths`。例如高度 0.4、0.3，
+宽度 1、2，积分得到两箱的概率分别为 0.4、0.6。
+可选的核密度和 rug 组件分别使用自己的 `kde_data` 与 `rug_data` 来源；不提供
+来源时只接受直接值。`get_geometry()` 返回原始分箱值、统计量、科学维名称以及
+提供的辅助组件。
+
+用 `kde_overlay="match_area"` 或 `kde_overlay="expected_bin_mass"` 为直方图
+叠加同量纲的 KDE 曲线。样本直方图用入箱的正质量观测拟合内部 KDE；
+`composite="kde_and_rug"` 保留原有未缩放密度曲线的三联图。给定几何中的
+`kde_x`/`kde_y` 原样使用，不重新估计。`match_area` 对非累计曲线乘
+`sum(height * width)`，累计曲线按最高累计值缩放；例如等宽 2、总数 10 的
+count 柱得到 `20 f(x)`。`expected_bin_mass` 对每箱积分后乘总体，因而在
+非等宽箱以及累计／反累计方向下仍给出逐箱期望质量。给定分段线性积分、期望箱
+缩放和面积匹配乘积保留精确运算直到最终显示值，而 `.kde_raw` 保持未缩放。
+`get_kde_overlay()`
+读回规则，`.kde_overlay(None)` 清除；结果提供 `.kde_overlay`、`.kde_scale`
+和未缩放原密度 `.kde_raw`，`.geometry.get_kde()` 保存实际显示的叠层曲线。
+该结果几何是显示读回而非原始密度输入；直接作为 `geometry=...` 传入会被拒绝，
+不会再次缩放。需要再次套用规则时，由箱列和 `.kde_raw` 重建给定几何：
+
+```python
+import lichtung_plot as lp
+
+result = plot.stat_result()
+bins = result.geometry.get_bins()
+x, raw_density = result.kde_raw
+raw_plot = lp.histogram(
+    bin_lower=bins.bin_lower,
+    bin_upper=bins.bin_upper,
+    bin_height=bins.bin_height,
+    bin_stat=bins.bin_stat,
+    value_dimension=result.geometry.value_dimension,
+    height_dimension=result.geometry.height_dimension,
+    kde_x=x,
+    kde_y=raw_density,
+    kde_overlay="match_area",
+)
+```
+
+在 `histogram(...)` 中传入 `element="bars"`（默认）、`"step"` 或
+`"frequency_polygon"`，或链式调用 `.element(...)`（`.get_element()` 读回），
+即可切换箱体画法而不改变统计结果、成员或叠层。`"step"` 沿共边箱连续绘制，
+不在相邻箱之间画多余回零竖线；`"frequency_polygon"` 连接真实箱中心，并保持
+断开的并排子槽与 `fill` 零分母箱独立不跨组连线。完整配方与样式配方均保留
+`histogram_element`。
+
+样本 `density` 还接受可选的 `kernel`、`bandwidth` 与 `adjust` 参数，并提供同名
+链式方法及 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。`kernel`
+取 `"gaussian"`、`"epanechnikov"`、`"triangular"` 或 `"uniform"`；`bandwidth`
+取 `"scott"`、`"silverman"`、按源单位给出的正绝对宽度或
+`Bandwidth.absolute(h)`。显式绝对带宽允许单点或常数样本组；`stat_result()` 和
+冻结结果报告实际使用的核与带宽。
+
+`from lichtung_plot.stats import Kernel` 后，可用
+`k = Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))` 定义三角核。
+`density(value=[0.], kernel=k, bandwidth=2.)` 在 `x=0` 处的密度为 0.5。
+`get_kernel()` 读回声明及其 `shape` 函数，结果的 `kernel` 为 `Kernel.FUNCTION`。
+
+`violin`、`raincloud`、`histogram`、`matrix` 和 `marginal` 也接受上述三项设置。
+例如 `histogram(samples=[1., 2., 4.], kernel=k, bandwidth=1.).stat("density").composite("kde_and_rug")`
+按直方图网格拟合三角核密度。自动网格在常规节点对每个拟合带宽仍提供
+至少四个区间时保留这些节点；否则在样本附近按带宽加密网格，保留互不
+重复的精确端点，并只在空隙两端的核值均已降为零时跳过空隙。若网格在
+2,048 个节点内仍无法提供该分辨率，或支撑无法表示，准备会失败。类别
+样本的带宽函数可读 `g.category` 和 `g.series`。给定的曲线与另行挂载的
+面板保留自己的数值和设置。
+
+`density(value=[0.], bandwidth=lambda g: 2.0)` 的函数按输入单位给出绝对带宽。
+样本有变异时，用 `Bandwidth.factor_function(lambda g: 0.5)` 取样本标准差的一半。
+函数能读取组内正质量观测的原值以及对齐的 `slots`、`row_ids` 和 `weights`。
+用 `get_bandwidth().callback` 读回函数。要保存可移植配方，请选用内置规则。
+
+例如 `density(value=[0.], kernel="triangular", bandwidth=2.,
+support=(-1., 1.), cumulative=True)` 保留全分布口径，
+`DensityField.CUMULATIVE` 从 0.125 到 0.875。设置
+`support_norm="within_support"` 后，条件累计概率从 0 到 1。
+当所有正质量样本位于给定的物理边界内时，可用 `boundary="reflect"` 做边界修正。
+`.support(None)` 恢复自动评估域。
+
+`density(value=[2., 6.], weights=[1., 3.])` 在平滑前把四分之三的质量分给
+第二条观测。Scott 带宽使用有效样本数 1.6 和加权样本方差 8。
+`.get_weights()` 读回原权重列，`.weights(None)` 恢复等权。
+
+`density(value=[0.], kernel="triangular", bandwidth=2.,
+grid=[-1., 0., 1.], cumulative=True)` 在给定三点的密度是 `[.25, .5, .25]`，
+累计概率是 `[.125, .5, .875]`。`.get_grid()` 读回原始坐标，`.grid(None)` 恢复自动布点。
+
+比较各组在不同测量位置的份额时，先让各组在相同坐标上求值。
+这里两组分布相同，质量比为 1:3。A 组占下方四分之一。
+如果改用默认的组内分母，两组将各占一半。
+
+```python
+import lichtung_plot as lp
+
+profiles = lp.density(
+    value=[0., 0.], hue=["A", "B"], weights=[1., 3.],
+    bandwidth=1., grid_scope="panel",
+    normalization="within_panel", position="fill",
+)
+output = profiles.render()
+```
+
+用 `.position("stack")` 查看各组高度之和，或用 `.position(None)` 恢复重叠。
+总和为零处的份额曲线断开。`.stat_result(group="A")` 保留 A 组自己的密度值。
+
+对于已计算好的密度曲线，使用 `lp.density_curve(x=..., density=...)`，支持
+`hue`、`group`、`position`、分面与物理单位。每组按原顺序保留所供 `(x, density)`
+节点且不重新估计，`stat_result()` 返回 `kernel is None`、`bandwidth is None`、
+`denominator is None` 及逐节点原始成员。
+
+按站点和时段分面、用颜色区分实验臂时，`.grid_scope(by=["site"])` 让同站各
+实验臂、各时段共用评估点。`.normalization(by=["site", "arm"])` 以同站同臂
+所有时段的总质量为分母。用 `.get_grid_scope()` 和 `.get_normalization()` 读回
+规则。整个样本共用分母时，用 `.normalization("pooled")`。
+
+`ecdf(samples=v)` 绘制经验累计分布。相同值经稳定排序后合并为一次跳跃；
+`tail="at_or_below"`（默认）表示 `X <= x`，`tail="above"` 或
+`complementary=True` 表示 `X > x`，`tail="at_or_above"` 表示 `X >= x`。
+`stat="proportion"`（默认）、`"count"` 和 `"percent"` 选择纵轴统计量；
+无权时 `count` 保留精确整数。用 `.weights(w)` 提供非负质量，并用
+`.normalization("within_group" | "within_panel" | "pooled")` 明确选择分母。
+共享分母的互补值始终用本组总质量 `W` 和累计质量 `C` 计算 `(W - C) / D`，
+不能用 `1 - F` 从累计比例反推。`result.x`、`result.mass`、`result.values`、
+`result.tail`、`result.stat`、`result.denominator`、`result.members(...)` 和
+`result.fields` 返回实际跳跃、来源成员与字段；`EcdfField` 提供 `X`、
+`MASS`、`VALUES`，分组和着色曲线还提供 `GROUP` 与 `HUE`。曲线使用原 x 单位并可转换显示目标；`y_unit` 与
+`y_target_unit` 按统计量使用质量或无量纲概率单位，目标转换只在最终 binary64
+值上对精确质量比舍入（包括严格尾基线和加权 count）。普通尾与严格反向尾右连续，
+`at_or_above` 左连续，不添加 jitter；`complementary` 与 `tail` 不能同时声明。
+非缺省分母范围会写入自动统计轴标题，显式 `y_label` 优先。
+
+`stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
+绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
+逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻
+或时长位置，并保留重复记录不聚合。`baseline` 默认使用值轴原单位下的真实零点
+（随目标单位换算），也接受 `Baseline.constant(...)` 或 `Baseline.values(...)`；
+对数等非线性值轴必须显式指定域内基线。`head="none"` 仅绘制杆段（`ElementRole.STEM`）
+而不生成 `ElementRole.STEM_HEAD`；`orientation="horizontal"` 交换显示轴方向。
+可通过 `.get_baseline()`、`.get_head()` 与 `.get_orientation()` 读回配置。
+
+`summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
+在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x
+契约。默认计算均值且不绘制区间带；传入
+`interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile")`（或
+`method="hdi"`）即可由样本直接推导多级区间带，按宽级在下、窄级在上的顺序绘制，
+保留非嵌套 HDI 的真实重叠，并可通过 `MemberKey.level(...)` 选定单个级别。
+可选的 `weights`（普通权重或 `weight_kind="frequency"` 精确整数频数）、
+`units`（独立抽样单位）、`missing` 与 `output_unit` 均沿用 `Stat.summary`；
+`stat_result()` 与 `render_with_results()` 直接返回中心域（`SummaryField`）和
+多级区间域（`IntervalField`）：
+
+```python
+from lichtung_plot import summary_line
+from lichtung_plot.stats import DisplayInterval
+
+plot = summary_line(
+    draws, x="day", value="pred", hue="arm",
+    statistic="median",
+    interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
+)
+```
+
+附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
+`Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
+`Violin` 和 `Raincloud`。调用 `significance_attached` 或
+`significance_pairwise` 时，可省略 `data` 参数（也可以位置参数或关键字传入）：
+省略时使用主数据源，传入表时读取该表的列，显式传 `None` 则只接受直接值。
+目标可以是普通分类变量、可选的类别／系列组合，或显式的 `target_value`、
+`left_value`、`right_value` 字面量。只有显式的
+`target_value`／`left_value`／`right_value`、`mark` 和 `facet` 参数会触发
+标量广播；长度为 1 的普通变量仍按向量处理。`facet` 选择一个原始字面层级或
+网格单元；`split` 为每条结果绑定分面变量；`split_row` 和 `split_column`
+绑定网格的两维。以上作用域形式只能提供一种。
+
+`marks` 可以是省略 `mapping` 的数值、带显式 `mapping` 的分类值，或者同时
+省略二者的字面 `mark`。字面 `mark` 可以是展示用 p 值、`"ns"` 或一到四颗星。
+大于等于 0.05 的数值显示为 `"ns"`，更小的数值使用常规的一到四星阈值。
+`mapping=None` 无效。有序 mapping 中重复的对应关系会保留，供渲染器检查实际
+使用的键。目标和分面值都使用原始层级，不是语义字段键或显示别名。检验和多重比较
+调整由调用者提供，渲染器不负责计算。
+
+`elements.SignificanceLayout` 是控制已给定两两比较的不可变局部策略。构造参数
+仅限关键字：`placement`（默认 `"inside"`，也可用 `"outside"`）、`order`
+（默认 `"anchor"`，也可用 `"span_ascending"`）、`hide_ns=False`，以及可选的
+有限非负 CSS 像素值 `step_px` 和 `tick_height_px`（`None` 表示沿用面板主题）。
+`copy_with(...)` 生成新值；对应的 getter 只返回声明的覆盖值，不计算括号位置。
+两两比较图族接受 `plot.significance_layout(layout)`，并把设置复制到主图层。
+传 `None` 会清除局部策略，恢复主题间距和锚点顺序；其他图族会拒绝这个调用。
+`plot.get_significance_layout()` 返回当前声明或 `None`；通过 `read_element(...)`
+取得的 `Layer` 快照同时提供 `get_significance_layout()` 和
+`get_significance()`。使用 `"outside"` 时，图会在数值增大方向的外侧预留一段
+实测宽度的区域，但不会扩大固定的数据范围；`"inside"` 则允许自动扩展数据范围。
+`order="span_ascending"` 先按括号实际投影跨度排列，再按默认顺序排列。
+`hide_ns=True` 只隐藏显示为 `"ns"` 的已给定结果；这些结果的声明、批次、
+原始位置和分面归属都会保留。给定的数值、系列目标和来源绑定不会改变。
+
+`Output.layout_report()` 会把每个 `LayoutNode.significance` 读成按原标注顺序
+排列的不可变 `SignificanceComparison` 元组：`source_index` 是原始输入位置
+（包括被隐藏的项）；`placement` 为 `"inside"` 或 `"outside"`；`is_hidden`
+表示是否被隐藏；`level` 是从 0 开始、离数据最近的括号层号；`line` 和 `tips`
+各包含两个以输出左上角为原点、以 CSS 像素计的 `(x, y)` 端点，隐藏时为
+`None`。Full 和 Style 配方都会保留 `significance_layout`；套用 Style 配方时
+只替换局部呈现策略，不会替换已给定的结果或绑定。
+
+```python
+from lichtung_plot import bar
+from lichtung_plot.elements import SignificanceLayout
+
+p = bar(category=["Control", "Treated", "High"], estimate=[1.0, 1.6, 2.1])
+p.significance_pairwise(left_value="Control", right=["Treated", "High"],
+                        marks=[0.04, 0.20])
+p.significance_layout(
+    SignificanceLayout(placement="outside", order="span_ascending",
+                       hide_ns=True, step_px=14, tick_height_px=4)
+)
+p.encode("svg")
+p.significance_layout(None)  # 恢复主题间距和锚点顺序
+```
+
+### 柱实体范围与有向记录
+
+除样本与绝对估计值外，`bar` 还接受 `height`、`start`／`end` 以及矩阵
+`heights`／`estimates` 形式。`height` 是相对 `baseline` 的有符号增量；
+`start`／`end` 是有向绝对端点，不接受基线。链式 `.bar_width(...)`、
+`.baseline(...)`、`.spacing(...)` 与 `.bar_align(...)` 分别声明实体全宽、基线、
+组内间隙和对齐；可用 `.get_bar_width()`、`.get_baseline()`、`.get_spacing()`
+与 `.get_bar_align()` 读回，用 `.clear_bar_width()` 或 `.clear_baseline()`
+恢复缺省。`.spacing(gap=...)` 声明子槽比例；`data=`、`duration=`、`px=` 声明
+原量、精确时长或 CSS 像素净隙。同时明给宽和净隙时，每组按逐项全宽与两侧各自
+半留白围绕原锚分配。绑定向量、矩阵和 `CellValues.keyed` 按键匹配原实体。误差臂、
+附着显著性标签、附加柱点、命中与配方读回共用同一份准备好的中心和端点。
+
+### 透明度、系列名称与数值策略
+
+透明度是 0 到 1 之间的有限不透明度系数。list、tuple 和外部数值数组都使用同一
+范围；布尔值和缺失值会被拒绝。用 `point_alpha(fixed=0.5)` 设置固定透明度，
+用 `point_alpha(values)` 为每条观测设置一个值，用 `single=` 广播单个已绑定
+的值，或用 `point_alpha(None)` 重置。线和填充有对应的设置方法。对宽表数据，
+`Wide.cells(values)` 指向展开后的单元格，`Wide.columns()` 使用生成的列键
+表示类别、系列或分面；`Alpha.keyed`、`.columns` 和 `.bins` 用于独立的键或
+分箱映射。映射必须且只能从 `linear`、`log10`、`threshold`、`continuous` 或
+`categories` 中选一个。键匹配原始值，不匹配显示别名。映射函数在绑定值时运行，
+不会作为持久回调保存。透明度不会筛选观测、改变数值，也不会改变观测属于哪个系列。
+示例见[透明度映射](#python-alpha)。
+
+用 `series_key` 可以为整个 Scatter 图或普通 Line 命名。例如
+`model.series_key("Fit")` 会在模型已有的映射键之外增加一个图例项；
+`model.get_series_key()` 返回 `Text("Fit")`，传入 `Text` 时会保留完整内容
+和样式。传 `False` 隐藏该系列项，传 `None` 恢复自动策略，读回时也会得到这两个
+值。`host.overlay(model)` 继承这个设置；`host.overlay(model, key=None)` 只在
+这次叠加时去掉名称。`key=False` 会抑制所附着主图的自动键，`key="Prediction"`
+则替换它的离散项。对从图中读出的图层调用 `host.add(layer)` 时也遵循同一规则。
+独立附加点层的图例项保留自己的标签。
+
+`NumericFormat`、`NumericPrecision`、单位／区域／因子策略以及
+`TickGeneration` 定位器描述的是显示方式，不会把坐标变成格式化字符串。
+`NumericFormat.from_specifier(...)` 编译的是显示策略，不做数据变换。主题和文字
+的规则见[主题](#themes)与[文本与注释](#text)。持久回调按各自的目标分别保存：
+`numeric_format(format, target=...)` 可用于 x／y 主次刻度、次轴与浮动轴刻度、
+Matrix 变量刻度、颜色／尺寸／线宽／透明度图例标签、Heatmap 数值、Coefficient
+估计标签和 Waterfall 合计；专用设置方法使用相同的目标。刻度生成回调挂在 x／y
+轴上，`TimeTicks` 回调挂在时间轴上。回调上下文和嵌套视图只在本次调用期间有效。
+副本会保留未编辑的回调；再次渲染或导出时可能重新调用回调，发布冻结的
+`Output` 则不会。
+
+### 用 Canvas 排列面板
+
+用 `Canvas.grid(rows, columns)` 创建网格，或用 `Canvas.mosaic(...)` 创建拼块
+画布。用 `page.panel(row, column, item, name=...)` 放置内容，用
+`page.reserve(row, column, min_width=..., min_height=..., name=...)` 有意预留
+空白。预留空间会参与网格尺寸分配；把内容填入具名预留区时，会占满整个预留范围。
+`name_panel(row, column, name)` 给已有面板命名，`slots()` 列出网格的单元、
+跨度与预留情况，`overwrite=True` 会替换已有内容。跨格用 `column_span=` 和
+`row_span=` 指定。
+
+`Canvas.free()` 创建无网格画布。可以用比例 `(left, top, width, height)` 元组，
+或 `LayoutRect.fraction(...)`／`LayoutRect.pixels(...)` 作为 `rect=` 放置；
+也可以用 CSS 像素、`PlacePoint`、`RectRef` 或 `BoxTarget` 配合
+`at=`／`box=`，或直接传入完整的 `Placement`。这些放置形式互斥。
+`free_panels()` 按当前绘制顺序列出自由项。`get_rect(path)` 和
+`set_rect(path, rect)` 读写 `LayoutRect` 声明（`at`／`box` 项调用
+`get_rect` 返回 `None`）。`move_free_panels(...)`、
+`remove_free_panels(...)` 和 `replace_free_panel(path, item)` 管理自由项，
+并且不会复用原有路径。移动、删除或替换失败时不会改动画布。替换内容后，旧的
+元素引用会失效，但面板的路径、名称、顺序和位置声明保持不变。
+`Output.layout_report().rect(RectRef.panel(path))` 报告的是冻结后实测的矩形，
+不是最初声明的矩形。
+
+`Canvas.split(*, x_cuts=(), y_cuts=())` 用显式的 CSS 像素或比例切线创建普通
+Canvas 网格。切线必须在范围内且有序；无效切线会直接报错，不会被排序或忽略。
+Full 和 Layout 配方都会保存切线，Style 捕获和 `apply_style` 也会保留它们。
+`canvas.subgrid(row, column, child, ...)` 在网格位置放入嵌套 Canvas；
+`canvas.panel` 也接受子 Canvas，网格、跨度、按名覆盖和自由矩形形式与 Plot 相同。
+嵌套面板使用带完整前缀的 `PanelPath` 寻址；嵌套的预留位置或空位用
+`RectRef.slot(row, column, *, owner=...)` 绑定（默认是根网格，也可以指定所属
+嵌套 Canvas）。嵌套的固定图片和冻结内容保留自己的画框，不会把内部坐标轴变成外层
+Canvas 的图层。
+
+用 `layout.TrackSize` 声明轨道尺寸：`natural()`、`fixed(px)`、`weight(w)`、
+`minmax(min_px, max_px)` 和 `aspect(opposite_index, width_per_height)`。
+比例轨道只参照另一方向的一条轨道（不含间隙与边带），要求宽高比有限且为正，
+`opposite_index` 指向有效轨道，并且不随内容增大。用 `Canvas.align(axis, panels, box=..., edges=...)`
+对齐相邻 Plot 的绘图区或整块面板框。`box="plot_area"` 要求每个成员都是只有
+一个直接科学绘图区的 Plot；`"allocated"` 则把文字、元素、坐标轴、图片和嵌套
+Canvas 都当作完整面板来对齐。选择器无效、成员少于两个、跨层目标，或
+`plot_area` 目标不是 Plot 时都会报错，且不会改动画布。对齐只改变几何位置，
+各成员保留自己的数据范围、刻度和标签。`range_group` 与 `scale_group` 按
+[分面与 Canvas](#composition)中的规则共享科学坐标轴而不改变几何；数据范围冲突
+或不兼容的刻度策略会在执行回调前报错。
+
+`plot.component(item, *, side=None, gap=None, facet=None, target=None)` 可以在
+绘图区旁添加本地 `Element`、`Text`、`TextPanel` 边栏，`GridLines`，借用的
+`Axis` 与 `Ticks`，手写图例、表格或固定媒体内容。在分面 Plot 上，除未指定目标
+的 `GridLines` 外，每个边栏组件、借用轴、`GridLines` 或浮动组件都必须明确指定
+一个占用面板；未指定目标的 `GridLines` 会覆盖所有占用面板。`facet=` 指定一个
+原始字面键（如果确有名为 `"all"` 的键，也可以这样指定），或有类型的交叉地址。
+`target=` 接受 `"all"`、`PanelPath`、路径序列或可复用的 `PanelSelection`。
+目标无效时，现有组件保持不变。`get_components()` 按顺序返回 `PlotComponent`
+快照，包含 `side`、`gap`、`get_target()` 以及读取所附内容的 getter；把快照
+重新附回图中时，除非显式覆盖，否则会保留原来的边、间距、目标、网格断轴和放置
+位置。浮动组件使用 `plot.component(item, at=..., box=..., ...)` 或
+`plot.component(Placement(...))`。Full 配方会保存浮动组件和插图。用
+`GridLines.major(axis)`／`GridLines.minor(axis)` 和
+`Axis.from_panel(path, axis)` 可以借用刻度位置。`Axis.from_panel(...)` 以及
+独立的 `Axis`、`Ticks` 也可用于 `compose` 和 `Placement`，Full 配方会保留
+坐标轴和刻度放置。`GridLines` 不能直接放进 `Placement`，而要调用不带
+side、gap 的 `plot.component(item)` 附加到 Plot；Full 配方会保留
+`GridLines` 组件。
+
+`Element.group(children).layout(BadgeLayout())` 或自定义
+`layout.ComponentLayout` 可以为独立分组或 Plot 的组件边栏添加响应式布局。布局
+协议实现 `intrinsic(ctx)` 和 `measure(ctx, constraints)`，返回
+`ComponentPlan` 或 `ComponentFitMiss`，并使用真实尺寸、基线、墨迹范围和裁剪
+测量。上下文只在发起线程的本次同步调用期间有效；过期的上下文、来自其他宿主的
+布局计划或放置会被拒绝，Python 异常原样传播，冻结输出不会重新运行布局。响应式
+分组可以包含其他响应式分组；普通分组可以把图标和标签作为一个整体放置。Plot
+图层、叠加层、`LegendSymbol.build` 和配方都不支持响应式布局。沿曲线弯曲文字
+时，用 `Path2D` 调用 `Element.pathtext(path, "North", transform="local")`。
+
+`guides.Legend` 声明、`Legend.groups([...])`、`LegendGroup`、
+`LegendEntry` 和 `LegendSymbol` 都可以直接附加或放置。
+`plot.legend_content(prepend=..., append=..., edit=..., replace=...)` 及 Canvas
+上的对应方法会在未编辑的自动图例基础上做修改；`replace=` 不能与增量关键字同时
+使用，不传参数则会恢复自动生成。`get_legend_content()` 返回只读的
+`LegendContent` 快照。`LegendRef.group(...)`、`LegendEdit` 和
+`LegendAnchor` 可以定位自动图例中的分组和条目，用于替换、插入、删除、移动或
+更新；引用要求图仍保留自动图例。`Legend.shared()` 和
+`Legend.from_panel(path)` 可以通过 `Canvas.panel(Placement(...))` 或浮动的
+`plot.component(...)` 移动当前生效的整份图例。每份图例只能有一个可编辑的
+放置目标，而且共享图例或来自其他面板的图例不能作为侧边图例栏附加。Full 配方会
+保存手写图例、图例编辑和通过面板引用移动的图例。`LegendSymbol.image(asset, ...)`
+直接包装 `ImageAsset`，不会再次读取路径。`LegendSymbol.build(callback, ...)`
+在每次有效操作中通过回调生成一次图例键，异常会原样传播，之后可以重试。
+`LegendGroup.colorbar(scale, ..., domain=...)` 和 `AlphaMapping` 用于构造
+独立的色条或透明度声明；定义域冲突会立即报错，没有定义域的色标会在准备阶段
+校验。
+
+### 分面：拆分单图与共享轴
+
+用 `facet_row`、`facet_column`、`facet_grid` 或 `facet_wrap` 拆分一张图
+（Rust 中对应的 `FacetSpec` 见[分面与 Canvas](#composition)）。图放进 Canvas
+后，每个分面面板各自保留一个路径，例如
+`PanelPath.root().panel(name).facet(("N", "dry"))`，Rust 中则是
+`PanelPath::from((0, 1)).facet("B")`。分面地址沿用 `layout` 中只按层级区分的
+模型：`FacetKey.raw(key)` 把 tuple 或其他原始键保留为一个层级，
+`FacetKey.nested(*levels)` 组合两个或更多层级，`FacetMargin.total()` 选择
+一个不同于字面 `"all"` 的总计。`FacetCell.single(level)` 和
+`FacetCell.grid(row, column)` 用于构造地址；单个 tuple 键要使用
+`FacetCell.single(...)`，因为二元组地址表示网格单元。相等与哈希会区分那些按
+Python 相等比较会合并的值，例如 `True`、`1` 和 `1.0`，以及 `-0.0` 和
+`0.0`。字面 `"all"` 仍是原始键；`target="all"` 才会广播。
+
+用 `p.facet_empty("keep")` 显示已有层级之间缺失的组合。可用
+`p.text_annotation(TextPosition.axes(0.5, 0.5), "No sample", facet=("S", "dry"))`
+添加说明。比例从左下角起算；空面板可以设置主题和显式相对位置的文字，但没有数据
+坐标轴。默认是 `"drop"`；`Plot` 和 `Faceted` 都用 `get_facet_empty()`
+读取该策略，独立根用 `Faceted.facet_empty(...)` 设置。
+
+`theme_in(theme, facet=... | target=...)`、`axis_in(...)` 和
+`get_theme_in(path)` 用于设置或读取局部的主题和坐标轴覆盖。只保存显式的主题
+覆盖：根图主题或默认主题以及继承来的主题不会变成逐面板设置；`target="all"`
+会为每个占用面板写入显式覆盖。`theme_in(None, ...)` 清除覆盖。`axis_in`
+接受与 Plot 相同的选项和局部次轴，并根据调用时接收图的状态整体校验，失败时
+不做任何改动。`Plot` 和 `Faceted` 都提供
+`select_panels(*, row=None, column=None, margins=True)`，它会立即检查原始键
+规则，返回可复用的 `layout.PanelSelection`，不保留对原图的引用。把它作为
+`target=` 传入时，会针对当前接收图重新解析。`Plot.component(...)` 的边栏、
+`GridLines`、借用轴和浮动放置也使用同一套 `facet=`／`target=` 解析规则，
+包括 `PanelSelection`。
+
+`facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` 和
+`get_facet_space()` 设置和读取面板轨道的尺寸分配。`facet_axes(mode, labels=None)`
+控制主轴刻度标签，并拒绝 `mode="outer", labels="all"`。`facet_shrink(bool)`
+决定位置按最终绘制几何（`True`）还是原始样本（`False`）训练，只接受
+Python `bool`；`get_facet_shrink()` 在设置前返回 `None`。
+`facet_scales("fixed" | "free_x" | "free_y" | "free")` 和
+`facet_order(*, rows=None, columns=None)` 会原子地更新分面根，输入有误时顺序、
+主题和尺度都保持不变。`get_panel(PanelPath)` 返回同图族的独立 Plot，带有自己
+的回调和主题设置；`replace_panel(path, plot)` 替换一个原始键，旧的快照仍然
+独立。Full 配方保留取得面板时的顺序，并通过 `RecipeFigure::Faceted` 重建；
+共享尺度的冲突会在准备阶段检查，可改用 `free_y` 或其他相容设置重试。
+
+独立的 Plot 通过 `facet_series(panels, *, layout=...)` 组成 `Faceted` 根。
+`panels` 是按顺序排列的 `(原始键, Plot)` 对，`layout.FacetLayout` 选择按行、
+按列、网格或折行排列。迭代时每一项都会保存为快照，不保留外部 Python Plot 或
+来源表；重复键、维度错误、空输入或非 Plot 项会尽早报错。`Faceted` 支持
+`copy`、尺寸设置、主题与图例策略、`source_rows`、`theme_in`、
+`select_panels`、`facet_scales`、`facet_order`、`facet_axes`、`preflight`、
+`layout_report`、渲染和拾取、常规发布方法、`compose`，以及 Full 的
+`get_recipe`／`recipe`。它还提供 `elements`、`element_ref`、
+`element_info`、`element_properties`、`read_element` 和受支持的元素编辑方法，
+以及 `data_roles`、`data`，参数、引用和错误都与 `Plot`／`Canvas` 相同。
+用 `series.legend_policy("shared").legend_composition("separate")` 可以把各
+独立面板中相容的键合并成一份带分节的图例；`"hidden"` 隐藏图例，
+`"per_plot"` 恢复各图自己的设置。共享尺度冲突会在准备阶段检查；
+`get_panel` 仍返回各面板自己的本地图例。
+
+### 从表或数组按组绘图
+
+`facet_map` 从表或数组构造 `Faceted`。把局部名称映射到来源选择器，即可声明
+绘图函数会读取哪些列。例如，按站点绘制质量随时间的变化，再按地区汇总：
 
 ```python
 import pandas as pd
@@ -152,37 +638,38 @@ page = lp.facet_map(table, row=FacetVars.nested("region", "site"), draw=points)
 page.source_rows("id").facet_margins(over=["site"])
 ```
 
-每个实板接收只读的 `data.PanelData`。`s.data` 只提供明选字段（`numeric`、`category`、
-`boolean`、`id`）；`s.slots` 是母观测槽，`s.source_rows` 是已绑定的观测标识。直接向构造
-函数传入原生列可以保留这层关系。重绑标识会重建有关子图，出图和重排不会重启画法。
+每个占用面板都会收到只读的 `data.PanelData`。`s.data` 只包含通过
+`numeric`、`category`、`boolean` 或 `id` 声明的字段；`s.slots` 给出它在
+父数据中的行位置，`s.source_rows` 给出绑定的行 ID。直接传入原生列可以保留
+这层行对应关系。重新绑定 ID 会重新运行受影响的绘图；渲染和重排不会。
 
-`page.map_facets(draw, target=selection, mode="overlay")` 追加层，`"replace"` 替换子图。
-一批中途失败时，先前的子图仍可用。`facet_margins(over=..., mode="independent", draw=...)`
-只合并点名的维度，默认 `"nested"` 同时合并其内层维度。`facet_shrink(False)` 将相同科学量
-的原始测量值纳入位置域训练。函数画法仅在当前进程内使用。
+`page.map_facets(draw, target=selection, mode="overlay")` 添加图层；默认的
+`mode="replace"` 替换子图，也可以用 `facet=` 指定单个分面。一批操作失败时，
+之前的子图仍保留。`facet_margins(over=..., mode="independent", draw=...)`
+只按点名字段汇总；默认的 `"nested"` 还会汇总内层字段。`facet_shrink(False)` 会让位置训练也纳入
+对应的原始测量。函数绘图只在当前进程内有效。
 
-图已按行分面时，`plot.map_facets(lp.scatter)` 可直接用已绑定的 X、Y 角色
-生成新的分面根。传入 `draw_options={"y": "mass"}` 时，只从表中读取新选的
-列。函数画法可用 `s.x` 和 `s.y` 读取原角色。原图和它的图层独立保留。
+如果图已经按行分面，`plot.map_facets(lp.scatter)` 会用已捕获的 X、Y 列构造
+新的根图。传入 `draw_options={"y": "mass"}` 可以额外使用一列；只有新选的列
+会从表中读取。函数绘图可以通过 `s.x` 和 `s.y` 读取原有的 X、Y 角色。原图及其图层
+与新根图相互独立。使用原生构造函数时，把参数放进 `draw_options`，例如
+`lp.facet_map(table, row="site", draw=lp.scatter, draw_options={"x": "time", "y": "mass"})`；
+`map_facets` 和 `facet_margins` 也支持同样的写法。构造函数会自动收到面板
+字段，所以不需要再传 `data`。这些绘图可以保存进 Full 配方。
 
-直接用原生构造函数时，把子图参数放进 `draw_options`。例如
-`lp.facet_map(table, row="site", draw=lp.scatter, draw_options={"x": "time", "y": "mass"})`
-为各组散点只取这两列坐标。`map_facets` 和 `facet_margins` 同样适用。面板自动提供
-所选字段，省略 `data`。这种画法能保存进完整配方。Python 函数则通过
-`PanelDraw.function` 声明所需字段。
-
-要复用完整 Plot 配方，可将它交给 `PanelDraw.recipe`。例如 `pair.toml`
-从名为 `data` 的绑定中选择 `time` 和 `mass`，可写作
+完整的 Plot 配方也可以经由 `PanelDraw.recipe` 复用，例如
 `draw=PanelDraw.recipe(Recipe.read("pair.toml"), bind={"data": PanelRole.DATA})`。
-从 `lichtung_plot.recipe` 导入 `Recipe`，从 `lichtung_plot.data` 导入 `PanelRole`。
-画法保存声明快照，只从传入的表中取这两列，不读取子配方的默认文件。
-`PanelRole.X`、`Y`、`VALUE` 要求母图具有实际角色，列名 `"x"` 不会创建角色。
+`Recipe` 从 `lichtung_plot.recipe` 导入，`PanelRole` 从
+`lichtung_plot.data` 导入。该绘图会保存配方声明，并且只从传入表中读取你绑定的
+字段，绝不会读取子配方默认的文件。`PanelRole.X`、`Y` 和 `VALUE` 要求父面板
+确实有对应角色；仅有一列名为 `"x"` 并不会创建角色。
 
-已有 `Plot` 可直接作为 `draw=` 传给 `facet_map`、`map_facets` 或 `facet_margins`。
-每个目标得到保留自己行、标识、轴与回调根的独立快照，因此父图修改 `source_rows`／`hue`／
-`group` 不会改写它，之后修改源 Plot 也不会影响已挂载副本。Full 捕获把它保存为
-`draw.plot`。投影 `PanelDraw.recipe` 保存为 `draw.recipe`；函数只在当前进程有效，
-Full 捕获会报告实际画法路径（此处为 `faceted.map.draw`），不会再次运行函数。
+把已有的 `Plot` 作为 `draw=` 传给 `facet_map`、`map_facets` 或
+`facet_margins` 时，每个目标都会得到独立的快照，各自拥有行、ID、坐标轴和回调。
+在父图上修改 `source_rows`、`hue` 或 `group` 不会改写它，之后修改源 Plot 也
+不会影响已挂载的副本。Full 捕获会把它保存为 `draw.plot`；投影的
+`PanelDraw.recipe` 保存为 `draw.recipe`；函数绘图只在当前进程有效，Full 捕获
+会报告实际的绘图路径（这里是 `faceted.map.draw`），不会再次运行函数。
 
 ```python
 import pandas as pd
@@ -211,29 +698,34 @@ except lp.DataError as error:
     assert "faceted.map.draw" in str(error)
 ```
 
-### Matrix 与 Marginal 区域画法
+### 边际图、矩阵、插图与局部放大
 
-`lp.marginal(data, x=..., y=..., joint=..., top=..., right=...)` 在
-`PanelPath.root().marginal(region)` 挂载区域画法。`region` 取 `MarginalRegion.JOINT`、
-`MarginalRegion.TOP` 或 `MarginalRegion.RIGHT`。
-Joint 接收成对 X／Y；Top 取成对 x 作为 `Value`，Right 取成对 y 作为 `Value`。
-函数通过 `s.x`／`s.y` 或 `s.value` 读取该投影；已有 `Plot` 保留自己的行。Right 的物理 X 是
-统计量轴，因此对 `right=lp.qq`，`axis_in("x", target=right, ...)` 编辑理论正态分位数轴。
-观测值在 Right 沿纵轴排列，在 Top 和 Matrix 单变量格沿横轴排列。`get_panel(path)` 返回
-已采用物理轴的独立快照。独立 Full 配方仅在转轴时记录 `axis_order = "transposed"`，
-例如 Right 直方图或 Top Q-Q 图。同侧重挂保留物理轴和图层。独立捕获的投影
-`xy`／`samples` 配方保留非连续 `row_slots` 与原始列槽／标识（`row_slots` 仍要求原始长度
-的列）；回调格式器等无法移植的声明会按实际原因拒绝捕获。若要让新数据重新计算成对成员，
-请导出父图。`theme_in(None, target=path)` 清除显式槽位。
+`lp.marginal(data, x=..., y=..., joint=..., top=..., right=...)` 会在
+`PanelPath.root().marginal(region)` 挂载各区域的图。
+`MarginalRegion.JOINT`、`MarginalRegion.TOP` 和 `MarginalRegion.RIGHT`
+选择区域。Joint 接收成对的 X、Y 值；Top 接收成对的 x 作为 `Value`，Right
+接收成对的 y 作为 `Value`。函数绘图通过 `s.x`／`s.y` 或 `s.value` 读取
+投影结果；已有的 `Plot` 保留自己的行。Right 的物理 X 轴是统计量轴，所以对
+`right=lp.qq` 来说，`axis_in("x", target=right, ...)` 修改的是理论正态分位数
+轴。观测在 Right 中纵向排列，在 Top 和单变量 Matrix 单元格中横向排列。
+`get_panel(path)` 返回采用物理坐标轴的独立快照。需要时，它的 Full 配方会记录
+`axis_order = "transposed"`，例如 Right 直方图或 Top Q-Q 图；挂回同一侧时
+坐标轴和图层都会保留。独立捕获的投影 `xy`／`samples` 配方会保留不连续的
+`row_slots`，以及原始列位置和 ID（`row_slots` 仍要求列长度为原始长度）；
+回调格式器等无法移植的声明会在捕获时报出实际原因。如果希望新数据重新计算成对
+归属，请导出父图。`theme_in(None, target=path)` 会清除显式覆盖。
 
-`lp.matrix(data, x_vars=cols[...], y_vars=cols[...], corner=True)` 选择有序原键矩形。
-`PanelPath.root().matrix(x, y)` 与 `pair_mark(x, y, ...)` 按原键寻址，而 `corner` 在匹配键
-之前按位置遮罩（行对角线右侧的列），因此被遮罩的键对会拒绝 `pair_mark`。`pair_mark`
-覆盖一个已占用键对，`clear_pair_mark` 恢复 `diagonal`／`off_diagonal`／`lower`／`upper`；
-没有其他规则时清除最后一个键对会恢复原生 Matrix 配方。`theme_in`／`axis_in` 接受显式
-区域路径或 `target=[...]` 列表来编辑已挂载子图；未挂载的原生默认区（没有挂载子图的内置
-KDE／密度／散点）需单独选择，混入原生默认区与已挂载区域的控制批次会原子失败；inset 的
-`target` 批次不同，可同时选择两者。按行分面的图也接受 `facet=`。
+`lp.matrix(data, x_vars=cols[...], y_vars=cols[...], corner=True)` 选择由原始
+键组成的有序矩形。`PanelPath.root().matrix(x, y)` 和 `pair_mark(x, y, ...)`
+按原始键寻址；`corner` 会在匹配键之前按位置遮罩（行对角线右侧的列），因此被
+遮罩的键对不能再使用 `pair_mark`。`pair_mark` 覆盖一个已占用的键对，
+`clear_pair_mark` 则恢复 `diagonal`／`off_diagonal`／`lower`／`upper`
+规则；如果没有其他规则，清除最后一个键对会恢复原生 Matrix 配方。
+`theme_in` 和 `axis_in` 接受显式区域路径，或用 `target=[...]` 列表选择
+已挂载的图。未挂载的原生默认区域（没有挂载子图的内置核密度、密度或散点）
+必须单独选择，因此混有原生默认区域和已挂载区域的批量操作会整体失败，不做部分
+修改。插图的 `target` 批量规则不同，可以同时选择两类区域。按行分面的图也
+接受 `facet=`。
 
 ```python
 import pandas as pd
@@ -262,12 +754,36 @@ grid.pair_mark("t", "w", "blank").clear_pair_mark("t", "w")
 grid.encode("svg")
 ```
 
-### 并排查看完整信号与峰值细节
+`plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)`
+把子 Plot 保存为快照，放入父图最终的科学绘图区，并返回原父图。裸
+`(left, top, width, height)` 元组按父图最终绘图区的比例计算；固定 CSS 像素用
+`LayoutRect.pixels(...)`，也可以用 `LayoutRect.fraction(...)`。分面父图必须
+给出 `facet`（一个字面原始分面键或交叉键；`facet="all"` 只匹配名为 `"all"`
+的字面键，绝不表示广播）或 `target`（`"all"` 广播；`PanelPath`、
+`PanelSelection` 或路径序列用于选择面板）。这两个关键字互斥，显式目标必须
+指向占用面板。Matrix 和 Marginal 都可以作为插图的子图。要在复合图内部放置插图，
+给 `target` 传一个或多个显式区域路径，例如
+`PanelPath.root().marginal(MarginalRegion.RIGHT)`；各区域使用自己的最终绘图区
+和同一个原始插图编号。
 
-`Canvas.facet_zoom` 把同一张图的两份可编辑快照放在 `context` 和 `zoom` 板上。
-可指定 `x_limits`、`y_limits` 或两者。细节板使用全部观测，未指定的轴跟随全貌板
-当次的有效范围，包括自动范围。下例首次渲染时两板的 y 范围相同；随后为峰值单独
-设置 y 窗口，并在全貌板上标出稍宽的区间。
+`connectors=True` 会把源区域的框连到插图。没有 `source_window` 时，子图坐标轴
+必须与父图对应，渲染器才能根据子图实际最终窗口推断父图区域框。传入
+`AxisWindow2D(x=(lo, hi), y=(lo, hi))` 作为 `source_window`，可以在父图数据
+坐标中标出一个明确区域，而不改变子图窗口；其类型化的数值、日期、时刻和时长
+边界及校验会保留纳秒、时区元数据和 fold 读回。每个选中的子图位于
+`PanelPath.root().facet(key).inset(index)`（单面板父图为
+`PanelPath.root().inset(index)`），嵌套时按声明顺序追加 `.inset(...)`。
+广播会在每个占用面板挂载相互独立的实例。`PanelPath.inset(index)` 按非负
+整数协议接受 `SupportsIndex`。子图的文字度量、轮廓、元素、编辑、投影、拾取、
+嵌套插图和多次 Canvas 挂载，都通过各自实际的 `PanelPath` 解析。附加时会在
+rect／target 转换和 `PanelSelection` 解析之前先快照接收图，并快照子图的配置与
+回调，不保留子 Plot 的引用。如果转换期间父图发生变化，插入会失败且不做任何改动；
+Python 异常会原样传播。Full 配方会保存插图和子图绑定。
+
+`Canvas.facet_zoom` 挂载两个可编辑面板，分别名为 `context` 和 `zoom`。
+可以只给 `x_limits`、只给 `y_limits`，或两者都给；细节图使用相同观测，未指定
+的坐标轴跟随全貌图，包括自动范围。只给 x 范围时，第一次渲染会共享 y 范围。
+下面示例再为峰值单独设置 y 窗口，并在全貌图上标出稍宽的区间：
 
 ```python
 from lichtung_plot import Canvas, line
@@ -285,216 +801,23 @@ detail = page.get_panel("zoom").title("Peak")
 assert page.render().encode("svg") and detail.render().encode("svg")
 ```
 
-`source_window` 只改全貌板上的标框。省略它时，参照带和两条连线跟随细节板的实际窗口。
-用 `show_region` 和 `connectors` 分别控制显隐。`side` 可选 `left`、`right`（默认）、
-`top` 或 `bottom`，`zoom_ratio` 设置细节板相对全貌板的轨道权重。
+`source_window` 只改变全貌图上的标记。省略它时，参照带和两条连线会跟随细节图
+的实际窗口。用 `show_region` 和 `connectors` 分别控制它们的显隐。`side` 把
+细节图放在 `left`、`right`（默认）、`top` 或 `bottom`；`zoom_ratio`
+设置它的相对轨道权重。`get_panel` 返回独立的 Plot。修改挂载的细节图时，可以用
+`page.axis_in("zoom", "y", window="auto")`，或用
+`page.set_zoom_region(ZoomRegion("context", "zoom", inherit_axes=("y",)))`
+让它重新跟随全貌图。`page.remove_zoom_region("context", "zoom")` 会解除两者
+的关系，但保留两个面板。
 
-`get_panel` 返回独立的 Plot。要让画布中的细节板按自己的数据自动定范围，调用
-`page.axis_in("zoom", "y", window="auto")`。要重新跟随全貌板，调用
-`page.set_zoom_region(ZoomRegion("context", "zoom", inherit_axes=("y",)))`。
-`page.remove_zoom_region("context", "zoom")` 解除关系后仍保留两板。
+### 表格与可复用配方
 
-### 独立异类分面根
-
-`facet_series(panels, *, layout=...)` 接收有序的 `(原键, Plot)` 可迭代对象，返回
-独立 `Faceted`，它不是 `Plot` 或 `Canvas`。`layout.FacetLayout.row()`、`.column()`、
-`.grid()` 与 `.wrap(columns=...)` 选择摆放：row／column／wrap 用单键，grid 用交叉单元；
-单个 tuple 原键显式使用 `FacetCell.single(...)`，`True` 与 `1` 仍是不同原键。每项在迭代
-时取得独立快照，保留已绑定选择、显式与缺省主题槽及回调根，不保活 Python Plot 或来源表。
-重复、错维、空集和非 Plot 输入早拒并停止迭代，转换异常原样传播。
-
-`Faceted` 支持 `copy`、`size`、`theme`／`default_theme` 及配对 getter、
-`theme_in(theme, facet=... | target=...)`、`facet_scales("fixed" | "free_x" |
-"free_y" | "free")`、`facet_order(*, rows=None, columns=None)`、`preflight`、
-`layout_report`、`render`、`render_for_picking`、`render_with_results`、标准文件／
-字节／流／像素出版方法、`compose`，以及 Full `get_recipe`／`recipe`。
-`facet_order` 接收每侧完整原键顺序并对双侧原子提交，错键或重入编辑失败均保留原对象；
-`facet_scales` 不丢顺序与板主题。`get_panel(PanelPath)` 返回根上最新独立精确族 Plot，
-保留自己的回调与双主题；`replace_panel(path, plot)` 仅替换该原键、成功返回原
-`Faceted`，旧快照与回调根保持隔离。Full 配方按收取顺序保存，`Recipe.build` 经原生
-`RecipeFigure::Faceted` 路由返回 `Faceted`。共享尺度冲突在准备时检查；先选 `free_y`
-再重试即可只共享相容轴。
-
-用 `series.legend_policy("shared").legend_composition("separate")` 将各独立板
-相容的图例合并并分节显示。`"hidden"` 隐藏图例，`"per_plot"` 恢复各图本身的设置。
-`get_panel` 取出的独立图仍使用自己的图例。
-
-`Canvas.grid` 与 `Canvas.free` 按正常原生面板接收 `Faceted`，支持嵌套 Canvas 及同一根
-同时多次挂载；各挂载保每板所需回调／GC 根的快照，不保活源 Plot 或来源表。
-`CompositionPlan(faceted, ...)`、`compose(faceted, ...)` 与 `faceted.compose(...)` 以
-`Faceted` 为基图，保留回调根，并经原生组合配方以 `Recipe.build`／`Recipe.composition`
-真实回读。`Faceted` 不是带类型的 `Placement` 内容；未开放的嵌入式挂载／放置配方按核心
-明确报错。
-
-按行分面 Plot 通过 `theme_in(theme, facet=... | target=...)`、`axis_in(...)` 与
-`get_theme_in(path)` 操作原生板主题槽和局部轴覆盖。只保存显式主题槽：根自身主题／
-缺省及继承后的有效主题不会成为板槽，`target="all"` 会为所有占用板写入显式槽；
-`theme_in(None, ...)` 清除所选项。`axis_in` 沿用 Plot 的选项与局部次轴，保活回调／
-GC 根，并以固定接收者基线原子校验。Plot 与 `Faceted` 均提供
-`select_panels(*, row=None, column=None, margins=True)`，创建时在接收者上按原键规则
-校验存在并返回可复用的 `layout.PanelSelection`，不保活拥有者。把它作为 `target=`
-传入时，每次 `theme_in`／`axis_in` 都按当前接收者快照重新解析；显式 `PanelPath`／
-路径序列与 `target="all"` 保持原语义。`Plot.component(...)` 对边轨、GridLines、借用轴
-与浮放组件沿用同一套 `facet=`／`target=` 解析（包括 `PanelSelection`）；无目标的
-GridLines 仍广播到所有占用板，其余分面组件必须显式选择占用板。`Faceted` 同样支持
-`theme_in` 规则目标与 `axis_in`；`replace_panel` 后父级覆盖与回调继续生效并重挂，
-`get_panel` 只返回子图自身的覆盖与回调。
-
-Plot／`Faceted` 的 `facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")`、
-`get_facet_space()` 与 `facet_axes(mode, labels=None)` 选择并读回原生轨道空间分配与
-主轴刻度显示。`facet_space` 更新同一 `FacetSpec`，保留顺序、尺度、主题、轴与其他
-局部控制并返回同一接收者，getter 返回当前模式字符串。`Plot.facet_shrink(bool)`
-独立选择输出／几何或原始样本的位置训练策略，只接受严格 Python `bool`（整数、`None`、
-字符串和任意真值对象均报 `TypeError` 且不改状态）；`get_facet_shrink()` 在未声明时
-读回 `None`，之后为 `True` 或 `False`。`facet_axes` 将 `mode`／`labels`（`None`
-跟随 `mode`）映射为 `All`、`OuterLabels` 或 `Outer`，并拒绝
-`mode="outer", labels="all"`。`Faceted` 也提供整根
-`elements`／`element_ref`／`element_info`／`element_properties`／`read_element`、
-核心支持的 `edit_elements`／`replace_element`／`move_elements`／`remove_elements`、
-`data_roles` 与 `data`，沿用 Plot/Canvas 的查询与编辑实参、真实引用、异常与 GC 根；
-`replace_panel` 仅淘汰被替换子图。父级 `text_annotation` 与六种 `guide_*`
-逐目标早验、整批原子、换板重挂，且不出现在 `get_panel` 中；省略目标会拒绝。
-Plot 与 `Faceted` 的上述方法 `target=` 均接受 `layout.PanelSelection`，
-按当前接收者快照重新解析；独立 `elements.PlotTextAnnotation` 不持有接收者，
-应用时解析规则。`facet=`／`target=` 仍互斥，字面 `facet="all"` 不广播，
-Python 参数转换前先固定接收者基线，重入编辑过期失败而原异常原样传播。
-
-`Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
-上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。
-响应组可直接嵌套响应组。要让文字随可用宽度换行，直接将文字交给布局。要让图标和标签保持相对位置，可先把它们放进普通组；布局按该组的视口或可见墨迹框整体摆放。
-沿曲线排字时，用 `Element.pathtext(path, "北", transform="local")` 指定一条独立的 `Path2D`。换行时曲线和字形一起移动，也可以把这类标签直接放在 Plot 边轨上。
-普通组内不能再嵌入响应组。Plot 图层／叠加、`LegendSymbol.build` 与配方不支持响应布局。
-
-`coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
-面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
-`coordinates.Axis.from_panel(path, axis)` 借用已放置 Plot 的主数值／类别／时间轴，
-或数值／时间次轴（`AxisRef.secondary(side, index)`），路径可为锚点名、
-`(row, column)` 或 `PanelPath`，轴可为 `AxisRef` 或 `"x"`／`"y"`（时间轴无
-minor 刻度带或次网格线）；`get_source()` 读回精确来源（独立轴为 `None`），
-Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结输出保持不变。
-`coordinates.SecondaryAxis.independent(side, limits=...)` 支持同型数值或
-`date`／`Timestamp`／带时区 `datetime`／`Duration`／`timedelta` 显式范围并按原类型
-回读 `.window`，`SecondaryAxis.ticks(...)` 接受数值或精确时间位置的
-`(position, str | Text)` 序列（完整配方对富文本次轴刻度仍明确拒绝；浮动轴不变）。
-独立 `Axis` 与 `Ticks` 也可直接传入 `compose(base, ...)`、接收者 `compose(...)`
-与 `Placement`，支持 `at`、`box` 和预留 `slot` 目标。它们保留结构化精确文字，
-捕获时快照并在工作中保活回调根，原异常原样传播；冻结后释放定位器／格式器根，
-读回和导出不会重跑回调。冻结基图中的借用 `Axis.from_panel(...)` 主轴及
-`AxisRef.secondary(side, index)` 次轴与 `Ticks.major`／`Ticks.minor` 副本也可
-传入 `compose`，对首张冻结基图重新测量且不重跑供方回调，保留同侧槽位、
-可见性、富标签、解释、方向、断隙、时间纳秒、`fit` 与缩放重排；`GridLines`
-与独立轴放置配方仍明确拒绝（共享契约见 `specs/05_LAYOUT_SYSTEM.md`）。
-`coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
-Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
-`plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
-按声明顺序读回存活组件。主网格可用数值、时间和类别轴。例如
-`plot.component(GridLines.major(Axis.bottom(values=dates)))` 用日期自身的范围
-定位，不改原图的 x 窗。类别轴在每个类别带中心画线，即使只显示部分标签。
-次网格要求数值轴已启用次刻度。网格线走原生通路：不支持的目标与类型报告原生错误，
-回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
-按行分面时，`GridLines.major(Axis.from_panel(PanelPath.root(), "x"))` 使用每个实有板
-自己的 x 刻度，挂入 Canvas 后亦然。自借网格只用根路径；传 `facet=` 或 `target=` 可将
-声明限制到选中的占用板。若在 `compose` 中复制某板冻结的轴，用含原分面键的完整
-`PanelPath`。
-
-要让备注栏的横线对准瀑布图的各个阶段，先借用阶段中心，再纵向对齐两个绘图区。
-只借轴时，中心位置会按备注栏自身的高度换算。
-
-```python
-from lichtung_plot import Canvas, Drawing, waterfall
-from lichtung_plot.coordinates import Axis, GridLines
-
-stages = waterfall(category=["A", "B", "A"], delta=[3., -1., 2.], base=4.)
-rows = Axis.from_panel("stages", "y")
-notes = Drawing().component(GridLines.major(rows))
-page = (Canvas.grid(1, 2).size(1200, 500)
-        .panel(0, 0, stages).name_panel(0, 0, "stages")
-        .panel(0, 1, notes).align("y", ["stages", (0, 1)]))
-out = page.render()
-```
-
-备注栏有三条横线：每笔增减各占一行，两次 A 分列两行。起始值和最终合计不占行。
-换成蜂群图，两次 A 观测共用一个类别带。热图则提供各格的实测中心，即使格子大小不同。
-空白 `Drawing` 可以像这样接收网格。要让其他板借用它自己的主轴，须先声明轴
-（例如 `.axes(["y"])`），再给出范围或数据。
-
-`plot.component(item, *, side=None, gap=None, facet=None, target=None)` 也可附加受支持的
-本地 `Element`、`Text`、`TextPanel` 边轨（静态几何、本地文字或根响应组），并返回同一
-Plot。`facet=` 选择一个原始键或有类型交叉地址（包括字面 `"all"` 与 tuple 地址；
-单个 tuple 原键须用 `FacetCell.single(("N", "all"))` 或 `FacetKey.raw(...)`），而
-`target=` 接受广播用 `"all"`、一个 `PanelPath`、路径序列或按当前接收者快照解析的
-可复用 `PanelSelection`。分面 Plot 上除无目标 GridLines 外的每条边轨、借用轴、GridLines
-声明与浮放组件都必须显式选择占用板；无目标 GridLines 仍覆盖所有占用板。无效目标与
-过期的接收者编辑不会改动已有组件与根。它也直接接受 `elements.Path2D`、`Polygon`、
-`MultiPolygon` 与 `Geometry2D`，经几何快照转换为同一个真实 `Element` 边轨声明；
-转换错误原样传播，`get_element()` 仍返回 `Element`，不引入独立的几何组件类型。独立手写 `guides.Legend`（`Legend.groups`）、
-`LegendGroup`、`LegendEntry` 与 `LegendSymbol` 声明（包括色条、alpha 和
-`LegendSymbol.build`）沿用同一原生边轨校验与 side／gap 选项。固定
-`composition.ImageAsset`、冻结 `Output`、`composition.Composite` 与
-`elements.DrawnElement` 声明沿用同一 side／gap 选项与原生固定边轨通路，不重渲染、
-不拷贝大载荷；读回通过 `get_image_asset()`、`get_output()`、`get_composite()` 或
-`get_drawn_element()` 只返回所选精确来源（仅对应 getter 为 `Some`），重新附加保留
-来源类型、side 与 gap。本地图片路径（`str` 或 `os.PathLike[str]`，裸字符串始终
-表示文件）也走同一 side／gap 选项，经现有 `ImageAsset` 路径读取器读取一次并读回为
-`ImageAsset`，渲染、读回与重挂均不重读；`__fspath__` 在接收者快照后仅转换一次，
-保留原始异常与内部重入编辑，并拒绝过期外层附加。独立 `coordinates.Axis` 与
-`Ticks.major`／`Ticks.minor` 边轨默认使用声明物理侧与零 gap；只给 `gap` 保留该声明侧，
-同侧边轨可并存，显式冲突的 `side` 即使重挂视图也拒绝。借用 `Axis.from_panel` 轴及其
-刻度带也走同一 Python 通路与原生借用边轨契约：根自借、本级、嵌套／inset 与重复挂载均在
-准备阶段解析，缺失或不合格供方此时才失败而非附加时，接受两条平行边并拒绝垂直边。
-分面 Plot 上借用轴或刻度带可只传 `facet=`／`target=` 并沿用其声明侧。读回以
-`get_axis()` 保留原声明（包括 `get_source()` 与声明 `side`），与挂接有效
-`view.side`／`view.gap` 分开。裸的非轴边轨必须明给 `side`（`"bottom"`、
-`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负 CSS 像素净空（默认 0）；
-显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝 `side`／`gap`，不支持的元素、
-目标、路由图例边轨或固定媒体校验报告原生错误。Python 也可通过
-`plot.component(item, *, at=... | box=..., anchor=..., width=..., height=...,
-fit=..., position=..., projection_from=..., x_axis=..., y_axis=...,
-image_rendering=..., facet=None, target=None)` 或
-`plot.component(Placement(...), facet=None, target=None)`
-浮放组件。`at`／`box` 构造一条真实 `composition.Placement` 并进入原生放置通路；
-`at`／`box` 彼此及与 `side`／`gap` 互斥，完整 `Placement` 除 `facet=`／`target=`
-外不再接受其他放置参数。原生校验拒绝保留槽目标、非空边界、`ElementRef` 简写、缺少
-显式目标的分面宿主、Matrix／Marginal 宿主与不支持的声明，并保持原错误。放置声明、内容投影与生效外部投影供方回调根分别保活，
-随宿主、副本、读回视图、`get_placement()` 快照与重挂传递，GC 遍历清理且失败附加原子。
-附加时经原生 `Plot::component`／`component_with` 快照声明与真实回调根（包括根组上
-自定义 `layout.ComponentLayout`、手写指南回调与固定 Output／Composite 投影回调），
-不另建 Python 影子布局；失败附加保持已有组件与根不变。`plot.get_components()` 按声明
-顺序读回 `layout.PlotComponent` 快照视图，只读属性 `side`、`gap`、返回
-`None`／`"all"`／`FacetCell`／`PanelPath` 元组的 `get_target()` 与 `get_axis()`、
-`get_ticks()`、`get_element()`、`get_placement()`、`get_image_asset()`、
-`get_output()`、`get_composite()`、`get_drawn_element()`、`get_text()`、
-`get_text_panel()`、`get_legend()`、`get_legend_group()`、`get_legend_entry()`、
-`get_legend_symbol()`、`get_table()`、`get_grid_lines()` 分别读取对应声明，其中 `get_axis()` 与
-`get_ticks()` 只返回匹配的选中声明快照，`get_placement()` 返回隔离的浮放
-`Placement` 快照或 `None`；把视图再传给 `plot.component(view)` 会保留边轨的
-side／gap、目标、GridLines 断轴与浮放声明；显式 `facet=` 或 `target=` 只替换携带的
-目标，只给 `side` 或只给 `gap` 时保留另一项携带的选项，同时给两项才同时覆盖；槽位、
-回调根与投影根均跟随原挂载。`plot.get_grid_lines()` 仍只按序返回网格线声明。
-固定 Output／Composite 读回只保留所选声明的投影根，来源释放后仍可实际再用（包括
-其投影回调）；宿主渲染冻结结果只保留自身有效投影根。已绘文字／指南边轨报告
-`LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作中按精确路径读取
-`TextTarget`。回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，选中视图
-只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常语义。可移植配方捕获拒绝
-浮放组件。
-
-```python
-from lichtung_plot import Element, scatter
-from lichtung_plot.layout import BadgeLayout
-
-rail = Element.group([Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(BadgeLayout())
-plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(rail, side="right", gap=4.0)
-view = plot.get_components()[0]
-assert view.side == "right" and view.gap == 4.0
-copy = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(view)
-```
-
-原生 `Table` 声明与独立 `Cell` 值沿同一 `plot.component(..., side=..., gap=..., facet=...)`
-边轨通路附加；独立单元使用原生带权重轨道的单个单元独立表。挂载表保留其
-精确单元值、来源、显示覆盖、跨度、表头、轨道、数值格式及显式或构造默认主题。
-`plot.get_components()[i].get_table()` 返回隔离的 `Table` 快照（其他类型返回
-`None`），把组件视图重新附加会保留 side、gap、目标与主题而不会替换来源表。
-表的回调根由拥有者、副本、读回快照与重挂保活，并随 GC 释放。
+`Table` 声明和独立的 `Cell` 通过同一个
+`plot.component(..., side=..., gap=..., facet=...)` 边栏接口附加。挂载后的表格
+会保留单元格值、来源、显示覆盖、跨度、表头、轨道、数值格式，以及显式设置或
+构造时默认的主题；`get_components()[i].get_table()` 返回隔离的 `Table` 快照
+（其他类型返回 `None`）。重新附加这个视图时，side、gap、目标和主题保持不变，
+不会替换来源表。
 
 ```python
 from lichtung_plot import NumericFormat, Text, scatter
@@ -516,294 +839,54 @@ host = (
     .component(table, side="bottom", gap=6.0)
     .component(cell, side="right", gap=4.0)
 )
-table_rail, cell_rail = host.get_components()
-assert (table_rail.side, table_rail.gap) == ("bottom", 6.0)
-readback = table_rail.get_table()
-assert isinstance(readback, Table) and readback.table_shape() == (2, 2)
-assert readback.column_header(0).value == "site"
-assert readback.cell(0, 1).value == 3
-assert readback.cell(0, 1).source == table.cell(0, 1).source
-assert cell_rail.get_table().cell(0, 0).display == Text("All sites")
-copy = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(table_rail)
-assert copy.get_components()[0].get_table().cell(0, 1).value == 3
-out = host.render()
-assert "All sites" in out.encode("svg", preserve_text=True).decode()
+host.encode("svg")
 ```
 
-`guides.Legend.groups([...])`
-将多个独立 `LegendGroup` 区段叠放在同一面板。
-`plot.legend_content(prepend=..., append=..., edit=...)`／`canvas.legend_content(...)`
-在自动图例前后添加有序 `LegendGroup` 区段，并对未编辑基线声明有序增量 `LegendEdit`
-操作（每个增量关键字可给单个值或有序序列）；`replace=` 以非空单组／引用或序列替换图例，
-并与显式增量关键字互斥；无参数恢复自动生成。Canvas 内容作用于 `Shared` 图例，在
-`per_plot`／`hidden` 下保持休眠。`get_legend_content()` 返回只读 `guides.LegendContent`，
-读取 `is_auto`、`is_replace`、`prepend_groups`、`append_groups`、`edits` 与
-`replace_groups`（非替换为 `None`）；返回的组、编辑与编辑条目各自仅保活自身回调根，
-直接声明的原生引用仍为实际 `LegendRef`。`guides.LegendRef.group(kind, *, field=None,
-fields=None, channel=None, target=None, unit=None, domain=None, owner=None)` 在 `replace=` 与
-`edit=` 方案中引用原生图例组或成员：`kind` 为 `"entries"`、`"swatches"`、`"colorbar"`
-或 `"alpha"`，原始 `field` 与有序 `fields` 互斥，`channel` 为原有 `scales.ScaleChannel`；
-alpha 限定 `target` 为 `"point"`、`"line"` 或 `"fill"`，`unit` 为 `"observation"`、
-`"series"`、`"aggregate"`、`"bin"` 或 `"single"`；`domain` 仅接受有限有序 `(min, max)`
-二元 `tuple`（沿用 Python 数值协议并拒绝非元组与布尔值），用于 `"colorbar"`（`min <= max`）
-或连续 `"alpha"`（`min < max`，不可与 `.alpha_interval` 组合），例如
-`LegendRef.group("alpha", field="score", target="fill", unit="bin", domain=(0.0, 10.0))`
-或 `LegendRef.group("colorbar", field="temp", domain=(1.0, 9.0))`。`owner` 沿用
-`Legend.from_panel` 的面板选择器：面板名、`(row, column)` 或原生 `PanelPath`
-（保留规范自由板与 facet 路径；`None` 不加限定），例如
-`LegendRef.group("entries", field="group", owner="left")`。用 `.entry(value)`、
-`.entry_pair(pairs)`、`.alpha_sample(raw)` 或 `.alpha_interval(lo, hi)` 选择成员；只读
-属性 `kind`、`field_key`、`fields_keys`、`channel_value`、`target_value`、`unit_value`、
-`domain_bounds`、`owner_path`、`entry_value`、`entry_pairs`、`alpha_sample_value` 与
-`alpha_interval_bounds` 对应同域原生声明，并按现有 `RawKey`
-规则保留布尔／整数／字符串／元组身份及有序字段／键配对。`replace=` 接受 `LegendRef`
-与 `LegendGroup` 混排，`LegendGroup.entries(...)` 接受 `LegendEntry` 与条目 `LegendRef`
-混排。`guides.LegendAnchor.before(reference)`／`.after(reference)`（只读 `reference`、
-`is_before`、`is_after`）配合 `guides.LegendEdit.insert(anchor, items)`、
-`.remove(target)`、`.move_to(target, anchor)`、`.update(target, *, label=None,
-symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，通过只读 `kind`、
-`target`、`anchor`、`items`、`item`、`label`（保留结构化 `Text`）与 `symbol` 回读真实声明。
-引用依赖所属拥有者的自动基线：独立组、面板、`Legend.groups` 与 `prepend=`／`append=`
-增量添加均拒绝原生引用，隐藏或休眠拥有者只做结构校验而不解析目标。
-`Canvas.panel` 也可直接接受单个 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，
-沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
-`composition.Placement` 与 `compose` 同样直接接受 `Legend`、
-`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，独立手写组支持
-Canvas 预留槽放置。可编辑 Canvas 上的自动路由（`Legend.shared()` 与
-`Legend.from_panel(path)`）通过 `Canvas.panel(Placement(...))`（含 `at`、`box`
-与预留 `slot`）及 `at=`／`box=` 简写移动整份有效实时图例，释放原自动位置并
-保留真实主题、文字角色、科学域与回调根；重复声明在科学准备前失败。对于
-PerPlot `Legend.from_panel(path)` 路由，在同一仍可解析的锚点用
-`panel(name, replacement, overwrite=True)` 替换网格供方会把路由重绑到新
-Plot，并只呈现其新指南一次；通过 `replace_free_panel`／`remove_free_panels`
-替换或移除路由依赖的 Free 供方会原子拒绝，同时移除路由与供方则成功。
-`Legend.shared()` 属于 Canvas 层级而非绑定单个供方，因此替换参与贡献的网格
-面板会重新计算 Shared 图例。替换或移除目标会恢复自动放置。`Legend.source`
-返回该 Legend 声明自身的原始选择器（含名字，不一定是规范路径）；`free_panels()`
-只暴露 `FreePanel(name, path, rect)`，浮放项的 `rect` 为 `None`，不能读回路由
-或 `Placement` 声明。冻结基图上的 `Placement`、`compose`、`Output.compose`
-与 `Composite.compose` 按原生规范拥有者、根 Shared 限定、Marginal／插图、
-重排与回调释放规则复制基图冻结后的有效图例；链式复制按有效图例累积（如
-2→3→4），且不重跑回调。扁平 `ImageAsset` 基图仍拒绝自动路由；配方拒绝手写
-或路由图例放置。
-`guides.LegendSymbol.image(asset, *, fit="contain", position="center",
-key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
-`fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`
-可为 "native"、"intrinsic"（要求完整固有 CSS 尺寸）或正有限 CSS 像素
-(width, height) 二元组，拒绝布尔值、非有限值、错误维数及字符串冒充序列。
-图片可见墨迹返回 kind == "image" 的 `GuideHit`，带真实 `section`、`index`、`part`，
-颜色、轮廓及其他不适用字段为 None。
-`guides.LegendSymbol.build(callback, *, fit="contain", position="center",
-key_size="native")` 由无参数且返回 `Element` 的回调构造单个本地键；每次有效操作按声明身份
-只调用一次，保留原 Python 异常并允许重试，可见墨迹报告 kind == "custom" 及真实
-`section`、`index`、`part`，颜色与轮廓为 None。
-`guides.LegendGroup.colorbar(scale, *,
-domain=None, title=None, format=None, orientation="vertical")` 可为无数据的自动
-色标传入 `domain=ColorDomain(...)`；原 scale 保持不变。已有域只能省略或传入完全
-相等的 `ColorDomain`（仅核对并复用，不重复执行归一化回调），矛盾时立即抛出
-`DataError`；仅无域 scale 才执行原生 `domain(Some(...))` 校验与回调操作帧。
-`scales.AlphaMapping.linear/log10/categorical/threshold` 与
-`continuous(domain, evaluated_or_mapper, *, samples=())` 构建经校验的独立透明度
-声明：表形式不插值，可调用形式对域代表值与样本并集按数值升序去重求值一次且不保留
-mapper。`guides.LegendGroup.alpha(mapping, symbol, *, component=None, title=None,
-examples=None, format=None)` 解释该声明，显式多部件符号需给出 `component`；格式器
-回调保活且仅在真实准备时执行。
+配方会保存实际使用的输入选择和配置，因此以后只需提供新的观测值，不必把旧数据
+写进 TOML。用 `get_recipe()`／`recipe(path)` 取得 Full 配方；用
+`get_recipe(scope="style")` 和 `apply_style(...)` 迁移相容的外观，同时保留
+目标图的数据和文字。在 Canvas 上，`get_recipe(scope="layout")` 会保留具名网格
+位置和布局策略，供之后填入内容。用 `recipe.build(...)` 重建 Full 配方，先用
+`recipe.bindings()` 查看绑定名称和各项要求的类型。Full 配方会重建出具体的图或
+图族对象。函数、进程内回调和不可移植的声明会在捕获时报出具体原因，不会被静默
+替换。`CompositionPlan` 在自身的原生图或固定图片基图之上保存有序的放置列表。
+Rust 中对应的接口是 `get_recipe`、`get_recipe_with_scope`、
+`recipe::Bindings` 和 `build_with`；重建 Full 配方会返回实际的
+`RecipeFigure` 变体。
 
-Theme、Text、数值策略等配置值不可变。用关键字形式的 `.copy_with(...)` 派生新值，
-再替换完整父值，不修改嵌套句柄。省略保留原字段；只有接口允许清除时 `None` 才表示清除，
-它不是通用重置。接收文本的拥有者方法中，省略 `style`／`layout` 保留指令；
-显式 `None` 清除对应局部指令，使拥有者／Theme 默认值重新生效。
-
-Plot／Canvas 的每次终端调用都启动新的渲染操作，成功或失败均不消耗配置。
-`Output` 则共享一个不可变的冻结场景，再次发布不会重复回调、统计或布局。
-下方示例先发布轮廓 SVG，再从同一 Output 发布保留文字 SVG 和 PNG 预览。
-[字体、错误及发布规则](#output)不变；绑定和图库都不下载字体。
-
-外部查询和 Python 回调在拥有者借用之外执行。待返回的原始 Python 异常不会被后来的
-原生错误或 stale 候选错误替换；准备成功也不能覆盖重入 Python 已做的编辑。
-这些生命周期规则不构成对自由线程解释器的支持承诺。
-
-### 数值策略与回调槽位
-
-使用完整的 `NumericFormat`、`NumericPrecision`、单位／区域／因子策略和
-`TickGeneration` 定位器，而不是把坐标先转成格式化字符串。
-`NumericFormat.from_specifier(...)` 编译的是展示策略，不是数据变换。
-Theme 和 Text 遵循[主题](#themes)与[文本](#text)章节所述的原生外观及指令所有权。
-
-持久回调附加在相互独立的槽位上。`numeric_format(format, target=...)` 覆盖 x／y
-主次刻度、次轴与浮动轴刻度、Matrix 变量刻度、颜色／尺寸／线宽／alpha 指南标签、
-Heatmap 数值、Coefficient 估计标签及 Waterfall 合计；专用设置方法使用同一槽位。
-刻度生成回调附加在 x／y 轴上，`TimeTicks` 回调附加在时间轴上。
-回调上下文及嵌套视图仅在本次回调内有效。复制保留未编辑的回调身份；
-新终端操作可能再次调用回调，冻结 Output 的发布不会。
-
-### Alpha、独立观测与给定结果
-
-Alpha 是有限的 `[0,1]` 不透明度系数。原生 list／tuple 和外部数值变量均采用同一尺度，
-拒绝 bool、缺值和非法系数。固定画笔用 `point_alpha(fixed=0.5)`，逐条观测用
-`point_alpha(values)`，真实单项绑定广播用 `single=`，重置用 `point_alpha(None)`。
-线和填充使用各自 setter。展开格用 `Wide.cells(values)`，生成列身份用于类别／系列／分面时
-用 `Wide.columns()`。独立 alpha 键表、生成列或箱用 `Alpha.keyed/columns/bins`。
-映射只选 `linear`、`log10`、`threshold`、`continuous`、`categories` 之一。
-语义键使用原始身份，不使用展示别名。
-Alpha mapper 在绑定时、外部借用结束后执行，不作为持久回调存储。
-Alpha 不过滤观测、不改数值，也不改变科学成员关系，见[覆盖度示例](#python-alpha)。
-
-散点图和普通折线图可用 `series_key` 为整个系列命名。例如 `model.series_key("Fit")`
-在映射图例之外新增一项，`model.get_series_key()` 读回 `Text("Fit")`。
-传入原生 `Text` 时保留完整文字树。`False` 隐藏该系列项，`None` 恢复自动策略，
-读回值分别为 `False` 和 `None`。
-
-`host.overlay(model)` 继承来源设置；`host.overlay(model, key=None)` 仅为本次叠加清除名称。
-`key=False` 抑制所附主层的自动图例项，`key="Prediction"` 则替换该层的离散项。
-对从图中读出的图层，`host.add(layer)` 遵循同一规则。独立附加点层仍使用自己的图例标签。
-
-散点图可用 `plot.labels_at(col["equation"], syntax="math")` 将字符串列按公式导入。
-省略 `syntax` 时按字面显示。也可传入 `[Text.math("x_1"), "control", None]`，
-依次表示公式、字面文字和没有标签的点。每条原始观测对应一项。
-`plot.data(DataRole.LABELS).value` 读取绑定时的列：纯字符串列保留原字符串，
-混合列表则返回逐项为 Text 或 `None` 的 `TextValues`。
-
-折线图的 `line.point_layer(samples, x="t", y="v", labels_at=col["eq"],
-label_syntax="math", label_alpha=0.8)` 仅使用 `samples` 的行和字段。
-`label_layout`、`label_color` 和 `label_alpha` 可单独覆盖标签外观，不改点的绘制。
-如需原来的字面类别绑定，单独传 `labels=`。用 `line.read_element(line.element_ref(0))`
-读取首个附加层，在该层调用 `values(DataRole.LABELS)` 读取输入，调用
-`get_point_labels()` 读取显式选项。
-
-Full 配方保存标签设置和选择器。换绑时，标签要按新坐标和行 ID 的顺序提供，
-缺失项也要占位。例如，把原行 904 移到首位，再复用重建后的原生文字列：
-
-```python
-from lichtung_plot import Text, scatter
-from lichtung_plot.data import DataRole
-
-plot = scatter(x=[0, 1], y=[2, 3]).source_rows([19, 904])
-plot.labels_at([Text.math("x_1"), None])
-recipe = plot.get_recipe()
-rows = {"x": [1, 0], "y": [3, 2], "source_rows": [904, 19]}
-updated = recipe.build({**rows, "labels_at": [None, Text.math("x_2")]})
-trees = updated.data(DataRole.LABELS).value
-again = recipe.build({**rows, "labels_at": trees})
-```
-
-用 `recipe.bindings()` 查看绑定名和各项要求的 `value_type`。`category` 接收
-原字符串，只有配方明确指定 `syntax` 才会解析。若选取的是表字段，换入的新表应保留
-原字段键。`text_values` 接收 `TextValues` 或至少含一个 `Text` 的列表或元组。
-这类替换序列里的字符串按字面转为 `Text`，需显式导入时用 `Text.from_markup`。
-配方不会重新解析原生树或将其转换为类别。折线图附加点层若直接绑定向量，
-应一起提供 `points_labels_at`、`points_x` 和 `points_y`。
-
-Line 的 `point_layer(data=None, *, x, y, ...)` 独立绑定观测点，可附标签、Color、
-半径、alpha 系数 及整层 legend Text 指令。可选 `None` 表示未设置，
-但显式 legend style／layout `None` 会清除相应指令；无 legend label 却给指令是不完整形式。
-Bar／HorizontalBar 则要求 category／value，可选完整 Color、正半径和定位系列；
-没有点标签、legend、layout 或独立 alpha 参数。图层的记录数和来源不继承主图。
-省略柱点颜色／半径时由有效主题决定。数值参考线的 color／width／pattern 也可独立省略；
-有限窗外几何只裁剪，不扩大数据窗。
-
-在有分面的宿主上，`point_layer` 接受与 overlay 相同的互斥路由关键字：
-`facet=` 选择一个原始板或有类型交叉地址（单侧 tuple 键用 `FacetKey.raw(...)`／
-`FacetCell.single(...)`），`target="all"` 明确广播，`target=path` 或非空路径序列
-选择实际板。`split="site"` 从本点层自己的源列逐点绑定，`split=["A", "B", "A"]`
-直接给键；`split_row=` 与 `split_column=` 必须成对，使用交叉形式。split 绝不查询宿主图的字段。
-`facet`／`target`、`split` 与成对的 `split_row`／`split_column` 互斥。绑定时会在追加前用
-原生验证检查宿主路由；错键、错维、错行数、空值和空交集都不会更改原图。
-`layer.get_point_target()` 读回 `None`、`"all"`、`FacetCell` 或 `PanelPath` 元组，
-`layer.get_point_split()` 复用 `FacetBinding.get_wrap()`／`get_grid()`；
-`DataRole.SPLIT`／`FACET_COLUMN` 暴露同一原始来源，Full 配方会为点层自己的
-目标与 split 字段换绑。
-
-在有分面的 Plot 或 `Faceted` 根上，
-`text_annotation(position, text, *, facet=None, target=None, ...)` 与六种数值
-`guide_*` 方法沿用同一套路由关键字：`facet=` 选择一个原始键（包括字面
-`"all"`），`target="all"` 明确广播，`target=path` 或非空路径序列选择实际板，
-`target=layout.PanelSelection` 则按当前接收者快照重新解析规则。
-`PlotTextAnnotation(position, text, facet=..., target=...)`
-（或 `.facet(...)`／`.target(...)`）声明可复用的标注目标；独立声明携带
-`PanelSelection` 时不持有拥有者，应用时再解析。`get_target()` 与
-`layer.get_annotation_target()` 读回 `None`、`"all"`、`FacetCell`、`PanelPath`
-元组或 `PanelSelection`。已声明的 `PlotTextAnnotation` 再传 `facet` 或 `target`
-会被拒绝，不会暗改其目标。每次追加前都由原生标注或参考线校验检查目标，因此错键、
-错维、非板路径以及分面图缺省目标都会报错且不更改原图；`Faceted` 安装整批前逐目标
-校验，父级标注在 `replace_panel` 后保留，且不出现在 `get_panel` 中。数值或路径
-迭代中的 Python 转换若重入，内部改动保留，原始异常原样传播，被拒的外层编辑不会提交。
-
-给定直方图使用 `histogram(data, bin_lower=..., bin_upper=..., bin_height=...,
-bin_stat="density")`。可选的 KDE／rug 列分别用自己的 `kde_data`／`rug_data`
-绑定，省略辅助源时只接直接值。`get_geometry()` 读取原箱高、统计口径、科学维名
-及实际提供的辅助组件。
-
-Attached 结果适用于 Bar、HorizontalBar、Coefficient；pairwise 适用于 Bar、
-HorizontalBar、StackedBar、StackedHorizontalBar、Boxplot、Violin、Raincloud。
-统一使用 `significance_attached` 或 `significance_pairwise`。可选 `data` 可作第一实参
-或关键字；省略查保留的主源，给独立表只查询该表，显式 `None` 仅接直接值。
-目标可以是普通分类变量、可选 category／series 对，或显式
-`target_value`／`left_value`／`right_value` 字面值。只有显式字面分支设置 scalar 标记；
-普通长度为一的 target 仍是向量。`facet` 表示实际原始板键或网格二元组；
-`split` 逐结果绑定分面键，或同时给 `split_row` 与 `split_column` 绑定网格两维。
-这三种作用域形式互斥。
-
-Marks 有三种形式：数值 `marks` 且省略 mapping；分类 `marks` 加显式 `mapping`；
-或字面 `mark` 且另外两项均省略。字面 mark 是 p 值、`ns` 或一到四个星号。
-`mapping=None` 无效；有序 mapping 中的重复 pair 会保留，交原生逻辑检查实际消费的键。
-目标／分面值是原始层级，不是语义字段查询键或展示别名。结果具有独立记录数；
-原生 producer 保留绑定、广播及预检验证的阶段。检验和调整由调用者完成，渲染器不计算。
-
-`elements.SignificanceLayout` 是已给定 pairwise 比较的局部不可变策略，用关键字参数
-构造：`placement`（`"inside"` 默认或 `"outside"`）、`order`（`"anchor"` 默认或
-`"span_ascending"`）、`hide_ns=False`，以及可选有限非负 CSS 像素
-`step_px`／`tick_height_px`（`None` 继承面板主题）。`copy_with(...)` 派生新值，
-`get_placement()/get_order()/get_hide_ns()/get_step_px()/get_tick_height_px()`
-只读所声明的覆盖，不计算实际层位。pairwise 家族（Bar、HorizontalBar、StackedBar、
-StackedHorizontalBar、Boxplot、Violin 与 Raincloud）接受
-`plot.significance_layout(layout)`，将值复制到其拥有主层；`None` 清除局部策略，
-恢复主题与原锚次序。其他家族在精确类声明与原生能力边界都拒绝该编辑。
-`plot.get_significance_layout()` 读取该声明或 `None`，而 `read_element(...)`
-取得的 `Layer` 快照同时暴露 `get_significance_layout()` 与原始
-`get_significance()`。`"outside"` 在值轴增长端外按实测保留外侧轨带，不扩大
-固定数据窗；`"inside"` 保留自动数据范围扩展。`order="span_ascending"` 先按实际
-投影跨度、再按原回退次序打包；`hide_ns=True` 只隐藏显示为 `ns` 的已给定结果，
-不移除其声明、批、槽或分面身份。调用者提供的结果值、系列目标与来源绑定保持不变。
-
-`Output.layout_report()` 的每个 `LayoutNode.significance` 是按原标注顺序排列的
-不可变 `SignificanceComparison` 元组：`source_index` 为原槽（含隐藏项），
-`placement` 为 `"inside"` 或 `"outside"`，`is_hidden` 报告隐藏，
-`level` 为距数据最近的零基层号，`line`／`tips` 为按顶到底 CSS 像素的两个
-规范端点（隐藏时为 `None`）。Full 与 Style 配方都保留 `significance_layout`；
-套用 Style 配方会替换局部呈现策略，但不替换已给定结果或来源绑定。
-
-```python
-from lichtung_plot.elements import SignificanceLayout
-
-p.significance_pairwise(pairs, left="a", right="b", left_series="sa",
-                        right_series="sb", marks="p_adj").significance_layout(
-    SignificanceLayout(placement="outside", order="span_ascending",
-                       hide_ns=True, step_px=14, tick_height_px=4)
-)
-p.significance_layout(None)  # 恢复主题几何与原锚次序
-```
+要让文字沿路径弯曲，用 `plot.pathtext(route, "North", bend=True)` 或
+`Element.pathtext(route, "North", bend=True)`，其中 `route` 可以是 `Path2D`
+或实时 `ElementRef`。独立表可用
+`plot.pathtext(text="North", data=track, x="east", y="north", bend=True)`。
+用 `element.get_path_text().bend` 读取该设置。连续弯曲的文字需要导出为轮廓
+SVG 或 PNG。Full 配方会保存 `guide.bend`，以及原 `Path2D` 或独立图层的
+`x`／`y` 选择；重建后要向新图重新取得引用。用 `repeat_groups(true)` 为每个
+原始连接组加标签，用 `group(key)` 修改单个标签。Style 配方按具名图层及其分组
+中相同的位置匹配路径标签，保留目标的文字、路径、方向、站点、弯曲、间距和逐组
+编辑；普通文字元素不能代替路径标签。
 
 ### 完整 Python 参考程序
 
-这些示例通过四条受支持的输入路线使用同一个原生绘图器，不是另一套绘图后端。
-按[构建说明](#build-docs)选好已安装
-解释器后，例如从工作区根目录运行
-`"$LICHTUNG_PYTHON" -I -B bindings/python/examples/scientific_composition.py`。
-无参数时写入当前工作目录，一个可选目录参数可重定向输出。下方完整源码包含输入构造、
-组合及三次发布。
+下面四个示例使用受支持的输入方式和同一个原生渲染器。按[运行完整示例](#build-docs)
+选择 Python 环境后，从仓库根目录运行其中一个，例如：
+
+```sh
+"$LICHTUNG_PYTHON" -I -B bindings/python/examples/scientific_composition.py
+```
+
+不传参数时，示例会把结果写入当前工作目录；传一个可选目录参数可重定向输出。
+每份完整源码都包含输入构造、图组编排和三种发布方式。
 
 <a id="python-inputs"></a>
-### 四条输入路线中的同一实验
+### 同一份实验数据的四种输入方式
 
 [English](../en/index.html#python-inputs)
 
-![通过原生 Python、NumPy、pandas 和 eager Polars 展示相同的合成实验](gallery/python-inputs/four_inputs.svg)
+![用原生 Python、NumPy、pandas 和 eager Polars 展示同一份合成实验数据](gallery/python-inputs/four_inputs.svg)
 
-四个面板绑定相同的时间、响应和队列值。NumPy 路线按位置选择列，pandas 和 Polars
-按名称选择字段。未绑定的 pandas Decimal 列与 Polars Struct 列说明：绑定选定变量
-不会转换整张表。这是一次输入传递方式的比较，不是图族与提供库的交叉矩阵。
-每个面板都标出相同单位。
+四个面板绑定相同的时间、响应和分组。NumPy 按位置选择列，pandas 和 Polars
+按名称选择字段。表中未使用的 pandas Decimal 列与 Polars Struct 列说明：只绑定
+所选变量不会转换整张表。四个面板都标注了相同的物理量和单位。
 
 ```python
 {{#include ../../../../bindings/python/examples/four_inputs.py:example}}
@@ -811,19 +894,21 @@ p.significance_layout(None)  # 恢复主题几何与原锚次序
 
 [完整源码](examples/lichtung-plot-python/four_inputs.py) ·
 [原尺寸 SVG](gallery/python-inputs/four_inputs.svg) ·
-[可选文字 SVG](gallery/python-inputs/four_inputs_text.svg) ·
+[可选择文字 SVG](gallery/python-inputs/four_inputs_text.svg) ·
 [PNG 预览](gallery/python-inputs/four_inputs.png) · [Python 接口](#python)
 
 <a id="python-figures"></a>
-### 科学组合图：四种不同输入契约
+### 科学组合图：四种不同的输入形式
 
 [English](../en/index.html#python-figures)
 
 ![Python Line、Bar 区间、不可用 Forest 估计及带注释 Heatmap](gallery/python-figures/scientific-composition.svg)
 
-多列 Line 保留真实时间坐标及独立系列。Bar 使用给定示意边界，不从样本计算置信区间；
-Forest 通过显式状态标记不可用估计，不从 null 推断；Heatmap 高亮是独立布尔数据，
-不是单元过滤器。四个面板均使用合成值，并标明各自变量。
+Line 面板使用宽表形式的 y 数据，保留真实时间坐标，并分别绘制两个系列。
+Bar 使用给定的示意边界，不从样本计算置信区间。Forest 用显式状态标出不可用
+估计，而不是根据空值推断。Heatmap 上的黑色轮廓标出人工选中的示例单元格；
+这个布尔掩码只是显示选择，不是统计标记，也不会筛选数值。四个面板都使用合成
+数据，并标注各自的物理量。
 
 ```python
 {{#include ../../../../bindings/python/examples/scientific_composition.py:example}}
@@ -831,18 +916,19 @@ Forest 通过显式状态标记不可用估计，不从 null 推断；Heatmap �
 
 [完整源码](examples/lichtung-plot-python/scientific_composition.py) ·
 [原尺寸 SVG](gallery/python-figures/scientific-composition.svg) ·
-[可选文字 SVG](gallery/python-figures/scientific-composition-text.svg) ·
+[可选择文字 SVG](gallery/python-figures/scientific-composition-text.svg) ·
 [PNG 预览](gallery/python-figures/scientific-composition-preview.png) · [Python 接口](#python)
 
 <a id="python-alpha"></a>
-### Alpha 映射：给定覆盖度不等于置信度
+### 透明度映射：给定覆盖度不等于置信度
 
 [English](../en/index.html#python-alpha)
 
-![Python 分类观测 alpha 与数值 Heatmap 单元 alpha](gallery/python-alpha/alpha-mappings.svg)
+![Python 分类观测透明度与数值 Heatmap 单元格透明度](gallery/python-alpha/alpha-mappings.svg)
 
-Scatter mapper 将给定覆盖类别转成alpha 系数；Heatmap 用原生线性映射处理给定覆盖比例。
-信号数值和颜色仍与覆盖度分开。两种表达都不声称统计置信度，不删除观测，也不改变数值。
+Scatter 映射把给定的覆盖类别转换为不透明度值；Heatmap 对给定的覆盖比例使用
+线性透明度映射。信号数值和颜色仍与覆盖度分开。两种映射都不表示统计置信度，
+透明度也绝不会筛选观测或改变其数值。
 
 ```python
 {{#include ../../../../bindings/python/examples/alpha_mappings.py:example}}
@@ -850,20 +936,21 @@ Scatter mapper 将给定覆盖类别转成alpha 系数；Heatmap 用原生线性
 
 [完整源码](examples/lichtung-plot-python/alpha_mappings.py) ·
 [原尺寸 SVG](gallery/python-alpha/alpha-mappings.svg) ·
-[可选文字 SVG](gallery/python-alpha/alpha-mappings-text.svg) ·
+[可选择文字 SVG](gallery/python-alpha/alpha-mappings-text.svg) ·
 [PNG 预览](gallery/python-alpha/alpha-mappings-preview.png) · [Python 接口](#python)
 
 <a id="python-results"></a>
-### 独立观测与给定展示比较
+### 独立观测与给定比较
 
 [English](../en/index.html#python-results)
 
-![Python 给定趋势与带，以及 Bar 区间、观测和比较括号](gallery/python-results/supplied-results.svg)
+![Python 给定趋势和区间带，以及带观测与比较括号的 Bar](gallery/python-results/supplied-results.svg)
 
-四个给定趋势位置及其带，与六个独立观测和一个整层图例身份共存。
-Bar 有三个给定区间、六个独立点和两项给定比较。字面 `left_value="Control"`
-显式广播到两个右侧结果，不是猜测长度为一的变量。边界和展示 p 值均为示意：
-渲染器没有拟合趋势、计算检验或调整 p 值。
+Line 显示四个给定的趋势位置及其区间带，同时叠加六个独立观测，并为整个点层
+增加一个图例项。Bar 有三个给定区间、六个独立点和两项给定比较。字面值
+`left_value="Control"` 会同时用于两个右侧比较，不会把长度为 1 的变量猜测为
+广播。区间边界和展示用 p 值都是示意值：渲染器不拟合趋势、不计算检验，也不
+调整 p 值。
 
 ```python
 {{#include ../../../../bindings/python/examples/supplied_results.py:example}}
@@ -871,6 +958,6 @@ Bar 有三个给定区间、六个独立点和两项给定比较。字面 `left_
 
 [完整源码](examples/lichtung-plot-python/supplied_results.py) ·
 [原尺寸 SVG](gallery/python-results/supplied-results.svg) ·
-[可选文字 SVG](gallery/python-results/supplied-results-text.svg) ·
+[可选择文字 SVG](gallery/python-results/supplied-results-text.svg) ·
 [PNG 预览](gallery/python-results/supplied-results-preview.png) ·
 [Python 接口](#python) · [返回图库](#gallery)

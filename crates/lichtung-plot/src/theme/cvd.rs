@@ -80,6 +80,7 @@ impl CvdSpec {
 
 type Matrix = [[f64; 3]; 3];
 
+#[derive(Clone, Debug)]
 pub(crate) struct Observer(Option<Matrix>);
 
 impl Observer {

@@ -41,6 +41,32 @@ pub(super) fn one_category<K: kind::Marker>(
         core::CategoryValues,
     ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
 ) -> PyResult<Prepared<K>> {
+    one_category_named(
+        config, roots, value, role, role, scope, native, ndarray, polars,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "retains the consumed role and the separate fallback name for unnamed direct inputs"
+)]
+fn one_category_named<K: kind::Marker>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    fallback_name: &str,
+    scope: CategoryScope,
+    native: impl FnOnce(Plot<K>, core::CategoryValues) -> PyResult<Plot<K>>,
+    ndarray: impl FnOnce(
+        nd::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<nd::PlotAdapter<'static, K>, nd::AdapterError>,
+    polars: impl FnOnce(
+        pl::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
+) -> PyResult<Prepared<K>> {
     let mut roots = roots.stage(value.py())?;
     let copies = if matches!(scope, CategoryScope::Cells) {
         1
@@ -48,7 +74,13 @@ pub(super) fn one_category<K: kind::Marker>(
         config.row_copies()
     };
     let mut aliases = Vec::new();
-    let scalar = Scalar::fresh(&mut roots, value, Role::Category, role, &mut aliases)?;
+    let scalar = Scalar::fresh(
+        &mut roots,
+        value,
+        Role::Category,
+        fallback_name,
+        &mut aliases,
+    )?;
     let values = scalar.adopt_rows(
         scalar.category_on_route(role, copies, matches!(&config.origin, Origin::Polars(_)))?,
         matches!(scope, CategoryScope::Rows) && config.has_cell_domain(),
@@ -573,6 +605,10 @@ impl Booleans {
         Ok(values)
     }
 
+    pub(super) fn grid_shape(&self) -> Option<(usize, usize)> {
+        (self.rank == 2).then(|| self.bools().dim())
+    }
+
     fn bools(&self) -> &Array2<Option<bool>> {
         let Scratch::Bool(values) = &self.values else {
             unreachable!("Boolean preparation is typed")
@@ -779,10 +815,11 @@ fn prepare_numeric_batch<'py>(
     let mut source: Option<binding::Source<'py>> = None;
     let mut out = Vec::with_capacity(items.len());
     for &(item, label) in items {
+        let context = if label.is_empty() { role } else { label };
         if item.is_none() {
-            return Err(PyTypeError::new_err(format!("{label} cannot be None")));
+            return Err(PyTypeError::new_err(format!("{context} cannot be None")));
         }
-        reject_dataframe(item, label)?;
+        reject_dataframe(item, context)?;
         let scalar = if binding::direct_container(item)? {
             Scalar::prepare(None, item, Role::Numeric, label, staged, aliases)?
         } else {
@@ -865,7 +902,7 @@ pub(crate) fn point_color_numeric(
     config: &Config<kind::Scatter>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
-    unit: Option<String>,
+    unit: Option<core::units::Unit>,
     name: &str,
 ) -> PyResult<Prepared<kind::Scatter>> {
     let py = values.py();
@@ -888,7 +925,7 @@ pub(crate) fn point_color_numeric(
     .expect("single numeric input");
     let mut channel = core::scales::ColorChannel::numeric(nv.clone());
     if let Some(u) = unit {
-        channel = channel.unit(u);
+        channel = channel.unit(u).map_err(crate::native_error)?;
     }
     let config = match config.clone().origin {
         Origin::Core => Config {
@@ -915,13 +952,15 @@ pub(crate) fn point_color_categorical(
     config: &Config<kind::Scatter>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
+    name: &str,
 ) -> PyResult<Prepared<kind::Scatter>> {
     reject_dataframe(values, "point color")?;
-    one_category(
+    one_category_named(
         config,
         roots,
         values,
         "point color",
+        name,
         CategoryScope::Rows,
         |plot, vals| Ok(plot.point_color(core::scales::ColorChannel::categorical(vals))),
         nd::PlotAdapter::point_color_categorical,
@@ -934,7 +973,7 @@ pub(crate) fn point_color_components(
     roots: &InputRoots,
     items: &[Bound<'_, PyAny>],
     scale: core::scales::ComponentColorScale,
-    units: Option<Vec<Option<String>>>,
+    units: Option<Vec<Option<core::units::Unit>>>,
     py: Python<'_>,
 ) -> PyResult<Prepared<kind::Scatter>> {
     let mut staged = roots.stage(py)?;
@@ -942,14 +981,7 @@ pub(crate) fn point_color_components(
     let row_scoped = config.has_cell_domain();
     let polars = matches!(&config.origin, Origin::Polars(_));
     let mut aliases = Vec::new();
-    let labels: Vec<String> = (0..items.len())
-        .map(|idx| format!("component_{idx}"))
-        .collect();
-    let pairs: Vec<(&Bound<'_, PyAny>, &str)> = items
-        .iter()
-        .zip(labels.iter())
-        .map(|(item, label)| (item, label.as_str()))
-        .collect();
+    let pairs: Vec<_> = items.iter().map(|item| (item, "")).collect();
     let cols = prepare_numeric_batch(
         py,
         &mut staged,
@@ -1041,7 +1073,8 @@ pub(crate) struct LayerBinder<'py> {
 
 impl<'py> LayerBinder<'py> {
     pub(crate) fn try_new(data: &Bound<'py, PyAny>) -> PyResult<Option<Self>> {
-        let is_table = super::instance(data, "pandas", "DataFrame")?
+        let is_table = super::external::is_table(data)?
+            || super::instance(data, "pandas", "DataFrame")?
             || super::instance(data, "polars", "DataFrame")?
             || (super::instance(data, "numpy", "ndarray")?
                 && data.getattr("ndim").and_then(|n| n.extract::<usize>()).ok() == Some(2));
@@ -1080,6 +1113,21 @@ impl<'py> LayerBinder<'py> {
         scalar.numeric_on_route(role, 1, self.polars)
     }
 
+    pub(crate) fn frequency(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::data::IntegerValues> {
+        crate::input::panel::capture_id(
+            Some(&self.source),
+            value,
+            role,
+            role,
+            &mut self.roots,
+            &mut self.aliases,
+        )
+    }
+
     pub(crate) fn category(
         &mut self,
         value: &Bound<'py, PyAny>,
@@ -1097,6 +1145,74 @@ impl<'py> LayerBinder<'py> {
         scalar.category_on_route(role, 1, self.polars)
     }
 
+    pub(crate) fn sampling_units(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::CategoryValues> {
+        capture_sampling_units_with_role(
+            Some(&self.source),
+            value,
+            role,
+            &mut self.roots,
+            &mut self.aliases,
+        )
+    }
+}
+
+pub(crate) fn capture_sampling_units<'py>(
+    source: Option<&super::binding::Source<'py>>,
+    value: &Bound<'py, PyAny>,
+    roots: &mut super::InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::CategoryValues> {
+    capture_sampling_units_with_role(source, value, "sampling_units", roots, aliases)
+}
+
+fn capture_sampling_units_with_role<'py>(
+    source: Option<&super::binding::Source<'py>>,
+    value: &Bound<'py, PyAny>,
+    role: &'static str,
+    roots: &mut super::InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::CategoryValues> {
+    use crate::values::data::{PyCategoryValues, PyRawKeyValues};
+    if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(values.native.clone());
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return values
+            .native
+            .clone()
+            .to_categories()
+            .map_err(crate::native_error);
+    }
+    let selected = source.map(|src| src.resolve(value)).transpose()?;
+    let keys = super::columns::key_values_with_source(
+        value,
+        role,
+        selected.flatten(),
+        source,
+        roots,
+        aliases,
+    )?;
+    match keys {
+        core::data::KeyValues::Strings(values) => Ok(values),
+        core::data::KeyValues::Raw(values) => {
+            let field = values.get_source().field(0);
+            let categories = values.to_categories().map_err(crate::native_error)?;
+            Ok(match field {
+                Some((key, name)) => categories.with_field_key(key, name),
+                None => categories,
+            })
+        }
+        _ => Err(PyTypeError::new_err(format!(
+            "{role}: unsupported sampling-unit key representation"
+        ))),
+    }
+}
+
+impl<'py> LayerBinder<'py> {
     pub(crate) fn axis(
         &mut self,
         value: &Bound<'py, PyAny>,
@@ -1162,4 +1278,46 @@ impl<'py> LayerBinder<'py> {
         self.source.verify()?;
         Ok(self.roots)
     }
+}
+
+pub(crate) fn waterfall_base(
+    config: &Config<kind::Waterfall>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Waterfall>> {
+    let py = values.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let nv = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &[(values, "baseline")],
+        "waterfall baseline",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?
+    .pop()
+    .expect("single numeric input");
+    let config = match config.clone().origin {
+        Origin::Core => Config {
+            native: config.native.clone().base_values(nv),
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .base_values(nv)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .base_values(nv)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, staged, aliases))
 }

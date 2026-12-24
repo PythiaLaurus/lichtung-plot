@@ -6,6 +6,7 @@
 //! Actual `ScaleRef` resolution, alias disambiguation, `Full` vs `Domain` compatibility
 //! checking, transitive overlapping-group training, and `RangeShare::Ticks` validation (`08`/`B08`).
 
+use crate::units::Unit;
 use std::collections::{HashMap, HashSet};
 
 use crate::alpha::{AlphaSemantics, AlphaTarget};
@@ -39,10 +40,11 @@ pub(crate) type ScopedScaleKey = (
 #[derive(Debug, Clone)]
 pub(crate) enum ScaleDescriptor {
     ContinuousColor {
+        observations: std::sync::Arc<crate::NumericValues>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         scale: ContinuousColorScale,
-        unit: Option<String>,
+        unit: Option<Unit>,
     },
     CategoricalColor {
         categories: Vec<crate::data::RawKey>,
@@ -52,29 +54,32 @@ pub(crate) enum ScaleDescriptor {
         scale: ComponentColorScale,
         domains: Vec<Option<(f64, f64)>>,
         explicits: Vec<bool>,
-        units: Vec<Option<String>>,
+        units: Vec<Option<Unit>>,
     },
     ComponentColorSlice {
         normalization: Normalization,
         domain: Option<(f64, f64)>,
         explicit: bool,
-        unit: Option<String>,
+        unit: Option<Unit>,
     },
     Size {
+        unit: Option<Unit>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         scale: SizeScale,
     },
     Width {
+        unit: Option<Unit>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         scale: WidthScale,
     },
     Alpha {
+        unit: Option<Unit>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         semantics: AlphaSemantics,
-        signature: String,
+        values: crate::alpha::AlphaValues,
     },
 }
 
@@ -111,11 +116,44 @@ impl ScaleDescriptor {
         }
     }
 
-    fn unit(&self) -> Option<&str> {
-        match self {
-            Self::ContinuousColor { unit, .. } | Self::ComponentColorSlice { unit, .. } => {
-                unit.as_deref()
+    /// Resolve a scale that has no shared domain. Grouped channels train
+    /// together in `color_range::train` instead.
+    pub(crate) fn local_domain(&self) -> Result<Option<(f64, f64)>> {
+        if let Self::ContinuousColor {
+            scale,
+            observations,
+            ..
+        } = self
+        {
+            if scale.get_domain().is_none() && !scale.get_color_range().is_auto() {
+                let finite = crate::data::source::collect_source(
+                    observations
+                        .iter()
+                        .flatten()
+                        .filter(|v| v.is_finite())
+                        .map(Ok),
+                )?;
+                return if finite.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(
+                        scale
+                            .prepared_domain(&finite, "continuous color channel")?
+                            .as_pair(),
+                    ))
+                };
             }
+        }
+        Ok(self.scalar_domain().map(|(domain, _)| domain))
+    }
+
+    fn unit(&self) -> Option<&Unit> {
+        match self {
+            Self::ContinuousColor { unit, .. }
+            | Self::ComponentColorSlice { unit, .. }
+            | Self::Size { unit, .. }
+            | Self::Width { unit, .. }
+            | Self::Alpha { unit, .. } => unit.as_ref(),
             _ => None,
         }
     }
@@ -139,6 +177,7 @@ pub(crate) struct ResolvedPlotScale {
     pub(crate) key: SharedScaleKey,
     pub(crate) scoped_key: ScopedScaleKey,
     pub(crate) descriptor: ScaleDescriptor,
+    pub(crate) ordered_point_use: Option<crate::theme::ordered_color::OrderedPointUse>,
 }
 
 fn default_continuous_scale() -> ContinuousColorScale {
@@ -156,13 +195,14 @@ fn first_seen_keys(
     labels: &crate::formatting::Labels,
 ) -> Vec<crate::data::RawKey> {
     let mut order = Vec::new();
+    let mut seen = HashSet::new();
     let mut push = |i: usize| {
         if let Some(key) = cv.key_at(i).or_else(|| {
             cv.get(i)
                 .flatten()
                 .and_then(|raw| labels.captured_identity(raw).map(|(k, _)| k.clone()))
         }) {
-            if !order.contains(&key) {
+            if seen.insert(key.clone()) {
                 order.push(key);
             }
         }
@@ -179,16 +219,111 @@ fn first_seen_keys(
     order
 }
 
-fn finite_numeric_values(nv: &crate::NumericValues, rows: Option<&[usize]>) -> Vec<f64> {
-    if let Some(selected) = rows {
-        selected
-            .iter()
-            .filter_map(|&i| nv.get(i).flatten())
-            .filter(|v| v.is_finite())
-            .collect()
+fn continuous_descriptor(
+    values: &crate::NumericValues,
+    unit: Option<&Unit>,
+    rows: Option<&[usize]>,
+    scale: ContinuousColorScale,
+) -> Result<ScaleDescriptor> {
+    let observations = crate::data::source::source_arc(match rows {
+        Some(rows) => values.select(rows)?,
+        None => values.clone(),
+    })?;
+    let (domain, explicit) = if let Some(domain) = scale.get_domain() {
+        (Some(domain.as_pair()), true)
     } else {
-        nv.iter().flatten().filter(|v| v.is_finite()).collect()
+        // Quantiles and one-sided bounds depend on the complete population.
+        // Computing them here would validate a partial domain before discovering
+        // the other members of a scale group.
+        let domain = if scale.get_color_range().is_auto() {
+            finite_numeric_domain(&observations)
+                .map(|bounds| scale.automatic_domain(bounds, "continuous color channel"))
+                .transpose()?
+        } else {
+            None
+        };
+        (domain.map(|domain| domain.as_pair()), false)
+    };
+    Ok(ScaleDescriptor::ContinuousColor {
+        observations,
+        domain,
+        explicit,
+        scale,
+        unit: unit.or_else(|| values.get_unit()).cloned(),
+    })
+}
+
+/// Preserve the scientific input. Only the color training population is filtered.
+fn native_color_descriptor(
+    source: &PlotDescription,
+    values: &crate::NumericValues,
+    rows: Option<&[usize]>,
+    selection: ContinuousColorScale,
+) -> Result<ScaleDescriptor> {
+    let Some(DataColumn::Boolean(mask)) = source
+        .display_mask_col()
+        .and_then(|key| source.data_column(key))
+    else {
+        return continuous_descriptor(values, None, rows, selection);
+    };
+    if mask.len() != values.len() {
+        return Err(Error::Data(
+            "heatmap: display_mask length must match fill".into(),
+        ));
     }
+    let mut selected = Vec::new();
+    let count = rows.map_or(values.len(), <[usize]>::len);
+    crate::data::source::reserve_source(&mut selected, count)?;
+    for index in 0..count {
+        crate::operation::check()?;
+        let slot = rows.map_or(index, |slots| slots[index]);
+        if let Some(value) = values.get(slot).flatten() {
+            selection
+                .get_normalization()
+                .validate_input(value)
+                .map_err(|error| {
+                    let row = source
+                        .source_row_map()
+                        .and_then(|ids| ids.get(slot))
+                        .unwrap_or(slot);
+                    error.with_prefix(&format!("heatmap: fill at source row {row}"))
+                })?;
+        }
+        match mask.get(slot).flatten() {
+            Some(true) => {}
+            Some(false) => selected.push(slot),
+            None => {
+                return Err(Error::Data(
+                    format!("heatmap: invalid display_mask at slot {slot}").into(),
+                ))
+            }
+        }
+    }
+    continuous_descriptor(values, None, Some(&selected), selection)
+}
+
+/// Only Heatmap and Beeswarm produce native, addressable scientific colorbar
+/// sections. Scatter's separate channel guides do not create this relationship.
+pub(crate) fn native_colorbar_member(
+    source: &PlotDescription,
+    path: &crate::layout::PanelPath,
+    rows: Option<&[usize]>,
+    channel: ScaleChannel,
+) -> Result<ResolvedPlotScale> {
+    let values = source
+        .input_ref()
+        .continuous_color()
+        .ok_or_else(|| Error::Render("native colorbar mount has no numeric color column".into()))?;
+    let selection = source
+        .continuous_color_scale_spec()
+        .cloned()
+        .unwrap_or_else(default_continuous_scale);
+    Ok(ResolvedPlotScale {
+        key: (LayerSlot::Primary, channel, None),
+        scoped_key: (path.clone(), LayerSlot::Primary, channel, None),
+        descriptor: native_color_descriptor(source, values, rows, selection)?,
+        ordered_point_use: None,
+    })
 }
 
 fn finite_numeric_domain_rows(
@@ -220,10 +355,16 @@ fn facet_cell_from_panel(panel: &crate::layout::PanelPath) -> Option<&crate::lay
 
 fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
     match kind {
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
-            ScaleChannel::LineColor
-        }
+        PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::SummaryLine
+        | PlotKind::Trajectory
+        | PlotKind::LinePath
+        | PlotKind::Stem
+        | PlotKind::Interaction
+        | PlotKind::Ecdf => ScaleChannel::LineColor,
         PlotKind::Bar
+        | PlotKind::Stackplot
         | PlotKind::StackedBar
         | PlotKind::HorizontalBar
         | PlotKind::StackedHorizontalBar
@@ -232,6 +373,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Raincloud
         | PlotKind::Histogram
         | PlotKind::Density
+        | PlotKind::Stairs
         | PlotKind::Waterfall
         | PlotKind::Heatmap => ScaleChannel::FillColor,
         _ => ScaleChannel::PointColor,
@@ -258,27 +400,7 @@ fn color_channel_to_descriptor(
                 ));
             }
             let scale = cont_scale.cloned().unwrap_or_else(default_continuous_scale);
-            let (domain, explicit) = if let Some(dom) = scale.get_domain() {
-                (Some(dom.as_pair()), true)
-            } else {
-                let finite = finite_numeric_values(values, rows);
-                let dom = if finite.is_empty() {
-                    None
-                } else {
-                    Some(
-                        scale
-                            .prepared_domain(&finite, "continuous color channel")?
-                            .as_pair(),
-                    )
-                };
-                (dom, false)
-            };
-            Ok(Some(ScaleDescriptor::ContinuousColor {
-                domain,
-                explicit,
-                scale,
-                unit: unit.clone(),
-            }))
+            continuous_descriptor(values, unit.as_ref(), rows, scale).map(Some)
         }
         ColorChannel::Categorical(cats) => {
             if let Some(idx) = component {
@@ -295,39 +417,8 @@ fn color_channel_to_descriptor(
                 scale: cat_scale.cloned(),
             }))
         }
-        ColorChannel::Components {
-            values,
-            scale,
-            units,
-        } => {
+        ColorChannel::Components { values, scale, .. } => {
             let arity = scale.arity();
-            let joint_bounds = |idx: usize| -> Option<(f64, f64)> {
-                let n = values.first().map_or(0, crate::NumericValues::len);
-                let mut lo = f64::INFINITY;
-                let mut hi = f64::NEG_INFINITY;
-                let mut visit = |row: usize| {
-                    if values
-                        .iter()
-                        .all(|col| col.get(row).flatten().is_some_and(f64::is_finite))
-                    {
-                        let v = values[idx].get(row).flatten().expect("jointly valid");
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
-                };
-                if let Some(selected) = rows {
-                    for &row in selected {
-                        if row < n {
-                            visit(row);
-                        }
-                    }
-                } else {
-                    for row in 0..n {
-                        visit(row);
-                    }
-                }
-                (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
-            };
             if let Some(idx) = component {
                 if idx >= arity {
                     return Err(Error::Data(
@@ -337,25 +428,21 @@ fn color_channel_to_descriptor(
                         .into(),
                     ));
                 }
-                let (domain, explicit) = if let Some(dom) = scale.get_component_domain(idx) {
-                    (Some(dom.as_pair()), true)
-                } else {
-                    let raw = joint_bounds(idx);
-                    let sym = match (raw, scale.get_scales().and_then(|list| list.get(idx))) {
-                        (Some((lo, hi)), Some(member)) => Some(
-                            member
-                                .prepared_domain(&[lo, hi], &format!("component[{idx}]"))?
-                                .as_pair(),
-                        ),
-                        (other, _) => other,
-                    };
-                    (sym, false)
-                };
+            }
+            let n = values.first().map_or(0, crate::NumericValues::len);
+            let bounds = if let Some(selected) = rows {
+                scale
+                    .joint_numeric_bounds(values, selected.iter().copied().filter(|&row| row < n))?
+            } else {
+                scale.joint_numeric_bounds(values, 0..n)?
+            };
+            if let Some(idx) = component {
+                let (domain, explicit) = scale.component_domain(idx, bounds[idx])?;
                 let normalization = scale
                     .get_component_normalization(idx)
                     .cloned()
                     .unwrap_or(Normalization::Linear);
-                let unit = units.get(idx).cloned().flatten();
+                let unit = values[idx].get_unit().cloned();
                 Ok(Some(ScaleDescriptor::ComponentColorSlice {
                     normalization,
                     domain,
@@ -365,29 +452,16 @@ fn color_channel_to_descriptor(
             } else {
                 let mut domains = Vec::with_capacity(arity);
                 let mut explicits = Vec::with_capacity(arity);
-                for idx in 0..arity {
-                    if let Some(dom) = scale.get_component_domain(idx) {
-                        domains.push(Some(dom.as_pair()));
-                        explicits.push(true);
-                    } else {
-                        let raw = joint_bounds(idx);
-                        let sym = match (raw, scale.get_scales().and_then(|list| list.get(idx))) {
-                            (Some((lo, hi)), Some(member)) => Some(
-                                member
-                                    .prepared_domain(&[lo, hi], &format!("component[{idx}]"))?
-                                    .as_pair(),
-                            ),
-                            (other, _) => other,
-                        };
-                        domains.push(sym);
-                        explicits.push(false);
-                    }
+                for (idx, bounds) in bounds.into_iter().enumerate() {
+                    let (domain, explicit) = scale.component_domain(idx, bounds)?;
+                    domains.push(domain);
+                    explicits.push(explicit);
                 }
                 Ok(Some(ScaleDescriptor::ComponentColorFull {
                     scale: scale.clone(),
                     domains,
                     explicits,
-                    units: units.clone(),
+                    units: values.iter().map(|v| v.get_unit().cloned()).collect(),
                 }))
             }
         }
@@ -417,10 +491,14 @@ fn alpha_descriptor(
         .get_numeric_source()
         .and_then(|nv| finite_numeric_domain_rows(nv, rows));
     Ok(Some(ScaleDescriptor::Alpha {
+        unit: values
+            .get_numeric_source()
+            .and_then(crate::NumericValues::get_unit)
+            .cloned(),
         domain,
         explicit: false,
         semantics,
-        signature: format!("{:?}", values.get_mapping()),
+        values: values.clone(),
     }))
 }
 
@@ -490,9 +568,9 @@ pub(crate) fn install_facet_channels(
                     }
                 }
             }
-            ScaleDescriptor::ContinuousColor { domain, .. } => {
+            descriptor @ ScaleDescriptor::ContinuousColor { .. } => {
                 if let Entry::Vacant(entry) = scales.numeric_domains.entry(key) {
-                    entry.insert(domain.ok_or_else(|| {
+                    entry.insert(descriptor.local_domain()?.ok_or_else(|| {
                         Error::Data(
                             "facet has no finite point colors; provide an explicit color domain"
                                 .into(),
@@ -567,30 +645,7 @@ fn collect_slot_candidates(
                         .continuous_color_scale_spec()
                         .cloned()
                         .unwrap_or_else(default_continuous_scale);
-                    let (domain, explicit) = if let Some(dom) = scale.get_domain() {
-                        (Some(dom.as_pair()), true)
-                    } else {
-                        let finite = finite_numeric_values(nv, rows);
-                        let dom = if finite.is_empty() {
-                            None
-                        } else {
-                            Some(
-                                scale
-                                    .prepared_domain(&finite, "continuous color channel")?
-                                    .as_pair(),
-                            )
-                        };
-                        (dom, false)
-                    };
-                    out.push((
-                        concrete,
-                        ScaleDescriptor::ContinuousColor {
-                            domain,
-                            explicit,
-                            scale,
-                            unit: None,
-                        },
-                    ));
+                    out.push((concrete, native_color_descriptor(desc, nv, rows, scale)?));
                 }
             } else if let Some(col) = desc.hue_col().or_else(|| desc.group_col()) {
                 if let Some(DataColumn::Category(cv)) = desc.data_column(col) {
@@ -617,6 +672,7 @@ fn collect_slot_candidates(
                     out.push((
                         ScaleChannel::PointSize,
                         ScaleDescriptor::Size {
+                            unit: vals.get_unit().cloned(),
                             domain,
                             explicit,
                             scale: scale.clone(),
@@ -635,6 +691,7 @@ fn collect_slot_candidates(
                     out.push((
                         ScaleChannel::LineWidth,
                         ScaleDescriptor::Width {
+                            unit: vals.get_unit().cloned(),
                             domain,
                             explicit,
                             scale: scale.clone(),
@@ -725,6 +782,7 @@ fn collect_slot_candidates(
                                 out.push((
                                     ScaleChannel::PointSize,
                                     ScaleDescriptor::Size {
+                                        unit: vals.get_unit().cloned(),
                                         domain,
                                         explicit,
                                         scale: scale.clone(),
@@ -743,6 +801,7 @@ fn collect_slot_candidates(
                                 out.push((
                                     ScaleChannel::LineWidth,
                                     ScaleDescriptor::Width {
+                                        unit: vals.get_unit().cloned(),
                                         domain,
                                         explicit,
                                         scale: scale.clone(),
@@ -797,6 +856,81 @@ fn collect_slot_candidates(
     Ok(out)
 }
 
+/// Resolve a participant against the appearance at its actual mount.
+pub(crate) fn resolve_mounted_continuous(
+    member: &mut ResolvedPlotScale,
+    plot: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+) -> Result<()> {
+    use crate::builder::AddedLayerContent;
+
+    if !matches!(
+        member.descriptor,
+        ScaleDescriptor::ContinuousColor { .. } | ScaleDescriptor::ComponentColorFull { .. }
+    ) {
+        return Ok(());
+    }
+    let local = plot
+        .payload
+        .panel_themes
+        .get(&member.scoped_key.0)
+        .map(|explicit| crate::orchestrator::facets::panel_appearance(plot, theme, Some(explicit)))
+        .transpose()?;
+    let theme = local.as_ref().unwrap_or(theme);
+    let plot = plot.scale_view(&member.scoped_key.0);
+    let content = match member.key.0 {
+        LayerSlot::Added(slot) => plot
+            .added_layers_spec()
+            .iter()
+            .find(|entry| entry.slot == slot)
+            .map(|entry| &entry.content),
+        LayerSlot::Primary => None,
+    };
+    let overlay = if let Some(AddedLayerContent::Scientific(layer)) = content {
+        Some(crate::orchestrator::scientific_overlay::resolve_overlay_appearance(layer, theme)?)
+    } else {
+        None
+    };
+    let appearance = overlay.as_ref().unwrap_or(theme);
+    match &mut member.descriptor {
+        ScaleDescriptor::ContinuousColor { scale, .. } => {
+            let role = if member.key.1 == ScaleChannel::FillColor {
+                crate::theme::ContinuousColorRole::Area
+            } else {
+                crate::theme::ContinuousColorRole::Point
+            };
+            *scale = scale.resolved_for(appearance.color_scales(), role)?;
+            member.ordered_point_use = match content {
+                Some(AddedLayerContent::Scientific(layer)) => {
+                    let destination = (plot.kind() != PlotKind::Heatmap
+                        && plot.payload.element_overrides.is_empty())
+                    .then_some(theme);
+                    super::color_plan::native_point_use(
+                        scale,
+                        &layer.source,
+                        appearance,
+                        destination,
+                    )
+                }
+                Some(AddedLayerContent::Authored(layer))
+                    if scale.resolved_default_role() == Some(role) =>
+                {
+                    super::color_plan::authored_point_use(scale, plot, layer, Some(theme))
+                }
+                None if member.key.0 == LayerSlot::Primary => {
+                    super::color_plan::native_point_use(scale, plot, theme, Some(theme))
+                }
+                _ => None,
+            };
+        }
+        ScaleDescriptor::ComponentColorFull { scale, .. } => {
+            scale.apply_theme_locks(appearance.color_scales());
+        }
+        _ => unreachable!("validated numeric color descriptor"),
+    }
+    Ok(())
+}
+
 /// Enumerate active mappings using exactly the same channel descriptors as
 /// explicit Plot and Canvas scale groups. Do not materialize a palette here.
 pub(crate) fn frame_scales(
@@ -825,40 +959,22 @@ pub(crate) fn frame_scales(
         );
     for slot in slots {
         for (channel, mut descriptor) in collect_slot_candidates(desc, slot, None, None, None)? {
-            let unit_for = |component| {
-                desc.effective_color_format_for(&root, slot, channel, component)
-                    .and_then(crate::NumericFormat::unit_reference)
-                    .filter(|u| !u.is_empty())
-                    .map(str::to_owned)
-            };
-            match &mut descriptor {
-                ScaleDescriptor::ContinuousColor { scale, unit, .. } => {
-                    *scale = scale.resolved_in(theme.color_scales())?;
-                    if unit.is_none() {
-                        *unit = unit_for(None);
-                    }
-                }
-                ScaleDescriptor::ComponentColorFull { units, .. } => {
-                    for (index, unit) in units.iter_mut().enumerate() {
-                        if unit.is_none() {
-                            *unit = unit_for(Some(index));
-                        }
-                    }
-                }
-                ScaleDescriptor::CategoricalColor { scale, .. } => {
-                    scale.get_or_insert_with(|| {
-                        CategoricalColorScale::from_palette(
-                            theme.color_scales().get_qualitative().clone(),
-                        )
-                    });
-                }
-                _ => {}
+            // Literal NumericFormat text is not measurement metadata.
+            if let ScaleDescriptor::CategoricalColor { scale, .. } = &mut descriptor {
+                scale.get_or_insert_with(|| {
+                    CategoricalColorScale::from_palette(
+                        theme.color_scales().get_qualitative().clone(),
+                    )
+                });
             }
-            scales.push(ResolvedPlotScale {
+            let mut member = ResolvedPlotScale {
                 key: (slot, channel, None),
                 scoped_key: (root.clone(), slot, channel, None),
                 descriptor,
-            });
+                ordered_point_use: None,
+            };
+            resolve_mounted_continuous(&mut member, desc, theme)?;
+            scales.push(member);
         }
     }
     Ok(scales)
@@ -882,6 +998,7 @@ pub(crate) fn resolve_plot_scale_in_panel(
     local_panel: &crate::layout::PanelPath,
     reference: &ScaleRef,
 ) -> Result<ResolvedPlotScale> {
+    let desc = desc.scale_view(local_panel);
     let slot = reference.slot();
     let req_ch = reference.channel();
     let comp = reference.component_index();
@@ -958,6 +1075,7 @@ pub(crate) fn resolve_plot_scale_in_panel(
                 key: (slot, concrete, comp),
                 scoped_key: (local_panel.clone(), slot, concrete, comp),
                 descriptor,
+                ordered_point_use: None,
             })
         }
         _ => {
@@ -975,18 +1093,65 @@ pub(crate) fn resolve_plot_scale_in_panel(
     }
 }
 
-fn check_optional_unit_compat(a: Option<&str>, b: Option<&str>, ctx: &str) -> Result<()> {
-    if let (Some(ua), Some(ub)) = (a, b) {
-        if ua != ub {
-            return Err(Error::Data(
-                format!("{ctx} members declare conflicting units {ua:?} and {ub:?}").into(),
-            ));
+fn translate_domain(
+    domain: (f64, f64),
+    source: Option<&Unit>,
+    target: Option<&Unit>,
+) -> Result<(f64, f64)> {
+    match (source, target) {
+        (Some(from), Some(to)) if !from.same_representation(to) => {
+            from.converter_to(to)?.convert_interval(domain)
         }
+        _ => Ok(domain),
     }
-    Ok(())
+}
+
+fn check_units(a: Option<&Unit>, b: Option<&Unit>, full: bool, ctx: &str) -> Result<()> {
+    let compatible = match (a, b) {
+        (None, None) => true,
+        (Some(left), Some(right)) if full => left.same_representation(right),
+        (Some(left), Some(right)) => left.is_compatible(right),
+        _ => false,
+    };
+    if compatible {
+        return Ok(());
+    }
+    Err(Error::Data(
+        format!(
+            "{ctx} has conflicting units {:?} and {:?}",
+            a.map(Unit::expression),
+            b.map(Unit::expression)
+        )
+        .into(),
+    ))
+}
+
+pub(crate) fn check_mounted_full_pair_compat(
+    left: &ScaleDescriptor,
+    right: &ScaleDescriptor,
+) -> Result<()> {
+    if matches!(
+        (left, right),
+        (
+            ScaleDescriptor::ContinuousColor { .. },
+            ScaleDescriptor::ContinuousColor { .. }
+        )
+    ) {
+        // A complete continuous component chooses its mapping only after all
+        // of its inherited roles and explicit gradients have been collected.
+        check_units(
+            left.unit(),
+            right.unit(),
+            true,
+            "full continuous color mapping",
+        )
+    } else {
+        check_full_pair_compat(left, right)
+    }
 }
 
 pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()> {
+    check_units(a.unit(), b.unit(), true, "full scale_group")?;
     match (a, b) {
         (ScaleDescriptor::Size { scale: sa, .. }, ScaleDescriptor::Size { scale: sb, .. }) => {
             if sa.mode() != sb.mode() {
@@ -1025,26 +1190,9 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
             Ok(())
         }
         (
-            ScaleDescriptor::ContinuousColor {
-                scale: sa,
-                unit: ua,
-                ..
-            },
-            ScaleDescriptor::ContinuousColor {
-                scale: sb,
-                unit: ub,
-                ..
-            },
-        ) => {
-            check_optional_unit_compat(ua.as_deref(), ub.as_deref(), "full scale_group")?;
-            if sa.without_domain() != sb.without_domain() {
-                return Err(Error::Data(
-                    "full scale_group requires identical continuous color scale kind, gradient, normalization, extremes, and alpha_range; use ScaleShare::Domain to share only the numeric domain"
-                        .into(),
-                ));
-            }
-            Ok(())
-        }
+            ScaleDescriptor::ContinuousColor { scale: sa, .. },
+            ScaleDescriptor::ContinuousColor { scale: sb, .. },
+        ) => super::color_plan::check_declarations(sa, sb),
         (
             ScaleDescriptor::CategoricalColor { scale: sa, .. },
             ScaleDescriptor::CategoricalColor { scale: sb, .. },
@@ -1081,9 +1229,10 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
                 ));
             }
             for (i, (u0, u1)) in ua.iter().zip(ub.iter()).enumerate() {
-                check_optional_unit_compat(
-                    u0.as_deref(),
-                    u1.as_deref(),
+                check_units(
+                    u0.as_ref(),
+                    u1.as_ref(),
+                    true,
                     &format!("full scale_group component {i}"),
                 )?;
             }
@@ -1097,17 +1246,12 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
         }
         (
             ScaleDescriptor::ComponentColorSlice {
-                normalization: na,
-                unit: ua,
-                ..
+                normalization: na, ..
             },
             ScaleDescriptor::ComponentColorSlice {
-                normalization: nb,
-                unit: ub,
-                ..
+                normalization: nb, ..
             },
         ) => {
-            check_optional_unit_compat(ua.as_deref(), ub.as_deref(), "full scale_group")?;
             if na != nb {
                 return Err(Error::Data(
                     "full scale_group across color scale components requires identical normalizations; use ScaleShare::Domain"
@@ -1119,16 +1263,21 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
         (
             ScaleDescriptor::Alpha {
                 semantics: sema,
-                signature: siga,
+                values: left,
                 ..
             },
             ScaleDescriptor::Alpha {
                 semantics: semb,
-                signature: sigb,
+                values: right,
                 ..
             },
         ) => {
-            if sema != semb || siga != sigb {
+            // Equal endpoints in the display unit do not imply equal
+            // interpolation (e.g. linear in mW versus linear in dBm).
+            if sema != semb
+                || left.get_mapping() != right.get_mapping()
+                || left.examples() != right.examples()
+            {
                 return Err(Error::Data(
                     "full scale_group requires identical alpha mapping declarations".into(),
                 ));
@@ -1182,9 +1331,10 @@ fn check_domain_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<
                 ));
             }
             for (i, (u0, u1)) in ua.iter().zip(ub.iter()).enumerate() {
-                check_optional_unit_compat(
-                    u0.as_deref(),
-                    u1.as_deref(),
+                check_units(
+                    u0.as_ref(),
+                    u1.as_ref(),
+                    false,
                     &format!("scale_group component {i}"),
                 )?;
             }
@@ -1199,7 +1349,7 @@ fn check_domain_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<
             .into(),
         )),
         _ => {
-            check_optional_unit_compat(a.unit(), b.unit(), "scale_group")?;
+            check_units(a.unit(), b.unit(), false, "scale_group")?;
             Ok(())
         }
     }
@@ -1235,9 +1385,26 @@ impl DisjointSet {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct CategoricalFullMember {
+    occurrence: usize,
+    scoped_key: ScopedScaleKey,
+    explicit_scale: Option<CategoricalColorScale>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct CategoricalFullGroup {
     representative: usize,
+    members: Vec<CategoricalFullMember>,
+    union_len: usize,
     selected: Option<std::sync::Arc<CategoricalColorScale>>,
+    auxiliary_cue: bool,
+}
+
+pub(crate) struct CategoricalMount<'a> {
+    pub(crate) plot: &'a PlotDescription,
+    pub(crate) theme: &'a crate::theme::ResolvedTheme,
+    pub(crate) shared_guide_theme: Option<&'a crate::theme::ResolvedTheme>,
+    pub(crate) guide_hidden: bool,
 }
 
 /// Trained outputs across one or more plots (indexed by plot occurrence id, `0` for standalone `Plot`).
@@ -1248,6 +1415,8 @@ pub(crate) struct ReconciledScales {
         HashMap<usize, HashMap<ScopedScaleKey, std::sync::Arc<Vec<crate::data::RawKey>>>>,
     pub(crate) full_groups: HashMap<usize, HashMap<ScopedScaleKey, usize>>,
     pub(crate) categorical_full_groups: HashMap<usize, CategoricalFullGroup>,
+    pub(crate) continuous_scales:
+        HashMap<usize, HashMap<ScopedScaleKey, std::sync::Arc<ContinuousColorScale>>>,
 }
 
 fn insert_panel_value<K, V>(
@@ -1289,17 +1458,23 @@ impl ReconciledScales {
         self.categorical_full_groups.get(&group)?.selected.as_ref()
     }
 
-    pub(crate) fn resolve_categorical_defaults<F>(&mut self, mut default_for: F) -> Result<()>
+    pub(crate) fn categorical_full_auxiliary_cue(&self, group: usize) -> bool {
+        self.categorical_full_groups
+            .get(&group)
+            .is_some_and(|group| group.auxiliary_cue)
+    }
+
+    pub(crate) fn resolve_categorical_defaults<'a, F>(
+        &mut self,
+        mut mount_for: F,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<()>
     where
-        F: FnMut(usize) -> Option<CategoricalColorScale>,
+        F: FnMut(usize) -> Option<CategoricalMount<'a>>,
     {
         for group in self.categorical_full_groups.values_mut() {
             crate::operation::check()?;
-            if group.selected.is_none() {
-                if let Some(scale) = default_for(group.representative) {
-                    group.selected = Some(std::sync::Arc::new(scale));
-                }
-            }
+            resolve_categorical_full_group(group, &mut mount_for, operation)?;
         }
         Ok(())
     }
@@ -1335,7 +1510,28 @@ pub(crate) type ResolvedScaleGroup = (ScaleShare, Vec<(ScaleRef, (usize, Resolve
 pub(crate) fn reconcile_resolved_groups(
     groups: Vec<ResolvedScaleGroup>,
 ) -> Result<ReconciledScales> {
-    type GlobalKey = (usize, ScopedScaleKey);
+    reconcile_groups(groups, Vec::new(), false)
+}
+
+/// Reconcile mounted mappings after their theme defaults are known. Native
+/// guide members enter both graphs, alongside explicit and cross-frame groups.
+pub(crate) fn reconcile_mounted_groups(
+    groups: Vec<ResolvedScaleGroup>,
+    guides: Vec<ResolvedScaleGroup>,
+) -> Result<ReconciledScales> {
+    reconcile_groups(groups, guides, true)
+}
+
+type GlobalKey = (usize, ScopedScaleKey);
+mod color_range;
+
+fn reconcile_groups(
+    groups: Vec<ResolvedScaleGroup>,
+    guides: Vec<ResolvedScaleGroup>,
+    mounted: bool,
+) -> Result<ReconciledScales> {
+    let mut training = HashMap::new();
+    let mut guide_edges = Vec::new();
     let mut node_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut node_keys: Vec<GlobalKey> = Vec::new();
     let mut node_descs: Vec<ScaleDescriptor> = Vec::new();
@@ -1344,6 +1540,8 @@ pub(crate) fn reconcile_resolved_groups(
     let mut full_key_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut full_keys: Vec<GlobalKey> = Vec::new();
     let mut full_edges: Vec<(usize, usize)> = Vec::new();
+    let mut continuous = HashMap::new();
+    let mut guide_keys = HashSet::new();
 
     let mut intern_full = |gkey: GlobalKey| -> usize {
         if let Some(&idx) = full_key_index.get(&gkey) {
@@ -1371,31 +1569,32 @@ pub(crate) fn reconcile_resolved_groups(
     let mut scalar_key_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut scalar_keys: Vec<GlobalKey> = Vec::new();
     let mut scalar_vals: Vec<Option<((f64, f64), bool)>> = Vec::new();
-    let mut scalar_units: Vec<Option<String>> = Vec::new();
-    let mut intern_scalar = |gkey: GlobalKey,
-                             dom: Option<((f64, f64), bool)>,
-                             unit: Option<String>|
-     -> Result<usize> {
-        if let Some(&idx) = scalar_key_index.get(&gkey) {
-            if let Some(unit) = unit {
-                if let Some(previous) = scalar_units[idx].as_deref() {
-                    check_optional_unit_compat(Some(previous), Some(unit.as_str()), "scale_group")?;
-                } else {
-                    scalar_units[idx] = Some(unit);
-                }
+    let mut scalar_units: Vec<Option<Unit>> = Vec::new();
+    let mut intern_scalar =
+        |gkey: GlobalKey, dom: Option<((f64, f64), bool)>, unit: Option<Unit>| -> Result<usize> {
+            if let Some(&idx) = scalar_key_index.get(&gkey) {
+                check_units(
+                    scalar_units[idx].as_ref(),
+                    unit.as_ref(),
+                    true,
+                    "scale_group",
+                )?;
+                return Ok(idx);
             }
-            return Ok(idx);
-        }
-        let idx = scalar_keys.len();
-        scalar_key_index.insert(gkey.clone(), idx);
-        scalar_keys.push(gkey);
-        scalar_vals.push(dom);
-        scalar_units.push(unit);
-        Ok(idx)
-    };
+            let idx = scalar_keys.len();
+            scalar_key_index.insert(gkey.clone(), idx);
+            scalar_keys.push(gkey);
+            scalar_vals.push(dom);
+            scalar_units.push(unit);
+            Ok(idx)
+        };
 
-    for (share, raw_members) in groups {
-        if raw_members.len() < 2 {
+    for (guide, (share, raw_members)) in groups
+        .into_iter()
+        .map(|group| (false, group))
+        .chain(guides.into_iter().map(|group| (true, group)))
+    {
+        if raw_members.len() < if guide { 1 } else { 2 } {
             return Err(Error::Data(
                 "scale_group requires at least two ScaleRef members".into(),
             ));
@@ -1411,18 +1610,39 @@ pub(crate) fn reconcile_resolved_groups(
                     format!("scale_group repeats resolved member {m:?}").into(),
                 ));
             }
+            if guide {
+                guide_keys.insert(gkey.clone());
+            }
+            if let ScaleDescriptor::ContinuousColor {
+                scale,
+                observations,
+                ..
+            } = &res.descriptor
+            {
+                // A guide-only member is a singleton until the guide edges
+                // are joined. Its local domain must still be validated.
+                training
+                    .entry(gkey.clone())
+                    .or_insert_with(|| (scale.clone(), observations.clone()));
+                if mounted || (share == ScaleShare::Full && scale.has_gradient()) {
+                    continuous
+                        .entry(gkey.clone())
+                        .or_insert_with(|| (scale.clone(), res.ordered_point_use));
+                }
+            }
             resolved_members.push((gkey, res.descriptor));
         }
-        // Output-definition compatibility is transitive equality; optional unit,
-        // explicit-domain and categorical-mapping constraints are aggregated over
-        // the complete connected classes below instead of pair-wise here.
-        let (_, canonical) = &resolved_members[0];
-        for (_, member) in resolved_members.iter().skip(1) {
+        // Fixed definitions agree pair-wise; mapping choices and optional
+        // constraints are also checked over their complete connected classes.
+        let (first, canonical) = &resolved_members[0];
+        for (key, member) in resolved_members.iter().skip(1) {
             crate::operation::check()?;
             match share {
-                ScaleShare::Full => check_full_pair_compat(canonical, member)?,
-                ScaleShare::Domain => check_domain_pair_compat(canonical, member)?,
+                ScaleShare::Full if mounted => check_mounted_full_pair_compat(canonical, member),
+                ScaleShare::Full => check_full_pair_compat(canonical, member),
+                ScaleShare::Domain => check_domain_pair_compat(canonical, member),
             }
+            .map_err(|e| e.with_prefix(&format!("scale_group {first:?} and {key:?}")))?;
         }
         if share == ScaleShare::Full {
             let fa = intern_full(resolved_members[0].0.clone());
@@ -1501,12 +1721,48 @@ pub(crate) fn reconcile_resolved_groups(
                 let a = intern_scalar(
                     first_key,
                     first_desc.scalar_domain(),
-                    first_desc.unit().map(str::to_owned),
+                    first_desc.unit().cloned(),
                 )?;
                 for (gk, d) in resolved_members.into_iter().skip(1) {
-                    let b = intern_scalar(gk, d.scalar_domain(), d.unit().map(str::to_owned))?;
-                    scalar_edges.push((a, b));
+                    let b = intern_scalar(gk, d.scalar_domain(), d.unit().cloned())?;
+                    if guide {
+                        guide_edges.push((a, b));
+                    } else {
+                        scalar_edges.push((a, b));
+                    }
                 }
+            }
+        }
+    }
+
+    // A parent-scope declaration applies to its row partitions. Connect
+    // those concrete colorbar sources to that declaration even though the
+    // guide also addresses them individually (e.g. a scoped facet reference).
+    for (index, key) in scalar_keys.iter().enumerate() {
+        if key.1 .0.steps().is_empty() || !guide_keys.contains(key) {
+            continue;
+        }
+        let parent = (
+            key.0,
+            (
+                crate::layout::PanelPath::root(),
+                key.1 .1,
+                key.1 .2,
+                key.1 .3,
+            ),
+        );
+        if let Some(&parent_index) = scalar_key_index.get(&parent) {
+            guide_edges.push((parent_index, index));
+            if let (Some(&parent_full), Some(&facet_full)) =
+                (full_key_index.get(&parent), full_key_index.get(key))
+            {
+                check_units(
+                    scalar_units[parent_index].as_ref(),
+                    scalar_units[index].as_ref(),
+                    true,
+                    "full continuous color mapping",
+                )?;
+                full_edges.push((parent_full, facet_full));
             }
         }
     }
@@ -1539,11 +1795,24 @@ pub(crate) fn reconcile_resolved_groups(
                     root,
                     CategoricalFullGroup {
                         representative: gkey.0,
+                        members: Vec::new(),
+                        union_len: 0,
                         selected: None,
+                        auxiliary_cue: false,
                     },
                 );
             }
             let group = categorical_groups.get_mut(&root).expect("inserted group");
+            crate::layout::fit::reserve_growth(
+                &mut group.members,
+                1,
+                "categorical full group members",
+            )?;
+            group.members.push(CategoricalFullMember {
+                occurrence: gkey.0,
+                scoped_key: gkey.1.clone(),
+                explicit_scale: scale.clone(),
+            });
             if let Some(scale) = scale {
                 if let Some(previous) = &group.selected {
                     if previous.as_ref() != scale {
@@ -1557,9 +1826,47 @@ pub(crate) fn reconcile_resolved_groups(
             }
         }
         out.categorical_full_groups = categorical_groups;
+        let mut mappings = HashMap::<usize, super::color_plan::ContinuousMapping>::new();
+        if mounted {
+            for (i, key) in full_keys.iter().enumerate() {
+                if let Some((scale, point_use)) = continuous.get(key) {
+                    mappings
+                        .entry(dsu.find(i))
+                        .or_default()
+                        .include(scale, *point_use)?;
+                }
+            }
+        } else {
+            let mut declared = HashMap::new();
+            for (i, key) in full_keys.iter().enumerate() {
+                crate::operation::check()?;
+                if let Some((scale, _)) = continuous.remove(key) {
+                    // An inherited member can connect two explicit declarations.
+                    // Validate the known gradients even through that bridge.
+                    let group = dsu.find(i);
+                    if let Some(previous) = declared.get(&group) {
+                        super::color_plan::check_declarations(previous, &scale)?;
+                    } else {
+                        declared.insert(group, scale);
+                    }
+                }
+            }
+        }
+        let selected = mappings
+            .into_iter()
+            .map(|(id, mapping)| Ok((id, mapping.finish()?)))
+            .collect::<Result<HashMap<_, _>>>()?;
         for (i, gkey) in full_keys.into_iter().enumerate() {
             crate::operation::check()?;
-            insert_panel_value(&mut out.full_groups, gkey.0, gkey.1, dsu.find(i))?;
+            let group = dsu.find(i);
+            if let Some(scale) = selected.get(&group) {
+                continuous
+                    .get_mut(&gkey)
+                    .expect("continuous Full member")
+                    .0
+                    .use_mapping(scale);
+            }
+            insert_panel_value(&mut out.full_groups, gkey.0, gkey.1, group)?;
         }
     }
 
@@ -1569,52 +1876,93 @@ pub(crate) fn reconcile_resolved_groups(
         for &(a, b) in &scalar_edges {
             dsu.union(a, b);
         }
+        // A guide-only relationship must still check the envelope of each
+        // trained domain. It must never add observations to a quantile group.
+        color_range::train(
+            &mut dsu,
+            &scalar_keys,
+            &scalar_units,
+            &mut scalar_vals,
+            &training,
+        )?;
+        for (a, b) in guide_edges {
+            dsu.union(a, b);
+        }
         let mut buckets: HashMap<usize, Vec<usize>> = HashMap::new();
         for i in 0..scalar_keys.len() {
             buckets.entry(dsu.find(i)).or_default().push(i);
         }
         for members in buckets.values() {
-            let mut explicit_dom: Option<(f64, f64)> = None;
+            let mut explicit_dom: Option<(usize, (f64, f64))> = None;
             let mut auto_union: Option<(f64, f64)> = None;
-            let mut explicit_unit: Option<String> = None;
+            let mut guide_automatic: Option<(f64, f64)> = None;
+            let reference = members
+                .iter()
+                .filter_map(|&idx| scalar_units[idx].as_ref())
+                .min_by_key(|u| u.expression());
             for &idx in members {
                 crate::operation::check()?;
-                if let Some(unit) = &scalar_units[idx] {
-                    match &explicit_unit {
-                        Some(previous) => check_optional_unit_compat(
-                            Some(previous),
-                            Some(unit.as_str()),
-                            "scale_group",
-                        )?,
-                        None => explicit_unit = Some(unit.clone()),
-                    }
-                }
+                let unit = scalar_units[idx].as_ref();
+                check_units(unit, reference, false, "scale_group")?;
                 if let Some((dom, is_explicit)) = scalar_vals[idx] {
+                    let dom = translate_domain(dom, unit, reference)?;
                     if is_explicit {
-                        if let Some(prev) = explicit_dom {
+                        if let Some((prior, prev)) = explicit_dom {
                             if !pair_numeric_eq(prev, dom) {
                                 return Err(Error::Data(
                                     format!(
-                                        "scale_group members declare conflicting explicit domains ({}, {}) and ({}, {})",
-                                        prev.0, prev.1, dom.0, dom.1
+                                        "scale_group members {:?} and {:?} declare conflicting explicit domains ({}, {}) and ({}, {})",
+                                        scalar_keys[prior],scalar_keys[idx], prev.0, prev.1, dom.0, dom.1
                                     )
                                     .into(),
                                 ));
                             }
                         }
-                        explicit_dom = Some(dom);
+                        explicit_dom = Some((idx, dom));
+                    }
+                    if !is_explicit && guide_keys.contains(&scalar_keys[idx]) {
+                        guide_automatic = Some(
+                            guide_automatic.map_or(dom, |acc| (acc.0.min(dom.0), acc.1.max(dom.1))),
+                        );
                     }
                     auto_union =
                         Some(auto_union.map_or(dom, |acc| (acc.0.min(dom.0), acc.1.max(dom.1))));
                 }
             }
-            if let Some(resolved) = explicit_dom.or(auto_union) {
+            if let (Some((_, exact)), Some(automatic)) = (explicit_dom, guide_automatic) {
+                if automatic.0 < exact.0 || automatic.1 > exact.1 {
+                    return Err(Error::Data(
+                        "shared continuous guide exact domain excludes an automatic contributor"
+                            .into(),
+                    ));
+                }
+            }
+            if let Some(resolved) = explicit_dom.map(|(_, d)| d).or(auto_union) {
                 for &idx in members {
                     crate::operation::check()?;
                     let gkey = scalar_keys[idx].clone();
-                    insert_panel_value(&mut out.numeric_domains, gkey.0, gkey.1, resolved)?;
+                    let local = translate_domain(resolved, reference, scalar_units[idx].as_ref())?;
+                    if let Some((scale, _)) = continuous.get(&gkey) {
+                        crate::theme::ContinuousColors::selected(local, scale)?;
+                    }
+                    insert_panel_value(&mut out.numeric_domains, gkey.0, gkey.1, local)?;
                 }
             }
+        }
+    }
+
+    for ((occurrence, key), (scale, _)) in continuous {
+        if out
+            .full_groups
+            .get(&occurrence)
+            .is_some_and(|groups| groups.contains_key(&key))
+        {
+            insert_panel_value(
+                &mut out.continuous_scales,
+                occurrence,
+                key,
+                std::sync::Arc::new(scale),
+            )?;
         }
     }
 
@@ -1671,9 +2019,19 @@ pub(crate) fn reconcile_resolved_groups(
                 }
             }
             let shared_order = crate::data::source::source_arc(union_order)?;
+            let order_len = shared_order.len();
             for &idx in members {
                 crate::operation::check()?;
                 let gkey = node_keys[idx].clone();
+                if let Some(&gid) = out
+                    .full_groups
+                    .get(&gkey.0)
+                    .and_then(|groups| groups.get(&gkey.1))
+                {
+                    if let Some(group) = out.categorical_full_groups.get_mut(&gid) {
+                        group.union_len = group.union_len.max(order_len);
+                    }
+                }
                 insert_panel_value(
                     &mut out.categorical_orders,
                     gkey.0,
@@ -1687,8 +2045,214 @@ pub(crate) fn reconcile_resolved_groups(
     Ok(out)
 }
 
+fn resolve_member_layer_appearance(
+    plot: &PlotDescription,
+    slot: LayerSlot,
+    host_theme: &crate::theme::ResolvedTheme,
+) -> Result<Option<crate::theme::ResolvedTheme>> {
+    use crate::builder::AddedLayerContent;
+
+    match slot {
+        LayerSlot::Primary => Ok(None),
+        LayerSlot::Added(slot_id) => {
+            let Some(entry) = plot
+                .added_layers_spec()
+                .iter()
+                .find(|entry| entry.slot == slot_id)
+            else {
+                return Ok(None);
+            };
+            match &entry.content {
+                AddedLayerContent::Scientific(sci) => Ok(Some(
+                    crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
+                        sci, host_theme,
+                    )?,
+                )),
+                AddedLayerContent::Authored(_) => Ok(None),
+            }
+        }
+    }
+}
+
+fn collect_member_host_themes(
+    plot: &PlotDescription,
+    panel_path: &crate::layout::PanelPath,
+    base_theme: &crate::theme::ResolvedTheme,
+) -> Result<Vec<(crate::layout::PanelPath, crate::theme::ResolvedTheme)>> {
+    if !panel_path.steps().is_empty()
+        || !plot.has_facets()
+        || plot.payload.panel_themes.entries().is_empty()
+    {
+        let resolved = plot
+            .payload
+            .panel_themes
+            .get(panel_path)
+            .map(|explicit| {
+                crate::orchestrator::facets::panel_appearance(plot, base_theme, Some(explicit))
+            })
+            .transpose()?
+            .unwrap_or_else(|| base_theme.clone());
+        return Ok(vec![(panel_path.clone(), resolved)]);
+    }
+    let mut out = Vec::new();
+    crate::orchestrator::facets::visit_frame_rows(plot, |_, cell| {
+        let path = crate::layout::PanelPath::root().facet(cell.clone());
+        let resolved = plot
+            .payload
+            .panel_themes
+            .get(&path)
+            .map(|explicit| {
+                crate::orchestrator::facets::panel_appearance(plot, base_theme, Some(explicit))
+            })
+            .transpose()?
+            .unwrap_or_else(|| base_theme.clone());
+        crate::data::source::reserve_source(&mut out, 1)?;
+        out.push((path, resolved));
+        Ok(())
+    })?;
+    if out.is_empty() {
+        out.push((panel_path.clone(), base_theme.clone()));
+    }
+    Ok(out)
+}
+
+fn resolve_categorical_full_group<'a, F>(
+    group: &mut CategoricalFullGroup,
+    mount_for: &mut F,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<()>
+where
+    F: FnMut(usize) -> Option<CategoricalMount<'a>>,
+{
+    let mut locked: Option<CategoricalColorScale> = group.selected.as_deref().cloned();
+    let mut representative_palette: Option<crate::theme::QualitativePalette> = None;
+    let mut common_palette: Option<crate::theme::QualitativePalette> = None;
+    let mut palettes_compatible = true;
+    let mut all_conditions_eligible = true;
+    let mut conditions = Vec::new();
+
+    for member in &group.members {
+        crate::operation::check()?;
+        let Some(mount) = mount_for(member.occurrence) else {
+            all_conditions_eligible = false;
+            continue;
+        };
+        let host_themes =
+            collect_member_host_themes(mount.plot, &member.scoped_key.0, mount.theme)?;
+        for (panel_path, host_theme) in host_themes {
+            let scoped_plot = mount.plot.scale_view(&panel_path);
+            let overlay_theme =
+                resolve_member_layer_appearance(scoped_plot, member.scoped_key.1, &host_theme)?;
+            let appearance = overlay_theme.as_ref().unwrap_or(&host_theme);
+            let palette = appearance.color_scales().get_qualitative();
+            if member.occurrence == group.representative && representative_palette.is_none() {
+                representative_palette = Some(palette.clone());
+            }
+
+            let member_constraint = if let Some(explicit) = &member.explicit_scale {
+                Some(explicit.clone())
+            } else if appearance.color_scales().origins.qualitative.is_none() {
+                Some(CategoricalColorScale::from_palette(palette.clone()))
+            } else {
+                None
+            };
+            if let Some(constraint) = member_constraint {
+                if let Some(previous) = &locked {
+                    if previous != &constraint {
+                        return Err(Error::Data(
+                            "full scale_group requires compatible categorical color scales".into(),
+                        ));
+                    }
+                } else {
+                    locked = Some(constraint);
+                }
+                continue;
+            }
+
+            if let Some(common) = &common_palette {
+                if common != palette {
+                    palettes_compatible = false;
+                }
+            } else {
+                common_palette = Some(palette.clone());
+            }
+
+            if !all_conditions_eligible {
+                continue;
+            }
+            let shared_guide_theme = mount.shared_guide_theme.or_else(|| {
+                (mount.plot.has_facets() && member.scoped_key.0.steps().is_empty())
+                    .then_some(mount.theme)
+            });
+            if let Some(sample) = crate::orchestrator::registration::member_categorical_conditions(
+                scoped_plot,
+                member.scoped_key.1,
+                member.scoped_key.2,
+                &host_theme,
+                appearance,
+                shared_guide_theme,
+                mount.guide_hidden,
+                false,
+            ) {
+                crate::data::source::reserve_source(&mut conditions, 1)?;
+                conditions.push(sample);
+            } else {
+                all_conditions_eligible = false;
+            }
+        }
+    }
+
+    if let Some(scale) = locked {
+        group.selected = Some(std::sync::Arc::new(scale));
+        group.auxiliary_cue = false;
+        return Ok(());
+    }
+
+    if operation.frame.is_none()
+        && group.union_len > 0
+        && palettes_compatible
+        && all_conditions_eligible
+        && !conditions.is_empty()
+    {
+        if let Some(palette) = common_palette
+            .as_ref()
+            .filter(|p| p.capacity() == crate::theme::PaletteCapacity::Extendable)
+        {
+            let (scale, auxiliary_cue) = crate::theme::select_automatic_categorical_scale(
+                palette,
+                group.union_len,
+                &conditions,
+                operation,
+            )?;
+            group.selected = Some(std::sync::Arc::new(scale));
+            group.auxiliary_cue = auxiliary_cue;
+            return Ok(());
+        }
+    }
+
+    if let Some(palette) = representative_palette.or(common_palette) {
+        group.selected = Some(std::sync::Arc::new(CategoricalColorScale::from_palette(
+            palette,
+        )));
+    }
+    group.auxiliary_cue = false;
+    Ok(())
+}
+
 /// Reconcile and reinstall all intra-plot `scale_groups` on `desc` atomically.
 pub(crate) fn refresh_plot_scale_groups(desc: &mut PlotDescription) -> Result<()> {
+    if !desc.scale_groups_spec().is_empty() {
+        if let Some(measured) = desc.measured_scale_copy()? {
+            desc.payload_mut()
+                .shared_channel_domains
+                .clone_from(&measured.payload.shared_channel_domains);
+            return Ok(());
+        }
+    }
+    refresh_prepared_groups(desc)
+}
+
+pub(crate) fn refresh_prepared_groups(desc: &mut PlotDescription) -> Result<()> {
     if desc.payload.scale_groups.is_empty() {
         if !desc.payload.shared_channel_domains.is_empty() {
             desc.payload_mut().shared_channel_domains.clear();
@@ -1772,8 +2336,14 @@ pub(crate) fn validate_secondary_axes_compatible(
             }
             Ok(())
         }
-        (SecondaryAxisKind::Converted(ta), SecondaryAxisKind::Converted(tb)) => {
-            if ta != tb {
+        (SecondaryAxisKind::Converted(_), SecondaryAxisKind::Converted(_))
+        | (SecondaryAxisKind::ConvertedUnit(_), SecondaryAxisKind::ConvertedUnit(_)) => {
+            if a.get_transform() != b.get_transform()
+                || a.get_input_unit() != b.get_input_unit()
+                || a.get_equivalency() != b.get_equivalency()
+                || (a.get_transform().is_some() && a.get_result_unit() != b.get_result_unit())
+                || (share_ticks && a.mapping()? != b.mapping()?)
+            {
                 return Err(Error::Data(
                     "canvas secondary range group cannot merge converted axes with different transforms"
                         .into(),
@@ -1804,7 +2374,7 @@ fn validate_secondary_options_ticks(a: &AxisOptions, b: &AxisOptions) -> Result<
             "canvas secondary range group with mode='ticks' requires identical direction".into(),
         ));
     }
-    if a.result_unit != b.result_unit {
+    if a.get_result_unit() != b.get_result_unit() {
         return Err(Error::Data(
             "canvas secondary range group with mode='ticks' requires identical result_unit labels"
                 .into(),
@@ -1812,3 +2382,6 @@ fn validate_secondary_options_ticks(a: &AxisOptions, b: &AxisOptions) -> Result<
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

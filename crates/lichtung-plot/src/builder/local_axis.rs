@@ -22,8 +22,19 @@ impl super::Plot {
             && (edit.window.is_some() || edit.temporal_window.is_some() || edit.patch.window_auto)
         {
             super::validate_axis_in_entry(&self.description, &ViewTarget::Each, &axis, &edit)?;
+            self.description
+                .capture_local_units(&ViewTarget::Each, &axis, &mut edit)?;
             let payload = self.description.payload_mut();
             let spec = &mut payload.axes[usize::from(axis == AxisRef::Y)];
+            if edit.units.is_some() || spec.units.is_some() {
+                spec.units_mut().captured.window =
+                    edit.units.as_mut().and_then(|u| u.captured.window.take());
+                spec.units_mut().window = edit
+                    .units
+                    .as_mut()
+                    .map(|u| std::mem::take(&mut u.window))
+                    .unwrap_or_default();
+            }
             spec.window = edit.window.take().map(crate::layout::RawWindow::from_pair);
             spec.temporal_window = edit.temporal_window.take();
             spec.window_type_error = None;
@@ -31,6 +42,10 @@ impl super::Plot {
             for (_, key, prior) in &mut payload.local_axis_overrides {
                 if *key == axis {
                     prior.window = None;
+                    if let Some(units) = &mut prior.units {
+                        units.window = [None, None];
+                        units.captured.window = None;
+                    }
                     prior.temporal_window = None;
                     prior.patch.window_auto = false;
                 }
@@ -48,8 +63,29 @@ impl PlotDescription {
         &mut self,
         count: &mut usize,
         axis: AxisRef,
-        edit: AxisOptions,
-    ) {
+        mut edit: AxisOptions,
+    ) -> crate::Result<()> {
+        // A parent control must survive replacement of a mounted child. Keep
+        // its declarations in the patch, and capture the coordinates now.
+        if matches!(axis, AxisRef::X | AxisRef::Y) {
+            let side = usize::from(axis == AxisRef::Y);
+            let mut candidate = self.clone();
+            let start = self.local_axis_overrides_spec().len() - *count;
+            let mut options = AxisOptions::new();
+            for (_, key, prior) in &self.local_axis_overrides_spec()[start..] {
+                if key == &axis {
+                    super::merge_axis_options(&mut options, prior);
+                }
+            }
+            candidate.payload_mut().local_axis_overrides.truncate(start);
+            super::merge_axis_options(&mut options, &edit);
+            candidate.capture_local_units(&ViewTarget::Each, &axis, &mut options)?;
+            if let Some(unit) = candidate.configuration_unit(side) {
+                edit.capture_in(unit, candidate.axis_equivalency(side));
+            }
+        } else {
+            self.capture_local_units(&ViewTarget::Each, &axis, &mut edit)?;
+        }
         let overrides = &mut self.payload_mut().local_axis_overrides;
         // Only the trailing controls belong to this owner. Fold from empty:
         // a replacement supplies its own defaults.
@@ -64,8 +100,19 @@ impl PlotDescription {
         } else {
             edit
         };
+        let primary = match axis {
+            AxisRef::X => Some(0),
+            AxisRef::Y => Some(1),
+            _ => None,
+        };
         overrides.push((ViewTarget::Each, axis, options));
         *count = overrides.len() - start;
+        if let Some(side) = primary {
+            self.capture_secondary_references(side)?;
+        } else {
+            self.capture_secondary_coordinates();
+        }
+        Ok(())
     }
 }
 

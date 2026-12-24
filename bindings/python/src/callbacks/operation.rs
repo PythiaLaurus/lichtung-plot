@@ -37,11 +37,67 @@ pub(super) enum CallbackKind {
     Normalization,
     ComponentLayout,
     PanelDraw,
+    Stat,
+    Mapping,
+    SampleSummary,
+    SampleInterval,
+    Bandwidth,
+    Kernel,
+    HistogramBins,
+    Position,
 }
 
 pub(super) struct CallbackSite(String);
 
 impl CallbackSite {
+    pub(super) fn position(ctx: &core::plots::PositionContext<'_>) -> Self {
+        Self(format!(
+            "scatter primary position {:?} in panel {:?}",
+            ctx.space(),
+            ctx.panel()
+        ))
+    }
+
+    pub(super) fn kernel(role: &str, x: f64) -> Self {
+        Self(format!("kernel {role} at {x}"))
+    }
+
+    pub(super) fn bandwidth(view: &core::stats::SampleView<'_>) -> Self {
+        use core::data::GroupDimension::{FacetColumn, FacetRow, Group, Hue};
+        Self(format!(
+            "density bandwidth at row {:?}, column {:?}, group {:?}, hue {:?}",
+            view.dimension(FacetRow),
+            view.dimension(FacetColumn),
+            view.dimension(Group),
+            view.dimension(Hue)
+        ))
+    }
+
+    pub(super) fn sample(view: &core::stats::SampleView<'_>) -> Self {
+        Self(format!(
+            "sample category {:?}, series {:?}",
+            view.category(),
+            view.series()
+        ))
+    }
+
+    pub(super) fn histogram_bins(view: &core::stats::SampleView<'_>) -> Self {
+        use core::data::GroupDimension::{FacetColumn, FacetRow, Group, Hue};
+        Self(format!(
+            "histogram bin selector at facets ({:?}, {:?}), group {:?}, hue {:?}",
+            view.dimension(FacetRow),
+            view.dimension(FacetColumn),
+            view.dimension(Group),
+            view.dimension(Hue)
+        ))
+    }
+    pub(super) fn mapping(target: core::elements::MappingTarget) -> Self {
+        Self(format!("mapping {}", target.as_str()))
+    }
+    pub(super) fn stat(key: Option<&core::data::GroupKey>) -> Self {
+        Self(format!("statistical group {key:?}"))
+    }
+
     pub(super) fn numeric(context: &core::formatting::NumericSetContext<'_>) -> Self {
         let owner = context.owner();
         Self(format!(

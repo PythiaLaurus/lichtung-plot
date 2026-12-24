@@ -14,7 +14,6 @@ use std::sync::Arc;
 #[cfg(test)]
 thread_local! {
     pub(crate) static DISABLE_CHILD_REUSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    pub(crate) static CHILD_MEASUREMENTS: std::cell::RefCell<Vec<(ComponentAddress, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 struct PlotEntryInputs {
@@ -145,18 +144,6 @@ pub(crate) enum MeasurementPhase {
     Category,
 }
 
-#[cfg(test)]
-impl MeasurementPhase {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Probe => "probe",
-            Self::Hue => "hue-probe",
-            Self::Legend => "legend-probe",
-            Self::Category => "category-probe",
-        }
-    }
-}
-
 struct CompleteChildCacheEntry {
     inputs: PlotEntryInputs,
     role: LegendRole,
@@ -257,8 +244,6 @@ impl ChildPlans {
                 }
             }
         }
-        #[cfg(test)]
-        CHILD_MEASUREMENTS.with(|events| events.borrow_mut().push((owner.clone(), phase.label())));
         let result = match measure()? {
             FitOutcome::Measured(result) => crate::data::source::source_arc(result)?,
             FitOutcome::Miss(miss) => return Ok(FitOutcome::Miss(miss)),
@@ -317,8 +302,6 @@ impl ChildPlans {
                 }
             }
         }
-        #[cfg(test)]
-        CHILD_MEASUREMENTS.with(|events| events.borrow_mut().push((owner.clone(), "panel")));
         let checkpoint = round.child_checkpoint();
         let result = match super::plan_plot(factory, entry, role, guides, fit_scope, round)? {
             FitOutcome::Measured(result) => result,

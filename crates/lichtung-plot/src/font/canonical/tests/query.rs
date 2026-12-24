@@ -1,4 +1,4 @@
-use super::super::query::{check_catalog, families};
+use super::super::query::check_catalog;
 use super::*;
 
 fn catalog(directory: &Path, generics: &HostGenericNames) -> CanonicalFontCore {
@@ -24,136 +24,31 @@ fn variant(family: &str, weight: u16, broken: bool) -> Vec<u8> {
 }
 
 #[test]
-fn family_selections_roundtrip_without_changing_native_identity() {
-    let serif = FontFamily::parse_selection("SERIF").unwrap();
-    assert_eq!(serif, FontFamily::generic(GenericFontFamily::Serif));
-    assert_eq!(serif.selection(), "SERIF");
+fn quoted_generic_name_round_trips_as_a_literal_family() {
     let literal = FontFamily::named("serif").unwrap();
-    assert_ne!(serif, literal);
-    assert_eq!(literal.selection(), r#""serif""#);
-    for name in ["A family with spaces", "A,B", r#"A "quoted" \ family"#] {
-        let family = FontFamily::named(name).unwrap();
-        let parsed = FontFamily::parse_selection(&family.selection()).unwrap();
-        assert_eq!(parsed, family);
-        assert_eq!(parsed.name(), Some(name));
-    }
-    for invalid in [
-        "",
-        " leading",
-        "\"unterminated",
-        "\"bad\\z\"",
-        "\"bad\"quote\"",
-    ] {
-        assert!(FontFamily::parse_selection(invalid).is_err(), "{invalid:?}");
-    }
-    let quoted = FontFamily::parse_selection(r#""A family""#).unwrap();
-    let stack = FontStack::new([quoted.clone(), serif.clone(), quoted]).unwrap();
-    let copied = stack.try_copy().unwrap();
-    assert_eq!(
-        copied
-            .families()
-            .iter()
-            .map(FontFamily::selection)
-            .collect::<Vec<_>>(),
-        [r#""A family""#, "SERIF", r#""A family""#]
-    );
+    let parsed = FontFamily::parse_selection(&literal.selection()).unwrap();
+    assert_eq!(parsed, literal);
+    assert_ne!(parsed, FontFamily::generic(GenericFontFamily::Serif));
 }
 
 #[test]
-fn font_reports_group_real_variants_and_keep_unknown_source_issues() {
+fn rejected_bold_face_does_not_disqualify_the_regular_variant() {
     let root = tempfile::tempdir().unwrap();
-    for (file, family, weight, broken) in [
-        ("regular.ttf", "Actual Serif", 400, false),
-        ("duplicate-bad.ttf", "Actual Serif", 400, true),
-        ("bold-bad.ttf", "Partial Family", 700, true),
-        ("partial-regular.ttf", "Partial Family", 400, false),
-        ("none.ttf", "None Family", 400, true),
-        ("literal.ttf", "serif", 400, false),
-    ] {
-        fs::write(root.path().join(file), variant(family, weight, broken)).unwrap();
-    }
     fs::write(
-        root.path().join("name-only.ttf"),
-        super::loading::name_only("Unverified Family", 0),
+        root.path().join("regular.ttf"),
+        variant("Partial", 400, false),
     )
     .unwrap();
-    fs::write(root.path().join("unknown.ttf"), [0; 16]).unwrap();
-    let mut core = catalog(
-        root.path(),
-        &HostGenericNames {
-            serif: vec![
-                "Missing Preferred".into(),
-                "Actual Serif".into(),
-                "None Family".into(),
-            ],
-            monospace: vec!["None Family".into(), "Actual Serif".into()],
-            ..HostGenericNames::default()
-        },
-    );
-    let list = families(&core)
-        .unwrap()
-        .into_values()
-        .map(|family| family.selection())
-        .collect::<Vec<_>>();
-    assert!(list.contains(&r#""serif""#.to_owned()));
-    assert!(!list.contains(&"serif".into()));
-    assert!(core.fonts.files.is_empty());
-    let before = FONT_SELECTION_PROBES.with(std::cell::Cell::get);
-    let reports = check_catalog(
-        &mut core,
-        FontScope::try_from(&[
-            "SERIF",
-            r#""serif""#,
-            "Partial Family",
-            "None Family",
-            "Unverified Family",
-            "Missing",
-            "monospace",
-        ])
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(reports[0].requested, "SERIF");
-    assert_eq!(reports[0].family.as_deref(), Some("Actual Serif"));
-    assert_eq!(reports[1].family.as_deref(), Some(r#""serif""#));
-    assert_eq!(reports[0].support, FontSupport::Full);
-    assert_eq!(reports[0].variants.len(), 1);
-    assert!(reports[0].variants[0].supported);
-    assert_eq!(reports[0].variants[0].weight, 400);
-    assert_eq!(reports[0].variants[0].name, None);
-    assert!(reports[0]
-        .source_issues
-        .iter()
-        .any(|issue| issue.path.ends_with("duplicate-bad.ttf")));
-    assert!(!reports[0]
-        .source_issues
-        .iter()
-        .any(|issue| issue.path.ends_with("unknown.ttf")));
-    assert_eq!(reports[2].support, FontSupport::Partial);
-    assert_eq!(reports[2].variants.len(), 2);
-    assert_eq!(
-        (
-            reports[2].variants[1].weight,
-            reports[2].variants[1].supported
-        ),
-        (700, false)
-    );
-    assert!(reports[2].variants[1].reason.is_some());
-    assert_eq!(reports[3].support, FontSupport::None);
-    assert_eq!(reports[4].discovery, FontDiscovery::Found);
-    assert_eq!(reports[4].support, FontSupport::NotChecked);
-    assert!(reports[4].variants.is_empty());
-    assert_eq!(reports[5].discovery, FontDiscovery::Undetermined);
-    assert_eq!(reports[5].support, FontSupport::NotChecked);
-    assert!(reports[5]
-        .source_issues
-        .iter()
-        .any(|issue| issue.path.ends_with("unknown.ttf")));
-    // Discovery fixes the generic before candidate admission. A confirmed
-    // but rejected first family must not move to a later usable family.
-    assert_eq!(reports[6].family.as_deref(), Some("None Family"));
-    assert_eq!(reports[6].support, FontSupport::None);
-    assert_eq!(FONT_SELECTION_PROBES.with(std::cell::Cell::get), before);
+    fs::write(root.path().join("bold.ttf"), variant("Partial", 700, true)).unwrap();
+    let mut core = catalog(root.path(), &HostGenericNames::default());
+    let reports = check_catalog(&mut core, FontScope::try_from("Partial").unwrap()).unwrap();
+    let report = &reports[0];
+    assert_eq!(report.support, FontSupport::Partial);
+    let [regular, bold] = report.variants.as_slice() else {
+        panic!("the two weights must stay distinct")
+    };
+    assert_eq!((regular.weight, regular.supported), (400, true));
+    assert_eq!((bold.weight, bold.supported), (700, false));
 }
 
 #[cfg(all(

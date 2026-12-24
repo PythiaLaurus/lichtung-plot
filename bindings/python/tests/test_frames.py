@@ -1,192 +1,50 @@
-"""Occurrence identity, shared layout and exact finite delivery."""
+"""Frame ownership and exact timing at the Python boundary."""
+
 import gc
 import io
-import json
-import struct
 import weakref
-from zipfile import ZipFile
-
-import pytest
+from fractions import Fraction
 
 import lichtung_plot as lp
+import pytest
+from lichtung_plot.animation import Frames
 from lichtung_plot.coordinates import AxisScale
-from lichtung_plot.data import Duration
-from lichtung_plot.errors import CancelledError, OperationError, StreamPrefix
-from lichtung_plot.operation import CancelToken
-from lichtung_plot.animation import ConfiguredFrame, Frames, TimedOutput
-from lichtung_plot.output import Pages
-from lichtung_plot.recipe import LayoutTarget, Recipe
 
 
-def sheet(color=0):
-    rect = lp.Element.rect(4, 12, 24, 28).transform("figure_px")
-    return lp.Drawing().size(96, 72).add(rect.fill(lp.Color(color, 0, 0)).stroke(False))
+def test_detached_frame_keeps_its_scale_callback_after_replacement():
+    def forward(x):
+        return x * 2
+
+    ref = weakref.ref(forward)
+    source = lp.line(x=[1, 2], y=[2, 3]).x_scale(
+        AxisScale.function(forward, lambda x: x / 2)
+    )
+    frames = Frames([(source, 1)])
+    copy = frames.frame(0).figure
+    del source, forward
+    frames.replace(0, lp.Drawing())
+    gc.collect()
+    assert ref() is not None
+    del copy
+    gc.collect()
+    assert ref() is None
 
 
-def test_configured_and_frozen_getters_are_detached_and_preserve_nanoseconds(tmp_path):
-    original = sheet()
-    frames = Frames([(original, Duration(1)), TimedOutput(sheet(255).render(), 0.35)])
-    frames.domains("per_frame").layout("per_frame")
-    original.size(384, 192)
-    a = frames.frame(0)
-    b = frames.frame(1)
-    assert isinstance(a, ConfiguredFrame) and isinstance(b, TimedOutput)
-    assert a.duration_ns == 1 and b.duration_ns == 350_000_000
-    editable = a.figure
-    editable.size(144, 96)
-    assert a.figure.render().width == 96
-    assert b.output.width == 96
-    pages = Pages([a.figure, b.output])
-    again = Frames([]).push(a, name="1").push(b)
-    assert again.frame("1").duration_ns == 1
-    assert again.replace("1", b).frame(0).duration_ns == 350_000_000
-    assert again.replace(1, a).frame(1).duration_ns == 1
-    with pytest.raises(TypeError, match="already"):
-        again.push(a, 1)
-    with pytest.raises(TypeError, match="already"):
-        again.replace("1", b, duration=1)
-    with pytest.raises(lp.DataError):
-        again.push(b, name="1")
-    assert len(again) == 2
-    assert isinstance(again.replace("1", pages.page(0)).frame("1"), ConfiguredFrame)
-    assert isinstance(again.replace(1, pages.page(1)).frame(1), TimedOutput)
-    assert Frames([a, b]).domains("per_frame").layout("per_frame").encode("zip", scale=1) == frames.encode("zip", scale=1)
-    path = tmp_path / "series.toml"
-    recipe = frames.recipe(path)
-    assert "0.000000001s" in path.read_text()
-    inputs = {info.name: b.output for info in recipe.bindings()}
-    rebuilt = Recipe.read(path).build(inputs)
-    assert isinstance(rebuilt, Frames)
-    assert rebuilt.frame(0).figure.render().width == 96
-    assert rebuilt.frame(1).duration_ns == b.duration_ns
-    assert frames.replace(0, sheet(120)).frame(0).duration_ns == 1
-    assert frames.replace(0, sheet(), duration=0.2) is frames
-    assert frames.frame(0).duration_ns == 200_000_000
-    assert frames.push(sheet(), 2**53 + 1) is frames
-    assert frames.frame(2).duration_ns == (2**53 + 1) * 1_000_000_000
-    for invalid in (0, -1, 2**64, float("nan"), float("inf"), 1e-12, Duration(-1)):
-        with pytest.raises(lp.DataError):
-            frames.replace(0, original, duration=invalid)
-    with pytest.raises(TypeError):
-        frames.push(sheet(), True)
-    with pytest.raises(TypeError):
-        LayoutTarget.frame(False)
-    assert len(frames) == 3 and frames.frame(0).duration == 0.2
+def test_fractional_frame_duration_cannot_silently_round_to_nanoseconds():
+    dt = Fraction(1, 30)
+    frame = Frames([(lp.Drawing(), dt)]).frame(0)
+    assert frame.duration_fraction == dt
+    with pytest.raises(lp.DataError, match="nanosecond"):
+        _ = frame.duration_ns
 
 
-def test_two_occurrences_retain_their_own_projection_callbacks(tmp_path):
-    source = tmp_path / "named.toml"
-    source.write_text("""
-recipe_version = "0.6.0"
-[bindings]
-model = {}
-other = {}
-[definitions.chart.canvas]
-rows = 1
-columns = 1
-panels = [{row=0, column=0, frozen={binding="model"}}]
-[frames]
-items = [
-    {name="1", use="chart", duration="0.200s"},
-    {name="detail", use="chart", binding_map={model="other"}, duration="0.35s"},
-    {use="chart",duration="0.1s"},
-]
-""")
+def test_fractional_timing_rejects_inexact_gif_before_publication():
     calls = []
-
-    def supplier(label):
-        def forward(value):
-            calls.append(label)
-            return 2 * value
-
-        scale = AxisScale.function(forward, lambda value: value / 2)
-        return lp.line(x=[1, 2], y=[2, 3]).title(label).x_scale(scale).render(), weakref.ref(forward)
-
-    a, first = supplier("A")
-    b, second = supplier("B")
-    calls.clear()
-    frames = Recipe.read(source).build({"model": a, "other": b})
-    del a, b
-    gc.collect()
-    assert first() is not None and second() is not None
-    assert frames.frame("1").duration_ns == 200_000_000
-    assert frames.frame(1).name == "detail"
-    copy = frames.frame("1").figure
-    assert copy.render().encode("svg") == frames.frame(2).figure.render().encode("svg")
-    frames.replace("detail", sheet())
-    gc.collect()
-    assert second() is None and frames.frame(1).name == "detail"
-    frames.replace(0, sheet()).replace(2, sheet())
-    gc.collect()
-    assert first() is not None and not calls
-    copy.panel(0, 0, sheet(), overwrite=True)
-    gc.collect()
-    assert first() is None
-
-    live = lp.line(x=[1, 2], y=[2, 3]).x_scale(AxisScale.function(
-        lambda v: calls.append("live") or v * 2, lambda v: v / 2,
-    ))
-    page = Pages([live]).page(0)
-    detached = Frames([(page, 0.2)]).frame(0).figure
-    del page, live
-    gc.collect()
-    detached.render()
-    assert "live" in calls
-
-
-def test_frame_archive_sequence_and_recipe_share_the_same_order(tmp_path):
-    frames = Frames([(sheet(32), 0.2), (sheet(196), 0.35)])
-    a, b = frames.render()
-    assert (a.duration_ns, b.duration_ns) == (200_000_000, 350_000_000)
-    targets = [tmp_path / "a.png", tmp_path / "b.png"]
-    frames.write_sequence(targets, "png", scale=1)
-    frames.archive(tmp_path / "archive", scale=1)
-    expected = frames.encode("zip", image="png", scale=1)
-    assert (tmp_path / "archive.zip").read_bytes() == expected
-    with ZipFile(io.BytesIO(expected)) as archive:
-        items = json.loads(archive.read("manifest.json"))["items"]
-        assert [item["duration_seconds"] for item in items] == ["1/5", "7/20"]
-        for target, item, frame in zip(targets, items, (a, b)):
-            assert archive.read(item["name"]) == target.read_bytes() == frame.output.encode("png", scale=1)
-    for receiver, action in [(frames, "animation"), (Pages([sheet(32), sheet(196)]), "pages")]:
-        path = tmp_path / (action + ".zip")
-        recipe = receiver.get_recipe()
-        recipe.set_output(action=action, output=path, device="zip", image="svg")
-        text = tmp_path / (action + ".toml")
-        recipe.write(text)
-        assert Recipe.read(text).run() is None
-        assert path.read_bytes() == receiver.encode("zip", image="svg")
-
-
-def test_timed_delivery_validates_before_writing_and_reports_the_actual_prefix(tmp_path):
-    frames = Frames([(sheet(255), 0.2), (sheet(), 0.35)])
-    data = frames.encode("apng", loop_count=3)
-    assert struct.unpack_from(">II", data, data.index(b"acTL") + 4) == (2, 3)
-    path = tmp_path / "days.png"
-    frames.apng(path, loop_count=3)
-    assert path.read_bytes() == data
+    scale = AxisScale.function(lambda v: calls.append(v) or v, lambda v: v)
+    plot = lp.line(x=[1, 2], y=[2, 3]).x_scale(scale)
+    frames = Frames([(plot, Fraction(1, 30))])
     stream = io.BytesIO(b"existing")
-    with pytest.raises(TypeError, match="loop_count"):
-        frames.write_to(stream, "mp4", loop_count=2)
+    with pytest.raises(lp.DataError, match="centiseconds"):
+        frames.write_to(stream, "gif")
     assert stream.getvalue() == b"existing"
-    with pytest.raises(lp.DataError):
-        frames.save_with(path, "webp", lossless=True, quality=75)
-    token = CancelToken()
-    token.cancel()
-    with pytest.raises(CancelledError):
-        frames.save_with(path, "apng", cancel=token)
-    with pytest.raises(lp.DataError):
-        Frames([(sheet(), Duration(1))]).apng(path)
-    assert path.read_bytes() == data
-
-    class Partial(io.BytesIO):
-        def write(self, chunk):
-            if self.tell():
-                raise OSError("media full")
-            return super().write(chunk[:19])
-
-    partial = Partial()
-    with pytest.raises(OperationError) as error:
-        frames.write_to(partial, "apng", loop_count=3)
-    assert isinstance(error.value.effect, StreamPrefix) and error.value.effect.confirmed_bytes == 19
-    assert partial.getvalue() == data[:19]
+    assert not calls

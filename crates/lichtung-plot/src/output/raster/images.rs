@@ -1,5 +1,6 @@
 //! Native AVIF and JPEG 2000 publication from the final straight sRGB samples.
-use std::{sync::Arc, time::Duration};
+use crate::animation::FrameDuration;
+use std::sync::Arc;
 
 use super::{operation, Error, PixelBuffer, Result};
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
 
 #[allow(unsafe_code)]
 mod ffi;
+pub(in crate::output) mod jp2;
 
 #[cfg(test)]
 mod tests;
@@ -50,7 +52,7 @@ pub(in crate::output) enum Mode<'a> {
     Still,
     Collection,
     Timed {
-        durations: &'a [Duration],
+        durations: &'a [FrameDuration],
         loop_count: u32,
     },
 }
@@ -87,7 +89,7 @@ pub(in crate::output) fn avif(
     )
 }
 
-struct Timing {
+pub(in crate::output) struct Timing {
     timescale: u64,
     ticks: Vec<u32>,
     repetitions: i32,
@@ -96,7 +98,7 @@ struct Timing {
 impl Timing {
     // Prefer milliseconds, but reduce to the smallest exact time base if a
     // duration needs finer precision or would overflow a 32-bit sample_delta.
-    fn new(durations: &[Duration], loop_count: u32) -> Result<Self> {
+    pub(in crate::output) fn new(durations: &[FrameDuration], loop_count: u32) -> Result<Self> {
         if durations.is_empty() || u32::try_from(durations.len()).is_err() {
             return Err(Error::Data("invalid AVIF sequence length".into()));
         }
@@ -106,34 +108,32 @@ impl Timing {
             i32::try_from(loop_count - 1)
                 .map_err(|_| Error::Data("AVIF loop_count exceeds repetitionCount".into()))?
         };
-        let mut unit = 1_000_000_000u128;
-        let mut millis = true;
-        let mut total_ns = 0_u128;
-        for (index, duration) in durations.iter().enumerate() {
+        let mut scale = 1;
+        let mut total_ms = Some(0_u128);
+        for (index, &duration) in durations.iter().enumerate() {
             operation::check()?;
             if duration.is_zero() {
                 return Err(Error::Data(
                     format!("AVIF frame {} needs positive duration", index + 1).into(),
                 ));
             }
-            let mut ns = duration.as_nanos();
-            total_ns += ns;
-            millis &= ns.is_multiple_of(1_000_000) && u32::try_from(duration.as_millis()).is_ok();
-            while ns != 0 {
-                (unit, ns) = (ns, unit % ns);
-            }
+            scale = duration.common_scale(scale).ok_or_else(|| {
+                Error::Data(format!("AVIF frame {index} exceeds 32-bit track timescale").into())
+            })?;
+            total_ms = total_ms.and_then(|total| {
+                let ms = u32::try_from(duration.ticks(1000)?).ok()?;
+                Some(total + u128::from(ms))
+            });
         }
-        // Only prefer milliseconds if the whole repeated movie fits too.
-        // Compare before multiplying to avoid overflow with Duration::MAX.
         let limit = u128::from(u64::MAX - 1) / u128::from(loop_count.max(1));
-        if millis && total_ns / 1_000_000 <= limit {
-            unit = 1_000_000;
+        if total_ms.is_some_and(|total| total <= limit) {
+            scale = 1000;
         }
         let ticks = durations
             .iter()
             .enumerate()
             .map(|(index, d)| {
-                u32::try_from(d.as_nanos() / unit).map_err(|_| {
+                u32::try_from(d.ticks(scale).expect("common timescale")).map_err(|_| {
                     Error::Data(
                         format!(
                             "AVIF frame {} exceeds 32-bit sample_delta at exact precision",
@@ -144,13 +144,13 @@ impl Timing {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        if total_ns / unit > limit {
+        if ticks.iter().copied().map(u128::from).sum::<u128>() > limit {
             return Err(Error::Data(
                 "AVIF repeated duration exceeds movie duration field".into(),
             ));
         }
         Ok(Self {
-            timescale: u64::try_from(1_000_000_000 / unit).unwrap(),
+            timescale: u64::from(scale),
             ticks,
             repetitions,
         })

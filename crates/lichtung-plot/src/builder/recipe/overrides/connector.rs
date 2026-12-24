@@ -8,7 +8,11 @@ use super::{
 use crate::{
     composition::Placement,
     layout::PlacePoint,
-    recipe::{boxes, capture::Capture, codec::array_items},
+    recipe::{
+        boxes,
+        capture::Capture,
+        codec::{array_items, TryEncode},
+    },
 };
 use serde_json::json;
 
@@ -137,8 +141,8 @@ pub(crate) fn capture(link: &Element, context: &mut Capture) -> Result<Value> {
     if let Some(name) = &link.name {
         fields.insert("name", name.encode());
     }
-    fields.insert("start", spec.start.encode());
-    fields.insert("end", spec.end.encode());
+    fields.insert("start", spec.start.try_encode(None)?);
+    fields.insert("end", spec.end.try_encode(None)?);
     fields.insert("shrink_start_px", spec.shrink_start_px.encode());
     fields.insert("shrink_end_px", spec.shrink_end_px.encode());
     if let Some(shape) = spec.curve {
@@ -168,12 +172,14 @@ impl Connector {
                 .chain(PROPERTIES)
                 .any(|field| field.name == name)
         })?;
-        let mut link =
-            Element::connector(field(fields, "start", None)?, field(fields, "end", None)?)?
-                .shrink_px(
-                    field(fields, "shrink_start_px", Some(0.))?,
-                    field(fields, "shrink_end_px", Some(0.))?,
-                )?;
+        let mut link = Element::connector(
+            field::<crate::layout::PlacePoint>(fields, "start", None)?,
+            field::<crate::layout::PlacePoint>(fields, "end", None)?,
+        )?
+        .shrink_px(
+            field(fields, "shrink_start_px", Some(0.))?,
+            field(fields, "shrink_end_px", Some(0.))?,
+        )?;
         if let Some(name) = fields.get("name") {
             link = link.name(String::decode(name, None)?)?;
         }

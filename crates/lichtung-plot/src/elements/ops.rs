@@ -3,7 +3,7 @@
     clippy::too_many_arguments,
     clippy::field_reassign_with_default,
     clippy::type_complexity,
-    reason = "complete 53-field object-model dispatch, 25-family role enumeration, and atomic batch ops"
+    reason = "object-model dispatch, family role enumeration, and atomic batch ops"
 )]
 //! Scientific object-model traversal, metadata (`ElementInfo`), local property
 //! readback (`ElementProperties`), owning snapshots (`read_element`), and atomic
@@ -25,6 +25,7 @@ use crate::builder::description::{
     primary_single_point_role, LineWidthDeclaration, PointSizeDeclaration,
 };
 use crate::builder::{AddedLayerEntry, PlotDescription};
+use crate::data::group_key::StatisticalGroups;
 use crate::data::{
     DataValue, DomainSlot, GroupDimension, GroupDimensionRef, GroupKey, InstanceId, RawKey,
 };
@@ -135,12 +136,17 @@ pub(crate) fn active_primary_children_in(
                     if geom.get_rug().is_some() {
                         out.push((R::Rug, None, 0));
                     }
-                } else if matches!(
-                    p.histogram_composite.as_ref(),
-                    HistogramComposite::KdeAndRug(_)
-                ) {
-                    out.push((R::DensityCurve, None, 0));
-                    out.push((R::Rug, None, 0));
+                } else {
+                    let composite = matches!(
+                        p.histogram_composite.as_ref(),
+                        HistogramComposite::KdeAndRug(_)
+                    );
+                    if composite || p.histogram_kde_overlay.is_some() {
+                        out.push((R::DensityCurve, None, 0));
+                    }
+                    if composite {
+                        out.push((R::Rug, None, 0));
+                    }
                 }
             }
         }
@@ -148,6 +154,8 @@ pub(crate) fn active_primary_children_in(
             out.push((R::DensityCurve, None, 0));
             out.push((R::DensityFill, None, 0));
         }
+        PlotKind::Ecdf => out.push((R::Line, None, 0)),
+        PlotKind::Stackplot => out.push((R::Area, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
             if p.qq_line != QqLine::Hidden {
@@ -174,7 +182,25 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Band, None, 0));
             }
         }
-        PlotKind::LinePath => {
+        PlotKind::SummaryLine => {
+            out.push((R::Line, None, 0));
+            if p.markers_visible {
+                out.push((R::Point, None, 0));
+            }
+            if !matches!(
+                p.summary_line_spec.interval,
+                crate::stats::DisplayInterval::None
+            ) {
+                out.push((R::Band, None, 0));
+            }
+        }
+        PlotKind::Stairs => {
+            out.push((R::Line, None, 0));
+            if p.stairs_fill {
+                out.push((R::Area, None, 0));
+            }
+        }
+        PlotKind::Step | PlotKind::LinePath => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
                 out.push((R::Point, None, 0));
@@ -228,6 +254,15 @@ pub(crate) fn active_primary_children_in(
             out.push((R::Connector, None, 0));
             out.push((R::Endpoint, Some(S::Left), 0));
             out.push((R::Endpoint, Some(S::Right), 0));
+        }
+        PlotKind::Stem => {
+            out.push((R::Stem, None, 0));
+            if p.stem_head != crate::plots::StemHead::None {
+                out.push((R::StemHead, None, 0));
+            }
+            if p.zero_line {
+                out.push((R::ReferenceLine, None, 0));
+            }
         }
         PlotKind::Heatmap => {
             out.push((R::Cell, None, 0));
@@ -401,7 +436,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
     use ElementEditField as F;
     use ElementRole as R;
     let mut fields = match role {
-        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint => vec![
+        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint | R::StemHead => vec![
             F::PointColor,
             F::PointSize,
             F::PointShape,
@@ -479,7 +514,8 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Median
         | R::ErrorBar
         | R::ErrorCap
-        | R::Connector => vec![
+        | R::Connector
+        | R::Stem => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -495,7 +531,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::ReferenceLine | R::Rug => vec![
+        R::ReferenceLine | R::ScaleBar | R::Rug => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -552,6 +588,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Cell
         | R::Rectangle
         | R::Polygon
+        | R::Area
         | R::Band
         | R::DensityFill
         | R::ReferenceBand => {
@@ -706,7 +743,14 @@ pub(crate) fn editable_fields_for_primary_role(
     is_member_selected: bool,
 ) -> Vec<ElementEditField> {
     use ElementEditField as F;
-    let mut fields = editable_fields_for_role(role);
+    let mut fields = if desc.kind == PlotKind::Histogram
+        && role == ElementRole::Bin
+        && desc.histogram_element_spec() != crate::spec::HistogramElement::Bars
+    {
+        editable_fields_for_role(ElementRole::Line)
+    } else {
+        editable_fields_for_role(role)
+    };
     if role == ElementRole::DataLabel && desc.payload.point_labels.is_some() {
         fields.push(F::Text);
         fields.retain(|f| *f != F::PathEffects);
@@ -719,6 +763,7 @@ pub(crate) fn editable_fields_for_primary_role(
             | ElementRole::StripPoint
             | ElementRole::Outlier
             | ElementRole::Endpoint
+            | ElementRole::StemHead
     ) {
         fields.retain(|f| *f != F::PlacementAnchor);
     }
@@ -754,11 +799,24 @@ pub(crate) fn editable_fields_for_primary_role(
     fields
 }
 
+fn geometry_kinds_for_primary_role(desc: &PlotDescription, role: ElementRole) -> Vec<GeometryKind> {
+    if desc.kind == PlotKind::Histogram && role == ElementRole::Bin {
+        return match desc.histogram_element_spec() {
+            crate::spec::HistogramElement::Bars => vec![GeometryKind::Rectangle],
+            crate::spec::HistogramElement::Step
+            | crate::spec::HistogramElement::FrequencyPolygon => vec![GeometryKind::Line],
+        };
+    }
+    geometry_kinds_for_role(role)
+}
+
 fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     use ElementRole as R;
     use GeometryKind as G;
     match role {
-        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint => vec![G::Point],
+        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint | R::StemHead => {
+            vec![G::Point]
+        }
         R::Line | R::FitLine | R::DensityCurve => vec![G::Line],
         R::Segment
         | R::Whisker
@@ -768,14 +826,16 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::ErrorCap
         | R::ReferenceLine
         | R::Rug
-        | R::Connector => vec![G::Segment],
+        | R::Connector
+        | R::Stem => vec![G::Segment],
         R::Path | R::MissingMark => vec![G::Path],
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
-        R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
+        R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
+        R::ScaleBar => vec![G::Segment, G::Text],
         R::Bracket | R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],
         R::Group | R::Layer | R::Custom | R::Frozen => Vec::new(),
@@ -786,6 +846,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
     use ElementRole as R;
     use MemberKind as M;
     match (kind, role) {
+        (PlotKind::Stackplot, R::Area) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (
@@ -810,10 +871,18 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         ) => {
             vec![M::Interval, M::Index]
         }
-        (PlotKind::Line | PlotKind::LinePath | PlotKind::Trajectory, R::Line) => {
+        (
+            PlotKind::Line
+            | PlotKind::SummaryLine
+            | PlotKind::Step
+            | PlotKind::LinePath
+            | PlotKind::Trajectory,
+            R::Line,
+        ) => {
             vec![M::Path, M::Segment]
         }
         (PlotKind::Line | PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
+        (PlotKind::SummaryLine, R::Band) => vec![M::Level, M::Interval],
         (PlotKind::Heatmap, R::MissingRow) => vec![M::Level, M::Index],
         (PlotKind::Interaction, R::Line) => vec![M::Path, M::Segment],
         (PlotKind::Waterfall, R::DataLabel) | (_, R::ReferenceLine | R::ReferenceBand) => {
@@ -848,6 +917,12 @@ pub(crate) fn collect_group_keys(
     if let Some(g) = group {
         cols.push((GroupDimensionRef::from(GroupDimension::Group), g));
     }
+    observed_group_keys(&cols)
+}
+
+fn observed_group_keys(
+    cols: &[(GroupDimensionRef, &CategoryValues)],
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
     if cols.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -864,7 +939,7 @@ pub(crate) fn collect_group_keys(
         } else {
             let mut tuple = Vec::with_capacity(cols.len());
             let mut ok = true;
-            for (_, c) in &cols {
+            for (_, c) in cols {
                 if let Some(k) = c.key_at(i) {
                     tuple.push(k);
                 } else {
@@ -891,7 +966,10 @@ fn primary_group_columns(
     Option<&CategoryValues>,
     Option<&CategoryValues>,
 ) {
-    if matches!(desc.kind(), PlotKind::Line | PlotKind::LinePath) {
+    if matches!(
+        desc.kind(),
+        PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+    ) {
         let (hue, group) = desc.line_group_columns();
         return (hue, group, None);
     }
@@ -909,9 +987,46 @@ fn primary_group_columns(
     (hue, group, series)
 }
 
+/// Observation and distribution marks and authored selections all use the
+/// same (group, hue) order, folding two roles bound to one actual variable.
+fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
+    matches!(
+        desc.kind(),
+        PlotKind::Scatter
+            | PlotKind::Histogram
+            | PlotKind::Density
+            | PlotKind::Ecdf
+            | PlotKind::SummaryLine
+    )
+    .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
+}
+
+impl AuthoredLayer {
+    pub(crate) fn statistical_groups(&self) -> Option<StatisticalGroups<'_>> {
+        (self.stat.is_some() || self.mapped_result.is_some()).then(|| {
+            let hue = if self.stat.as_ref().is_some_and(|s| s.rank_spec().is_some()) {
+                None
+            } else {
+                self.hue.as_ref()
+            };
+            StatisticalGroups::new(self.group.as_ref(), hue)
+        })
+    }
+
+    pub(crate) fn authored_group_keys(&self) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+        if let Some(groups) = self.statistical_groups() {
+            return observed_group_keys(&groups.columns());
+        }
+        collect_group_keys(self.hue.as_ref(), self.group.as_ref(), None)
+    }
+}
+
 pub(crate) fn primary_group_keys(
     desc: &PlotDescription,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if let Some(groups) = sample_groups(desc) {
+        return observed_group_keys(&groups.columns());
+    }
     let [hue, group, series] = group_key_columns(desc);
     collect_group_keys(hue, group, series)
 }
@@ -924,12 +1039,19 @@ fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
     let category = match desc.payload.input.as_ref() {
         PlotInput::Boxplot { category, .. }
         | PlotInput::Violin { category, .. }
+        | PlotInput::ViolinCurves { category, .. }
         | PlotInput::Bar { category, .. }
-        | PlotInput::HorizontalBar { category, .. } => Some(category),
+        | PlotInput::HorizontalBar { category, .. } => {
+            category.groups(desc.payload.native_scale).ok()
+        }
         PlotInput::Raincloud { input } => input
             .samples_input()
-            .map(|(cat, _)| cat)
-            .or_else(|| input.geometry_input().map(|g| &g.data.category)),
+            .and_then(|(cat, _)| cat.groups(desc.payload.native_scale).ok())
+            .or_else(|| {
+                input
+                    .geometry_input()
+                    .and_then(|g| g.data.category.groups(desc.payload.native_scale).ok())
+            }),
         _ => None,
     };
     [None, category, None]
@@ -1012,7 +1134,8 @@ pub(crate) fn validate_member_key_payload(
                 _ => None,
             };
             if let Some(src) = src_desc {
-                if let PlotInput::Waterfall { labels, .. } = src.payload.input.as_ref() {
+                if let PlotInput::Waterfall { input } = src.payload.input.as_ref() {
+                    let labels = input.category();
                     let found =
                         (0..labels.len()).any(|i| labels.key_at(i).as_ref() == Some(stage_key));
                     if !found {
@@ -1064,15 +1187,69 @@ pub(crate) fn validate_member_key_payload(
                 )));
             }
         }
-        V::Interval(_, _) | V::Segment(_, _) | V::Level(_) => {}
+        V::Level(lv) => {
+            let src_desc = match target {
+                ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::PrimaryRoot => Some(desc),
+                ResolvedTarget::ScientificChild { vec_index, .. }
+                | ResolvedTarget::ScientificRoot { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::SummaryLine) {
+                let crate::stats::DisplayInterval::Levels(levels) =
+                    &src.summary_line_spec().interval
+                else {
+                    return Err(unknown_key_error(
+                        "level member selection requires multi-level intervals",
+                    ));
+                };
+                if !matches!(lv, RawKey::Float(p) if levels.levels().contains(p)) {
+                    return Err(unknown_key_error("select an actual interval level"));
+                }
+                if !group_keys.is_empty() && mk.group_key().is_none() {
+                    return Err(unknown_key_error(
+                        "qualify the interval level with the actual group key",
+                    ));
+                }
+            }
+        }
+        V::Interval(_, _) | V::Segment(_, _) => {}
     }
     Ok(())
 }
 
 // ── AuthoredLayer data_values readback ───────────────────────────────────────
 
-pub(crate) fn authored_layer_data(layer: &AuthoredLayer, owner: &ElementRef) -> Vec<DataValue> {
-    crate::builder::data_access::authored_layer_data(layer, owner)
+pub(crate) fn authored_layer_data(
+    layer: &AuthoredLayer,
+    owner: &ElementRef,
+    host: Option<&PlotDescription>,
+) -> Vec<DataValue> {
+    crate::builder::data_access::authored_layer_data(layer, owner, host)
+}
+
+pub(crate) fn grouped_indices<K: Clone + Eq + std::hash::Hash>(
+    n: usize,
+    mask: Option<&[bool]>,
+    key_at: impl Fn(usize) -> Option<K>,
+) -> crate::Result<Vec<(Vec<usize>, Option<K>)>> {
+    let mut by_key = std::collections::HashMap::new();
+    let mut groups = Vec::new();
+    for i in 0..n {
+        crate::operation::check()?;
+        if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
+            continue;
+        }
+        let key = key_at(i);
+        let index = *by_key.entry(key.clone()).or_insert_with(|| {
+            groups.push((Vec::new(), key));
+            groups.len() - 1
+        });
+        groups[index].0.push(i);
+    }
+    Ok(groups)
 }
 
 // ── Resolved declaration node descriptor ─────────────────────────────────────
@@ -1348,7 +1525,7 @@ impl ElementScope<'_> {
 
     /// Binding roles belong to the real declaration, including when the
     /// layer exists solely to prepare a single directly mounted Element.
-    fn authored_owner(
+    pub(crate) fn authored_owner(
         self,
         desc: &PlotDescription,
         slot: LayerSlot,
@@ -1475,7 +1652,7 @@ pub(crate) fn stale_ref_error(reference: &ElementRef) -> Error {
     )
 }
 
-fn unknown_key_error(msg: impl Into<String>) -> Error {
+pub(crate) fn unknown_key_error(msg: impl Into<String>) -> Error {
     Error::Data(
         Diagnostic::new(DiagnosticKind::UnknownKey { key: None }, msg.into())
             .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
@@ -2251,7 +2428,11 @@ pub(crate) fn authored_fields(el: &Element) -> Vec<ElementEditField> {
         fields.push(ElementEditField::Arrow);
     }
     if let Some(guide) = el.get_guide() {
-        fields.push(ElementEditField::PlacementOffset);
+        if guide.is_scale_bar() {
+            fields.retain(|f| *f != ElementEditField::Transform);
+        } else {
+            fields.push(ElementEditField::PlacementOffset);
+        }
         if !guide.is_band() {
             fields.push(ElementEditField::LineAlpha);
         }
@@ -2915,6 +3096,34 @@ fn repeated_groups(
     Some(polyline::groups(path.layer, Some(path.leaf)))
 }
 
+fn interval_tracks<'a>(
+    desc: &'a PlotDescription,
+    target: &ResolvedTarget,
+) -> Option<(&'a AuthoredLayer, &'a [f64])> {
+    let (layer, element) = match target {
+        ResolvedTarget::AuthoredRoot { vec_index, .. } => {
+            let layer = desc.payload.added_layers[*vec_index].as_authored()?;
+            (layer, None)
+        }
+        ResolvedTarget::AuthoredElement {
+            vec_index, path, ..
+        } => {
+            let layer = desc.payload.added_layers[*vec_index].as_authored()?;
+            (layer, Some(element_at_path(layer, path)?))
+        }
+        _ => return None,
+    };
+    let crate::stats::DisplayInterval::Levels(spec) = layer.stat.as_ref()?.get_interval()? else {
+        return None;
+    };
+    let band = |el: &Element| {
+        matches!(el.kind, crate::elements::ElementKind::Ribbon { .. }) && el.uses_intervals()
+    };
+    element
+        .map_or_else(|| layer.elements.iter().any(band), band)
+        .then_some((layer, spec.levels()))
+}
+
 pub(crate) fn validate_selection(
     desc: &PlotDescription,
     placement: &InstanceId,
@@ -2925,6 +3134,22 @@ pub(crate) fn validate_selection(
         return Ok(());
     };
     reference.check_record_domain()?;
+    if let ElementSelection::Member(key) = sel {
+        if let Some((layer, levels)) = interval_tracks(desc, target) {
+            if !matches!(key.value(),crate::elements::MemberKeyValue::Level(RawKey::Float(p)) if levels.contains(p))
+            {
+                return Err(unknown_key_error("select an actual interval level"));
+            }
+            let groups = layer.authored_group_keys().1;
+            return match key.group_key() {
+                Some(group) => validate_group_key(&groups, group),
+                None if groups.is_empty() => Ok(()),
+                None => Err(unknown_key_error(
+                    "qualify the interval level with the actual group key",
+                )),
+            };
+        }
+    }
     if let Some((layer, el)) = record::owner(desc, target) {
         if !matches!(sel, ElementSelection::Group(_)) {
             return record::selected(layer, el, reference).map(|_| ());
@@ -2988,7 +3213,7 @@ pub(crate) fn validate_selection(
             let l = desc.payload.added_layers[*vec_index]
                 .as_authored()
                 .expect("authored layer entry");
-            let (_, gk) = collect_group_keys(l.hue.as_ref(), l.group.as_ref(), None);
+            let (_, gk) = l.authored_group_keys();
             let sr = l
                 .source_rows
                 .as_ref()
@@ -3007,7 +3232,7 @@ pub(crate) fn validate_selection(
             let l = desc.payload.added_layers[*vec_index]
                 .as_authored()
                 .expect("authored layer entry");
-            let (_, gk) = collect_group_keys(l.hue.as_ref(), l.group.as_ref(), None);
+            let (_, gk) = l.authored_group_keys();
             let marker = l.markers_at_path(path);
             let sr = marker
                 .and_then(|(_, _, msr)| msr)
@@ -3154,16 +3379,20 @@ pub(crate) fn element_info(
         .then(|| repeated_groups(desc, &target))
         .flatten();
     let authored_members = |layer: &AuthoredLayer| {
+        if interval_tracks(desc, &target).is_some() {
+            let (dims, keys) = layer.authored_group_keys();
+            return (dims, keys, vec![MemberKind::Level]);
+        }
         if let Some((owner, line)) = polyline::owner(desc, &target) {
             let (dims, keys) = polyline::groups(owner, line);
             (dims, keys, Vec::new())
         } else if let Some((dims, keys)) = label_groups {
             (dims, keys, Vec::new())
         } else if record::owner(desc, &target).is_some() {
-            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
+            let (dims, keys) = layer.authored_group_keys();
             (dims, keys, Vec::new())
         } else {
-            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
+            let (dims, keys) = layer.authored_group_keys();
             (
                 dims,
                 keys,
@@ -3192,7 +3421,7 @@ pub(crate) fn element_info(
             let (dims, keys) = primary_group_keys(desc);
             let mut gkinds = Vec::new();
             for (r, _, _) in active_primary_children(desc) {
-                for g in geometry_kinds_for_role(r) {
+                for g in geometry_kinds_for_primary_role(desc, r) {
                     if !gkinds.contains(&g) {
                         gkinds.push(g);
                     }
@@ -3265,7 +3494,7 @@ pub(crate) fn element_info(
                 Some(parent_ref),
                 None,
                 *order,
-                geometry_kinds_for_role(*role),
+                geometry_kinds_for_primary_role(desc, *role),
                 child_vis,
                 dims,
                 keys,
@@ -3335,7 +3564,7 @@ pub(crate) fn element_info(
                     }
                 }
             }
-            let roles = authored_layer_data(layer, &decl_ref)
+            let roles = authored_layer_data(layer, &decl_ref, Some(desc))
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -3360,7 +3589,7 @@ pub(crate) fn element_info(
             let (dims, keys) = primary_group_keys(&sci.source);
             let mut gkinds = Vec::new();
             for (r, _, _) in active_primary_children(&sci.source) {
-                for g in geometry_kinds_for_role(r) {
+                for g in geometry_kinds_for_primary_role(&sci.source, r) {
                     if !gkinds.contains(&g) {
                         gkinds.push(g);
                     }
@@ -3447,7 +3676,7 @@ pub(crate) fn element_info(
                     None
                 },
                 *order,
-                geometry_kinds_for_role(*role),
+                geometry_kinds_for_primary_role(&sci.source, *role),
                 child_vis,
                 dims,
                 keys,
@@ -3493,7 +3722,7 @@ pub(crate) fn element_info(
                 ..scope
             }
             .authored_owner(desc, slot, layer);
-            let roles = authored_layer_data(layer, &layer_decl)
+            let roles = authored_layer_data(layer, &layer_decl, Some(desc))
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -4111,6 +4340,18 @@ fn scope_primary_child_data(
                     | R::FacetRow
                     | R::FacetColumn
             ),
+            (PlotKind::SummaryLine, ElementRole::Band) => matches!(
+                r,
+                R::X | R::Value
+                    | R::Weights
+                    | R::SamplingUnits
+                    | R::Hue
+                    | R::Group
+                    | R::FillAlpha
+                    | R::FacetRow
+                    | R::FacetColumn
+                    | R::FacetWrap
+            ),
             (PlotKind::Dumbbell, ElementRole::Endpoint) => match side {
                 Some(ElementSide::Left) => {
                     matches!(r, R::Category | R::Left | R::FacetRow | R::FacetColumn)
@@ -4178,6 +4419,28 @@ fn scope_primary_child_data(
     }
 }
 
+fn extract_interval_layer(
+    mut l: AuthoredLayer,
+    role: ElementRole,
+    category: crate::data::AxisValues,
+    estimate: &crate::NumericValues,
+    bounds: &crate::data::Bounds,
+    hue: Option<CategoryValues>,
+) -> (Element, AuthoredLayer) {
+    l.hue = hue;
+    if role == ElementRole::Point {
+        l.x = Some(estimate.clone().into());
+        l.y = Some(category);
+        (Element::point(), l)
+    } else {
+        l.x0 = Some(bounds.lower().clone().into());
+        l.x1 = Some(bounds.upper().clone().into());
+        l.y0 = Some(category.clone());
+        l.y1 = Some(category);
+        (Element::segment_template(), l)
+    }
+}
+
 /// Build an independently consumable `(Element, AuthoredLayer)` ONLY when the primary child
 /// represents a true closed identity mark with complete raw input bindings. Statistically
 /// derived or layout-coupled parts return `Err(dependency_message)` rather than fabricating
@@ -4237,7 +4500,13 @@ fn build_closed_primary_child(
                     .as_ref()
                     .and_then(LineWidthDeclaration::mapped)
                     .map(|(v, s)| (v.clone(), s.clone()));
-                Element::line()
+                let mut el = Element::line();
+                if let Some(connection) = desc.line_connection_spec() {
+                    el = el
+                        .connection(connection.clone())
+                        .map_err(|error| error.to_string())?;
+                }
+                el
             } else {
                 Element::point()
             };
@@ -4271,6 +4540,25 @@ fn build_closed_primary_child(
             };
             Ok((el, l))
         }
+        (PlotInput::Step { x, y }, ElementRole::Line | ElementRole::Point) => {
+            let mut l = observation_layer();
+            l.x = Some(x.clone());
+            l.y = Some(y.clone().into());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            let el = if role == ElementRole::Line {
+                let mut el = Element::line();
+                if let Some(connection) = desc.line_connection_spec() {
+                    el = el
+                        .connection(connection.clone())
+                        .map_err(|error| error.to_string())?;
+                }
+                el
+            } else {
+                Element::point()
+            };
+            Ok((el, l))
+        }
         (PlotInput::LinePath { x, y, group }, ElementRole::Line | ElementRole::Point) => {
             let mut l = observation_layer();
             l.x = Some(x.clone());
@@ -4278,7 +4566,13 @@ fn build_closed_primary_child(
             l.hue.clone_from(&p.hue);
             l.group.clone_from(group);
             let el = if role == ElementRole::Line {
-                Element::line()
+                let mut el = Element::line();
+                if let Some(connection) = desc.line_connection_spec() {
+                    el = el
+                        .connection(connection.clone())
+                        .map_err(|error| error.to_string())?;
+                }
+                el
             } else {
                 Element::point()
             };
@@ -4296,8 +4590,8 @@ fn build_closed_primary_child(
             let mut l = observation_layer();
             l.x0 = Some(left.clone().into());
             l.x1 = Some(right.clone().into());
-            l.y0 = Some(category.clone().into());
-            l.y1 = Some(category.clone().into());
+            l.y0 = Some(category.axis(p.native_scale).map_err(|e| e.to_string())?);
+            l.y1 = Some(category.axis(p.native_scale).map_err(|e| e.to_string())?);
             Ok((Element::segment_template(), l))
         }
         (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Endpoint) => {
@@ -4307,7 +4601,55 @@ fn build_closed_primary_child(
             };
             let mut l = observation_layer();
             l.x = Some(vals.into());
-            l.y = Some(category.clone().into());
+            l.y = Some(category.axis(p.native_scale).map_err(|e| e.to_string())?);
+            Ok((Element::point(), l))
+        }
+        (
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            },
+            ElementRole::Stem,
+        ) => {
+            let mut l = observation_layer();
+            match orientation {
+                crate::coordinates::Orientation::Vertical => {
+                    l.x0 = Some(position.clone());
+                    l.x1 = Some(position.clone());
+                    l.y1 = Some(value.clone().into());
+                }
+                crate::coordinates::Orientation::Horizontal => {
+                    l.x1 = Some(value.clone().into());
+                    l.y0 = Some(position.clone());
+                    l.y1 = Some(position.clone());
+                }
+            }
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::segment_template(), l))
+        }
+        (
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            },
+            ElementRole::StemHead,
+        ) => {
+            let mut l = observation_layer();
+            match orientation {
+                crate::coordinates::Orientation::Vertical => {
+                    l.x = Some(position.clone());
+                    l.y = Some(value.clone().into());
+                }
+                crate::coordinates::Orientation::Horizontal => {
+                    l.x = Some(value.clone().into());
+                    l.y = Some(position.clone());
+                }
+            }
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
             Ok((Element::point(), l))
         }
         (
@@ -4316,27 +4658,14 @@ fn build_closed_primary_child(
                 category,
                 bounds,
             }
-            | PlotInput::Forest {
-                estimate,
-                term: category,
-                bounds,
-                ..
-            },
+            ,
             ElementRole::Point | ElementRole::ErrorBar,
         ) => {
-            let mut l = observation_layer();
-            l.hue.clone_from(&p.hue);
-            if role == ElementRole::Point {
-                l.x = Some(estimate.clone().into());
-                l.y = Some(category.clone().into());
-                Ok((Element::point(), l))
-            } else {
-                l.x0 = Some(bounds.lower().clone().into());
-                l.x1 = Some(bounds.upper().clone().into());
-                l.y0 = Some(category.clone().into());
-                l.y1 = Some(category.clone().into());
-                Ok((Element::segment_template(), l))
-            }
+            let category = category.axis(p.native_scale).map_err(|e| e.to_string())?;
+            Ok(extract_interval_layer(observation_layer(), role, category, estimate, bounds, p.hue.clone()))
+        }
+        (PlotInput::Forest {estimate,term,bounds,..},ElementRole::Point | ElementRole::ErrorBar) => {
+            Ok(extract_interval_layer(observation_layer(), role, term.clone().into(), estimate, bounds, p.hue.clone()))
         }
         (PlotInput::Coefficient { input, term }, ElementRole::Point) => {
             let mut l = observation_layer();
@@ -4475,6 +4804,7 @@ pub(crate) fn read_element(
                 &desc.payload.element_overrides,
                 resolved_theme.as_ref(),
             )?;
+            cloned.freeze_sources(desc);
             cloned.from_read_element = true;
             Ok(ElementSnapshot::Layer(Layer {
                 declaration: LayerDeclaration::Authored(Box::new(cloned)),
@@ -4510,6 +4840,7 @@ pub(crate) fn read_element(
                             | ElementRole::DensityCurve => Element::line(),
                             ElementRole::Segment
                             | ElementRole::Connector
+                            | ElementRole::Stem
                             | ElementRole::Whisker
                             | ElementRole::WhiskerCap
                             | ElementRole::Median
@@ -4517,7 +4848,7 @@ pub(crate) fn read_element(
                             | ElementRole::ErrorCap
                             | ElementRole::ReferenceLine
                             | ElementRole::Rug => Element::segment_template(),
-                            ElementRole::Band | ElementRole::DensityFill => {
+                            ElementRole::Band | ElementRole::Area | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }
                             ElementRole::DataLabel if desc.payload.point_labels.is_some() => {
@@ -4616,6 +4947,7 @@ pub(crate) fn read_element(
                             | ElementRole::DensityCurve => Element::line(),
                             ElementRole::Segment
                             | ElementRole::Connector
+                            | ElementRole::Stem
                             | ElementRole::Whisker
                             | ElementRole::WhiskerCap
                             | ElementRole::Median
@@ -4623,7 +4955,7 @@ pub(crate) fn read_element(
                             | ElementRole::ErrorCap
                             | ElementRole::ReferenceLine
                             | ElementRole::Rug => Element::segment_template(),
-                            ElementRole::Band | ElementRole::DensityFill => {
+                            ElementRole::Band | ElementRole::Area | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }
                             ElementRole::DataLabel if sci.source.payload.point_labels.is_some() => {
@@ -4709,10 +5041,16 @@ pub(crate) fn read_element(
                 active_panel: declaring_panel,
             }
             .authored_owner(desc, LayerSlot::Added(slot), layer);
-            let data_values = authored_layer_data(layer, &owner);
+            let data_values = authored_layer_data(layer, &owner, Some(desc));
             let props = element_properties_resolved(desc, placement, &target, &canonical);
+            layer.freeze_element_sources(&mut el, desc);
             let bindings = || {
                 let mut closed = layer.closed_bindings();
+                if closed.stat.is_some() {
+                    closed.refresh_stat();
+                } else {
+                    closed.freeze_columns(layer.binding_sources(desc));
+                }
                 if layer.panel_annotation().is_some() {
                     closed.facet_target.clone_from(&layer.facet_target);
                 }
@@ -5997,10 +6335,18 @@ fn apply_element_field(
         }
         (F::Clip, V::Clear) => {
             el.clip = None;
+            if let Some(refs) = &mut el.references {
+                refs.clip = [None, None];
+                refs.clip_relations = [None; 2];
+            }
             r.clip = None;
         }
         (F::Clip, V::Clip(c)) => {
             el.clip = Some(c.clone());
+            if let Some(refs) = &mut el.references {
+                refs.clip = [None, None];
+                refs.clip_relations = [None; 2];
+            }
             r.clip = None;
         }
         (F::Text, V::Clear) if is_text => {
@@ -6098,10 +6444,14 @@ pub(crate) fn apply_authored_root_edit(
         }
         (F::Clip, V::Clip(c)) => {
             layer_mut.clip = c.clone();
+            layer_mut.coordinate_refs.clip = [None, None];
+            layer_mut.coordinate_refs.clip_relations = [None; 2];
             clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.clip = None);
         }
         (F::Clip, V::Clear) => {
             layer_mut.clip = crate::coordinates::DataClip::Panel;
+            layer_mut.coordinate_refs.clip = [None, None];
+            layer_mut.coordinate_refs.clip_relations = [None; 2];
             clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.clip = None);
         }
         _ => {
@@ -6689,6 +7039,24 @@ fn install_edits(
         }
     }
 
+    // A replacement clip or pre-projection transform acquires the reference
+    // in force at this edit. Validate against the unpublished owner.
+    if edits.iter().any(|e| {
+        matches!(
+            e.field,
+            ElementEditField::Transform | ElementEditField::Clip | ElementEditField::TextLayout
+        )
+    }) && resolved.iter().any(|(target, _, _)| {
+        matches!(
+            target,
+            ResolvedTarget::AuthoredRoot { .. } | ResolvedTarget::AuthoredElement { .. }
+        )
+    }) {
+        staged.capture_edited_coordinates();
+        if !staged.secondary_axes_spec().is_empty() {
+            staged.measured_copy()?;
+        }
+    }
     // Validate full final local state and intra-plot scale groups atomically before commit.
     for (target, _, r) in &resolved {
         validate_final_structural_state(&staged, placement, target, r, edits)?;
@@ -6758,6 +7126,9 @@ pub(crate) fn authored_row_group_key(
     layer: &AuthoredLayer,
     row_slot: usize,
 ) -> Option<crate::data::GroupKey> {
+    if let Some(groups) = layer.statistical_groups() {
+        return groups.key_at(row_slot);
+    }
     let mut keys = Vec::new();
     if let Some(h) = &layer.hue {
         keys.push(h.key_at(row_slot)?);
@@ -6780,23 +7151,40 @@ pub(crate) fn authored_row_override(
     layer: Option<&AuthoredLayer>,
     row_idx: usize,
 ) -> Option<LocalEditRecord> {
+    authored_row_override_with_marker_id(overrides, panel, el_id, layer, row_idx, None)
+}
+
+pub(crate) fn authored_row_override_with_marker_id(
+    overrides: &HashMap<OverrideKey, LocalEditRecord>,
+    panel: Option<&PanelPath>,
+    el_id: &InstanceId,
+    layer: Option<&AuthoredLayer>,
+    row_idx: usize,
+    marker_row_id: Option<usize>,
+) -> Option<LocalEditRecord> {
     if overrides.is_empty() {
         return None;
     }
     let layer_id = layer.map(|l| &l.id);
-    let row_id = layer
+    let layer_row_id = layer
         .and_then(|l| l.source_rows.as_ref())
         .and_then(|sr| sr.get(row_idx));
-    let group_key = layer.and_then(|l| authored_row_group_key(l, row_idx));
+    let group = layer
+        .and_then(|l| authored_row_group_key(l, row_idx))
+        .map(ElementSelection::Group);
     let mut merged = LocalEditRecord::default();
-    let selections = [
-        group_key.map(ElementSelection::Group),
-        Some(ElementSelection::RowSlot(row_idx)),
-        row_id.map(ElementSelection::RowId),
-    ];
     for instance in layer_id.into_iter().chain(std::iter::once(el_id)) {
+        let row_id = if instance == el_id {
+            marker_row_id.or(layer_row_id)
+        } else {
+            layer_row_id.or(marker_row_id)
+        };
+        let row = layer
+            .map_or(Some(row_idx), |l| l.original_record(row_idx))
+            .map(ElementSelection::RowSlot);
+        let row_id = row_id.map(ElementSelection::RowId);
         for occurrence in std::iter::once(None).chain(panel.map(Some)) {
-            for selection in selections.iter().flatten() {
+            for selection in group.iter().chain(row.iter()).chain(row_id.iter()) {
                 if let Some(rec) = overrides.get(&OverrideKey {
                     instance: instance.clone(),
                     occurrence: occurrence.cloned(),
@@ -7742,6 +8130,8 @@ pub(crate) fn remove_elements(
     if remove_primary {
         let p = staged.payload_mut();
         p.primary_present = false;
+        p.scale_targets
+            .retain(|(key, _)| key.slot() != LayerSlot::Primary);
         p.layer_draw_order.retain(|&s| s != LayerSlot::Primary);
         p.scale_color_formats
             .retain(|sref, _| sref.slot() != LayerSlot::Primary);
@@ -7749,6 +8139,9 @@ pub(crate) fn remove_elements(
 
     if !remove_slots.is_empty() {
         let p = staged.payload_mut();
+        p.scale_targets.retain(
+            |(key, _)| !matches!(key.slot(),LayerSlot::Added(id) if remove_slots.contains(&id)),
+        );
         p.scale_color_formats.retain(|sref, _| match sref.slot() {
             LayerSlot::Added(n) => !remove_slots.contains(&n),
             LayerSlot::Primary => true,
@@ -8018,6 +8411,9 @@ pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
 /// Look up the effective group key for observation `row_slot` on `desc`.
 #[must_use]
 pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> Option<GroupKey> {
+    if let Some(groups) = sample_groups(desc) {
+        return groups.key_at(row_slot);
+    }
     let mut keys: Vec<RawKey> = Vec::new();
     let (hue, group, series) = primary_group_columns(desc);
     if let Some(s) = series {
@@ -8033,12 +8429,19 @@ pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> 
         let cat = match desc.payload.input.as_ref() {
             PlotInput::Boxplot { category, .. }
             | PlotInput::Violin { category, .. }
+            | PlotInput::ViolinCurves { category, .. }
             | PlotInput::Bar { category, .. }
-            | PlotInput::HorizontalBar { category, .. } => Some(category),
+            | PlotInput::HorizontalBar { category, .. } => {
+                category.groups(desc.payload.native_scale).ok()
+            }
             PlotInput::Raincloud { input } => input
                 .samples_input()
-                .map(|(cat, _)| cat)
-                .or_else(|| input.geometry_input().map(|g| &g.data.point_category)),
+                .and_then(|(cat, _)| cat.groups(desc.payload.native_scale).ok())
+                .or_else(|| {
+                    input
+                        .geometry_input()
+                        .and_then(|g| g.data.point_category.groups(desc.payload.native_scale).ok())
+                }),
             _ => None,
         };
         if let Some(c) = cat {

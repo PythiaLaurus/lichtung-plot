@@ -128,6 +128,7 @@ fn temporal_value(value: &Bound<'_, PyAny>) -> PyResult<Option<CellValue>> {
         || pandas_timestamp
         || value.get_type().is(&timedelta_type)
         || pandas_timedelta
+        || value.is_instance_of::<data::PyCalendarDate>()
         || value.get_type().is(&date_type)
     {
         return match capture_key(value)? {
@@ -267,6 +268,22 @@ impl PyTableField {
     #[getter]
     fn unit(&self) -> Option<&str> {
         self.native.unit()
+    }
+
+    #[getter]
+    fn measurement_unit(&self) -> Option<super::units::PyUnit> {
+        self.native
+            .measurement_unit()
+            .cloned()
+            .map(super::units::PyUnit)
+    }
+
+    #[getter]
+    fn cf_reference(&self) -> Option<data::PyCfTimeReference> {
+        self.native
+            .cf_reference()
+            .cloned()
+            .map(data::PyCfTimeReference)
     }
 
     #[getter]

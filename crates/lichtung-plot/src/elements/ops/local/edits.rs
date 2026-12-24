@@ -28,6 +28,14 @@ impl Element {
         self.local_edits.as_ref()?.declaration.as_deref()
     }
 
+    // A prepared authored declaration can inherit a host edit without
+    // materializing its paint before the row or symbol is resolved.
+    pub(crate) fn inherit_point_alpha(&mut self, alpha: &crate::alpha::AlphaEncoding) {
+        let edits = Arc::make_mut(self.local_edits.get_or_insert_with(Default::default));
+        let record = edits.declaration.get_or_insert_with(Default::default);
+        record.point_alpha.get_or_insert_with(|| alpha.clone());
+    }
+
     /// A detached guide has one declaration and no row edits. Keep its
     /// requests sparse for direct placement, or move them to a new host.
     pub(in crate::elements::ops) fn snapshot_guide_record(&mut self, record: &LocalEditRecord) {

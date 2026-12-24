@@ -82,6 +82,9 @@ impl ScopedAlpha {
 impl<K: crate::kind::Marker> Plot<K> {
     /// Replace point-fill alpha using original observations or explicit Single.
     ///
+    /// Accepts [`AlphaEncoding`], a fixed `f64` opacity coefficient in `[0.0, 1.0]`,
+    /// or [`crate::scales::AlphaValues`] (bound via [`AlphaEncoding::observations`]).
+    ///
     /// Outlines and supplemental layers remain independently owned. Repeated
     /// calls replace the complete target; [`AlphaEncoding::theme`] resets it.
     /// Resolve normal RGB/role/exact paint first, then replace alpha, never multiply.
@@ -130,6 +133,9 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Replace admitted scientific-stroke alpha using explicit actual-unit values.
     ///
+    /// Accepts [`AlphaEncoding`], a fixed `f64` opacity coefficient in `[0.0, 1.0]`,
+    /// or [`crate::scales::AlphaValues`] (bound via [`AlphaEncoding::observations`]).
+    ///
     /// Qq/Regression/optional Histogram curves use Single; estimates and Dumbbell
     /// use original records; paths/Density/Interaction use actual series; categorical
     /// summaries use category/positioned-series aggregates. Unlisted references,
@@ -163,6 +169,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Replace admitted scientific area/body/cell fill alpha, independently of outlines.
+    ///
+    /// Accepts [`AlphaEncoding`], a fixed `f64` opacity coefficient in `[0.0, 1.0]`,
+    /// or [`crate::scales::AlphaValues`] (bound via [`AlphaEncoding::observations`]).
     ///
     /// Histogram uses exact bins; Heatmap/Waterfall use original records; Line and
     /// Density/native densities use actual series; categorical bodies use actual
@@ -243,6 +252,8 @@ impl PlotDescription {
                 | K::Qq
                 | K::PointInterval
                 | K::Line
+                | K::Step
+                | K::SummaryLine
                 | K::Trajectory
                 | K::LinePath
                 | K::Interaction
@@ -260,9 +271,12 @@ impl PlotDescription {
                 },
                 K::Violin => AlphaRoleOwnership::SingleRole(R::RawPoint),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::StripPoint),
+                K::Stem => AlphaRoleOwnership::SingleRole(R::StemHead),
                 K::Dumbbell => AlphaRoleOwnership::JointRoot,
                 K::Histogram
                 | K::Density
+                | K::Ecdf
+                | K::Stairs
                 | K::Heatmap
                 | K::Bar
                 | K::HorizontalBar
@@ -270,14 +284,22 @@ impl PlotDescription {
                 | K::StackedHorizontalBar
                 | K::Waterfall
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
                 K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
                 K::Qq => AlphaRoleOwnership::SingleRole(R::ReferenceLine),
-                K::Line | K::Trajectory | K::LinePath => AlphaRoleOwnership::SingleRole(R::Line),
+                K::Ecdf
+                | K::Line
+                | K::SummaryLine
+                | K::Step
+                | K::Stairs
+                | K::Trajectory
+                | K::LinePath => AlphaRoleOwnership::SingleRole(R::Line),
                 K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
                 K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
+                K::Stem => AlphaRoleOwnership::SingleRole(R::Stem),
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
@@ -295,35 +317,43 @@ impl PlotDescription {
                 | K::Beeswarm
                 | K::Waterfall
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => AlphaRoleOwnership::None,
             },
-            AlphaTarget::Fill => match self.kind {
-                K::Histogram => AlphaRoleOwnership::SingleRole(R::Bin),
-                K::Density | K::Marginal | K::Matrix => {
-                    AlphaRoleOwnership::SingleRole(R::DensityFill)
-                }
-                K::Line | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
-                K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
-                K::Bar
-                | K::HorizontalBar
-                | K::StackedBar
-                | K::StackedHorizontalBar
-                | K::Waterfall => AlphaRoleOwnership::SingleRole(R::Bar),
-                K::Boxplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
-                K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
-                K::Scatter
-                | K::Qq
-                | K::PointInterval
-                | K::Trajectory
-                | K::LinePath
-                | K::Interaction
-                | K::Coefficient
-                | K::Forest
-                | K::Dumbbell
-                | K::Beeswarm
-                | K::Drawing
-                | K::Table => AlphaRoleOwnership::None,
-            },
+            AlphaTarget::Fill => self.fill_role_ownership(),
+        }
+    }
+
+    const fn fill_role_ownership(&self) -> AlphaRoleOwnership {
+        use crate::elements::ElementRole as R;
+        use crate::spec::PlotKind as K;
+        match self.kind {
+            K::Histogram => AlphaRoleOwnership::SingleRole(R::Bin),
+            K::Density | K::Marginal | K::Matrix => AlphaRoleOwnership::SingleRole(R::DensityFill),
+            K::Line | K::SummaryLine | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
+            K::Stairs => AlphaRoleOwnership::SingleRole(R::Area),
+            K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
+            K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
+                AlphaRoleOwnership::SingleRole(R::Bar)
+            }
+            K::Boxplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
+            K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
+            K::Scatter
+            | K::Qq
+            | K::Ecdf
+            | K::PointInterval
+            | K::Step
+            | K::Stem
+            | K::Trajectory
+            | K::LinePath
+            | K::Interaction
+            | K::Coefficient
+            | K::Forest
+            | K::Dumbbell
+            | K::Beeswarm
+            | K::Drawing
+            | K::Stackplot
+            | K::Table => AlphaRoleOwnership::None,
         }
     }
 
@@ -370,11 +400,13 @@ impl PlotDescription {
                 _ => Some((AlphaUnitKind::Observation, Vec::new())),
             },
             AlphaTarget::Line => match self.kind {
-                K::Histogram | K::Qq | K::Regression => Some((AlphaUnitKind::Single, Vec::new())),
-                K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell => {
+                K::Histogram | K::Qq | K::Regression | K::Stairs => {
+                    Some((AlphaUnitKind::Single, Vec::new()))
+                }
+                K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell | K::Stem => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
-                K::Density | K::Line | K::Interaction => {
+                K::Density | K::Ecdf | K::Line | K::SummaryLine | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
                 K::Trajectory => Some((AlphaUnitKind::Series, collective(false))),
@@ -394,13 +426,14 @@ impl PlotDescription {
                 | K::Beeswarm
                 | K::Waterfall
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => None,
             },
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
-                K::Regression => Some((AlphaUnitKind::Single, Vec::new())),
+                K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
                 K::Heatmap | K::Waterfall => Some((AlphaUnitKind::Observation, Vec::new())),
-                K::Density | K::Line | K::Marginal | K::Matrix => {
+                K::Density | K::Line | K::SummaryLine | K::Marginal | K::Matrix => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
                 K::Bar
@@ -412,15 +445,19 @@ impl PlotDescription {
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Qq
+                | K::Ecdf
                 | K::PointInterval
+                | K::Step
                 | K::Trajectory
                 | K::LinePath
+                | K::Stem
                 | K::Interaction
                 | K::Coefficient
                 | K::Forest
                 | K::Dumbbell
                 | K::Beeswarm
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => None,
             },
         }
@@ -430,7 +467,7 @@ impl PlotDescription {
     /// selector schema, and present bound keys/supplied bins before committing an edit.
     #[expect(
         clippy::too_many_lines,
-        reason = "validates Observations, Single, Keyed (with bound raw key tuples), and Bins (with supplied edges) across all 25 families"
+        reason = "validates Observations, Single, Keyed (with bound raw key tuples), and Bins (with supplied edges) across supported families"
     )]
     pub(crate) fn validate_alpha_encoding_atomic(
         &self,
@@ -495,7 +532,7 @@ impl PlotDescription {
                     let mut tuple = Vec::with_capacity(2);
                     for row in 0..geom.data.category.len() {
                         tuple.clear();
-                        let Some(ck) = geom.data.category.key_at(row) else {
+                        let Some(ck) = geom.category().position_key(row) else {
                             continue;
                         };
                         tuple.push((RawKey::from(&geom.data.category_dimension), ck));
@@ -639,10 +676,17 @@ impl PlotDescription {
                     axis_ok(x) && axis_ok(y)
                 }
             }
+            PlotInput::Step { x, y } => axis_ok(x) && num_ok(y),
             PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
                 axis_ok(x) && axis_ok(y)
             }
-            PlotInput::Density { values } => num_ok(values),
+            PlotInput::Stem {
+                position, value, ..
+            } => axis_ok(position) && num_ok(value),
+            PlotInput::SummaryLine { x, value, .. } => axis_ok(x) && num_ok(value),
+            PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
+            PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
+            PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Interaction {
                 condition,
                 estimate,
@@ -659,13 +703,25 @@ impl PlotDescription {
                 variables.variables().iter().all(|v| num_ok(&v.values))
             }
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
+                let value_ok = input.numeric_values().map_or_else(
+                    || {
+                        input
+                            .heights_values()
+                            .is_some_and(|values| axis_ok(&values.select_positions(&[row]).unwrap_or_else(|_| values.clone())))
+                            || input.spans_values().is_some_and(|(start, end)| {
+                                matches!(start.select_positions(&[row]), Ok(values) if axis_ok(&values))
+                                    && matches!(end.select_positions(&[row]), Ok(values) if axis_ok(&values))
+                            })
+                    },
+                    &num_ok,
+                );
                 if target == AlphaTarget::Line {
-                    num_ok(input.values())
+                    value_ok
                         && input
                             .bounds()
                             .is_none_or(|b| num_ok(b.lower()) && num_ok(b.upper()))
                 } else {
-                    num_ok(input.values())
+                    value_ok
                 }
             }
             PlotInput::StackedBar { value, .. }

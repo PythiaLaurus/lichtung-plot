@@ -23,7 +23,15 @@ pub struct ConnectorSpec {
 
 impl Element {
     /// Connect two targets in a common layout's CSS frame.
-    pub fn connector(start: PlacePoint, end: PlacePoint) -> Result<Self> {
+    ///
+    /// `start` and `end` each accept [`PlacePoint`] or a finite `(f64, f64)` CSS-pixel
+    /// coordinate pair (converted via [`PlacePoint::xy`]).
+    pub fn connector(
+        start: impl TryInto<PlacePoint, Error: Into<Error>>,
+        end: impl TryInto<PlacePoint, Error: Into<Error>>,
+    ) -> Result<Self> {
+        let start = start.try_into().map_err(Into::into)?;
+        let end = end.try_into().map_err(Into::into)?;
         Ok(Self::new(ElementKind::Connector {
             spec: Box::new(ConnectorSpec {
                 start,
@@ -55,7 +63,16 @@ impl Element {
     }
 
     /// Replace both original targets while keeping the shape and paint.
-    pub fn with_endpoints(mut self, start: PlacePoint, end: PlacePoint) -> Result<Self> {
+    ///
+    /// `start` and `end` each accept [`PlacePoint`] or a finite `(f64, f64)` CSS-pixel
+    /// coordinate pair (converted via [`PlacePoint::xy`]).
+    pub fn with_endpoints(
+        mut self,
+        start: impl TryInto<PlacePoint, Error: Into<Error>>,
+        end: impl TryInto<PlacePoint, Error: Into<Error>>,
+    ) -> Result<Self> {
+        let start = start.try_into().map_err(Into::into)?;
+        let end = end.try_into().map_err(Into::into)?;
         let spec = self.connector_mut()?;
         spec.start = start;
         spec.end = end;

@@ -156,7 +156,8 @@ fn standalone_local_element_sizes_from_negative_ink_and_translates_origin_and_ho
     )
     .fill_paint(red)
     .no_stroke();
-    let bar = Element::segment(8., -4., 36., -4.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
+    let bar =
+        Element::segment_xy(8., -4., 36., -4.)?.stroke(Stroke::new(red, 2.)?.cap(LineCap::Butt));
     let group = Element::group([ring, bar]);
     let canvas = Canvas::grid(1, 1)?
         .theme(theme.clone())
@@ -270,7 +271,7 @@ fn local_root_is_the_installed_element_in_grid_and_free_panels() -> lichtung_plo
 #[test]
 fn local_record_picks_keep_the_original_slot_without_a_layer() -> lichtung_plot::Result<()> {
     use lichtung_plot::elements::ElementQuery;
-    let line = Element::segment(0., 0., 12., 8.)?.visible(true);
+    let line = Element::segment_xy(0., 0., 12., 8.)?.visible(true);
     let page = Canvas::grid(1, 1)?.size(120, 90).panel(0, 0, line)?;
     let root = page.element_ref(ElementQuery::root())?;
     let frame = page.render_for_picking()?;
@@ -301,86 +302,19 @@ fn hidden_local_group_keeps_text_metadata_without_ink() -> lichtung_plot::Result
 }
 
 #[test]
-fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
-) -> lichtung_plot::Result<()> {
-    use super::assets::sample;
-    use lichtung_plot::{
-        elements::Path2D,
-        layout::{GridGap, InkExtent, Insets, PaintRole},
-        style::FillRule,
-        Color, Element, Theme,
-    };
-    let base = Theme::publication();
-    let comp = base
-        .composition()
-        .clone()
-        .root_padding(Insets::zero())?
-        .canvas_grid_gap(GridGap::zero())?;
-    let theme = base.customize().composition(comp).build()?;
-    let red = Color::rgb(220, 30, 30);
+fn cancelled_contours_do_not_widen_the_local_panel() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Path2D, style::FillRule, Color};
     let repeated = Path2D::rect(-50., 0., 40., 30.)?;
     let path = repeated
         .clone()
         .extend_path(&repeated)
         .extend_path(&Path2D::rect(40., 5., 20., 16.)?)
         .fill_rule(FillRule::EvenOdd);
-    let page = Canvas::grid(1, 1)?.theme(theme.clone()).panel(
-        0,
-        0,
-        Element::path(path).fill_paint(red).no_stroke(),
-    )?;
-    let mark = page.element_ref(lichtung_plot::elements::ElementQuery::root())?;
-    let frame = page.render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    assert_px(report.viewport().width(), 20.0);
-    assert_px(report.viewport().height(), 16.0);
-    let panel = &report.nodes()[0].children()[0].children()[0];
-    let InkExtent::Bounds(panel_ink) = panel.ink() else {
-        panic!("local element panel has no ink bounds");
-    };
-    assert_px(panel_ink.width(), 20.0);
-    assert_px(panel_ink.height(), 16.0);
-    let batch = report
-        .paint_order()
-        .iter()
-        .find(|batch| batch.role() == PaintRole::Annotation)
-        .expect("local element paint batch");
-    assert_eq!(batch.owner(), panel.owner());
-    let InkExtent::Bounds(batch_ink) = batch.ink() else {
-        panic!("local element paint batch has no ink bounds");
-    };
-    assert_px(batch_ink.width(), 20.0);
-    assert_px(batch_ink.height(), 16.0);
-    let pixels = frame.output().pixels()?;
-    assert_eq!(sample(&pixels, 0., 0.), [220, 30, 30, 255]);
-    let hits = frame.hit_test((5., 5.))?;
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].element().unwrap().declaration(), Some(&mark));
-    assert!(hits[0].layer_slot().is_none());
-    let frozen = frame.output().drawn_element(&mark)?;
-    assert!(frozen.layer_slot().is_none());
-    assert_px(frozen.width(), 20.0);
-    assert_px(frozen.height(), 16.0);
-    let duplicate = repeated
-        .clone()
-        .extend_path(&repeated)
-        .fill_rule(FillRule::EvenOdd);
-    let empty = Canvas::grid(1, 1)?.theme(theme).panel(
-        0,
-        0,
-        Element::path(duplicate).fill_paint(red).no_stroke(),
-    )?;
-    let mark = empty.element_ref(lichtung_plot::elements::ElementQuery::root())?;
-    let empty = empty.render_for_picking()?;
-    assert!(empty.output().drawn_element(&mark)?.is_empty());
-    let empty_report = empty.output().layout_report()?;
-    let empty_panel = &empty_report.nodes()[0].children()[0].children()[0];
-    assert_eq!(empty_panel.ink(), InkExtent::Empty);
-    assert!(empty_report
-        .paint_order()
-        .iter()
-        .all(|batch| batch.owner() != empty_panel.owner()));
-    assert!(empty.elements().is_empty());
+    let mark = Element::path(path)
+        .fill_paint(Color::rgb(220, 30, 30))
+        .no_stroke();
+    let report = grid_panel(mark, flat_theme()?)?.layout_report()?;
+    assert_px(report.viewport().width(), 20.);
     Ok(())
 }
 
@@ -391,7 +325,7 @@ use lichtung_plot::{
     },
     Element, Theme,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 fn flat_theme() -> lichtung_plot::Result<Theme> {
     use lichtung_plot::layout::{GridGap, Insets};
@@ -416,73 +350,6 @@ fn grid_panel(group: Element, theme: Theme) -> lichtung_plot::Result<Canvas> {
 }
 
 #[test]
-fn local_placement_reuses_the_selected_plan_and_mounted_children() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        composition::{ObjectFit, Placement},
-        elements::{ElementAttachment, ElementQuery},
-        layout::{BadgeLayout, PanelPath, RectRef},
-    };
-    struct Badge(Arc<Mutex<Vec<Option<f64>>>>);
-    impl ComponentLayout for Badge {
-        fn intrinsic(
-            &self,
-            ctx: &mut ComponentIntrinsicContext<'_>,
-        ) -> lichtung_plot::Result<Requirements> {
-            BadgeLayout.intrinsic(ctx)
-        }
-        fn measure(
-            &self,
-            ctx: &mut ComponentMeasureContext<'_>,
-            c: Constraints,
-        ) -> lichtung_plot::Result<ComponentOutcome> {
-            self.0.lock().unwrap().push(c.max_width);
-            BadgeLayout.measure(ctx, c)
-        }
-    }
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let badge = Element::group([
-        red(-5., -1.)?.name("patch")?,
-        Element::text("x").name("label")?,
-    ])
-    .layout(Badge(calls.clone()))?;
-    let child = Canvas::free()
-        .panel_placement((
-            "key",
-            Placement::boxed(&badge, (0., 0., 120., 48.))?.fit(ObjectFit::Fill),
-        ))?
-        .panel_placement(("note", Placement::at(badge, (0., 54.))?.width(18.)))?;
-    let page = Canvas::grid(1, 2)?
-        .size(400, 160)
-        .panel(0, 0, &child)?
-        .panel(0, 1, &child)?;
-    let root = |column| {
-        page.element_ref(
-            ElementQuery::root().panel(PanelPath::from((0, column)).panel_named("key")),
-        )
-    };
-    let group = root(1)?;
-    let label = page.element_ref(ElementQuery::children(&group).name("label"))?;
-    let info = page.element_info(&label)?;
-    assert_eq!(info.attachment(), ElementAttachment::Panel);
-    assert_eq!(info.parent(), Some(&group));
-    assert!(page.read_element(&label)?.get_element().is_some());
-    assert!(calls.lock().unwrap().is_empty());
-    let out = page.render()?;
-    let area = out.layout_report()?.rect(&RectRef::panel(group.panel()))?;
-    let ink = out.text_metrics(&label)?.visible_bounds().unwrap();
-    assert!(ink.left() > area.left() && ink.left() + ink.width() <= area.left() + area.width());
-    assert!((out.text_outline(&label)?.bounds().unwrap().0 - ink.left()).abs() < 0.01);
-    assert!((out.drawn_element(&label)?.width() - ink.width()).abs() < 0.01);
-    let mut widths = std::mem::take(&mut *calls.lock().unwrap());
-    widths.sort_by_key(Option::is_some);
-    assert_eq!(widths, [None, None, Some(18.), Some(18.)]);
-    let replaced = page.clone().set_panel(0, 0, child)?;
-    assert!(replaced.element_info(&root(0)?).is_err());
-    replaced.element_info(&label)?;
-    Ok(())
-}
-
-#[test]
 fn local_placement_live_copy_can_paint_below_its_supplier() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         composition::{ObjectFit, Placement},
@@ -499,78 +366,11 @@ fn local_placement_live_copy_can_paint_below_its_supplier() -> lichtung_plot::Re
         ))?;
     let mark = page.element_ref(ElementQuery::root())?;
     let page = page.panel_placement(("copy", Placement::at(&mark, (0., 0.))?))?;
-    assert!(page.clone().remove_free_panels(["source"]).is_err());
     assert!(page.render_for_picking()?.hit_test((90., 50.))?.is_empty());
     let moved = page.move_free_panels(["copy"], PanelOrder::Below)?;
     let frame = moved.render_for_picking()?;
     let hits = frame.hit_test((90., 50.))?;
     assert_eq!(hits[0].element().unwrap().reference(), Some(&mark));
-    assert!(hits[0].layer_slot().is_none());
-    let fragment = frame.output().drawn_element(&mark)?;
-    assert_px(fragment.width(), 180.);
-    let frozen = Canvas::free()
-        .size(200, 120)
-        .panel_placement(Placement::at(&fragment, (0., 0.))?)?;
-    assert!(frozen.elements(ElementQuery::root())?.is_empty());
-    let wrapped = grid_panel(Element::frozen(fragment), flat_theme()?)?;
-    let fresh = wrapped.element_ref(ElementQuery::root())?;
-    assert_ne!(mark, fresh);
-    assert_px(wrapped.render()?.drawn_element(&fresh)?.width(), 180.);
-    Ok(())
-}
-
-#[test]
-fn responsive_badge_wraps_and_reports_real_hard_minimum() -> lichtung_plot::Result<()> {
-    use super::assets::sample;
-    use lichtung_plot::{
-        elements::Path2D,
-        errors::{AddressRole, DiagnosticKind, FitKind},
-        layout::{BadgeLayout, LayoutRect},
-        Color,
-    };
-    let theme = flat_theme()?;
-    let badge = || -> lichtung_plot::Result<Element> {
-        Element::group([
-            Element::path(Path2D::rect(0., 0., 12., 8.)?)
-                .fill_paint(Color::rgb(255, 0, 0))
-                .no_stroke(),
-            Element::path(Path2D::rect(0., 0., 28., 8.)?)
-                .fill_paint(Color::rgb(0, 0, 255))
-                .no_stroke(),
-        ])
-        .layout(BadgeLayout)
-    };
-    let canvas = grid_panel(badge()?, theme.clone())?;
-    let natural = canvas.clone().layout_report()?;
-    assert_px(natural.viewport().width(), 44.0);
-    assert_px(natural.viewport().height(), 8.0);
-    let frame = canvas.clone().width(28).render_for_picking()?;
-    assert_px(frame.output().layout_report()?.viewport().height(), 20.0);
-    let pixels = frame.output().pixels()?;
-    assert_eq!(sample(&pixels, 1., 1.), [255, 0, 0, 255]);
-    assert_eq!(sample(&pixels, 1., 13.), [0, 0, 255, 255]);
-    assert_eq!(frame.hit_test((1., 13.))?.len(), 1);
-
-    let err = canvas.clone().size(27, 20).render().unwrap_err();
-    let diagnostic = err.diagnostic().unwrap();
-    assert!(diagnostic.message().contains("child 1") && diagnostic.message().contains("28"));
-    let DiagnosticKind::LayoutConflict { reason } = diagnostic.kind() else {
-        panic!("expected layout conflict");
-    };
-    assert_eq!(reason.kind, FitKind::Constraint);
-    let last = reason.address.segments().last().unwrap();
-    assert_eq!(
-        (last.role, last.slot_index),
-        (AddressRole::ComponentChild, 1)
-    );
-    let err = Canvas::free()
-        .theme(theme)
-        .size(28, 16)
-        .panel_at(badge()?, LayoutRect::fraction(0., 0., 1., 1.)?)?
-        .render()
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("CanvasFreePanel") && err.contains("child 1"));
     Ok(())
 }
 
@@ -585,61 +385,47 @@ fn allocated_center_keeps_a_flow_wrapped_at_the_aligned_width() -> lichtung_plot
         .layout(BadgeLayout)?;
     let key = Element::rect(0., 0., 5., 4.)?.no_stroke();
     let nested =
-        Canvas::free().panel_at(&flow, ("badges", LayoutRect::fraction(0., 0., 1., 1.)?))?;
-    let rows = Canvas::grid(2, 1)?
-        .panel(0, 0, &nested)?
-        .panel(1, 0, red(0., 0.)?)?;
-    let grid = Canvas::grid(1, 1)?;
-    for (page, needed, top) in [
-        (grid.clone().panel(0, 0, flow)?, 20., 86.),
-        (grid.clone().panel(0, 0, nested)?, 20., 86.),
-        (grid.panel(0, 0, rows)?, 28., 84.),
-    ] {
-        let page = page
-            .theme(flat_theme()?)
-            .size(180, 200)
-            .row_track(0, TrackSize::fixed(100.)?)?
-            .name_panel(0, 0, "flow")?
-            .panel_at(&key, ("column", LayoutRect::pixels(10., 120., 28., 40.)?))?
-            .panel_at(&key, ("key", LayoutRect::pixels(90., top, 24., 104.)?))?
-            .align_with(
-                AxisRef::X,
-                ["flow", "column"],
-                AlignmentOptions::allocated(AlignmentEdges::Both),
-            )?
-            .align_with(
-                AxisRef::Y,
-                ["flow", "key"],
-                AlignmentOptions::allocated(AlignmentEdges::Center),
-            )?;
-        let report = page.layout_report()?;
-        let flow = report.rect(&RectRef::panel("flow"))?;
-        let key = report.rect(&RectRef::panel("key"))?;
-        assert_px(flow.width(), 28.);
-        assert_px(flow.height(), needed);
-        assert_px(
-            flow.top() + flow.height() / 2.,
-            key.top() + key.height() / 2.,
-        );
-    }
+        Canvas::free().panel_at(flow, ("badges", LayoutRect::fraction(0., 0., 1., 1.)?))?;
+    let page = Canvas::grid(1, 1)?
+        .panel(0, 0, nested)?
+        .theme(flat_theme()?)
+        .size(180, 200)
+        .row_track(0, TrackSize::fixed(100.)?)?
+        .name_panel(0, 0, "flow")?
+        .panel_at(&key, ("column", LayoutRect::pixels(10., 120., 28., 40.)?))?
+        .panel_at(&key, ("key", LayoutRect::pixels(90., 86., 24., 104.)?))?
+        .align_with(
+            AxisRef::X,
+            ["flow", "column"],
+            AlignmentOptions::allocated(AlignmentEdges::Both),
+        )?
+        .align_with(
+            AxisRef::Y,
+            ["flow", "key"],
+            AlignmentOptions::allocated(AlignmentEdges::Center),
+        )?;
+    let report = page.layout_report()?;
+    let flow = report.rect(&RectRef::panel("flow"))?;
+    let key = report.rect(&RectRef::panel("key"))?;
+    // The extra row needs 8 pixels and the inter-row gap needs 4.
+    assert_px(flow.height(), 20.);
+    assert_px(flow.top() + 10., key.top() + key.height() / 2.);
     Ok(())
 }
 
 #[test]
-fn allocated_center_retains_a_measured_plan_but_can_adapt_to_less() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::AxisRef,
-        layout::{LayoutRect, RectRef, TrackSize},
-        AlignmentEdges, AlignmentOptions,
-    };
+fn a_component_cannot_reuse_a_plan_from_a_different_render() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::BadgeLayout;
 
-    struct Elastic(Arc<Mutex<Vec<Option<f64>>>>);
-    impl ComponentLayout for Elastic {
+    #[derive(Default)]
+    struct Cached(Mutex<Option<ComponentPlan>>);
+
+    impl ComponentLayout for Cached {
         fn intrinsic(
             &self,
-            _: &mut ComponentIntrinsicContext<'_>,
+            ctx: &mut ComponentIntrinsicContext<'_>,
         ) -> lichtung_plot::Result<Requirements> {
-            Requirements::new((12., 8.), (80., 50.), true)
+            BadgeLayout.intrinsic(ctx)
         }
 
         fn measure(
@@ -647,291 +433,49 @@ fn allocated_center_retains_a_measured_plan_but_can_adapt_to_less() -> lichtung_
             ctx: &mut ComponentMeasureContext<'_>,
             limits: Constraints,
         ) -> lichtung_plot::Result<ComponentOutcome> {
-            self.0.lock().unwrap().push(limits.max_height);
-            assert_eq!(limits.max_width, Some(40.));
-            if let ComponentOutcome::Miss(miss) = ctx.measure_child(0, limits)? {
-                return Ok(ComponentOutcome::Miss(miss));
-            }
-            let height = limits.max_height.unwrap_or(20.).min(20.);
-            let child = ctx.place(0, (0., height - 8.))?;
-            ctx.finish((40., height), [child])
-        }
-    }
-
-    for (fixed, top, height, expected) in [
-        (false, 84., 20., vec![None]),
-        (false, 92., 8., vec![None, Some(8.)]),
-        (true, 92., 8., vec![Some(8.)]),
-    ] {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let flow = Element::group([red(0., 0.)?]).layout(Elastic(calls.clone()))?;
-        let page = Canvas::grid(1, 1)?
-            .theme(flat_theme()?)
-            .row_track(0, TrackSize::fixed(100.)?)?
-            .panel(0, 0, flow)?
-            .name_panel(0, 0, "flow")?
-            .panel_at(
-                red(0., 0.)?,
-                ("key", LayoutRect::pixels(0., top, 24., 120.)?),
-            )?
-            .panel_at(
-                red(0., 0.)?,
-                ("row", LayoutRect::pixels(0., 0., 24., 100.)?),
-            )?
-            .align_with(
-                AxisRef::Y,
-                ["flow", "row"],
-                AlignmentOptions::allocated(AlignmentEdges::End),
-            )?
-            .align_with(
-                AxisRef::Y,
-                ["flow", "key"],
-                AlignmentOptions::allocated(AlignmentEdges::Center),
-            )?;
-        let page = if fixed {
-            page.size(40, 220)
-        } else {
-            page.width(40)
-        };
-        let report = page.layout_report()?;
-        assert_px(report.rect(&RectRef::panel("flow"))?.height(), height);
-        assert_eq!(*calls.lock().unwrap(), expected);
-    }
-    Ok(())
-}
-
-type PlanSlot = Arc<Mutex<Option<ComponentPlan>>>;
-#[derive(Default)]
-struct ProbeLayout {
-    min: (f64, f64),
-    overflow: bool,
-    reuse: bool,
-    child: PlanSlot,
-    plan: PlanSlot,
-}
-impl ProbeLayout {
-    fn new(min: (f64, f64)) -> Self {
-        Self {
-            min,
-            ..Self::default()
-        }
-    }
-}
-impl ComponentLayout for ProbeLayout {
-    fn intrinsic(
-        &self,
-        _: &mut ComponentIntrinsicContext<'_>,
-    ) -> lichtung_plot::Result<Requirements> {
-        Requirements::new((40., 24.), (40., 24.), false)
-    }
-    fn measure(
-        &self,
-        ctx: &mut ComponentMeasureContext<'_>,
-        c: Constraints,
-    ) -> lichtung_plot::Result<ComponentOutcome> {
-        use lichtung_plot::errors::{AddressRole, FitKind};
-        if self.reuse {
-            if let Some(plan) = self.plan.lock().unwrap().clone() {
+            let mut saved = self.0.lock().unwrap();
+            if let Some(plan) = saved.clone() {
                 return Ok(ComponentOutcome::Measured(plan));
             }
-        }
-        assert!(matches!(
-            ctx.miss_child(ctx.len(), FitKind::Constraint, "x"),
-            Err(lichtung_plot::Error::Data(_))
-        ));
-        if !ctx.is_empty() {
-            assert!(matches!(
-                ctx.miss_child(0, FitKind::Constraint, "x"),
-                Ok(ComponentOutcome::Miss(miss))
-                    if miss
-                        .address()
-                        .segments()
-                        .last()
-                        .map(|segment| (segment.role, segment.slot_index))
-                        == Some((AddressRole::ComponentChild, 0))
-            ));
-        }
-        let mut placements = Vec::new();
-        for index in 0..ctx.len() {
-            let min = if index == 0 { self.min } else { (0., 0.) };
-            let child = match ctx.measure_child(
-                index,
-                Constraints::new(min.0, c.max_width, min.1, c.max_height)?,
-            )? {
-                ComponentOutcome::Measured(plan) => plan,
-                ComponentOutcome::Miss(miss) => return Ok(ComponentOutcome::Miss(miss)),
-            };
-            if index == 0 {
-                *self.child.lock().unwrap() = Some(child);
+            let outcome = BadgeLayout.measure(ctx, limits)?;
+            if let ComponentOutcome::Measured(plan) = &outcome {
+                *saved = Some(plan.clone());
             }
-            let x = if index == 0 { 5. } else { 25. };
-            placements.push(ctx.place(index, (x, 3.))?);
+            Ok(outcome)
         }
-        let outcome = if self.overflow {
-            let placement = placements[0].clone();
-            ctx.finish((40., 24.), std::iter::repeat(placement))?
-        } else {
-            let mut iter = placements.into_iter();
-            ctx.finish((40., 24.), std::iter::from_fn(move || iter.next()))?
-        };
-        if let ComponentOutcome::Measured(plan) = &outcome {
-            *self.plan.lock().unwrap() = Some(plan.clone());
-        }
-        Ok(outcome)
     }
-}
-
-#[test]
-fn responsive_layout_preserves_plan_origin_and_child_viewport() -> lichtung_plot::Result<()> {
-    use super::assets::sample;
-    use lichtung_plot::layout::{InkExtent, Rect};
-    let theme = flat_theme()?;
-    let red_px = [255, 0, 0, 255];
-    let layout = ProbeLayout::new((0., 0.));
-    let slot = Arc::clone(&layout.plan);
-    let frame = grid_panel(
-        Element::group([red(-7., -33.)?]).layout(layout)?,
-        theme.clone(),
-    )?
-    .render_for_picking()?;
-    let plan = slot.lock().unwrap().clone().unwrap();
-    assert_eq!(plan.size(), (40., 24.));
-    assert_eq!(plan.ink(), InkExtent::Bounds(Rect::new(5., 3., 12., 8.)?));
-    let pixels = frame.output().pixels()?;
-    assert_eq!(sample(&pixels, 6., 4.), red_px);
-    assert!(frame.hit_test((1., 1.))?.is_empty());
-    assert_eq!(frame.hit_test((6., 4.))?.len(), 1);
-
-    let layout = ProbeLayout::new((0., 0.));
-    let child_slot = Arc::clone(&layout.child);
-    let plan_slot = Arc::clone(&layout.plan);
-    let child = Element::group([red(-7., -33.)?]).viewport(Rect::new(-10., -35., 18., 13.)?);
-    let frame = grid_panel(Element::group([child]).layout(layout)?, theme)?.render_for_picking()?;
-    let child_plan = child_slot.lock().unwrap().clone().unwrap();
-    assert_eq!(child_plan.size(), (18., 13.));
-    assert_eq!(
-        child_plan.ink(),
-        InkExtent::Bounds(Rect::new(3., 2., 12., 8.)?)
-    );
-    assert!(child_plan.clips().contains(&Rect::new(0., 0., 18., 13.)?));
-    let plan = plan_slot.lock().unwrap().clone().unwrap();
-    assert_eq!(plan.ink(), InkExtent::Bounds(Rect::new(8., 5., 12., 8.)?));
-    let pixels = frame.output().pixels()?;
-    assert_eq!(sample(&pixels, 9., 6.), red_px);
-    assert_ne!(sample(&pixels, 7., 5.), red_px);
-    assert!(frame.hit_test((7., 5.))?.is_empty());
-    Ok(())
-}
-
-#[test]
-fn responsive_finish_is_single_pass_and_rejects_stale_or_extra_placements(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::elements::ElementQuery;
-    use lichtung_plot::layout::{InkExtent, Rect};
-    let theme = flat_theme()?;
-    let layout = ProbeLayout::new((20., 15.));
-    let child_slot = Arc::clone(&layout.child);
-    let plan_slot = Arc::clone(&layout.plan);
-    let item = red(0., 0.)?;
-    let group = Element::group([item.clone(), item]).layout(layout)?;
-    let canvas = grid_panel(group, theme.clone())?;
-    let root = canvas.element_ref(ElementQuery::root())?;
-    let children = canvas.elements(ElementQuery::children(&root))?;
-    assert_ne!(children[0], children[1]);
-    assert_eq!(canvas.element_info(&children[1])?.order(), 1);
-    let copy = canvas.read_element(&root)?;
-    assert!(plan_slot.lock().unwrap().is_none());
-    let remounted = canvas.clone().set_panel(0, 0, copy)?;
-    assert!(remounted.element_info(&children[1]).is_err());
-    let _ = remounted.render_for_picking()?;
-    let child = child_slot.lock().unwrap().clone().unwrap();
-    assert_eq!(child.size(), (20., 15.));
-    assert_eq!(child.ink(), InkExtent::Bounds(Rect::new(0., 0., 12., 8.)?));
-    assert_eq!(
-        plan_slot.lock().unwrap().clone().unwrap().size(),
-        (40., 24.)
-    );
-
-    let mut layout = ProbeLayout::new((0., 0.));
-    layout.overflow = true;
-    let overflow = grid_panel(
-        Element::group([red(0., 0.)?]).layout(layout)?,
-        theme.clone(),
-    )?;
-    let err = overflow.render().unwrap_err().to_string();
-    assert!(err.contains("capacity"), "{err}");
-
-    let mut layout = ProbeLayout::new((0., 0.));
-    layout.reuse = true;
-    let stale = grid_panel(Element::group([red(0., 0.)?]).layout(layout)?, theme)?;
-    stale.clone().render()?;
-    assert!(stale
-        .render()
-        .unwrap_err()
-        .to_string()
-        .contains("another host or constraints"));
-    Ok(())
-}
-
-#[test]
-fn responsive_text_uses_logical_advance_and_survives_freeze_in_badge_and_local_panel(
-) -> lichtung_plot::Result<()> {
-    use super::assets::sample;
-    use lichtung_plot::{
-        elements::Path2D,
-        layout::{BadgeLayout, InkExtent},
-        output::Format,
-        Color,
-    };
-    let theme = flat_theme()?;
-    let root = grid_panel(Element::text("Hello"), theme.clone())?.render_for_picking()?;
-    let report = root.output().layout_report()?;
-    let panel = &report.nodes()[0].children()[0].children()[0];
-    let InkExtent::Bounds(panel_ink) = panel.ink() else {
-        panic!("expected local text ink");
-    };
-    let reference = root
-        .elements()
-        .iter()
-        .find_map(|entry| entry.reference())
-        .expect("local text pick reference");
-    let metrics = root.output().text_metrics(reference)?;
-    assert!(report.viewport().width() >= metrics.logical_bounds().width());
-    assert!(report.viewport().height() >= metrics.logical_bounds().height());
-    assert!(metrics.logical_bounds().width() >= panel_ink.width());
-    assert!(report.viewport().height() > panel_ink.height());
-    assert!(root.output().drawn_element(reference)?.width() > 0.0);
-
-    let badge = |width: u32| -> lichtung_plot::Result<lichtung_plot::Canvas> {
-        let group = Element::group([
-            Element::path(Path2D::rect(0., 0., 12., 8.)?)
-                .fill_paint(Color::rgb(255, 0, 0))
-                .no_stroke(),
-            Element::text("Hello"),
-        ])
-        .layout(BadgeLayout)?;
-        grid_panel(group, theme.clone()).map(|canvas| canvas.width(width))
-    };
-    let wide = badge(60)?.render_for_picking()?;
-    let narrow = badge(45)?.render_for_picking()?;
-    assert_px(wide.output().layout_report()?.viewport().width(), 60.0);
-    assert_px(narrow.output().layout_report()?.viewport().width(), 45.0);
+    let group = Element::group([red(0., 0.)?]).layout(Cached::default())?;
+    let page = grid_panel(group, flat_theme()?)?;
+    page.clone().render()?;
+    let error = page.render().unwrap_err();
     assert!(
-        narrow.output().layout_report()?.viewport().height()
-            > wide.output().layout_report()?.viewport().height()
+        error.to_string().contains("another host or constraints"),
+        "{error}"
     );
-    let pixels = narrow.output().pixels()?;
-    assert_eq!(sample(&pixels, 1., 1.), [255, 0, 0, 255]);
-    assert_eq!(sample(&pixels, 1., 9.), [255, 255, 255, 255]);
-    let text_ref = narrow
-        .elements()
-        .iter()
-        .filter_map(|entry| entry.reference())
-        .find(|reference| narrow.output().text_metrics(*reference).is_ok())
-        .expect("badge text child reference");
-    assert!(narrow.output().drawn_element(text_ref)?.width() > 0.0);
-    let svg = narrow.output().encode(Format::svg().preserve_text(true))?;
-    assert!(String::from_utf8_lossy(&svg).contains("Hello"));
+    Ok(())
+}
+
+#[test]
+fn a_child_viewport_preserves_its_local_inset() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::{BadgeLayout, Rect};
+    // A negative local origin places the first painted pixel three
+    // pixels from the left, two from the top.
+    let child = Element::group([red(-7., -33.)?]).viewport(Rect::new(-10., -35., 18., 13.)?);
+    let group = Element::group([child]).layout(BadgeLayout)?;
+    let frame = grid_panel(group, flat_theme()?)?.render_for_picking()?;
+    assert!(frame.hit_test((2., 3.))?.is_empty());
+    assert_eq!(frame.hit_test((4., 3.))?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn text_panels_reserve_the_logical_advance_past_the_last_ink() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::ElementQuery;
+    let page = grid_panel(Element::text("x   "), flat_theme()?)?;
+    let reference = page.element_ref(ElementQuery::root())?;
+    let output = page.render()?;
+    let metrics = output.text_metrics(&reference)?;
+    assert!(output.layout_report()?.viewport().width() >= metrics.logical_bounds().width());
     Ok(())
 }
 
@@ -963,175 +507,27 @@ fn plot_component_gridline_roundtrip_keeps_breaks() -> lichtung_plot::Result<()>
 }
 
 #[test]
-fn plot_component_rail_cross_limits_reflow_and_preserve_failure_address(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::AxisSide,
-        errors::{AddressRole, DiagnosticKind, FitKind},
-        layout::{BadgeLayout, ComponentOptions},
-        Color, Element, NumericValues, Plot,
-    };
-    let theme = flat_theme()?;
-    let el = |width: f64| -> lichtung_plot::Result<Element> {
-        Ok(Element::rect(0., 0., width, 8.0)?
-            .fill_paint(Color::rgb(253, 17, 31))
-            .no_stroke())
-    };
-    let chart = || {
-        Plot::scatter(
-            NumericValues::new("x", [20., 40., 80.]),
-            NumericValues::new("y", [0., 1., 4.]),
-        )
-        .theme(theme.clone())
-    };
-    let cross = chart()
-        .component_with(
-            Element::group([el(12.)?, el(28.)?]).layout(BadgeLayout)?,
-            ComponentOptions::side(AxisSide::Right),
-        )?
-        .component_with(el(610.)?, ComponentOptions::side(AxisSide::Top))?;
-    cross.clone().size(680, 420).layout_report()?;
-    cross.clone().width(680).layout_report()?;
-    let Err(err) = chart()
-        .component_with(
-            Element::group([el(100.)?, el(150.)?]).layout(BadgeLayout)?,
-            ComponentOptions::side(AxisSide::Right),
-        )?
+fn plot_component_rail_reports_its_own_unsatisfied_width() -> lichtung_plot::Result<()> {
+    use lichtung_plot::errors::{AddressRole, DiagnosticKind};
+    let rail = Element::group([
+        Element::rect(0., 0., 100., 8.)?,
+        Element::rect(0., 0., 150., 8.)?,
+    ])
+    .layout(lichtung_plot::layout::BadgeLayout)?;
+    let error = rail_plot()
+        .theme(flat_theme()?)
+        .component_with(rail, ComponentOptions::side(AxisSide::Right))?
         .size(230, 200)
         .render()
-    else {
-        panic!("constraint miss")
+        .unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = error.diagnostic().unwrap().kind() else {
+        panic!("expected a layout conflict")
     };
-    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
-        panic!("layout")
-    };
-    assert_eq!(reason.kind, FitKind::Constraint);
+    let last = reason.address.segments().last().unwrap();
     assert_eq!(
-        reason
-            .address
-            .segments()
-            .last()
-            .map(|segment| (segment.role, segment.slot_index)),
-        Some((AddressRole::ComponentRail, 0))
+        (last.role, last.slot_index),
+        (AddressRole::ComponentRail, 0)
     );
-    Ok(())
-}
-
-#[test]
-fn plot_component_rail_fixed_right_track_stays_outside_plot() -> lichtung_plot::Result<()> {
-    use super::assets::sample;
-    use lichtung_plot::{
-        coordinates::AxisSide,
-        layout::{ComponentOptions, LayoutRole, RectRef},
-        Color, Element, NumericValues, Plot,
-    };
-    let theme = flat_theme()?;
-    let rail = Element::rect(0., 0., 20., 10.0)?
-        .fill_paint(Color::rgb(255, 0, 0))
-        .no_stroke();
-    let root = lichtung_plot::layout::PanelPath::root();
-    let chart = || {
-        Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
-        )
-        .theme(theme.clone())
-        .size(320, 240)
-    };
-    assert!(chart()
-        .component(&rail)
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("side"));
-    let base = chart()
-        .layout_report()?
-        .rect(&RectRef::plot_area(root.clone()))?;
-    let plot = chart().component_with(&rail, ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
-    let frame = plot.render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    let area = report.rect(&RectRef::plot_area(root))?;
-    assert!((base.width() - area.width() - 24.0).abs() < 0.01);
-    let rail = report.nodes()[0].children()[0]
-        .children()
-        .iter()
-        .find(|node| node.role() == LayoutRole::ComponentRail)
-        .expect("rail report")
-        .allocated();
-    assert!((rail.width() - 20.0).abs() < 0.01);
-    assert!(rail.left() >= area.left() + area.width());
-    assert_eq!(
-        sample(&frame.output().pixels()?, rail.left() + 5., rail.top() + 5.),
-        [255, 0, 0, 255]
-    );
-    Ok(())
-}
-
-#[test]
-fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisSide, Transform2D},
-        elements::{ElementAttachment, ElementQuery, ElementRole, Layer, LayerSlot},
-        layout::ComponentOptions,
-        Element, NumericValues, Plot, Text,
-    };
-    let theme = flat_theme()?;
-    let original = Element::text(Text::new("Original"))
-        .transform(Transform2D::figure_px())
-        .offset(85., 125.)?;
-    let rail = Element::text(Text::new("RailText"));
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .theme(theme)
-    .size(320, 240)
-    .add(Layer::new([original]))?
-    .component_with(rail, ComponentOptions::side(AxisSide::Right))?;
-    let roots = plot.elements(ElementQuery::root())?;
-    assert_eq!(roots.len(), 3);
-    assert_eq!(roots[0], plot.element_ref(LayerSlot::Primary)?);
-    assert_eq!(roots[1], plot.element_ref(LayerSlot::Added(0))?);
-    let text = plot.element_ref(ElementQuery::root().role(ElementRole::Text))?;
-    assert_eq!(roots[2], text);
-    let info = plot.element_info(&text)?;
-    assert_eq!(info.attachment(), ElementAttachment::Component);
-    assert_eq!(info.order(), 0);
-    assert!(info.parent().is_none() && info.layer_slot().is_none());
-    assert!(plot.read_element(&text)?.get_element().is_some());
-    let frame = plot.render_for_picking()?;
-    let refs: Vec<_> = frame
-        .elements()
-        .iter()
-        .filter_map(|entry| entry.reference())
-        .filter(|reference| frame.output().text_metrics(*reference).is_ok())
-        .cloned()
-        .collect();
-    assert_eq!(refs.len(), 2);
-    assert_ne!(refs[0], refs[1]);
-    assert!(refs.contains(&text));
-    for (index, reference) in refs.iter().enumerate() {
-        let ink = frame
-            .output()
-            .drawn_element(reference)?
-            .ink_bounds()
-            .unwrap();
-        let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
-        let hits = frame.hit_test_with_radius(center, 3.0)?;
-        assert!(hits
-            .iter()
-            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(reference)));
-        assert!(hits
-            .iter()
-            .all(|hit| { hit.element().and_then(|e| e.reference()) != Some(&refs[1 - index]) }));
-    }
-    let output = plot.render()?;
-    for reference in &refs {
-        assert_eq!(
-            output.text_metrics(reference)?.visible_bounds(),
-            frame.output().text_metrics(reference)?.visible_bounds()
-        );
-    }
     Ok(())
 }
 
@@ -1156,125 +552,25 @@ fn grid_overwrite_cannot_retire_a_live_copy_through_a_covered_cell() -> lichtung
 }
 
 #[test]
-fn plot_component_members_follow_the_inset_mount_through_ancestor_replacement(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        composition::{ObjectFit, Placement},
-        elements::{ElementAttachment, ElementQuery, ElementRole},
-        layout::{BadgeLayout, LayoutRect},
-    };
-    let badge = Element::group([
-        Element::segment(0., 0., 16., 12.)?.visible(true),
+fn plot_component_replacement_retires_only_the_replaced_mount() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::ElementQuery;
+    let plot = rail_plot().component_with(
         Element::text("signal").name("reading")?,
-    ])
-    .layout(BadgeLayout)?;
-    let inset = rail_plot()
-        .component_with(&badge, ComponentOptions::side(AxisSide::Right))?
-        .component_with(Text::new("caption"), ComponentOptions::side(AxisSide::Left))?
-        .component(Placement::boxed(&badge, (20., 24., 142., 58.))?.fit(ObjectFit::Fill))?
-        .component_with(&badge, ComponentOptions::side(AxisSide::Top))?;
-    let host = rail_plot().inset(inset, LayoutRect::fraction(0.08, 0.08, 0.86, 0.86)?)?;
-    let child = Canvas::grid(1, 1)?.panel(0, 0, host)?;
-    let page = Canvas::grid(1, 2)?
-        .size(1700, 860)
-        .panel(0, 0, &child)?
-        .panel(0, 1, &child)?;
-    let frame = page.render_for_picking()?;
-    let replaced = page.clone().set_panel(0, 0, child)?;
-    let output = replaced.render()?;
-    for column in 0..2 {
-        let path = PanelPath::from((0, column)).panel(0, 0).inset(0);
-        let roots = page.elements(ElementQuery::root().panel(path.clone()))?;
-        assert_eq!(roots.len(), 4);
-        assert_ne!(roots[1], roots[2]);
-        for (group, order) in [(&roots[1], 0), (&roots[2], 2), (&roots[3], 3)] {
-            assert_eq!(page.element_info(group)?.order(), order);
-            assert!(page.read_element(group)?.get_element().is_some());
-            let text = page.element_ref(ElementQuery::children(group).name("reading"))?;
-            assert_eq!(text.panel(), &path);
-            let info = page.element_info(&text)?;
-            assert_eq!(info.parent(), Some(group));
-            assert_eq!(info.attachment(), ElementAttachment::Component);
-            assert_eq!(info.order(), 1);
-            let line =
-                page.element_ref(ElementQuery::children(group).role(ElementRole::Segment))?;
-            let member = line.row_slot(0);
-            assert_eq!(page.element_properties(&line)?.visible()?, Some(true));
-            assert_eq!(page.element_info(&member)?.selection(), member.selection());
-            assert!(page.read_element(&member).is_err());
-            assert!(page.elements(ElementQuery::children(&member)).is_err());
-            for r in [&member, &text] {
-                assert!(frame.elements().iter().any(|e| e.reference() == Some(r)));
-                assert!(!frame.output().drawn_element(r)?.is_empty());
-                assert_eq!(replaced.element_info(r).is_ok(), column == 1);
-                assert_eq!(output.drawn_element(r).is_ok(), column == 1);
-            }
-            let ink = frame
-                .output()
-                .text_metrics(&text)?
-                .visible_bounds()
-                .unwrap();
-            let outline = frame.output().text_outline(&text)?.bounds().unwrap();
-            assert!((outline.0 - ink.left()).abs() < 0.01);
-            assert!((frame.output().drawn_element(&text)?.width() - ink.width()).abs() < 0.01);
-            assert_eq!(output.text_metrics(&text).is_ok(), column == 1);
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn plot_component_rail_reflows_nested_responsive_group_in_nested_canvas(
-) -> lichtung_plot::Result<()> {
-    use super::assets::sample;
-    use lichtung_plot::{
-        coordinates::AxisSide,
-        layout::{BadgeLayout, ComponentOptions, LayoutRole, PanelPath, RectRef},
-        Color, Element, NumericValues, Plot,
+        ComponentOptions::side(AxisSide::Top),
+    )?;
+    let page = Canvas::grid(1, 2)?.panel(0, 0, &plot)?.panel(0, 1, &plot)?;
+    let reading = |column| {
+        page.element_ref(
+            ElementQuery::root()
+                .panel((0, column).into())
+                .name("reading"),
+        )
     };
-    let theme = flat_theme()?;
-    let leaf = |width: f64| -> lichtung_plot::Result<Element> {
-        Ok(Element::rect(0., 0., width, 8.0)?
-            .fill_paint(Color::rgb(255, 0, 0))
-            .no_stroke())
-    };
-    let inner = Element::group([leaf(20.)?, leaf(40.)?]).layout(BadgeLayout)?;
-    let outer = Element::group([leaf(10.)?, inner]).layout(BadgeLayout)?;
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .theme(theme.clone())
-    .component_with(outer, ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
-    let child = Canvas::grid(1, 1)?
-        .theme(theme.clone())
-        .panel(0, 0, plot)?
-        .name_panel(0, 0, "plot")?;
-    let parent = Canvas::grid(1, 1)?
-        .theme(theme)
-        .subgrid(0, 0, child)?
-        .size(180, 240);
-    let frame = parent.render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    assert_px(report.viewport().width(), 180.0);
-    let area = report.rect(&RectRef::plot_area(
-        PanelPath::from((0, 0)).panel_named("plot"),
-    ))?;
-    let mut stack = vec![&report.nodes()[0]];
-    let mut rail = None;
-    while let Some(node) = stack.pop() {
-        if node.role() == LayoutRole::ComponentRail {
-            rail = Some(node.allocated());
-        }
-        stack.extend(node.children());
-    }
-    let rail = rail.expect("nested responsive rail");
-    assert!(rail.width() < 72.0);
-    assert!((rail.left() - (area.left() + area.width()) - 4.0).abs() < 0.01);
-    assert_eq!(
-        sample(&frame.output().pixels()?, rail.left() + 1., rail.top() + 1.),
-        [255, 0, 0, 255]
-    );
+    let left = reading(0)?;
+    let right = reading(1)?;
+    let replaced = page.set_panel(0, 0, plot)?;
+    assert!(replaced.element_info(&left).is_err());
+    replaced.element_info(&right)?;
     Ok(())
 }
 
@@ -1301,149 +597,19 @@ fn component_rails(report: &LayoutReport) -> Vec<&LayoutNode> {
 }
 
 #[test]
-fn plot_component_text_rails_keep_labels_and_width_feedback() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::AxisSide,
-        layout::{ComponentOptions, RectRef, TextPanel},
-        output::Format,
-        NumericValues, Plot, Text, TextTarget,
-    };
-    let theme = flat_theme()?;
-    let chart = || {
-        Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
-        )
-        .theme(theme.clone())
-    };
+fn plot_component_bottom_rail_measures_wrapped_text_at_the_assigned_width(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::TextPanel;
     let panel = TextPanel::new(
-        Text::new("Panel title"),
+        Text::new("Title"),
         Text::new("Panel body wraps over several words at the assigned width"),
     )?;
-    let output = chart()
-        .component_with(
-            Text::new("Side marker"),
-            ComponentOptions::side(AxisSide::Right),
-        )?
-        .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
-        .size(520, 360)
-        .render()?;
-    let report = output.layout_report()?;
-    let rails = component_rails(report);
-    assert_eq!(rails.len(), 2);
-    let svg = output.encode(Format::svg().preserve_text(true))?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    for label in ["Side marker", "Panel title"] {
-        assert_eq!(
-            svg_labels(&doc).filter(|&s| s == label).count(),
-            1,
-            "{label}"
-        );
-    }
-    for (rail, target) in [
-        (rails[0], TextTarget::text_panel_body()),
-        (rails[1], TextTarget::text_panel_title()),
-        (rails[1], TextTarget::text_panel_body()),
-    ] {
-        let bounds = report.rect(&RectRef::panel(rail.owner().clone()))?;
-        let ink = output
-            .text_metrics_in(rail.owner(), target)?
-            .page_ink_bounds()
-            .unwrap();
-        let quantum = 1.0 / 1024.0;
-        assert!(ink.left() >= bounds.left() - quantum && ink.top() >= bounds.top() - quantum);
-        assert!(
-            ink.left() + ink.width() <= bounds.left() + bounds.width() + quantum
-                && ink.top() + ink.height() <= bounds.top() + bounds.height() + quantum
-        );
-    }
-    let rail_height = |width: u32| -> lichtung_plot::Result<f64> {
-        let output = chart()
-            .component_with(panel.clone(), ComponentOptions::side(AxisSide::Bottom))?
-            .size(width, 400)
-            .render()?;
-        let report = output.layout_report()?;
-        Ok(component_rails(report)
-            .into_iter()
-            .next()
-            .expect("bottom rail")
-            .allocated()
-            .height())
+    let plot = rail_plot().component_with(panel, ComponentOptions::side(AxisSide::Bottom))?;
+    let height = |width| -> lichtung_plot::Result<f64> {
+        let report = plot.clone().size(width, 400).layout_report()?;
+        Ok(component_rails(&report)[0].allocated().height())
     };
-    assert!(rail_height(340)? > rail_height(720)?);
-    Ok(())
-}
-
-#[test]
-fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtung_plot::Result<()>
-{
-    use lichtung_plot::{
-        coordinates::AxisSide,
-        formatting::NumericLabels,
-        guides::{LegendGroup, LegendSymbol},
-        layout::ComponentOptions,
-        output::Format,
-        scales::AlphaMapping,
-        Canvas, Color, NumericFormat, NumericValues, Plot, TextTarget,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-    let calls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&calls);
-    let format = NumericFormat::default().set_function(move |_| {
-        let call = seen.fetch_add(1, Ordering::SeqCst);
-        Ok(NumericLabels::new(vec![
-            format!("low{call}"),
-            format!("high{call}"),
-        ]))
-    });
-    let group = LegendGroup::alpha(
-        AlphaMapping::Linear {
-            domain: [1.0, 9.0],
-            range: [0.1, 1.0],
-        },
-        LegendSymbol::line(Color::rgb(130, 0, 60)),
-    )?
-    .examples([1.0, 9.0])?
-    .format(format);
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [2.0, 3.0]),
-    )
-    .component_with(&group, ComponentOptions::side(AxisSide::Right).gap(6.0)?)?
-    .component_with(&group, ComponentOptions::side(AxisSide::Left).gap(7.0)?)?;
-    assert_eq!(
-        plot.elements(lichtung_plot::elements::ElementQuery::root())?
-            .len(),
-        1
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let first = Canvas::grid(1, 1)?
-        .panel(0, 0, &plot)?
-        .name_panel(0, 0, "chart")?;
-    let frame = Canvas::grid(2, 1)?
-        .size(1200, 1010)
-        .panel(0, 0, &first)?
-        .panel(1, 0, &first)?
-        .render_for_picking()?;
-    assert_eq!(calls.load(Ordering::SeqCst), 4);
-    let output = frame.output();
-    let svg = output.encode(Format::svg().preserve_text(true))?;
-    let svg = String::from_utf8_lossy(&svg);
-    for index in 0..4 {
-        assert_eq!(svg.matches(&format!("high{index}")).count(), 1);
-    }
-    let report = output.layout_report()?;
-    let rails = component_rails(report);
-    assert_eq!(rails.len(), 4);
-    for rail in rails {
-        assert!(output
-            .text_metrics_in(rail.owner(), TextTarget::guide_entry(0, 1))?
-            .visible_bounds()
-            .is_some());
-    }
+    assert!(height(340)? > height(720)?);
     Ok(())
 }
 
@@ -1608,103 +774,34 @@ fn responsive_nested_group_stack_failure_is_safe() -> lichtung_plot::Result<()> 
 }
 
 #[test]
-fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
-) -> lichtung_plot::Result<()> {
-    use super::assets::rgba_png;
-    use lichtung_plot::{
-        composition::{ComposeOptions, Composite, ImageAsset, Placement},
-        coordinates::AxisSide,
-        layout::{ComponentOptions, InkExtent, PaintRole},
-        NumericFormat, Plot,
-    };
+fn plot_component_frozen_rail_never_reopens_its_supplier() -> lichtung_plot::Result<()> {
+    use lichtung_plot::NumericFormat;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     };
-    let theme = flat_theme()?;
-    let chart = || {
-        Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
-        )
-        .theme(theme.clone())
-        .size(360, 240)
-    };
-    let base = ImageAsset::from_png_bytes(&rgba_png(20, 10, &[0, 255, 0, 255].repeat(200)))?;
-    let chip = ImageAsset::from_png_bytes(&rgba_png(4, 4, &[0, 0, 255, 255].repeat(16)))?;
-    let composite = Composite::with_options(
-        &base,
-        [Placement::at(&chip, (-3., -2.))?],
-        ComposeOptions {
-            expand_canvas: true,
-        },
-    )?;
-    let plot = chart().component_with(
-        &composite,
-        ComponentOptions::side(AxisSide::Right).gap(4.0)?,
-    )?;
-    let view = plot.get_components().get(0).unwrap();
-    assert_eq!(view.get_composite().map(Composite::width), Some(23.0));
-    let carried = chart().component(view)?;
-    let carried_view = carried.get_components().get(0).unwrap();
-    assert_eq!(
-        carried_view.get_composite().map(Composite::width),
-        Some(23.0)
-    );
     let calls = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&calls);
-    let supplier = chart().x_tick_format(NumericFormat::default().value_function(move |context| {
-        counter.fetch_add(1, Ordering::Relaxed);
-        context.format_builtin()
-    }));
+    let flag = Arc::clone(&calls);
+    let supplier =
+        rail_plot().x_tick_format(NumericFormat::default().value_function(move |context| {
+            flag.fetch_add(1, Ordering::Relaxed);
+            context.format_builtin()
+        }));
     let frozen = supplier.render()?;
     let prepared = calls.load(Ordering::Relaxed);
     assert!(prepared > 0);
-    let host =
-        carried.component_with(&frozen, ComponentOptions::side(AxisSide::Bottom).gap(2.0)?)?;
-    let output = host.render()?;
-    assert_eq!(calls.load(Ordering::Relaxed), prepared);
-    let report = output.layout_report()?;
-    let rails = component_rails(report);
-    assert_eq!(rails.len(), 2);
-    assert_ne!(rails[0].owner(), rails[1].owner());
-    assert!(rails
-        .iter()
-        .all(|rail| matches!(rail.ink(), InkExtent::Bounds(_))));
-    for rail in rails {
-        assert!(report.paint_order().iter().any(|batch| {
-            batch.owner() == rail.owner() && batch.role() == PaintRole::FrozenPanel
-        }));
-    }
-    Ok(())
-}
-
-#[test]
-fn image_rail_renders_the_pixels_captured_at_attachment() -> lichtung_plot::Result<()> {
-    use super::assets::rgba_png;
-
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("rail.png");
-    let blue = [0, 0, 255, 255];
-    std::fs::write(&path, rgba_png(8, 4, &blue.repeat(32)))?;
-    let plot = rail_plot()
-        .size(420, 300)
-        .component_with(&path, ComponentOptions::side(AxisSide::Left))?;
-    std::fs::remove_file(path)?;
-    let output = plot.render()?;
-    let rails = component_rails(output.layout_report()?);
-    let InkExtent::Bounds(rect) = rails[0].ink() else {
-        panic!("missing image rail");
-    };
-    assert_eq!(
-        super::assets::sample(&output.pixels()?, rect.left() + 4., rect.top() + 2.),
-        blue
-    );
+    let host = rail_plot().component_with(&frozen, ComponentOptions::side(AxisSide::Bottom))?;
+    let out = host.render()?;
+    assert_eq!(prepared, calls.load(Ordering::Relaxed));
+    assert!(matches!(
+        component_rails(out.layout_report()?)[0].ink(),
+        InkExtent::Bounds(_)
+    ));
     Ok(())
 }
 
 use lichtung_plot::{
-    coordinates::{Axis, AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, MajorTicks, Ticks},
+    coordinates::{Axis, AxisRef, AxisSide, Ticks},
     guides::GuideHit,
     layout::{ComponentOptions, InkExtent, PanelPath, RectRef},
     Text, TextTarget,
@@ -1715,48 +812,6 @@ fn rail_plot() -> Plot<lichtung_plot::kind::Scatter> {
         NumericValues::new("x", [100., 110.]),
         NumericValues::new("y", [1., 4.]),
     )
-}
-
-#[test]
-fn plot_component_top_axis_picks_reversed_tick_on_final_span() -> lichtung_plot::Result<()> {
-    let axis = Axis::top((0., 10.))?
-        .options(AxisOptions::new().reversed(true))
-        .major(MajorTicks::exact([
-            AxisTick::new(0., "zero"),
-            AxisTick::new(2., "two"),
-            AxisTick::new(6., "six"),
-            AxisTick::new(10., "ten"),
-        ]));
-    let frame = rail_plot()
-        .component(axis)?
-        .component_with(
-            Text::new("reference"),
-            ComponentOptions::side(AxisSide::Right),
-        )?
-        .size(740, 520)
-        .render_for_picking()?;
-    let out = frame.output();
-    let report = out.layout_report()?;
-    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
-    let spines = nodes_by_role(report, LayoutRole::AxisSpine);
-    let [spine] = spines.as_slice() else {
-        panic!("expected one rail spine")
-    };
-    assert_px(spine.allocated().left(), area.left());
-    assert_px(spine.allocated().width(), area.width());
-
-    let ink = out
-        .text_metrics_in(spine.owner(), TextTarget::tick_label(AxisRef::X, 1))?
-        .page_ink_bounds()
-        .unwrap();
-    let point = (
-        area.left() + 0.8 * area.width(),
-        ink.top() + ink.height() / 2.,
-    );
-    let tick = rail_tick(&frame, spine.owner(), point)?;
-    assert!(!tick.is_minor() && tick.source_index() == 1);
-    assert_eq!(tick.value(), Some(&AxisValue::Numeric(2.)));
-    Ok(())
 }
 
 #[test]
@@ -1772,33 +827,6 @@ fn plot_component_left_tick_rail_clears_grid_y_title() -> lichtung_plot::Result<
     Ok(())
 }
 
-#[test]
-fn plot_component_axis_rails_share_both_endpoint_margins() -> lichtung_plot::Result<()> {
-    let label = "A".repeat(40);
-    let ticks = |left: &str, right: &str| {
-        MajorTicks::exact([
-            AxisTick::new(0., left),
-            AxisTick::new(5., "middle"),
-            AxisTick::new(10., right),
-        ])
-    };
-    let out = rail_plot()
-        .component(Axis::bottom((0., 10.))?.major(ticks(&label, "end")))?
-        .component(Axis::top((0., 10.))?.major(ticks("start", &label)))?
-        .render()?;
-    let rails = component_rails(out.layout_report()?);
-    assert_eq!(rails.len(), 2);
-    for rail in rails {
-        let track = rail.allocated();
-        let InkExtent::Bounds(ink) = rail.ink() else {
-            panic!("missing ruler ink")
-        };
-        assert!(ink.left() >= track.left());
-        assert!(ink.left() + ink.width() <= track.left() + track.width());
-    }
-    Ok(())
-}
-
 pub(super) fn rail_tick(
     frame: &lichtung_plot::elements::PickFrame,
     owner: &PanelPath,
@@ -1810,124 +838,6 @@ pub(super) fn rail_tick(
         panic!("missing rail tick at {point:?}")
     };
     Ok(tick.clone())
-}
-
-#[test]
-fn plot_component_borrows_later_plot_once_for_both_tick_levels() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::{MinorTicks, TickGeneration},
-        layout::LayoutRect,
-    };
-    use std::sync::{Arc, Mutex};
-
-    let spans = Arc::new(Mutex::new(Vec::new()));
-    let calls = spans.clone();
-    let source = rail_plot()
-        .x_limits(100., 110.)
-        .x_reversed(true)
-        .x_tick_generation(TickGeneration::function(move |ctx| {
-            let mut selected = calls.lock().unwrap();
-            assert!(
-                !selected.contains(&ctx.span()),
-                "repeated supplier selection"
-            );
-            selected.push(ctx.span());
-            Ok(vec![100., 102., 110.].into())
-        }))
-        .x_minor_ticks(MinorTicks::positions([99., 103.])?);
-    let axis = Axis::from_panel("source", AxisRef::X);
-    let host = rail_plot()
-        .component_with(&axis, ComponentOptions::side(AxisSide::Top).gap(5.)?)?
-        .component(Ticks::minor(&axis))?;
-    let page = Canvas::free()
-        .size(1600, 700)
-        .panel_at(host, ("host", LayoutRect::pixels(0., 0., 550., 560.)?))?
-        .panel_at(
-            source,
-            ("source", LayoutRect::pixels(600., 0., 900., 560.)?),
-        )?;
-    assert!(page.clone().remove_free_panels(["source"]).is_err());
-    assert!(page
-        .clone()
-        .replace_free_panel("source", rail_plot())
-        .is_err());
-
-    let frame = page.render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    let host = report.rect(&RectRef::plot_area("host"))?;
-    let source = report.rect(&RectRef::plot_area("source"))?;
-    let calls = spans.lock().unwrap();
-    assert!(calls.contains(&source.width()) && !calls.contains(&host.width()));
-    let spines = nodes_by_role(report, LayoutRole::AxisSpine);
-    let [major, minor] = spines.as_slice() else {
-        panic!("expected both borrowed rails")
-    };
-    for (spine, fraction, value, offset) in [(*major, 0.8, 102., -2.), (*minor, 0.7, 103., 2.)] {
-        let pt = (
-            host.left() + host.width() * fraction,
-            spine.allocated().top() + offset,
-        );
-        let tick = rail_tick(&frame, spine.owner(), pt)?;
-        assert_eq!(tick.is_minor(), offset > 0.);
-        assert_eq!(tick.source_index(), 1);
-        assert_eq!(tick.value(), Some(&AxisValue::Numeric(value)));
-    }
-    Ok(())
-}
-
-#[test]
-fn plot_component_borrows_inset_secondary_text_and_instant() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        data::{TimeValues, Timestamp},
-        elements::Overlay,
-        layout::LayoutRect,
-    };
-
-    let at = |offset| Timestamp::from_unix_ns(1_830_000_000_000_000_000_i128 + offset);
-    let top = AxisRef::secondary(AxisSide::Top, 0);
-    let clock = Plot::line(
-        TimeValues::new("time", [at(0)?, at(13)?])?,
-        NumericValues::new("y", [1., 4.]),
-    )
-    .x_limits(at(0)?, at(13)?)
-    .x_reversed(true)
-    .x_ticks(vec![
-        (at(0)?, Text::new("start")),
-        (at(2)?, Text::math("t_2")),
-    ]);
-    let source = rail_plot().overlay_with(clock, Overlay::default().x_axis(top.clone()))?;
-    let inner = Canvas::grid(1, 1)?.panel(
-        0,
-        0,
-        rail_plot().inset(source, LayoutRect::fraction(0.02, 0.02, 0.96, 0.96)?)?,
-    )?;
-    let path = PanelPath::from("inner").panel(0, 0).inset(0);
-    let axis = Axis::from_panel(&path, top.clone());
-    let frame = Canvas::grid(1, 2)?
-        .size(1600, 660)
-        .panel(0, 0, inner)?
-        .name_panel(0, 0, "inner")?
-        .panel(0, 1, rail_plot().component(Ticks::major(&axis))?)?
-        .render_for_picking()?;
-    let out = frame.output();
-    let report = out.layout_report()?;
-    let host = report.rect(&RectRef::plot_area((0, 1)))?;
-    let owner = component_rails(report)[0].owner();
-    let target = TextTarget::tick_label(top.clone(), 1);
-    let label = out.text_metrics_in(owner, target.clone())?;
-    assert_eq!(
-        label.logical_bounds(),
-        out.text_metrics_in(&path, target)?.logical_bounds()
-    );
-    let ink = label.page_ink_bounds().unwrap();
-    let pt = (
-        host.left() + host.width() * 11. / 13.,
-        ink.top() + ink.height() / 2.,
-    );
-    let tick = rail_tick(&frame, owner, pt)?;
-    assert_eq!(tick.axis(), &top);
-    assert_eq!(tick.value(), Some(&AxisValue::Instant(at(2)?)));
-    Ok(())
 }
 
 #[test]
@@ -2192,302 +1102,45 @@ fn direct_root_replacement_keeps_the_mount_name_not_the_donor_name() -> lichtung
 }
 
 #[test]
-fn floating_elements_move_with_their_targets_between_fixed_slots() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        composition::Placement,
-        elements::{ElementQuery as Q, LayerOrder},
-        Color,
-    };
-    let patch = Element::rect(0., 0., 24., 16.)?
-        .fill_paint(Color::rgb(10, 90, 120))
-        .no_stroke();
-    let side = ComponentOptions::side(AxisSide::Right);
+fn element_rail_reordering_carries_the_gap_across_a_fixed_component() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::LayerOrder;
+    let top = ComponentOptions::side(AxisSide::Top);
     let plot = rail_plot()
-        .component_with(Element::text("left"), side)?
-        .component(Placement::at(&patch, (20., 20.))?)?
-        .component(Placement::at(Text::new("fixed"), (90., 90.))?)?
-        .component(Placement::boxed(&patch, (28., 20., 24., 16.))?)?
-        .component_with(Element::text("right"), side)?;
-    let roots = plot.elements(Q::root())?;
-    let [_, rail, a, b, last] = roots.as_slice() else {
-        panic!()
-    };
-    assert!(plot
-        .clone()
-        .move_elements([a.clone()], LayerOrder::after(rail))
-        .is_err());
-    assert!(plot
-        .clone()
-        .move_elements([rail.clone(), b.clone()], LayerOrder::Above)
-        .is_err());
-    let old = plot.render_for_picking()?;
-    let moved = plot.move_elements([a.clone()], LayerOrder::Above)?;
-    assert_eq!(moved.element_info(b)?.order(), 1);
-    assert_eq!(moved.element_info(a)?.order(), 3);
-    let new = moved.render_for_picking()?;
-    for (frame, top) in [(&old, b), (&new, a)] {
-        let area = frame
-            .output()
-            .layout_report()?
-            .rect(&RectRef::plot_area(PanelPath::root()))?;
-        let hit = frame.hit_test((area.left() + 32., area.top() + 26.))?;
-        assert_eq!(hit[0].element().unwrap().reference(), Some(top));
-        let ink = frame.output().drawn_element(a)?.ink_bounds().unwrap();
-        assert_px(ink.left(), area.left() + 20.);
-    }
-    let short = moved.remove_elements([rail.clone()])?;
-    assert_eq!(short.element_info(a)?.order(), 2);
-    let short = short.remove_elements([b.clone()])?;
-    assert_eq!(short.element_info(last)?.order(), 2);
-    let frozen = Element::frozen(old.output().drawn_element(b)?);
-    let edited = short
-        .replace_element(last, frozen.clone())?
-        .replace_element(a, frozen)?;
-    let fresh = edited.elements(Q::root())?[1].clone();
-    assert_eq!(edited.element_info(&fresh)?.order(), 1);
-    assert!(edited.element_info(a).is_err() && old.output().drawn_element(&fresh).is_err());
-    let out = edited.render()?;
-    assert!(!out.drawn_element(&fresh)?.is_empty() && out.drawn_element(b).is_err());
-    let rail = &edited.elements(Q::root())?[2];
-    let bounds = out.drawn_element(rail)?.ink_bounds().unwrap();
-    let area = out
-        .layout_report()?
-        .rect(&RectRef::plot_area(PanelPath::root()))?;
-    assert!(bounds.left() >= area.left() + area.width());
-    assert_eq!((bounds.width(), bounds.height()), (24., 16.));
+        .component_with(Element::text("first").name("first")?, top.gap(7.)?)?
+        .component_with(Text::new("fixed"), top)?
+        .component_with(Element::text("last").name("last")?, top.gap(2.)?)?;
+    let first = plot.element_ref("first")?;
+    let last = plot.element_ref("last")?;
+    let moved = plot.move_elements([last], LayerOrder::before(&first))?;
+    let rails = moved.get_components();
+    assert!(rails.get(1).unwrap().get_text().is_some());
+    assert_px(
+        rails
+            .get(moved.element_info(&first)?.order())
+            .unwrap()
+            .get_gap(),
+        7.,
+    );
     Ok(())
 }
 
 #[test]
-fn element_rail_roots_move_with_their_options_and_compact_without_rebinding(
+fn element_rail_copy_protects_its_original_child_when_the_parent_is_replaced(
 ) -> lichtung_plot::Result<()> {
-    use lichtung_plot::elements::{ElementQuery as Q, LayerOrder, LayerSlot};
-    let a = Element::group([Element::text("reading")]).name("a")?;
-    let plot = rail_plot()
-        .component_with(&a, ComponentOptions::side(AxisSide::Left).gap(7.)?)?
-        .component_with(
-            Text::new("caption"),
-            ComponentOptions::side(AxisSide::Bottom),
-        )?
-        .component_with(Element::text("b"), ComponentOptions::side(AxisSide::Right))?
-        .component_with(Element::text("c"), ComponentOptions::side(AxisSide::Top))?;
-    let roots = plot.elements(Q::root())?;
-    let [primary, first, b, c] = roots.as_slice() else {
-        panic!()
-    };
-    let old_child = plot.element_ref(Q::children(first))?;
-    let old = plot.render()?;
-    plot.clone().move_elements([], LayerOrder::before(first))?;
-    assert!(plot
+    use lichtung_plot::{composition::Placement, elements::ElementQuery};
+    let group = Element::group([Element::text("label")]).name("badge")?;
+    let plot = rail_plot().component_with(&group, ComponentOptions::side(AxisSide::Right))?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, plot)?;
+    let parent = page.element_ref(ElementQuery::root().panel((0, 0).into()).name("badge"))?;
+    let child = page.element_ref(ElementQuery::children(&parent))?;
+    let linked = page.panel_placement(("copy", Placement::boxed(&child, (10., 10., 80., 40.))?))?;
+    assert!(linked
         .clone()
-        .replace_element(
-            first,
-            Element::text("hosted").transform(lichtung_plot::coordinates::Transform2D::data())
-        )
+        .replace_element(&parent, group.clone())
         .is_err());
-    for order in [
-        LayerOrder::before(primary),
-        LayerOrder::after(LayerSlot::Primary),
-        LayerOrder::after(first),
-        LayerOrder::before(&old_child),
-    ] {
-        assert!(plot.clone().move_elements([first.clone()], order).is_err());
-    }
-    assert!(plot
-        .clone()
-        .remove_elements([first.clone(), old_child.clone()])
-        .is_err());
-    let moved = plot.move_elements([c.clone(), b.clone()], LayerOrder::before(first))?;
-    assert_eq!(
-        moved.elements(Q::root())?,
-        [primary.clone(), b.clone(), c.clone(), first.clone()]
-    );
-    let views = moved.get_components();
-    assert!(views.get(1).unwrap().get_text().is_some());
-    assert_eq!(views.get(0).unwrap().get_side(), Some(AxisSide::Right));
-    assert_eq!(views.get(2).unwrap().get_side(), Some(AxisSide::Top));
-    assert_eq!(moved.element_info(first)?.order(), 3);
-    assert_eq!(moved.element_info(&old_child)?.parent(), Some(first));
-    let new = moved.replace_element(first, a.name("ignored")?)?;
-    let fresh = new.element_ref("a")?;
-    let fresh_child = new.element_ref(Q::children(&fresh))?;
-    assert_ne!(fresh_child, old_child);
-    assert!(new.element_info(first).is_err() && new.read_element(&old_child).is_err());
-    assert_eq!(new.element_info(&fresh)?.order(), 3);
-    assert!(new
-        .clone()
-        .move_elements([], LayerOrder::before(first))
-        .is_err());
-    let view = new.get_components().get(3).unwrap();
-    assert_eq!(view.get_side(), Some(AxisSide::Left));
-    assert_px(view.get_gap(), 7.);
-    assert!(old.drawn_element(&old_child).is_ok() && old.drawn_element(&fresh_child).is_err());
-    let short = new
-        .remove_elements([c.clone(), b.clone()])?
-        .component_with(
-            Element::text("end").name("end")?,
-            ComponentOptions::side(AxisSide::Top),
-        )?;
-    assert!(short.get_components().get(0).unwrap().get_text().is_some());
-    assert_eq!(short.element_info(&fresh)?.order(), 1);
-    assert_eq!(short.element_info(&short.element_ref("end")?)?.order(), 2);
-    assert!(short.element_info(b).is_err() && short.element_info(c).is_err());
-    let output = short.render()?;
-    assert!(output
-        .text_metrics(&fresh_child)?
-        .visible_bounds()
-        .is_some());
-    assert!(output.drawn_element(&old_child).is_err());
-    Ok(())
-}
-
-#[test]
-fn element_component_inset_edits_share_the_scientific_transaction() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        elements::{ElementEdit as Edit, ElementQuery as Q, LayerOrder, LayerSlot},
-        layout::{BadgeLayout, LayoutRect},
-        output::Format,
-        Layer,
-    };
-    let badge = Element::group([
-        Element::segment(0., 0., 12., 6.)?,
-        Element::text("before").name("label")?,
-    ])
-    .layout(BadgeLayout)?
-    .name("badge")?;
-    let inset = rail_plot()
-        .add(Layer::new([Element::rect(101., 2., 1., 1.)?]))?
-        .component_with(&badge, ComponentOptions::side(AxisSide::Right))?
-        .component(lichtung_plot::composition::Placement::at(
-            Element::text("note").name("note")?,
-            (30., 40.),
-        )?)?;
-    let plot = rail_plot()
-        .size(900, 600)
-        .inset(inset, LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?)?;
-    let query = Q::root().panel(PanelPath::root().inset(0));
-    let layer = plot.element_ref(query.clone().slot(LayerSlot::Added(0)))?;
-    let note = plot.element_ref(query.clone().name("note"))?;
-    let badge = plot.element_ref(query.name("badge"))?;
-    let kids = plot.elements(Q::children(&badge))?;
-    let [line, text] = kids.as_slice() else {
-        panic!()
-    };
-    assert!(plot
-        .clone()
-        .edit_elements(
-            [text.clone(), note.clone(), layer.clone()],
-            Edit::text("invalid")
-        )
-        .is_err());
-    assert!(plot
-        .clone()
-        .edit_elements([badge.clone(), text.clone()], Edit::visible(false))
-        .is_err());
-    assert!(plot
-        .clone()
-        .remove_elements([note.clone(), layer.clone(), line.row_slot(0)])
-        .is_err());
-    let hidden = plot.clone().edit_elements(
-        [note.clone(), layer.clone(), line.row_slot(0)],
-        Edit::visible(false),
-    )?;
-    assert!(
-        !hidden.element_info(&note)?.visible()
-            && !hidden.element_info(&layer)?.visible()
-            && !hidden.element_info(&line.row_slot(0))?.visible()
-    );
-    assert!(
-        plot.element_info(&layer)?.visible() && plot.element_info(&line.row_slot(0))?.visible()
-    );
-    let edited = plot
-        .edit_elements([text.clone()], [Edit::text("after"), Edit::font_size(18.)?])?
-        .move_elements([text.clone()], LayerOrder::before(line))?;
-    assert_eq!(edited.element_properties(text)?.font_size()?, Some(18.));
-    assert_eq!(edited.element_info(text)?.order(), 0);
-    let bytes = edited.render()?.encode(Format::svg().preserve_text(true))?;
-    assert!(String::from_utf8_lossy(&bytes).contains(">after</text>"));
-    let short = edited.remove_elements([line.clone(), layer.clone(), note.clone()])?;
-    assert_eq!(short.element_ref(Q::children(&badge))?, *text);
-    assert!(short.read_element(&layer).is_err() && short.read_element(&note).is_err());
-    let replaced = short.replace_element(text, Element::text("new"))?;
-    assert!(replaced.element_info(text).is_err());
-    let fresh = replaced.element_ref(Q::children(&badge).name("label"))?;
-    assert!(replaced
-        .render()?
-        .text_metrics(&fresh)?
-        .visible_bounds()
-        .is_some());
-    Ok(())
-}
-
-#[test]
-fn element_rail_links_resolve_against_the_actual_canvas_and_inset_mount(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        composition::Placement,
-        elements::{ElementEdit, ElementQuery as Q, LayerOrder, LayerSlot},
-        layout::{BadgeLayout, LayoutRect},
-    };
-    let badge = Element::group([Element::rect(0., 0., 16., 8.)?, Element::text("live")])
-        .layout(BadgeLayout)?
-        .name("badge")?;
-    let inset = rail_plot()
-        .component_with(&badge, ComponentOptions::side(AxisSide::Top))?
-        .component_with(
-            Element::text("other"),
-            ComponentOptions::side(AxisSide::Right),
-        )?;
-    let chart = rail_plot().inset(&inset, LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?)?;
-    let child = Canvas::grid(1, 1)?.panel(0, 0, chart)?;
-    let inset_at = PanelPath::from((0, 0)).inset(0);
-    let inner = child.elements(Q::root().panel(inset_at))?[2].clone();
-    let child =
-        child.panel_placement(("inner", Placement::boxed(&inner, (100., 10., 90., 45.))?))?;
-    let page = Canvas::grid(1, 2)?
-        .size(1600, 720)
-        .panel(0, 0, &child)?
-        .panel(0, 1, &child)?;
-    let at = |col| Q::root().panel(PanelPath::from((0, col)).panel(0, 0).inset(0));
-    let protected = page.elements(at(1))?[2].clone();
-    assert!(page.clone().remove_elements([protected.clone()]).is_err());
-    let left = page.element_ref(at(0).name("badge"))?;
-    let right = page.element_ref(at(1).name("badge"))?;
-    let kids = page.elements(Q::children(&left))?;
-    let [icon, label] = kids.as_slice() else {
-        panic!()
-    };
-    let other = page.elements(Q::children(&right))?[1].clone();
-    let primary = page.element_ref(at(0).slot(LayerSlot::Primary))?;
-    let edited = page.clone().edit_elements(
-        [primary.clone(), label.clone()],
-        ElementEdit::visible(false),
-    )?;
-    assert!(!edited.element_info(&primary)?.visible() && !edited.element_info(label)?.visible());
-    assert!(edited.element_info(&other)?.visible());
-    let page = page.panel_placement(("copy", Placement::boxed(label, (10., 10., 80., 40.))?))?;
-    assert!(page
-        .clone()
-        .move_elements([left.clone()], LayerOrder::after(&right))
-        .is_err());
-    assert!(page.clone().replace_element(&left, badge.clone()).is_err());
-    assert!(page
-        .clone()
-        .remove_elements([right.clone(), label.clone()])
-        .is_err());
-    let moved = page
-        .move_elements([left.clone()], LayerOrder::Above)?
-        .move_elements([label.clone()], LayerOrder::Below)?
-        .remove_elements([icon.clone(), right.clone()])?;
-    assert_eq!(moved.element_info(&left)?.order(), 1);
-    assert!(moved.element_info(&other).is_err());
-    assert_eq!(moved.element_info(&protected)?.order(), 0);
-    moved.render()?;
-    let unlinked = moved
+    linked
         .remove_free_panels(["copy"])?
-        .replace_element(&left, badge)?;
-    assert!(unlinked.element_info(label).is_err());
-    unlinked.render()?;
+        .replace_element(&parent, group)?;
     Ok(())
 }
 

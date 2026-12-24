@@ -45,6 +45,7 @@ def main(directory: Path) -> None:
         .x_label("Ratio (logarithmic scale)")
         .y_label("Outcome")
     )
+    # Black outlines mark manually selected example cells, not a statistical flag.
     cells = (
         heatmap(grid=[[0.1, 0.6, -0.2], [-0.4, 0.3, 0.8]])
         .x_labels(["Start", "Week 1", "Week 2"])
@@ -63,7 +64,8 @@ def main(directory: Path) -> None:
         .size(1280, 960)
         .title("Scientific views from native snapshots")
         .caption(
-            "Synthetic values; supplied bounds are illustrative, not inferential results."
+            "Synthetic values; supplied bounds are illustrative, not inferential results; "
+            "heatmap black outlines mark manually selected cells."
         )
         .panel(0, 0, trends)
         .panel(0, 1, summaries)

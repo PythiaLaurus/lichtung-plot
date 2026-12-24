@@ -1,6 +1,7 @@
 //! Frozen outputs publish through the renderer without retaining Python owners.
 
 mod accessibility;
+mod audit;
 pub(crate) mod document;
 pub(crate) mod page;
 pub(crate) mod pixels;
@@ -89,13 +90,7 @@ impl PyPhysicalSize {
 
     #[getter]
     fn unit(&self) -> &'static str {
-        use lichtung_plot::layout::SizeUnit;
-        match self.native.unit() {
-            SizeUnit::Inch => "in",
-            SizeUnit::Centimeter => "cm",
-            SizeUnit::Millimeter => "mm",
-            SizeUnit::Point => "pt",
-        }
+        size_unit_name(self.native.unit())
     }
 }
 
@@ -147,6 +142,23 @@ impl PyOutput {
             .detach(|| output.publication_page())
             .map_err(crate::native_error)?;
         Ok(page::PyPublicationPage::from_native(&page))
+    }
+
+    /// Check the frozen page at the target width, sampling at 300 DPI by default.
+    #[pyo3(signature = (spec, *, cancel = None))]
+    fn publication_report(
+        &self,
+        py: Python<'_>,
+        spec: &audit::PyPublicationSpec,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<audit::PyPublicationReport> {
+        let output = self.native.clone();
+        let native_spec = spec.native;
+        let options = operation::options(cancel);
+        let report = py
+            .detach(|| output.publication_report_with_operation(native_spec, &options))
+            .map_err(crate::native_error)?;
+        Ok(audit::PyPublicationReport(report))
     }
 
     /// Save a single PGF picture.
@@ -568,7 +580,18 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPhysicalSize>()?;
     module.add_class::<PyOutput>()?;
     accessibility::register(module)?;
+    audit::register(module)?;
     page::register(module)?;
     module.add_class::<region::PyExportRegion>()?;
     pixels::register(module)
+}
+
+pub(crate) fn size_unit_name(unit: lichtung_plot::layout::SizeUnit) -> &'static str {
+    use lichtung_plot::layout::SizeUnit;
+    match unit {
+        SizeUnit::Inch => "in",
+        SizeUnit::Centimeter => "cm",
+        SizeUnit::Millimeter => "mm",
+        SizeUnit::Point => "pt",
+    }
 }

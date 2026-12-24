@@ -241,21 +241,52 @@ not substitute JavaScript arithmetic for the exact renderer rounding contract.
 
 ### Common Unit And Factor Content
 
-NumericUnit never infers a conversion from its text. PerLabel SI combines the
+The [scientific measurement](10_SCIENTIFIC_UNITS.md) determines the value
+and effective unit before formatting. NumericUnit never infers a conversion from its text. PerLabel SI combines the
 selected symbol and unit after the configured separator (`1 km`); other units
 follow the complete prefix/number/suffix text. Without a unit request, selected
-prefixes remain ordinary per-label affixes. Shared requires equal resolved factors
+prefixes remain ordinary per-label affixes. For built-in major tick formatting
+with a nonempty PerLabel unit, keep each quantity together by default during
+locator selection and placement. Respect explicit wrapping, mandatory line
+breaks in authored text, custom formatter output and exact
+labels. Shared requires equal resolved factors
 and affixes throughout the complete set, removes those repeated selected affixes
 and retains one required explanation. Literal outer prefix/suffix and automatic
 rate/currency presentation remain independent.
 
-A common decimal power uses deterministic superscript exponent text (`×10⁶`,
-`×10⁻⁶`), retaining its arbitrary-size mathematical exponent in metadata. Shared
-SI with a supplied unit uses the combined prefixed unit, e.g. `km`; other factors
-use the selected compact affixes or explicit divisor text followed by the unit.
-An empty unit requests factor-only content. Separators are not prepended to an
-otherwise empty explanation. Configured authored Text replaces generated source
-in the same slot; style/layout edits retain that one content slot.
+For a measured axis, append the effective unit's canonical Unicode text
+to an inferred title, including a level's required reference. Integer unit
+exponents other than one render as structured `TextRun::Superscript` runs
+(using U+2212 minus and ASCII digits) with the canonical Unicode spelling
+retained as `alt_text`, so rendered labels do not depend on precomposed
+Unicode superscript glyphs (`U+2070`–`U+207B`); exponent-free units remain
+plain literal `Text`. Preserve authored titles verbatim. Omit the automatic
+unit when every visible major tick owner declares a nonempty PerLabel or
+Shared unit. Exact tick text bypasses that policy. Hidden labels, hidden
+explanations and factor-only units cannot supply a missing unit. Decide this
+from the effective tick policies without evaluating numeric functions.
+
+Keep automatically inferred unit text separate from display factors.
+For 1000 m², SI and compact labels can read `1.0k` and `1.0K` under
+`Area (m²)`. An empty Shared SI unit can explain the same factor as
+`×10³`. Only a scientific target conversion can turn 10⁶ m² into 1 km².
+Explicit NumericUnit text still follows the literal composition rules above.
+
+For a fraction of 0.125, `.1%` displays `12.5%` at coordinate 0.125.
+A physical target of `%` instead places the observation at 12.5 and
+the default formatter displays `12.5` under a title such as `Share (%)`.
+An explicitly selected `.1%` still applies its factor of 100 to that
+effective operand and displays `1250.0%`.
+
+A common decimal power renders deterministic superscript runs (`TextRun::Superscript`
+with U+2212 minus and ASCII digits) and retains the canonical Unicode spelling
+(`×10⁶`, `×10⁻⁶`) as its `alt_text` alongside its arbitrary-size mathematical
+exponent in metadata. Shared SI with a supplied unit uses the combined prefixed
+unit, e.g. `km`; other factors use the selected compact affixes or explicit
+divisor text followed by the unit. An empty unit requests factor-only content.
+Separators are not prepended to an otherwise empty explanation. Configured
+authored Text replaces generated source in the same slot; style/layout edits
+retain that one content slot.
 
 An explanation can contain runs, scripts and native formulas. For a reached
 callback result, apply its replacement to the common block before admitting
@@ -456,7 +487,7 @@ presentation error; real arithmetic/certification/allocation failure is fatal.
 | Owner set | Membership |
 | --- | --- |
 | Generated axis candidate | Every selected position in that complete current-domain source, with exponent identity for Log10 |
-| Continuous guide | Final domain lo/interior-center/hi, one constant or all bin boundaries; not missing key or stop samples |
+| Continuous guide | Explicit positions or exact count, otherwise final lo/interior-center/hi, one constant or bin boundaries. Automatic numeric labels can include extra projected candidates. Missing keys and stop samples are excluded. |
 | Heatmap Values | Every finite Some active prepared cell, with every occurrence; no saturation/window/narrow-cell filtering |
 | Coefficient labels | Every available point-only estimate in panel, including outside exact x window; not bounds/reference/unavailable/significance |
 | Waterfall totals | Base/ordered cumulative terminal eligible in closed effective x/y window, with separate named occurrences |
@@ -478,10 +509,58 @@ unstable; source-order-sensitive keys need explicit stable tie order.
 ### Consumer Defaults
 
 Omission uses private profiles of the same engine, not NumericFormat::default
-everywhere. Default axes/Matrix cells/continuous numbers use Automatic magnitude
-grammar. Heatmap Values consumes its supplied format; point-only Coefficient
-requires the supplied format. Waterfall omission is Fractional(3)/Preserve/Keep.
-Explicit NumericFormat::default remains Fractional(2)/Preserve/Keep.
+everywhere. Generated automatic axis ticks with at least two distinct Binary64
+positions use the step-aligned grid profile below. Other omitted consumers
+(Matrix cells, continuous guides, annotations and probes), symbolic
+PowerOfTen/Multiplicative axis sources and fallback sources use Automatic
+magnitude grammar. Heatmap Values consumes its supplied format; point-only
+Coefficient requires the supplied format. Waterfall omission is
+Fractional(3)/Preserve/Keep. Explicit NumericFormat::default remains
+Fractional(2)/Preserve/Keep.
+
+#### Automatic Axis Grid Precision
+
+For a complete current-domain automatic axis source whose operands are all
+Binary64, choose one common decimal grid quantum from the whole group instead of
+from each value's magnitude. Let the step be the least positive adjacent
+difference of the distinct positions. Select the largest power of ten `10^q`
+for which the step aligns within the group magnitude's binary64 representation
+tolerance and each nonzero position aligns to a nonzero integer multiple using
+tolerance based on that position's own magnitude; both tolerances are at most
+`1e-5` of the quantum, the step coefficient is bounded by `1e12`, and the
+result uses at most 20 fractional digits. This keeps true nonzero grid positions
+from rounding to zero, including nonuniform explicit positions, and prevents
+binary rounding noise from exposing extra decimal tails. If no such quantum
+exists (for example a nondecimal step, a singleton, a symbolic power/geometric
+source, or an unrepresentable precision), keep the existing per-value omitted
+profile/retry.
+
+Choose one branch from the group's maximum `abs(v)`, normalizing signed zero to
+`0`, and format every member with that branch:
+
+| Group max abs, in order | Conversion / trim |
+| --- | --- |
+| >=1e12 or <0.01 | Scientific fractional `max(2, max_decade-q)` (at most 20), keep mantissa zeros; zero is `0` |
+| >=1000000 | Exact decimal scale by `10^-6` in one quantization, Fixed Fractional(`max(0,6-q)`, at most 20); trim and append M |
+| >=10000 | Exact decimal scale by `10^-3` in one quantization, Fixed Fractional(`max(0,3-q)`, at most 20); trim and append k |
+| Otherwise | Fixed Fractional(`max(0,-q)`, at most 20); trim |
+
+Compact M/k scaling uses the exact decimal shift (`decimal_scale`), never a
+binary64 division that could merge nearby representable positions before
+rounding. The whole group shares one notation, suffix and precision, including
+across 1, zero, negative signs, affine offsets, unit conversion results, compact
+k/M thresholds and scientific magnitude thresholds. Equidistant grid positions
+therefore stay equally spaced on screen and do not manufacture a false step.
+For example step 0.25 from 1 through 2 renders `1, 1.25, 1.5, 1.75, 2`;
+a compact k grid renders `12k, 12.25k, 12.5k`; crossing the M threshold
+renders `0.9M, 1M`. Nearby representable positions whose compact-scaled values
+would merge under a binary64 quotient fall back to the per-value omitted retry,
+which retains exact decimal rounding and increases scientific precision until
+all distinct positions remain distinct. Major, minor and fallback omitted tick
+paths share this grid/retry selection. An explicit NumericFormat (including
+rounding, precision, locale and affixes) bypasses this omitted profile unchanged.
+
+#### Automatic Magnitude Grammar
 
 Automatic normalizes actual signed zero and chooses by **unrounded abs(v)**:
 
@@ -558,6 +637,31 @@ integer days or Unix nanoseconds, never rounded screen coordinates or a
 machine-local clock. Formatting cannot move fixed positions. Automatic density
 may depend on label size. An empty set has no note.
 
+Calendar locators enumerate aligned local clock readings and return distinct
+instants in ascending UTC order within the closed nanosecond window. Count
+only retained positions against the 4096 limit. Exceeding it is an error.
+Neither a skipped date nor an off-window occurrence may truncate the set.
+Automatic calendar candidates use the same defaults. Keep actual zone,
+offset and fold on captured instants. The options below belong to the
+locator; full recipes retain them, style recipes leave them alone.
+
+- `ambiguous` (`CalendarAmbiguous`): `both` by default; `earlier` or `later`
+  selects the corresponding occurrence before window clipping. `error`
+  rejects a repeated reading if either occurrence would be in view.
+- `nonexistent` (`CalendarNonexistent`): `skip` by default for second, minute
+  and hour. Day and coarser units default to `next_valid`, which takes the
+  first real instant after the gap on that same local date. A missing date
+  contributes nothing. Shifted and aligned ticks at the same instant count
+  once. `error` rejects a missing reading when the transition into valid
+  time is in view. These choices never change source timestamp resolution.
+
+Weekly ticks start on the Monday of the opening local week by default.
+An optional `week_anchor` (Rust `Date`, Python `datetime.date`, canonical
+Gregorian date string in recipes) fixes weekday and phase: use every local
+date `anchor + k × 7 × step` days for any signed integer `k`. Clip only after
+resolving the actual instants. Reject `week_anchor` on other locators and
+units. Date axes use the same schedule directly in Gregorian days.
+
 Select one `TimeGranularity` for the set: `Year`, `Month`, `Day`, `Hour`,
 `Minute`, `Second` or `Subsecond` (lowercase keys in Python and recipes).
 The calendar unit sets a minimum precision, with Quarter mapped to Month and
@@ -623,6 +727,21 @@ in `crates/lichtung-plot/src/kind.rs`. Each replaces that axis's whole instructi
 gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
+
+Axis `Log` and `SymLog` require a finite base `b > 1`. The forward
+transform must increase in raw data order. For positive data, `Log` uses
+`log_b(x)` with inverse `b^u`. Exact base 10 retains the `Log10` policy.
+Visual reversal changes projected direction only. Keep the raw domain,
+generated powers, minor subdivisions and exact ticks in increasing data
+order; invert the reversal when mapping page positions back to data.
+Reject bases below one explicitly, without substituting their reciprocals.
+
+Axis `SymLog` uses finite positive `h = linthresh` and `linscale`. Its
+join magnitude is `a = linscale / (1 - 1/b)`. Use `x * (a/h)` inside
+`[-h,h]`, and `sign(x) * (a + log_b(abs(x)/h))` outside. The inverse
+uses `u * (h/a)` for `abs(u) <= a` and `sign(u) * h * b^(abs(u)-a)`
+elsewhere. [Color normalization](03_THEME_SYSTEM.md) defines its own
+join magnitude and allows decreasing scalar logs for ordinary `Log`.
 
 An independent categorical Canvas axis uses supplied category ticks even
 with explicit `TickGeneration::automatic()`. Before replacing a slot, reject
@@ -716,16 +835,17 @@ range broadening retains its separate seed5 and 5% margin grammar; real zero
 baselines and explicit windows retain their semantics. None of these range
 policies is a generated-count control.
 
-The complete default locator on an unanchored automatic continuous domain
-(including a parent-shared automatic domain) admits ticks only within the
-actual axis's geometric corner clearance. At each end with a visible
-perpendicular frame side and visible tick stroke, the tick center must be at
-least one tick length plus half the frame stroke width and half the tick
-stroke width from that frame side. Round the complete required distance up to
-CSS quanta; use the same projected, nearest-even quantum position as the
-eventual tick. Only a present perpendicular side imposes this restriction;
-an absent or fully transparent frame/tick does not. Matrix uses its actual
-cell frame. The display domain and mark coordinates remain unchanged.
+Automatic and Target locators on an unanchored continuous numeric axis
+(including parent-shared domains, explicit limits, and configurations with an
+explicit maximum cap) admit ticks only within the actual axis's geometric
+corner clearance. At each end with a visible perpendicular frame side and
+visible tick stroke, the tick center must be at least one tick length plus half
+the frame stroke width and half the tick stroke width from that frame side.
+Round the complete required distance up to CSS quanta; use the same projected,
+nearest-even quantum position as the eventual tick. Only a present perpendicular
+side imposes this restriction; an absent or fully transparent frame/tick does
+not. Matrix uses its actual cell frame. The display domain, explicit windows,
+and mark projections remain unchanged.
 
 On transformed continuous axes the scale's default locator supplies candidates
 in the original data domain. Preserve the raw and scaled limits separately.
@@ -734,17 +854,18 @@ the corresponding scientific operands and any original callback indices.
 Break endpoints remain eligible. Corner distances use the actual transformed
 and segmented projection, including reversal.
 
-For each ordinary automatic source, retain every eligible position before
-numeric operands, formatting, label measurement, or grid construction. The
-step candidates still depend on the display span. A source with no eligible
-positions locally misses; the terminal singleton first tries the original
-domain midpoint, then the center of the eligible physical interval rounded to
-a representable, actually eligible position. An impossible corner/label fit
-is a contextual fit failure. Adjacent binary64 endpoints without a
-representable interior retain their existing endpoint source. Configured
-windows, real anchored baselines, every nondefault locator or explicit cap,
-and categorical/exact ticks retain their original membership rules, including
-legal endpoint ticks.
+For each eligible automatic or target source, retain every corner-eligible
+position before numeric operands, formatting, label measurement, or grid
+construction, without exceeding any configured maximum cap. The step candidates
+still depend on the display span. A source with no eligible positions locally
+misses; the terminal singleton first tries the original domain midpoint, then
+the center of the eligible physical interval rounded to a representable,
+actually eligible position. An impossible corner/label fit is a contextual fit
+failure. Adjacent binary64 endpoints without a representable interior retain
+their existing endpoint source. Real anchored baselines, exact ticks,
+ExactCount/singleton, explicit interval/multiplicative lattices, position
+callbacks, calendar/temporal locators, and categorical axes retain their
+original membership rules, including legal endpoint ticks.
 
 Forest Automatic intersects integral sources with[-323,308]. With>=2 integrals,
 try full list first, then evenly indexed subsets in descending size up to measured

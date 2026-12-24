@@ -2,11 +2,13 @@
 //! Reading and extracting declarations never prepares a rendered scene.
 
 mod address;
+pub(crate) mod bar_controls;
 mod bindings;
 pub(crate) mod boxes;
 pub(crate) mod capture;
 pub(crate) mod codec;
 pub(crate) mod collection;
+mod columns;
 mod composition;
 pub(crate) mod declaration;
 mod definitions;
@@ -17,6 +19,7 @@ mod frame;
 mod graph;
 pub(crate) mod guide;
 pub(crate) mod keys;
+mod measurements;
 mod occurrences;
 pub(crate) mod panel;
 pub(crate) mod panel_codec;
@@ -33,6 +36,7 @@ mod template;
 pub(crate) mod text;
 pub(crate) mod theme;
 pub(crate) mod tracks;
+pub(crate) mod units;
 
 use std::path::{Path, PathBuf};
 
@@ -43,7 +47,9 @@ pub use bindings::{
 pub use composition::RecipeDocument;
 pub use declaration::{BindingRequirement, BindingValueType};
 pub use figure::RecipeFigure;
-pub use run::{LayoutTarget, OutputDeclaration, RunAction, RunOptions, RunResult};
+pub use run::{
+    LayoutTarget, OutputDeclaration, PublicationOccurrence, RunAction, RunOptions, RunResult,
+};
 pub use source::{BindingSource, BindingSourceInput};
 pub use style::StyleSource;
 
@@ -58,7 +64,7 @@ use codec::{invalid, Codec, TryEncode};
 
 /// Initial stable recipe grammar version. Compatible declaration additions
 /// do not depend on the package's patch version.
-pub const RECIPE_VERSION: &str = "0.6.0";
+pub const RECIPE_VERSION: &str = "0.7.0";
 
 // toml_edit 0.25's RecursionGuard counts only open arrays and inline
 // tables. Section headers, dotted keys and scalar values cost no levels.

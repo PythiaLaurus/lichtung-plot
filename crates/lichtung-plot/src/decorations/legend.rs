@@ -28,6 +28,7 @@ use crate::Error;
 pub(crate) mod alpha;
 pub(crate) mod build;
 mod continuous;
+pub(crate) use continuous::ColorbarStyle;
 pub(crate) mod discrete;
 mod glyph;
 use glyph::{BuildCall, Glyph, KeyAddress};
@@ -210,9 +211,14 @@ impl LegendCall {
 pub(crate) struct LegendDrawPlan {
     pub(crate) calls: Vec<LegendCall>,
     bounds: LegendBox,
+    allocation_top: f64,
 }
 
 impl LegendDrawPlan {
+    pub(crate) const fn allocation_top(&self) -> f64 {
+        self.allocation_top
+    }
+
     pub(crate) fn report_node(
         &self,
         owner: &crate::layout::PanelPath,
@@ -407,8 +413,10 @@ fn optional_fill_style_eq(left: Option<&FillStyle>, right: Option<&FillStyle>) -
     match (left, right) {
         (Some(left), Some(right)) => {
             left.color == right.color
+                && left.hatch == right.hatch
                 && left.stroke == right.stroke
                 && left.stroke_width.to_bits() == right.stroke_width.to_bits()
+                && left.stroke_inside == right.stroke_inside
         }
         (None, None) => true,
         _ => false,
@@ -436,14 +444,18 @@ impl GuidePlacement {
 pub(crate) struct LegendMetrics {
     /// Effective font size (px).
     pub font_size: f64,
-    /// Handle (marker) width (px).
+    /// Handle (marker/fill/image) width (px).
     pub handle_w: f64,
+    /// Line-segment handle width (px), twice the general key width.
+    pub line_handle_w: f64,
     /// Handle-to-text gap (px).
     pub handle_text: f64,
     pub outside_gap: f64,
     pub shared_gap: f64,
     pub column_gap: f64,
     pub row_gap: f64,
+    pub section_gap: f64,
+    colorbar: ColorbarStyle,
     pub minimum: f64,
     pub preferred: f64,
     pub frame: Option<LegendFrameMetrics>,
@@ -469,6 +481,9 @@ impl LegendFrameMetrics {
 }
 
 impl LegendMetrics {
+    pub(crate) fn heatmap_fraction(&self) -> Option<f64> {
+        self.source.get_gradient_lengths().get_heatmap_fraction()
+    }
     /// Complete role-local metrics do not depend on the outer root dimensions.
     pub(crate) fn from_theme(
         theme: &crate::theme::ResolvedTheme,
@@ -487,7 +502,8 @@ impl LegendMetrics {
         let s = |value: &ExactLength| value.pixels_rounded(NearestEven);
         let font_size = label_size;
         let handle_w = s(&exact.key_width)?;
-        if handle_w <= 0.0 {
+        let line_handle_w = s(&exact.key_width.times(2))?;
+        if handle_w <= 0.0 || line_handle_w <= 0.0 {
             return Err(Error::Render(
                 "guide key width collapses in CSS quanta".into(),
             ));
@@ -525,11 +541,14 @@ impl LegendMetrics {
         Ok(Self {
             font_size,
             handle_w,
+            line_handle_w,
             handle_text,
             outside_gap: s(&exact.outside_gap)?,
             shared_gap: s(&exact.shared_gap)?,
             column_gap: s(&exact.column_gap)?,
             row_gap: s(&exact.row_gap)?,
+            section_gap: s(&exact.section_gap)?,
+            colorbar: ColorbarStyle::new(theme, label_size)?,
             minimum: exact.minimum.pixels_rounded(Ceil)?,
             preferred: s(&exact.preferred)?,
             frame,
@@ -554,7 +573,8 @@ impl LegendMetrics {
         exact.key_label_gap = ExactLength::pixels(0.0)?;
         exact.radius = None;
         let handle_w = exact.key_width.pixels_rounded(NearestEven)?;
-        if handle_w <= 0.0 {
+        let line_handle_w = exact.key_width.times(2).pixels_rounded(NearestEven)?;
+        if handle_w <= 0.0 || line_handle_w <= 0.0 {
             return Err(Error::Render(
                 "guide key width collapses in CSS quanta".into(),
             ));
@@ -562,11 +582,14 @@ impl LegendMetrics {
         Ok(Self {
             font_size: label_size,
             handle_w,
+            line_handle_w,
             handle_text: 0.0,
             outside_gap: 0.0,
             shared_gap: 0.0,
             column_gap: 0.0,
             row_gap: 0.0,
+            section_gap: 0.0,
+            colorbar: ColorbarStyle::new(theme, label_size)?,
             minimum: 0.0,
             preferred: 0.0,
             frame: None,
@@ -702,6 +725,8 @@ struct LegendLayout {
 struct SectionLayout {
     title: Option<TextBlock>,
     title_baseline: i64,
+    title_x: i64,
+    body_x: i64,
     top: i64,
     width: i64,
     height: i64,
@@ -745,6 +770,7 @@ pub(crate) struct GuideWidths {
 #[derive(Debug)]
 struct LegendSlot {
     key: [i64; 2],
+    key_offset: i64,
     label: [i64; 2],
     block: TextBlock,
     width: i64,
@@ -950,6 +976,55 @@ impl Legend {
         )
     }
 
+    /// Only a single vertical colorbar can be aligned to a native cell array.
+    pub(crate) fn heatmap_ramp(&self) -> crate::Result<Option<PixelRect>> {
+        let [section] = self.layout.sections.as_slice() else {
+            return Ok(None);
+        };
+        let Some(color) = section.color.as_ref().filter(|c| !c.horizontal) else {
+            return Ok(None);
+        };
+        let (_, top) = self.box_at(0., 0.)?.anchor();
+        let y = top - measurement::pixels(section.body_top);
+        let bar = color.gradient;
+        Ok(Some(PixelRect::new(bar.x0, bar.x1, y + bar.y0, y + bar.y1)))
+    }
+
+    /// Natural cell tracks coexist with the ramp, while its end labels,
+    /// title and missing key need space outside those tracks.
+    pub(crate) fn height_for_body(
+        &self,
+        kind: crate::plots::PlotKind,
+        natural: f64,
+    ) -> crate::Result<f64> {
+        let height = self.allocation_height();
+        if kind == crate::plots::PlotKind::Heatmap && self.metrics.heatmap_fraction().is_some() {
+            if let Some(ramp) = self.heatmap_ramp()? {
+                return Ok(height + (natural - ramp.height()).max(0.));
+            }
+        }
+        Ok(height.max(natural))
+    }
+
+    pub(crate) fn with_ramp_length(
+        &self,
+        height: f64,
+        length: f64,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        scope: &crate::layout::fit::FitScope,
+    ) -> Result<Self, crate::layout::fit::PlanError> {
+        crate::layout::fit::measured(measurement::measure_uncached(
+            self.descriptor.clone(),
+            (measurement::pixels(self.available_width), Some(height)),
+            self.placement,
+            false,
+            theme,
+            &mut false,
+            scope,
+            Some(length),
+        ))
+    }
+
     /// Original outer-width measurement capacity, in 1/1024 CSS pixels.
     pub(crate) const fn available_width(&self) -> i64 {
         self.available_width
@@ -970,43 +1045,7 @@ impl Legend {
         if let Some(height) = self.available_height {
             round.observe_number(measurement::pixels(height))?;
         }
-        for metric in [
-            self.metrics.font_size,
-            self.metrics.handle_w,
-            self.metrics.handle_text,
-            self.metrics.outside_gap,
-            self.metrics.shared_gap,
-            self.metrics.column_gap,
-            self.metrics.row_gap,
-        ] {
-            round.observe_number(metric)?;
-        }
-
-        for inset in [
-            &self.metrics.exact.padding,
-            &self.metrics.exact.outside_inset,
-        ] {
-            for edge in [&inset.left, &inset.right, &inset.bottom, &inset.top] {
-                round.observe_number(LegendMetrics::position(edge)?)?;
-            }
-        }
-        round.observe_count(usize::from(self.metrics.frame.is_some()))?;
-        if let Some(frame) = &self.metrics.frame {
-            round.observe_number(frame.radius)?;
-            for paint in [Some(frame.fill), frame.outline.map(|(paint, _)| paint)]
-                .into_iter()
-                .flatten()
-            {
-                for channel in [paint.red(), paint.green(), paint.blue()] {
-                    round.observe_count(usize::from(channel))?;
-                }
-                round.observe_number(paint.get_alpha())?;
-            }
-            round.observe_count(usize::from(frame.outline.is_some()))?;
-            if let Some((_, width)) = frame.outline {
-                round.observe_number(f64::from(width))?;
-            }
-        }
+        self.observe_chrome(round)?;
         for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
             crate::operation::check()?;
             round.observe_count(layout.columns)?;
@@ -1017,6 +1056,8 @@ impl Legend {
                 layout.width,
                 layout.height,
                 layout.title_baseline,
+                layout.title_x,
+                layout.body_x,
             ]
             .into_iter()
             .chain(layout.capacity)
@@ -1062,6 +1103,52 @@ impl Legend {
         }
         Ok(())
     }
+    fn observe_chrome(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<(), Error> {
+        for metric in [
+            self.metrics.font_size,
+            self.metrics.handle_w,
+            self.metrics.line_handle_w,
+            self.metrics.handle_text,
+            self.metrics.outside_gap,
+            self.metrics.shared_gap,
+            self.metrics.column_gap,
+            self.metrics.row_gap,
+            self.metrics.section_gap,
+        ] {
+            round.observe_number(metric)?;
+        }
+
+        for inset in [
+            &self.metrics.exact.padding,
+            &self.metrics.exact.outside_inset,
+        ] {
+            for edge in [&inset.left, &inset.right, &inset.bottom, &inset.top] {
+                round.observe_number(LegendMetrics::position(edge)?)?;
+            }
+        }
+        round.observe_count(usize::from(self.metrics.frame.is_some()))?;
+        if let Some(frame) = &self.metrics.frame {
+            round.observe_number(frame.radius)?;
+            for paint in [Some(frame.fill), frame.outline.map(|(paint, _)| paint)]
+                .into_iter()
+                .flatten()
+            {
+                for channel in [paint.red(), paint.green(), paint.blue()] {
+                    round.observe_count(usize::from(channel))?;
+                }
+                round.observe_number(paint.get_alpha())?;
+            }
+            round.observe_count(usize::from(frame.outline.is_some()))?;
+            if let Some((_, width)) = frame.outline {
+                round.observe_number(f64::from(width))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Width of the entire assigned guide including placement margins.
     pub(crate) fn allocation_width(&self) -> f64 {
         measurement::pixels(self.layout.width)
@@ -1163,6 +1250,16 @@ impl Legend {
         let mut count = usize::try_from(fixed).map_err(|_| overflow())?;
         for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
             crate::operation::check()?;
+            // Empty-sample frames are legend decorations, independent of
+            // the original mapped glyph and its source counts.
+            if let discrete::GuideSectionIdentity::Alpha(id) = &section.identity {
+                for entry in section.entries() {
+                    crate::operation::check()?;
+                    if entry.key.transparent_sample(id.target).is_some() {
+                        count = count.checked_add(1).ok_or_else(overflow)?;
+                    }
+                }
+            }
             let explanation =
                 layout.symbol_explanation.is_some() || layout.hidden_explanation(section).is_some();
             let color = layout
@@ -1183,7 +1280,17 @@ impl Legend {
             Ok(())
         })?;
         debug_assert_eq!(calls.len(), count);
-        Ok(LegendDrawPlan { calls, bounds })
+        let allocation_top = self
+            .metrics
+            .exact
+            .outside_inset
+            .top
+            .after_pixels(bounds.top)?;
+        Ok(LegendDrawPlan {
+            calls,
+            bounds,
+            allocation_top,
+        })
     }
 
     fn visit_calls(
@@ -1218,7 +1325,7 @@ impl Legend {
                 let (title_offset, title_anchor) = label_anchor(title)?;
                 let title_placement = crate::layout::text::placement::resolve(
                     PlannedTextPlacement::baseline(
-                        translate([title_offset, layout.title_baseline]),
+                        translate([layout.title_x + title_offset, layout.title_baseline]),
                         title_anchor,
                         0.0,
                     ),
@@ -1234,18 +1341,21 @@ impl Legend {
                     },
                 ))?;
             }
-            self.visit_section_entries(ordinal, section, layout, (x, y), &mut emit)?;
+            let body_x = x + measurement::pixels(layout.body_x);
+            self.visit_section_entries(ordinal, section, layout, (body_x, y), &mut emit)?;
             if let (discrete::GuideSectionBody::Symbol(key), Some(position)) =
                 (&section.body, layout.symbol)
             {
-                key.visit_calls(m, translate(position), Some((ordinal, 0)), &mut emit)?;
+                let mut center = translate(position);
+                center.x += measurement::pixels(layout.body_x);
+                key.visit_calls(m, center, Some((ordinal, 0)), &mut emit)?;
             }
             let body_y = y - measurement::pixels(layout.body_top);
             if let Some(strip) = &layout.swatches {
-                strip.visit_calls(ordinal, x, body_y, &mut emit)?;
+                strip.visit_calls(ordinal, body_x, body_y, &mut emit)?;
             }
             if let Some(color) = &layout.color {
-                color.visit_calls(ordinal, x, body_y, &mut emit)?;
+                color.visit_calls(ordinal, body_x, body_y, &mut emit)?;
             }
             if let Some(explanation) = &layout.symbol_explanation {
                 let mut text = explanation.clone();
@@ -1286,9 +1396,15 @@ impl Legend {
                 ) => Some((ordinal, member.ordinal as usize)),
                 _ => None,
             };
+            let center = translate(slot.key);
             entry
                 .key
-                .visit_calls(&self.metrics, translate(slot.key), authored, &mut *emit)?;
+                .visit_calls(&self.metrics, center, authored, &mut *emit)?;
+            if let discrete::GuideSectionIdentity::Alpha(id) = &section.identity {
+                if let Some(color) = entry.key.transparent_sample(id.target) {
+                    emit(ResolvedGuideKey::sample_frame(color, &self.metrics, center))?;
+                }
+            }
             let label = slot.block.plan();
             let (offset, anchor) = label_anchor(label)?;
             let anchor_x = slot.label[0]

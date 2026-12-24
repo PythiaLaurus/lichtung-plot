@@ -69,11 +69,16 @@ fn diagonal_results(
         let display = crate::data::source::collect_source(curve.weighted_values().map(Ok))?;
         DensityResult::from_curve(
             DensityValues {
+                cumulative: None,
+                measure: density.units.measure.as_ref(),
                 name: variable.values.name(),
+                density_name: "density",
                 grid: &density.positions,
                 densities: &curve.values,
-                bandwidth: group.bandwidths[sample_column].expect("active Matrix diagonal"),
-                denominator: group.alphas.len(),
+                bandwidth: Some(group.bandwidths[sample_column].expect("active Matrix diagonal")),
+                kernel: Some(chart.density_kernel_spec().clone()),
+                weight_sum: None,
+                denominator: Some(group.alphas.len()),
                 display: Some(DensityDisplay {
                     values: &display,
                     divisor: None,
@@ -84,7 +89,7 @@ fn diagonal_results(
             chart,
             owner,
             &group.identity,
-            &members,
+            crate::plots::density::result::DensityMembers::Group(&members),
         )
     }))
 }
@@ -115,12 +120,23 @@ fn prepare_result(
     selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
     let variables = chart.matrix_variables().expect("actual matrix variables");
-    let variable = &variables
-        .get_at(column)
-        .expect("actual diagonal variable")
-        .values;
+    let entry = variables.get_at(column).expect("actual diagonal variable");
+    let target = chart.resolve_matrix_display(entry)?;
+    let units = crate::plots::kde_units::KdeUnits::new(
+        chart.matrix_source(entry),
+        target.as_ref(),
+        chart.matrix_equivalency(&entry.key),
+        true,
+    )?;
+    let variable = &entry.values;
     let name = variable.name();
-    let (groups, _) = super::build_groups(chart, &[Some(variable)], data, None, |_| true)?;
+    let channels = super::observed_groups(chart, data)?;
+    let index =
+        crate::data::group_key::resolve_group(chart, owner, &channels.identities, selected)?;
+    let (mut groups, _) =
+        super::build_groups(chart, &[Some(variable)], data, channels, None, |_| {
+            Some(column)
+        })?;
     let range = super::matrix_support_range(
         &groups,
         0,
@@ -133,26 +149,11 @@ fn prepare_result(
             .map(crate::CategoryValues::original_name),
     )?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
-    let groups = if let Some(selected) = selected {
-        let mut retained = Vec::new();
-        for group in groups {
-            if crate::data::group_key::CollectiveKeys::new(chart, &group.identity)?
-                .key()
-                .as_ref()
-                == Some(selected)
-            {
-                crate::data::source::reserve_source(&mut retained, 1)?;
-                retained.push(group);
-            }
-        }
-        retained
-    } else {
-        groups
-    };
-    if groups.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (density, _) = super::prepare_density(chart, &groups, 0, name, range.domain, count)?;
+    let grid = super::matrix_density_grid(chart, &groups, 0, range.domain, name)?;
+    // Neighboring widths determine the common grid. Only the selected
+    // curve is evaluated, with its weight relative to the original count.
+    let mut groups = [groups.swap_remove(index)];
+    let (density, _) = super::prepare_density(chart, &mut groups, 0, name, grid, count, units)?;
     diagonal_results(chart, owner, &groups, column, 0, &density)
 }
 
@@ -200,9 +201,14 @@ macro_rules! matrix_results {
             ) -> Result<DensityResult> {
                 let chart = self.description();
                 let column = column_index(chart, panel)?;
-                crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
-                    DensityResult::select(prepare_result(chart, data, owner, column, group)?, group)
-                })
+                crate::orchestrator::science::with_scope(
+                    chart,
+                    panel,
+                    options,
+                    |chart, data, owner| {
+                        DensityResult::only(prepare_result(chart, data, owner, column, group)?)
+                    },
+                )
             }
         }
     };

@@ -1,0 +1,21 @@
+recipe_version = "0.7.0"
+
+[bindings.data]
+path = "readings.csv"
+has_header = false
+schema = [
+  { source = { index = 0 }, dtype = "u16" },
+  { source = { index = -1 }, dtype = "f64" },
+]
+null_values = [{ source = { index = -1 }, values = ["NA"] }]
+column_units = [{ source = { index = -1 }, unit = "mm" }]
+key_map = { time = { index = 0 }, depth = { index = -1 } }
+
+[plot]
+kind = "line"
+title = "Water depth over time"
+input.xy = { binding = "data", x = "time", y = "depth" }
+
+[output]
+action = "image"
+image = "depth.svg"

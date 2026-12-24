@@ -48,7 +48,7 @@ to [property ownership](04_VISUAL_PROPERTY_OWNERSHIP.md), source/precision to
 
 LegendPolicy is automatic, Hidden or explicitly visible at one typed position.
 LegendComposition is closed Combined(default)/Separate, attached by consuming
-Plot::legend_composition on all 25 exact Legend families or Canvas for Shared.
+Plot::legend_composition on exact `kind::Legend` families or Canvas for Shared.
 LegendContent is attached with the same ownership and exact `kind::Legend`
 family scope (including ndarray and polars adapters) via `Plot::legend_content`
 and `Canvas::legend_content`, with `get_legend_content` readback.
@@ -315,8 +315,8 @@ role's fill or stroke alpha.
 
 - `point(color)` uses the primary point appearance and scatter radius.
   `.shape(PointShape)`, `.radius(u32)` and `.point_outline(PointOutlineTheme)`
-  set a native circle or upward triangle, positive CSS-pixel radius and
-  independent radius-relative outline.
+  set a native circle, square, diamond, upward triangle or downward triangle,
+  positive CSS-pixel radius and independent radius-relative outline.
 - `line(color)` uses the series stroke. `.width(f32)` takes positive finite
   CSS pixels; `.pattern(LinePattern)` uses native dashes, units and phase.
 - `fill(color)` remains a literal swatch with no outline. `fill(None)` uses
@@ -1107,6 +1107,12 @@ RGB key merely from their marks; Heatmap/Beeswarm instead have continuous color.
 Declared alpha is independent of those symbol contribution conditions and can
 explain every exact family through its admitted actual components.
 
+Ordinary discrete point keys inherit their mark role's fill alpha, including
+mandatory strips and supplemental point layers. Native categorical `point_color`
+swatches follow the same rule. Authored Color alpha and fixed alpha take precedence;
+data-bound target alpha is neutralized to 1 in the symbol/context key and retains
+its actual ordered, numeric and zero-value members in the alpha sections.
+
 Only an **explicitly configured** InteractionStyle table is a mapped group-style
 channel, even when configured styles repeat default Circle/Solid. A Theme common
 shape/pattern or plain graphical group is not one. Group-only unstyled Interaction,
@@ -1158,16 +1164,22 @@ an inherited source request and an explicit attachment policy. See
 ### Truthful Factorization
 
 GroupStyle projection changes only hue-mapped RGB to the source Plot's complete
-legend-label role RGB, ignoring text alpha. Preserve role/exact alpha, fixed paint,
-presence, outline and geometry. Data-bound context alpha is independently set to 1
-first. A mapped outline receives neutral RGB with its own alpha; a fixed outline
-does not change even if it equals mapped RGB. Do not use Mark neutral roles,
-axis/annotation foreground or Canvas text RGB as this authority.
+legend-label role RGB, ignoring text alpha, and neutralizes `HueAuxiliary`
+style slots back to `Circle`/`Solid`/unhatched so hue-owned auxiliary cues
+never leak into the group legend. Preserve `InteractionGroup` styles,
+role/exact alpha,
+fixed paint, presence, outline and geometry. Data-bound context alpha is
+independently set to 1 first. A mapped outline receives neutral RGB with its
+own alpha; a fixed outline does not change even if it equals mapped RGB. Do not
+use Mark neutral roles, axis/annotation foreground or Canvas text RGB as this
+authority.
 
-HueColor keeps RGB and constant geometry. Only mapped InteractionGroup slots
-neutralize shape/pattern to Circle/Solid. Theme/fixed shapes, radius, widths,
-independent outlines and role/exact alpha remain actual. Measure the exact
-projected glyph, whose ink can differ from its source shape.
+HueColor keeps RGB, `HueAuxiliary` styles bound to the hue key, and constant
+geometry. Only mapped InteractionGroup slots neutralize shape/pattern to
+Circle/Solid. Theme/fixed shapes, radius, widths, independent outlines and
+role/exact alpha remain actual. `InteractionGroup` always retains ownership of
+its style slots over `HueAuxiliary`. Measure the exact projected glyph, whose
+ink can differ from its source shape.
 
 All occurrences of one raw group/hue must project to the same corresponding
 key/label/mask; mismatch rejects before fonts. Unsupported independent pairs reject
@@ -1201,10 +1213,29 @@ mandatory-break validator, preserving aliases verbatim. Strict text fit remains.
 Labels aliases are global raw-string mappings, not field-scoped entries.
 
 Section titles retain shared Text values, including complete optional style and
-layout presence. Color titles accept authored Text; automatic titles use the same
-representation without local instructions. Resolve exact appearance over the
-consuming Plot/Canvas guide-title role before the census and measurement. Physical
-line alignment defaults to Start within the existing left-positioned block.
+layout presence. Color titles cover numeric, categorical and multi-component
+point_color, Heatmap and Beeswarm. Authored Text replaces the automatic title for
+every consuming color heading; components share that complete request. Resolve
+exact appearance over the consuming Plot/Canvas guide-title role before the census
+and measurement. Headings default to Center over the section. A wider heading
+aligns the narrower entries under it according to the same alignment.
+
+Omitted color titles derive text from the meaningful resolved source name through
+Labels, preserving authored spelling unless an alias applies, appending ` (unit)`
+when a unit is present; without a meaningful source a unit alone is used.
+Adapter-generated defaults such as a Heatmap grid's `Value` are
+suppressed unless an authored Labels alias changes their display; authored names,
+aliases, component labels and units are retained. An unset color_label remains
+automatic. An explicit empty hidden-layout Text suppresses the heading and releases
+its row; an explicit empty non-hidden Text retains empty-line metrics. Rust
+`color_label("...")` keeps ordinary Text replacement, and explicit omission uses
+`Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`.
+A later source replacement on an explicitly omitted title drops only its
+hidden visibility instruction. A nonempty hidden title retains its layout on
+content replacement. The complete resolved Text participates in Shared
+compatibility and overlays, and
+recipes retain authored declarations while re-deriving automatic titles from
+rebound sources.
 
 Supplemental identity is exact supplied layer label, never append index or hue
 value. Source Categorical context resolves its label through Labels; LiteralSeries
@@ -1248,14 +1279,33 @@ still comes from each Plot and must agree, while chrome/text comes from Canvas.
 
 ## Continuous Color And Alpha Sections
 
-Continuous contributors retain raw field, scale kind, complete resolved Text title, full semantic
-gradient, diverging center, missing block, exact/automatic domain provenance and
-effective numeric policy. Shared requires exact compatibility of all except
-automatic envelopes: union finite automatic lo/hi; if any exact domain exists,
-all exact domains agree and contain every automatic envelope. Generate one final
-label set and install final-domain mapping before contrast/fonts. Never merge
-already formatted child labels or projected local stops, choose first contributor's
-gradient/format, or treat this preparation as feedback.
+Continuous contributors retain raw field, scale kind, complete resolved Text
+title, full role-resolved semantic gradient, diverging center, missing block,
+exact/automatic domain provenance and effective numeric policy. Shared requires
+exact compatibility of all except automatic envelopes: union finite automatic
+lo/hi; if any exact domain exists, all exact domains agree and contain every
+automatic contributor envelope. A common colorbar also requires the same
+effective physical representation, even when the title omits units.
+Its contributors join the existing Full mapping and numeric domain constraints
+before any guide or mark paint is prepared. Domain-only receivers get the
+common scientific interval in their own units and keep their own mapping.
+Only native scientific colorbar sources form this relationship.
+
+Explicit `scale_group` edges train scalar color ranges before guide edges
+combine their envelopes. Pool active finite observations in a common unit
+across the connected group, counting each resolved member once and retaining
+duplicate observations within each member. An unconfigured member can use
+the group's quantile rule. Conflicting probabilities or fixed endpoints on
+the same side are errors. A complete exact domain takes precedence over
+automatic bounds. A shared guide alone leaves local quantile training intact
+and checks exact coverage against those trained domains.
+Same-role built-in point or area defaults resolve
+identically; mixed built-in point/area contributors resolve both marks and the
+shared guide to the point-contrast mapping. Differing explicit mappings remain
+incompatible. Generate one final label set and install final-domain mapping
+before contrast/fonts. Never merge already formatted child labels or projected
+local stops, choose first contributor's gradient/format, or treat this
+preparation as feedback.
 Title compatibility includes exact appearance and layout request presence; equal
 source strings or coincident geometry do not permit merging different requests.
 The continuous descriptor and containing section share one retained title value.
@@ -1321,19 +1371,41 @@ All sections stack vertically in both orientations and get full W. Each
 authored section keeps its declared orientation; attached and routed scientific
 sections inherit the guide placement's orientation. Finite vertical capacity
 partitions height across vertical sections while keeping fixed-height
-horizontal sections intact. Exact section gap before section s is its selected
-title_gap[s]+row_gap under their separate role metrics. All continuous
-along-scale and explanatory gaps use the row relationship, including horizontal
-colorbars. The column relationship only separates discrete columns. Titles
-measure at W, retaining empty-line metrics and their gap.
+horizontal sections intact. Exact section gap before section s is the selected
+section_gap under legend_label metrics; title_gap remains the title-to-body
+relationship under legend_title metrics. A channel column includes section_gap
+between adjacent blocks in both its initial column estimate and actual measured
+fit, including categorical and multi-component blocks. The first block in each
+column starts without this gap. Component axes belonging to a single key stay
+together. The default section heading centers over its own measured content;
+explicit alignment remains authoritative. Categorical channel headings and
+each component name use the consuming guide's Title layout. Align each
+component name with its own ramp or the two-dimensional key. Hidden headings
+reserve no title row; retain the entry or numeric labels and their font
+requirements. An automatic zero-alpha sample
+retains its mapped paint and receives an unfilled frame inside its key slot.
+The frame carries no data address. Authored symbols keep their original parts.
+
+All continuous along-scale and
+explanatory gaps use the row relationship, including horizontal colorbars.
+The column relationship only separates discrete columns. Titles measure at W,
+retaining empty-line metrics and their gap.
 No per-section position/variant/search.
 
 Key measurement visits the same complete frozen-call grammar as drawing. Fill
-handle half-height is0.32 label-em, handle width is guide-local; actual stroke
-caps/outline/point shape/radius add their full ink. Key center aligns first text
-baseline. Label/key ascent/descent can have different maxima. Empty label keeps
-key height. P[i] is complete preferred key+gap+label width, M[i] hard unbroken
-requirement. The hard key slot includes actual overhang, not nominal handle alone.
+handle half-height is 0.32 label-em; common handle width is guide-local key_width
+and discrete line handles span twice key_width (2em built-in) while points, fills,
+swatches and native image/build boxes keep key_width.
+Actual stroke caps/outline/point shape/radius add their full ink. Key center aligns
+the first text line's visual center using its unified font metrics (common line
+ascent/descent, not per-word glyph ink), keeping label baselines consistent across
+a row and across horizontal or vertical layouts; multi-line labels anchor the key
+to first-line center and keep the full block in ascent/descent occupancy. Label/key
+ascent/descent can have different maxima. Empty label keeps key height. P[i] is
+complete preferred key+gap+label width, M[i] hard unbroken requirement. The hard
+key slot includes actual overhang, not nominal handle alone. Continuous numeric
+labels center their first line's visual center on each tick; horizontal colorbar
+labels retain a common top-aligned first-line row below the bar.
 
 ### Normal And Compact Widths
 
@@ -1358,7 +1430,7 @@ After measuring title and entries at fixed trial widths, form exact requirements
 T[s] = occupied_title_height + selected_exact_title_gap[s]
 hard[s] = ceil(T[s]+max(entry_heights))
 preferred[s] = ceil(T[s]+sum(entry_heights)+(entry_count-1)*exact_row_gap)
-A = H-ceil(sum(selected_exact_title_gap[s]+exact_row_gap for s=1..section_count-1))
+A = H-ceil((section_count-1)*exact_section_gap)
 ```
 
 Counts subtract only for nonempty sections. Preferred here is hard one-column
@@ -1386,8 +1458,16 @@ Independent colorbars use their declared direction. The section owns its
 optional title; the color body measures gradient, labels and an optional
 missing row without another frame.
 Prepare final lo/interior-center/hi, one constant or every bin boundary with
-their normalized positions. Keep those positions with the formatted set across
-measurement and replay. Binned labels and blocks use the same finite domain
+their normalized positions. Automatic continuous bars admit decimal-lattice
+candidates before font selection; filter by actual length and shaped clearance,
+retaining the mandatory anchors. Keep source indices for text and picking.
+Explicit numeric formats, control points and custom normalization callbacks
+retain a single stable semantic set. Compact channel keys keep the domain
+anchors by default. A combined key projects the ticks for each scale separately;
+circular lookup tables omit tick marks outside the circle. An explicit count uses the axis exact data-space locator; explicit
+positions are ordered, in-domain and follow the scale's physical reference;
+binned overrides can select boundaries. Keep the complete domain for formatting.
+Freeze the selected positions and labels for replay. Binned labels and blocks use the same finite domain
 projection, including subnormal and opposite-extreme spans. For control points
 and boundary-centered two-slope scales, crop the gradient to the normalized
 interval actually reached by the domain. Project interior ticks and observed
@@ -1400,7 +1480,12 @@ Theme minimum. Endpoint overhang is included outside gradient span, never clippe
 For finite assignment derive maximum from available width/height after measured
 title/gaps/missing row/endpoint overhang. If below hard R, miss; normal length
 max(R,min(preferred,maximum)), compact R. Natural unbounded measurement uses
-max(R,preferred). Thickness is key_width. Missing row uses exact missing-fill/
+max(R,preferred). For a local heatmap with one vertical colorbar, measure the
+non-ramp content separately. Apply the requested fraction to the remaining
+matrix height and center the ramp on that matrix, respecting R. Absence of a
+fraction retains compact sizing. Use independent gradient thickness. Draw the
+optional short strokes at each selected projection; reserve the outward part
+before the label gap. Missing row uses exact missing-fill/
 outline, measured label and key gap, with one row separation; no fixed family
 cap, detached swatch or origin clamp. Freeze fractions/stops/labels/row placements
 and recheck actual adjacent ink clearance at final length.
@@ -1500,7 +1585,9 @@ to the disk for `TableShape::Circle`) whose horizontal (`component(0)`) and
 vertical (`component(1)`) axis labels independently honor
 `NumericTarget::color_label_for(scale_ref.component(i))`. Combinations of three
 or more scales render per-component ramps plus the explicit combination formula
-(`srgb_add` or `srgb_sub`) rather than a single misleading scalar colorbar.
+(`srgb_add` or `srgb_sub`). Each ramp uses the same projected gradient
+stops or exact bin widths as its scalar scale. Two-scale combinations sample
+the domain's reachable normalized span on each axis.
 
 Panel-side channel blocks have their own actual `ScaleRef` addresses. Use
 `LayerSlot::Primary` or the true `Added(i)` slot and concrete `PointSize`,

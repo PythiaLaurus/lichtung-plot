@@ -6,7 +6,9 @@ use crate::{
     coordinates::{AxisRef, DataCoordinate, DataPosition},
     data::RawKey,
     elements::LayerSlot,
-    recipe::codec::{array, array_items, choice, field, invalid, table, Codec, Encode},
+    recipe::codec::{
+        array, array_items, choice, field, invalid, table, Codec, Encode, TryEncode, Writer,
+    },
     text::TextPosition,
     Result,
 };
@@ -788,11 +790,13 @@ const POINT_PROJECT: &[grammar::Field] = &[
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
-impl Encode for PlacePoint {
-    fn encode(&self) -> Value {
+impl TryEncode for PlacePoint {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         match &self.target {
-            PointTarget::Absolute((x, y)) if self.offset == (0., 0.) => return array(&[*x, *y]),
+            PointTarget::Absolute((x, y)) if self.offset == (0., 0.) => {
+                return Ok(array(&[*x, *y]))
+            }
             PointTarget::Absolute((x, y)) => {
                 fields.insert("xy", array(&[*x, *y]));
             }
@@ -812,8 +816,7 @@ impl Encode for PlacePoint {
             } => {
                 let encoded = match point {
                     ProjectedPosition::Data(pos) => {
-                        let coordinates = [pos.get_x().clone(), pos.get_y().clone()];
-                        array(&coordinates)
+                        array(&[pos.get_x().clone(), pos.get_y().clone()])
                     }
                     ProjectedPosition::Text(pos) => pos.encode(),
                 };
@@ -836,7 +839,7 @@ impl Encode for PlacePoint {
         if self.offset != (0., 0.) {
             fields.insert("offset", array(&[self.offset.0, self.offset.1]));
         }
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -923,25 +926,25 @@ const INSET_BOX: &[grammar::Field] = &[
     grammar::custom("inset", false, crate::recipe::theme::absolute_insets_schema),
 ];
 
-impl Encode for BoxTarget {
-    fn encode(&self) -> Value {
+impl TryEncode for BoxTarget {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let value = match &self.target {
             RectTarget::Absolute(rect) => rect.encode(),
             RectTarget::Reference(reference) => reference.encode(),
             RectTarget::Corners(points) => {
                 let mut fields = InlineTable::new();
-                fields.insert("top_left", points.0.encode());
-                fields.insert("bottom_right", points.1.encode());
+                fields.insert("top_left", points.0.try_encode(None)?);
+                fields.insert("bottom_right", points.1.try_encode(None)?);
                 fields.into()
             }
         };
         if self.inset == Insets::zero() {
-            return value;
+            return Ok(value);
         }
         let mut fields = InlineTable::new();
         fields.insert("box", value);
         fields.insert("inset", self.inset.encode());
-        fields.into()
+        Ok(fields.into())
     }
 }
 

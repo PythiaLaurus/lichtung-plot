@@ -17,7 +17,7 @@ use crate::{Error, Result};
 pub(crate) struct TemporalTickView {
     kind: TemporalKind,
     origin: (u64, u64),
-    divisor: u64,
+    divisor: (u64, u64),
     lower: (u64, u64),
     upper: (u64, u64),
 }
@@ -36,7 +36,7 @@ impl TemporalTickView {
         Self {
             kind: axis.kind(),
             origin: i128_bits(axis.origin),
-            divisor: axis.divisor.to_bits(),
+            divisor: i128_bits(axis.divisor.cast_signed()),
             lower: i128_bits(axis.lower),
             upper: i128_bits(axis.upper),
         }
@@ -596,6 +596,7 @@ impl SharedTickPolicy {
             }
         }
         Ok(Self::Primary(crate::layout::AuthoredAxisSpec {
+            units: base.units.clone(),
             scale: base.scale.clone(),
             reversed: base.reversed,
             breaks: crate::data::source::collect_source(base.breaks.iter().copied().map(Ok))?,

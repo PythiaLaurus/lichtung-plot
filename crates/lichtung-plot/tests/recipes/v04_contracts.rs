@@ -122,7 +122,7 @@ fn drawn_placement_selects_the_original_row_and_rejects_a_second_address(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{composition::Placement, CategoryValues};
 
-    let valid = r#"recipe_version = "0.6.0"
+    let valid = r#"recipe_version = "0.7.0"
 [bindings.image]
 [sources.s]
 frozen = { binding = "image" }
@@ -413,6 +413,26 @@ fn overlay_split_rebind_routes_original_rows_by_the_overlay_site() -> lichtung_p
 }
 
 #[test]
+fn color_log_recipe_keeps_reciprocal_base_and_rejects_folded_symlog() -> lichtung_plot::Result<()> {
+    use lichtung_plot::scales::{ColorChannel, ContinuousColorScale, Normalization};
+
+    let scale =
+        ContinuousColorScale::sequential(None, None)?.normalization(Normalization::log(0.5)?)?;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("z", [0.25, 4.])))
+    .continuous_color_scale(scale);
+    let toml = recipe_toml(&plot.get_recipe()?);
+    let loaded = read_toml(&toml)?;
+    assert!(recipe_toml(&loaded).contains("base = 0.5"));
+    let folded = toml.replace("kind = \"log\"", "kind = \"symlog\", linthresh = 1.0");
+    assert!(read_toml(&folded).is_err());
+    Ok(())
+}
+
+#[test]
 fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::PixelData,
@@ -462,11 +482,54 @@ fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plo
 }
 
 #[test]
+fn cf_reference_replays_on_the_current_decoded_source() -> lichtung_plot::Result<()> {
+    use lichtung_plot::data::{CfTimeReference, DataRole, TimeValues};
+    let original = CfTimeReference::parse(
+        "hours  since 1970-01-01 01:00:00 +01",
+        Some("gregorian"),
+        Some("leap_seconds: none"),
+    )?;
+    let times = TimeValues::from_cf("clock", [Some(0), Some(1)], original.clone())?;
+    let y = NumericValues::new("measured", [1., 2.]);
+    let plot = Plot::scatter(times.clone(), y.clone());
+    let text = recipe_toml(&plot.get_recipe()?);
+    let saved = read_toml(&text)?;
+    let observed = saved
+        .bindings()
+        .iter()
+        .flat_map(lichtung_plot::recipe::BindingInfo::requirements)
+        .find_map(lichtung_plot::recipe::BindingRequirement::cf_reference);
+    assert_eq!(observed, Some(&original));
+    assert!(read_toml(&text.replace("gregorian", "360_day")).is_err());
+    assert!(read_toml(&text.replace("leap_seconds: none", "leap_seconds: utc")).is_err());
+    let inputs = |x| Bindings::new().bind("x", x)?.bind("y", y.clone());
+    let replacement =
+        CfTimeReference::parse("ns since 2000-01-01 00:00:00.000000123Z", None, None)?;
+    let new = TimeValues::from_cf("clock", [Some(1), Some(2)], replacement.clone())?;
+    for (values, expected) in [(times, original), (new, replacement)] {
+        let RecipeFigure::Scatter(figure) = saved.build_with(&inputs(values.clone())?)? else {
+            panic!("expected scatter")
+        };
+        let x = figure.data(DataRole::X)?;
+        assert_eq!(x.info().cf_reference(), Some(&expected));
+        let values_now = x.axis()?;
+        let clock = values_now.get_instant().unwrap();
+        assert_eq!(clock.get(0), values.get(0));
+        assert_eq!(clock.get(1), values.get(1));
+        let next = figure.get_recipe()?;
+        assert!(recipe_toml(&next).contains(expected.units()));
+    }
+    let plain = TimeValues::unix_ns("clock", [Some(0), Some(1)])?;
+    assert!(saved.build_with(&inputs(plain)?).is_err());
+    Ok(())
+}
+
+#[test]
 fn wide_temporal_rebind_preserves_exact_instants_and_column_order() -> lichtung_plot::Result<()> {
     use lichtung_plot::data::{DataRole, TimeValues};
     let t0 = 1_800_000_000_000_000_000_i128;
     let wide_instant = r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 [plot]
 kind = "scatter"

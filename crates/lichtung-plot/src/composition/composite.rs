@@ -488,9 +488,12 @@ impl Composite {
     }
 
     /// Extract one frozen native vector fragment restricted to one exact source [`crate::layout::PanelPath`] (`01a`).
+    ///
+    /// `panel` accepts [`crate::layout::PanelPath`], `&PanelPath`, `(row, column)`
+    /// (`(usize, usize)`), `&str`, or `String` panel name.
     pub fn drawn_element_in(
         &self,
-        panel: &crate::layout::PanelPath,
+        panel: impl Into<crate::layout::PanelPath>,
         reference: &crate::elements::ElementRef,
     ) -> Result<crate::elements::DrawnElement> {
         self.output.drawn_element_in(panel, reference)

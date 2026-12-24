@@ -150,6 +150,25 @@ fn explicit_axis_display(
                 .into(),
             ));
         };
+        let (lower, upper) = if let [Some(lo), Some(hi)] = window.units() {
+            let to = parent.source.payload.axes[side]
+                .effective_unit()
+                .ok_or_else(|| {
+                    Error::Data(
+                        format!(
+                            "inset source_window {} quantities require a measured parent axis",
+                            axis_label(side)
+                        )
+                        .into(),
+                    )
+                })?;
+            (
+                lo.converter_to(to)?.convert(lower)?,
+                hi.converter_to(to)?.convert(upper)?,
+            )
+        } else {
+            (lower, upper)
+        };
         if !lower.is_finite() || !upper.is_finite() || lower >= upper {
             return Err(Error::Data(
                 format!(
@@ -211,10 +230,9 @@ fn auto_axis_display(
                     .into(),
                 ));
             }
-            let (child_lower_raw, child_upper_raw) =
-                child_temporal.effective_bounds(projection_range(child_projection, side));
-            let lower = parent_temporal.to_display(child_lower_raw)?;
-            let upper = parent_temporal.to_display(child_upper_raw)?;
+            let range = projection_range(child_projection,side);
+            let lower = child_temporal.rebase_edge(range.0, parent_temporal)?;
+            let upper = child_temporal.rebase_edge(range.1, parent_temporal)?;
             if !lower.is_finite() || !upper.is_finite() || lower >= upper {
                 return Err(Error::Data(
                     format!(
@@ -226,7 +244,13 @@ fn auto_axis_display(
             Ok((lower, upper))
         }
         (None, None) => {
-            let (lower, upper) = projection_range(child_projection, side);
+            let range = projection_range(child_projection, side);
+            let (lower,upper) = match (child.source.payload.axes[side].effective_unit(),parent.source.payload.axes[side].effective_unit()) {
+                (None, None) => range,
+                (Some(from), Some(to)) if from.same_representation(to) => range,
+                (Some(from), Some(to)) if !prelogged_forest(child,side) => from.converter_to(to)?.convert_interval(range)?,
+                _ => return Err(Error::Data(format!("inset connectors cannot infer {label} physical correspondence; provide an explicit source_window in parent coordinates").into())),
+            };
             if !lower.is_finite() || !upper.is_finite() || lower >= upper {
                 return Err(Error::Data(
                     format!(

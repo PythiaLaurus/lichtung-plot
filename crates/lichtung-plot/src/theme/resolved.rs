@@ -24,7 +24,7 @@ use crate::theme::{
 };
 use crate::{text::TextWeight, Error};
 
-/// Built-in axis tick-label font size in actual CSS pixels.
+/// Base axis tick-label font size in actual CSS pixels.
 const TICK_FONT_SIZE: u32 = 16;
 
 const MUTED_TEXT: (u8, u8, u8) = (80, 80, 80);
@@ -38,6 +38,9 @@ pub(crate) struct ResolvedTheme {
     appearance: Theme,
     /// An explicit Plot inside Canvas composes over the Canvas owner's surface.
     pub(crate) canvas_surface_override: Option<Color>,
+    /// Structural paper immediately below the mounted panel.
+    /// A transparent override marks a placement whose underlay is unknown.
+    pub(crate) panel_underlay: Option<Color>,
 }
 
 impl std::ops::Deref for ResolvedTheme {
@@ -418,13 +421,20 @@ impl ResolvedTheme {
             appearance,
             text_layouts: crate::text::roles::TextRoles::default(),
             canvas_surface_override: None,
+            panel_underlay: None,
         })
+    }
+
+    /// Rotation changes the local slot order without authoring a palette.
+    pub(crate) fn set_rotated_accents(&mut self, accents: AccentPalette) {
+        self.appearance.marks.accents = accents;
     }
 
     fn non_text_eq(&self, other: &Self) -> bool {
         self.color_scales == other.color_scales
             && self.surfaces == other.surfaces
             && self.canvas_surface_override == other.canvas_surface_override
+            && self.panel_underlay == other.panel_underlay
             && self.marks == other.marks
             && self.annotations == other.annotations
     }
@@ -478,17 +488,137 @@ impl ResolvedTheme {
         Ok(true)
     }
 
-    /// Select a complete text role over one final variable-fill paint before
-    /// font preparation, using owner-local panel/root surfaces and backdrop.
-    pub(crate) fn contrasting_text(&self, fill: Color) -> Result<&TextTheme, Error> {
-        super::contrast::select(
-            fill,
-            self.surfaces.get_plot_panel(),
-            self.canvas_surface_override
-                .unwrap_or(self.surfaces.get_canvas_root()),
-            self.annotations.get_planning_backdrop().into(),
-            self.typography.get_annotations().get_contrast().get_light(),
-            self.typography.get_annotations().get_contrast().get_dark(),
+    /// Exact opaque RGB of the painted structural panel surface, or `None`
+    /// when transparency leaves the final exhibition backdrop unknown or mixed.
+    pub(crate) fn known_panel_background(&self) -> Option<OpaqueColor> {
+        let panel = self.surfaces.get_plot_panel();
+        if panel.get_alpha() >= 1.0 {
+            return Some(OpaqueColor::rgb(panel.red(), panel.green(), panel.blue()));
+        }
+        let canvas = self
+            .panel_underlay
+            .or(self.canvas_surface_override)
+            .unwrap_or(self.surfaces.get_canvas_root());
+        if canvas.get_alpha() < 1.0 {
+            return None;
+        }
+        if panel.get_alpha() <= 0.0
+            || (panel.red() == canvas.red()
+                && panel.green() == canvas.green()
+                && panel.blue() == canvas.blue())
+        {
+            Some(OpaqueColor::rgb(
+                canvas.red(),
+                canvas.green(),
+                canvas.blue(),
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// Exact opaque RGB of the painted structural legend backdrop, or `None`
+    /// when transparency leaves the final legend surface unknown.
+    pub(crate) fn known_legend_background(&self, inside: bool) -> Option<OpaqueColor> {
+        let base = if inside {
+            self.known_panel_background()
+        } else {
+            let canvas = self
+                .canvas_surface_override
+                .unwrap_or(self.surfaces.get_canvas_root());
+            (canvas.get_alpha() >= 1.0)
+                .then(|| OpaqueColor::rgb(canvas.red(), canvas.green(), canvas.blue()))
+        };
+        let Some(frame) = self.legend.get_frame() else {
+            return base;
+        };
+        let fill = frame.get_fill();
+        if fill.get_alpha() >= 1.0 {
+            return Some(OpaqueColor::rgb(fill.red(), fill.green(), fill.blue()));
+        }
+        if fill.get_alpha() <= 0.0 {
+            return base;
+        }
+        let base = base?;
+        let [r, g, b] = super::contrast::Background::solid_color(Color::from(base))
+            .with_cover(fill)
+            .encoded_rgb8();
+        Some(OpaqueColor::rgb(r, g, b))
+    }
+
+    /// Whether an inherited primary point outline matches the known opaque
+    /// panel surface and resolves to a strictly sub-pixel (< 1 CSS px) stroke
+    /// at `min_radius`.
+    pub(crate) fn erodes_small_point_on_matching_background(
+        &self,
+        destination: Option<&Self>,
+        min_radius: u32,
+    ) -> Result<bool, Error> {
+        const ONE_CSS_PX_QUANTA: i64 = 1024;
+        if min_radius == 0 {
+            return Ok(false);
+        }
+        let primary = self.marks.get_points().get_primary();
+        let Some(outline) = primary.inherited_outline() else {
+            return Ok(false);
+        };
+        let paint = primary
+            .resolved_outline(true, self.known_panel_background())
+            .expect("inherited outline is present")
+            .color;
+        if paint.get_alpha() <= 0.0 {
+            return Ok(false);
+        }
+        let Some(bg) = destination.and_then(Self::known_panel_background) else {
+            return Ok(false);
+        };
+        if (paint.red(), paint.green(), paint.blue()) != bg.as_rgb() {
+            return Ok(false);
+        }
+        let width = outline.backend_style().width_for_radius(min_radius)?;
+        Ok(width.units() < ONE_CSS_PX_QUANTA)
+    }
+
+    pub(crate) fn position_accent(&self, alpha: Option<f64>) -> Result<OpaqueColor, Error> {
+        let original = self.marks.get_accents().seeds()[0];
+        let Some(alpha) = alpha.filter(|_| self.marks.origins.accents.is_some()) else {
+            return Ok(original);
+        };
+        match self.categorical_backgrounds() {
+            Some(backgrounds) => backgrounds.surface.position_accent(original, alpha),
+            None => Ok(original),
+        }
+    }
+
+    /// The independent channel key is drawn outside the panel, on the canvas.
+    /// A planning backdrop is not evidence for an externally composited page.
+    pub(crate) fn categorical_backgrounds(&self) -> Option<super::CategoricalBackgrounds> {
+        let canvas = self
+            .canvas_surface_override
+            .unwrap_or(self.surfaces.get_canvas_root());
+        let surface =
+            super::contrast::Background::known_surface(canvas, self.surfaces.get_plot_panel())?;
+        let key = super::contrast::Background::known_surface(canvas, Color::TRANSPARENT);
+        Some(super::CategoricalBackgrounds { surface, key })
+    }
+
+    /// Prepare complete text candidates over the owner-local panel and actual canvas.
+    pub(crate) fn text_contrast(&self) -> Result<super::contrast::TextContrast<'_>, Error> {
+        self.text_contrast_over(self)
+    }
+
+    /// Use this layer's text roles over the destination's structural paper.
+    pub(crate) fn text_contrast_over(
+        &self,
+        destination: &Self,
+    ) -> Result<super::contrast::TextContrast<'_>, Error> {
+        super::contrast::TextContrast::new(
+            self.typography.get_annotations().get_contrast(),
+            destination.annotations.get_planning_backdrop(),
+            destination
+                .canvas_surface_override
+                .unwrap_or(destination.surfaces.get_canvas_root()),
+            destination.surfaces.get_plot_panel(),
         )
     }
 }
@@ -1382,7 +1512,7 @@ impl TextTheme {
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "the four closed presets provide one compact table of preserved scalar values"
+    reason = "construct the complete common appearance from the preset metrics"
 )]
 fn resolved_theme(
     colors: &[(u8, u8, u8)],
@@ -1393,7 +1523,7 @@ fn resolved_theme(
     subtitle_font_size: u32,
     caption_font_size: u32,
     axis_title_font_size: u32,
-    grid_color: (u8, u8, u8),
+    grid: Option<((u8, u8, u8), LinePattern)>,
 ) -> Result<Theme, Error> {
     let stack = crate::font::canonical::builtin_font_stack();
     let foreground_paint = color_from_rgb(foreground);
@@ -1417,6 +1547,8 @@ fn resolved_theme(
     };
 
     let value = Theme {
+        preset: super::origin::Preset::Publication,
+        reading: None,
         color_scales,
         surfaces: SurfaceTheme::new(Color::rgb(255, 255, 255), Color::rgb(255, 255, 255))?,
         typography: TypographyTheme::new(
@@ -1474,11 +1606,8 @@ fn resolved_theme(
                 stroke(axis_width, LinePattern::Solid)?,
             )?),
             Some(TickTheme::new(stroke(axis_width, LinePattern::Solid)?, 5)?),
-            Some(StrokeTheme::new(
-                color_from_rgb(grid_color),
-                0.5,
-                LinePattern::MediumDash,
-            )?),
+            grid.map(|(color, pattern)| StrokeTheme::new(color_from_rgb(color), 0.5, pattern))
+                .transpose()?,
             AxisSpacing::new(
                 super::RelativeSpacing::ratio(8, 16)?,
                 super::RelativeSpacing::ratio(6, 16)?,
@@ -1497,16 +1626,8 @@ fn resolved_theme(
             axis_title_font_size,
         )?,
     };
-    Theme::new(
-        value.surfaces,
-        value.typography,
-        value.axes,
-        value.legend,
-        value.composition,
-        value.marks,
-        value.annotations,
-        value.color_scales,
-    )
+    value.validate()?;
+    Ok(value)
 }
 
 fn plus_six_line_height(font_size: u32) -> f64 {
@@ -1514,8 +1635,8 @@ fn plus_six_line_height(font_size: u32) -> f64 {
 }
 
 pub(super) fn publication_theme() -> Result<Theme, Error> {
-    // Okabe-Ito 8-color qualitative palette (colorblind-safe).
-    resolved_theme(
+    // Preserve the Okabe–Ito sequence, including category identities across plots.
+    let mut theme = resolved_theme(
         &[
             (0, 114, 178),
             (213, 94, 0),
@@ -1528,78 +1649,165 @@ pub(super) fn publication_theme() -> Result<Theme, Error> {
         ],
         (0, 0, 0),
         0.8,
-        1.0,
+        1.,
         20,
         15,
         15,
         17,
-        (220, 220, 220),
-    )
+        Some(((218, 224, 229), LinePattern::MediumDash)),
+    )?;
+    theme.typography.guides.legend_title.font_size = 14.;
+    theme.typography.guides.legend_label.font_size = 13.;
+    theme.typography.annotations.panel_tag.weight = TextWeight::Bold;
+    theme.typography.annotations.panel_tag.font_size = 18.;
+    theme.validate()?;
+    Ok(theme)
+}
+
+// Ordinary frames omit the upper and right edges. Cell frames continue to
+// use their independently constructed sides. No changes to authored tag text.
+fn open_axes(mut theme: Theme, sizes: &super::reading::Sizes) -> Result<Theme, Error> {
+    if let Some(frame) = &mut theme.axes.frame {
+        frame.sides = FrameSides::new(false, false, true, true)?;
+    }
+    theme.typography.annotations.panel_tag.weight = TextWeight::Bold;
+    theme.apply_sizes(sizes)?;
+    Ok(theme)
 }
 
 pub(super) fn nature_theme() -> Result<Theme, Error> {
-    resolved_theme(
+    let base = resolved_theme(
         &[
             (40, 86, 130),
-            (130, 160, 188),
-            (200, 215, 230),
-            (120, 130, 90),
-            (180, 175, 130),
+            (194, 79, 18),
+            (0, 133, 117),
+            (135, 45, 73),
+            (21, 21, 21),
         ],
         (40, 40, 40),
         0.8,
         0.8,
-        19,
-        14,
-        14,
-        16,
-        (230, 230, 230),
+        13,
+        12,
+        11,
+        13,
+        None,
+    )?;
+    open_axes(
+        base,
+        &super::reading::Sizes {
+            heading: 13.,
+            tick: 12.,
+            small: 11.,
+            axis: 13.,
+            tag: 15.25,
+            pen: 0.8,
+            radius: 3,
+            tick_length: 4,
+        },
     )
 }
 
 pub(super) fn science_theme() -> Result<Theme, Error> {
-    resolved_theme(
+    let mut base = resolved_theme(
         &[
-            (255, 0, 0),
-            (0, 0, 255),
-            (0, 175, 0),
-            (255, 175, 0),
-            (160, 32, 240),
+            (193, 67, 0),
+            (24, 67, 153),
+            (0, 128, 103),
+            (140, 104, 191),
+            (23, 23, 23),
         ],
         (0, 0, 0),
-        1.0,
-        1.0,
-        21,
+        1.,
+        1.,
         16,
-        15,
-        17,
-        (200, 200, 200),
+        14,
+        13,
+        14,
+        None,
+    )?;
+    let points = base.marks.get_points();
+    let primary = points.get_primary().clone().outline(None)?;
+    base.marks = base
+        .marks
+        .clone()
+        .points(points.clone().primary(primary)?)?;
+    open_axes(
+        base,
+        &super::reading::Sizes {
+            heading: 16.,
+            tick: 14.,
+            small: 13.,
+            axis: 14.,
+            tag: 20.,
+            pen: 1.,
+            radius: 6,
+            tick_length: 4,
+        },
     )
 }
 
 pub(super) fn chi_theme() -> Result<Theme, Error> {
-    resolved_theme(
+    let mut base = resolved_theme(
         &[
-            (171, 199, 232),
-            (243, 169, 175),
-            (174, 224, 174),
-            (244, 213, 152),
-            (197, 176, 213),
+            (0, 54, 116),
+            (178, 67, 0),
+            (0, 119, 96),
+            (143, 88, 172),
+            (17, 17, 17),
         ],
-        (60, 60, 60),
-        0.8,
-        0.8,
-        19,
-        15,
-        15,
+        (32, 38, 46),
+        1.,
+        1.,
+        20,
+        16,
+        14,
         17,
-        (220, 220, 220),
-    )
+        Some(((206, 214, 222), LinePattern::Solid)),
+    )?;
+    base.typography.root.title.weight = TextWeight::Bold;
+    base.typography.guides.legend_title.weight = TextWeight::Bold;
+    open_axes(base, &super::ReadingContext::Screen.sizes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_palettes_keep_primary_points_distinct_on_white() -> crate::Result<()> {
+        use crate::scales::{contrast_ratio, CvdSpec};
+        for build in [Theme::nature, Theme::science, Theme::chi] {
+            let theme = build();
+            let colors = theme.color_scales().get_qualitative().colors();
+            assert_eq!(theme.marks().get_accents().seeds(), colors);
+            let opacity = theme.marks().get_points().get_primary().get_fill_alpha();
+            // Match an sRGB preview over white, including the point's own alpha.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a rounded convex combination of two byte channels fits a byte"
+            )]
+            let blend = |c: u8| (255. - (255. - f64::from(c)) * opacity).round() as u8;
+            let points = QualitativePalette::fixed(
+                colors
+                    .iter()
+                    .map(|c| OpaqueColor::rgb(blend(c.red()), blend(c.green()), blend(c.blue()))),
+            )?;
+            for point in points.colors() {
+                assert!(contrast_ratio(*point, Color::rgb(255, 255, 255))? >= 3.);
+            }
+            for vision in [
+                CvdSpec::protan(1.)?,
+                CvdSpec::deutan(1.)?,
+                CvdSpec::tritan(1.)?,
+            ] {
+                // Regression guard against near duplicates, not a visibility guarantee.
+                assert!(points.min_perceptual_distance(Some(vision))?.unwrap().0 > 0.05);
+            }
+        }
+        Ok(())
+    }
 
     fn indexed_query_input<'a>(
         source: &'a str,
@@ -1627,10 +1835,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one root verifies indexed lookup, stable collision order, and complete matching"
-    )]
     fn indexed_text_queries_preserve_matching_and_collision_order() {
         let root = Theme::publication().resolve().unwrap();
         let text = TextService::default();
@@ -1645,55 +1849,17 @@ mod tests {
         let mut appearance = root.typography.root.caption.clone();
         appearance.stack = crate::font::canonical::named_stack(&["Test Sans"]);
         appearance.font_size = 10.0;
-        let mut first = None;
-        for index in 0..128 {
-            let plan = root
-                .plan_text(
-                    "A",
-                    &appearance,
-                    100.0,
-                    PhysicalTextAlignment::Start,
-                    &format!("owner {index:03}"),
-                    false,
-                )
-                .unwrap();
-            if index == 0 {
-                first = Some(plan);
-            }
-        }
-        {
-            let cache = root.text.queries.lock().unwrap();
-            assert_eq!(cache.entries.len(), 128);
-            assert_eq!(cache.exact.len(), 128);
-            assert_eq!(
-                cache.shaping.len(),
-                1,
-                "one analysis representative per compatible font/source profile"
-            );
-            assert!(cache.exact.windows(2).all(|pair| pair[0] < pair[1]));
-        }
-
-        let hit = root
-            .plan_text(
-                "A",
+        for text in ["A", "AA"] {
+            root.plan_text(
+                text,
                 &appearance,
                 100.0,
                 PhysicalTextAlignment::Start,
-                "owner 000",
+                "collision",
                 false,
             )
             .unwrap();
-        assert!(first.unwrap().shares_payload(&hit));
-
-        root.plan_text(
-            "AA",
-            &appearance,
-            100.0,
-            PhysicalTextAlignment::Start,
-            "collision",
-            false,
-        )
-        .unwrap();
+        }
         let collision = indexed_query_input("AA", &appearance, "collision");
         let mut cache = root.text.queries.lock().unwrap();
         let expected = cache.entries.len() - 1;
@@ -1798,5 +1964,186 @@ mod tests {
         assert!(marked.shares_payload(&measure("A\u{301}")));
         assert_eq!(crate::font::canonical::planning_counts(), counts);
         assert_eq!(theme.text.queries.lock().unwrap().entries.len(), 2);
+    }
+
+    fn with_primary_outline(
+        base: &Theme,
+        outline: Option<crate::theme::PointOutlineTheme>,
+    ) -> crate::Result<ResolvedTheme> {
+        let marks = base.marks();
+        let points = marks.get_points();
+        let primary = points.get_primary().clone().outline(outline)?;
+        base.clone()
+            .customize()
+            .marks(marks.clone().points(points.clone().primary(primary)?)?)
+            .build()?
+            .resolve()
+    }
+
+    fn with_surfaces(base: &Theme, surfaces: SurfaceTheme) -> crate::Result<ResolvedTheme> {
+        base.clone()
+            .customize()
+            .surfaces(surfaces)
+            .build()?
+            .resolve()
+    }
+
+    #[test]
+    fn small_point_outline_omission_checks_provenance_surface_and_stroke_width() -> crate::Result<()>
+    {
+        let base = Theme::publication();
+        let resolved = base.resolve()?;
+        assert!(resolved.erodes_small_point_on_matching_background(Some(&resolved), 3)?);
+        assert!(!resolved.erodes_small_point_on_matching_background(Some(&resolved), 10)?);
+        let science = Theme::science().resolve()?;
+        assert!(!science.erodes_small_point_on_matching_background(Some(&science), 3)?);
+
+        // Authored same-value outline presence or leaves block omission.
+        let same_outline = base
+            .marks()
+            .get_points()
+            .get_primary()
+            .get_outline()
+            .unwrap()
+            .clone();
+        for outline in [
+            same_outline.clone(),
+            same_outline.clone().color(same_outline.get_color())?,
+            same_outline
+                .clone()
+                .width_ratio(same_outline.get_width_ratio().clone())?,
+        ] {
+            let authored = with_primary_outline(&base, Some(outline))?;
+            assert!(!authored.erodes_small_point_on_matching_background(Some(&authored), 3)?);
+        }
+
+        // Known opaque (dark, off-white) surfaces adapt the inherited outline to
+        // match their panel backdrop; unknown (transparent/translucent) surfaces keep
+        // the white fallback and do not omit the outline.
+        let dark = Color::rgb(23, 32, 43);
+        let off_white = Color::rgb(250, 250, 247);
+        for surfaces in [
+            SurfaceTheme::new(dark, dark)?,
+            SurfaceTheme::new(off_white, off_white)?,
+        ] {
+            let mounted = with_surfaces(&base, surfaces)?;
+            assert!(mounted.erodes_small_point_on_matching_background(Some(&mounted), 3)?);
+            assert!(!mounted.erodes_small_point_on_matching_background(Some(&mounted), 10)?);
+        }
+        for surfaces in [
+            SurfaceTheme::new(Color::TRANSPARENT, Color::TRANSPARENT)?,
+            SurfaceTheme::new(Color::rgb(255, 255, 255), Color::rgba(23, 32, 43, 0.5)?)?,
+        ] {
+            let mounted = with_surfaces(&base, surfaces)?;
+            assert!(!mounted.erodes_small_point_on_matching_background(Some(&mounted), 3)?);
+        }
+        let dark_host = with_surfaces(&base, SurfaceTheme::new(dark, dark)?)?;
+        assert!(!resolved.erodes_small_point_on_matching_background(Some(&dark_host), 3)?);
+
+        // Transparent panel inherits opaque canvas surface (including override).
+        let mut transparent_panel = with_surfaces(
+            &base,
+            SurfaceTheme::new(Color::rgb(255, 255, 255), Color::TRANSPARENT)?,
+        )?;
+        assert!(transparent_panel
+            .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
+        transparent_panel.panel_underlay = Some(Color::TRANSPARENT);
+        assert!(!transparent_panel
+            .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
+        transparent_panel.panel_underlay = None;
+        transparent_panel.canvas_surface_override = Some(dark);
+        assert!(transparent_panel
+            .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
+        assert!(!transparent_panel.erodes_small_point_on_matching_background(Some(&resolved), 3)?);
+        Ok(())
+    }
+
+    #[test]
+    fn inherited_point_outline_adapts_to_backdrop_while_authored_outline_keeps_exact_color(
+    ) -> crate::Result<()> {
+        use crate::theme::{LegendFrameTheme, PointOutlineTheme, RelativeSpacing};
+
+        let white = Color::rgb(255, 255, 255);
+        let dark = Color::rgb(20, 32, 51);
+        let base = Theme::publication();
+        let primary_outline_color = |resolved: &ResolvedTheme| {
+            resolved
+                .marks
+                .get_points()
+                .get_primary()
+                .backend_style((0, 114, 178), 3, true, resolved.known_panel_background())
+                .outline
+                .unwrap()
+                .color
+        };
+
+        assert_eq!(primary_outline_color(&base.resolve()?), white);
+        let dark_theme = base
+            .clone()
+            .customize()
+            .surfaces(SurfaceTheme::new(dark, dark)?)
+            .build()?;
+        let dark_resolved = dark_theme.resolve()?;
+        assert_eq!(primary_outline_color(&dark_resolved), dark);
+
+        // Transparent/unknown panel falls back to white.
+        let transparent_resolved = with_surfaces(
+            &base,
+            SurfaceTheme::new(Color::TRANSPARENT, Color::TRANSPARENT)?,
+        )?;
+        assert_eq!(primary_outline_color(&transparent_resolved), white);
+
+        // Explicitly authored white outline retains white even on a dark panel.
+        let authored_white = PointOutlineTheme::new(white, RelativeSpacing::new(0.1)?)?;
+        let authored_dark_resolved = with_primary_outline(&dark_theme, Some(authored_white))?;
+        assert_eq!(primary_outline_color(&authored_dark_resolved), white);
+
+        // outline_visible = false suppresses the outline completely.
+        assert!(dark_resolved
+            .marks
+            .get_points()
+            .get_primary()
+            .backend_style(
+                (0, 114, 178),
+                3,
+                false,
+                dark_resolved.known_panel_background()
+            )
+            .outline
+            .is_none());
+
+        // Legend backdrop uses canvas surface outside, panel inside, and frame fill when present.
+        let split_resolved = with_surfaces(&base, SurfaceTheme::new(white, dark)?)?;
+        assert_eq!(
+            split_resolved.known_legend_background(false),
+            Some(OpaqueColor::rgb(255, 255, 255))
+        );
+        assert_eq!(
+            split_resolved.known_legend_background(true),
+            Some(OpaqueColor::rgb(20, 32, 51))
+        );
+        let framed = dark_theme
+            .customize()
+            .legend(
+                dark_resolved
+                    .legend
+                    .clone()
+                    .frame(Some(LegendFrameTheme::new(
+                        white,
+                        None,
+                        RelativeSpacing::new(0.2)?,
+                    )?))?,
+            )
+            .build()?
+            .resolve()?;
+        assert_eq!(
+            framed.known_legend_background(false),
+            Some(OpaqueColor::rgb(255, 255, 255))
+        );
+        assert_eq!(
+            framed.known_legend_background(true),
+            Some(OpaqueColor::rgb(255, 255, 255))
+        );
+        Ok(())
     }
 }

@@ -1,5 +1,6 @@
 //! Publication consumes the output and duration from the same prepared occurrence.
-use std::{io::Write, path::Path, sync::Arc, time::Duration};
+use crate::animation::FrameDuration;
+use std::{io::Write, path::Path, sync::Arc};
 
 use super::{
     format::Encoding,
@@ -61,7 +62,7 @@ fn animated(frames: &[TimedOutput], format: &Format, loop_count: u32) -> Result<
     Ok(bytes.into())
 }
 
-fn pairs(frames: &[TimedOutput]) -> Vec<(&Output, Duration)> {
+fn pairs(frames: &[TimedOutput]) -> Vec<(&Output, FrameDuration)> {
     frames.iter().map(|f| (f.output(), f.duration())).collect()
 }
 
@@ -86,6 +87,48 @@ impl FrameFormat {
             }
             Device::Archive(options) => options.validate()?,
             Device::Html(options) => validate_sampling(&options.pixels)?,
+        }
+        Ok(())
+    }
+
+    // Reject unrepresentable timing before any scientific callbacks or sampling.
+    fn preflight_timing(&self, frames: &Frames) -> Result<()> {
+        let times = frames.items.iter().map(|entry| entry.item.duration());
+        match &self.0 {
+            Device::Video(options) => {
+                options.timing(times)?;
+            }
+            Device::Html(options) => {
+                if let Some(format) = options.video {
+                    let codec: super::VideoOptions = match format {
+                        super::VideoFormat::Mp4 => super::Mp4Options::h264().into(),
+                        super::VideoFormat::Webm => super::WebmOptions::vp9().into(),
+                    };
+                    codec.timing(times)?;
+                }
+            }
+            Device::Image { format, loop_count } => {
+                if matches!(format.encoding, Encoding::Avif(_)) {
+                    images::Timing::new(&times.collect::<Vec<_>>(), *loop_count)?;
+                } else {
+                    for (i, dt) in times.enumerate() {
+                        operation::check()?;
+                        match format.encoding {
+                            Encoding::Png => {
+                                timed::fraction(i, dt)?;
+                            }
+                            Encoding::Gif => {
+                                timed::gif_delay(i, dt)?;
+                            }
+                            Encoding::Webp(_) => {
+                                timed::webp_delay(i, dt)?;
+                            }
+                            _ => unreachable!("validated timed image"),
+                        }
+                    }
+                }
+            }
+            Device::Archive(_) => {}
         }
         Ok(())
     }
@@ -234,6 +277,7 @@ impl Frames {
 
     fn encode_inner(&self, format: &FrameFormat) -> Result<Arc<[u8]>> {
         format.preflight()?;
+        format.preflight_timing(self)?;
         format.encode_sequence(&self.freeze()?)
     }
 

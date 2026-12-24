@@ -9,13 +9,17 @@ use crate::{
     alpha::{AlphaInputs, AlphaTarget},
     input::PlotInput,
     kind::{Capability, Marker},
+    plots::ConnectionTemplate,
     recipe::{
         codec::{field, invalid, table, Codec, Encode, TryEncode},
         figure::plot_kind,
         style::{is_style, style_theme, ProseStyle},
         Recipe,
     },
-    spec::{BarSpacing, LegendComposition, LegendPolicy, LinePathStyle, PlotKind, RawOverlay},
+    spec::{
+        BarSpacing, HistogramElement, LegendComposition, LegendPolicy, LinePathStyle, PlotKind,
+        RawOverlay, StepWhere,
+    },
     text::roles::TextRoles,
     NumericFormat, Result, Theme,
 };
@@ -64,11 +68,22 @@ const FIELDS: &[&str] = &[
     "added_layers",
     "raw_overlay",
     "line_path_style",
+    "connection",
+    "step_where",
+    "stairs_orientation",
+    "stairs_fill",
+    "stairs_close_chord",
     "interaction_connectors",
+    "waterfall_connectors",
+    "waterfall_terminal_total",
+    "waterfall_direction_cues",
     "legend",
     "legend_content",
     "legend_composition",
     "bar_spacing",
+    "histogram_element",
+    "bar_width",
+    "bar_align",
     "point_outline_visible",
     "markers_visible",
     "color_by_sign",
@@ -141,6 +156,61 @@ fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) -> Res
     Ok(())
 }
 
+fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
+    let payload = &description.payload;
+    authored(
+        fields,
+        "line_path_style",
+        &description.line_path_style,
+        &LinePathStyle::default(),
+    );
+    if let Some(connection) = &description.line_connection {
+        fields.insert("connection", connection.encode());
+    }
+    authored(
+        fields,
+        "step_where",
+        &description.step_where,
+        &StepWhere::default(),
+    );
+    authored(
+        fields,
+        "stairs_orientation",
+        &payload.stairs_orientation,
+        &crate::coordinates::Orientation::Vertical,
+    );
+    authored(fields, "stairs_fill", &payload.stairs_fill, &false);
+    authored(
+        fields,
+        "stairs_close_chord",
+        &payload.stairs_close_chord,
+        &false,
+    );
+}
+
+fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
+    let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+    let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
+    let step_where = field(fields, "step_where", Some(StepWhere::default()))?;
+    let stairs_orientation = field(
+        fields,
+        "stairs_orientation",
+        Some(crate::coordinates::Orientation::Vertical),
+    )?;
+    let stairs_fill = field(fields, "stairs_fill", Some(false))?;
+    let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
+    Ok(Box::new(move |description| {
+        description.line_path_style = line_path_style;
+        description.line_connection = connection.map(Box::new);
+        description.step_where = step_where;
+        let payload = description.payload_mut();
+        payload.stairs_orientation = stairs_orientation;
+        payload.stairs_fill = stairs_fill;
+        payload.stairs_close_chord = stairs_close_chord;
+        Ok(())
+    }))
+}
+
 fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
     payload.legend_content.capture_content_style(fields)?;
@@ -150,15 +220,11 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &description.raw_overlay,
         &RawOverlay::default(),
     );
-    authored(
-        fields,
-        "line_path_style",
-        &description.line_path_style,
-        &LinePathStyle::default(),
-    );
+    capture_paths(description, fields);
     if let Some(value) = description.interaction_connectors {
         fields.insert("interaction_connectors", value.encode());
     }
+    payload.waterfall_display.capture(fields);
     authored(
         fields,
         "legend_composition",
@@ -171,11 +237,12 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &payload.legend_policy,
         &LegendPolicy::Automatic,
     );
+    crate::recipe::bar_controls::capture_style(description, fields)?;
     authored(
         fields,
-        "bar_spacing",
-        &payload.bar_spacing,
-        &BarSpacing::default(),
+        "histogram_element",
+        &payload.histogram_element,
+        &HistogramElement::default(),
     );
     authored(
         fields,
@@ -183,7 +250,12 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &payload.point_outline_visible,
         &true,
     );
-    authored(fields, "markers_visible", &payload.markers_visible, &true);
+    authored(
+        fields,
+        "markers_visible",
+        &payload.markers_visible,
+        &(description.kind != PlotKind::Step),
+    );
     authored(fields, "color_by_sign", &payload.color_by_sign, &false);
     authored(fields, "zero_line", &payload.zero_line, &false);
     if let Some(value) = &payload.categorical_color_scale {
@@ -195,7 +267,7 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
                 "continuous_color_scale.normalization uses a non-portable callback function and cannot be exported to a style recipe".into(),
             ));
         }
-        fields.insert("continuous_color_scale", value.encode());
+        fields.insert("continuous_color_scale", value.try_encode(None)?);
     }
     if let Some(value) = payload.significance_layout {
         fields.insert("significance_layout", value.encode());
@@ -237,12 +309,20 @@ fn capture_v04_style(description: &PlotDescription, fields: &mut InlineTable) ->
             let mut ps = InlineTable::new();
             ps.insert("fixed", r.encode());
             fields.insert("point_size", Value::from(ps));
+        } else if let Some((_, scale)) = description.point_size_spec() {
+            let mut ps = InlineTable::new();
+            ps.insert("scale", super::overrides::encode_size_scale(scale)?);
+            fields.insert("point_size", Value::from(ps));
         }
     }
     if description.kind() == PlotKind::Line {
         if let Some(w) = description.line_width_fixed_spec() {
             let mut lw = InlineTable::new();
             lw.insert("fixed", w.encode());
+            fields.insert("line_width", Value::from(lw));
+        } else if let Some((_, scale)) = description.line_width_spec() {
+            let mut lw = InlineTable::new();
+            lw.insert("scale", super::overrides::encode_width_scale(scale)?);
             fields.insert("line_width", Value::from(lw));
         }
     }
@@ -360,12 +440,18 @@ fn input_paint(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     }))
 }
 
-fn decode_fixed_scalar(
+enum ScalarStyle<T> {
+    Fixed(f64),
+    Mapped(T),
+}
+
+fn decode_scalar<T>(
+    decode: fn(&Item) -> Result<T>,
     fields: &dyn TableLike,
     name: &str,
     required_kind: PlotKind,
     kind: PlotKind,
-) -> Result<Option<f64>> {
+) -> Result<Option<ScalarStyle<T>>> {
     fields
         .get(name)
         .map(|it| {
@@ -375,6 +461,10 @@ fn decode_fixed_scalar(
                     required_kind.name()
                 )));
             }
+            if it.get("scale").is_some() {
+                let fields = table(it, &["scale"])?;
+                return decode(fields.get("scale").expect("scale field")).map(ScalarStyle::Mapped);
+            }
             let t = table(it, &["fixed"])?;
             let v: f64 = field(t, "fixed", None)?;
             if !v.is_finite() || v < 0.0 {
@@ -382,18 +472,38 @@ fn decode_fixed_scalar(
                     "{name}.fixed must be finite and non-negative"
                 )));
             }
-            Ok(v)
+            Ok(ScalarStyle::Fixed(v))
         })
         .transpose()
+}
+
+fn validate_scalar_units(
+    unit: Option<&crate::units::Unit>,
+    values: &crate::NumericValues,
+    relation: Option<crate::units::Equivalency>,
+) -> Result<()> {
+    match (unit, values.get_unit()) {
+        (Some(from), Some(to)) => {
+            from.converter_in(to, relation)?;
+        }
+        (None, None) => {}
+        _ => {
+            return Err(invalid(
+                "explicit scale domain and target require compatible measurement units",
+            ))
+        }
+    }
+    Ok(())
 }
 
 fn apply_v04_channels(
     description: &mut PlotDescription,
     kind: PlotKind,
     point_color: Option<crate::Color>,
-    point_size: Option<f64>,
-    line_width: Option<f64>,
+    point_size: Option<ScalarStyle<crate::scales::SizeScale>>,
+    line_width: Option<ScalarStyle<crate::scales::WidthScale>>,
 ) -> Result<()> {
+    use crate::builder::description::{LineWidthDeclaration, PointSizeDeclaration};
     if kind == PlotKind::Scatter {
         let target_color_mapped = description
             .payload
@@ -409,39 +519,53 @@ fn apply_v04_channels(
         } else {
             description.set_point_color(point_color.map(crate::scales::ColorChannel::Fixed));
         }
-        let target_size_mapped = description
-            .payload
-            .point_size
-            .as_ref()
-            .is_some_and(|d| d.mapped().is_some());
-        if target_size_mapped {
-            if point_size.is_some() {
-                return Err(invalid(
-                    "fixed point_size style would replace a mapped point_size domain",
-                ));
+        match (point_size, description.point_size_spec()) {
+            (Some(ScalarStyle::Mapped(scale)), Some((values, _))) => {
+                if scale.get_domain().is_some() {
+                    validate_scalar_units(
+                        scale.get_domain_unit(),
+                        values,
+                        description.scale_relation(&crate::scales::ScaleChannel::PointSize.into()),
+                    )?;
+                }
+                description.payload_mut().point_size =
+                    Some(PointSizeDeclaration::Mapped(values.clone(), scale));
             }
-        } else {
-            description.set_point_size(
-                point_size.map(crate::builder::description::PointSizeDeclaration::Fixed),
-            );
+            (Some(ScalarStyle::Fixed(value)), None) => {
+                description.set_point_size(Some(PointSizeDeclaration::Fixed(value)));
+            }
+            (None, None) => description.set_point_size(None),
+            (None, Some(_)) => {}
+            _ => {
+                return Err(invalid(
+                    "point_size style requires a matching fixed or mapped domain",
+                ))
+            }
         }
     }
     if kind == PlotKind::Line {
-        let target_lw_mapped = description
-            .payload
-            .line_width
-            .as_ref()
-            .is_some_and(|d| d.mapped().is_some());
-        if target_lw_mapped {
-            if line_width.is_some() {
-                return Err(invalid(
-                    "fixed line_width style would replace a mapped line_width domain",
-                ));
+        match (line_width, description.line_width_spec()) {
+            (Some(ScalarStyle::Mapped(scale)), Some((values, _))) => {
+                if scale.get_domain().is_some() {
+                    validate_scalar_units(
+                        scale.get_domain_unit(),
+                        values,
+                        description.scale_relation(&crate::scales::ScaleChannel::LineWidth.into()),
+                    )?;
+                }
+                description.payload_mut().line_width =
+                    Some(LineWidthDeclaration::Mapped(values.clone(), scale));
             }
-        } else {
-            description.set_line_width(
-                line_width.map(crate::builder::description::LineWidthDeclaration::Fixed),
-            );
+            (Some(ScalarStyle::Fixed(value)), None) => {
+                description.set_line_width(Some(LineWidthDeclaration::Fixed(value)));
+            }
+            (None, None) => description.set_line_width(None),
+            (None, Some(_)) => {}
+            _ => {
+                return Err(invalid(
+                    "line_width style requires a matching fixed or mapped domain",
+                ))
+            }
         }
     }
     Ok(())
@@ -468,8 +592,20 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
             field::<crate::Color>(t, "color", None)
         })
         .transpose()?;
-    let point_size = decode_fixed_scalar(fields, "point_size", PlotKind::Scatter, kind)?;
-    let line_width = decode_fixed_scalar(fields, "line_width", PlotKind::Line, kind)?;
+    let point_size = decode_scalar(
+        super::overrides::decode_size_scale,
+        fields,
+        "point_size",
+        PlotKind::Scatter,
+        kind,
+    )?;
+    let line_width = decode_scalar(
+        super::overrides::decode_width_scale,
+        fields,
+        "line_width",
+        PlotKind::Line,
+        kind,
+    )?;
     let point_shape_override = fields
         .get("point_shape_override")
         .map(|it| crate::style::PointShape::decode(it, None))
@@ -516,6 +652,45 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
     }))
 }
 
+fn check_color_reference(
+    description: &PlotDescription,
+    continuous: Option<&crate::scales::ContinuousColorScale>,
+    color_unit: Option<&str>,
+) -> Result<()> {
+    if let Some(scale) = continuous
+        .filter(|scale: &&crate::scales::ContinuousColorScale| scale.has_physical_parameters())
+    {
+        let source = description
+            .scalar_color()
+            .and_then(crate::NumericValues::get_unit);
+        match (scale.get_reference_unit(), source) {
+            (Some(from), Some(to)) => {
+                from.converter_in(
+                    to,
+                    description.scale_relation(&description.color_channel().into()),
+                )
+                .map_err(|e| e.with_prefix("continuous_color_scale"))?;
+            }
+            (None, None) => {
+                let target_unit = description
+                    .color_label_format_spec()
+                    .and_then(|format| format.unit_reference());
+                if color_unit != target_unit {
+                    return Err(invalid(
+                        "explicit color scale has an incompatible literal unit reference",
+                    ));
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "explicit color scale and target require compatible measurement units",
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
 fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let prose = read_prose(fields)?;
     let input = input_paint(fields, kind)?;
@@ -523,11 +698,12 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .then(|| crate::recipe::table::read_style(fields))
         .transpose()?;
     let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
-    let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+    let paths = read_paths(fields)?;
     let interaction_connectors = fields
         .get("interaction_connectors")
         .map(|item| bool::decode(item, None))
         .transpose()?;
+    let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
     let legend_composition = field(
         fields,
         "legend_composition",
@@ -536,8 +712,22 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let content = ContentStyle::read(fields)?;
     let legend = field(fields, "legend", Some(LegendPolicy::Automatic))?;
     let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
+    let histogram_element = field(
+        fields,
+        "histogram_element",
+        Some(HistogramElement::default()),
+    )?;
+    let bar_width = fields
+        .get("bar_width")
+        .map(crate::recipe::bar_controls::decode_static_width)
+        .transpose()?;
+    let bar_align = fields
+        .get("bar_align")
+        .map(crate::recipe::bar_controls::decode_static_align)
+        .transpose()?
+        .unwrap_or_default();
     let outline = field(fields, "point_outline_visible", Some(true))?;
-    let markers = field(fields, "markers_visible", Some(true))?;
+    let markers = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
     let zero_line = field(fields, "zero_line", Some(false))?;
     let layouts = field(fields, "text_layouts", Some(TextRoles::default()))?;
@@ -559,21 +749,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .transpose()?
         .and_then(|style| style.format.unit_reference().map(str::to_owned));
     Ok(Box::new(move |description| {
-        if continuous
-            .as_ref()
-            .is_some_and(|scale: &crate::scales::ContinuousColorScale| {
-                scale.get_domain().is_some() || scale.get_center().is_some()
-            })
-        {
-            let target_unit = description
-                .color_label_format_spec()
-                .and_then(|format| format.unit_reference());
-            if color_unit.as_deref() != target_unit {
-                return Err(invalid(
-                    "explicit color scale has an incompatible literal unit reference",
-                ));
-            }
-        }
+        check_color_reference(description, continuous.as_ref(), color_unit.as_deref())?;
         prose(description)?;
         input(description)?;
         if let Some(table) = table {
@@ -581,16 +757,20 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         }
         v04_style(description)?;
         description.raw_overlay = raw_overlay;
-        description.line_path_style = line_path_style;
+        paths(description)?;
         description.interaction_connectors = interaction_connectors;
         description.legend_composition = legend_composition;
         description.significance_mark_style = significance;
         let payload = description.payload_mut();
+        waterfall_display.apply(&mut payload.waterfall_display);
         payload.legend_policy = legend;
         if let Some(style) = content {
             style.apply(&mut payload.legend_content)?;
         }
         payload.bar_spacing = bar_spacing;
+        payload.histogram_element = histogram_element;
+        payload.bar_width = bar_width;
+        payload.bar_align = bar_align;
         payload.markers_visible = markers;
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
@@ -599,8 +779,23 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.categorical_color_scale = categorical;
         payload.continuous_color_scale = continuous;
         payload.interaction_styles = interaction;
+        description.capture_size_reference();
+        description.capture_width_reference();
+        description.capture_color_reference();
         Ok(())
     }))
+}
+
+fn scalar_schema(ctx: &mut Schema, field: &str) -> serde_json::Value {
+    let scale = if field == "point_size" {
+        super::overrides::size_scale_schema(ctx)
+    } else {
+        super::overrides::width_scale_schema(ctx)
+    };
+    grammar::one_of([
+        grammar::object([("fixed", grammar::primitive("number"))], &["fixed"]),
+        grammar::object([("scale", scale)], &["scale"]),
+    ])
 }
 
 pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
@@ -656,9 +851,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                         ],
                         &["kind", "color"],
                     ),
-                    "point_size" | "line_width" => {
-                        grammar::object(vec![("fixed", grammar::primitive("number"))], &["fixed"])
-                    }
+                    "point_size" | "line_width" => scalar_schema(ctx, field),
                     "element_overrides" => super::overrides::element_overrides_schema(ctx, true),
                     "axes" => grammar::primitive("object"),
                     "text_layouts" => TextRoles::visual_schema(ctx),
@@ -841,11 +1034,7 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
     Ok(())
 }
 
-fn project_fixed_channels(
-    source: &dyn TableLike,
-    kind: PlotKind,
-    style: &mut InlineTable,
-) -> Result<()> {
+fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTable) -> Result<()> {
     use crate::recipe::style::copy_fields;
     if kind == PlotKind::Scatter {
         if let Some(pc) = source.get("point_color") {
@@ -858,23 +1047,27 @@ fn project_fixed_channels(
                 copy_fields(source, style, &["point_color"])?;
             }
         }
-        if let Some(ps) = source.get("point_size") {
-            if ps.as_table_like().is_some_and(|t| t.contains_key("fixed")) {
-                copy_fields(source, style, &["point_size"])?;
-            }
-        }
     }
-    if kind == PlotKind::Line {
-        if let Some(lw) = source.get("line_width") {
-            if lw.as_table_like().is_some_and(|t| t.contains_key("fixed")) {
-                copy_fields(source, style, &["line_width"])?;
-            }
+    let name = match kind {
+        PlotKind::Scatter => "point_size",
+        PlotKind::Line => "line_width",
+        _ => return Ok(()),
+    };
+    if let Some(channel) = source.get(name).and_then(Item::as_table_like) {
+        let mut visual = InlineTable::new();
+        copy_fields(channel, &mut visual, &["fixed", "scale"])?;
+        if !visual.is_empty() {
+            style.insert(name, visual.into());
         }
     }
     Ok(())
 }
 
 /// Project only the actual visual declarations; no bound observations are required.
+#[expect(
+    clippy::too_many_lines,
+    reason = "style projection copies the actual visual field subset and validates static bar controls"
+)]
 pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result<Value> {
     use crate::recipe::style::{
         copy_fields, effective_theme, project_existing_style, project_text,
@@ -910,16 +1103,39 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "panel_themes",
             "raw_overlay",
             "line_path_style",
+            "connection",
+            "step_where",
+            "stairs_orientation",
+            "stairs_fill",
+            "stairs_close_chord",
             "interaction_connectors",
+            "waterfall_connectors",
+            "waterfall_terminal_total",
+            "waterfall_direction_cues",
             "legend",
             "legend_composition",
-            "bar_spacing",
+            "histogram_element",
+            "bar_align",
             "point_outline_visible",
             "markers_visible",
             "color_by_sign",
             "zero_line",
         ],
     )?;
+    if let Some(item) = source.get("bar_spacing") {
+        if crate::recipe::bar_controls::decode_static_spacing(item).is_ok() {
+            if let Some(value) = item.as_value().cloned() {
+                style.insert("bar_spacing", value);
+            }
+        }
+    }
+    if let Some(item) = source.get("bar_width") {
+        if crate::recipe::bar_controls::decode_static_width(item).is_ok() {
+            if let Some(value) = item.as_value().cloned() {
+                style.insert("bar_width", value);
+            }
+        }
+    }
     if let Some(item) = source.get("text_layouts") {
         TextRoles::decode(item, None)?.capture_visual(&mut style)?;
     }
@@ -945,7 +1161,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     ContentStyle::project(source, &mut style)?;
     components::project(source, &mut style)?;
     super::insets::project(source, &mut style)?;
-    project_fixed_channels(source, kind, &mut style)?;
+    project_channels(source, kind, &mut style)?;
     if let Some(input) = source.get("input") {
         if let Some(endpoints) = input.get("endpoints").and_then(Item::as_table_like) {
             let mut paint = InlineTable::new();

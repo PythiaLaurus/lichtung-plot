@@ -9,15 +9,19 @@
 
 pub(crate) mod empty_notes;
 mod guide;
+mod measurements;
+mod paint_mapping;
 pub(crate) mod panel_annotation;
 mod path_text;
 mod placement;
+mod scale_bar;
 pub(crate) use placement::{
     validate_live_placement_axes, PanelCapture, StandaloneInput, StandaloneOutput,
 };
 mod bracket;
 mod polyline;
 mod record;
+mod ribbon;
 mod standalone;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
@@ -28,10 +32,12 @@ use std::sync::Arc;
 use super::scientific_overlay::{measure_scientific_layer, MeasuredScientificDraw};
 use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
-use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
+use crate::coordinates::{Affine2D, AxisRef, DataClip, Transform2D};
 use crate::data::{AxisValues, RawKey};
 use crate::elements::drawn::{measure_op_bounds, OpBounds};
-use crate::elements::ops::{authored_declarations, authored_row_group_key, path_text as label_ops};
+use crate::elements::ops::{
+    authored_declarations, authored_row_group_key, grouped_indices, path_text as label_ops,
+};
 use crate::elements::path::{ArcEnd, Path2D};
 use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
@@ -39,6 +45,7 @@ use crate::elements::scene::{
 };
 use crate::elements::{primary_emit::LineGaps, ElementMount, ElementScope, LayerSlot};
 use crate::font::canonical::FrozenFontRegistry;
+use crate::input::axis_value_present;
 use crate::layout::{fit, Anchor, PixelRect, Projection};
 use crate::render::backend::{Backend, PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
 use crate::render::geometry::GeometrySnapshot;
@@ -52,7 +59,7 @@ use crate::style::{
     PaintSpace, PathEffect, PointShape, Stroke, StrokeSpace, StyleOverride, TileSource,
 };
 use crate::text::TextRequestContext;
-use crate::theme::ResolvedTheme;
+use crate::theme::{CategoryColors, ResolvedTheme};
 use crate::{Color, Error, Result};
 use std::rc::Rc;
 
@@ -214,64 +221,63 @@ impl AuthoredElementsSnapshot {
                 })?;
             let sec =
                 source.effective_secondary_axis(base_sec, *index, facet_cell, &local_panel)?;
-            let binding = Rc::new(match sec.kind() {
-                SecondaryAxisKind::Converted(tf) => SecondaryProjection::Converted {
+            let binding = Rc::new(if let Some(tf) = sec.mapping()? {
+                SecondaryProjection::Converted {
                     transform: tf.clone(),
-                },
-                SecondaryAxisKind::Independent => {
-                    let opts = sec.get_options();
-                    let range = host_context
-                        .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
-                        .and_then(|t| t.display_extent().ok())
-                        .or_else(|| {
-                            shared_secondary
-                                .get(axis)
-                                .and_then(|entry| entry.independent)
-                        })
-                        .or(opts.window)
-                        .or_else(|| {
-                            host_context
-                                .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
-                                .copied()
-                        })
-                        .map_or_else(
-                            || {
-                                let overlay_slice = host_context.map_or(&[][..], |ctx| {
-                                    ctx.registered.scientific_overlays.as_slice()
-                                });
-                                let slices = [overlay_slice];
-                                crate::elements::overlay::independent_secondary_auto_bounds(
-                                    source,
-                                    *side,
-                                    *index,
-                                    &opts.scale,
-                                    facet_cell,
-                                    Some(&local_panel),
-                                    &slices,
-                                )
-                            },
-                            |range| Ok(Some(range)),
-                        )?
-                        .unwrap_or_else(|| {
-                            if horiz {
-                                projection.x_range()
-                            } else {
-                                projection.y_range()
-                            }
-                        });
+                }
+            } else {
+                let opts = sec.get_options();
+                let range = host_context
+                    .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
+                    .and_then(|t| t.display_extent().ok())
+                    .or_else(|| {
+                        shared_secondary
+                            .get(axis)
+                            .and_then(|entry| entry.independent)
+                    })
+                    .or(opts.window)
+                    .or_else(|| {
+                        host_context
+                            .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
+                            .copied()
+                    })
+                    .map_or_else(
+                        || {
+                            let overlay_slice = host_context.map_or(&[][..], |ctx| {
+                                ctx.registered.scientific_overlays.as_slice()
+                            });
+                            let slices = [overlay_slice];
+                            crate::elements::overlay::independent_secondary_auto_bounds(
+                                source,
+                                *side,
+                                *index,
+                                &opts.scale,
+                                facet_cell,
+                                Some(&local_panel),
+                                &slices,
+                            )
+                        },
+                        |range| Ok(Some(range)),
+                    )?
+                    .unwrap_or_else(|| {
+                        if horiz {
+                            projection.x_range()
+                        } else {
+                            projection.y_range()
+                        }
+                    });
 
-                    SecondaryProjection::Independent {
+                SecondaryProjection::Independent {
+                    range,
+                    frozen_scaled_range: None,
+                    scale: opts.scale.clone(),
+                    reversed: opts.reversed,
+                    breaks: opts.breaks.clone(),
+                    map: crate::coordinates::scale::PiecewiseBreakMap::build(
                         range,
-                        frozen_scaled_range: None,
-                        scale: opts.scale.clone(),
-                        reversed: opts.reversed,
-                        breaks: opts.breaks.clone(),
-                        map: crate::coordinates::scale::PiecewiseBreakMap::build(
-                            range,
-                            &opts.scale,
-                            &opts.breaks,
-                        )?,
-                    }
+                        &opts.scale,
+                        &opts.breaks,
+                    )?,
                 }
             });
             let mut cache = resolved.borrow_mut();
@@ -362,7 +368,9 @@ impl AuthoredElementsSnapshot {
                 crate::builder::AddedLayerContent::Scientific(sci) => {
                     let draw = if matches!(
                         sci.source.kind(),
-                        crate::plots::PlotKind::Line | crate::plots::PlotKind::LinePath
+                        crate::plots::PlotKind::Line
+                            | crate::plots::PlotKind::Step
+                            | crate::plots::PlotKind::LinePath
                     ) {
                         lines
                             .ensure(entry.slot, || measure(entry.slot, sci))?
@@ -380,164 +388,171 @@ impl AuthoredElementsSnapshot {
                 }
                 crate::builder::AddedLayerContent::Authored(layer) => layer.as_ref(),
             };
-            if let Some(guide) = entry.guide() {
-                use crate::layout::{MarginalRegion, PanelStep};
-                // Only the parent's own guides default to Joint. A mounted
-                // child owns its guides in the strip's physical projection.
-                if !guide.matches_destination(source, facet_cell)
-                    || (source.kind() == crate::plots::PlotKind::Marginal
-                        && raw_layer.facet_target.is_none()
-                        && matches!(
-                            active_panel.steps().last(),
-                            Some(PanelStep::Marginal(
-                                MarginalRegion::Top | MarginalRegion::Right
+            let overlays =
+                host_context.map_or(&[][..], |ctx| ctx.registered.scientific_overlays.as_slice());
+            for raw_layer in crate::orchestrator::scientific_overlay::stat::views(
+                overlays, entry.slot, raw_layer,
+            ) {
+                if let Some(guide) = entry.guide() {
+                    use crate::layout::{MarginalRegion, PanelStep};
+                    // Only the parent's own guides default to Joint. A mounted
+                    // child owns its guides in the strip's physical projection.
+                    if !guide.matches_destination(source, facet_cell)
+                        || (source.kind() == crate::plots::PlotKind::Marginal
+                            && raw_layer.facet_target.is_none()
+                            && matches!(
+                                active_panel.steps().last(),
+                                Some(PanelStep::Marginal(
+                                    MarginalRegion::Top | MarginalRegion::Right
+                                ))
                             ))
-                        ))
-                {
-                    continue;
-                }
-            }
-            let owned_layer;
-            let mut layer_group: Option<LayerComposite> = None;
-            let layer = if let Some(view) = lines.carriers.get(raw_layer) {
-                layer_group = view.group;
-                view.layer.as_ref()
-            } else if source.payload.element_overrides.is_empty() {
-                raw_layer
-            } else {
-                let occ = facet_cell.is_some().then_some(&local_panel);
-                let (patched, grp) = apply_authored_layer_overrides(
-                    raw_layer,
-                    &source.payload.element_overrides,
-                    occ,
-                    theme,
-                )?;
-                layer_group = grp;
-                owned_layer = patched;
-                &owned_layer
-            };
-            if !layer.matches_destination(source, facet_cell, &local_panel) {
-                continue;
-            }
-            // A guide may precede its carrier. Measure only referenced installations
-            // early and reuse the same plan at their normal drawing positions.
-            for el in authored_declarations(&layer.elements) {
-                if let Some((slot, sci)) = label_ops::installed(source, el) {
-                    lines.ensure(slot, || measure(slot, sci))?;
-                }
-            }
-            let layer_scales = AuthoredLayerScaleContext::for_layer(
-                source,
-                owner,
-                &lines,
-                host_context.map(|ctx| &ctx.registered.scope.scales),
-                entry.slot,
-                layer,
-            );
-            let annotation = layer.panel_annotation();
-            let pick_ref = if marginal && annotation.is_some() {
-                if !joint {
-                    continue;
-                }
-                pick_ref.map(|ctx| ElementScope {
-                    active_panel: ctx.declaring_panel,
-                    ..ctx
-                })
-            } else {
-                pick_ref
-            };
-            let placed = if let Some(element) = annotation {
-                let index = note_index.expect("declaration is a panel note");
-                target_items.push(MeasuredAddedOp::PanelNote(index));
-                notes.select(index, layer, element, request, scope, None)?
-            } else {
-                None
-            };
-            if !layer.visible {
-                if let (Some(op), Some(context)) = (operation, pick_ref) {
-                    let entries = text::hidden_layer(
-                        layer,
-                        &layer_scales,
-                        entry.slot,
-                        context,
-                        root_size.1,
-                        facet_cell,
-                        theme,
-                    )?;
-                    if let Ok(mut guard) = op.drawn_collector.lock() {
-                        for entry in entries {
-                            guard.push(entry);
-                        }
+                    {
+                        continue;
                     }
                 }
-                continue;
-            }
-            let mut layer_ops: Vec<DrawOp> = Vec::new();
-            let target_ops = &mut layer_ops;
-            if let Some((opacity, blend, isolation)) = layer_group {
-                target_ops.push(DrawOp::BeginGroup {
-                    opacity,
-                    blend,
-                    isolation,
-                });
-            }
-            let mut layer_frame = frame;
-            if let Some(placed) = placed {
-                layer_frame.component_text =
-                    Some(crate::coordinates::space::ComponentText::Panel(placed));
-            }
-            let fitted = fit_layer_viewport(source, layer, &mut layer_frame)?.map(|(tf, clip)| {
-                target_ops.push(DrawOp::BeginRectClip(clip));
-                let mut fitted = layer.clone();
-                fitted.transform = Some(tf);
-                fitted
-            });
-            let effective_layer = fitted.as_ref().unwrap_or(layer);
-            let emit_res = if capturing_drawn || capturing_picks {
-                emit_authored_layer_captured(
-                    &source.layer_mount(LayerSlot::Added(entry.slot)),
-                    effective_layer,
-                    Some(&layer_scales),
-                    &layer_frame,
-                    panel_clip,
-                    root_size.1,
-                    theme,
-                    request,
-                    scope,
-                    facet_cell,
-                    operation,
-                    pick_ref,
-                    capturing_picks,
-                    target_ops,
-                )
-            } else {
-                emit_authored_layer(
-                    effective_layer,
-                    Some(&layer_scales),
-                    &layer_frame,
-                    panel_clip,
-                    theme,
-                    request,
-                    scope,
-                    facet_cell,
-                    operation,
-                    target_ops,
-                )
-            };
-            if fitted.is_some() {
-                target_ops.push(DrawOp::EndClip);
-            }
-            if layer_group.is_some() {
-                target_ops.push(DrawOp::EndGroup);
-            }
-            emit_res?;
-            if let Some(ink) = layer_scales.guide_geometry.into_inner() {
-                geometry.append(&ink)?;
-            }
-            if annotation.is_some() {
-                notes.record(layer_ops);
-            } else if !layer_ops.is_empty() {
-                target_items.push(MeasuredAddedOp::Authored(layer_ops));
+                let owned_layer;
+                let mut layer_group: Option<LayerComposite> = None;
+                let layer = if let Some(view) = lines.carriers.get(raw_layer) {
+                    layer_group = view.group;
+                    view.layer.as_ref()
+                } else if source.payload.element_overrides.is_empty() {
+                    raw_layer
+                } else {
+                    let occ = facet_cell.is_some().then_some(&local_panel);
+                    let (patched, grp) = apply_authored_layer_overrides(
+                        raw_layer,
+                        &source.payload.element_overrides,
+                        occ,
+                        theme,
+                    )?;
+                    layer_group = grp;
+                    owned_layer = patched;
+                    &owned_layer
+                };
+                if !layer.matches_destination(source, facet_cell, &local_panel) {
+                    continue;
+                }
+                // A guide may precede its carrier. Measure only referenced installations
+                // early and reuse the same plan at their normal drawing positions.
+                for el in authored_declarations(&layer.elements) {
+                    if let Some((slot, sci)) = label_ops::installed(source, el) {
+                        lines.ensure(slot, || measure(slot, sci))?;
+                    }
+                }
+                let layer_scales = AuthoredLayerScaleContext::for_layer(
+                    source,
+                    owner,
+                    &lines,
+                    host_context.map(|ctx| &ctx.registered.scope.scales),
+                    entry.slot,
+                    layer,
+                );
+                let annotation = layer.panel_annotation();
+                let pick_ref = if marginal && annotation.is_some() {
+                    if !joint {
+                        continue;
+                    }
+                    pick_ref.map(|ctx| ElementScope {
+                        active_panel: ctx.declaring_panel,
+                        ..ctx
+                    })
+                } else {
+                    pick_ref
+                };
+                let placed = if let Some(element) = annotation {
+                    let index = note_index.expect("declaration is a panel note");
+                    target_items.push(MeasuredAddedOp::PanelNote(index));
+                    notes.select(index, layer, element, request, scope, None)?
+                } else {
+                    None
+                };
+                if !layer.visible {
+                    if let (Some(op), Some(context)) = (operation, pick_ref) {
+                        let entries = text::hidden_layer(
+                            layer,
+                            &layer_scales,
+                            entry.slot,
+                            context,
+                            root_size.1,
+                            facet_cell,
+                            theme,
+                        )?;
+                        if let Ok(mut guard) = op.drawn_collector.lock() {
+                            for entry in entries {
+                                guard.push(entry);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let mut layer_ops: Vec<DrawOp> = Vec::new();
+                let target_ops = &mut layer_ops;
+                if let Some((opacity, blend, isolation)) = layer_group {
+                    target_ops.push(DrawOp::BeginGroup {
+                        opacity,
+                        blend,
+                        isolation,
+                    });
+                }
+                let mut layer_frame = frame;
+                if let Some(placed) = placed {
+                    layer_frame.component_text =
+                        Some(crate::coordinates::space::ComponentText::Panel(placed));
+                }
+                let fitted =
+                    fit_layer_viewport(source, layer, &mut layer_frame)?.map(|(tf, clip)| {
+                        target_ops.push(DrawOp::BeginRectClip(clip));
+                        let mut fitted = layer.clone();
+                        fitted.transform = Some(tf);
+                        fitted
+                    });
+                let effective_layer = fitted.as_ref().unwrap_or(layer);
+                let emit_res = if capturing_drawn || capturing_picks {
+                    emit_authored_layer_captured(
+                        &source.layer_mount(LayerSlot::Added(entry.slot)),
+                        effective_layer,
+                        Some(&layer_scales),
+                        &layer_frame,
+                        panel_clip,
+                        root_size.1,
+                        theme,
+                        request,
+                        scope,
+                        facet_cell,
+                        operation,
+                        pick_ref,
+                        capturing_picks,
+                        target_ops,
+                    )
+                } else {
+                    emit_authored_layer(
+                        effective_layer,
+                        Some(&layer_scales),
+                        &layer_frame,
+                        panel_clip,
+                        theme,
+                        request,
+                        scope,
+                        facet_cell,
+                        operation,
+                        target_ops,
+                    )
+                };
+                if fitted.is_some() {
+                    target_ops.push(DrawOp::EndClip);
+                }
+                if layer_group.is_some() {
+                    target_ops.push(DrawOp::EndGroup);
+                }
+                emit_res?;
+                if let Some(ink) = layer_scales.guide_geometry.into_inner() {
+                    geometry.append(&ink)?;
+                }
+                if annotation.is_some() {
+                    notes.record(layer_ops);
+                } else if !layer_ops.is_empty() {
+                    target_items.push(MeasuredAddedOp::Authored(layer_ops));
+                }
             }
         }
         let primary_gaps = lines.gaps.scientific.remove(&LayerSlot::Primary);
@@ -796,8 +811,9 @@ impl AuthoredElementsSnapshot {
                 );
             }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
+            let measured = measurements::authored(&layer, captured, &selected, None)?;
             return prepare_standalone_authored_projected_layer(
-                &layer,
+                &measured,
                 captured,
                 &captured.projection.0,
                 &selected,
@@ -810,6 +826,11 @@ impl AuthoredElementsSnapshot {
         // Standalone local top-down CSS geometry (bare Path2D/Element/Group/viewport).
         if layer.transform.is_none() {
             layer.to_mut().transform = Some(Transform2D::local());
+        }
+        // Local viewports have CSS coordinates, with no physical data axes.
+        if layer.has_measurements() {
+            crate::elements::measurements::Plan::new([None; 2], [None; 2], [None; 2])
+                .apply(layer.to_mut())?;
         }
         let (frame_w, frame_h) = explicit_viewport.map_or((1024.0, 1024.0), |vp| {
             (vp.width().max(1.0), vp.height().max(1.0))
@@ -1019,7 +1040,7 @@ pub(crate) fn element_uses_data_space(el: &Element, inherited: Option<&Transform
             return true;
         }
         transform.map_or_else(
-            || has_inline_coordinates(el),
+            || has_inline_coordinates(el) || el.has_physical_coordinates(),
             |t| t.uses_data_x() || t.uses_data_y(),
         ) || el
             .at
@@ -1710,6 +1731,7 @@ pub(crate) fn apply_text_record_to_element(
 ) {
     let default_role = default_theme.map(|theme| el.text_role(theme));
     let panel = el.get_at().is_some();
+    let tag = el.role() == crate::elements::ElementRole::PanelTag;
     if let Some(text) = el.kind.declared_text_mut() {
         if let Some(t) = &rec.text {
             let _ = text.replace_from(t.clone());
@@ -1730,7 +1752,9 @@ pub(crate) fn apply_text_record_to_element(
             } else {
                 fallback = crate::Theme::publication().resolve().ok();
                 fallback.as_ref().map(|theme| {
-                    if panel {
+                    if tag {
+                        &theme.typography.annotations.panel_tag
+                    } else if panel {
                         &theme.typography.annotations.panel_text
                     } else {
                         &theme.typography.axes.tick_label
@@ -1852,17 +1876,6 @@ fn expand_custom_element(
         map.insert(cache_key, Arc::clone(&all_built));
     }
     Ok(all_built)
-}
-
-fn axis_value_present(values: &AxisValues, index: usize) -> bool {
-    match values {
-        AxisValues::Numeric(v) => v.get(index).flatten().is_some_and(f64::is_finite),
-        AxisValues::Category(v) => v.get(index).flatten().is_some(),
-        AxisValues::Keys(v) => v.get(index).flatten().is_some(),
-        AxisValues::Date(v) => v.get(index).flatten().is_some(),
-        AxisValues::Instant(v) => v.get(index).flatten().is_some(),
-        AxisValues::Duration(v) => v.get(index).flatten().is_some(),
-    }
 }
 
 struct AuthoredTextCensus<'a, 'st> {
@@ -2274,6 +2287,9 @@ fn collect_leaf_text_requirements(
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
     match &el.kind {
+        ElementKind::Guide { guide } if guide.is_scale_bar() => {
+            census.push_element(&guide.scale_bar_label()?)?;
+        }
         ElementKind::Bracket { .. } => {
             bracket::visit_labels(
                 el,
@@ -2510,16 +2526,15 @@ struct StandaloneScientificPlan {
 fn standalone_scientific_layer(
     owned: &PlotDescription,
     projection: &Projection,
-) -> crate::builder::ScientificLayer {
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    selected: &crate::elements::projection::SelectedPanelAxes<'_>,
+) -> Result<crate::builder::ScientificLayer> {
     let mut sci = crate::builder::ScientificLayer::from_snapshot(owned.clone(), 0);
+    measurements::primary(&mut sci.source, captured, selected)?;
     let kinds = crate::elements::overlay::plot_axis_domain_kinds(&sci.source);
     let ranges = [projection.x_range(), projection.y_range()];
     for side in 0..2 {
-        let category_labels = sci.source.payload_mut().axes[side].category_labels.clone();
-        let mut spec = crate::layout::AuthoredAxisSpec {
-            category_labels,
-            ..crate::layout::AuthoredAxisSpec::default()
-        };
+        let spec = &mut sci.source.payload_mut().axes[side];
         let (lower, upper) = ranges[side];
         if matches!(
             kinds[side],
@@ -2530,9 +2545,8 @@ fn standalone_scientific_layer(
         {
             spec.window = Some(crate::layout::RawWindow::from_pair((lower, upper)));
         }
-        sci.source.payload_mut().axes[side] = spec;
     }
-    sci
+    Ok(sci)
 }
 
 pub(crate) fn validate_projected_axis_domains(
@@ -2585,7 +2599,7 @@ fn prepare_standalone_projected_layer(
         Some(theme) => theme.resolve()?,
         None => crate::Theme::publication().resolve()?,
     };
-    let mut sci = standalone_scientific_layer(owned, &local_projection);
+    let mut sci = standalone_scientific_layer(owned, &local_projection, captured, selected)?;
     sci.source_view = view.cloned();
     let Some(rows) =
         crate::orchestrator::scientific_overlay::build_row_selection(&sci, None, None)?
@@ -2692,9 +2706,26 @@ fn prepare_standalone_projected_layer(
             let verifier = crate::font::canonical::SealedTextVerifier::new(
                 prepared.text.prepared_font_environment()?,
             );
+            let mut color_scales = Vec::new();
+            let panel = capture
+                .as_ref()
+                .map_or(&draw.owner, |capture| capture.active_panel);
+            prepared
+                .overlay
+                .registration
+                .capture_color_scales(panel, None, &mut color_scales)?;
             if let Some(capture) = capture.as_mut() {
                 let mut draw = draw;
                 draw.mount(capture, &prepared.operation);
+                for mapping in &mut color_scales {
+                    mapping.layer = draw.primary_context.mount.layer_slot();
+                }
+                prepared
+                    .operation
+                    .drawn_collector
+                    .lock()
+                    .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+                    .color_scales = color_scales;
                 return capture.complete(
                     &prepared.operation,
                     Some(&verifier),
@@ -2704,7 +2735,7 @@ fn prepare_standalone_projected_layer(
                     |backend| draw.draw(backend, None),
                 );
             }
-            let scene = if let Some(pick) = &prepared.operation.pick_collector {
+            let mut scene = if let Some(pick) = &prepared.operation.pick_collector {
                 // Capture the selected scientific emission once. Replay only sealed
                 // calls, including the very same per-mark owners, to each backend.
                 let calls = crate::orchestrator::capture_calls(
@@ -2750,6 +2781,7 @@ fn prepare_standalone_projected_layer(
                 )?;
                 crate::scene::RenderedScene::new(size, backend.into_output())?
             };
+            scene.color_scales = (!color_scales.is_empty()).then(|| color_scales.into());
             Ok(StandaloneOutput::Frozen(FixedSource::frozen(
                 crate::Output::new(scene),
             )))
@@ -3137,7 +3169,17 @@ fn prepare_standalone_authored_layer(
                     (bounds, (bounds.rect.left(), bounds.rect.top()))
                 }
             };
+            let mapping = authored_color_scale_declaration(layer, capture.as_ref());
             if let Some(capture) = capture.as_mut() {
+                if let Some(mapping) = mapping {
+                    prepared
+                        .operation
+                        .drawn_collector
+                        .lock()
+                        .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+                        .color_scales
+                        .push(mapping);
+                }
                 let verifier = prepared
                     .census
                     .as_ref()
@@ -3174,6 +3216,11 @@ fn prepare_standalone_authored_layer(
                 sealed_fonts.as_ref(),
                 pick.as_deref_mut(),
             )?;
+            let out = if let Some(mapping) = mapping {
+                out.with_color_scale(mapping)
+            } else {
+                out
+            };
             Ok(StandaloneOutput::Frozen(
                 FixedSource::frozen_with_local_origin(out, local_origin),
             ))
@@ -3183,6 +3230,33 @@ fn prepare_standalone_authored_layer(
         *target = local;
     }
     Ok(frozen.plan().clone())
+}
+
+fn authored_color_scale_declaration(
+    layer: &AuthoredLayer,
+    capture: Option<&PanelCapture<'_>>,
+) -> Option<crate::output::audit::FrozenColorScale> {
+    use crate::output::audit::{FrozenColorScale, ScaleEvidence};
+    use crate::scales::{ColorChannel, ScaleChannel};
+    let evidence = match layer.point_color {
+        Some(ColorChannel::Numeric { .. }) => ScaleEvidence::Missing,
+        Some(ColorChannel::Components { .. }) => ScaleEvidence::Unsupported,
+        _ => return None,
+    };
+    Some(FrozenColorScale {
+        panel: capture.map_or_else(crate::layout::PanelPath::root, |capture| {
+            capture.active_panel.clone()
+        }),
+        layer: capture.and_then(|capture| {
+            capture
+                .host
+                .layer_mount(LayerSlot::Added(capture.host.added_layers_spec()[0].slot))
+                .layer_slot()
+        }),
+        channel: ScaleChannel::PointColor,
+        evidence: Some(evidence),
+        summary: None,
+    })
 }
 
 pub(crate) fn replay_added_ops(
@@ -3304,6 +3378,20 @@ pub(crate) fn replay_tagged_draw_ops(
         replay_draw_ops(&tagged.ops[cursor..], backend)?;
     }
     Ok(())
+}
+
+fn member_point_alpha(record: &crate::elements::model::LocalEditRecord) -> Option<f64> {
+    record
+        .point_alpha
+        .as_ref()
+        .or(record.fill_alpha.as_ref())
+        .and_then(crate::alpha::AlphaEncoding::get_fixed)
+}
+
+fn replace_solid_alpha(fill: &mut Option<CanonicalSvgPaint>, alpha: Option<f64>) {
+    if let (Some(CanonicalSvgPaint::Solid(color)), Some(alpha)) = (fill, alpha) {
+        *color = color.with_alpha(alpha);
+    }
 }
 
 fn apply_fill_fields(
@@ -3429,6 +3517,19 @@ fn apply_authored_element_override(
         }
     }
     apply_authored_record(el, &rec, theme);
+    el.set_mapped_alphas(
+        paint_mapping::record_fill_alpha(&rec),
+        paint_mapping::record_stroke_alpha(&rec),
+    );
+    paint_mapping::remove_overridden_mappings(el, &rec);
+    if matches!(
+        el.kind,
+        ElementKind::Point { .. } | ElementKind::Markers { .. }
+    ) {
+        if let Some(alpha) = &rec.point_alpha {
+            el.inherit_point_alpha(alpha);
+        }
+    }
 }
 
 /// Resolve only the edited leaf, against the actual theme of this operation.
@@ -3570,25 +3671,13 @@ fn apply_authored_record(
                 *slot = StyleOverride::Set(st);
             }
         }
-        // Apply fill / point_color / point_alpha subfields onto `el.fill`.
-        let is_point = matches!(
+        // Color can replace a declaration's paint; alpha waits for the final fill.
+        if matches!(
             el.kind,
             ElementKind::Point { .. } | ElementKind::Markers { .. }
-        );
-        if is_point {
+        ) {
             if let Some(c) = rec.point_color.as_ref().and_then(ColorChannel::fixed_color) {
                 el.fill = StyleOverride::Set(Paint::Solid(c));
-            }
-            if let Some(a) = rec
-                .point_alpha
-                .as_ref()
-                .and_then(crate::alpha::AlphaEncoding::get_fixed)
-            {
-                let base = match &el.fill {
-                    StyleOverride::Set(p) => p.as_solid().unwrap_or(Color::rgb(49, 104, 142)),
-                    _ => Color::rgb(49, 104, 142),
-                };
-                el.fill = StyleOverride::Set(Paint::Solid(base.with_alpha(a)));
             }
         }
         apply_fill_fields(&mut el.fill, rec);
@@ -3669,7 +3758,14 @@ fn apply_authored_layer_overrides(
     Ok((out, grp))
 }
 
-type PickSpanTuple = (usize, usize, Option<usize>, Option<usize>, Option<u32>);
+struct PickSpan {
+    start: usize,
+    end: usize,
+    slot: Option<usize>,
+    row_id: Option<usize>,
+    group: Option<u32>,
+    member: Option<u32>,
+}
 
 fn strip_pick_ops(ops: &[DrawOp], capturing_picks: bool) -> Vec<DrawOp> {
     if !capturing_picks {
@@ -3732,6 +3828,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
     use crate::elements::GeometryKind as G;
     match &el.kind {
         ElementKind::Point { .. } | ElementKind::Markers { .. } => vec![G::Point],
+        ElementKind::Guide { guide } if guide.is_scale_bar() => vec![G::Segment, G::Text],
         ElementKind::Guide { guide } if guide.is_band() => vec![G::Polygon],
         ElementKind::Line { .. } | ElementKind::Guide { .. } => vec![G::Line],
         ElementKind::Bracket { .. } => vec![G::Path, G::Text],
@@ -4581,6 +4678,7 @@ fn emit_leaf_captured(
         operation,
         custom_ordinal,
         in_local_symbol,
+        None,
         Some(&mut recorder),
         Some(&mut inner_bounds),
         ops,
@@ -4605,9 +4703,10 @@ fn emit_leaf_captured(
             wrapper_ops.extend(ops[start..inner_start].iter().cloned());
         }
 
+        let connections = std::mem::take(&mut recorder.connections);
         let (mut member_spans, group_palette, member_palette, hidden_members) =
             recorder.into_parts();
-        let pick_spans: Option<Vec<PickSpanTuple>> = if capturing_picks {
+        let pick_spans: Option<Vec<PickSpan>> = if capturing_picks {
             let mut spans = Vec::with_capacity(member_spans.len());
             let mut cursor = 0;
             let line = matches!(el.kind, ElementKind::Line { .. });
@@ -4616,25 +4715,41 @@ fn emit_leaf_captured(
             for sp in &member_spans {
                 let start = (sp.start as usize).saturating_sub(inner_start);
                 if line && cursor < start {
-                    spans.push((cursor, start, None, None, None));
+                    spans.push(PickSpan {
+                        start: cursor,
+                        end: start,
+                        slot: None,
+                        row_id: None,
+                        group: None,
+                        member: None,
+                    });
                 }
                 cursor = (sp.end as usize).saturating_sub(inner_start);
-                spans.push((
+                spans.push(PickSpan {
                     start,
-                    cursor,
-                    sp.row_slot.map(|v| v as usize),
-                    sp.row_id,
-                    sp.group_id,
-                ));
+                    end: cursor,
+                    slot: sp.row_slot.map(|v| v as usize),
+                    row_id: sp.row_id,
+                    group: sp.group_id,
+                    member: sp.member_id,
+                });
             }
             if line && cursor < inner_end - inner_start {
-                spans.push((cursor, inner_end - inner_start, None, None, None));
+                spans.push(PickSpan {
+                    start: cursor,
+                    end: inner_end - inner_start,
+                    slot: None,
+                    row_id: None,
+                    group: None,
+                    member: None,
+                });
             }
             Some(spans)
         } else {
             None
         };
-        let pick_groups = capturing_picks.then(|| Arc::clone(&group_palette));
+        let pick_groups =
+            capturing_picks.then(|| (Arc::clone(&group_palette), Arc::clone(&member_palette)));
 
         if invisible_opacity && el.kind.declared_text().is_none() {
             let el_ops =
@@ -4717,6 +4832,7 @@ fn emit_leaf_captured(
                         }
                 );
                 let is_group_pick = label_ops::repeated(el)
+                    || matches!(el.kind, ElementKind::Ribbon { .. })
                     || matches!(el.kind, ElementKind::Line { .. })
                     || matches!(
                         &el.kind,
@@ -4728,12 +4844,20 @@ fn emit_leaf_captured(
                 let mut spliced = false;
                 if is_row_pick && !invisible_opacity {
                     if let Some(spans) = &pick_spans {
-                        if spans.iter().any(|s| s.2.is_some()) {
+                        if spans.iter().any(|s| s.slot.is_some()) {
                             let mut row_owner: std::collections::HashMap<usize, u32> =
                                 std::collections::HashMap::new();
                             let mut tagged = Vec::with_capacity(spans.len());
                             if let Ok(mut guard) = pick_arc.lock() {
-                                for &(rs, re, rslot, rid, _) in spans {
+                                for &PickSpan {
+                                    start: rs,
+                                    end: re,
+                                    slot: rslot,
+                                    row_id: rid,
+                                    member,
+                                    group,
+                                } in spans
+                                {
                                     let Some(row_idx) = rslot else {
                                         continue;
                                     };
@@ -4763,7 +4887,10 @@ fn emit_leaf_captured(
                                             match vals {
                                                 crate::data::AxisValues::Numeric(nv) => {
                                                     DataCoordinate::numeric(
-                                                        nv.get(row_idx).flatten()?,
+                                                        crate::coordinates::NumericCoordinate(
+                                                            nv.get(row_idx).flatten()?,
+                                                            nv.get_unit().cloned(),
+                                                        ),
                                                     )
                                                     .ok()
                                                 }
@@ -4805,12 +4932,35 @@ fn emit_leaf_captured(
                                             .map(|(x, y)| {
                                                 crate::coordinates::DataPosition::new(x, y)
                                             });
-                                        let row_ref = resolved_id.map_or_else(
-                                            || decl_ref.row_slot(row_idx),
-                                            |id| decl_ref.row_id(id),
-                                        );
-                                        let row_sr = resolved_id
-                                            .and_then(|id| crate::data::SourceRows::new([id]).ok());
+                                        let row_ref = layer.original_record(row_idx).map(|slot| {
+                                            resolved_id.map_or_else(
+                                                || decl_ref.row_slot(slot),
+                                                |id| decl_ref.row_id(id),
+                                            )
+                                        });
+                                        let members = layer
+                                            .mapped_result
+                                            .as_ref()
+                                            .map(|domain| domain.members(row_idx))
+                                            .transpose()?
+                                            .flatten();
+                                        let row_sr = if let Some(relation) = &members {
+                                            relation.aligned_row_ids()?
+                                        } else {
+                                            resolved_id
+                                                .map(|id| crate::data::SourceRows::new([id]))
+                                                .transpose()?
+                                        };
+                                        let member_key = match (member, &pick_groups) {
+                                            (Some(id), Some((_, palette))) => {
+                                                Some(palette[id as usize].clone())
+                                            }
+                                            _ => layer
+                                                .mapped_result
+                                                .as_ref()
+                                                .map(|domain| domain.index_key(row_idx))
+                                                .transpose()?,
+                                        };
                                         let picked = crate::elements::PickedElement {
                                             placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
@@ -4819,8 +4969,14 @@ fn emit_leaf_captured(
                                             role: el.role(),
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
-                                            reference: Some(row_ref),
-                                            member_key: None,
+                                            reference: row_ref,
+                                            group_key: group
+                                                .and_then(|id| {
+                                                    pick_groups.as_ref()?.0.get(id as usize)
+                                                })
+                                                .cloned(),
+                                            member_key,
+                                            source_members: members,
                                             source_rows: row_sr,
                                             data_position: data_pos,
                                             draw_order: 0,
@@ -4846,22 +5002,47 @@ fn emit_leaf_captured(
                         }
                     }
                 } else if is_group_pick && !invisible_opacity {
-                    if let (Some(spans), Some(gpal)) = (&pick_spans, &pick_groups) {
-                        if spans.iter().any(|s| s.4.is_some()) {
-                            let mut grp_owner: std::collections::HashMap<Option<u32>, u32> =
-                                std::collections::HashMap::new();
+                    if let (Some(spans), Some((gpal, mpal))) = (&pick_spans, &pick_groups) {
+                        if spans
+                            .iter()
+                            .any(|s| s.group.is_some() || s.member.is_some())
+                        {
+                            let band_members = layer
+                                .mapped_result
+                                .as_ref()
+                                .map(crate::stats::results::MappedDomain::band_members)
+                                .transpose()?
+                                .flatten();
+                            let band_rows = band_members
+                                .as_ref()
+                                .map(crate::data::SourceMembers::aligned_row_ids)
+                                .transpose()?
+                                .flatten();
+                            let mut grp_owner = std::collections::HashMap::new();
                             let mut tagged = Vec::with_capacity(spans.len());
                             if let Ok(mut guard) = pick_arc.lock() {
-                                for &(rs, re, _, _, gid) in spans {
-                                    let oid = if let Some(&existing) = grp_owner.get(&gid) {
+                                for &PickSpan {
+                                    start: rs,
+                                    end: re,
+                                    group: gid,
+                                    member: mid,
+                                    ..
+                                } in spans
+                                {
+                                    let oid = if let Some(&existing) = grp_owner.get(&(gid, mid)) {
                                         existing
                                     } else {
-                                        let g_ref =
+                                        let member_key =
+                                            mid.and_then(|i| mpal.get(i as usize)).cloned();
+                                        let g_ref = if let Some(key) = &member_key {
+                                            decl_ref.member(key.clone())
+                                        } else {
                                             gid.and_then(|id| gpal.get(id as usize)).map_or_else(
                                                 || decl_ref.clone(),
                                                 |gk| decl_ref.group(gk.clone()),
-                                            );
-                                        let picked = crate::elements::PickedElement {
+                                            )
+                                        };
+                                        let mut picked = crate::elements::PickedElement {
                                             placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
@@ -4870,20 +5051,27 @@ fn emit_leaf_captured(
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
                                             reference: Some(g_ref),
-                                            member_key: None,
-                                            source_rows: None,
+                                            group_key: gid
+                                                .and_then(|i| gpal.get(i as usize))
+                                                .cloned(),
+                                            member_key,
+                                            source_rows: band_rows.clone(),
+                                            source_members: band_members.clone(),
                                             data_position: None,
                                             draw_order: 0,
                                             ink_bounds: None,
                                             visible_bounds: None,
                                             parts: Vec::new(),
                                         };
+                                        if let Some(members) = connections.get(&picked.group_key) {
+                                            members.attach(&mut picked);
+                                        }
                                         let Some(id) =
                                             guard.register_authored_owner(panel_path, picked)
                                         else {
                                             continue;
                                         };
-                                        grp_owner.insert(gid, id);
+                                        grp_owner.insert((gid, mid), id);
                                         id
                                     };
                                     tagged.push((rs, re, oid));
@@ -4897,12 +5085,15 @@ fn emit_leaf_captured(
                     }
                 }
                 if !spliced && (layer_scales.is_some() || (!invisible_opacity && end > start)) {
-                    let picked = crate::elements::PickedElement::authored(
+                    let mut picked = crate::elements::PickedElement::authored(
                         panel_path,
                         decl_ref,
                         geometry_kind_for_element(el),
                         layer.source_rows.clone(),
                     );
+                    if let Some(members) = connections.get(&None) {
+                        members.attach(&mut picked);
+                    }
                     if let Ok(mut guard) = pick_arc.lock() {
                         if let Some(oid) = guard.register_authored_owner(panel_path, picked) {
                             if !invisible_opacity && end > start && end <= ops.len() {
@@ -4978,23 +5169,42 @@ pub(crate) fn build_scatter_vector_ops(
             rec.area_scaled,
             rec.rotation,
         )?;
-        let closed = marker_path.has_closed_contour();
-        let base_fill =
-            (closed && rec.color.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(rec.color));
-        let default_stroke = rec
-            .default_outline
-            .map(|(c, w)| Stroke::new(c, w))
-            .transpose()?;
-        let base_stroke = resolve_style_stroke(
-            &rec.outline_override,
-            default_stroke.as_ref(),
-            &tf,
-            &frame,
-            theme,
-        )?;
+        let (base_fill, base_stroke) = if rec.shape.is_stroke_only() {
+            let sw = PointShape::builtin_stroke_width(rec.radius);
+            let default_stroke = (rec.color.get_alpha() > 0.0 && sw > 0.0)
+                .then(|| rec.shape.builtin_vector_stroke(rec.color, rec.radius))
+                .transpose()?;
+            let stroke = resolve_style_stroke(
+                &rec.outline_override,
+                default_stroke.as_ref(),
+                &tf,
+                &frame,
+                theme,
+            )?;
+            (None, stroke)
+        } else {
+            let closed = marker_path.has_closed_contour();
+            let base_fill = (closed && rec.color.get_alpha() > 0.0)
+                .then_some(CanonicalSvgPaint::Solid(rec.color));
+            let default_stroke = rec
+                .default_outline
+                .map(|(c, w)| Stroke::new(c, w))
+                .transpose()?;
+            let base_stroke = resolve_style_stroke(
+                &rec.outline_override,
+                default_stroke.as_ref(),
+                &tf,
+                &frame,
+                theme,
+            )?;
+            (base_fill, base_stroke)
+        };
         let fill_rule = rec.fill_rule.unwrap_or_else(|| marker_path.get_fill_rule());
         prepared_all.push(PreparedShape {
-            path_css: ShapePath::Plain(marker_path),
+            path_css: ShapePath::Marker(
+                marker_path,
+                effect::marker_pass(&rec.effects, base_fill.as_ref(), base_stroke.as_ref()),
+            ),
             base_fill,
             base_stroke,
             fill_rule,
@@ -5018,7 +5228,7 @@ pub(crate) fn build_scatter_vector_ops(
             let mut rec_sink = crate::elements::drawn_store::MemberSpanRecorder::default();
             emit_shapes_pass_major(
                 &prepared_all,
-                eff,
+                effect::passes(eff).iter().enumerate(),
                 &tf,
                 &frame,
                 theme,
@@ -5063,7 +5273,7 @@ pub(crate) fn build_scatter_vector_ops(
                         if pass + 1 == max_passes {
                             emit_shapes_pass_major(
                                 std::slice::from_ref(shape),
-                                &[],
+                                std::iter::once((0, &PathEffect::Normal)),
                                 &tf,
                                 &frame,
                                 theme,
@@ -5074,7 +5284,7 @@ pub(crate) fn build_scatter_vector_ops(
                     } else if let Some(fx) = rec.effects.get(pass) {
                         emit_shapes_pass_major(
                             std::slice::from_ref(shape),
-                            std::slice::from_ref(fx),
+                            std::iter::once((pass, fx)),
                             &tf,
                             &frame,
                             theme,
@@ -5195,6 +5405,7 @@ fn emit_authored_layer(
             false,
             None,
             None,
+            None,
             ops,
         )?;
     }
@@ -5216,6 +5427,7 @@ fn emit_authored_layer(
 
 enum ShapePath<'a> {
     Plain(Path2D),
+    Marker(Path2D, Option<usize>),
     Branch(Box<guide::Branch>),
     Carrier(&'a path_text::gap::Route<'a>, &'static str),
 }
@@ -5223,7 +5435,7 @@ enum ShapePath<'a> {
 impl ShapePath<'_> {
     fn original(&self) -> &Path2D {
         match self {
-            Self::Plain(path) => path,
+            Self::Plain(path) | Self::Marker(path, _) => path,
             Self::Branch(branch) => &branch.path,
             Self::Carrier(route, _) => &route.path,
         }
@@ -5363,6 +5575,7 @@ fn emit_element(
     operation: Option<&crate::font::canonical::OperationContext>,
     custom_ordinal: &mut usize,
     in_local_symbol: bool,
+    stamp_alpha: Option<f64>,
     member_recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
     mut inner_bounds: Option<&mut Option<(usize, usize)>>,
     ops: &mut Vec<DrawOp>,
@@ -5386,6 +5599,7 @@ fn emit_element(
             operation,
             custom_ordinal,
             in_local_symbol,
+            stamp_alpha,
             member_recorder,
             inner_bounds,
             ops,
@@ -5477,6 +5691,7 @@ fn emit_element(
                 operation,
                 custom_ordinal,
                 top.child_in_local,
+                stamp_alpha,
                 None,
                 None,
                 ops,
@@ -5525,12 +5740,17 @@ fn emit_leaf_element(
     operation: Option<&crate::font::canonical::OperationContext>,
     custom_ordinal: &mut usize,
     in_local_symbol: bool,
+    stamp_alpha: Option<f64>,
     mut member_recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
     inner_bounds: Option<&mut Option<(usize, usize)>>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     let resolved = local_leaf(el, theme);
     let el = resolved.as_ref();
+    let point_alpha = el
+        .local_record()
+        .and_then(|record| record.point_alpha.as_ref())
+        .and_then(crate::alpha::AlphaEncoding::get_fixed);
     if el.visible == Some(false) {
         return Ok(());
     }
@@ -5573,7 +5793,51 @@ fn emit_leaf_element(
                 &eff_tf,
                 layer_scales.map(|ctx| ctx.source),
             )?;
-            let snapshot = super::layers::GuideSnapshot::measure(guide, &projection, forest_log)?;
+            let effective = if let Some(panel) = frame.frozen_panel {
+                panel
+                    .metadata
+                    .measurement(&AxisRef::X)
+                    .map(|m| &m.effective)
+            } else {
+                layer_scales.and_then(|ctx| ctx.source.payload.axes[0].effective_unit())
+            };
+            let line_width = guide
+                .paints(theme, false)
+                .1
+                .map_or(0.0, |stroke| stroke.get_width());
+            let margins = super::layers::scale_bar_margins(
+                theme
+                    .axes
+                    .get_frame()
+                    .or_else(|| theme.axes.get_cell_frame()),
+                line_width,
+            );
+            let snapshot = super::layers::GuideSnapshot::measure(
+                guide,
+                &projection,
+                forest_log,
+                effective,
+                margins,
+            )?;
+            if let Some(anchor) = snapshot.scale_label {
+                let label = scale_bar::label(
+                    el,
+                    guide,
+                    anchor,
+                    super::layers::scale_bar_interior(panel_clip, margins),
+                    frame,
+                    request,
+                    scope,
+                )?;
+                if let Some(ctx) = layer_scales {
+                    ctx.guide_geometry
+                        .borrow_mut()
+                        .get_or_insert_with(GeometrySnapshot::new)
+                        .text(label.placement, &label.plan, Some(panel_clip))?;
+                }
+                let size = label.plan.style.font_size;
+                text::append(ops, member_recorder.as_deref_mut(), None, Some(label), size)?;
+            }
             if let Some(ctx) = layer_scales {
                 let mut ink = ctx.guide_geometry.borrow_mut();
                 snapshot.record(
@@ -5641,7 +5905,11 @@ fn emit_leaf_element(
                 }
                 let member_ov = layer_scales
                     .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, idx))
-                    .or_else(|| el.local_row(idx).cloned());
+                    .or_else(|| {
+                        layer
+                            .map_or(Some(idx), |l| l.original_record(idx))
+                            .and_then(|slot| el.local_row(slot).cloned())
+                    });
                 if member_ov.as_ref().and_then(|m| m.visible) == Some(false) {
                     if let Some(rec) = member_recorder.as_deref_mut() {
                         let rid = layer
@@ -5673,6 +5941,9 @@ fn emit_leaf_element(
                     }
                     r = r_ov;
                 }
+                if r == 0.0 {
+                    continue;
+                }
                 let area_scaled =
                     size_spec.is_some_and(|(_, sc)| sc.mode() == crate::scales::SizeMode::Area);
                 let row_shape = member_ov
@@ -5688,7 +5959,8 @@ fn emit_leaf_element(
                     .or(el.fill_rule)
                     .unwrap_or_else(|| marker_path.get_fill_rule());
                 let row_color = prepared_colors.color_at(idx);
-                let closed = marker_path.has_closed_contour();
+                let stroke_only = row_shape.is_stroke_only();
+                let closed = !stroke_only && marker_path.has_closed_contour();
                 let mut base_fill = match &el.fill {
                     StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
                     StyleOverride::Inherited if closed => Some(CanonicalSvgPaint::Solid(
@@ -5696,7 +5968,32 @@ fn emit_leaf_element(
                     )),
                     StyleOverride::Disabled | StyleOverride::Inherited => None,
                 };
-                let mut row_stroke = outline.clone();
+                replace_solid_alpha(&mut base_fill, point_alpha);
+                let mut row_stroke = if stroke_only
+                    && outline.is_none()
+                    && matches!(el.point_outline, StyleOverride::Inherited)
+                    && matches!(el.stroke, StyleOverride::Inherited)
+                {
+                    let sw = PointShape::builtin_stroke_width(r);
+                    if sw > 0.0 {
+                        let mut c = row_color.unwrap_or(default_fill_color);
+                        if let Some(a) = point_alpha {
+                            c = c.with_alpha(a.clamp(0.0, 1.0));
+                        }
+                        let st = row_shape.builtin_vector_stroke(c, r)?;
+                        resolve_style_stroke(
+                            &StyleOverride::Inherited,
+                            Some(&st),
+                            &eff_tf,
+                            frame,
+                            theme,
+                        )?
+                    } else {
+                        None
+                    }
+                } else {
+                    outline.clone()
+                };
                 if let Some(mov) = &member_ov {
                     if let Some(c) = mov
                         .point_color
@@ -5704,19 +6001,41 @@ fn emit_leaf_element(
                         .or(mov.fill_color.as_ref())
                         .and_then(ColorChannel::fixed_color)
                     {
-                        base_fill = Some(CanonicalSvgPaint::Solid(c));
-                    }
-                    if let Some(a) = mov
-                        .point_alpha
-                        .as_ref()
-                        .or(mov.fill_alpha.as_ref())
-                        .and_then(crate::alpha::AlphaEncoding::get_fixed)
-                    {
-                        if let Some(CanonicalSvgPaint::Solid(ref mut c)) = base_fill {
-                            *c = c.with_alpha(a.clamp(0.0, 1.0));
+                        if stroke_only {
+                            if let Some(ref mut st) = row_stroke {
+                                st.paint = CanonicalSvgPaint::Solid(c);
+                            }
+                        } else {
+                            base_fill = Some(CanonicalSvgPaint::Solid(c));
                         }
                     }
-                    if !matches!(mov.point_outline, StyleOverride::Inherited) {
+                    if stroke_only {
+                        if let (Some(a), Some(ref mut st)) =
+                            (member_point_alpha(mov), &mut row_stroke)
+                        {
+                            if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
+                                *c = c.with_alpha(a.clamp(0.0, 1.0));
+                            }
+                        }
+                    } else {
+                        replace_solid_alpha(&mut base_fill, member_point_alpha(mov));
+                    }
+                    if !matches!(mov.fill, StyleOverride::Inherited) {
+                        base_fill = match &mov.fill {
+                            StyleOverride::Set(paint) => {
+                                Some(resolve_paint(paint, &eff_tf, frame, theme)?)
+                            }
+                            StyleOverride::Disabled => None,
+                            StyleOverride::Inherited => unreachable!(),
+                        };
+                    }
+                    if let Some(pattern) = &mov.fill_pattern {
+                        base_fill = Some(resolve_paint(pattern, &eff_tf, frame, theme)?);
+                    }
+                    if !matches!(mov.stroke, StyleOverride::Inherited) {
+                        row_stroke =
+                            resolve_style_stroke(&mov.stroke, None, &eff_tf, frame, theme)?;
+                    } else if !matches!(mov.point_outline, StyleOverride::Inherited) {
                         row_stroke =
                             resolve_style_stroke(&mov.point_outline, None, &eff_tf, frame, theme)?;
                     } else if !matches!(mov.outline, StyleOverride::Inherited) {
@@ -5752,25 +6071,123 @@ fn emit_leaf_element(
                             }
                         }
                     }
-                    if let Some(op) = mov.opacity {
-                        let f = op.clamp(0.0, 1.0);
-                        if let Some(CanonicalSvgPaint::Solid(ref mut c)) = base_fill {
-                            *c = c.with_alpha((c.get_alpha() * f).clamp(0.0, 1.0));
-                        }
-                        if let Some(ref mut st) = row_stroke {
-                            if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
-                                *c = c.with_alpha((c.get_alpha() * f).clamp(0.0, 1.0));
+                }
+                if el.has_paint_mapping() {
+                    let fallback = row_color.unwrap_or(default_fill_color);
+                    let (mut baseline, skips) = paint_mapping::point_baseline(
+                        el,
+                        fallback,
+                        member_ov.as_ref(),
+                        stroke_only.then_some(fallback),
+                    );
+                    if let Some(alpha) = point_alpha {
+                        baseline.fill = baseline
+                            .fill
+                            .map(|paint| paint_mapping::proportion_alpha(&paint, alpha));
+                    }
+                    let fill_alpha = member_ov
+                        .as_ref()
+                        .and_then(member_point_alpha)
+                        .or_else(|| paint_mapping::element_fill_alpha(el))
+                        .or(point_alpha);
+                    let mapped = paint_mapping::evaluate_paint_mappings(
+                        el,
+                        layer,
+                        layer_scales,
+                        idx,
+                        &baseline,
+                        skips,
+                        fill_alpha,
+                        None,
+                    )?;
+                    if mapped.fill_mapped || mapped.point_mapped {
+                        let paint = mapped
+                            .point_color
+                            .as_ref()
+                            .or(mapped.fill.as_ref())
+                            .expect("mapped paint");
+                        let canonical = resolve_paint(paint, &eff_tf, frame, theme)?;
+                        if stroke_only {
+                            if let Some(st) = row_stroke.as_mut() {
+                                st.paint = canonical;
+                            } else {
+                                row_stroke = Some(CanonicalSvgStroke {
+                                    paint: canonical,
+                                    width: 1.0,
+                                    dasharray: None,
+                                    dashoffset: 0.0,
+                                    gap_paint: None,
+                                    cap: LineCap::Butt,
+                                    join: LineJoin::Miter,
+                                    miter_limit: 4.0,
+                                });
                             }
+                        } else {
+                            base_fill = Some(canonical);
+                        }
+                    }
+                    if mapped.stroke_mapped {
+                        let canonical = resolve_paint(
+                            mapped.stroke.as_ref().expect("mapped stroke"),
+                            &eff_tf,
+                            frame,
+                            theme,
+                        )?;
+                        if let Some(st) = row_stroke.as_mut() {
+                            st.paint = canonical;
+                        } else {
+                            row_stroke = Some(CanonicalSvgStroke {
+                                paint: canonical,
+                                width: 1.0,
+                                dasharray: None,
+                                dashoffset: 0.0,
+                                gap_paint: None,
+                                cap: LineCap::Butt,
+                                join: LineJoin::Miter,
+                                miter_limit: 4.0,
+                            });
+                        }
+                    }
+                }
+                replace_solid_alpha(&mut base_fill, stamp_alpha);
+                if stroke_only {
+                    if let (Some(a), Some(ref mut st)) = (stamp_alpha, &mut row_stroke) {
+                        if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
+                            *c = c.with_alpha(a.clamp(0.0, 1.0));
+                        }
+                    }
+                }
+                if let Some(opacity) = member_ov.as_ref().and_then(|edit| edit.opacity) {
+                    let factor = opacity.clamp(0.0, 1.0);
+                    if let Some(CanonicalSvgPaint::Solid(ref mut color)) = base_fill {
+                        *color = color.with_alpha((color.get_alpha() * factor).clamp(0.0, 1.0));
+                    }
+                    if let Some(ref mut stroke) = row_stroke {
+                        if let CanonicalSvgPaint::Solid(ref mut color) = stroke.paint {
+                            *color = color.with_alpha((color.get_alpha() * factor).clamp(0.0, 1.0));
                         }
                     }
                 }
                 shapes.push(PreparedShape {
-                    path_css: ShapePath::Plain(marker_path),
+                    path_css: ShapePath::Marker(
+                        marker_path,
+                        effect::marker_pass(
+                            &el.path_effects,
+                            base_fill.as_ref(),
+                            row_stroke.as_ref(),
+                        ),
+                    ),
                     base_fill,
                     base_stroke: row_stroke,
                     fill_rule,
                     member: if x.is_none() && y.is_none() {
-                        authored_row_meta(layer, idx)
+                        let mut meta = authored_row_meta(layer, idx);
+                        if let (Some(point), Some(domain)) =
+                            (&mut meta, layer.and_then(|l| l.mapped_result.as_ref()))
+                        {
+                            point.member_key = domain.bin_key(idx)?;
+                        }
+                        meta
                     } else {
                         Some(crate::elements::drawn_store::ScatterPointMeta::row(
                             idx,
@@ -5811,7 +6228,8 @@ fn emit_leaf_element(
                 layer_scales,
                 row_mask,
                 frame,
-                |raw, rep_idx, key| {
+                &eff_tf,
+                |route, rep_idx, key| {
                     let edit = key.as_ref().and_then(|key| {
                         let ctx = layer_scales?;
                         ctx.lines
@@ -5835,7 +6253,7 @@ fn emit_leaf_element(
                         let v = vals.get(rep_idx).flatten().filter(|v| v.is_finite())?;
                         Some(sc.map(v, dom))
                     });
-                    let group_stroke = if let Some(rec) = edit {
+                    let mut group_stroke = if let Some(rec) = edit.as_ref() {
                         let mut stroke = match &rec.stroke {
                             StyleOverride::Inherited => match &el.stroke {
                                 StyleOverride::Inherited => {
@@ -5855,7 +6273,7 @@ fn emit_leaf_element(
                                 }
                             }
                         }
-                        apply_stroke_fields(&mut stroke, &rec);
+                        apply_stroke_fields(&mut stroke, rec);
                         resolve_style_stroke(&stroke, None, &eff_tf, frame, theme)?
                     } else {
                         base_stroke.clone().map(|mut st| {
@@ -5879,18 +6297,72 @@ fn emit_leaf_element(
                             st
                         })
                     };
+                    if el.has_paint_mapping() {
+                        let fallback_color = color.unwrap_or(default_stroke_color);
+                        let (baseline, skips) =
+                            paint_mapping::line_baseline(el, fallback_color, edit.as_ref());
+                        let stroke_alpha = edit
+                            .as_ref()
+                            .and_then(paint_mapping::record_stroke_alpha)
+                            .or_else(|| paint_mapping::element_stroke_alpha(el));
+                        let mapped = paint_mapping::evaluate_paint_mappings(
+                            el,
+                            layer,
+                            layer_scales,
+                            rep_idx,
+                            &baseline,
+                            skips,
+                            None,
+                            stroke_alpha,
+                        )?;
+                        if mapped.stroke_mapped {
+                            let canonical = resolve_paint(
+                                mapped.stroke.as_ref().expect("mapped stroke"),
+                                &eff_tf,
+                                frame,
+                                theme,
+                            )?;
+                            if let Some(st) = group_stroke.as_mut() {
+                                st.paint = canonical;
+                            } else {
+                                let stroke =
+                                    Stroke::new(mapped.stroke.expect("mapped stroke"), 1.5)?;
+                                group_stroke =
+                                    Some(resolve_stroke(&stroke, &eff_tf, frame, theme)?);
+                            }
+                        }
+                    }
                     let gap = layer_scales
                         .zip(layer)
                         .and_then(|(ctx, layer)| ctx.lines.gaps.line(layer, el, key.as_ref()));
-                    let group_meta = key.map(crate::elements::drawn_store::ScatterPointMeta::group);
+
                     let mapped = match gap {
                         Some(route) => ShapePath::Carrier(route, "polyline"),
+                        None if route.projected => ShapePath::Plain(route.path.clone()),
                         None => ShapePath::Plain(
-                            project_native_path(raw, &eff_tf, frame, NativeInk::Path)
+                            project_native_path(&route.path, &eff_tf, frame, NativeInk::Path)
                                 .map_err(|e| e.with_prefix("native polyline"))?,
                         ),
                     };
                     if !mapped.original().is_empty() {
+                        if !route.endpoints.is_empty()
+                            && operation.is_some_and(|op| op.pick_collector.is_some())
+                        {
+                            if let (Some(recorder), Some(layer)) =
+                                (member_recorder.as_deref_mut(), layer)
+                            {
+                                let members = crate::elements::picking::ConnectionMembers::new(
+                                    route.endpoints.iter().copied(),
+                                    key.as_ref(),
+                                    layer.source_rows.as_ref(),
+                                    layer.mapped_result.as_ref(),
+                                    std::convert::identity,
+                                )?;
+                                recorder.connections.insert(key.clone(), members);
+                            }
+                        }
+                        let group_meta =
+                            key.map(crate::elements::drawn_store::ScatterPointMeta::group);
                         shapes.push(PreparedShape {
                             path_css: mapped,
                             base_fill: None,
@@ -6021,38 +6493,119 @@ fn emit_leaf_element(
                 layer,
                 frame,
             );
-            let base_fill = match &el.fill {
-                StyleOverride::Disabled => None,
-                StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
-                StyleOverride::Inherited => {
-                    Some(CanonicalSvgPaint::Solid(default_fill_color.alpha(0.3)?))
-                }
+            let colors = if x.is_none() && matches!(el.fill, StyleOverride::Inherited) {
+                PreparedRowColors::prepare(None, layer, layer_scales, row_mask, theme)?
+            } else {
+                PreparedRowColors::None
             };
-            let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
-            let groups = group_indices(triples.len(), layer, row_mask)?;
-            for indices in groups {
-                let first_valid = indices.iter().copied().find(|&i| triples[i].is_some());
-                let valid: Vec<(f64, f64, f64)> =
-                    indices.into_iter().filter_map(|i| triples[i]).collect();
-                if valid.len() >= 2 {
-                    let mut ring = Vec::with_capacity(valid.len() * 2);
-                    for &(xv, _, uv) in &valid {
-                        ring.push((xv, uv));
+            for track in ribbon::tracks(triples.len(), layer, row_mask)? {
+                let Some(first) = track.rows.iter().copied().find(|&i| triples[i].is_some()) else {
+                    continue;
+                };
+                let identity = track.identity(layer, first)?;
+                let color = colors
+                    .color_at(first)
+                    .unwrap_or(default_fill_color)
+                    .alpha(0.3)?;
+                let (styled, member_record) =
+                    ribbon::edited(el, layer, layer_scales, identity.as_ref(), theme, color);
+                let styled = styled.as_ref();
+                if styled.visible == Some(false) {
+                    if let (Some(recorder), Some(key)) = (
+                        member_recorder.as_deref_mut(),
+                        identity.and_then(|m| m.member_key),
+                    ) {
+                        recorder.hidden_members.push(
+                            crate::elements::drawn_store::HiddenMember::Selection(
+                                crate::elements::ElementSelection::Member(key),
+                            ),
+                        );
                     }
-                    for &(xv, lv, _) in valid.iter().rev() {
-                        ring.push((xv, lv));
+                    continue;
+                }
+                let mut base_fill = match &styled.fill {
+                    StyleOverride::Disabled => None,
+                    StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                    StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(color)),
+                };
+                let mut base_stroke =
+                    resolve_style_stroke(&styled.stroke, None, &eff_tf, frame, theme)?;
+                if styled.has_paint_mapping() {
+                    let (baseline, skips) =
+                        paint_mapping::ribbon_baseline(styled, color, member_record.as_ref());
+                    let fill_alpha = member_record
+                        .as_ref()
+                        .and_then(paint_mapping::record_fill_alpha)
+                        .or_else(|| paint_mapping::element_fill_alpha(styled));
+                    let stroke_alpha = member_record
+                        .as_ref()
+                        .and_then(paint_mapping::record_stroke_alpha)
+                        .or_else(|| paint_mapping::element_stroke_alpha(styled));
+                    let mapped = paint_mapping::evaluate_paint_mappings(
+                        styled,
+                        layer,
+                        layer_scales,
+                        first,
+                        &baseline,
+                        skips,
+                        fill_alpha,
+                        stroke_alpha,
+                    )?;
+                    if mapped.fill_mapped {
+                        base_fill = mapped
+                            .fill
+                            .as_ref()
+                            .map(|paint| resolve_paint(paint, &eff_tf, frame, theme))
+                            .transpose()?;
+                    }
+                    if mapped.stroke_mapped {
+                        let paint = mapped.stroke.expect("mapped stroke");
+                        let canonical = resolve_paint(&paint, &eff_tf, frame, theme)?;
+                        if let Some(st) = base_stroke.as_mut() {
+                            st.paint = canonical;
+                        } else {
+                            let stroke = Stroke::new(paint, 1.5)?;
+                            base_stroke = Some(resolve_stroke(&stroke, &eff_tf, frame, theme)?);
+                        }
+                    }
+                }
+                // A missing estimate opens a gap, even when the cells on both
+                // sides belong to the same group.
+                for rows in track
+                    .rows
+                    .split(|&i| triples[i].is_none())
+                    .filter(|v| v.len() >= 2)
+                {
+                    let mut ring = Vec::new();
+                    crate::data::source::reserve_source(
+                        &mut ring,
+                        rows.len()
+                            .checked_mul(2)
+                            .ok_or_else(|| Error::Render("band vertex count overflow".into()))?,
+                    )?;
+                    for &i in rows {
+                        let (x, _, upper) = triples[i].expect("valid band row");
+                        ring.push((x, upper));
+                    }
+                    for &i in rows.iter().rev() {
+                        let (x, lower, _) = triples[i].expect("valid band row");
+                        ring.push((x, lower));
+                    }
+                    ring.dedup();
+                    if ring.first() == ring.last() {
+                        ring.pop();
+                    }
+                    if ring.len() < 3 {
+                        continue;
                     }
                     let raw = Path2D::from_points(ring, true)?;
                     let mapped = project_path(&raw, &eff_tf, frame);
-                    let group_meta = first_valid
-                        .and_then(|rep| layer.and_then(|l| authored_row_group_key(l, rep)))
-                        .map(crate::elements::drawn_store::ScatterPointMeta::group);
                     shapes.push(PreparedShape {
                         path_css: ShapePath::Plain(mapped),
                         base_fill: base_fill.clone(),
                         base_stroke: base_stroke.clone(),
-                        fill_rule: FillRule::NonZero,
-                        member: group_meta,
+                        fill_rule: styled.fill_rule.unwrap_or(FillRule::NonZero),
+                        member: identity.clone(),
                     });
                 }
             }
@@ -6173,6 +6726,24 @@ fn emit_leaf_element(
                     super::RenderStack::ElementExpansion.check()?;
                     checked_stack = true;
                 }
+                let marker_row_id = source_rows.as_ref().and_then(|rows| rows.get(i));
+                let member = layer_scales.and_then(|ctx| {
+                    let members = &ctx.lines.members;
+                    crate::elements::ops::authored_row_override_with_marker_id(
+                        &members.member_overrides,
+                        members.occurrence.as_ref(),
+                        &el.id,
+                        layer,
+                        i,
+                        marker_row_id,
+                    )
+                });
+                let alpha = member
+                    .as_ref()
+                    .or_else(|| el.local_row(i))
+                    .and_then(member_point_alpha)
+                    .or(point_alpha)
+                    .or(stamp_alpha);
                 emit_element(
                     symbol,
                     None,
@@ -6188,13 +6759,13 @@ fn emit_leaf_element(
                     operation,
                     custom_ordinal,
                     true,
+                    alpha,
                     None,
                     None,
                     ops,
                 )?;
                 let m_end = ops.len();
                 if let Some(rec) = member_recorder.as_deref_mut() {
-                    let marker_row_id = source_rows.as_ref().and_then(|sr| sr.get(i));
                     let mut meta = authored_row_meta(layer, i).unwrap_or_else(|| {
                         crate::elements::drawn_store::ScatterPointMeta::row(i, marker_row_id)
                     });
@@ -6238,6 +6809,7 @@ fn emit_leaf_element(
                             operation,
                             custom_ordinal,
                             in_local_symbol,
+                            stamp_alpha,
                             None,
                             None,
                             ops,
@@ -6373,11 +6945,20 @@ fn emit_leaf_element(
         }
     }
 
+    // A stamped geometric symbol uses its own paint, with only its solid
+    // fill alpha replaced. Point shapes have already applied their edits
+    // before deriving marker effects.
+    if stamp_alpha.is_some() && !matches!(el.kind, ElementKind::Point { .. }) {
+        for shape in &mut shapes {
+            replace_solid_alpha(&mut shape.base_fill, stamp_alpha);
+        }
+    }
+
     // Emit collected vector shapes in strict PASS-MAJOR `PathEffect` order (`03a`).
     if !shapes.is_empty() {
         emit_shapes_pass_major(
             &shapes,
-            &el.path_effects,
+            effect::passes(&el.path_effects).iter().enumerate(),
             &eff_tf,
             frame,
             theme,
@@ -6735,9 +7316,9 @@ fn emit_pixel_image(
     }
 }
 
-fn emit_shapes_pass_major(
+fn emit_shapes_pass_major<'a>(
     shapes: &[PreparedShape<'_>],
-    effects: &[PathEffect],
+    effects: impl Iterator<Item = (usize, &'a PathEffect)>,
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     theme: &ResolvedTheme,
@@ -6758,7 +7339,7 @@ fn emit_shapes_pass_major(
             _ => None,
         })
         .collect::<Vec<_>>();
-    for fx in effect::passes(effects) {
+    for (pass_index, fx) in effects {
         let mut cuts = reserved.iter_mut().peekable();
         for (index, s) in shapes.iter().enumerate() {
             let cut = cuts.next_if(|c| c.index == index);
@@ -6784,9 +7365,15 @@ fn emit_shapes_pass_major(
             };
             ops.extend_from_slice(clips);
             let offset = fx.get_offset();
+            let marker = matches!(s.path_css, ShapePath::Marker(_, Some(selected)) if pass_index == selected);
             let contour = || {
-                effect::shifted(s.path_css.original(), offset)
-                    .map(|p| crate::render::vector::FrozenPath::from(p.into_owned()))
+                effect::shifted(s.path_css.original(), offset).map(|p| {
+                    if marker {
+                        crate::render::vector::FrozenPath::marker(p.into_owned())
+                    } else {
+                        p.into_owned().into()
+                    }
+                })
             };
             if let Some(opacity) = pass.shadow_opacity {
                 ops.push(DrawOp::BeginGroup {
@@ -6897,7 +7484,7 @@ fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Pa
     }
 }
 
-fn build_marker_path_css(
+pub(crate) fn build_marker_path_css(
     shape: &PointShape,
     cx: f64,
     cy: f64,
@@ -6906,14 +7493,6 @@ fn build_marker_path_css(
     rotation_deg: Option<f64>,
 ) -> Result<Path2D> {
     let mut path = match shape {
-        PointShape::Circle => Path2D::circle(cx, cy, r)?,
-        PointShape::TriangleUp => {
-            let h = r * 1.15;
-            Path2D::from_points(
-                [(cx, cy - h), (cx - r, cy + h * 0.7), (cx + r, cy + h * 0.7)],
-                true,
-            )?
-        }
         PointShape::Path(custom) => {
             let scale = if area_scaled {
                 let ref_area = custom.filled_area();
@@ -6934,6 +7513,9 @@ fn build_marker_path_css(
             };
             custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale))
         }
+        _ => shape
+            .builtin_path(cx, cy, r)?
+            .ok_or_else(|| Error::Render("point marker shape has no built-in path".into()))?,
     };
     if let Some(deg) = rotation_deg {
         if deg.abs() > 1e-12 {
@@ -7342,15 +7924,17 @@ fn collect_tile_leaf(
             for (&px, &py) in xv.iter().zip(yv) {
                 if let Some((cx, cy)) = eff_tf.resolve_css((px, py), tile_frame) {
                     let marker = build_marker_path_css(&shape, cx, cy, r, false, el.rotation)?;
-                    let closed = marker.has_closed_contour();
+                    let stroke_only = shape.is_stroke_only();
+                    let closed = !stroke_only && marker.has_closed_contour();
                     let rule = el.fill_rule.unwrap_or_else(|| marker.get_fill_rule());
-                    push_mapped(marker, closed, false, rule, out)?;
+                    push_mapped(marker, closed, stroke_only, rule, out)?;
                 }
             }
         }
         ElementKind::Line {
             x: Some(xv),
             y: Some(yv),
+            ..
         } => {
             let pts: Vec<(f64, f64)> = xv
                 .iter()
@@ -7798,7 +8382,15 @@ pub(crate) fn label_leader(
     if let Some(arrow) = arrow {
         append_arrowheads(arrow, tips, Some(&pen), None, &mut shapes)?;
     }
-    emit_shapes_pass_major(&shapes, &[], &tf, frame, theme, None, &mut ops)?;
+    emit_shapes_pass_major(
+        &shapes,
+        std::iter::once((0, &PathEffect::Normal)),
+        &tf,
+        frame,
+        theme,
+        None,
+        &mut ops,
+    )?;
     Ok(ops)
 }
 fn append_arrowheads(
@@ -8183,16 +8775,21 @@ fn guide_projection(
     ];
     let mut axes = [None; 2];
     for (side, default) in defaults.into_iter().enumerate() {
-        if guide.anchors(side == 0).is_none() {
+        if !guide.uses_axis(side == 0) {
             continue;
         }
         let axis = effective_transform_axis(transform, side, default)
             .ok_or_else(|| Error::Data("guide requires its original data axes".into()))?;
         let is_primary = matches!((side, axis), (0, AxisRef::X) | (1, AxisRef::Y));
+        if guide.is_scale_bar() && (!is_primary || *transform != guide.default_transform()) {
+            return Err(Error::Data(
+                "scale_bar requires the unmodified primary x projection".into(),
+            ));
+        }
         // Frozen placements have already checked their selected axis metadata.
         if frame.frozen_panel.is_none() {
             let numeric = if is_primary {
-                source.is_none_or(|s| super::layers::numeric_axes(s, s.kind())[side])
+                source.is_none_or(|s| s.numeric_axis(side))
             } else {
                 !frame
                     .secondary_temporal
@@ -8479,8 +9076,8 @@ fn element_has_numeric_axis_value(
     use ElementKind;
 
     match &element.kind {
-        ElementKind::Guide { guide } => Ok(guide.anchors(horizontal).is_some()),
-        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+        ElementKind::Guide { guide } => Ok(guide.uses_axis(horizontal)),
+        ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
             let column = if horizontal { x } else { y };
             optional_finite_values_have_kept_row(column.as_ref(), row_mask)
         }
@@ -8788,7 +9385,7 @@ pub(crate) fn validate_authored_projected_content(
                         validate_authored_axis_column(captured, selected, 1, "y", axis, y)?;
                     }
                 }
-                ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+                ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
                     if !(x.is_some() && y.is_some()) {
                         if let Some(axis) = axis_x {
                             if layer.x.is_some() {
@@ -9041,7 +9638,7 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         })
     };
     Ok(match &element.kind {
-        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+        ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
             match (x.as_deref(), y.as_deref()) {
                 (Some(x), Some(y)) => inline(&[x, y], 1)?,
                 _ => match layer.and_then(|l| l.x.as_ref().zip(l.y.as_ref())) {
@@ -9416,7 +10013,7 @@ fn group_indices(
             .filter(|&i| mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
             .collect()]);
     };
-    Ok(group_indices_with_keys(n, l, mask)?
+    Ok(polyline::partitions(n, l, mask)?
         .into_iter()
         .map(|(idx, _)| idx)
         .collect())
@@ -9429,22 +10026,7 @@ fn group_indices_with_keys(
     layer: &AuthoredLayer,
     mask: Option<&[bool]>,
 ) -> Result<Vec<(Vec<usize>, Option<RawKey>)>> {
-    let col = crate::elements::ops::polyline::column(layer);
-    let mut by_key = std::collections::HashMap::new();
-    let mut groups: Vec<(Vec<usize>, Option<RawKey>)> = Vec::new();
-    for i in 0..n {
-        crate::operation::check()?;
-        if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
-            continue;
-        }
-        let key = col.and_then(|c| c.key_at(i));
-        let index = *by_key.entry(key.clone()).or_insert_with(|| {
-            groups.push((Vec::new(), key));
-            groups.len() - 1
-        });
-        groups[index].0.push(i);
-    }
-    Ok(groups)
+    grouped_indices(n, mask, |i| row_group_key(layer, i))
 }
 
 fn build_custom_context(
@@ -9561,9 +10143,12 @@ struct AuthoredLayerScaleContext<'a> {
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
     shared_component_domains: Vec<Option<(f64, f64)>>,
-    shared_categorical_order: Option<std::sync::Arc<Vec<RawKey>>>,
+    categorical_colors: Option<std::sync::Arc<CategoryColors>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
-    categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
+    continuous_color_scale_resolved: bool,
+    paint_mappings:
+        Option<std::sync::Arc<crate::orchestrator::paint_scales::PaintMappingPreparations>>,
+    original_layer: Option<&'a AuthoredLayer>,
 }
 
 #[derive(Default)]
@@ -9641,34 +10226,55 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                     })
             })
             .collect();
-        let shared_categorical_order = scope_scales
+        let categorical_colors = scope_scales
             .and_then(|s| {
-                s.categorical_order_arc(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+                s.categorical_colors(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
             .cloned();
-        let categorical_color_scale = scope_scales
-            .and_then(|s| {
-                s.categorical_scale(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+        let mounted_color_scale = scope_scales
+            .and_then(|scales| {
+                scales.continuous_scale(layer_slot, crate::scales::ScaleChannel::PointColor)
             })
-            .cloned()
-            .or_else(|| layer.categorical_color_scale.clone())
-            .or_else(|| source.categorical_color_scale_spec().cloned());
+            .cloned();
+        let paint_mappings = scope_scales
+            .and_then(|scales| scales.paint_mappings(layer_slot))
+            .cloned();
+        let original_layer = source
+            .added_layers_spec()
+            .iter()
+            .find(|entry| entry.slot == slot)
+            .and_then(|entry| entry.as_authored());
         Self {
             guide_geometry: std::cell::RefCell::new(None),
             shared_size_domain,
             shared_color_domain,
             shared_line_width_domain,
             shared_component_domains,
-            shared_categorical_order,
-            continuous_color_scale: layer
-                .continuous_color_scale
-                .clone()
+            categorical_colors,
+            continuous_color_scale_resolved: mounted_color_scale.is_some(),
+            continuous_color_scale: mounted_color_scale
+                .or_else(|| layer.continuous_color_scale.clone())
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
-            categorical_color_scale,
+            paint_mappings,
+            original_layer,
             source,
             owner,
             lines,
         }
+    }
+
+    fn paint_mapping(
+        &self,
+        element: &crate::data::InstanceId,
+        target: crate::elements::AestheticProperty,
+    ) -> Option<&crate::orchestrator::paint_scales::PreparedPaintMapping> {
+        self.paint_mappings
+            .as_ref()
+            .and_then(|mappings| mappings.mapping(element, target))
+    }
+
+    fn original_layer(&self) -> Option<&'a AuthoredLayer> {
+        self.original_layer
     }
 }
 
@@ -9760,16 +10366,20 @@ impl PreparedRowColors {
                     return Ok(Self::PerRow(cols.iter().copied().map(Some).collect()));
                 }
                 ColorChannel::Numeric { values, .. } => {
-                    let sel_raw = scales
-                        .and_then(|s| s.continuous_color_scale.clone())
-                        .map(|s| s.resolved_in(theme.color_scales()))
-                        .transpose()?;
-                    let sel = match sel_raw {
-                        Some(s) => s,
-                        None => crate::theme::ContinuousColorScale::sequential(
-                            Some(theme.color_scales().get_sequential().clone()),
-                            None,
-                        )?,
+                    let selection = scales.and_then(|scope| {
+                        scope
+                            .continuous_color_scale
+                            .as_ref()
+                            .map(|scale| (scale, scope.continuous_color_scale_resolved))
+                    });
+                    let sel = match selection {
+                        Some((scale, true)) => scale.clone(),
+                        Some((scale, false)) => scale.resolved_in(theme.color_scales())?,
+                        None => match layer.and_then(|l| l.continuous_color_scale.as_ref()) {
+                            Some(scale) => scale.resolved_in(theme.color_scales())?,
+                            None => crate::theme::ContinuousColorScale::sequential(None, None)?
+                                .resolved_in(theme.color_scales())?,
+                        },
                     };
                     let active_finite: Vec<f64> = (0..values.len())
                         .filter(|&i| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
@@ -9806,28 +10416,17 @@ impl PreparedRowColors {
                 ColorChannel::Categorical(cats) => {
                     return Ok(Self::PerRow(categorical_colors(
                         cats,
-                        scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                        scales
-                            .and_then(|s| s.shared_categorical_order.as_ref())
-                            .map(|order| order.as_slice()),
-                        theme,
-                    )));
+                        scales.and_then(|s| s.categorical_colors.as_deref()),
+                        row_mask,
+                    )?));
                 }
                 ColorChannel::Components { values, scale, .. } => {
                     let n = values.first().map_or(0, crate::NumericValues::len);
-                    let raw_cols: Vec<Vec<Option<f64>>> = values
-                        .iter()
-                        .map(|col| {
-                            (0..col.len())
-                                .filter(|&i| {
-                                    row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false))
-                                })
-                                .map(|i| col.get(i).flatten())
-                                .collect()
-                        })
-                        .collect();
-                    let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-                    let mut domains = if slices.first().is_some_and(|s| s.is_empty()) {
+                    let selected = (0..n).filter(|&row| {
+                        row_mask.is_none_or(|mask| mask.get(row).copied().unwrap_or(false))
+                    });
+                    let mut rows = selected.peekable();
+                    let mut domains = if rows.peek().is_none() {
                         (0..scale.arity())
                             .map(|i| {
                                 scale
@@ -9843,7 +10442,7 @@ impl PreparedRowColors {
                             })
                             .collect()
                     } else {
-                        scale.train_domains(&slices)?
+                        scale.train_numeric_domains(values, rows)?
                     };
                     if let Some(ctx) = scales {
                         for (i, slot) in domains.iter_mut().enumerate() {
@@ -9856,14 +10455,16 @@ impl PreparedRowColors {
                     let mut out = Vec::with_capacity(n);
                     let mut tuple = vec![None; values.len()];
                     for row in 0..n {
-                        if row_mask.is_some_and(|m| !m.get(row).copied().unwrap_or(false)) {
+                        if row_mask.is_some_and(|mask| !mask.get(row).copied().unwrap_or(false)) {
                             out.push(None);
                             continue;
                         }
-                        for (c_idx, col) in values.iter().enumerate() {
-                            tuple[c_idx] = col.get(row).flatten();
+                        let mut complete = true;
+                        for (value, column) in tuple.iter_mut().zip(values) {
+                            *value = column.get(row).flatten();
+                            complete &= value.is_some();
                         }
-                        if tuple.iter().any(Option::is_none) && scale.get_missing().is_none() {
+                        if !complete && scale.get_missing().is_none() {
                             out.push(None);
                         } else {
                             out.push(Some(resolved.color(&tuple)?));
@@ -9876,12 +10477,9 @@ impl PreparedRowColors {
         if let Some(hue) = layer.and_then(|l| l.hue.as_ref()) {
             return Ok(Self::PerRow(categorical_colors(
                 hue,
-                scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                scales
-                    .and_then(|s| s.shared_categorical_order.as_ref())
-                    .map(|order| order.as_slice()),
-                theme,
-            )));
+                scales.and_then(|s| s.categorical_colors.as_deref()),
+                row_mask,
+            )?));
         }
         Ok(Self::None)
     }
@@ -9897,57 +10495,60 @@ impl PreparedRowColors {
 
 fn categorical_colors(
     cats: &crate::CategoryValues,
-    explicit: Option<&crate::theme::CategoricalColorScale>,
-    shared_order: Option<&[RawKey]>,
-    theme: &ResolvedTheme,
-) -> Vec<Option<Color>> {
-    let mut seen: Vec<(RawKey, Option<String>)> = Vec::new();
-    if let Some(order) = shared_order {
-        for k in order {
-            if !seen.iter().any(|(existing, _)| existing == k) {
-                let label = match k {
-                    RawKey::String(s) => Some(s.clone()),
-                    _ => None,
-                };
-                seen.push((k.clone(), label));
-            }
+    colors: Option<&CategoryColors>,
+    row_mask: Option<&[bool]>,
+) -> Result<Vec<Option<Color>>> {
+    let colors = colors.ok_or_else(|| {
+        Error::Render("authored layer categorical color mapping was not prepared".into())
+    })?;
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, cats.len())?;
+    for row in 0..cats.len() {
+        crate::operation::check()?;
+        if row_mask.is_some_and(|mask| !mask.get(row).copied().unwrap_or(false)) {
+            out.push(None);
+            continue;
         }
+        let Some(key) = cats.key_values().key_at(row) else {
+            out.push(None);
+            continue;
+        };
+        let (red, green, blue) = colors.color_key(&key)?;
+        out.push(Some(Color::rgb(red, green, blue)));
     }
-    for i in 0..cats.len() {
-        if let Some(k) = cats.key_values().key_at(i) {
-            if !seen.iter().any(|(existing, _)| existing == &k) {
-                let label = cats.get(i).flatten().map(str::to_owned);
-                seen.push((k, label));
-            }
-        }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod point_fill_tests {
+    use super::{replace_solid_alpha, CanonicalSvgPaint, Color};
+
+    #[test]
+    fn point_alpha_replaces_only_present_solid_fill() -> crate::Result<()> {
+        let color = Color::rgba(71, 101, 201, 0.4)?;
+        let mut fill = Some(CanonicalSvgPaint::Solid(color));
+        replace_solid_alpha(&mut fill, Some(0.0));
+        assert!(matches!(fill, Some(CanonicalSvgPaint::Solid(actual))
+            if actual == color.with_alpha(0.0)));
+
+        let mut absent = None;
+        replace_solid_alpha(&mut absent, Some(0.45));
+        assert!(absent.is_none());
+
+        let mut hatch = Some(CanonicalSvgPaint::Hatch {
+            angle: 0.0,
+            spacing: 4.0,
+            width: 1.0,
+            color,
+            background: None,
+            origin: (0.0, 0.0),
+            transform: None,
+        });
+        replace_solid_alpha(&mut hatch, Some(0.45));
+        assert!(
+            matches!(hatch, Some(CanonicalSvgPaint::Hatch { color: actual, .. })
+            if actual == color)
+        );
+        Ok(())
     }
-    let fallback_palette = theme.color_scales().get_qualitative();
-    let active_palette = explicit
-        .and_then(crate::theme::CategoricalColorScale::palette)
-        .unwrap_or(fallback_palette);
-    let mapping = explicit.and_then(crate::theme::CategoricalColorScale::map);
-    let seeds = active_palette.colors();
-    let palette: Vec<Option<Color>> = seen
-        .iter()
-        .enumerate()
-        .map(|(idx, (_, label))| {
-            if let (Some(map), Some(lbl)) = (mapping, label.as_deref()) {
-                if let Some((_, c)) = map.entries().find(|&(k, _)| k == lbl) {
-                    return Some(c.into());
-                }
-            }
-            if seeds.is_empty() {
-                None
-            } else {
-                Some(seeds[idx % seeds.len()].into())
-            }
-        })
-        .collect();
-    (0..cats.len())
-        .map(|row| {
-            let target = cats.key_values().key_at(row)?;
-            let idx = seen.iter().position(|(k, _)| k == &target)?;
-            palette.get(idx).copied().flatten()
-        })
-        .collect()
 }

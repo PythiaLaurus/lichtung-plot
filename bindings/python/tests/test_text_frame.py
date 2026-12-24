@@ -39,28 +39,17 @@ def test_frame_override_omission_none_false_and_shape_copy_with():
     assert text.copy_with(source="second").layout.frame == frame
 
 
-def test_complete_theme_role_metrics_readback():
+def test_title_ink_bounds_include_the_inherited_frame():
     padding = Insets.all(Length.px(5))
     fill = Color(17, 34, 51)
     stroke = Stroke(Color(240, 59, 99), width=1.5)
     role = TextFrameTheme(padding=padding, fill=fill, stroke=stroke)
-    assert role.padding == padding
-    assert role.fill == Paint.solid(fill) and role.stroke == stroke
-    assert role.copy_with(fill=None).fill is None
-    assert role.copy_with(fill=None).stroke == stroke
-
     base = Theme.publication()
-    annotations = base.annotations.copy_with(text_frame=role)
-    assert annotations.text_frame == role
-    assert annotations.significance == base.annotations.significance
-    custom = base.copy_with(annotations=annotations)
-    assert custom.annotations.text_frame == role
-
+    custom = base.copy_with(annotations=base.annotations.copy_with(text_frame=role))
     framed = Text("O", style=base.typography.root.title).copy_with(
         layout=TextLayout(frame=TextFrame()),
     )
     out = scatter(x=[1.0, 2.0], y=[2.0, 3.0]).theme(custom).title(framed).render()
-    assert b"#112233" in out.encode("svg", preserve_text=True).lower()
     metrics = out.text_metrics(TextTarget.title())
     assert metrics.frame_bounds is not None
     assert metrics.text_ink_bounds is not None

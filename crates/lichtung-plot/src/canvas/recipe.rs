@@ -1357,7 +1357,13 @@ impl Canvas {
         // The structural checks for empty owners are shared with ordinary
         // preparation. An empty grid may be a legitimate editable layout.
         if self.placements.slots().next().is_some() || self.placements.has_free_items() {
-            self.validate_structure()?;
+            if self.scale_groups.is_empty() {
+                self.validate_structure()?;
+            } else {
+                // Nonempty Canvas groups were reconciled when installed; their
+                // validation already covered the complete canvas and plot groups.
+                self.validate_structure_with_scales(false)?;
+            }
         }
         Ok(())
     }

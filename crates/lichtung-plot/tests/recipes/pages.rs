@@ -82,7 +82,7 @@ fn definitions_apply_per_occurrence_and_keep_named_binding_origins() -> Result<(
     std::fs::write(
         &file,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings]
 jan={}
 feb={}
@@ -222,7 +222,7 @@ fn all_page_shapes_names_references_and_destinations_are_validated_on_read() -> 
         format!("pages.items=[{a}]\npages.bookmarks=[{{page=0,title={{runs=[{{formula={{binding='missing'}},alt='box'}}]}}}}]"),
         format!("pages.items=[{a}]\npages.bookmarks=[{{page=0,title={{math='\\frac{{a}}',alt='covered'}}}}]"),
     ] {
-        std::fs::write(&file,format!("recipe_version='0.6.0'\n{body}\n"))?;
+        std::fs::write(&file,format!("recipe_version='0.7.0'\n{body}\n"))?;
         assert!(Recipe::read(&file).is_err(),"{body}");
     }
     Ok(())

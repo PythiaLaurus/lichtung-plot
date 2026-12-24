@@ -1,9 +1,11 @@
 //! Private semantic value access shared by plot renderers.
 
 pub use crate::input::{AxisValues, QuantitativeAxis};
-pub use crate::spec::{Bounds, EstimateStatus};
+pub use crate::spec::{Bounds, EstimateStatus, WaterfallMeasure};
 pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
+#[doc(hidden)]
+pub use arrow_measurement::ArrowMeasurement;
 #[doc(hidden)]
 /// The actual native collection capture, for source-free adapter restoration.
 #[doc(hidden)]
@@ -31,6 +33,7 @@ pub use binding::{
 };
 #[doc(hidden)]
 pub use binding::{ColumnKeyLookup, ColumnKeySource, GeneratedColumns};
+pub use cf_time::{CfTimeOffset, CfTimeReference};
 #[doc(hidden)]
 pub use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};
@@ -40,14 +43,18 @@ pub use key::{
     UnavailableKey,
 };
 pub use payload::{DataPayload, DataValueType};
+mod quantity;
 pub(crate) use protocol::{select_value, DomainSlot};
 pub use protocol::{
     AxisValueType, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
     DataRoleInfo, DataRoleRef, DataSelector, DataValue, MemberAddress, SourceMember, SourceMembers,
     SourceMembersEntry,
 };
+pub use quantity::QuantityValues;
 pub use roles::DataRole;
+pub(crate) use source::ObservationLocation;
 pub use status::EstimateStatusBinding;
+pub(crate) use temporal::ResolvedZone;
 pub use temporal::{
     Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
     Timestamp,
@@ -60,7 +67,14 @@ mod arrays;
 pub(crate) mod binding;
 #[doc(hidden)]
 pub use facet_grid::{FacetGridDraw, FacetProjection};
+mod arrow_measurement;
 pub(crate) mod category;
+mod cells;
+mod evaluation;
+pub(crate) use cells::CellBinding;
+pub use cells::{CellInput, CellValueData, CellValues};
+pub use evaluation::EvaluationGrid;
+mod cf_time;
 mod facet_grid;
 pub(crate) mod group_key;
 mod identity;
@@ -254,6 +268,8 @@ pub(crate) const BAR_INTERVAL_LOWER: &str = "__bar_interval_lower";
 pub(crate) const BAR_INTERVAL_UPPER: &str = "__bar_interval_upper";
 pub(crate) const BAR_UNITS: &str = "__bar_units";
 pub(crate) const HIGHLIGHT_CELLS: &str = "__highlight_cells";
+pub(crate) const ANNOTATION_VALUES: &str = "__annotation_values";
+pub(crate) const DISPLAY_MASK: &str = "__display_mask";
 pub(crate) const DUMBBELL_RIGHT: &str = "__dumbbell_right";
 pub(crate) const FACET_ROW: &str = "__facet_row";
 pub(crate) const FACET_COLUMN: &str = "__facet_column";
@@ -407,6 +423,18 @@ impl<'src, 'op> PlotData<'src, 'op> {
         self.scope.temporal_axes.get(side)?.as_ref()
     }
 
+    /// Use the rendered temporal frame when present, otherwise prepare the
+    /// same declaration domain for a result-only operation.
+    pub(crate) fn resolved_temporal_axis(
+        &self,
+        side: usize,
+    ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
+        if let Some(axis) = self.temporal_axis(side) {
+            return Ok(Some(axis.clone()));
+        }
+        self.source.prepared_temporal_axis(side)
+    }
+
     pub(crate) fn facet_selector(
         self,
     ) -> Result<Option<crate::orchestrator::registration::FacetSelector<'src, 'op>>, Error> {
@@ -469,6 +497,27 @@ impl<'src, 'op> PlotData<'src, 'op> {
             context = context.with_role(role);
         }
         context
+    }
+
+    pub(crate) fn coordinate_error(self, row: usize, column: &str, mut error: Error) -> Error {
+        let Some(values) = self.source.data_column(column) else {
+            return error;
+        };
+        let key = match values {
+            DataColumn::Numeric(v) => v.field_key(),
+            DataColumn::Category(v) => v.field_key(),
+            DataColumn::Boolean(v) => v.field_key(),
+            DataColumn::Date(v) => v.field_key(),
+            DataColumn::Instant(v) => v.field_key(),
+            DataColumn::Duration(v) => v.field_key(),
+        };
+        if let Error::Data(d) | Error::Render(d) = &mut error {
+            let binding = key.cloned().unwrap_or_else(|| RawKey::from(values.name()));
+            *d = d
+                .clone()
+                .with_context(self.member_context(row, binding, column));
+        }
+        error
     }
 
     pub(crate) fn source_row(self, local_row: usize) -> usize {
@@ -972,6 +1021,45 @@ pub(crate) struct CollectivePair {
 }
 
 impl CollectivePair {
+    /// Match each local series to its declaration ordinal once, even if the
+    /// panel omits groups or encounters them in a different order.
+    pub(crate) fn order<'a>(
+        local: impl ExactSizeIterator<Item = &'a Self>,
+        parent: Option<&[Self]>,
+    ) -> crate::Result<Vec<(usize, usize)>> {
+        let mut order = source::collect_source((0..local.len()).map(|i| Ok((i, i))))?;
+        let Some(parent) = parent else {
+            return Ok(order);
+        };
+        let mut indices = std::collections::HashMap::new();
+        indices
+            .try_reserve(local.len())
+            .map_err(|error| crate::Error::Render(format!("series order: {error}").into()))?;
+        for (i, pair) in local.enumerate() {
+            crate::operation::check()?;
+            indices.insert(pair, i);
+        }
+        for (ordinal, pair) in parent.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(&i) = indices.get(pair) {
+                order[i].0 = ordinal;
+            }
+        }
+        source::sort_source_by(&mut order, Ord::cmp)?;
+        Ok(order)
+    }
+
+    /// Distinct color levels in observation order. A hue may occur in
+    /// several statistical groups, but owns only one categorical color.
+    pub(crate) fn hue_levels<'a>(
+        pairs: impl Iterator<Item = &'a Self> + Clone,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        let mut seen = std::collections::HashSet::new();
+        pairs
+            .filter_map(|pair| pair.hue.as_deref())
+            .filter(move |hue| seen.insert(*hue))
+    }
+
     pub(crate) fn description(&self, collapsed: bool) -> String {
         match (&self.group, &self.hue, collapsed) {
             (Some(group), _, true) | (Some(group), None, false) => {

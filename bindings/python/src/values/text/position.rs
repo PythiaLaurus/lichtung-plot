@@ -54,12 +54,23 @@ pub(in crate::values) struct PyDataCoordinate {
     pub(in crate::values) native: core::coordinates::DataCoordinate,
 }
 
+impl PyDataCoordinate {
+    pub(in crate::values) fn capture(
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<core::coordinates::DataCoordinate> {
+        if let Ok(coord) = value.cast::<Self>() {
+            return Ok(coord.get().native.clone());
+        }
+        let quantity = value.cast::<crate::values::units::PyQuantity>()?;
+        core::coordinates::DataCoordinate::numeric(quantity.get().0.clone()).map_err(native_error)
+    }
+}
+
 #[pymethods]
 impl PyDataCoordinate {
     #[staticmethod]
-    fn numeric(
-        #[pyo3(from_py_with = crate::input::numeric_argument)] value: f64,
-    ) -> PyResult<Self> {
+    fn numeric(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let value = crate::values::units::coordinate(value)?;
         Ok(Self {
             native: core::coordinates::DataCoordinate::numeric(value).map_err(native_error)?,
         })
@@ -131,6 +142,14 @@ impl PyDataCoordinate {
     }
 
     #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native
+            .get_unit()
+            .cloned()
+            .map(crate::values::units::PyUnit)
+    }
+
+    #[getter]
     fn kind(&self) -> &'static str {
         if self.native.get_numeric_value().is_some() {
             "numeric"
@@ -166,7 +185,19 @@ impl PyDataCoordinate {
             return Ok(self.clone());
         }
         if self.native.get_numeric_value().is_some() {
-            Self::numeric(crate::input::numeric_argument(value)?)
+            if let Some(unit) = self
+                .native
+                .get_unit()
+                .filter(|_| !value.is_instance_of::<crate::values::units::PyQuantity>())
+            {
+                let magnitude = crate::input::numeric_argument::<f64>(value)?;
+                let quantity = core::units::Quantity::new(magnitude, unit).map_err(native_error)?;
+                return Ok(Self {
+                    native: core::coordinates::DataCoordinate::numeric(quantity)
+                        .map_err(native_error)?,
+                });
+            }
+            Self::numeric(value)
         } else if self.native.get_date_value().is_some() {
             Self::date(value)
         } else if self.native.get_instant_value().is_some() {
@@ -208,14 +239,13 @@ pub(in crate::values) struct PyDataPosition {
 impl PyDataPosition {
     #[new]
     #[pyo3(signature = (*, x, y))]
-    fn new(x: PyRef<'_, PyDataCoordinate>, y: PyRef<'_, PyDataCoordinate>) -> Self {
-        let horizontal = x.native.clone();
-        let vertical = y.native.clone();
-        drop(x);
-        drop(y);
-        Self {
-            native: core::coordinates::DataPosition::new(horizontal, vertical),
-        }
+    fn new(x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: core::coordinates::DataPosition::new(
+                PyDataCoordinate::capture(x)?,
+                PyDataCoordinate::capture(y)?,
+            ),
+        })
     }
 
     #[getter]
@@ -240,12 +270,12 @@ impl PyDataPosition {
         let x = if is_omitted(x) {
             self.native.get_x().clone()
         } else {
-            x.extract::<PyRef<'_, PyDataCoordinate>>()?.native.clone()
+            PyDataCoordinate::capture(x)?
         };
         let y = if is_omitted(y) {
             self.native.get_y().clone()
         } else {
-            y.extract::<PyRef<'_, PyDataCoordinate>>()?.native.clone()
+            PyDataCoordinate::capture(y)?
         };
         Ok(Self {
             native: core::coordinates::DataPosition::new(x, y),

@@ -43,6 +43,7 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
+            mark_slot: None,
             category_counts: [None; 2],
             transforms: None,
         }
@@ -126,6 +127,7 @@ impl Projection {
             x_range: x.range,
             y_range: y.range,
             pixel_box: self.pixel_box,
+            mark_slot: None,
             category_counts: [x.category_count, y.category_count],
             transforms: Some(std::sync::Arc::new(transforms)),
         }
@@ -204,6 +206,7 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
+            mark_slot: None,
             category_counts: if target_horizontal {
                 [category_count, None]
             } else {
@@ -278,6 +281,7 @@ impl Projection {
             x_range,
             y_range,
             pixel_box,
+            mark_slot: None,
             category_counts: if target_horizontal {
                 [category_count, None]
             } else {
@@ -320,7 +324,7 @@ impl Projection {
                     }
                 }
                 if t.slot_remap[0].is_some() || t.slot_remap[1].is_some() {
-                    updated = updated.with_category_slot_remap(t.slot_remap.clone());
+                    updated = updated.with_slots(t.slot_remap.clone());
                 }
                 return updated;
             }
@@ -334,8 +338,34 @@ impl Projection {
     /// while preserving bar widths, dodges, violin curves, and jitter offsets.
     #[must_use]
     pub(crate) fn with_category_slot_remap(
-        mut self,
+        self,
         remap: [Option<std::sync::Arc<[f64]>>; 2],
+    ) -> Self {
+        self.with_slots(remap.map(|m| {
+            m.map(|centers| {
+                std::sync::Arc::new(crate::plots::shared_x::positions::SlotMap::categorical(
+                    centers,
+                ))
+            })
+        }))
+    }
+
+    pub(crate) fn with_position_slots(
+        self,
+        side: usize,
+        slots: std::sync::Arc<crate::plots::shared_x::positions::SlotMap>,
+    ) -> Self {
+        let mut remap = self
+            .transforms
+            .as_ref()
+            .map_or([None, None], |t| t.slot_remap.clone());
+        remap[side] = Some(slots);
+        self.with_slots(remap)
+    }
+
+    fn with_slots(
+        mut self,
+        remap: [Option<std::sync::Arc<crate::plots::shared_x::positions::SlotMap>>; 2],
     ) -> Self {
         if remap[0].is_none() && remap[1].is_none() {
             return self;
@@ -688,6 +718,50 @@ impl Projection {
         }
     }
 
+    /// Fit across a removed strip with the same pixel scale as the retained
+    /// pieces. The continuous ordinate is for curvature only. Compute the
+    /// drawable ordinate from the same scale evaluation, if it survives.
+    pub(crate) fn connection_axis(
+        &self,
+        side: AxisSide,
+        value: f64,
+    ) -> crate::Result<(f64, Option<f64>)> {
+        let axis = self.native_axis(side);
+        let value = self.remap_axis_value(axis.slot, value)?;
+        let mapping = self.axis_mapping(side);
+        let scaled = mapping
+            .scale
+            .forward(value)
+            .map_err(|e| e.with_prefix(axis.name))?;
+        let actual = mapping.project_scaled(
+            scaled,
+            axis.start,
+            axis.end,
+            self.category_counts[axis.slot],
+        );
+        let continuous = match mapping.map {
+            Some(map) => {
+                let span = (axis.end - axis.start) / map.visible_span();
+                (scaled - mapping.scaled_range.0) * if mapping.reversed { -span } else { span }
+            }
+            None => actual,
+        };
+        let visible = if mapping.in_break(value) {
+            None
+        } else if actual.is_finite() {
+            Some(actual)
+        } else {
+            return Err(crate::Error::Data(
+                format!(
+                    "{} coordinate {value} cannot be projected into the panel domain",
+                    axis.name
+                )
+                .into(),
+            ));
+        };
+        Ok((continuous, visible))
+    }
+
     pub(crate) fn x_reversed(&self) -> bool {
         self.transforms.as_ref().is_some_and(|t| t.x_reversed)
     }
@@ -809,6 +883,15 @@ impl Projection {
         self
     }
 
+    /// All points of a positioned mark, including its outer edges, belong
+    /// to one slot even when the next slot is not adjacent in data space.
+    pub(crate) fn for_mark_slot(&self, index: usize) -> Self {
+        Self {
+            mark_slot: Some(index),
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn has_slot_remap(&self, axis: usize) -> bool {
         self.transforms
             .as_ref()
@@ -871,16 +954,16 @@ impl Projection {
         Ok(())
     }
 
-    fn remap_axis_value(&self, slot: usize, value: f64) -> f64 {
-        match &self.transforms {
-            Some(t) => remap_category_slot(value, t.slot_remap[slot].as_deref()),
-            None => value,
-        }
+    fn remap_axis_value(&self, slot: usize, value: f64) -> Result<f64, crate::Error> {
+        self.transforms
+            .as_ref()
+            .and_then(|t| t.slot_remap[slot].as_ref())
+            .map_or(Ok(value), |map| map.place(value, self.mark_slot))
     }
 
     fn try_project_native_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
         let axis = self.native_axis(side);
-        let value = self.remap_axis_value(axis.slot, value);
+        let value = self.remap_axis_value(axis.slot, value)?;
         self.axis_mapping(side).try_project(
             value,
             axis.start,
@@ -905,8 +988,8 @@ impl Projection {
         self.validate_pixel_box()?;
         if let Some(t) = &self.transforms {
             if let Some(coords) = &t.coordinates {
-                let x = self.remap_axis_value(0, x);
-                let y = self.remap_axis_value(1, y);
+                let x = self.remap_axis_value(0, x)?;
+                let y = self.remap_axis_value(1, y)?;
                 return self.try_project_coordinates(t, coords, x, y);
             }
         }
@@ -1057,8 +1140,14 @@ impl Projection {
                 format!("y-axis coordinate {y} lies inside an open axis break").into(),
             ));
         }
-        let sx = t.x_scale.forward(x)?;
-        let sy = t.y_scale.forward(y)?;
+        let sx = t
+            .x_scale
+            .forward(x)
+            .map_err(|err| err.with_prefix("x-axis"))?;
+        let sy = t
+            .y_scale
+            .forward(y)
+            .map_err(|err| err.with_prefix("y-axis"))?;
         let [cx, cy] = coords.forward([sx, sy])?;
         self.project_plane_point(cx, cy)
             .filter(|(px, py)| px.is_finite() && py.is_finite())
@@ -1082,7 +1171,19 @@ impl Projection {
 
     /// Project a single data point while retaining the unquantized 1D forward-scaled
     /// coordinates produced along the same evaluation path.
-    pub(super) fn project_with_scaled(
+    pub(crate) fn project_with_scaled(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> ((f64, f64), (Option<f64>, Option<f64>)) {
+        let x = self.remap_axis_value(0, x).unwrap_or(f64::NAN);
+        let y = self.remap_axis_value(1, y).unwrap_or(f64::NAN);
+        self.project_physical_with_scaled(x, y)
+    }
+
+    /// Axis-domain feedback already uses physical coordinates. Do not
+    /// interpret a physical boundary as a local category index.
+    pub(crate) fn project_physical_with_scaled(
         &self,
         x: f64,
         y: f64,
@@ -1093,8 +1194,6 @@ impl Projection {
         let (y_min, y_max) = self.y_range;
         let (x0, x1, y0, y1) = self.pixel_box;
         if let Some(t) = &self.transforms {
-            let x = remap_category_slot(x, t.slot_remap[0].as_deref());
-            let y = remap_category_slot(y, t.slot_remap[1].as_deref());
             if let (Some(coords), Some((prx, pry))) = (&t.coordinates, t.coord_projected_ranges) {
                 if !x.is_finite()
                     || !y.is_finite()
@@ -1165,6 +1264,11 @@ impl Projection {
             AxisSide::Bottom => self.x_range,
             AxisSide::Left => self.y_range,
         };
+        let slot = usize::from(axis == AxisSide::Left);
+        let source = (
+            self.remap_axis_value(slot, source.0)?,
+            self.remap_axis_value(slot, source.1)?,
+        );
         // Wholly off-domain spans are not quantized by project_axis. Keep their
         // existing backend validation, without treating clipping as degeneracy.
         if nonzero
@@ -1374,31 +1478,6 @@ impl Projection {
     }
 }
 
-fn remap_category_slot(value: f64, centers: Option<&[f64]>) -> f64 {
-    let Some(centers) = centers else {
-        return value;
-    };
-    if centers.is_empty() || !value.is_finite() {
-        return value;
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "category counts fit safely within f64 exact integer range"
-    )]
-    let max_idx_f = (centers.len() - 1) as f64;
-    let floored = value.floor();
-    // Exact upper boundary `k` of the final bin `[n-1, n]` stays attached to bin `n-1`.
-    let clamped = floored.clamp(0.0, max_idx_f);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped is in [0, centers.len() - 1]"
-    )]
-    let idx = clamped as usize;
-    let delta = value - (clamped + 0.5);
-    centers[idx] + delta
-}
-
 #[allow(clippy::float_cmp, reason = "exact domain endpoint identity")]
 fn fraction(value: f64, range: (f64, f64)) -> f64 {
     if !value.is_finite() || !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
@@ -1448,15 +1527,19 @@ impl AxisMapping<'_> {
         Ok(self.scaled_key(self.scale.forward(value)?))
     }
 
+    // Invert a data-directed fraction in scaled space for automatic singleton fallback.
+    pub(super) fn scaled_at_offset(self, offset: usize, span: usize) -> crate::Result<Option<f64>> {
+        if let Some(map) = self.map {
+            return Ok(map.unproject_fraction(offset as f64 / span as f64));
+        }
+        crate::numeric::binary::affine(self.scaled_range.0, self.scaled_range.1, offset, span)
+            .map(Some)
+    }
+
     // Invert a data-directed fraction for the automatic singleton fallback.
     pub(super) fn at_offset(self, offset: usize, span: usize) -> crate::Result<Option<f64>> {
-        let scaled = if let Some(map) = self.map {
-            let Some(scaled) = map.unproject_fraction(offset as f64 / span as f64) else {
-                return Ok(None);
-            };
-            scaled
-        } else {
-            crate::numeric::binary::affine(self.scaled_range.0, self.scaled_range.1, offset, span)?
+        let Some(scaled) = self.scaled_at_offset(offset, span)? else {
+            return Ok(None);
         };
         self.scale.inverse(scaled).map(Some)
     }
@@ -1521,7 +1604,10 @@ impl AxisMapping<'_> {
                 format!("{axis_name} coordinate {value} lies inside an open axis break").into(),
             ));
         }
-        let scaled = self.scale.forward(value)?;
+        let scaled = self
+            .scale
+            .forward(value)
+            .map_err(|error| error.with_prefix(axis_name))?;
         let px = self.project_scaled(scaled, start, end, categories);
         if !px.is_finite() {
             return Err(crate::Error::Data(
@@ -1682,6 +1768,46 @@ mod unproject_tests {
                 .with_categories([Some(2), Some(3)]);
         assert_eq!(projection.project(1., 1.5), (0.5, 0.5));
         assert!(projection.project(0.5, 0.5).0 > 0.5);
+    }
+
+    #[test]
+    fn reversed_log_axis_preserves_increasing_tick_values_and_inverts_positions(
+    ) -> crate::Result<()> {
+        use crate::coordinates::MinorTicks;
+
+        let range = (0.25, 4.);
+        let scale = AxisScale::log(4.)?;
+        let major = scale.automatic_ticks(range, 5)?;
+        let minor = MinorTicks::log_subdivisions()
+            .generate(&major, range, &scale, &[])?
+            .positions;
+        assert_eq!(major, [0.25, 1., 4.]);
+        assert_eq!(minor, [0.5, 0.75, 2., 3.]);
+        let projection = Projection::new(range, (0., 1.), (0., 400., 0., 100.))
+            .with_axis_transforms(
+                scale,
+                AxisScale::Linear,
+                true,
+                false,
+                vec![],
+                vec![],
+                Aspect::Auto,
+            )?;
+        for ticks in [major, minor] {
+            let mut previous = f64::INFINITY;
+            for x in ticks {
+                let (px, py) = projection.project(x, 0.5);
+                assert!(px < previous);
+                previous = px;
+                // Projection rounds page coordinates to 1/1024 px. Invert
+                // the ideal position to check the continuous inverse separately.
+                let ideal = 200. * (1. - x.log(4.));
+                assert!((px - ideal).abs() <= 0.5 / 1024.);
+                let (back, _) = projection.unproject(ideal, py).unwrap();
+                assert!((back - x).abs() < 1e-10);
+            }
+        }
+        Ok(())
     }
 
     #[test]

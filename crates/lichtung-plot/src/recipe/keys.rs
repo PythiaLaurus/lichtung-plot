@@ -1,6 +1,6 @@
 //! Exact declaration keys and the original (rather than resolved) selector.
 
-use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
+use chrono::{DateTime, FixedOffset, NaiveTime, SecondsFormat, Utc};
 use num_bigint::{BigInt, Sign};
 use toml_edit::{InlineTable, Item, Value};
 
@@ -15,17 +15,6 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::codec::{choice, field, invalid, Codec, Encode};
-
-pub(super) fn integer(value: &ExactInteger) -> BigInt {
-    BigInt::from_bytes_be(
-        if value.is_negative() {
-            Sign::Minus
-        } else {
-            Sign::Plus
-        },
-        value.magnitude_be(),
-    )
-}
 
 pub(super) fn decode_integer(text: &str) -> Result<ExactInteger> {
     let value: BigInt = text
@@ -47,7 +36,7 @@ impl Encode for ExactInteger {
         if let Some(value) = self.to_i128().and_then(|value| i64::try_from(value).ok()) {
             Value::from(value)
         } else {
-            tagged("integer", Value::from(integer(self).to_string()))
+            tagged("integer", Value::from(self.to_bigint().to_string()))
         }
     }
 }
@@ -75,23 +64,35 @@ fn tagged(name: &str, value: Value) -> Value {
     record.into()
 }
 
-fn date_string(date: Date) -> String {
-    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
-}
-
-fn native_date(date: NaiveDate) -> Result<Date> {
-    use chrono::Datelike;
+fn decode_date(text: &str) -> Result<Date> {
+    // Split from the right so the year can carry its own sign. Chrono's
+    // calendar range is smaller than the native signed 32-bit year range.
+    let bad_date = || invalid(format!("invalid date key: {text:?}"));
+    let (year_month, day) = text.rsplit_once('-').ok_or_else(bad_date)?;
+    let (year, month) = year_month.rsplit_once('-').ok_or_else(bad_date)?;
+    let component = |part: &str| {
+        if part.len() > 2 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad_date());
+        }
+        part.parse::<u8>().map_err(|_| bad_date())
+    };
     Date::new(
-        date.year(),
-        u8::try_from(date.month()).expect("month"),
-        u8::try_from(date.day()).expect("day"),
+        year.parse().map_err(|_| bad_date())?,
+        component(month)?,
+        component(day)?,
     )
+    .map_err(|_| bad_date())
 }
 
-fn native_local(time: NaiveDateTime) -> Result<LocalTimestamp> {
+fn decode_local(text: &str) -> Result<LocalTimestamp> {
     use chrono::Timelike;
+    let (date, clock) = text
+        .split_once('T')
+        .ok_or_else(|| invalid("invalid local timestamp key"))?;
+    let time = NaiveTime::parse_from_str(clock, "%H:%M:%S%.f")
+        .map_err(|error| invalid(format!("invalid local timestamp key: {error}")))?;
     LocalTimestamp::new(
-        native_date(time.date())?,
+        decode_date(date)?,
         u8::try_from(time.hour()).expect("hour"),
         u8::try_from(time.minute()).expect("minute"),
         u8::try_from(time.second()).expect("second"),
@@ -217,7 +218,7 @@ impl Encode for RawKey {
             Self::Boolean(value) => value.encode(),
             Self::Float(value) if value.is_finite() => value.encode(),
             Self::Tuple(values) => values.encode(),
-            Self::Date(value) => tagged("date", Value::from(date_string(*value))),
+            Self::Date(value) => tagged("date", Value::from(value.to_string())),
             Self::Duration(value) => {
                 tagged("duration_ns", Value::from(value.nanoseconds().to_string()))
             }
@@ -225,7 +226,7 @@ impl Encode for RawKey {
                 "local_timestamp",
                 Value::from(format!(
                     "{}T{:02}:{:02}:{:02}.{:09}",
-                    date_string(value.date()),
+                    value.date(),
                     value.hour(),
                     value.minute(),
                     value.second(),
@@ -298,11 +299,7 @@ impl Codec for RawKey {
         let (kind, value) = fields.iter().next().expect("one type tag");
         match kind {
             "integer" => ExactInteger::decode(item, None).map(Self::Integer),
-            "date" => {
-                let date = NaiveDate::parse_from_str(&String::decode(value, None)?, "%Y-%m-%d")
-                    .map_err(|error| invalid(format!("invalid date key: {error}")))?;
-                native_date(date).map(Self::Date)
-            }
+            "date" => decode_date(&String::decode(value, None)?).map(Self::Date),
             "duration_ns" => {
                 let nanos = String::decode(value, None)?
                     .parse::<i128>()
@@ -310,12 +307,7 @@ impl Codec for RawKey {
                 Ok(Self::Duration(Duration::from_nanos(nanos)))
             }
             "local_timestamp" => {
-                let time = NaiveDateTime::parse_from_str(
-                    &String::decode(value, None)?,
-                    "%Y-%m-%dT%H:%M:%S%.f",
-                )
-                .map_err(|error| invalid(format!("invalid local timestamp key: {error}")))?;
-                native_local(time).map(Self::LocalTimestamp)
+                decode_local(&String::decode(value, None)?).map(Self::LocalTimestamp)
             }
             "interval" => {
                 let fields = grammar::record_fields(value, INTERVAL_FIELDS)?;
@@ -423,7 +415,7 @@ pub(crate) fn object_reference_schema(ctx: &mut Schema) -> serde_json::Value {
     selector_shape(ctx, &[grammar::mandatory::<String>("binding")], &selectors)
 }
 
-pub(super) fn single_selector_schema(ctx: &mut Schema) -> serde_json::Value {
+pub(crate) fn single_selector_schema(ctx: &mut Schema) -> serde_json::Value {
     let fields: Vec<_> = SELECTOR_FIELDS
         .iter()
         .filter(|field| matches!(field.name, "key" | "index"))
@@ -450,7 +442,7 @@ pub(super) fn selector_record(selector: &BindingSelector) -> InlineTable {
     fields
 }
 
-pub(super) fn selector_pending(selector: &BindingSelector) -> bool {
+pub(crate) fn selector_pending(selector: &BindingSelector) -> bool {
     match selector {
         BindingSelector::Key(key) => unresolved(key),
         BindingSelector::Keys(keys) => keys.iter().any(unresolved),

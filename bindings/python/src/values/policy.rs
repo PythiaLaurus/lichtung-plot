@@ -12,15 +12,111 @@ use super::{is_omitted, omitted};
 use crate::native_error;
 
 fn map_entries(value: &Bound<'_, PyAny>) -> PyResult<Vec<(String, core::style::OpaqueColor)>> {
-    let entries: Vec<(String, PyRef<'_, PyOpaqueColor>)> = value.extract()?;
-    Ok(entries
-        .into_iter()
-        .map(|(raw, color)| {
-            let native = color.native;
-            drop(color);
-            (raw, native)
-        })
-        .collect())
+    if value.is_instance_of::<pyo3::types::PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+    {
+        return Err(PyTypeError::new_err(
+            "CategoricalColorMap entries must be a sequence of (key, OpaqueColor | str) pairs",
+        ));
+    }
+    let mut out = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        let pair = item.cast::<PyTuple>().map_err(|_| {
+            PyTypeError::new_err(
+                "CategoricalColorMap entries must be (key, OpaqueColor | str) 2-tuples",
+            )
+        })?;
+        if pair.len() != 2 {
+            return Err(PyValueError::new_err(
+                "CategoricalColorMap entry tuple must have exactly 2 elements (key, color)",
+            ));
+        }
+        let raw: String = pair.get_item(0)?.extract()?;
+        let color = super::color_scales::extract_opaque_color_any(&pair.get_item(1)?)?;
+        out.push((raw, color));
+    }
+    Ok(out)
+}
+
+/// Parse a `ColorDomain` or `(minimum, maximum)` 2-tuple of `float | Quantity`.
+pub(crate) fn extract_color_domain(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::scales::ColorDomain> {
+    if let Ok(domain) = value.extract::<PyRef<'_, PyColorDomain>>() {
+        return Ok(domain.native.clone());
+    }
+    if let Ok(pair) = value.cast::<PyTuple>() {
+        if pair.len() != 2 {
+            return Err(PyTypeError::new_err(format!(
+                "domain tuple must have exactly 2 elements (minimum, maximum); got {}",
+                pair.len()
+            )));
+        }
+        let minimum = super::data::capture_axis_bound(&pair.get_item(0)?)?;
+        let maximum = super::data::capture_axis_bound(&pair.get_item(1)?)?;
+        return core::scales::ColorDomain::exact(minimum, maximum).map_err(native_error);
+    }
+    Err(PyTypeError::new_err(
+        "domain must be ColorDomain or a (minimum, maximum) 2-tuple of float or Quantity",
+    ))
+}
+
+/// Parse `None`, a `ColorDomain`, or a `(minimum, maximum)` 2-tuple of `float | Quantity`.
+pub(crate) fn extract_optional_color_domain(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<core::scales::ColorDomain>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    extract_color_domain(value).map(Some)
+}
+
+/// Parse a `CategoricalColorScale`, auto-wrapping `QualitativePalette` via
+/// `from_palette(...)` or `CategoricalColorMap` via `from_map(...)`.
+pub(crate) fn extract_categorical_color_scale(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::scales::CategoricalColorScale> {
+    if let Ok(scale) = value.extract::<PyRef<'_, PyCategoricalColorScale>>() {
+        return Ok(scale.native.clone());
+    }
+    if let Ok(palette) = value.extract::<PyRef<'_, PyQualitativePalette>>() {
+        return Ok(core::scales::CategoricalColorScale::from_palette(
+            palette.native.clone(),
+        ));
+    }
+    if let Ok(map) = value.extract::<PyRef<'_, PyCategoricalColorMap>>() {
+        return Ok(core::scales::CategoricalColorScale::from_map(
+            map.native.clone(),
+        ));
+    }
+    Err(PyTypeError::new_err(
+        "categorical_color_scale expects CategoricalColorScale, QualitativePalette, or CategoricalColorMap",
+    ))
+}
+
+/// Parse a `ContinuousColorScale` or auto-wrap a `SequentialGradient` as
+/// `ContinuousColorScale.sequential(gradient=...)`. Rejects `DivergingGradient`
+/// because diverging scales require an explicit `center`.
+pub(crate) fn extract_continuous_color_scale(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(
+    core::scales::ContinuousColorScale,
+    crate::callbacks::CallbackRoots,
+)> {
+    if let Ok(scale) = value.extract::<PyRef<'_, PyContinuousColorScale>>() {
+        return scale.snapshot(py);
+    }
+    if let Ok(gradient) = value.extract::<PyRef<'_, PySequentialGradient>>() {
+        let native =
+            core::scales::ContinuousColorScale::sequential(Some(gradient.native.clone()), None)
+                .map_err(native_error)?;
+        return Ok((native, Vec::new()));
+    }
+    Err(PyTypeError::new_err(
+        "expected ContinuousColorScale or SequentialGradient (DivergingGradient requires ContinuousColorScale.diverging(center, gradient=...))",
+    ))
 }
 
 #[pyclass(
@@ -172,6 +268,75 @@ impl PyCategoricalColorScale {
     }
 }
 
+/// Rule and optional fixed endpoints used to train a continuous color domain.
+#[pyclass(
+    name = "ColorRange",
+    module = "lichtung_plot.scales",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyColorRange {
+    pub(crate) native: core::scales::ColorRange,
+}
+
+#[pymethods]
+impl PyColorRange {
+    #[new]
+    #[pyo3(signature=(rule="auto",*,quantiles=None,lower=None,upper=None))]
+    fn new(
+        rule: &str,
+        quantiles: Option<(f64, f64)>,
+        lower: Option<f64>,
+        upper: Option<f64>,
+    ) -> PyResult<Self> {
+        use core::scales::ColorRange;
+        let mut range =
+            match (rule, quantiles) {
+                ("auto", None) => ColorRange::auto(),
+                ("robust", None) => ColorRange::robust(),
+                ("quantiles", Some((lo, hi))) => {
+                    ColorRange::quantiles(lo, hi).map_err(crate::native_error)?
+                }
+                _ => return Err(PyValueError::new_err(
+                    "color range expects 'auto', 'robust' or 'quantiles' with a probability pair",
+                )),
+            };
+        if let Some(value) = lower {
+            range = range.lower(value).map_err(crate::native_error)?;
+        }
+        if let Some(value) = upper {
+            range = range.upper(value).map_err(crate::native_error)?;
+        }
+        Ok(Self { native: range })
+    }
+
+    #[getter]
+    fn rule(&self) -> PyResult<&'static str> {
+        use core::scales::ColorRangeRule;
+        Ok(match self.native.rule() {
+            ColorRangeRule::Auto => "auto",
+            ColorRangeRule::Robust => "robust",
+            ColorRangeRule::Quantiles { .. } => "quantiles",
+            _ => return Err(PyValueError::new_err("unsupported color range rule")),
+        })
+    }
+
+    #[getter]
+    fn quantiles(&self) -> Option<(f64, f64)> {
+        self.native.quantile_probes()
+    }
+    #[getter]
+    fn lower(&self) -> Option<f64> {
+        self.native.get_lower()
+    }
+    #[getter]
+    fn upper(&self) -> Option<f64> {
+        self.native.get_upper()
+    }
+}
+
 #[pyclass(
     name = "ColorDomain",
     module = "lichtung_plot.scales",
@@ -187,7 +352,9 @@ pub(crate) struct PyColorDomain {
 #[pymethods]
 impl PyColorDomain {
     #[new]
-    fn new(minimum: f64, maximum: f64) -> PyResult<Self> {
+    fn new(minimum: &Bound<'_, PyAny>, maximum: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let minimum = super::data::capture_axis_bound(minimum)?;
+        let maximum = super::data::capture_axis_bound(maximum)?;
         Ok(Self {
             native: core::scales::ColorDomain::exact(minimum, maximum).map_err(native_error)?,
         })
@@ -208,18 +375,30 @@ impl PyColorDomain {
     fn copy_with(&self, py: Python<'_>, minimum: Py<PyAny>, maximum: Py<PyAny>) -> PyResult<Self> {
         let minimum = &minimum.into_bound(py);
         let maximum = &maximum.into_bound(py);
-        Self::new(
-            if is_omitted(minimum) {
-                self.native.minimum()
-            } else {
-                minimum.extract()?
-            },
-            if is_omitted(maximum) {
-                self.native.maximum()
-            } else {
-                maximum.extract()?
-            },
-        )
+        let bound =
+            |value: &Bound<'_, PyAny>, previous: f64| -> PyResult<core::coordinates::AxisBound> {
+                if !is_omitted(value) {
+                    return super::data::capture_axis_bound(value);
+                }
+                if let Some(unit) = self.native.get_unit() {
+                    return Ok(core::units::Quantity::new(previous, unit)
+                        .map_err(native_error)?
+                        .into());
+                }
+                Ok(previous.into())
+            };
+        Ok(Self {
+            native: core::scales::ColorDomain::exact(
+                bound(minimum, self.native.minimum())?,
+                bound(maximum, self.native.maximum())?,
+            )
+            .map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<super::units::PyUnit> {
+        self.native.get_unit().map(Into::into)
     }
 }
 
@@ -280,19 +459,23 @@ impl PyContinuousColorScale {
 
 #[pymethods]
 impl PyContinuousColorScale {
+    /// Construct a sequential continuous color scale.
+    ///
+    /// `domain` accepts `ColorDomain`, a `(minimum, maximum)` 2-tuple of `float | Quantity`, or `None`.
     #[staticmethod]
     #[pyo3(signature = (*, gradient = None, domain = None, normalization = None, extremes = None, alpha_range = None))]
     fn sequential(
         py: Python<'_>,
         gradient: Option<PyRef<'_, PySequentialGradient>>,
-        domain: Option<PyRef<'_, PyColorDomain>>,
+        domain: Option<&Bound<'_, PyAny>>,
         normalization: Option<PyRef<'_, super::color_scales::PyNormalization>>,
         extremes: Option<PyRef<'_, super::color_scales::PyColorExtremes>>,
         alpha_range: Option<(f64, f64)>,
     ) -> PyResult<Self> {
+        let domain = domain.map(extract_color_domain).transpose()?;
         let mut native = core::scales::ContinuousColorScale::sequential(
             gradient.map(|v| v.native.clone()),
-            domain.map(|v| v.native.clone()),
+            domain,
         )
         .map_err(native_error)?;
         let mut roots = Vec::new();
@@ -317,21 +500,25 @@ impl PyContinuousColorScale {
         Ok(Self::from_parts(native, roots))
     }
 
+    /// Construct a diverging continuous color scale anchored at `center`.
+    ///
+    /// `domain` accepts `ColorDomain`, a `(minimum, maximum)` 2-tuple of `float | Quantity`, or `None`.
     #[staticmethod]
     #[pyo3(signature = (center, *, gradient = None, domain = None, normalization = None, extremes = None, alpha_range = None))]
     fn diverging(
         py: Python<'_>,
         center: f64,
         gradient: Option<PyRef<'_, PyDivergingGradient>>,
-        domain: Option<PyRef<'_, PyColorDomain>>,
+        domain: Option<&Bound<'_, PyAny>>,
         normalization: Option<PyRef<'_, super::color_scales::PyNormalization>>,
         extremes: Option<PyRef<'_, super::color_scales::PyColorExtremes>>,
         alpha_range: Option<(f64, f64)>,
     ) -> PyResult<Self> {
+        let domain = domain.map(extract_color_domain).transpose()?;
         let mut native = core::scales::ContinuousColorScale::diverging(
             center,
             gradient.map(|v| v.native.clone()),
-            domain.map(|v| v.native.clone()),
+            domain,
         )
         .map_err(native_error)?;
         let mut roots = Vec::new();
@@ -402,6 +589,69 @@ impl PyContinuousColorScale {
             native = native.alpha_range(alpha_range).map_err(native_error)?;
         }
         Ok(Self::plain(native))
+    }
+
+    /// Give bare domain, center and normalization parameters a physical reference.
+    fn with_reference_unit(&self, py: Python<'_>, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native
+                .reference_unit(super::units::extract_unit(unit)?)
+                .map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    #[pyo3(signature=(positions=None, *, count=None))]
+    fn with_ticks(
+        &self,
+        py: Python<'_>,
+        positions: Option<&Bound<'_, PyAny>>,
+        count: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let native = match (positions, count) {
+            (Some(values), None) => {
+                native.tick_positions(crate::values::map_ordered_sequence(values, |item| {
+                    let value = crate::input::numeric_argument::<f64>(item)?;
+                    if (item.is_instance_of::<pyo3::types::PyInt>()
+                        || crate::input::instance(item, "numpy", "integer")?)
+                        && !item
+                            .py()
+                            .get_type::<pyo3::types::PyInt>()
+                            .call1((item,))?
+                            .eq(value)?
+                    {
+                        return Err(crate::data_error(
+                            "colorbar position is not exactly representable in binary64",
+                        ));
+                    }
+                    Ok(value)
+                })?)
+            }
+            (None, Some(count)) => native.tick_count(crate::input::numeric_argument(count)?),
+            _ => return Err(PyValueError::new_err("choose either positions or count")),
+        }
+        .map_err(native_error)?;
+        Ok(Self::from_parts(native, roots))
+    }
+
+    #[getter]
+    fn tick_positions(&self, py: Python<'_>) -> PyResult<Option<Vec<f64>>> {
+        Ok(self
+            .live_native(py)?
+            .get_tick_positions()
+            .map(<[f64]>::to_vec))
+    }
+
+    #[getter]
+    fn tick_count(&self, py: Python<'_>) -> PyResult<Option<usize>> {
+        Ok(self.live_native(py)?.get_tick_count())
+    }
+
+    #[getter]
+    fn reference_unit(&self, py: Python<'_>) -> PyResult<Option<super::units::PyUnit>> {
+        Ok(self.live_native(py)?.get_reference_unit().map(Into::into))
     }
 
     #[getter]
@@ -572,9 +822,7 @@ impl PyContinuousColorScale {
                 let domain = if is_omitted(domain) {
                     cur_native.get_domain().cloned()
                 } else {
-                    domain
-                        .extract::<Option<PyRef<'_, PyColorDomain>>>()?
-                        .map(|value| value.native.clone())
+                    extract_optional_color_domain(domain)?
                 };
                 let gradient = if is_omitted(sequential_gradient) {
                     cur_native.get_sequential_gradient().cloned()
@@ -595,9 +843,7 @@ impl PyContinuousColorScale {
                 let domain = if is_omitted(domain) {
                     cur_native.get_domain().cloned()
                 } else {
-                    domain
-                        .extract::<Option<PyRef<'_, PyColorDomain>>>()?
-                        .map(|value| value.native.clone())
+                    extract_optional_color_domain(domain)?
                 };
                 let center = if is_omitted(center) {
                     cur_native.get_center().expect("native diverging branch")
@@ -629,9 +875,7 @@ impl PyContinuousColorScale {
                     cur = cur.sequential_gradient(g).map_err(native_error)?;
                 }
                 if !is_omitted(domain) {
-                    let d = domain
-                        .extract::<Option<PyRef<'_, PyColorDomain>>>()?
-                        .map(|v| v.native.clone());
+                    let d = extract_optional_color_domain(domain)?;
                     cur = cur.domain(d).map_err(native_error)?;
                 }
                 cur
@@ -646,8 +890,30 @@ impl PyContinuousColorScale {
             core::operation::OperationOptions::default(),
             move |_| base.normalization(next_norm),
         )?;
+        if let Some(values) = cur_native.get_tick_positions() {
+            base = base
+                .tick_positions(values.iter().copied())
+                .map_err(native_error)?;
+        } else if let Some(count) = cur_native.get_tick_count() {
+            base = base.tick_count(count).map_err(native_error)?;
+        }
         base = base.extremes(next_ext);
         base = base.alpha_range(next_alpha).map_err(native_error)?;
+        if let Some(unit) = cur_native
+            .get_reference_unit()
+            .filter(|_| base.get_reference_unit().is_none())
+        {
+            if base.get_tick_positions().is_some()
+                || base.get_domain().is_some()
+                || base.get_center().is_some()
+                || !matches!(
+                    base.get_normalization(),
+                    core::scales::Normalization::Linear | core::scales::Normalization::Power { .. }
+                )
+            {
+                base = base.reference_unit(unit).map_err(native_error)?;
+            }
+        }
         Ok(Self::from_parts(base, next_roots))
     }
 
@@ -708,9 +974,19 @@ pub(crate) fn line_pattern_name(value: core::style::LinePattern) -> PyResult<&'s
 pub(crate) fn point_shape(value: &str) -> PyResult<core::style::PointShape> {
     match value {
         "circle" => Ok(core::style::PointShape::Circle),
+        "square" => Ok(core::style::PointShape::Square),
+        "diamond" => Ok(core::style::PointShape::Diamond),
         "triangle_up" => Ok(core::style::PointShape::TriangleUp),
+        "triangle_down" => Ok(core::style::PointShape::TriangleDown),
+        "plus" => Ok(core::style::PointShape::Plus),
+        "cross" => Ok(core::style::PointShape::Cross),
+        "asterisk" => Ok(core::style::PointShape::Asterisk),
+        "hollow_circle" => Ok(core::style::PointShape::HollowCircle),
+        "hollow_square" => Ok(core::style::PointShape::HollowSquare),
+        "hollow_triangle_up" => Ok(core::style::PointShape::HollowTriangleUp),
+        "hollow_diamond" => Ok(core::style::PointShape::HollowDiamond),
         _ => Err(PyValueError::new_err(
-            "shape must be 'circle' or 'triangle_up'",
+            "shape must be 'circle', 'square', 'diamond', 'triangle_up', 'triangle_down', 'plus', 'cross', 'asterisk', 'hollow_circle', 'hollow_square', 'hollow_triangle_up', or 'hollow_diamond'",
         )),
     }
 }
@@ -722,7 +998,17 @@ pub(crate) fn point_shape(value: &str) -> PyResult<core::style::PointShape> {
 pub(crate) fn point_shape_name(value: core::style::PointShape) -> PyResult<&'static str> {
     Ok(match value {
         core::style::PointShape::Circle => "circle",
+        core::style::PointShape::Square => "square",
+        core::style::PointShape::Diamond => "diamond",
         core::style::PointShape::TriangleUp => "triangle_up",
+        core::style::PointShape::TriangleDown => "triangle_down",
+        core::style::PointShape::Plus => "plus",
+        core::style::PointShape::Cross => "cross",
+        core::style::PointShape::Asterisk => "asterisk",
+        core::style::PointShape::HollowCircle => "hollow_circle",
+        core::style::PointShape::HollowSquare => "hollow_square",
+        core::style::PointShape::HollowTriangleUp => "hollow_triangle_up",
+        core::style::PointShape::HollowDiamond => "hollow_diamond",
         _ => return Err(PyValueError::new_err("unsupported native point shape")),
     })
 }
@@ -882,8 +1168,11 @@ impl PySignificanceMarkStyle {
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<super::PyCategoricalColorMap>()?;
     m.add_class::<super::PyCategoricalColorScale>()?;
+    m.add_class::<PyColorRange>()?;
     m.add_class::<super::PyColorDomain>()?;
     m.add_class::<super::PyContinuousColorScale>()?;
+    m.add_class::<super::moves::PyPositionOffset>()?;
+    m.add_class::<super::moves::PyPosition>()?;
     m.add_class::<super::PyInteractionStyle>()?;
     m.add_class::<super::PySignificanceMarkStyle>()
 }

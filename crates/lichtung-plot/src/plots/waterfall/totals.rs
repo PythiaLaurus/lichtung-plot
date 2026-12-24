@@ -1,4 +1,4 @@
-//! The four semantic total-eligibility sets, resolved before fonts. Feedback
+//! Semantic total-eligibility sets, resolved before fonts. Feedback
 //! selects an already prepared result or recorded precision refusal.
 
 use super::PreparedWaterfall;
@@ -8,8 +8,8 @@ use crate::{Error, Result};
 
 #[derive(Debug)]
 pub(super) struct PreparedTotals {
-    pub(super) totals: [(f64, Option<crate::Text>); 2],
-    pub(super) numeric: std::sync::Arc<NumericPresentation>,
+    pub(super) totals: Vec<(f64, Option<crate::Text>)>,
+    pub(super) numeric: Option<std::sync::Arc<NumericPresentation>>,
 }
 
 #[derive(Debug)]
@@ -26,20 +26,22 @@ impl PreparedWaterfall {
         Ok(self
             .selected_totals(projection)?
             .numeric
-            .set
-            .explanation
-            .as_ref())
+            .as_ref()
+            .and_then(|numeric| numeric.set.explanation.as_ref()))
     }
 
     pub(crate) fn total_explanations(&self) -> impl Iterator<Item = &crate::Text> {
         self.total_variants
             .iter()
-            .flatten()
-            .filter_map(|variant| match variant {
-                TotalVariant::Ready(prepared) => prepared.numeric.set.explanation.as_ref(),
+            .filter_map(|(_, variant)| match variant {
+                TotalVariant::Ready(prepared) => prepared
+                    .numeric
+                    .as_ref()
+                    .and_then(|numeric| numeric.set.explanation.as_ref()),
                 TotalVariant::Collision => None,
             })
     }
+
     #[expect(
         clippy::needless_pass_by_value,
         reason = "one preparation pass consumes its short-lived numeric, axis and format inputs"
@@ -49,6 +51,18 @@ impl PreparedWaterfall {
         input: super::WaterfallTotalsPrepare<'_>,
         can_expand: bool,
     ) -> Result<()> {
+        if self.total_candidates.is_empty() {
+            if self.total_variants.is_empty() {
+                self.total_variants.push((
+                    Vec::new(),
+                    TotalVariant::Ready(PreparedTotals {
+                        totals: Vec::new(),
+                        numeric: None,
+                    }),
+                ));
+            }
+            return Ok(());
+        }
         let axes = input.axes;
         let x = axes[0].extent()?.pair();
         let y = axes[1].extent()?.pair();
@@ -56,12 +70,33 @@ impl PreparedWaterfall {
         let initial = self.eligibility(&projection)?;
         let row_position = self.source_y()?;
         let y_visible = row_position >= y.0 && row_position <= y.1;
-        for mask in 0..4_u8 {
-            if mask != initial && !(can_expand && y_visible && (mask | initial) == mask) {
-                continue;
+        let count = self.total_candidates.len();
+        if count <= 4 {
+            let limit = 1_usize << count;
+            for bits in 0..limit {
+                let mask: Vec<bool> = (0..count).map(|i| (bits & (1 << i)) != 0).collect();
+                let is_superset = mask.iter().zip(&initial).all(|(&m, &init)| !init || m);
+                if mask != initial && !(can_expand && y_visible && is_superset) {
+                    continue;
+                }
+                if !self.total_variants.iter().any(|(key, _)| key == &mask) {
+                    let variant = self.prepare_variant(&mask, &input)?;
+                    self.total_variants.push((mask, variant));
+                }
             }
-            if self.total_variants[usize::from(mask)].is_none() {
-                self.total_variants[usize::from(mask)] = Some(self.prepare_variant(mask, &input)?);
+        } else {
+            let mut masks = vec![initial.clone()];
+            if can_expand && y_visible {
+                let all = vec![true; count];
+                if all != initial {
+                    masks.push(all);
+                }
+            }
+            for mask in masks {
+                if !self.total_variants.iter().any(|(key, _)| key == &mask) {
+                    let variant = self.prepare_variant(&mask, &input)?;
+                    self.total_variants.push((mask, variant));
+                }
             }
         }
         self.selected_totals(&projection)?;
@@ -69,31 +104,34 @@ impl PreparedWaterfall {
     }
 
     fn source_y(&self) -> Result<f64> {
-        Ok(f64::from(u32::try_from(self.spans.len()).map_err(
+        Ok(f64::from(u32::try_from(self.stage_count).map_err(
             |_| Error::Render("Waterfall category count exceeds spatial range".into()),
         )?))
     }
 
-    fn eligibility(&self, projection: &crate::layout::Projection) -> Result<u8> {
+    fn eligibility(&self, projection: &crate::layout::Projection) -> Result<Vec<bool>> {
+        if self.total_candidates.is_empty() {
+            return Ok(Vec::new());
+        }
         let row_position = self.source_y()?;
-        Ok(self
-            .total_candidates
-            .iter()
-            .enumerate()
-            .fold(0, |mask, (index, (value, _))| {
-                mask | if projection.contains_data(*value, row_position) {
-                    1 << index
-                } else {
-                    0
-                }
-            }))
+        crate::data::source::collect_source(
+            self.total_candidates
+                .iter()
+                .map(|(value, _)| Ok(projection.contains_data(*value, row_position))),
+        )
     }
 
     pub(super) fn selected_totals(
         &self,
         projection: &crate::layout::Projection,
     ) -> Result<&PreparedTotals> {
-        match self.total_variants[usize::from(self.eligibility(projection)?)].as_ref() {
+        let mask = self.eligibility(projection)?;
+        let found = self
+            .total_variants
+            .iter()
+            .find(|(key, _)| key == &mask)
+            .map(|(_, variant)| variant);
+        match found {
             Some(TotalVariant::Ready(prepared)) => Ok(prepared),
             Some(TotalVariant::Collision) => Err(Error::Data(
                 "Waterfall total labels are not unique at configured precision".into(),
@@ -106,30 +144,28 @@ impl PreparedWaterfall {
 
     fn prepare_variant(
         &self,
-        mask: u8,
+        mask: &[bool],
         input: &super::WaterfallTotalsPrepare<'_>,
     ) -> Result<TotalVariant> {
         let axes = input.axes;
-        let mut members = [0.0; 2];
-        let mut count = 0;
+        let mut members = Vec::new();
         for (index, (value, _)) in self.total_candidates.iter().enumerate() {
-            if mask & (1 << index) != 0 {
-                members[count] = *value;
-                count += 1;
+            if mask.get(index).copied().unwrap_or(false) {
+                members.push(*value);
             }
         }
-        let members = &members[..count];
+        let count = members.len();
         let set = if let Some(format) = input.format {
             let values = crate::numeric::source::collect_values(
                 count,
                 self.total_candidates
                     .iter()
                     .enumerate()
-                    .filter(|(index, _)| mask & (1 << index) != 0)
+                    .filter(|(index, _)| mask.get(*index).copied().unwrap_or(false))
                     .map(|(index, (value, _))| {
                         Ok(crate::numeric::context::ContextValue {
                             operand: crate::numeric::operand::Operand::number(*value, false),
-                            identity: if index == 0 {
+                            identity: if index == 0 && self.series.is_empty() {
                                 crate::numeric::context::Identity::Base
                             } else {
                                 crate::numeric::context::Identity::Terminal
@@ -171,14 +207,15 @@ impl PreparedWaterfall {
             }
         };
         let mut labels = set.labels.iter();
-        let mut totals = self
+        let mut totals: Vec<(f64, Option<crate::Text>)> = self
             .total_candidates
-            .each_ref()
-            .map(|(value, _)| (*value, None));
+            .iter()
+            .map(|(value, _)| (*value, None))
+            .collect();
         for (index, ((_, name), (_, source))) in
             self.total_candidates.iter().zip(&mut totals).enumerate()
         {
-            if mask & (1 << index) == 0 {
+            if !mask.get(index).copied().unwrap_or(false) {
                 continue;
             }
             let number = labels
@@ -196,10 +233,10 @@ impl PreparedWaterfall {
         }
         Ok(TotalVariant::Ready(PreparedTotals {
             totals,
-            numeric: crate::data::source::source_arc(NumericPresentation {
+            numeric: Some(crate::data::source::source_arc(NumericPresentation {
                 format: input.format.cloned(),
                 set,
-            })?,
+            })?),
         }))
     }
 
@@ -210,30 +247,27 @@ impl PreparedWaterfall {
     ) -> impl Iterator<Item = &'a crate::Text> {
         self.total_variants
             .iter()
-            .flatten()
-            .filter_map(|variant| match variant {
+            .filter_map(|(_, variant)| match variant {
                 TotalVariant::Ready(prepared) => Some(prepared),
                 TotalVariant::Collision => None,
             })
             .flat_map(move |prepared| {
+                let eligible: Vec<usize> = prepared
+                    .totals
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (_, source))| source.as_ref().map(|_| index))
+                    .collect();
                 prepared
                     .totals
                     .iter()
                     .enumerate()
                     .filter_map(move |(index, (_, source))| {
                         let text = source.as_ref()?;
-                        let mut eligible = [0; 2];
-                        let mut count = 0;
-                        for (index, (_, source)) in prepared.totals.iter().enumerate() {
-                            if source.is_some() {
-                                eligible[count] = index;
-                                count += 1;
-                            }
-                        }
                         let request = text.get_layout().or(layout);
                         request
                             .and_then(|request| request.instructions().visibility.as_ref())
-                            .is_none_or(|policy| policy.includes(index, &eligible[..count]))
+                            .is_none_or(|policy| policy.includes(index, &eligible))
                             .then_some(text)
                     })
             })

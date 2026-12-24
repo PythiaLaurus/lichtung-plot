@@ -856,10 +856,17 @@ impl<'a> Route<'a> {
                 Member::Group(key) => Some(key),
                 _ => None,
             };
-            let frame = frame_with_secondary_temporal(&frame, &tf);
-            let routes = lines.native.routes(native.leaf, native.layer, &frame)?;
-            let (_, path) = routes.select(group, address.scientific_slot()?, lines.panel)?;
-            (path, tf)
+            let bound_frame = frame_with_secondary_temporal(&frame, &tf);
+            let routes = lines
+                .native
+                .routes(native.leaf, native.layer, &bound_frame, &tf)?;
+            let (_, route) = routes.select(group, address.scientific_slot()?, lines.panel)?;
+            let tf = if route.projected {
+                super::projected_transform(&mut frame)
+            } else {
+                tf
+            };
+            (&route.path, tf)
         };
         let frame = frame_with_secondary_temporal(&frame, &tf);
         let map = tf.curve_map(&frame, None)?;

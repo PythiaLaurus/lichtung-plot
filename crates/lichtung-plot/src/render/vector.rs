@@ -182,6 +182,8 @@ pub(crate) struct FrozenPath {
     pub(crate) native: Arc<Path2D>,
     pub(crate) svg: Arc<str>,
     printed: Printed,
+    // Only the marker itself carries this identity, never its shadow or halo.
+    pub(crate) is_marker: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,16 +199,25 @@ impl From<Path2D> for FrozenPath {
         Self {
             svg: path.to_svg_d().into(),
             native: Arc::new(path),
+            is_marker: false,
             printed: Printed::SixDecimals,
         }
     }
 }
 
 impl FrozenPath {
+    pub(crate) fn marker(path: Path2D) -> Self {
+        Self {
+            is_marker: true,
+            ..path.into()
+        }
+    }
+
     pub(crate) fn exact(path: Path2D, svg: String) -> Self {
         Self {
             native: Arc::new(path),
             svg: svg.into(),
+            is_marker: false,
             printed: Printed::Exact,
         }
     }
@@ -215,6 +226,7 @@ impl FrozenPath {
         Self {
             native: Arc::new(path),
             svg: svg.into(),
+            is_marker: false,
             printed: Printed::Positioned(Arc::new(printed)),
         }
     }
@@ -235,7 +247,10 @@ impl FrozenPath {
         let shift = |(x, y)| (x + dx, y + dy);
         let native = self.native.map_affine(shift);
         let printed = self.printed().map_affine(shift);
-        Self::positioned(native, rounded(&printed), printed.to_svg_d())
+        Self {
+            is_marker: self.is_marker,
+            ..Self::positioned(native, rounded(&printed), printed.to_svg_d())
+        }
     }
 }
 

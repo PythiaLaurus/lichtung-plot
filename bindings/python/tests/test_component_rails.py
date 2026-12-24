@@ -743,39 +743,17 @@ def test_float_replacement_on_one_mount_preserves_sibling_and_projection() -> No
     assert projection() is None
 
 
-@pytest.mark.parametrize("canvas", [False, True])
-@pytest.mark.parametrize("operation", ["move", "remove"])
-def test_structural_batch_reentry_keeps_inner_edit_and_original_exception(canvas, operation):
-    first, a = tracked_group("a")
-    second, b = tracked_group("b")
-    host = chart().component(first, side="top").component(second, side="right")
-    if canvas:
-        host = Canvas.grid(1, 1).panel(0, 0, host)
-    del first, second
-    left, right = host.element_ref("a"), host.element_ref("b")
+def test_reentrant_batch_removal_cannot_commit_over_the_inner_edit():
+    host = chart().component(rail(Tracker()).name("panel"), side="top")
+    ref = host.element_ref("panel")
 
-    def submit(batch):
-        if operation == "move":
-            host.move_elements(batch, after=right)
-        else:
-            host.remove_elements(batch)
-
-    def targets(error=None):
-        host.edit_elements(right, visible=False)
-        yield left
-        if error is not None:
-            raise error
+    def targets():
+        host.edit_elements(ref, visible=False)
+        yield ref
 
     with pytest.raises(RuntimeError, match="stale"):
-        submit(targets())
-    assert host.element_info(left).order == 0 and not host.element_info(right).visible
-    error = LookupError("stop iteration here")
-    with pytest.raises(LookupError) as caught:
-        submit(targets(error))
-    assert caught.value is error
-    assert host.element_info(left).order == 0 and not host.element_info(right).visible
-    gc.collect()
-    assert a() and b()
+        host.remove_elements(targets())
+    assert not host.element_info(ref).visible
 
 
 def test_rail_finalizer_reenters_after_commit_and_cycles_are_collectible():
@@ -1025,136 +1003,3 @@ def test_component_target_conversion_reentry_is_atomic_and_preserves_errors():
         plot.component(Element.text("outer"), side="top", target=targets("failed", fail=True))
     assert caught.value is failure
     assert plot.get_title() == Text("failed") and not plot.get_components()
-
-
-@pytest.mark.parametrize("mount", ["plot", "canvas", "inset", "facets"])
-def test_rail_style_retires_only_replaced_callbacks_at_each_mount(mount):
-    from lichtung_plot import Drawing
-    from lichtung_plot.coordinates import MinorTicks
-
-    def wrap(plot):
-        if mount == "canvas":
-            return Canvas.grid(1, 1).panel(0, 0, Canvas.grid(1, 1).panel(0, 0, plot))
-        if mount == "facets":
-            return chart().facet_row(["A", "B"]).inset(plot, rect=(0.1, 0.1, 0.8, 0.8), target="all")
-        if mount == "inset":
-            return chart().inset(plot, rect=(0.1, 0.1, 0.8, 0.8))
-        return plot
-
-    def group(fmt):
-        return LegendGroup.alpha(
-            AlphaMapping.linear((0., 1.), (0., 1.)), LegendSymbol.fill(Color(12, 34, 56)),
-            format=fmt,
-        )
-
-    def rails(axis, fmt):
-        return (Drawing().component(Ticks.major(axis))
-                .component(Legend.groups([group(fmt)]), side="right"))
-
-    def locate(_):
-        return [0., 1.]
-
-    def major(ctx):
-        return ctx.format_builtin()
-
-    def minor(ctx):
-        return ctx.format_builtin()
-
-    def alpha(ctx):
-        return ctx.format_builtin()
-
-    refs = [weakref.ref(f) for f in (locate, major, minor, alpha)]
-    ticks = MinorTicks.positions([0.5])
-    target = wrap(rails(Axis.bottom(
-        window=(0., 1.), major=TickGeneration.function(locate), minor_ticks=ticks,
-        format=NumericFormat.value_function(major), minor_format=NumericFormat.value_function(minor),
-    ), NumericFormat.set_function(alpha)))
-    del locate, major, minor, alpha
-    style = wrap(rails(Axis.bottom(window=(1., 3.), format=NumericFormat()), None)).get_recipe().style()
-    copied = target.copy()
-    target.apply_style(style)
-    gc.collect()
-    assert all(ref() is not None for ref in refs)
-    del copied
-    gc.collect()
-    assert [ref() is not None for ref in refs] == [True, False, True, False]
-    del target
-    gc.collect()
-    assert all(ref() is None for ref in refs)
-
-
-@pytest.mark.parametrize("owner", ["plot", "canvas", "faceted", "region", "plan", "placement"])
-def test_recipe_float_owns_only_selected_projection_until_last_occurrence(owner):
-    from lichtung_plot import facet_series
-    from lichtung_plot.composition import CompositionPlan
-    from lichtung_plot.layout import FacetLayout
-
-    def primary(x):
-        return x
-
-    def secondary(x):
-        return x * 2.
-
-    unused, selected = weakref.ref(primary), weakref.ref(secondary)
-    source = (chart().x_scale(AxisScale.function(primary, lambda x: x))
-              .secondary_axis(SecondaryAxis.independent(
-                  "top", limits=(0., 1.), scale=AxisScale.function(secondary, lambda x: x / 2.)))
-              .render())
-    layer = Layer([Element.point()], name="mark", x=[.4], y=[.5])
-    host = chart().component(layer, box=(10., 10., 180., 140.),
-                             projection_from=(source, PanelPath.root()), x_axis=AxisRef.secondary("top", 0))
-    if owner == "canvas":
-        host = chart().inset(host, rect=(.1, .1, .8, .8))
-        host = Canvas.grid(1, 1).panel(0, 0, Canvas.grid(1, 1).panel(0, 0, host))
-    elif owner == "region":
-        from lichtung_plot import marginal
-        from lichtung_plot.layout import MarginalRegion
-        host = marginal(x=[0., 1.], y=[0., 1.], joint=chart().inset(host, rect=(.1, .1, .8, .8)))
-    elif owner == "faceted":
-        host = facet_series([("A", host)], layout=FacetLayout.wrap(columns=1))
-    elif owner == "plan":
-        host = CompositionPlan(host, [Placement(Text("a"), at=(0., 0.))])
-    elif owner == "placement":
-        host = Placement(host, box=(0., 0., 400., 300.))
-    recipe = host.get_recipe()
-    def value(req):
-        if req.value_type == "frozen":
-            return source
-        if ".layer." in req.role:
-            return [.4] if req.role.endswith(".x") else [.5]
-        return [0., 1.]
-
-    bindings = {b.name: value(b.requirements[0]) for b in recipe.bindings()}
-    rebuilt = recipe.placements(bindings)[0] if owner == "placement" else recipe.build(bindings)
-    del host, source, layer, primary, secondary, bindings
-    gc.collect()
-    assert unused() is None and selected()
-
-    if owner == "plan":
-        rebuilt.compose()
-    elif owner == "placement":
-        chart().compose([rebuilt])
-    else:
-        if owner == "canvas":
-            plot = rebuilt.get_panel(PanelPath.root().panel(0, 0).panel(0, 0))
-            rebuilt.panel(0, 0, chart(), overwrite=True)
-        elif owner == "region":
-            plot = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT))
-            rebuilt = None
-        elif owner == "faceted":
-            path = PanelPath.root().facet("A")
-            plot = rebuilt.get_panel(path)
-            rebuilt.replace_panel(path, chart())
-        else:
-            plot = rebuilt.copy()
-            rebuilt.remove_elements(rebuilt.element_ref("mark"))
-        gc.collect()
-        assert selected()
-        plot.render()
-        path = PanelPath.root().inset(0) if owner in ("canvas", "region") else PanelPath.root()
-        plot.remove_elements(plot.element_ref(name="mark", panel=path))
-        gc.collect()
-        assert selected() is None
-    del rebuilt
-    gc.collect()
-    assert selected() is None

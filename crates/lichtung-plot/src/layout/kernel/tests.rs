@@ -207,3 +207,74 @@ fn content_roots_choose_width_once_and_freeze_eighth_round_content_height() {
         assert_eq!(root.size().dimensions().unwrap(), (selected, 107.0));
     }
 }
+
+#[test]
+fn post_estimate_axis_envelope_prevents_coupled_gutter_and_guide_cycles() -> crate::Result<()> {
+    use crate::coordinates::{AxisSide, SecondaryAxis, UnitTransform};
+    use crate::{CategoryValues, NumericValues, Plot, Theme};
+
+    let owner = ComponentAddress::root();
+    // Unchanged Round 2 must converge immediately without writing a spurious envelope.
+    let mut r1 = FeedbackRound::new(None, 0)?;
+    r1.request_axis_gutters(&owner, &owner, [79., 4., 52., 4.], false)?;
+    let s1 = r1.finish();
+    let mut r2_same = FeedbackRound::new(Some(&s1), 1)?;
+    assert!(r2_same
+        .request_axis_gutters(&owner, &owner, [79., 4., 52., 4.], false)?
+        .is_none());
+    assert!(r2_same.finish().feedback_unchanged());
+
+    // Once a guttered Round 2 changes, all four sides enter AxisEnvelope so a
+    // subsequent contraction records the smaller AxisGutter while keeping the
+    // allocated band monotone and converging on the next round.
+    let mut r2 = FeedbackRound::new(Some(&s1), 1)?;
+    r2.request_axis_gutters(&owner, &owner, [79., 5., 69., 4.], false)?;
+    let s2 = r2.finish();
+    let mut r3 = FeedbackRound::new(Some(&s2), 2)?;
+    r3.request_axis_gutters(&owner, &owner, [65., 4., 69., 4.], false)?;
+    assert_eq!(
+        r3.next_axis_gutters(&owner).map(f64::to_bits),
+        [79., 5., 69., 4.].map(f64::to_bits)
+    );
+    let s3 = r3.finish();
+    let mut r4 = FeedbackRound::new(Some(&s3), 3)?;
+    assert_eq!(
+        r4.insets_quanta(&owner, FeedbackKind::AxisGutter),
+        [65 * 1024, 4 * 1024, 69 * 1024, 4 * 1024]
+    );
+    assert!(r4
+        .request_axis_gutters(&owner, &owner, [65., 4., 69., 4.], false)?
+        .is_none());
+    assert!(r4.finish().feedback_unchanged());
+
+    // End-to-end regressions for coupled 2-axis and outside-guide cycles.
+    let stacked = Plot::stacked_bar(
+        CategoryValues::new("site", ["S1", "S1", "S2", "S2"])?,
+        NumericValues::new("area", [2.0, 3.0, 4.0, 1.5]).unit("m^2")?,
+        CategoryValues::new("layer", ["L1", "L2", "L1", "L2"])?,
+    )
+    .theme(Theme::publication())
+    .size(220, 280)
+    .render()?;
+    assert_eq!((stacked.width(), stacked.height()), (220.0, 280.0));
+
+    for (theme, width, height) in [(Theme::nature(), 260, 280), (Theme::science(), 300, 300)] {
+        let line = Plot::line(
+            NumericValues::new("time", [0.0, 1.0, 2.0, 0.0, 1.0, 2.0]).unit("s")?,
+            NumericValues::new("speed", [1.0, 2.5, 2.0, 1.5, 3.0, 2.8]).unit("m/s")?,
+        )
+        .hue(CategoryValues::new("arm", ["A", "A", "A", "B", "B", "B"])?)
+        .secondary_axis(
+            SecondaryAxis::converted(AxisSide::Right, UnitTransform::affine(3.6, 0.0)?)?
+                .result_unit("km/h")?,
+        )?
+        .theme(theme)
+        .size(width, height)
+        .render()?;
+        assert_eq!(
+            (line.width(), line.height()),
+            (f64::from(width), f64::from(height))
+        );
+    }
+    Ok(())
+}

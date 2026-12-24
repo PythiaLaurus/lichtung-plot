@@ -6,7 +6,7 @@ use super::PlotAdapter;
 use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::{
-    binding::{CategoryInput, NumericInput},
+    binding::{AxisInput, CategoryInput, NumericInput},
     kind,
     plots::{
         HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde, RaincloudGeometry,
@@ -15,6 +15,54 @@ use crate::{
     stats::HistogramStat,
     AdapterError, Plot,
 };
+
+/// An independent numeric evaluation axis or a native grid declaration.
+pub trait EvaluationGridInput: crate::input::sealed::Sealed {
+    #[doc(hidden)]
+    fn evaluation_grid(self) -> BindingResult<crate::data::EvaluationGrid>;
+}
+
+impl<T: NumericInput> EvaluationGridInput for T {
+    fn evaluation_grid(self) -> BindingResult<crate::data::EvaluationGrid> {
+        let x = Capture::new(None).bind(self, 1, |v, s| v.bind_numeric(s, "grid"))?;
+        Ok(x.into())
+    }
+}
+impl crate::input::sealed::Sealed for crate::data::EvaluationGrid {}
+impl EvaluationGridInput for crate::data::EvaluationGrid {
+    fn evaluation_grid(self) -> BindingResult<crate::data::EvaluationGrid> {
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::Density> {
+    /// Supply a numeric evaluation axis independent of the sample table.
+    pub fn grid(mut self, points: impl EvaluationGridInput) -> BindingResult<Self> {
+        self.plot = self.plot.grid(points.evaluation_grid()?)?;
+        Ok(self)
+    }
+    /// Snapshot points from a separate evaluation table.
+    pub fn grid_from_data(
+        mut self,
+        source: &DataFrame,
+        points: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let x = Capture::new(Some(source)).bind(points, 1, |v, s| v.bind_numeric(s, "grid"))?;
+        self.plot = self.plot.grid(x)?;
+        Ok(self)
+    }
+    /// Read the supplied coordinates, if any.
+    #[must_use]
+    pub fn get_grid(&self) -> Option<&crate::data::EvaluationGrid> {
+        self.plot.get_grid()
+    }
+    /// Restore automatic node placement.
+    #[must_use]
+    pub fn clear_grid(mut self) -> Self {
+        self.plot = self.plot.clear_grid();
+        self
+    }
+}
 
 // Each domain has its own selector context and length. Only the main context is
 // moved into the frontend; auxiliary borrows end after these snapshots.
@@ -129,21 +177,21 @@ impl<'source> PlotAdapter<'source, kind::Histogram> {
 }
 
 columnar_geometry!(Raincloud, geometry, geometry_from_data, raincloud_geometry,
-(category: CategoryInput => bind_category, q1: NumericInput => bind_numeric,
+(category: AxisInput => bind_axis, q1: NumericInput => bind_numeric,
     median: NumericInput => bind_numeric, q3: NumericInput => bind_numeric),
-((density_source => density_category: CategoryInput => bind_category,
+((density_source => density_category: AxisInput => bind_axis,
     density_y: NumericInput => bind_numeric, normalized_width: NumericInput => bind_numeric),
- (points_source => point_category: CategoryInput => bind_category,
+ (points_source => point_category: AxisInput => bind_axis,
     point_y: NumericInput => bind_numeric, normalized_strip: NumericInput => bind_numeric)),
 (category_dimension, value_dimension), Some(point_y.len()),
 Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry::new(category_dimension, value_dimension, category, q1, median, q3, density_category, density_y, normalized_width, point_category, point_y, normalized_strip))));
 
 columnar_geometry!(Raincloud, geometry_with_hue, geometry_with_hue_from_data, hued_raincloud_geometry,
-(category: CategoryInput => bind_category, hue: CategoryInput => bind_category,
+(category: AxisInput => bind_axis, hue: CategoryInput => bind_category,
     q1: NumericInput => bind_numeric, median: NumericInput => bind_numeric, q3: NumericInput => bind_numeric),
-((density_source => density_category: CategoryInput => bind_category, density_hue: CategoryInput => bind_category,
+((density_source => density_category: AxisInput => bind_axis, density_hue: CategoryInput => bind_category,
     density_y: NumericInput => bind_numeric, normalized_width: NumericInput => bind_numeric),
- (points_source => point_category: CategoryInput => bind_category, point_hue: CategoryInput => bind_category,
+ (points_source => point_category: AxisInput => bind_axis, point_hue: CategoryInput => bind_category,
     point_y: NumericInput => bind_numeric, normalized_strip: NumericInput => bind_numeric)),
 (category_dimension, value_dimension, hue_dimension), Some(point_y.len()),
 Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry::new(category_dimension, value_dimension, category, q1, median, q3, density_category, density_y, normalized_width, point_category, point_y, normalized_strip).with_hue(hue_dimension, hue, density_hue, point_hue))));
@@ -180,6 +228,23 @@ impl PlotAdapter<'_, kind::Histogram> {
     /// Borrow the actual supplied geometry, if any.
     pub fn get_geometry(&self) -> Option<&HistogramGeometry> {
         self.plot.get_geometry()
+    }
+
+    /// Select the integration widths in the same table as the supplied rates.
+    pub fn decade_widths(mut self, widths: impl NumericInput) -> BindingResult<Self> {
+        let widths = self
+            .capture()
+            .bind(widths, 1, |v, s| v.bind_numeric(s, "decade_widths"))?;
+        if let Some(bins) = self.get_geometry().map(HistogramGeometry::get_bins) {
+            length(
+                "decade_widths",
+                widths.name(),
+                bins.bin_lower().len(),
+                widths.len(),
+            )?;
+        }
+        self.plot = self.plot.decade_widths(widths)?;
+        Ok(self)
     }
 
     /// Add or replace the given KDE using direct columns in its own domain.
@@ -314,6 +379,269 @@ impl PlotAdapter<'_, kind::Histogram> {
                 x,
                 y,
             }));
+        Ok(self)
+    }
+}
+
+fn violin_group_keys(
+    category: crate::data::AxisValues,
+    series: Option<crate::CategoryValues>,
+) -> BindingResult<crate::data::GroupKeys> {
+    let cat_dim = crate::data::GroupDimensionRef::Named(crate::data::RawKey::from(category.name()));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![category];
+    if let Some(s) = series {
+        dims.push(crate::data::GroupDimension::Series.into());
+        cols.push(crate::data::AxisValues::Category(s));
+    }
+    Ok(crate::data::GroupKeys::new(dims, cols)?)
+}
+
+impl<'source> PlotAdapter<'source, kind::Violin> {
+    /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
+    #[must_use]
+    pub fn curves(profiles: crate::plots::DensityProfiles) -> Self {
+        Self::bound(Plot::violin_curves(profiles), None, None, None)
+    }
+
+    /// Construct a violin plot from supplied curve columns in a Polars DataFrame.
+    pub fn curves_from_data(
+        source: &'source DataFrame,
+        category: impl AxisInput,
+        coordinate: impl NumericInput,
+        density: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_curves(
+            Some(source),
+            category,
+            None::<crate::CategoryValues>,
+            coordinate,
+            density,
+        )
+    }
+
+    /// Construct a grouped violin plot from supplied curve columns including a series column.
+    pub fn curves_with_series_from_data(
+        source: &'source DataFrame,
+        category: impl AxisInput,
+        series: impl CategoryInput,
+        coordinate: impl NumericInput,
+        density: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_curves(Some(source), category, Some(series), coordinate, density)
+    }
+
+    fn bind_curves(
+        source: Option<&'source DataFrame>,
+        category: impl AxisInput,
+        series: Option<impl CategoryInput>,
+        coordinate: impl NumericInput,
+        density: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let ser = series
+            .map(|s| capture.bind(s, 1, |input, src| input.bind_category(src, "series")))
+            .transpose()?;
+        let coord = capture.bind(coordinate, 1, |input, s| {
+            input.bind_numeric(s, "coordinate")
+        })?;
+        let dens = capture.bind(density, 1, |input, s| input.bind_numeric(s, "density"))?;
+        let keys = violin_group_keys(cat, ser)?;
+        let profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
+        Ok(Self::bound(
+            Plot::violin_curves(profiles),
+            source,
+            None,
+            capture.reference(),
+        ))
+    }
+
+    /// Attach or replace independent real observations from an auxiliary DataFrame.
+    pub fn observations_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "violin: observations_from_data requires a supplied-curves violin plot".into(),
+                )
+            })?
+            .observations(keys, val)?;
+        self.plot = self.plot.with_profiles(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent real observations (with series) from an auxiliary DataFrame.
+    pub fn observations_with_series_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        series: impl CategoryInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let ser = capture.bind(series, 1, |input, s| input.bind_category(s, "series"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, Some(ser))?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "violin: observations_with_series_from_data requires a supplied-curves violin plot".into(),
+                )
+            })?
+            .observations(keys, val)?;
+        self.plot = self.plot.with_profiles(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent group counts from an auxiliary DataFrame.
+    pub fn counts_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        counts: crate::data::IntegerValues,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "violin: counts_from_data requires a supplied-curves violin plot".into(),
+                )
+            })?
+            .counts(keys, counts)?;
+        self.plot = self.plot.with_profiles(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent group summaries from an auxiliary DataFrame.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors BoxSummary::new required columns"
+    )]
+    pub fn summaries_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        q1: impl NumericInput,
+        median: impl NumericInput,
+        q3: impl NumericInput,
+        low: impl NumericInput,
+        high: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let q1 = capture.bind(q1, 1, |input, s| input.bind_numeric(s, "q1"))?;
+        let median = capture.bind(median, 1, |input, s| input.bind_numeric(s, "median"))?;
+        let q3 = capture.bind(q3, 1, |input, s| input.bind_numeric(s, "q3"))?;
+        let low = capture.bind(low, 1, |input, s| input.bind_numeric(s, "low"))?;
+        let high = capture.bind(high, 1, |input, s| input.bind_numeric(s, "high"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let summary = crate::plots::BoxSummary::from_groups(keys, q1, median, q3, low, high)?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "violin: summaries_from_data requires a supplied-curves violin plot".into(),
+                )
+            })?
+            .summaries(summary)?;
+        self.plot = self.plot.with_profiles(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent group means from an auxiliary DataFrame.
+    pub fn means_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        mean: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let val = capture.bind(mean, 1, |input, s| input.bind_numeric(s, "mean"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "violin: means_from_data requires a supplied-curves violin plot".into(),
+                )
+            })?
+            .means(keys, val)?;
+        self.plot = self.plot.with_profiles(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent group extrema from an auxiliary DataFrame.
+    pub fn extrema_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        low: impl NumericInput,
+        high: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let lo = capture.bind(low, 1, |input, s| input.bind_numeric(s, "low"))?;
+        let hi = capture.bind(high, 1, |input, s| input.bind_numeric(s, "high"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "violin: extrema_from_data requires a supplied-curves violin plot".into(),
+                )
+            })?
+            .extrema(keys, lo, hi)?;
+        self.plot = self.plot.with_profiles(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent group quantiles from an auxiliary DataFrame.
+    pub fn quantiles_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        probability: impl NumericInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let p = capture.bind(probability, 1, |input, s| {
+            input.bind_numeric(s, "probability")
+        })?;
+        let v = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "violin: quantiles_from_data requires a supplied-curves violin plot".into(),
+                )
+            })?
+            .quantiles(keys, p, v)?;
+        self.plot = self.plot.with_profiles(updated)?;
         Ok(self)
     }
 }

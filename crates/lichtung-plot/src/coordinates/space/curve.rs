@@ -263,7 +263,7 @@ fn binding(
             let binding =
                 resolve(id, !vertical).map_err(|e| e.with_prefix(&format!("{name} projection")))?;
             if let SecondaryProjection::Converted {
-                transform: UnitTransform::Function(_),
+                transform: UnitTransform::Function(_) | UnitTransform::Measured(_),
                 ..
             } = binding.as_ref()
             {

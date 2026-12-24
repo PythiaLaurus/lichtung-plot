@@ -98,8 +98,12 @@ impl Stream {
 }
 
 // PDF 1.7 readers can limit arrays to 8191 entries. Each stitched
-// interval uses two /Encode entries. Bound both stops and repetitions.
+// interval uses two /Encode entries. Bound the supported spread periods.
 const MAX_INTERVALS: u16 = 4095;
+
+// MuPDF rejects a stitching function with more than 256 sub-functions.
+// Group dense intervals within both that reader limit and the array limit.
+const MAX_STITCHED_FUNCTIONS: usize = 256;
 
 struct Gradient<'a> {
     geometry: Geometry,

@@ -406,7 +406,7 @@ fn intrinsic_extents<'a>(
                 .reference
                 .as_ref()
                 .map_or(Ok((0.0, natural, min_height)), |frame| {
-                    frame.rotation(from, to, theme).map(project)
+                    frame.rotation(from, to).map(project)
                 }),
         };
     }

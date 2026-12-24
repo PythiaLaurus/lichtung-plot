@@ -1148,6 +1148,20 @@ fn plan_plot_attempt(
             .as_ref()
             .map_or(address, |link| &link.owner)
     };
+    // Logarithmic forest layouts already project exponents on a linear
+    // axis. The shared domain feedback contract always uses raw values.
+    let submit_expansion = |expansion: DomainExpansion, round: &mut FeedbackRound| {
+        let axis = expansion.axis;
+        let mut feedback = expansion;
+        if axis == ClearanceAxis::X && registered.axes.logarithmic() {
+            let log = crate::coordinates::AxisScale::Log10;
+            feedback.limits = (
+                log.inverse(expansion.limits.0)?,
+                log.inverse(expansion.limits.1)?,
+            );
+        }
+        feedback.submit(round, address, domain_target(axis))
+    };
     let planned_x_limits = round
         .feedback_domain(
             domain_target(ClearanceAxis::X),
@@ -1312,6 +1326,7 @@ fn plan_plot_attempt(
         }
     };
     let panel_axes = &result.axes;
+    let mut matrix_endpoint_band = [0.0; 4];
     let chrome = if let Some(axes) = &panel_axes {
         let mut chrome = axes.geometry_snapshot()?;
         if let Some(plan) = &result.significance {
@@ -1324,6 +1339,7 @@ fn plan_plot_attempt(
     }) = result.marks.as_deref()
     {
         payload.observe_axes(round)?;
+        matrix_endpoint_band = payload.endpoint_band();
         round.begin_owner(address)?;
         Some(payload.axis_geometry()?)
     } else {
@@ -1397,8 +1413,17 @@ fn plan_plot_attempt(
     // admitted horizontal axis envelope across tick reselection.
     let width_driven_height = selected.content_height
         || (kind == PlotKind::Matrix && factory.root.request.automatic_height());
-    let gutter_request =
+    let mut gutter_request =
         round.request_panel_gutters(address, gutters, width_driven_height, panel_axes.as_ref())?;
+    if matrix_endpoint_band.iter().any(|&extent| extent > 0.0) {
+        let endpoint = round.request_insets(
+            address,
+            address,
+            FeedbackKind::AxisEnvelope,
+            matrix_endpoint_band,
+        )?;
+        gutter_request = gutter_request.or(endpoint);
+    }
     if gutter_request.is_some() {
         round.miss(
             address,
@@ -1464,10 +1489,25 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Marginal(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Estimate(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Dumbbell(payload) => payload.domain_expansions,
-            crate::layout::interior::MarkPayload::Bars(payload) => [payload.domain_expansion, None],
+            crate::layout::interior::MarkPayload::Stem(payload) => payload.domain_expansions,
+            crate::layout::interior::MarkPayload::Bars(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Distribution(payload) => {
-                crate::layout::interior::merge_mark_domain_expansions(
-                    payload.domain_expansions,
+                let horizontal = factory.registered.source.kind() == crate::plots::PlotKind::Violin
+                    && factory.registered.source.violin_orientation()
+                        == crate::coordinates::Orientation::Horizontal;
+                let sig_expansions = if horizontal {
+                    [
+                        result
+                            .significance
+                            .as_ref()
+                            .filter(|plan| plan.y_range != next_x)
+                            .map(|plan| DomainExpansion {
+                                axis: ClearanceAxis::X,
+                                limits: plan.y_range,
+                            }),
+                        None,
+                    ]
+                } else {
                     [
                         None,
                         result
@@ -1478,7 +1518,11 @@ fn plan_plot_attempt(
                                 axis: ClearanceAxis::Y,
                                 limits: plan.y_range,
                             }),
-                    ],
+                    ]
+                };
+                crate::layout::interior::merge_mark_domain_expansions(
+                    payload.domain_expansions,
+                    sig_expansions,
                 )
             }
             _ => [None; 2],
@@ -1503,7 +1547,7 @@ fn plan_plot_attempt(
         if axis_configured {
             continue;
         }
-        mark_requests[count] = expansion.submit(round, address, domain_target(expansion.axis))?;
+        mark_requests[count] = submit_expansion(expansion, round)?;
         count += 1;
         match expansion.axis {
             ClearanceAxis::X => {
@@ -1581,8 +1625,7 @@ fn plan_plot_attempt(
                 resolved.as_mut().expect("resolved legend exists").bounds = bounds;
             }
             if let Some(DomainExpansion { axis, limits }) = expansion {
-                domain_request =
-                    DomainExpansion { axis, limits }.submit(round, address, domain_target(axis))?;
+                domain_request = submit_expansion(DomainExpansion { axis, limits }, round)?;
                 match axis {
                     ClearanceAxis::X => next_x = (next_x.0.min(limits.0), next_x.1.max(limits.1)),
                     ClearanceAxis::Y => next_y = (next_y.0.min(limits.0), next_y.1.max(limits.1)),

@@ -218,7 +218,7 @@ pub(super) fn measure_current(
         let frame = theme.reference.as_ref().ok_or_else(|| {
             Error::Data("data text direction requires actual scientific axes".into())
         })?;
-        let resolved = request.clone().rotation(frame.rotation(from, to, theme)?);
+        let resolved = request.clone().rotation(frame.rotation(from, to)?);
         return Ok(
             match measure_quanta(
                 theme,

@@ -401,8 +401,7 @@ impl<D> MountedPanel<D> {
     ) -> Result<()> {
         super::validate_axis_in_entry(&self.child, &ViewTarget::Each, &axis, &edit)?;
         self.child
-            .merge_parent_axis(&mut self.axis_edits, axis, edit);
-        Ok(())
+            .merge_parent_axis(&mut self.axis_edits, axis, edit)
     }
 
     pub(crate) fn release(self, pending: &mut Vec<crate::composition::release::Pending>) -> D {

@@ -294,6 +294,11 @@ pub(super) fn row_mask<'a>(
     layer.row_mask(cell).map(Cow::Owned)
 }
 
+fn projected_transform(frame: &mut FrameContext<'_>) -> Transform2D {
+    *frame = frame.without_local_shift().without_post_affine();
+    Transform2D::figure_px()
+}
+
 fn native_transform(
     native: &path_text::NativePath<'_>,
     source: &PlotDescription,
@@ -438,7 +443,7 @@ fn resolve<'a>(
                     });
                 }
             };
-            let tf = native_transform(&native, context.source, context.lines, frame)?;
+            let mut tf = native_transform(&native, context.source, context.lines, frame)?;
             if let Some(slot) = native.row {
                 let (path, transform) = record_guide(&native, context.lines, frame, tf, slot)?;
                 return Ok(ResolvedGuide {
@@ -451,18 +456,22 @@ fn resolve<'a>(
             let path = if let Some(path) = native.leaf.get_path() {
                 path
             } else {
-                let frame = super::frame_with_secondary_temporal(frame, &tf);
-                let routes = context
-                    .lines
-                    .native
-                    .routes(native.leaf, native.layer, &frame)?;
-                let (key, path) = routes.select(
+                let bound_frame = super::frame_with_secondary_temporal(frame, &tf);
+                let routes =
+                    context
+                        .lines
+                        .native
+                        .routes(native.leaf, native.layer, &bound_frame, &tf)?;
+                let (key, route) = routes.select(
                     native.group,
                     reference.scientific_slot()?,
                     context.lines.panel,
                 )?;
                 selected = key;
-                path
+                if route.projected {
+                    tf = projected_transform(frame);
+                }
+                &route.path
             };
             (GuidePath::Source(Cow::Borrowed(path)), tf)
         }
@@ -636,6 +645,26 @@ fn route_error(guide: &PathTextGuide, error: Error) -> Error {
     }
 }
 
+fn repeated_routes<'r>(
+    ctx: &'r AuthoredLayerScaleContext<'_>,
+    carrier: &Carrier<'_>,
+    frame: &mut FrameContext<'_>,
+) -> Result<(Transform2D, Option<super::polyline::Routes<'r>>)> {
+    let Carrier::Native(native) = carrier else {
+        return Ok((Transform2D::figure_px(), None));
+    };
+    let mut tf = native_transform(native, ctx.source, ctx.lines, frame)?;
+    *frame = super::frame_with_secondary_temporal(frame, &tf);
+    let routes = ctx
+        .lines
+        .native
+        .routes(native.leaf, native.layer, frame, &tf)?;
+    if routes.projected() {
+        tf = projected_transform(frame);
+    }
+    Ok((tf, Some(routes)))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one shared text plan and the group spans of one panel"
@@ -677,11 +706,7 @@ pub(super) fn emit<'r>(
     let (slot, carrier) = repeated_carrier(guide, ctx)?;
     let panel = ctx.lines.panel;
     let mut frame = *frame;
-    let tf = match &carrier {
-        Carrier::Native(native) => native_transform(native, ctx.source, ctx.lines, &mut frame)?,
-        Carrier::Line { .. } => Transform2D::figure_px(),
-    };
-    let frame = super::frame_with_secondary_temporal(&frame, &tf);
+    let (tf, routes) = repeated_routes(ctx, &carrier, &mut frame)?;
     let mut batch = Batch::new(request, scope);
     let mut paragraphs = Vec::new();
     let place =
@@ -721,9 +746,8 @@ pub(super) fn emit<'r>(
         positioned().map_err(|e| e.with_prefix(&format!("group {key:?} in panel {panel:?}")))
     };
     match carrier {
-        Carrier::Native(native) => {
-            let routes = ctx.lines.native.routes(native.leaf, native.layer, &frame)?;
-            for (key, path) in routes.keyed() {
+        Carrier::Native(_) => {
+            for (key, path) in routes.expect("native routes").keyed() {
                 emit_group(key, Operand::Native(path))?;
             }
         }

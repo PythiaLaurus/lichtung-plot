@@ -262,6 +262,9 @@ impl PyNumericLocale {
         }
     }
 
+    /// Look up a built-in named numeric locale by exact identifier.
+    ///
+    /// Call `NumericLocale.named_ids()` to inspect the complete list of supported locale IDs.
     #[staticmethod]
     fn named(id: &str) -> PyResult<Self> {
         Ok(Self {
@@ -269,6 +272,7 @@ impl PyNumericLocale {
         })
     }
 
+    /// Return the complete tuple of built-in numeric locale identifiers accepted by `named(...)`.
     #[staticmethod]
     fn named_ids(py: Python<'_>) -> PyResult<Bound<'_, PyTuple>> {
         PyTuple::new(py, core::formatting::NumericLocale::named_ids())

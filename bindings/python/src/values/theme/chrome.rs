@@ -21,10 +21,166 @@ theme_record!(PyFrameTheme, "FrameTheme", core::theme::FrameTheme, "lichtung_plo
     stroke: PyRef<'_, PyStrokeTheme> => get_stroke (PyStrokeTheme) [borrow PyStrokeTheme],
 });
 
-theme_record!(PyTickTheme, "TickTheme", core::theme::TickTheme, "lichtung_plot.theme", {
-    stroke: PyRef<'_, PyStrokeTheme> => get_stroke (PyStrokeTheme) [borrow PyStrokeTheme],
-    length: u32 => get_length (u32) [scalar],
-});
+fn tick_direction(value: &str) -> PyResult<core::theme::TickDirection> {
+    match value {
+        "outward" => Ok(core::theme::TickDirection::Outward),
+        "inward" => Ok(core::theme::TickDirection::Inward),
+        "both" => Ok(core::theme::TickDirection::Both),
+        _ => Err(PyValueError::new_err(
+            "tick direction must be 'outward', 'inward', or 'both'",
+        )),
+    }
+}
+
+fn tick_direction_name(value: core::theme::TickDirection) -> &'static str {
+    match value {
+        core::theme::TickDirection::Outward => "outward",
+        core::theme::TickDirection::Inward => "inward",
+        core::theme::TickDirection::Both => "both",
+    }
+}
+
+#[pyclass(
+    name = "TickTheme",
+    module = "lichtung_plot.theme",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyTickTheme {
+    pub(crate) native: core::theme::TickTheme,
+}
+
+#[pymethods]
+impl PyTickTheme {
+    #[new]
+    #[pyo3(signature = (
+        *,
+        stroke,
+        length,
+        x_major_direction = "outward",
+        x_minor_direction = "outward",
+        y_major_direction = "outward",
+        y_minor_direction = "outward"
+    ))]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 extracts PyRef arguments by value"
+    )]
+    fn new(
+        stroke: PyRef<'_, PyStrokeTheme>,
+        length: u32,
+        x_major_direction: &str,
+        x_minor_direction: &str,
+        y_major_direction: &str,
+        y_minor_direction: &str,
+    ) -> PyResult<Self> {
+        let x_major = tick_direction(x_major_direction)?;
+        let x_minor = tick_direction(x_minor_direction)?;
+        let y_major = tick_direction(y_major_direction)?;
+        let y_minor = tick_direction(y_minor_direction)?;
+        Ok(Self {
+            native: core::theme::TickTheme::new(stroke.native.clone(), length)
+                .and_then(|ticks| ticks.x_major_direction(x_major))
+                .and_then(|ticks| ticks.x_minor_direction(x_minor))
+                .and_then(|ticks| ticks.y_major_direction(y_major))
+                .and_then(|ticks| ticks.y_minor_direction(y_minor))
+                .map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn stroke(&self) -> PyStrokeTheme {
+        PyStrokeTheme {
+            native: self.native.get_stroke().clone(),
+        }
+    }
+
+    #[getter]
+    fn length(&self) -> u32 {
+        self.native.get_length()
+    }
+
+    #[getter]
+    fn x_major_direction(&self) -> &'static str {
+        tick_direction_name(self.native.get_x_major_direction())
+    }
+
+    #[getter]
+    fn x_minor_direction(&self) -> &'static str {
+        tick_direction_name(self.native.get_x_minor_direction())
+    }
+
+    #[getter]
+    fn y_major_direction(&self) -> &'static str {
+        tick_direction_name(self.native.get_y_major_direction())
+    }
+
+    #[getter]
+    fn y_minor_direction(&self) -> &'static str {
+        tick_direction_name(self.native.get_y_minor_direction())
+    }
+
+    #[pyo3(signature = (
+        *,
+        stroke = omitted(),
+        length = omitted(),
+        x_major_direction = omitted(),
+        x_minor_direction = omitted(),
+        y_major_direction = omitted(),
+        y_minor_direction = omitted()
+    ))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "complete native tick theme fields are independently omissible"
+    )]
+    fn copy_with(
+        &self,
+        py: Python<'_>,
+        stroke: Py<PyAny>,
+        length: Py<PyAny>,
+        x_major_direction: Py<PyAny>,
+        x_minor_direction: Py<PyAny>,
+        y_major_direction: Py<PyAny>,
+        y_minor_direction: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let stroke = stroke.into_bound(py);
+        let stroke = if is_omitted(&stroke) {
+            self.native.get_stroke().clone()
+        } else {
+            stroke.extract::<PyRef<'_, PyStrokeTheme>>()?.native.clone()
+        };
+        let length = length.into_bound(py);
+        let length = if is_omitted(&length) {
+            self.native.get_length()
+        } else {
+            length.extract()?
+        };
+        let resolve_dir = |value: Py<PyAny>,
+                           current: core::theme::TickDirection|
+         -> PyResult<core::theme::TickDirection> {
+            let bound = value.into_bound(py);
+            if is_omitted(&bound) {
+                Ok(current)
+            } else {
+                tick_direction(bound.extract::<&str>()?)
+            }
+        };
+        let x_major = resolve_dir(x_major_direction, self.native.get_x_major_direction())?;
+        let x_minor = resolve_dir(x_minor_direction, self.native.get_x_minor_direction())?;
+        let y_major = resolve_dir(y_major_direction, self.native.get_y_major_direction())?;
+        let y_minor = resolve_dir(y_minor_direction, self.native.get_y_minor_direction())?;
+        Ok(Self {
+            native: core::theme::TickTheme::new(stroke, length)
+                .and_then(|ticks| ticks.x_major_direction(x_major))
+                .and_then(|ticks| ticks.x_minor_direction(x_minor))
+                .and_then(|ticks| ticks.y_major_direction(y_major))
+                .and_then(|ticks| ticks.y_minor_direction(y_minor))
+                .map_err(native_error)?,
+        })
+    }
+}
 
 theme_record!(PyAxisSpacing, "AxisSpacing", core::theme::AxisSpacing, "lichtung_plot.theme", {
     x_tick_label_gap: PyRef<'_, PyRelativeSpacing> => get_x_tick_label_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
@@ -54,15 +210,39 @@ theme_record!(PyLegendSpacing, "LegendSpacing", core::theme::LegendSpacing, "lic
     glyph_edge_padding: PyRef<'_, PyRelativeSpacing> => get_glyph_edge_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
     inside_inset: &Bound<'_,PyAny> => get_inside_inset (PyInsets) [coerce PyInsets parse_insets],
     outside_inset: &Bound<'_,PyAny> => get_outside_inset (PyInsets) [coerce PyInsets parse_insets],
-});
+} default section_gap: PyRelativeSpacing => get_section_gap);
+
+const FULL_HEIGHT: Option<f64> = Some(1.);
+const OUTWARD: Option<&str> = Some("outward");
+fn gradient_lengths(
+    minimum: core::layout::RelativeSpacing,
+    preferred: core::layout::RelativeSpacing,
+    thickness: Option<core::layout::RelativeSpacing>,
+    heatmap_fraction: Option<f64>,
+) -> core::Result<core::theme::GradientLengths> {
+    core::theme::GradientLengths::new(minimum, preferred)?
+        .thickness(thickness)?
+        .heatmap_fraction(heatmap_fraction)
+}
+fn legend_theme(
+    spacing: core::theme::LegendSpacing,
+    gradient_lengths: core::theme::GradientLengths,
+    frame: Option<core::theme::LegendFrameTheme>,
+    direction: Option<core::theme::TickDirection>,
+) -> core::Result<core::theme::LegendTheme> {
+    core::theme::LegendTheme::new(spacing, gradient_lengths, frame)?
+        .colorbar_tick_direction(direction)
+}
 
 theme_record!(PyGradientLengths, "GradientLengths", core::theme::GradientLengths, "lichtung_plot.theme", {
     minimum: PyRef<'_, PyRelativeSpacing> => get_minimum (PyRelativeSpacing) [borrow PyRelativeSpacing],
     preferred: PyRef<'_, PyRelativeSpacing> => get_preferred (PyRelativeSpacing) [borrow PyRelativeSpacing],
-});
+    thickness: Option<PyRef<'_, PyRelativeSpacing>> = None => get_thickness (Option<PyRelativeSpacing>) [optional PyRelativeSpacing],
+    #[from_py_with = crate::input::numeric_argument] heatmap_fraction: Option<f64> = FULL_HEIGHT => get_heatmap_fraction (Option<f64>) [scalar],
+} using gradient_lengths);
 
 theme_record!(PyLegendFrameTheme, "LegendFrameTheme", core::theme::LegendFrameTheme, "lichtung_plot.theme", {
-    fill: PyRef<'_, PyColor> => get_fill (PyColor) [value PyColor],
+    fill: &Bound<'_, PyAny> => get_fill (PyColor) [color],
     outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
     radius: PyRef<'_, PyRelativeSpacing> => get_radius (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
@@ -71,7 +251,8 @@ theme_record!(PyLegendTheme, "LegendTheme", core::theme::LegendTheme, "lichtung_
     spacing: PyRef<'_, PyLegendSpacing> => get_spacing (PyLegendSpacing) [borrow PyLegendSpacing],
     gradient_lengths: PyRef<'_, PyGradientLengths> => get_gradient_lengths (PyGradientLengths) [borrow PyGradientLengths],
     frame: Option<PyRef<'_, PyLegendFrameTheme>> = None => get_frame (Option<PyLegendFrameTheme>) [optional PyLegendFrameTheme],
-});
+    colorbar_tick_direction: Option<&str> = OUTWARD => get_colorbar_tick_direction (Option<&'static str>) [optional_choice tick_direction tick_direction_name],
+} using legend_theme);
 
 theme_record!(PyRootTitleSpacing, "RootTitleSpacing", core::theme::RootTitleSpacing, "lichtung_plot.theme", {
     title_subtitle_gap: PyRef<'_, PyRelativeSpacing> => get_title_subtitle_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],

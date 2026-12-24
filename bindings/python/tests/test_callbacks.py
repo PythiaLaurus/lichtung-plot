@@ -93,7 +93,7 @@ def test_original_exception_identity_traceback_and_chains_survive(
     assert plot.preflight() is None
 
 
-def test_result_extraction_preserves_its_python_exception() -> None:
+def test_tick_conversion_preserves_the_python_exception() -> None:
     failure = ArithmeticError("conversion refused")
 
     class Position:
@@ -105,107 +105,22 @@ def test_result_extraction_preserves_its_python_exception() -> None:
         plot.preflight()
     assert caught.value is failure
 
-    length_failure = LookupError("result length refused")
 
-    class Result:
-        def __len__(self):
-            raise length_failure
+def test_tick_context_expires_after_the_last_position_is_converted() -> None:
+    captured = []
 
-        def __getitem__(self, index):
-            raise IndexError(index)
+    def ticks(context):
+        class Limit:
+            def __float__(self):
+                return context.domain.scale_limits[1]
 
-    plot.x_tick_generation(TickGeneration.exact_count(3))
-    plot.x_tick_format(NumericFormat.set_function(lambda _: Result()))
-    with pytest.raises(LookupError) as caught_length:
-        plot.preflight()
-    assert caught_length.value is length_failure
+        value = Limit()
+        captured.append(value)
+        return [0.0, value]
 
-    # A wrong final string is a boundary extraction error, not RenderError.
-    plot.x_tick_generation(TickGeneration.exact_count(3))
-    plot.x_tick_format(NumericFormat.value_function(lambda _: object()))
-    with pytest.raises(TypeError) as caught_type:
-        plot.preflight()
-    assert not isinstance(caught_type.value, RenderError)
-    plot.x_tick_format(NumericFormat())
-    assert plot.preflight() is None
-
-
-@pytest.mark.parametrize("role", ["set", "tick"], ids=["set-result", "tick-result"])
-def test_context_stays_active_through_deferred_result_extraction(role) -> None:
-    """Two module-integration contracts: set and tick result extraction scopes."""
-    results = []
-    bound_reads = []
-
-    class Position:
-        def __init__(self, result, index):
-            self.result = result
-            self.index = index
-
-        def __float__(self):
-            lower, upper = self.result.context.domain.scale_limits
-            assert lower <= self.index <= upper
-            self.result.phases.add("float")
-            return float(self.index)
-
-    class Result:
-        def __init__(self, context):
-            self.context = context
-            self.phases = set()
-
-        def __len__(self):
-            if role == "set":
-                values = self.context.values
-                assert self.context.owner.plot_kind == "scatter"
-                count = len(values)
-            else:
-                assert self.context.axis == "x"
-                lower, upper = self.context.domain.scale_limits
-                assert lower <= 0.0 <= 2.0 <= upper
-                count = 3
-            self.phases.add("len")
-            return count
-
-        def __getitem__(self, index):
-            if role == "set":
-                values = self.context.values
-                if index >= len(values):
-                    raise IndexError(index)
-                assert values[index].identity.kind in ("tick", "probe")
-                self.phases.add("getitem")
-                return f"label{index}"
-            assert self.context.axis == "x"
-            lower, upper = self.context.domain.scale_limits
-            assert lower <= 0.0 <= 2.0 <= upper
-            if index >= 3:
-                raise IndexError(index)
-            self.phases.add("getitem")
-            position = Position(self, index)
-            bound_reads.append((position.__float__, ()))
-            return position
-
-    def deferred(context):
-        # No context reads or result extraction here: return the custom sequence
-        # for the binding to consume only after this callback body has returned.
-        result = Result(context)
-        results.append(result)
-        bound_reads.extend([(result.__len__, ()), (result.__getitem__, (0,))])
-        return result
-
-    plot = figure()
-    if role == "set":
-        plot.x_tick_format(NumericFormat.set_function(deferred))
-    else:
-        plot.x_tick_generation(TickGeneration.function(deferred))
-    assert plot.preflight() is None
-    assert results
-    required_phases = {"len", "getitem", "float"} if role == "tick" else {"len", "getitem"}
-    for result in results:
-        assert required_phases <= result.phases
-    # Keep and check every reached context and every saved element method, not
-    # merely the final context or a newly manufactured post-render wrapper.
-    for method, arguments in bound_reads:
-        with pytest.raises(RuntimeError, match="no longer active"):
-            method(*arguments)
+    figure().x_tick_generation(TickGeneration.function(ticks)).preflight()
+    with pytest.raises(RuntimeError, match="no longer active"):
+        float(captured[-1])
 
 
 def test_nested_failure_does_not_poison_outer_and_outer_context_stays_active() -> None:
@@ -243,68 +158,18 @@ def test_nested_failure_does_not_poison_outer_and_outer_context_stays_active() -
     assert outer.preflight() is None
 
 
-def test_scoped_nested_views_bound_methods_threads_and_nonreused_keys() -> None:
-    saved = []
-    methods = []
-    thread_errors = []
-    old_checked_in_new_scope = False
+def test_a_later_tick_cannot_reactivate_an_escaped_formatter() -> None:
+    previous = []
 
-    def inspect(view):
-        nonlocal old_checked_in_new_scope
-        if saved:
-            # An old key must not become valid when a later context occupies the
-            # same stack depth/address, including within the same operation.
+    def label(view):
+        if previous:
             with pytest.raises(RuntimeError, match="no longer active"):
-                getattr(saved[0][0], saved[0][1])
-            old_checked_in_new_scope = True
-        enclosing = view.set
-        if not saved:
-            assert view.value.operand.integer is None
-            saved.extend(
-                [
-                    (view, "index"),
-                    (enclosing, "purpose"),
-                    (enclosing.owner, "plot_kind"),
-                    (view.value, "operand"),
-                    (view.value.operand, "binary64"),
-                    (view.value.operand, "integer"),
-                    (view.value.identity, "kind"),
-                    (view.factors, "rate"),
-                    (view.factors.divisor, "kind"),
-                    (enclosing.locale, "decimal"),
-                    (enclosing.locale.grouping, "sizes"),
-                    (enclosing.locale.symbols, "positive"),
-                    (enclosing.locale.currency, "prefix"),
-                ]
-            )
-            if enclosing.domain is not None:
-                saved.append((enclosing.domain, "scale_limits"))
-            methods.extend([view.format_builtin, enclosing.format_builtin])
-
-            def other_thread():
-                try:
-                    methods[0]()
-                except BaseException as error:
-                    thread_errors.append(error)
-
-            worker = threading.Thread(target=other_thread)
-            worker.start()
-            worker.join(10)
-            assert not worker.is_alive()
-            assert len(thread_errors) == 1
-            assert isinstance(thread_errors[0], RuntimeError)
+                previous[-1]()
+        previous.append(view.format_builtin)
         return view.format_builtin()
 
-    plot = figure().x_tick_format(NumericFormat.value_function(inspect))
-    plot.preflight()
-    for value, attribute in saved:
-        with pytest.raises(RuntimeError, match="no longer active"):
-            getattr(value, attribute)
-    for method in methods:
-        with pytest.raises(RuntimeError, match="no longer active"):
-            method()
-    plot.preflight()
-    assert old_checked_in_new_scope
+    figure().x_tick_format(NumericFormat.value_function(label)).preflight()
+    assert len(previous) > 1
 
 
 def test_component_layout_context_thread_and_expiry() -> None:

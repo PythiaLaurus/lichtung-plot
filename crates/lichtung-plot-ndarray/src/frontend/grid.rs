@@ -76,7 +76,7 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
     }
     fn grid_input(source: Context<'source>, columns: impl ColumnsInput) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
-        let ((rows, columns), origin) = capture.columns(columns)?;
+        let ((rows, columns), origin, units) = capture.columns(columns)?;
         let cells = rows
             .checked_mul(columns.len())
             .ok_or_else(|| binding("heatmap", "cell count exceeds usize"))?;
@@ -121,7 +121,10 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         let plot = Plot::heatmap(
             x,
             y,
-            NumericValues::nullable("Value", fill).with_source(origin)?,
+            crate::unit_input::wide(
+                NumericValues::nullable("Value", fill).with_source(origin)?,
+                units,
+            )?,
         );
         let reference = capture.reference();
         let mut adapter = Self::bound(plot, source, Some(cells), reference);
@@ -218,6 +221,80 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         self.plot = self.plot.labels(self.bindings.labels.clone());
         Ok(self)
     }
+    /// Bind numbers or text in original order or from a keyed cell table.
+    pub fn annotation_values(self, values: impl CellAnnotations) -> BindingResult<Self> {
+        values.attach_annotations(self)
+    }
+
+    /// Read the captured independent table in its original order.
+    pub fn get_annotation_values_table(&self) -> Option<&crate::CellValues> {
+        self.plot.get_annotation_values_table()
+    }
+
+    /// Restore the fill as the annotation source without changing visibility.
+    pub fn clear_annotation_values(mut self) -> BindingResult<Self> {
+        self.plot = self.plot.annotation_values(None)?;
+        Ok(self)
+    }
+
+    /// Inspect the captured independent annotation values.
+    pub fn get_annotation_values(&self) -> Option<&crate::AnnotationValues> {
+        self.plot.get_annotation_values()
+    }
+
+    /// Hide true records or cells from paint and automatic color training.
+    pub fn display_mask(self, values: impl CellMask) -> BindingResult<Self> {
+        values.attach_mask(self)
+    }
+
+    /// Read the captured independent mask table in its original order.
+    pub fn get_display_mask_table(&self) -> Option<&crate::CellValues> {
+        self.plot.get_display_mask_table()
+    }
+
+    /// Restore visibility without changing validity or highlights.
+    pub fn clear_display_mask(mut self) -> BindingResult<Self> {
+        self.plot = self.plot.display_mask(None)?;
+        Ok(self)
+    }
+
+    /// Read the original cell mask.
+    pub fn get_display_mask(&self) -> Option<&crate::BooleanValues> {
+        self.plot.get_display_mask()
+    }
+
+    /// Attach an independent numeric or text annotation source, in input order.
+    fn positional_annotations(
+        mut self,
+        values: impl crate::binding::AnnotationInput,
+    ) -> BindingResult<Self> {
+        self.cell_shape(&values, "annotation_values")?;
+        let values = self
+            .capture()
+            .bind(values, 1, |input, source| input.bind_annotations(source))?;
+        let source = match values {
+            crate::data::AxisValues::Numeric(v) => crate::AnnotationValues::Numeric(v),
+            crate::data::AxisValues::Category(v) => {
+                crate::AnnotationValues::Text(crate::data::TextValues::try_from(&v)?)
+            }
+            _ => return Err(binding("annotation_values", "expected numbers or text")),
+        };
+        self.aligned("annotation_values", source.name(), source.len())?;
+        self.plot = self.plot.annotation_values(source)?;
+        Ok(self)
+    }
+
+    /// Hide true records or cells from paint and automatic color training.
+    fn positional_mask(mut self, values: impl BooleanInput) -> BindingResult<Self> {
+        self.cell_shape(&values, "display_mask")?;
+        let values = self.capture().bind(values, 1, |input, source| {
+            input.bind_boolean(source, "display_mask")
+        })?;
+        self.aligned("display_mask", values.name(), values.len())?;
+        self.plot = self.plot.display_mask(values)?;
+        Ok(self)
+    }
+
     /// Bind Boolean records or a same-shape cell grid; true highlights, not masks.
     pub fn highlight_cells(
         mut self,
@@ -232,4 +309,104 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         self.plot = self.plot.highlight_cells(values);
         Ok(self)
     }
+}
+
+/// Positional values or an independently keyed annotation table.
+pub trait CellAnnotations {
+    #[doc(hidden)]
+    fn attach_annotations(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>>;
+}
+impl<I: crate::binding::AnnotationInput> CellAnnotations for I {
+    fn attach_annotations(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.positional_annotations(self)
+    }
+}
+impl CellAnnotations for crate::CellValues {
+    fn attach_annotations(self, mut plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.plot = plot.plot.annotation_values(self)?;
+        Ok(plot)
+    }
+}
+
+/// A Boolean column, rectangle or independently keyed mask table.
+pub trait CellMask {
+    #[doc(hidden)]
+    fn attach_mask(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>>;
+}
+impl<I: BooleanInput> CellMask for I {
+    fn attach_mask(self, plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.positional_mask(self)
+    }
+}
+impl CellMask for crate::CellValues {
+    fn attach_mask(self, mut plot: crate::Heatmap<'_>) -> BindingResult<crate::Heatmap<'_>> {
+        plot.plot = plot.plot.display_mask(self)?;
+        Ok(plot)
+    }
+}
+
+/// Capture an independent table of row keys, column keys and values from
+/// logical one-dimensional views. Nullable elements retain their valid slots.
+pub fn cell_values<
+    R: crate::binding::ArrayElement,
+    C: crate::binding::ArrayElement,
+    T: crate::binding::ArrayElement,
+>(
+    rows: ndarray::ArrayView1<'_, R>,
+    columns: ndarray::ArrayView1<'_, C>,
+    values: ndarray::ArrayView1<'_, T>,
+) -> BindingResult<crate::CellValues> {
+    use crate::binding::ArrayElement;
+    use crate::data::{AxisValues, GroupDimensionRef, GroupKeys, TextValues};
+    fn key<T: ArrayElement>(
+        name: &'static str,
+        v: ndarray::ArrayView1<'_, T>,
+    ) -> BindingResult<AxisValues> {
+        let keys = crate::snapshot::values(v, None, ArrayElement::recipe_key, name)?;
+        if T::CATEGORY {
+            let labels = keys.into_iter().map(|key| {
+                if let Some(RawKey::String(s)) = key {
+                    Some(s)
+                } else {
+                    None
+                }
+            });
+            Ok(AxisValues::Category(CategoryValues::nullable(
+                name, labels,
+            )?))
+        } else {
+            Ok(AxisValues::Keys(RawKeyValues::nullable(name, keys)?))
+        }
+    }
+    let keys = GroupKeys::new(
+        vec![
+            GroupDimensionRef::Named("row".into()),
+            GroupDimensionRef::Named("column".into()),
+        ],
+        vec![key("row", rows)?, key("column", columns)?],
+    )?;
+    let values = if T::BOOLEAN {
+        crate::CellValueData::Boolean(crate::BooleanValues::nullable(
+            "values",
+            crate::snapshot::values(values, None, ArrayElement::boolean, "cell flags")?,
+        ))
+    } else if T::CATEGORY {
+        crate::CellValueData::Text(TextValues::nullable(
+            "values",
+            crate::snapshot::values(
+                values,
+                None,
+                |v| v.category().map(crate::Text::new),
+                "cell text",
+            )?,
+        )?)
+    } else if T::NUMERIC {
+        crate::CellValueData::Numeric(NumericValues::nullable(
+            "values",
+            crate::snapshot::values(values, None, ArrayElement::numeric, "cell numbers")?,
+        ))
+    } else {
+        return Err(binding("cell values", "expected numbers, text or booleans"));
+    };
+    Ok(crate::CellValues::keyed(keys, values)?)
 }

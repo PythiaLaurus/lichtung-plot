@@ -89,7 +89,7 @@ pub(super) fn assigned_entries(
             if row_entries > 0 && hard(&x.add_length(&entry.width))? > width {
                 let baseline = baseline(top, &section.title_occupancy, &y, row_ascent)?;
                 for slot in &mut slots[row_start..] {
-                    slot.key[1] = baseline;
+                    slot.key[1] = add(baseline, slot.key_offset)?;
                     slot.label[1] = baseline;
                 }
                 y = y
@@ -137,8 +137,9 @@ pub(super) fn assigned_entries(
                 x.add_length(&length(entry.key_origin)?)
                     .round(crate::layout::kernel::SpatialRounding::NearestEven)?
                     .quanta(),
-                baseline,
+                add(baseline, entry.key_offset)?,
             ],
+            key_offset: entry.key_offset,
             label: [
                 x.add_length(&entry.chrome)
                     .round(crate::layout::kernel::SpatialRounding::NearestEven)?
@@ -167,7 +168,7 @@ pub(super) fn assigned_entries(
     if horizontal {
         let baseline = baseline(top, &section.title_occupancy, &y, row_ascent)?;
         for slot in &mut slots[row_start..] {
-            slot.key[1] = baseline;
+            slot.key[1] = add(baseline, slot.key_offset)?;
             slot.label[1] = baseline;
         }
         used_height = y.add_length(&length(add(row_ascent, row_descent)?)?);

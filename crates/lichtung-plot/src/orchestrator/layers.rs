@@ -1,5 +1,6 @@
 //! Validation and rendering for supplemental numeric geometry, infinite reference lines and shaded bands.
 
+mod scale_bar;
 use crate::builder::PlotDescription;
 use crate::coordinates::scale::{split_segment_by_breaks, PiecewiseBreakMap, SegmentPiece};
 use crate::coordinates::AxisScale;
@@ -11,6 +12,7 @@ use crate::render::backend::{FillStyle, LineStyle, Point2D};
 use crate::spec::PlotKind;
 use crate::{Color, Error};
 use num_bigint::BigInt;
+pub(crate) use scale_bar::{interior as scale_bar_interior, margins as scale_bar_margins};
 
 impl PlotDescription {
     pub(crate) fn forest_log(&self) -> bool {
@@ -28,13 +30,12 @@ impl PlotDescription {
         for layer in self.bar_point_layers() {
             layer.check_route(self)?;
         }
-        let [numeric_x, numeric_y] = numeric_axes(self, kind);
-        if self.explicit_x_ticks().is_some() && !numeric_x {
+        if self.explicit_x_ticks().is_some() && !self.numeric_axis(0) {
             return Err(Error::Data(
                 format!("{kind:?}: explicit numeric x ticks require a numeric x axis").into(),
             ));
         }
-        if self.explicit_y_ticks().is_some() && !numeric_y {
+        if self.explicit_y_ticks().is_some() && !self.numeric_axis(1) {
             return Err(Error::Data(
                 format!("{kind:?}: explicit numeric y ticks require a numeric y axis").into(),
             ));
@@ -80,6 +81,7 @@ impl PlotDescription {
 #[derive(Default)]
 pub(crate) struct GuideSnapshot {
     pub(crate) pieces: Vec<GuidePiece>,
+    pub(crate) scale_label: Option<(Point2D, bool)>,
 }
 
 impl GuideSnapshot {
@@ -111,7 +113,12 @@ impl GuideSnapshot {
         guide: &GuideSpec,
         projection: &Projection,
         forest_log: bool,
+        effective: Option<&crate::units::Unit>,
+        margins: [f64; 4],
     ) -> Result<Self, Error> {
+        if guide.is_scale_bar() {
+            return scale_bar::measure(guide, projection, forest_log, effective, margins);
+        }
         validate_guide_source(guide, projection, forest_log)?;
         let mut snapshot = Self::default();
         project_guide(forest_log, guide, projection, &mut snapshot.pieces)?;
@@ -369,6 +376,7 @@ fn project_guide(
     let nonlinear = x_scale.is_nonlinear() || y_scale.is_nonlinear();
 
     match *guide.geometry() {
+        GuideGeometry::ScaleBar { .. } => unreachable!("measured at its panel anchor"),
         GuideGeometry::Horizontal { y } => {
             if y < y_range.0
                 || y > y_range.1
@@ -793,46 +801,6 @@ pub(crate) fn clip_segment(
 
 fn same_coordinate(left: f64, right: f64) -> bool {
     left.to_bits() == right.to_bits() || (left == 0.0 && right == 0.0)
-}
-
-pub(super) fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> [bool; 2] {
-    let (base_x, base_y) = match kind {
-        PlotKind::Scatter
-        | PlotKind::Histogram
-        | PlotKind::Density
-        | PlotKind::Qq
-        | PlotKind::Regression
-        | PlotKind::Marginal
-        | PlotKind::Line
-        | PlotKind::LinePath
-        | PlotKind::Drawing => (true, true),
-        PlotKind::Trajectory => {
-            let numeric_x = chart
-                .x_col()
-                .and_then(|column| chart.data_column(column))
-                .is_some_and(crate::data::DataColumn::is_numeric);
-            (numeric_x, true)
-        }
-        PlotKind::PointInterval
-        | PlotKind::Coefficient
-        | PlotKind::Forest
-        | PlotKind::Dumbbell
-        | PlotKind::HorizontalBar
-        | PlotKind::StackedHorizontalBar
-        | PlotKind::Beeswarm
-        | PlotKind::Waterfall => (true, false),
-        PlotKind::Interaction
-        | PlotKind::Bar
-        | PlotKind::StackedBar
-        | PlotKind::Boxplot
-        | PlotKind::Violin
-        | PlotKind::Raincloud => (false, true),
-        PlotKind::Table | PlotKind::Heatmap | PlotKind::Matrix => (false, false),
-    };
-    [
-        base_x && chart.temporal_axis_kind(true).is_none(),
-        base_y && chart.temporal_axis_kind(false).is_none(),
-    ]
 }
 
 #[cfg(test)]

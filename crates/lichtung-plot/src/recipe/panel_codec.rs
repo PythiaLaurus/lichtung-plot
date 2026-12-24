@@ -846,7 +846,7 @@ pub(crate) fn check_assets(plot: &Item) -> Result<()> {
 choice!(Kind {
     Numeric=>"numeric", Category=>"category", Boolean=>"boolean", Id=>"id",
     Date=>"date", Instant=>"instant", Duration=>"duration", TextValues=>"text_values",
-    EstimateStatus=>"estimate_status"
+    EstimateStatus=>"estimate_status", Measures=>"measures"
 });
 
 const GRID_ROLES: [DataRole; 3] = [DataRole::X, DataRole::Y, DataRole::Fill];
@@ -854,6 +854,7 @@ const WIDE_ROLES: [DataRole; 2] = [DataRole::Y, DataRole::Value];
 
 const FIELD: &[grammar::Field] = &[
     grammar::mandatory::<Kind>("kind"),
+    grammar::optional::<crate::data::CfTimeReference>("cf_time"),
     grammar::custom("duration_unit", false, |_| grammar::choices(DURATION_UNITS)),
     grammar::custom("alias", false, |_| json!({"type":"string","pattern":r"\S"})),
     grammar::optional::<String>("role"),
@@ -908,6 +909,13 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
         json!({
             "if":{"required":["duration_unit"]},
             "then":{"properties":{"kind":{"const":"duration"}}}
+        }),
+    );
+    record = grammar::with(
+        record,
+        json!({
+            "if":{"required":["cf_time"]},
+            "then":{"properties":{"kind":{"const":"instant"}}}
         }),
     );
     if attached {
@@ -976,6 +984,7 @@ enum Supply {
     Category(CategoryRequest),
     TextValues(Box<BindingRequirement>),
     EstimateStatus(StatusSupply),
+    Measures(CategoryRequest),
     Boolean(Box<BindingRequirement>),
     Id(Box<BindingRequirement>),
 }
@@ -1058,6 +1067,9 @@ impl Supply {
             .and_then(Item::as_str)
             .expect("validated scalar kind");
         let unit = read_duration_unit(group.fields, "duration_unit", name)?;
+        if group.fields.get("cf_time").is_some() && kind != Kind::Instant {
+            return Err(invalid("cf_time requires an instant field"));
+        }
         if let Some(identity) = group.fields.get("column_identity") {
             if kind != Kind::Numeric
                 || !matches!(selector, DataSelector::Role(role) if WIDE_ROLES.contains(role))
@@ -1085,6 +1097,7 @@ impl Supply {
         }
         Ok(match kind {
             Kind::EstimateStatus => Self::EstimateStatus(read_panel_status(group)?),
+            Kind::Measures => Self::Measures(CategoryRequest::panel(group, "values")?),
             Kind::Numeric => Self::Numeric(Box::new(
                 group.required("values", BindingValueType::Numeric)?,
             )),
@@ -1146,6 +1159,31 @@ impl Scalar {
             Supply::EstimateStatus(build) => PanelColumn::EstimateStatus(
                 crate::data::source::source_arc(build(resolver)?.with_field_key(key))?,
             ),
+            Supply::Measures(request) => {
+                let cats = request.panel_values(resolver)?;
+                let mut parsed = Vec::with_capacity(cats.len());
+                for i in 0..cats.len() {
+                    let raw = cats.get(i).flatten().ok_or_else(|| {
+                        crate::Error::Data(
+                            format!("waterfall_stages: missing measure at panel row {i}").into(),
+                        )
+                    })?;
+                    let m = crate::spec::WaterfallMeasure::parse(raw).ok_or_else(|| {
+                        crate::Error::Data(
+                            format!(
+                                "waterfall_stages: unknown measure {raw:?} at panel row {i}; expected 'relative', 'absolute', or 'total'"
+                            )
+                            .into(),
+                        )
+                    })?;
+                    parsed.push(m);
+                }
+                let len = parsed.len();
+                PanelColumn::Measures(
+                    std::sync::Arc::from(parsed),
+                    crate::data::VectorSource::direct(len),
+                )
+            }
             Supply::Boolean(binding) => {
                 let v = binding.boolean(resolver)?;
                 let name = v.name().to_owned();
@@ -1214,12 +1252,21 @@ fn capture_fields<'a>(
                 v.field().1,
                 capture_status(v, ctx, &path)?,
             ),
+            PanelColumn::Measures(v, _) => {
+                let cats = crate::CategoryValues::new("measure", v.iter().map(|m| m.as_str()))?;
+                (Kind::Measures, "measure", ctx.category(&cats, role, &path)?)
+            }
             PanelColumn::Date(v) => (Kind::Date, v.name(), ctx.temporal_dates(v, role, &path)?),
-            PanelColumn::Instant(v) => (
-                Kind::Instant,
-                v.name(),
-                ctx.temporal_instants(v, role, &path)?,
-            ),
+            PanelColumn::Instant(v) => {
+                if let Some(reference) = v.cf_reference() {
+                    field.insert("cf_time", Encode::encode(reference));
+                }
+                (
+                    Kind::Instant,
+                    v.name(),
+                    ctx.temporal_instants(v, role, &path)?,
+                )
+            }
             PanelColumn::Duration(v) => {
                 if v.unit() != DurationUnit::Nanosecond {
                     field.insert("duration_unit", v.unit().as_str().into());

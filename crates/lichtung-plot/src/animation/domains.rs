@@ -4,7 +4,10 @@
 use super::at_frame;
 use crate::{
     builder::PlotDescription,
-    canvas::scale::{frame_sources, push_plot_groups},
+    canvas::{
+        measurements::translate,
+        scale::{frame_sources, push_plot_groups},
+    },
     coordinates::{time::TemporalDomainCollector, AxisRef, AxisScale},
     layout::{
         kernel::{FeedbackKind, FeedbackRound},
@@ -180,9 +183,10 @@ impl Channels {
             let members = &mut self.groups[group.index].1;
             let channel = scale.key.1.as_str();
             if let Some((_, (_, previous))) = members.first() {
-                resolve::check_full_pair_compat(&previous.descriptor, &scale.descriptor).map_err(
-                    |e| e.with_prefix(&format!("{channel} from frame index {}", group.first)),
-                )?;
+                resolve::check_mounted_full_pair_compat(&previous.descriptor, &scale.descriptor)
+                    .map_err(|e| {
+                        e.with_prefix(&format!("{channel} from frame index {}", group.first))
+                    })?;
             }
             if let Some((bounds, true)) = scale.descriptor.scalar_domain() {
                 if let Some((prior, other)) = group.window {
@@ -209,9 +213,9 @@ impl Channels {
                     let sec = plot
                         .get_secondary_axis_spec(&axis)
                         .expect("declared secondary");
-                    collect_secondary_temporal_domain(plot, sec, index, facet, &local)?
+                    collect_secondary_temporal_domain(plot, sec, index, facet, &local, &[])?
                 } else {
-                    collect_primary_temporal_domain(plot, side, rows, facet, Some(&local))?
+                    collect_primary_temporal_domain(plot, side, rows, facet, Some(&local), &[])?
                 };
                 if values.0.kind.is_some() {
                     let key = axis_path(plot, &mounted, side);
@@ -245,6 +249,7 @@ pub(super) fn train(sources: &[RootSource<'_>]) -> Result<Vec<FrameTraining>> {
     let mut channels = Channels::default();
     let mut mounts = Vec::new();
     let mut explicit = Vec::new();
+    let mut guides = Vec::new();
     let mut offset = 0;
     for (index, source) in sources.iter().enumerate() {
         crate::operation::checkpoint()?;
@@ -260,11 +265,20 @@ pub(super) fn train(sources: &[RootSource<'_>]) -> Result<Vec<FrameTraining>> {
             index,
             (|| match source {
                 RootSource::Plot(plot) => {
+                    let start = explicit.len();
                     push_plot_groups(&mut explicit, plot, offset)?;
-                    add(offset, PanelPath::root(), plot, &plot.resolve_theme()?)?;
+                    let theme = plot.resolve_theme()?;
+                    for (_, members) in &mut explicit[start..] {
+                        for (_, (_, member)) in members {
+                            resolve::resolve_mounted_continuous(member, plot, &theme)?;
+                        }
+                    }
+                    add(offset, PanelPath::root(), plot, &theme)?;
                     Ok(offset + 1)
                 }
-                RootSource::Canvas(canvas) => frame_sources(canvas, offset, &mut explicit, add),
+                RootSource::Canvas(canvas) => {
+                    frame_sources(canvas, offset, &mut explicit, &mut guides, add)
+                }
             })(),
         )?;
         mounts.push(frame);
@@ -272,7 +286,7 @@ pub(super) fn train(sources: &[RootSource<'_>]) -> Result<Vec<FrameTraining>> {
     channels.groups.retain(|(_, members)| members.len() > 1);
     channels.groups.extend(explicit);
     let scales = Arc::new(
-        resolve::reconcile_resolved_groups(channels.groups).map_err(|e| {
+        resolve::reconcile_mounted_groups(channels.groups, guides).map_err(|e| {
             e.with_prefix(&format!("shared mappings of frames 0..{}", sources.len()))
         })?,
     );
@@ -451,7 +465,7 @@ fn share_secondary(
             frame,
             unit.include(opts.format.as_deref(), &panel.scope, label),
         )?;
-        if let Some(name) = &opts.result_unit {
+        if let Some(name) = sec.display_unit() {
             if result_unit.as_ref().is_some_and(|other| other != name) {
                 return at_frame(
                     frame,
@@ -498,7 +512,13 @@ fn share_secondary(
     Ok(())
 }
 
-type FeedbackTarget = (usize, ComponentAddress, FeedbackKind);
+#[derive(Clone)]
+struct FeedbackTarget {
+    frame: usize,
+    address: ComponentAddress,
+    kind: FeedbackKind,
+    unit: Option<crate::units::Unit>,
+}
 
 /// Each component keeps the actual feedback owners and physical directions.
 /// A Matrix measurement may appear on both X and Y in a single frame.
@@ -522,11 +542,13 @@ impl AxisGroups {
                 members
                     .iter()
                     .map(|&(frame, slot)| {
-                        (
+                        let plot = &roots[frame][slot];
+                        FeedbackTarget {
                             frame,
-                            roots[frame][slot].scope.address.clone(),
-                            DOMAIN[side],
-                        )
+                            address: plot.scope.address.clone(),
+                            kind: DOMAIN[side],
+                            unit: plot.source.payload.axes[side].effective_unit().cloned(),
+                        }
                     })
                     .collect(),
             );
@@ -552,16 +574,27 @@ impl AxisGroups {
         changed: &mut [bool],
     ) -> Result<()> {
         for targets in &self.0 {
+            let reference = targets[0].unit.as_ref();
             let mut extent = None;
-            for (frame, address, kind) in targets {
-                if let Some(range) = rounds[*frame].feedback_domain(address, *kind) {
+            for target in targets {
+                if let Some(range) =
+                    rounds[target.frame].feedback_domain(&target.address, target.kind)
+                {
+                    let range = at_frame(
+                        target.frame,
+                        translate(range, target.unit.as_ref(), reference),
+                    )?;
                     extent = Some(union(extent, range));
                 }
             }
             let Some(range) = extent else { continue };
-            for (frame, address, kind) in targets {
-                changed[*frame] |= rounds[*frame]
-                    .request_domain(address, address, *kind, range)?
+            for target in targets {
+                let local = at_frame(
+                    target.frame,
+                    translate(range, reference, target.unit.as_ref()),
+                )?;
+                changed[target.frame] |= rounds[target.frame]
+                    .request_domain(&target.address, &target.address, target.kind, local)?
                     .is_some();
             }
         }
@@ -583,11 +616,13 @@ fn share_axis(
     let mut unit = SharedUnit::default();
     let mut window = Window::default();
     let (first, slot) = members[0];
+    let physical = roots[first][slot].source.payload.axes[side].effective_unit();
     let reference = &roots[first][slot].axes;
     let categorical = reference.categories(side);
     let temporal = reference.sources()[side].temporal.as_ref();
     let mut mixed_space = false;
     let mut configured = false;
+    let mut windows = std::collections::HashSet::new();
     for &(frame, slot) in members {
         crate::operation::check()?;
         let plot = &roots[frame][slot];
@@ -616,15 +651,28 @@ fn share_axis(
             );
         }
         configured |= spec.temporal_window.is_some();
+        let local = plot.source.payload.axes[side].effective_unit();
+        let to_shared = |range| at_frame(frame, translate(range, local, physical));
         if let Some(extent) = axis.base_seed {
-            window.include(frame, extent.pair(), false)?;
+            window.include(frame, to_shared(extent.pair())?, false)?;
         }
         if categorical.is_some() || temporal.is_some() {
             continue;
         }
         mixed_space |= side == 0 && reference.logarithmic() != plot.axes.logarithmic();
-        if let Some(raw) = axis.canvas.as_ref().and_then(|c| c.window).or(spec.window) {
-            window.include(frame, raw.pair(), true)?;
+        // Canvas already compared the declarations and propagated one window
+        // in local units. Rechecking every copy would compare rounded round trips.
+        let raw = match &axis.canvas {
+            Some(group) if group.window.is_some() => {
+                if !windows.insert((frame, group.level, group.ordinal)) {
+                    continue;
+                }
+                group.window
+            }
+            _ => spec.window,
+        };
+        if let Some(raw) = raw {
+            window.include(frame, to_shared(raw.pair())?, true)?;
         }
     }
     if categorical.is_some() {
@@ -636,36 +684,55 @@ fn share_axis(
         ));
     }
     for &(frame, slot) in members {
-        let plot = &mut roots[frame][slot];
-        let extent = if let Some((bounds, _)) = window.explicit {
-            at_frame(frame, plot.window_extent(side, bounds))?
-        } else {
-            let (lower, upper) = window.bounds();
-            DisplayExtent { lower, upper }
-        };
-        let base = plot.axes.axis(plot.source, side);
-        if !(side == 0 && plot.axes.logarithmic()) {
-            let (spec, _) = plot.local_ticks(side);
-            // The native projection validates procedural scales when it consumes
-            // the assignment. Avoid invoking a user transform during pooling.
-            if !matches!(spec.scale, AxisScale::Function(_)) {
-                at_frame(frame, spec.scale.validate_range(extent.pair(), label))?;
-            }
-        }
-        if let Some(ticks) = base.exact_ticks() {
-            at_frame(
-                frame,
-                Axis::validate_exact_ticks(&ticks, extent.pair(), label),
-            )?;
-        }
-        let axis = &mut plot.axes.sources_mut()[side];
-        axis.base_seed = Some(extent);
-        axis.base_provenance = if window.explicit.is_some() || configured {
-            RangeProvenance::Configured
-        } else {
-            RangeProvenance::Shared
-        };
+        at_frame(
+            frame,
+            install_primary(
+                &mut roots[frame][slot],
+                side,
+                label,
+                &window,
+                physical,
+                configured,
+            ),
+        )?;
     }
+    Ok(())
+}
+
+/// Install and validate ticks in the coordinates consumed by this panel.
+fn install_primary(
+    plot: &mut PlotRegistration<'_>,
+    side: usize,
+    label: &str,
+    window: &Window,
+    physical: Option<&crate::units::Unit>,
+    configured: bool,
+) -> Result<()> {
+    let local = plot.source.payload.axes[side].effective_unit();
+    let (lower, upper) = translate(window.bounds(), physical, local)?;
+    let extent = if window.explicit.is_some() {
+        plot.window_extent(side, (lower, upper))?
+    } else {
+        DisplayExtent { lower, upper }
+    };
+    if !(side == 0 && plot.axes.logarithmic()) {
+        let (spec, _) = plot.local_ticks(side);
+        // The native projection validates procedural scales when it consumes
+        // the assignment. Avoid invoking a user transform during pooling.
+        if !matches!(spec.scale, AxisScale::Function(_)) {
+            spec.scale.validate_range(extent.pair(), label)?;
+        }
+    }
+    if let Some(ticks) = plot.axes.axis(plot.source, side).exact_ticks() {
+        Axis::validate_exact_ticks(&ticks, extent.pair(), label)?;
+    }
+    let axis = &mut plot.axes.sources_mut()[side];
+    axis.base_seed = Some(extent);
+    axis.base_provenance = if window.explicit.is_some() || configured {
+        RangeProvenance::Configured
+    } else {
+        RangeProvenance::Shared
+    };
     Ok(())
 }
 
@@ -708,11 +775,12 @@ impl AxisGroups {
                     }
                 }
                 for track in &marks.frame_tracks {
-                    variables[track.variable].tracks.push((
+                    variables[track.variable].tracks.push(FeedbackTarget {
                         frame,
-                        track.address.clone(),
-                        DOMAIN[track.side],
-                    ));
+                        address: track.address.clone(),
+                        kind: DOMAIN[track.side],
+                        unit: None,
+                    });
                 }
                 for (variable, source) in variables.into_iter().zip(grid.variables()) {
                     if variable.tracks.is_empty() {
@@ -788,7 +856,12 @@ impl AxisGroups {
                     member.frame,
                     units.include(spec.format.as_deref(), &child.scope, label),
                 )?;
-                targets.push((member.frame, child.scope.address.clone(), DOMAIN[side]));
+                targets.push(FeedbackTarget {
+                    frame: member.frame,
+                    address: child.scope.address.clone(),
+                    kind: DOMAIN[side],
+                    unit: None,
+                });
             }
         }
         // A margin computed for just one occurrence may be less than a

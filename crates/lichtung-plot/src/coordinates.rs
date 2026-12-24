@@ -17,7 +17,7 @@ pub use crate::spec::{
     TickPositions, TickRequirement, TickSingleton, TickSpace, ValueSort,
 };
 pub use crate::text::position::{
-    DataCoordinate, DataPosition, IntoDataCoordinate, IntoDataPosition,
+    DataCoordinate, DataPosition, IntoDataCoordinate, IntoDataPosition, NumericCoordinate,
 };
 pub use scale::{Aspect, AxisInterval, AxisScale, MinorTicks, ScaleFunction};
 pub use secondary::{
@@ -25,8 +25,8 @@ pub use secondary::{
 };
 pub use space::{Affine2D, CoordSpace, DataClip, Transform2D};
 pub use time::{
-    AxisBound, AxisTickPolicy, AxisValue, AxisWindow, CalendarUnit, TimeFormat, TimeGranularity,
-    TimeTickContext, TimeTickPositions, TimeTicks,
+    AxisBound, AxisTickPolicy, AxisValue, AxisWindow, CalendarAmbiguous, CalendarNonexistent,
+    CalendarUnit, TimeFormat, TimeGranularity, TimeTickContext, TimeTickPositions, TimeTicks,
 };
 pub use transform::{
     CoordinateFrame, CoordinateGrid, Coordinates, CustomProjection, Domain2D, FloatingAxis,
@@ -54,12 +54,33 @@ impl std::fmt::Debug for ProjectionTransformId {
 }
 
 /// Direction of a component's increasing coordinate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Orientation {
     /// From left to right.
     Horizontal,
     /// From bottom to top.
     Vertical,
+}
+
+impl Orientation {
+    /// Canonical lowercase serialized spelling.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+
+    /// Parse canonical lowercase spelling (`"horizontal"` or `"vertical"`).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "horizontal" => Some(Self::Horizontal),
+            "vertical" => Some(Self::Vertical),
+            _ => None,
+        }
+    }
 }
 
 /// Reference to an actual scientific coordinate axis (primary, secondary, or named floating).

@@ -51,7 +51,6 @@ fn series_provider(series: &Series) -> BindingObject<'_> {
 /// Snapshot one actual Polars column through the same recipe bridge.
 #[doc(hidden)]
 pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
-    let name = column.name().as_str();
     let dtype = column.dtype();
     if matches!(
         dtype,
@@ -110,6 +109,11 @@ pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
             "recipe values",
         )));
     };
+    Ok(BindingObject::typed_keys(primitive_keys(column)?, logical))
+}
+
+pub(crate) fn primitive_keys(column: &Column) -> Result<RawKeyValues> {
+    let name = column.name().as_str();
     let mut values = crate::snapshot::buffer(column, "recipe values").map_err(native_error)?;
     for index in 0..column.len() {
         let value = column
@@ -142,10 +146,7 @@ pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
             }
         }));
     }
-    Ok(BindingObject::typed_keys(
-        RawKeyValues::nullable(name, values)?,
-        logical,
-    ))
+    RawKeyValues::nullable(name, values)
 }
 
 impl BindingInput<PolarsBinding> for &DataFrame {
@@ -239,6 +240,43 @@ impl<K: crate::kind::Marker> BindingInput<PolarsBinding> for crate::frontend::Pl
 mod tests {
     use crate::{data::DataRole, recipe::RecipeFigure, Line};
     use polars_core::prelude::df;
+
+    #[test]
+    fn text_fields_map_duplicate_headers_to_polars_keys_before_memory_override(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::recipe::{BindingSelector, BindingSource};
+        let frame = df!("t" => [0., 1.], "x" => [1.25, 2.25])?;
+        let mut recipe = Line::from_data(&frame, "t", "x")?.get_recipe()?;
+        let source = BindingSource::file(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/repeated.csv"
+        ))
+        .schema([
+            (BindingSelector::key("t"), "u8"),
+            (BindingSelector::index(-1), "i16"),
+        ])
+        .field_null_values([(BindingSelector::index(2), ["NA"])])
+        .key_map([("x", BindingSelector::index(-1))]);
+        recipe.set_binding_source("data", source)?;
+        let RecipeFigure::Line(file) = recipe.build()? else {
+            panic!("line")
+        };
+        assert_eq!(
+            file.data(DataRole::Y)?
+                .numeric()?
+                .iter()
+                .collect::<Vec<_>>(),
+            [None, Some(-3.)]
+        );
+        let RecipeFigure::Line(memory) = recipe.build_with([("data", &frame)])? else {
+            panic!("line")
+        };
+        assert_eq!(
+            memory.data(DataRole::Y)?.numeric()?.get(1),
+            Some(Some(2.25))
+        );
+        Ok(())
+    }
 
     #[test]
     fn matrix_numeric_policy_uses_original_named_column() {

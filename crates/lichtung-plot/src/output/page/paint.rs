@@ -4,7 +4,9 @@ use crate::elements::Path2D;
 use crate::layout::{InkExtent, Rect};
 use crate::render::backend::POLYGON_MITER_LIMIT;
 use crate::render::coordinates::CanonicalPoint;
-use crate::render::primitives::{CanonicalGradientFill, CanonicalMarkers, CanonicalScatter};
+use crate::render::primitives::{
+    CanonicalFillStyle, CanonicalGradientFill, CanonicalMarkers, CanonicalScatter,
+};
 use crate::render::vector::{gap_cycle, CanonicalSvgPaint, CanonicalVectorPath};
 use crate::style::{ColorStop, FillRule, LineCap, LineJoin, SpreadMode};
 use crate::{Color, Result};
@@ -280,8 +282,28 @@ impl Builder {
             return Ok(());
         }
         let path = PublicationPath(vector.contour.native.clone());
-        if let Some(paint) = &vector.fill {
-            let paint = self.paint(paint)?;
+        // The fill and outline share one marker. Attribute its outer extent
+        // to the first visible paint, including stroke-only markers.
+        let mut marker = if vector.contour.is_marker {
+            vector.contour.native.bounds().map(|(x0, y0, x1, y1)| {
+                let mut w = x1 - x0;
+                let mut h = y1 - y0;
+                if vector.fill.is_none() {
+                    if let Some(stroke) = &vector.stroke {
+                        w += stroke.width;
+                        h += stroke.width;
+                    }
+                }
+                super::build::MarkOrigin::ScatterMarker(w.max(h))
+            })
+        } else {
+            None
+        };
+        if let Some(fill) = &vector.fill {
+            let paint = self.paint(fill)?;
+            if let Some(origin) = marker.take_if(|_| fill.visible()) {
+                self.next_mark = origin;
+            }
             self.push(Op::Fill(path.clone(), paint, vector.fill_rule, false))?;
         }
         if let Some(pen) = &vector.stroke {
@@ -298,6 +320,9 @@ impl Builder {
                     let (dashes, dash_offset) =
                         gap_cycle(&arr.lengths, pen.dashoffset).unwrap_or_default();
                     let paint = self.paint(gap)?;
+                    if let Some(origin) = marker.take_if(|_| gap.visible()) {
+                        self.next_mark = origin;
+                    }
                     self.push(Op::Stroke(
                         path.clone(),
                         paint,
@@ -312,6 +337,9 @@ impl Builder {
                 style.dashes = arr.lengths.to_vec();
             }
             let paint = self.paint(&pen.paint)?;
+            if let Some(origin) = marker {
+                self.next_mark = origin;
+            }
             self.push(Op::Stroke(path, paint, style))?;
         }
         Ok(())
@@ -340,18 +368,268 @@ impl Builder {
         Ok(())
     }
 
+    pub(super) fn polygon(
+        &mut self,
+        points: &[CanonicalPoint],
+        style: &CanonicalFillStyle,
+    ) -> Result<()> {
+        let path = poly(points, true)?;
+        let fill_paint = match style.hatch.as_deref() {
+            Some(hatch) => PublicationPaint::Hatch {
+                angle: hatch.angle,
+                spacing: hatch.spacing,
+                width: hatch.width,
+                color: hatch.color,
+                background: hatch.background,
+                origin: hatch.origin,
+                transform: None,
+            },
+            None => PublicationPaint::Solid(style.color),
+        };
+        if !style.stroke_inside {
+            self.push(Op::Fill(
+                path.clone(),
+                fill_paint,
+                FillRule::NonZero,
+                style.crisp_edges,
+            ))?;
+            let width = style.stroke_width.value();
+            if width > 0. {
+                self.push(Op::Stroke(
+                    path,
+                    PublicationPaint::Solid(style.stroke),
+                    PublicationStroke::solid(width),
+                ))?;
+            }
+            return Ok(());
+        }
+        self.push(Op::Fill(
+            path,
+            fill_paint,
+            FillRule::NonZero,
+            style.crisp_edges,
+        ))?;
+        if style.stroke.get_alpha() <= 0.0 || style.stroke_width.units() == 0 {
+            return Ok(());
+        }
+        if let Some(geometry) =
+            crate::render::primitives::inner_stroke_geometry(points, style.stroke_width)?
+        {
+            let rule = if geometry.inner.is_some() {
+                FillRule::EvenOdd
+            } else {
+                FillRule::NonZero
+            };
+            self.next_mark = super::build::MarkOrigin::InnerStroke(style.stroke_width.value());
+            let result = self.push(Op::Fill(
+                PublicationPath(std::sync::Arc::new(geometry.path()?)),
+                PublicationPaint::Solid(style.stroke),
+                rule,
+                style.crisp_edges,
+            ));
+            self.next_mark = super::build::MarkOrigin::Ordinary;
+            result?;
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "maps all five center-indexed CanonicalMarkers variants to frozen page paint ops"
+    )]
     pub(super) fn scatter(&mut self, scatter: &CanonicalScatter) -> Result<()> {
         let outline = scatter.outline.map(|(color, width)| (color, width.value()));
+        let fill_visible = scatter.color.get_alpha() > 0.0;
+        let stroke_visible =
+            outline.is_some_and(|(color, width)| color.get_alpha() > 0.0 && width > 0.0);
+        let mut emit = |path: PublicationPath, size: f64| -> Result<()> {
+            if fill_visible {
+                self.next_mark = super::build::MarkOrigin::ScatterMarker(size);
+            }
+            self.push(Op::Fill(
+                path.clone(),
+                PublicationPaint::Solid(scatter.color),
+                FillRule::NonZero,
+                false,
+            ))?;
+            if let Some((stroke, width)) = outline.filter(|(_, w)| *w > 0.) {
+                if !fill_visible && stroke_visible {
+                    self.next_mark = super::build::MarkOrigin::ScatterMarker(size);
+                }
+                self.push(Op::Stroke(
+                    path,
+                    PublicationPaint::Solid(stroke),
+                    PublicationStroke::solid(width),
+                ))?;
+            }
+            self.next_mark = super::build::MarkOrigin::Ordinary;
+            Ok(())
+        };
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
-                for point in points {
-                    let path = Path2D::circle(point.x.value(), point.y.value(), radius.value())?;
-                    self.shape(path.into(), scatter.color, false, outline)?;
+                let diameter = 2.0 * radius.value();
+                for &point in points {
+                    let pt = point.value();
+                    let path = Path2D::circle(pt.x, pt.y, radius.value())?;
+                    emit(path.into(), diameter)?;
                 }
             }
-            CanonicalMarkers::Triangles(triangles) => {
-                for points in triangles {
-                    self.shape(poly(points, true)?, scatter.color, false, outline)?;
+            CanonicalMarkers::HollowCircles {
+                points,
+                centerline_radius,
+                stroke_width,
+                ..
+            } => {
+                let sw = stroke_width.value();
+                if sw <= 0.0 {
+                    return Ok(());
+                }
+                let rc = centerline_radius.value();
+                let outer_diameter = 2.0 * (rc + 0.5 * sw);
+                let pen = PublicationStroke {
+                    cap: LineCap::Round,
+                    join: LineJoin::Round,
+                    ..PublicationStroke::solid(sw)
+                };
+                for &point in points {
+                    let pt = point.value();
+                    let path = Path2D::circle(pt.x, pt.y, rc)?;
+                    if fill_visible {
+                        self.next_mark = super::build::MarkOrigin::ScatterMarker(outer_diameter);
+                    }
+                    self.push(Op::Stroke(
+                        path.into(),
+                        PublicationPaint::Solid(scatter.color),
+                        pen.clone(),
+                    ))?;
+                    self.next_mark = super::build::MarkOrigin::Ordinary;
+                }
+            }
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            } => {
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                for &point in points {
+                    let (verts, len) = offsets.materialize(point);
+                    let slice = &verts[..len];
+                    let mut min_x = f64::INFINITY;
+                    let mut max_x = f64::NEG_INFINITY;
+                    let mut min_y = f64::INFINITY;
+                    let mut max_y = f64::NEG_INFINITY;
+                    for pt in slice {
+                        let x = pt.x.value();
+                        let y = pt.y.value();
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                    let extent = (max_x - min_x).max(max_y - min_y);
+                    emit(poly(slice, true)?, extent)?;
+                }
+            }
+            CanonicalMarkers::HollowPolygons {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if sw <= 0.0 {
+                    return Ok(());
+                }
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "origin-relative half-quanta bounds of u32 radius fit binary64 exactness"
+                )]
+                let extent = crate::render::geometry::builtin_polygon_batch_half_extents(
+                    offsets,
+                    false,
+                    stroke_width.units(),
+                )?
+                .map_or(0.0, |[min_dx, max_dx, min_dy, max_dy]| {
+                    let w = (max_dx - min_dx) as f64 / 2048.0;
+                    let h = (max_dy - min_dy) as f64 / 2048.0;
+                    w.max(h)
+                });
+                let pen = PublicationStroke::solid(sw);
+                for &point in points {
+                    let (verts, len) = offsets.materialize(point);
+                    let slice = &verts[..len];
+                    if fill_visible {
+                        self.next_mark = super::build::MarkOrigin::ScatterMarker(extent);
+                    }
+                    self.push(Op::Stroke(
+                        poly(slice, true)?,
+                        PublicationPaint::Solid(scatter.color),
+                        pen.clone(),
+                    ))?;
+                    self.next_mark = super::build::MarkOrigin::Ordinary;
+                }
+            }
+            CanonicalMarkers::OpenStrokes {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if sw <= 0.0 {
+                    return Ok(());
+                }
+                let offsets =
+                    crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(*shape, *radius);
+                let outer_w = crate::render::coordinates::CanonicalCoordinate::from_quanta(
+                    offsets.max_x() - offsets.min_x(),
+                )
+                .value()
+                    + sw;
+                let outer_h = crate::render::coordinates::CanonicalCoordinate::from_quanta(
+                    offsets.max_y() - offsets.min_y(),
+                )
+                .value()
+                    + sw;
+                let extent = outer_w.max(outer_h);
+                let pen = PublicationStroke {
+                    cap: LineCap::Round,
+                    join: LineJoin::Round,
+                    ..PublicationStroke::solid(sw)
+                };
+                for &point in points {
+                    let mut path = Path2D::new();
+                    for &((ox0, oy0), (ox1, oy1)) in offsets.as_slice() {
+                        let x0 = crate::render::coordinates::CanonicalCoordinate::from_quanta(
+                            point.x + ox0,
+                        )
+                        .value();
+                        let y0 = crate::render::coordinates::CanonicalCoordinate::from_quanta(
+                            point.y + oy0,
+                        )
+                        .value();
+                        let x1 = crate::render::coordinates::CanonicalCoordinate::from_quanta(
+                            point.x + ox1,
+                        )
+                        .value();
+                        let y1 = crate::render::coordinates::CanonicalCoordinate::from_quanta(
+                            point.y + oy1,
+                        )
+                        .value();
+                        path = path.move_to(x0, y0)?.line_to(x1, y1)?;
+                    }
+                    if fill_visible {
+                        self.next_mark = super::build::MarkOrigin::ScatterMarker(extent);
+                    }
+                    self.push(Op::Stroke(
+                        path.into(),
+                        PublicationPaint::Solid(scatter.color),
+                        pen.clone(),
+                    ))?;
+                    self.next_mark = super::build::MarkOrigin::Ordinary;
                 }
             }
         }

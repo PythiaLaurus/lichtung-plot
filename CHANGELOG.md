@@ -1,5 +1,178 @@
 # Changelog
 
+## 0.7.0 — 2026-12-22
+
+### Migration from 0.6
+
+- Color keys use the field name and unit. Unnamed Python color vectors and
+  plain heatmap grids omit placeholder titles. `NumericValues.measured` now
+  defaults to an empty name; pass `name=` to identify the measurement.
+  Python `color_label(None)` frees the title row; `color_label("")` keeps
+  one blank line. A later string or `Text` restores the heading.
+
+- A single heatmap now matches its colorbar to the cell array. Set
+  `GradientLengths.heatmap_fraction` to `None` for compact sizing. Adjust
+  `thickness` separately from ordinary legend keys. To hide the new tick
+  marks, set `LegendTheme.colorbar_tick_direction` to `None`. Automatic
+  continuous labels adapt to the available length; set positions or an
+  exact count on `ContinuousColorScale` for a fixed set.
+- Set `recipe_version = "0.7.0"`, use the [0.7 schema](specs/recipe-0.7.0.schema.json)
+  and run `lichtung-plot check figure.toml`. Review any units previously
+  attached as text to a color channel or secondary axis. Use a scientific
+  unit for a measurement and `NumericUnit` for literal formatting.
+- In Rust, `ColorChannel::unit` and `result_unit` on `AxisOptions` and
+  `SecondaryAxis` now return `Result`. Use `?` to handle invalid declarations.
+  Unit queries return `Unit` references; use `expression()` for the author’s
+  spelling. Read secondary-axis settings with `get_transform()` and
+  `get_result_unit()`. In Python use `.expression` on a returned `Unit`.
+- Arrow, Parquet and Astropy integer columns now report a data error if a
+  plotted value would lose precision in binary64. For example, `2**53 + 1`
+  remains valid as a row ID or table cell. To plot small changes in a large
+  counter, subtract an integer origin before converting to floating point.
+- For constant responses, R² is undefined. Rust `ols`, `ols_with_operation`
+  and `FitDiagnostics::r_squared()` now use `Option<f64>` for this value;
+  Python returns `None`. The coefficients and predictions remain available.
+- Code that enumerates bar input modes should handle `estimates_with_intervals`.
+  Use this mode for an interval that can exclude the estimate. The original
+  error-bar mode still requires the interval to contain it.
+- Rust frame `duration()` and `VideoTiming::source_duration` now return
+  `FrameDuration`. Existing `std::time::Duration` inputs still work. Use
+  `to_duration()?` or `as_nanos()?` for an exact whole-nanosecond result.
+  Python's `duration_fraction` preserves every hold. Reading `duration_ns`
+  raises `DataError` for fractional nanoseconds.
+- A Python date query can return `lichtung_plot.data.Date` outside years
+  1–9999. Dates within that range still come back as `datetime.date`.
+
+### Added
+
+- Keep measurements in their original units and choose how to display them.
+  Set a fixed target, choose a prefix from the data or visible window, or
+  supply a `Quantity` for a limit. Reuse measurements across secondary
+  axes, scales, tables, panels, recipes and finite frame sequences.
+- Convert ratios and levels with explicit references, distinguish temperature
+  points from differences, and select physical relations such as vacuum
+  wavelength to frequency. Propagate uncertainties and densities. The
+  [spectrum example](crates/lichtung-plot/examples/spectral_density.rs)
+  shows why a finite band and a point sample use different conversions.
+- Inspect units on computed fields, preserve the reference for a fitted
+  kernel bandwidth and keep the original calculation when rebinding sample
+  recipes. For example, 10 mm bins still span 1 cm after switching to a
+  column measured in centimetres.
+- Use measured `ndarray` views, Polars columns and typed SI values from
+  `uom` with the `lichtung-plot-ndarray` feature `uom`.
+- Mark a measured position with `Quantity` coordinates or add a local
+  `scale_bar`. A frozen projection uses the receiving panel's units and
+  physical conversion rules. Linked panels can share a physical range
+  while retaining different local units and ticks.
+- Bind Pint or Astropy quantities, Pint-Pandas columns and PyArrow arrays
+  and tables. The [Python reference](bindings/python/REFERENCE.md#bind-measurements-and-arrow-columns)
+  lists the supported versions and explains how to preserve masks and units.
+- Select CSV and TSV column types and null tokens by header or position,
+  including negative indices in a file without a header.
+- Read a versioned `org.lichtung.plot.unit` field from Parquet. Use
+  `Unit::to_arrow_metadata()` to preserve local definitions and logarithmic
+  references. CF temperatures retain an unspecified role if the producer
+  did not distinguish readings from differences.
+- Specify an exact frame hold such as `1/30s` or a video rate such as
+  `30000/1001` in a recipe. Use `FrameDuration` and `FrameRate` in Rust,
+  or `fractions.Fraction` in Python. See the
+  [format-specific timing rules](docs/en/src/sections/output.md).
+- Select the weekday and starting week for calendar ticks. Choose how
+  repeated or missing local times are treated. Interpret supported CF
+  elapsed times relative to their recorded epoch.
+- Embed text from variable TrueType and CFF2 fonts in PDF. The renderer
+  retains source text for shaped clusters and assembled math symbols.
+  Outlines remain the default. See the [reader comparison](crates/lichtung-plot/tests/output/pdf/extraction.md)
+  for differences in Arabic ligatures, line breaks and degree signs.
+- Adjust `Theme` for paper, screen, presentations or posters with `for_reading`.
+  Check the frozen figure at a target width with `Output.publication_report`
+  in Python or `Output::publication_report` in Rust (preset default whole-page
+  sampling density: 450 DPI for Nature/CHI, 300 DPI for Science/custom; local
+  and static coverage across `text_contrast`, `mark_contrast`, `mark_visibility`,
+  `color_scale`, `color_separation` and `guide_match`). Use `lichtung-plot
+  publication-report response.toml --preset nature --columns 1` to inspect a
+  recipe without publishing its images. The
+  [reading sizes example](bindings/python/examples/reading_sizes.py) compares
+  six layouts and shows what happens when a two-column figure is reduced.
+- Set major and minor tick directions independently on each axis. Use
+  `outward`, `inward` or `both` in Python and recipes.
+- Distinguish groups with 12 built-in point shapes, with 11 optically balanced
+  shapes in the automatic auxiliary cycle (filled circles, squares, diamonds
+  and upward triangles, open `plus`/`cross`/`asterisk` strokes, and
+  `hollow_circle`/`hollow_square`/`hollow_triangle_up`/`hollow_diamond`
+  outlines), alongside downward triangles and custom paths. Use
+  `LegendSpacing.section_gap` to separate sets of keys, and style panel
+  identifiers with `panel_tag`.
+- Accept direct values via Rust `From`/`Into` on wrapper and `Option` setters
+  across the core, ndarray and Polars crates, and ergonomic Python shorthand
+  unions (`Color | OpaqueColor | str`, `NumericFormat | str | None`,
+  `QualitativePalette` or `CategoricalColorMap` directly in
+  `categorical_color_scale`, `SequentialGradient` directly in
+  `continuous_color_scale` and `PixelData.scalar`, `(min, max)` tuple
+  `ColorDomain`, `str` in `Table.column_position_unit`, and
+  `QualitativePalette.named_ids()`).
+
+### Changed
+
+- Automatic sequential, diverging, cyclic and categorical color scales are
+  selected for their mounted role and resolved panel surface, with opaque
+  default primary points (`alpha = 1.0`) and adaptive backdrop-colored point
+  outlines, paired line-and-band colors, automatic unused auxiliary point
+  shapes (11 interleaved topologies), line patterns (4) and low-frequency
+  bar hatches (6) with inset separator borders when grayscale or CVD
+  separation is close, same-auxiliary-slot lightness stratification at high
+  cardinality, and single-accent default colors for position-encoded bars.
+  Explicitly supplied gradients, palettes, alphas and overrides are preserved.
+- Automatic heatmap sizing accounts for each visible column label and
+  for rotated row labels. Fixed widths still require distinguishable labels.
+- Rotated legend titles use their projected width. Combined color keys
+  preserve uneven bin widths, including narrow intervals.
+- Forest and coefficient plots now use a dashed gray reference line
+  (`#808080`). Explicit reference-line styles take precedence.
+- Publication, Nature, Science and CHI have updated typography and styling.
+  Ordinary, grouped and stacked bars, histogram bins, waterfall bars and their
+  legend keys omit outlines by default.
+  Titles and subtitles center on the plot frame when space permits.
+- Legend symbols align with the first line of text. Longer line samples show
+  dash patterns. Default point keys are opaque; explicit colors with alpha
+  and data mappings retain their transparency. An empty frame marks a fully
+  transparent sample in an automatic opacity legend.
+- Legend titles center over their sections by default. Categorical and
+  multi-component color headings now honor title alignment and visibility.
+  Horizontal entries
+  keep symbols closer to their labels, and adjacent size and color scales
+  use the same font-relative section gap as other legends.
+
+### Fixed
+
+- Automatic tick rotation now works on generated numeric axes. Labels with
+  individual units follow the same angle as the rest of the tick group.
+- Automatic numeric ticks avoid frame corners even with explicit limits,
+  a target count or a maximum count. Decimal labels retain the precision of
+  the grid, including quarter steps such as 1.25 and 1.75.
+- Tick labels stay centered on their marks, including endpoints and dates.
+  Built-in major tick formats keep repeated units with their values by default.
+- Heatmap highlights stay inside their cells. Scale bars leave room for the
+  entire label, and channel legends reserve space for their actual symbols
+  and text.
+- Least-squares fits retain variation between adjacent floating-point
+  responses. Exact straight lines have zero residuals even at extreme
+  scales, and small nonzero residuals still contribute to confidence bands.
+- Kernel density estimation now preserves the scale of small nonconstant
+  samples. Automatic bar ranges include the estimate even when both
+  interval endpoints lie on the same side of it.
+- Calendar ticks handle repeated hours and skipped dates. Symmetric log
+  scales reject bases at or below one; ordinary logarithmic color scales
+  also support positive bases below one.
+- Natural page sizing accounts for wrapped axis titles. WebP and TIFF
+  honor an explicit background matte, and JPEG 2000 records resolution
+  in both capture and display metadata.
+- Automatic unit and factor exponents now typeset with structured superscript
+  runs (`TextRun::Superscript`) and canonical Unicode `alt_text`, avoiding
+  missing `U+2070`–`U+207B` glyphs on fonts such as Arial and Helvetica.
+  Local tick alignment now quantizes consistently, and post-estimate gutter
+  updates retain monotonic four-side axis endpoint envelopes.
+
 ## 0.6.0 — 2026-12-20
 
 ### Breaking changes

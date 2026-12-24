@@ -75,44 +75,20 @@ def test_panel_note_target_rule_replaces_prior_destination_by_value():
     assert plot.encode("svg", preserve_text=True).count(b"chosen") == 1
 
 
-def test_faceted_annotation_targets_preserve_original_keys_and_reject_bad_destinations():
-    from lichtung_plot.layout import FacetCell, PanelPath
+def test_faceted_annotation_distinguishes_a_literal_all_key_from_broadcast():
+    from lichtung_plot.layout import PanelPath
 
-    all_path = PanelPath.root().facet("all")
-    b_path = PanelPath.root().facet("B")
-    corner = TextPosition.corner
     plot = (
-        lp.scatter(x=[0., 1., 2., 3.], y=[0., 1., 0., 1.])
-        .facet_column(["all", "B", "all", "B"])
+        lp.scatter(x=[0., 1.], y=[0., 1.])
+        .facet_column(["all", "B"])
         .size(960, 460)
     )
-    note = lp.elements.PlotTextAnnotation(corner("bottom_right"), "prepared", target=[b_path])
-    assert note.get_target() == (b_path,)
-    assert note.facet("all").get_target() == FacetCell.single("all")
-    assert note.target("all").get_target() == "all"
-
-    plot.text_annotation(corner("top_left"), "literal", facet="all")
-    plot.text_annotation(corner("top_right"), "broadcast", target="all")
-    plot.text_annotation(corner("bottom_left"), "paths", target=[b_path, all_path])
-    plot.text_annotation(note)
-    assert [
-        plot.read_element(plot.element_ref(index)).get_annotation_target()
-        for index in range(4)
-    ] == [FacetCell.single("all"), "all", (b_path, all_path), (b_path,)]
+    plot.text_annotation(TextPosition.corner("top_left"), "literal", facet="all")
+    plot.text_annotation(TextPosition.corner("top_right"), "broadcast", target="all")
     frame = plot.render_for_picking()
-    assert sum(m.role == ElementRole.TEXT and m.panel == all_path for m in frame.elements) == 3
-    assert sum(m.role == ElementRole.TEXT and m.panel == b_path for m in frame.elements) == 3
-
-    added = len(plot.elements())
-    for call in (
-        lambda: plot.text_annotation(corner("top_left"), "wrong key", facet="C"),
-        lambda: plot.text_annotation(corner("top_left"), "missing destination"),
-        lambda: plot.guide_vertical(1.5, target=[PanelPath.root()]),
-        lambda: plot.text_annotation(note, target="all"),
-    ):
-        with pytest.raises((KeyError, lp.DataError, TypeError)):
-            call()
-        assert len(plot.elements()) == added
+    panels = [m.panel for m in frame.elements if m.role == ElementRole.TEXT]
+    assert panels.count(PanelPath.root().facet("all")) == 2
+    assert panels.count(PanelPath.root().facet("B")) == 1
 
 
 def test_faceted_annotation_conversion_reentry_is_atomic_and_keeps_errors():

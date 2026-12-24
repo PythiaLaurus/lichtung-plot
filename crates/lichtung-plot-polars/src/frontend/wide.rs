@@ -258,14 +258,17 @@ macro_rules! numeric_family {
                 let source_names = Sealed::source_names_snapshot(&columns);
                 let local = columns.local_identities();
                 let capture = Capture::new(source);
-                let (bound_columns, origin) = capture.columns(columns)?;
+                let (bound_columns, origin, units) = capture.columns(columns)?;
                 let (values, shape) = crate::input::multiple(&bound_columns, local, "y")?;
                 let (rows, labels, local) =
                     shape.ok_or_else(|| binding("indexed", "expected selected columns"))?;
-                let values = values.with_source(
-                    origin
-                        .clone()
-                        .generated(BindingGeneration::WideExpansion, vec![rows, labels.len()]),
+                let values = crate::unit_input::wide(
+                    values.with_source(
+                        origin
+                            .clone()
+                            .generated(BindingGeneration::WideExpansion, vec![rows, labels.len()]),
+                    )?,
+                    units,
                 )?;
                 #[allow(
                     clippy::cast_precision_loss,
@@ -319,7 +322,7 @@ macro_rules! distribution_family {
         impl<'source> PlotAdapter<'source, kind::$family> {
             /// Bind categories and one or multiple sample variables; column identity owns positioned series.
             pub fn new(
-                category: impl CategoryInput,
+                category: impl AxisInput,
                 values: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::sample_input(None, category, values)
@@ -327,14 +330,14 @@ macro_rules! distribution_family {
             /// Bind category/sample roles with retained source lookup.
             pub fn from_data(
                 source: &'source DataFrame,
-                category: impl CategoryInput,
+                category: impl AxisInput,
                 values: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::sample_input(Some(source), category, values)
             }
             fn sample_input(
                 source: Option<&'source DataFrame>,
-                category: impl CategoryInput,
+                category: impl AxisInput,
                 values: impl NumericSeriesInput,
             ) -> BindingResult<Self> {
                 let source_names = Sealed::source_names_snapshot(&values);
@@ -343,7 +346,7 @@ macro_rules! distribution_family {
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
                 let category =
                     capture.bind_scoped(category, copies, shape.is_some(), |input, source| {
-                        input.bind_category_repeated(source, "category", copies)
+                        input.bind_axis_repeated(source, "category", copies)
                     })?;
                 length("samples", values.name(), category.len(), values.len())?;
                 let expansion = shape
@@ -404,14 +407,17 @@ macro_rules! distribution_family {
                 let source_names = Sealed::source_names_snapshot(&columns);
                 let local = columns.local_identities();
                 let capture = Capture::new(source);
-                let (bound_columns, origin) = capture.columns(columns)?;
+                let (bound_columns, origin, units) = capture.columns(columns)?;
                 let (values, shape) = crate::input::multiple(&bound_columns, local, "value")?;
                 let (rows, labels, local) =
                     shape.ok_or_else(|| binding("columns", "expected selected columns"))?;
-                let values = values.with_source(
-                    origin
-                        .clone()
-                        .generated(BindingGeneration::WideExpansion, vec![rows, labels.len()]),
+                let values = crate::unit_input::wide(
+                    values.with_source(
+                        origin
+                            .clone()
+                            .generated(BindingGeneration::WideExpansion, vec![rows, labels.len()]),
+                    )?,
+                    units,
                 )?;
                 let expansion = Expansion::new(
                     rows,

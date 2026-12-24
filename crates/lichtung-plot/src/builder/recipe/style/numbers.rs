@@ -32,14 +32,6 @@ fn capture_format(
     Ok(())
 }
 
-fn numeric_axis(source: &PlotDescription, index: usize) -> bool {
-    [Capability::NumericX, Capability::NumericY][index].admits(source.kind())
-        && source
-            .automatic_axis_category_values(source.kind(), index == 0)
-            .is_none()
-        && source.temporal_axis_kind(index == 0).is_none()
-}
-
 fn capture_numeric_axis(
     axis: &crate::layout::AuthoredAxisSpec,
     axis_fields: &mut InlineTable,
@@ -112,7 +104,7 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             source.validate_primary_temporal_spec(index, temporal)?;
             continue;
         }
-        if !numeric_axis(source, index) {
+        if !source.numeric_axis(index) {
             continue;
         }
         capture_numeric_axis(axis, &mut axis_fields, key)?;
@@ -303,7 +295,7 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
         let key = ["x", "y"][index];
         let style = match style {
             Some(AxisStyle::Exact(label, minor)) => {
-                if minor.is_some() && !numeric_axis(source, index) {
+                if minor.is_some() && !source.numeric_axis(index) {
                     return Err(invalid(format!(
                         "axes.{key}.minor_format: expected a numeric axis"
                     )));
@@ -339,13 +331,13 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
                 time::apply(source, index, key, &ticks)?;
                 continue;
             }
-            Some(AxisStyle::Numeric(style)) if numeric_axis(source, index) => *style,
+            Some(AxisStyle::Numeric(style)) if source.numeric_axis(index) => *style,
             Some(AxisStyle::Numeric(_)) => {
                 return Err(invalid(format!(
                     "axes.{key}: target has no compatible numeric axis"
                 )))
             }
-            None if numeric_axis(source, index) => NumericAxisStyle::default(),
+            None if source.numeric_axis(index) => NumericAxisStyle::default(),
             None => continue,
         };
         let axis = &mut source.payload_mut().axes[index];
@@ -568,7 +560,24 @@ pub(super) fn project(
             .get("axes")
             .and_then(|item| item.get(key))
             .and_then(Item::as_table_like);
-        let column_type = columns.and_then(|item| item.get(["x_type", "y_type"][index]));
+        let position = Capability::NativeScale.admits(kind)
+            && [Capability::CategoricalX, Capability::CategoricalY][index].admits(kind);
+        let column_type = if position {
+            if source.get("native_scale").and_then(Item::as_bool) != Some(true) {
+                continue;
+            }
+            // Only the summary position locates supplied geometry.
+            let fields = input
+                .and_then(Item::as_table_like)
+                .and_then(|table| table.iter().next())
+                .map(|(_, mode)| mode.get("summary").unwrap_or(mode));
+            let Some(ty) = fields.and_then(|item| item.get("category_type")) else {
+                continue;
+            };
+            Some(ty)
+        } else {
+            columns.and_then(|item| item.get(["x_type", "y_type"][index]))
+        };
         let spec = &specs[index];
         let temporal = if kind == crate::spec::PlotKind::Drawing {
             spec.temporal_window

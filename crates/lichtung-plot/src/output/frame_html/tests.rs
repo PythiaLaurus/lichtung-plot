@@ -1,5 +1,6 @@
 use super::*;
 use crate::{coordinates::Transform2D, output::Format, Color, Element, Plot};
+use std::time::Duration;
 
 fn picture(color: Color) -> Result<Output> {
     Plot::drawing()
@@ -13,17 +14,17 @@ fn picture(color: Color) -> Result<Output> {
         .render()
 }
 
-const A: Duration = Duration::from_millis(200);
-const B: Duration = Duration::from_millis(350);
+const A: FrameDuration = FrameDuration::from_duration(Duration::from_millis(200));
+const B: FrameDuration = FrameDuration::from_duration(Duration::from_millis(350));
 
 #[test]
 fn offline_frames_keep_each_occurrence_and_exact_boundaries() -> Result<()> {
     let a = picture(Color::rgb(255, 0, 0))?;
     let b = picture(Color::rgb(0, 0, 255))?;
-    let frames = [(&a, A), (&b, B), (&a, Duration::from_nanos(1))];
+    let frames = [(&a, A), (&b, B), (&a, Duration::from_nanos(1).into())];
     let html = encode(&frames, &FrameHtmlOptions::frames())?;
     let text = std::str::from_utf8(&html).unwrap();
-    assert!(text.contains(r#"data-loops="1" data-ends-ns="200000000 550000000 550000001""#));
+    assert!(text.contains(r#"data-loops="1" data-ends-seconds="1/5 11/20 550000001/1000000000""#));
     let images: Vec<_> = text
         .split("data:image/png;base64,")
         .skip(1)
@@ -69,7 +70,7 @@ fn video_embeds_one_pass_and_rejects_unrepresentable_frames() -> Result<()> {
         .to_string()
         .contains("alpha"));
     for invalid in [Duration::ZERO, Duration::from_nanos(1), Duration::MAX] {
-        assert!(encode(&[(&a, A), (&b, invalid)], &webm)
+        assert!(encode(&[(&a, A), (&b, invalid.into())], &webm)
             .unwrap_err()
             .to_string()
             .contains("frame 1"));

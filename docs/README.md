@@ -43,29 +43,11 @@ alongside each guide. Excerpts use semantic source anchors, not another plotting
 `just gallery` executes and assembles without building HTML. `docs/gallery.tsv`
 owns case identities, owning packages, source names, required output files,
 tutorial anchors/API references, showcase/reference placement and peer-language titles/descriptions;
-it contains no plotting configuration. Twelve scientific workflows make all 25
+it contains no plotting configuration. Twelve scientific workflows make all 26
 families discoverable through actual figures and code. Numeric/text workflows,
 both adapter examples and four Python workflows use the same execution path as
 guide references without appearing as showcase cards.
-The complete generated gallery stays under `target/book/`. The root and package
-READMEs use selected outlined SVGs in `docs/readme-images/`. Each links to
-its runnable source. Refresh the examples from a successful `just book`:
-
-```sh
-cp target/book/site/gallery/time-response/time_response.svg docs/readme-images/time-response.svg
-cp target/book/site/gallery/distributions/distributions.svg docs/readme-images/distributions.svg
-cp target/book/site/gallery/calibration/calibration.svg docs/readme-images/calibration.svg
-cp target/book/site/gallery/ndarray/strided_heatmap.svg docs/readme-images/
-cp target/book/site/gallery/polars/grouped_observations.svg docs/readme-images/
-cp target/book/site/gallery/python-figures/scientific-composition.svg docs/readme-images/
-```
-
-For the command-line example, copy the [two inputs](../crates/lichtung-plot-cli/examples/response) into a fresh directory,
-run the matching command there, then copy `response.svg` to `docs/readme-images/`:
-
-```sh
-lichtung-plot run response.toml
-```
+The complete generated gallery stays under `target/book/`.
 
 Generation records platform/toolchain, the lockfile and font policy. Fonts must be
 preinstalled; tools never download data or fonts. A missing output fails the build

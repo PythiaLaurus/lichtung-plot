@@ -1,6 +1,3 @@
-use std::path::PathBuf;
-use std::sync::atomic::Ordering;
-
 use super::artifacts::TEMP_FILE_COUNTER;
 use super::*;
 use crate::layout::PixelRect;
@@ -126,28 +123,49 @@ impl Backend for RecordingBackend {
             CanonicalMarkers::Circles { points, radius } => (
                 points
                     .iter()
-                    .map(|&point| self.observed_point(point))
+                    .map(|&point| self.observed_point(point.canonical()))
                     .collect::<Vec<_>>(),
                 u32::try_from(radius.units() / 1024).unwrap(),
                 crate::style::PointShape::Circle,
             ),
-            CanonicalMarkers::Triangles(triangles) => (
-                triangles
+            CanonicalMarkers::HollowCircles { points, radius, .. } => (
+                points
                     .iter()
-                    .map(|triangle| {
-                        let top = self.observed_point(triangle[0]);
-                        let bottom = self.observed_point(triangle[1]);
-                        Point2D::new(top.x, (top.y + 2.0 * bottom.y) / 3.0)
-                    })
-                    .collect(),
-                triangles.first().map_or(0, |triangle| {
-                    u32::try_from(
-                        (i128::from(triangle[1].y.units()) - i128::from(triangle[0].y.units()))
-                            / 1536,
-                    )
-                    .unwrap()
-                }),
-                crate::style::PointShape::TriangleUp,
+                    .map(|&point| self.observed_point(point.canonical()))
+                    .collect::<Vec<_>>(),
+                *radius,
+                crate::style::PointShape::HollowCircle,
+            ),
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            }
+            | CanonicalMarkers::HollowPolygons {
+                points,
+                shape,
+                radius,
+                ..
+            } => (
+                points
+                    .iter()
+                    .map(|&point| self.observed_point(point.canonical()))
+                    .collect::<Vec<_>>(),
+                *radius,
+                shape.into_point_shape(),
+            ),
+            CanonicalMarkers::OpenStrokes {
+                points,
+                shape,
+                radius,
+                ..
+            } => (
+                points
+                    .iter()
+                    .map(|&point| self.observed_point(point.canonical()))
+                    .collect::<Vec<_>>(),
+                *radius,
+                shape.into_point_shape(),
             ),
         };
         let style = PointStyle {
@@ -391,14 +409,4 @@ impl Backend for RecordingBackend {
             Ok(())
         }
     }
-}
-
-fn test_directory(name: &str) -> PathBuf {
-    let sequence = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "lichtung-plot-{name}-{}-{sequence}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&path).unwrap();
-    path
 }

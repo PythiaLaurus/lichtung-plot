@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [true, false, true, true],
         [true, true, true, true],
     ];
+    // Black outlines mark two manually selected example cells, not a statistical flag.
     let highlights = array![
         [false, false, false, true],
         [false, false, false, false],
@@ -71,7 +72,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?)
         .size(780, 480)
         .title("Response programs from a strided assay matrix")
-        .caption("Synthetic illustration · alternate source columns · one missing cell · no inferred clustering")
+        .caption(
+            "Synthetic illustration · alternate source columns · one missing cell · \
+             black outlines mark manually selected example cells · no inferred clustering",
+        )
         .svg(directory.join("strided_heatmap.svg"))?
         .svg_preserve_text(directory.join("strided_heatmap_text.svg"))?;
     // ANCHOR_END: strided-plot

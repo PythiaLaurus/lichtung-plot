@@ -32,6 +32,10 @@ enum Edge {
 }
 
 impl Markers {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "extracts label repulsion contours for every CanonicalMarkers geometry family"
+    )]
     pub(crate) fn native(
         &mut self,
         points: &[Point2D],
@@ -58,26 +62,59 @@ impl Markers {
                     if !visible(slot) {
                         continue;
                     }
-                    let (x, y) = (p.x.value(), p.y.value());
+                    let pt = p.value();
                     self.0.push(Marker {
                         slot,
-                        bounds: Rect::new(x - r, y - r, x + r, y + r),
+                        bounds: Rect::new(pt.x - r, pt.y - r, pt.x + r, pt.y + r),
                         edge: Edge::Circle(r),
                     });
                 }
             }
-            CanonicalMarkers::Triangles(triangles) => {
-                for (vertices, m) in triangles.into_iter().zip(meta) {
+            CanonicalMarkers::HollowCircles {
+                points,
+                centerline_radius,
+                stroke_width,
+                ..
+            } => {
+                let sw = stroke_width.value();
+                if scatter.color.get_alpha() == 0. || sw <= 0. {
+                    return Ok(());
+                }
+                let r = centerline_radius.value() + sw / 2.;
+                for (p, m) in points.into_iter().zip(meta) {
                     crate::operation::check()?;
                     let slot = m.row_slot.expect("point row");
                     if !visible(slot) {
                         continue;
                     }
-                    let [a, b, c] = vertices.map(|p| Point::new(p.x.value(), p.y.value()));
+                    let pt = p.value();
+                    self.0.push(Marker {
+                        slot,
+                        bounds: Rect::new(pt.x - r, pt.y - r, pt.x + r, pt.y + r),
+                        edge: Edge::Circle(r),
+                    });
+                }
+            }
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            } => {
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
+                for (p, m) in points.into_iter().zip(meta) {
+                    crate::operation::check()?;
+                    let slot = m.row_slot.expect("point row");
+                    if !visible(slot) {
+                        continue;
+                    }
+                    let (verts, len) = offsets.materialize(p);
+                    let vertices = &verts[..len];
                     let mut path = BezPath::new();
-                    path.move_to(a);
-                    path.line_to(b);
-                    path.line_to(c);
+                    path.move_to(Point::new(vertices[0].x.value(), vertices[0].y.value()));
+                    for vertex in &vertices[1..] {
+                        path.line_to(Point::new(vertex.x.value(), vertex.y.value()));
+                    }
                     path.close_path();
                     if pen > 0. {
                         path = crate::render::ink::stroke_outline(
@@ -92,6 +129,95 @@ impl Markers {
                         slot,
                         bounds: path.bounding_box(),
                         edge: Edge::Paths(vec![path]),
+                    });
+                }
+            }
+            CanonicalMarkers::HollowPolygons {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if scatter.color.get_alpha() == 0. || sw <= 0. {
+                    return Ok(());
+                }
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
+                for (p, m) in points.into_iter().zip(meta) {
+                    crate::operation::check()?;
+                    let slot = m.row_slot.expect("point row");
+                    if !visible(slot) {
+                        continue;
+                    }
+                    let (verts, len) = offsets.materialize(p);
+                    let vertices = &verts[..len];
+                    let mut path = BezPath::new();
+                    path.move_to(Point::new(vertices[0].x.value(), vertices[0].y.value()));
+                    for vertex in &vertices[1..] {
+                        path.line_to(Point::new(vertex.x.value(), vertex.y.value()));
+                    }
+                    path.close_path();
+                    let stroked = crate::render::ink::stroke_outline(
+                        path.iter(),
+                        sw,
+                        LineCap::Butt,
+                        LineJoin::Miter,
+                        POLYGON_MITER_LIMIT,
+                    );
+                    self.0.push(Marker {
+                        slot,
+                        bounds: stroked.bounding_box(),
+                        edge: Edge::Paths(vec![stroked]),
+                    });
+                }
+            }
+            CanonicalMarkers::OpenStrokes {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if scatter.color.get_alpha() == 0. || sw <= 0. {
+                    return Ok(());
+                }
+                let offsets =
+                    crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(shape, radius);
+                for (p, m) in points.into_iter().zip(meta) {
+                    crate::operation::check()?;
+                    let slot = m.row_slot.expect("point row");
+                    if !visible(slot) {
+                        continue;
+                    }
+                    let mut path = BezPath::new();
+                    for &((ox0, oy0), (ox1, oy1)) in offsets.as_slice() {
+                        let x0 =
+                            crate::render::coordinates::CanonicalCoordinate::from_quanta(p.x + ox0)
+                                .value();
+                        let y0 =
+                            crate::render::coordinates::CanonicalCoordinate::from_quanta(p.y + oy0)
+                                .value();
+                        let x1 =
+                            crate::render::coordinates::CanonicalCoordinate::from_quanta(p.x + ox1)
+                                .value();
+                        let y1 =
+                            crate::render::coordinates::CanonicalCoordinate::from_quanta(p.y + oy1)
+                                .value();
+                        path.move_to(Point::new(x0, y0));
+                        path.line_to(Point::new(x1, y1));
+                    }
+                    let stroked = crate::render::ink::stroke_outline(
+                        path.iter(),
+                        sw,
+                        LineCap::Round,
+                        LineJoin::Round,
+                        POLYGON_MITER_LIMIT,
+                    );
+                    self.0.push(Marker {
+                        slot,
+                        bounds: stroked.bounding_box(),
+                        edge: Edge::Paths(vec![stroked]),
                     });
                 }
             }

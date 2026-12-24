@@ -422,3 +422,24 @@ fn canvas_axis_titles_reserve_outer_bands_without_replacing_child_titles(
     }
     Ok(())
 }
+
+#[test]
+fn height_uses_natural_width_and_replaces_the_page() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::SizeRequest;
+    let natural = scatter().render()?;
+    let plot = scatter()
+        .size_with_unit(8., 6., SizeUnit::Inch)?
+        .height(800);
+    assert_eq!(plot.get_size(), Some(SizeRequest::Height(800.)));
+    let output = plot.render()?;
+    assert_eq!((output.width(), output.height()), (natural.width(), 800.));
+    assert_eq!(output.physical_size(), None);
+    assert!(plot.height(0).preflight().is_err());
+    let canvas = Canvas::grid(1, 1)?.panel(0, 0, scatter().height(0))?;
+    let width = canvas.render()?.width();
+    let canvas = canvas.size(0, 0).height(800);
+    let output = canvas.render()?;
+    assert_eq!((output.width(), output.height()), (width, 800.));
+    assert_eq!(canvas.clear_size().get_size(), None);
+    Ok(())
+}

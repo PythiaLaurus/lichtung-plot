@@ -87,7 +87,7 @@ def smoke(command: list[str], expected_version: str, env: dict[str, str] | None 
         data.write_text("day,rain\n1,2\n2,4\n3,3\n", encoding="utf-8")
         recipe = sources / "figure.toml"
         recipe.write_text("""
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.observations]
 path="observations.csv"
 [plot]
@@ -136,7 +136,7 @@ image="figure.svg"
         assert jp2[:12] == b"\0\0\0\x0cjP  \r\n\x87\n" and b"jp2c\xffO" in jp2
         profiles = sources / "profiles.toml"
         profiles.write_text("""
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.observations]
 path="observations.csv"
 [definitions.profile.plot]
@@ -155,6 +155,13 @@ animation="profiles.mp4"
         table = movie.index(b"stts")
         assert struct.unpack_from(">I", movie, table + 8) == (2,)
         assert struct.unpack_from(">IIII", movie, table + 12) == (1, 4, 1, 7)
+        fractional = profiles.read_text(encoding="utf-8").replace("0.20s", "1/30s").replace("0.35s", "1/30s")
+        profiles.write_text(fractional + 'animation_options={fps="30000/1001"}\n', encoding="utf-8")
+        assert not invoke("check", "inputs/profiles.toml")
+        assert not invoke("run", "inputs/profiles.toml")
+        exact = (sources / "profiles.mp4").read_bytes()
+        assert struct.unpack_from(">I", exact, exact.index(b"mdhd") + 16) == (30000,)
+        assert struct.unpack_from(">III", exact, exact.index(b"stts") + 8) == (1, 2, 1001)
         data.unlink()
         error = invoke("check", "inputs/figure.toml", succeeds=False)
         assert b"observations.csv" in error and b"plot.input.xy.x" in error

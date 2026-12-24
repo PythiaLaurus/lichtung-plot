@@ -16,6 +16,7 @@ use crate::Error;
 use binary::rounded_ratio;
 use num_bigint::BigUint;
 
+pub(crate) mod affine;
 pub(crate) mod binary;
 pub(crate) mod context;
 pub(crate) mod decimal;

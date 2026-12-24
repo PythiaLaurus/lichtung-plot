@@ -29,6 +29,7 @@ pub(crate) struct TextReplayPlan {
     calls: Vec<PlannedCall>,
     storage: RefCell<PreparedReplayStorage>,
     pub(crate) layout_report: Option<crate::layout::LayoutReport>,
+    pub(crate) color_scales: Option<std::sync::Arc<[crate::output::audit::FrozenColorScale]>>,
     pub(crate) captured_legends:
         Option<std::sync::Arc<crate::decorations::legend::CapturedLegends>>,
 }
@@ -625,6 +626,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                 null: Some(null),
             }),
             layout_report: report,
+            color_scales: None,
             captured_legends,
         })
     }

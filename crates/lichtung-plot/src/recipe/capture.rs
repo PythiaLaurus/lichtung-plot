@@ -152,6 +152,14 @@ impl Snapshot {
         }
     }
 
+    fn column_unit(values: &NumericValues, start: usize) -> Option<&crate::units::Unit> {
+        values
+            .variable_units()
+            .and_then(|vars| vars.columns().nth(start))
+            .unwrap_or(values)
+            .get_unit()
+    }
+
     fn agrees(&self, other: &Self) -> Result<Option<bool>> {
         if self.len != other.len {
             return Ok(Some(false));
@@ -169,6 +177,9 @@ impl Snapshot {
         }
         match (&self.values, &other.values) {
             (SnapshotValues::Numeric(a), SnapshotValues::Numeric(b)) => {
+                if Self::column_unit(a, self.start) != Self::column_unit(b, other.start) {
+                    return Ok(Some(false));
+                }
                 compare!(|row| a.get(row).flatten().map(f64::to_bits), |row| b
                     .get(row)
                     .flatten()
@@ -260,8 +271,10 @@ impl Capture {
             value_name: None,
             verbatim_label: false,
             scope: None,
+            measurements: None,
         }
-        .encode()
+        .fields()
+        .into()
     }
 
     pub(crate) fn new() -> Self {
@@ -492,8 +505,10 @@ impl Capture {
             selector,
             verbatim_label,
             scope: None,
+            measurements: None,
         }
-        .encode()
+        .fields()
+        .into()
     }
 
     pub(crate) fn finish_gather(&mut self) {
@@ -544,7 +559,7 @@ impl Capture {
         self.collection = Some(source.clone());
         // The actual flattened semantic value name is independent of its field keys.
         let value = self.reference(source, columns, values.name(), role, field, false)?;
-        Ok(with_value_name(value, values.name()))
+        observed_values(with_value_name(value, values.name()), values)
     }
 
     pub(crate) fn pixel_rectangle(
@@ -671,14 +686,15 @@ impl Capture {
         role: &str,
         field: &str,
     ) -> Result<Value> {
-        self.projected(
+        let value = self.projected(
             values.vector_source(),
             Snapshot::whole(SnapshotValues::Numeric(values.clone())),
             values.name(),
             role,
             field,
             values.raw_name() != values.name(),
-        )
+        )?;
+        observed_values(value, values)
     }
 
     fn generated_category(
@@ -828,7 +844,7 @@ impl Capture {
         }
     }
 
-    pub(super) fn integer(
+    pub(crate) fn integer(
         &mut self,
         values: &crate::data::IntegerValues,
         role: &str,
@@ -1168,4 +1184,69 @@ pub(crate) fn check_portable_key(key: &crate::data::RawKey) -> Result<()> {
 pub(crate) fn portable_key(key: &crate::data::RawKey) -> Result<Value> {
     check_portable_key(key)?;
     Ok(key.encode())
+}
+
+fn observed_values(mut reference: Value, values: &NumericValues) -> Result<Value> {
+    if let Some(columns) = values.variable_units() {
+        return observed_columns(reference, Some(values.get_source()), columns.columns());
+    }
+    if let Some(unit) = values.get_unit() {
+        reference
+            .as_inline_table_mut()
+            .expect("numeric reference")
+            .insert("observed_unit", super::units::encode_unit(unit)?);
+    }
+    Ok(reference)
+}
+
+fn observed_columns<'a>(
+    mut reference: Value,
+    source: Option<&DataSourceInfo>,
+    columns: impl Iterator<Item = &'a NumericValues>,
+) -> Result<Value> {
+    let mut observations = toml_edit::Array::new();
+    for (i, column) in columns.enumerate() {
+        let Some(unit) = column.get_unit() else {
+            continue;
+        };
+        // A positional selection still addresses the same slots after a
+        // header change. Discovery, in contrast, follows named fields.
+        let selector = if let Some(key) = source
+            .filter(|s| {
+                !matches!(
+                    s.selector(),
+                    Some(BindingSelector::Indices(_) | BindingSelector::Slice(_))
+                )
+            })
+            .and_then(DataSourceInfo::selected_keys)
+            .and_then(|keys| keys.get(i))
+        {
+            BindingSelector::Key(key.clone())
+        } else if let Some(index) = source
+            .and_then(DataSourceInfo::selected_indices)
+            .and_then(|indices| indices.get(i))
+        {
+            BindingSelector::Index(
+                isize::try_from(*index)
+                    .map_err(|_| invalid("column position exceeds signed index range"))?,
+            )
+        } else {
+            BindingSelector::Key(
+                column
+                    .field_key()
+                    .cloned()
+                    .unwrap_or_else(|| column.name().into()),
+            )
+        };
+        observations.push(
+            super::columns::ColumnOption::Unit.record(&selector, super::units::encode_unit(unit)?),
+        );
+    }
+    if !observations.is_empty() {
+        reference
+            .as_inline_table_mut()
+            .expect("collection reference")
+            .insert("observed_column_units", observations.into());
+    }
+    Ok(reference)
 }

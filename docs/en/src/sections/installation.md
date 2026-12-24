@@ -3,104 +3,109 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide covers the Rust and Python APIs for 0.6.0. Rust uses 1.96.0.
-The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
-`lichtung-plot-cli` command are separate Rust packages. Install the renderer
-with `cargo add lichtung-plot@0.6.0` or `python -m pip install lichtung-plot==0.6.0`.
-For a local checkout, a neighboring Rust project can use the member path:
+This guide covers the Rust and Python interfaces for 0.7.0. Rust builds need
+Rust 1.96 or newer. The renderer, the [ndarray](#ndarray) adapter, the
+[Polars](#polars) adapter and the `lichtung-plot-cli` command are separate
+packages; a core-only dependency does not include either adapter or the command.
+
+For Rust, run `cargo add lichtung-plot@0.7.0` in your project.
+For Python, run `python -m pip install lichtung-plot==0.7.0` in the environment
+where you run your code.
+
+To use a local checkout from a neighbouring Rust project, point the dependency
+at the workspace member:
 
 ```toml
 [dependencies]
 lichtung-plot = { path = "../lichtung-plot/crates/lichtung-plot" }
 ```
 
-For Python, use ordinary CPython 3.10 or newer and an already-built wheel matching
-your operating system and architecture. The extension uses `abi3-py310`; that is not
-a claim of support for PyPy or free-threaded Python. For example, replace this path
-with the compatible wheel you have built or received:
+### Python and the command
 
-```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.6.0-cp310-abi3-linux_x86_64.whl
-```
+Use standard CPython 3.10 or newer with the GIL enabled. The extension uses the
+`abi3-py310` stable ABI, and a compatible wheel needs no Rust compiler. If no
+wheel matches your platform, pip may try a source build. Source builds of the
+Rust packages and Python source distributions need Rust 1.96+, C11 and C++17
+compilers, CMake 3.24+, a build tool such as Make or Ninja, and Perl 5. Video
+encoding does not require an external FFmpeg executable; MP4 uses OpenH264 built
+from source.
 
-The filename above illustrates a local Linux build, not a portable manylinux
-release or a promise of platform support. A compatible wheel needs no Rust
-compiler. If no wheel matches, pip may try a source build. Rust packages and
-Python source distributions need Rust 1.96+, C11 and C++17 compilers,
-CMake 3.24+, a build tool such as Make or Ninja, and Perl 5. Video encoding
-needs no external FFmpeg executable.
+Python lists and tuples need no extra package. Install NumPy, pandas or eager
+Polars separately only when your data uses them. The Polars bridge requires
+`polars==1.41.2` and `polars-runtime-32==1.41.2`; it does not require
+PyArrow. See the [Python README](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/README.md)
+for a first figure and the [Python reference](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md)
+for column selection, missing values and supported data providers.
 
-Python lists and tuples need no data provider. Install NumPy, pandas or eager Polars
-separately in that environment when using them. The Polars bridge requires
-`polars==1.41.2` and `polars-runtime-32==1.41.2`, not PyArrow. See `bindings/python/README.md` for a first figure and
-`bindings/python/REFERENCE.md` for selecting columns and handling missing values.
+A pip install already includes the `lichtung-plot` command. To install the
+command by itself, use `uv tool install lichtung-plot==0.7.0`. In a uv project
+that also imports the package, use `uv add lichtung-plot==0.7.0` and run
+`uv run lichtung-plot --help`. The native equivalent is
+`cargo install lichtung-plot-cli --version 0.7.0 --locked`; from this checkout
+use `cargo install --locked --path crates/lichtung-plot-cli`. The
+[release page](https://github.com/PythiaLaurus/lichtung-plot/releases) lists the
+published packages and standalone commands, platform verification and checksums.
 
-A pip install includes the `lichtung-plot` command. For the command alone,
-`uv tool install lichtung-plot==0.6.0` installs it in isolation. For imports and
-the command in a uv project, use `uv add lichtung-plot==0.6.0` and `uv run lichtung-plot --help`.
-The Rust package installs it with `cargo install lichtung-plot-cli --version 0.6.0 --locked`.
-For this checkout use `cargo install --locked --path crates/lichtung-plot-cli`.
-The [release page](https://github.com/PythiaLaurus/lichtung-plot/releases)
-lists actual matching packages and independent executables, platform
-verification and artifact checksums. See [composition](#composition) for
-the shared recipe and flat-file composition commands.
-
-No renderer initialization is needed. Install suitable system fonts before
-rendering; the library never downloads them. The default ordered stack is Noto
-Sans, Noto Sans CJK SC, DejaVu Sans, Liberation Sans, Arial, sans-serif. Visible
-text needs real coverage in the selected stack; see [output and fonts](#output).
+No renderer setup step is needed. Install fonts that cover your text before
+rendering; the library never downloads fonts. The default ordered font stack is
+Noto Sans, Noto Sans CJK SC, DejaVu Sans, Liberation Sans, Arial, sans-serif.
+See [output and fonts](#output) for font fallback and failure rules, and
+[composition](#composition) for recipes and combining existing files.
 
 <a id="first-plot"></a>
 ### Walkthrough: from values to a first figure
 
 ![Synthetic enzyme responses across substrate concentrations](gallery/first-plot/quick_start.svg)
 
-Start with aligned substrate concentrations, reaction rates and enzyme identities.
-The two response regimes use explicit illustrative saturation equations with fixed
-positive multiplicative variation. They are not experimental measurements or fitted kinetics.
-The complete example generates them in memory without downloading a dataset:
+Each point represents one substrate concentration and the corresponding
+reaction rate. Compare the two colors at the same concentration: both groups
+rise quickly at first, but the wild type reaches higher rates. The example
+generates 72 points per enzyme from a saturation equation with a small,
+reproducible variation. These synthetic data illustrate the trend; the
+example does not fit a kinetic model.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/01_quick_start.rs:scatter-values}}
 ```
 
-Wrap the two numerical series in named `NumericValues` and pass them to
-`Plot::scatter`; `hue` keeps enzyme identity separate from the coordinates. The
-shared gallery theme changes appearance, not scientific values. `base_path` is the
-working directory joined with `quick_start`; `.svg` appends the SVG suffix and
-returns the frozen Output rather than a mutable backend:
+Pass the concentrations and rates to `Plot::scatter` as named `NumericValues`.
+The names become axis labels. `hue` assigns a color to each enzyme and adds
+a legend. With `base_path` set to `directory.join("quick_start")`, the
+last line writes `quick_start.svg`:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/01_quick_start.rs:scatter-publication}}
 ```
 
-The example requests 840 × 560 CSS pixels so its complete labels remain readable
-in the gallery. This is an example-specific publication choice, not a renderer
-default. The shared theme is ordinary public-API configuration:
+The figure is 840 × 560 CSS pixels. Use `.size(...)` to change those
+dimensions. To reuse its colors and text sizes in a series of plots, give
+each plot the same theme:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/support/gallery.rs:gallery-theme}}
 ```
 
-To try the exact source rather than reconstructing a snippet, run it with no arguments.
-From the workspace root, cache dependencies once with `cargo fetch --locked`.
-Then run:
+To run the complete source, fetch the workspace dependencies once and then run
+the example from the repository root:
 
 ```sh
+cargo fetch --locked
 cargo run --locked --offline -p lichtung-plot --example 01_quick_start
 ```
 
-Every example runs without arguments. This example writes `quick_start.svg` to
-the working directory and reports its frozen dimensions. If needed, append
-`-- <directory>` to redirect output; that optional directory is created if absent
-and relative paths are resolved from the working directory. Gallery builds choose
-their isolated directories automatically.
+Examples run without arguments and write their outputs to the working
+directory. Append `-- <directory>` to redirect output; the optional directory
+is created when missing, and relative paths are resolved from the working
+directory. This example writes `quick_start.svg` and prints its dimensions.
 
-`.svg` publishes outlined SVG. A terminal render returns an opaque `Output` that
-can publish more formats without rendering again. [Native data](#data) explains
-what the constructor receives.
+SVG uses text outlines by default. The `Output` returned by `.svg(...)`
+keeps the layout, so you can also export a PDF, a PNG at a different resolution
+or just part of the figure. See [data and tables](#data) for input types and
+[output](#output) for export options.
 
-[Complete source](examples/lichtung-plot/01_quick_start.rs) · [Shared output helper](examples/lichtung-plot/support/output.rs) ·
-[Gallery theme](examples/lichtung-plot/support/gallery.rs) · [Synthetic inputs](examples/lichtung-plot/support/synthetic.rs) ·
+[Complete source](examples/lichtung-plot/01_quick_start.rs) ·
+[Shared output helper](examples/lichtung-plot/support/output.rs) ·
+[Gallery theme](examples/lichtung-plot/support/gallery.rs) ·
+[Synthetic inputs](examples/lichtung-plot/support/synthetic.rs) ·
 [Full-size SVG](gallery/first-plot/quick_start.svg) ·
 [Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html) · [Back to gallery](#gallery)

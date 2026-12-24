@@ -52,10 +52,7 @@ impl PlotDescription {
                     .into(),
                 ));
             }
-            if self
-                .automatic_axis_category_values(self.kind(), side == 0)
-                .is_some()
-            {
+            if self.categorical_axis(side) {
                 return Err(Error::Data(
                     format!("{axis}: inset source_window cannot address a categorical parent axis")
                         .into(),
@@ -242,7 +239,12 @@ impl PlotDescription {
         self.prepared_temporal_axis(1)?;
         if matches!(
             kind,
-            PlotKind::Scatter | PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+            PlotKind::Stackplot
+                | PlotKind::Scatter
+                | PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::Trajectory
+                | PlotKind::LinePath
         ) {
             if let Some(crate::data::DataColumn::Category(values)) =
                 self.y_col().and_then(|col| self.data_column(col))
@@ -257,7 +259,7 @@ impl PlotDescription {
             }
             if matches!(
                 kind,
-                PlotKind::Scatter | PlotKind::LinePath | PlotKind::Line
+                PlotKind::Stackplot | PlotKind::Scatter | PlotKind::LinePath | PlotKind::Line
             ) {
                 if let Some(crate::data::DataColumn::Category(values)) =
                     self.x_col().and_then(|col| self.data_column(col))
@@ -350,6 +352,13 @@ impl PlotDescription {
         &self,
         kind: PlotKind,
     ) -> Result<(), Error> {
+        if self.native_positions().is_some()
+            && !matches!(self.category_order_spec(), CategoryOrder::Observed)
+        {
+            return Err(Error::Data(
+                "category_order cannot reorder native positions; reverse the axis instead".into(),
+            ));
+        }
         if !matches!(self.category_order_spec(), CategoryOrder::Observed)
             && !matches!(
                 kind,
@@ -560,15 +569,19 @@ impl PlotDescription {
                 .with_context(context.with_operation(OperationPhase::Prepare)),
             )
         };
-        for values in self.aligned_columns() {
+        // Grouping must succeed before the optional column lookups used by marks.
+        if let Some((positions, _)) = self.input_ref().positions() {
+            positions.groups(self.payload.native_scale)?;
+        }
+        for values in self.aligned_columns()? {
             if values.len() != expected {
                 let key = match values {
                     crate::data::DataColumn::Numeric(values) => values.field_key(),
                     crate::data::DataColumn::Category(values) => values.field_key(),
                     crate::data::DataColumn::Boolean(values) => values.field_key(),
-                    crate::data::DataColumn::Date(_)
-                    | crate::data::DataColumn::Instant(_)
-                    | crate::data::DataColumn::Duration(_) => None,
+                    crate::data::DataColumn::Date(v) => v.field_key(),
+                    crate::data::DataColumn::Instant(v) => v.field_key(),
+                    crate::data::DataColumn::Duration(v) => v.field_key(),
                 };
                 return Err(mismatch(
                     values.len(),
@@ -675,17 +688,82 @@ impl PlotDescription {
         Ok(())
     }
 
+    pub(crate) fn validate_supplied_density_options(&self) -> Result<(), Error> {
+        if self.is_supplied_density() && !self.payload.density_sample_options.is_empty() {
+            return Err(Error::Data(
+                format!(
+                    "density_curve: supplied density curves do not accept sample option(s): {}",
+                    self.payload.density_sample_options.names()
+                )
+                .into(),
+            ));
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive pre-backend validator covers every typed chart channel"
     )]
     pub(crate) fn validate_channel_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+        let kde_overlay = self.histogram_kde_overlay_spec();
+        if kde_overlay.is_some() && kind != PlotKind::Histogram {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: kde_overlay is supported only by Histogram").into(),
+            ));
+        }
+        if self.histogram_element_spec() != crate::spec::HistogramElement::Bars
+            && kind != PlotKind::Histogram
+        {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: HistogramElement is supported only by Histogram")
+                    .into(),
+            ));
+        }
         if self.has_panel_annotations() && kind == PlotKind::Matrix {
             return Err(Error::Data(
                 "matrix: panel text annotations require one standard chart panel".into(),
             ));
         }
+        if (self.histogram_geometry_input().is_some()
+            || self.raincloud_geometry_input().is_some()
+            || matches!(
+                self.histogram_composite_spec(),
+                HistogramComposite::KdeAndRug(crate::spec::HistogramKde::Precomputed { .. })
+            ))
+            && (self.density_kernel_spec() != &crate::stats::Kernel::Gaussian
+                || self.density_bandwidth_spec() != &crate::stats::Bandwidth::Scott
+                || self.density_adjust_spec().to_bits() != 1_f64.to_bits())
+        {
+            return Err(Error::Data(format!("{kind:?}: supplied geometry cannot be combined with sample kernel or bandwidth options").into()));
+        }
+        if kind == PlotKind::Ecdf {
+            let _ = self.ecdf_tail_spec()?;
+        }
+        if kind == PlotKind::Histogram {
+            self.validate_bin_space()?;
+            self.validate_bin_placement()?;
+        }
+        if matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar) {
+            self.validate_bar_placement()?;
+        }
+        if kind == PlotKind::Density {
+            self.validate_supplied_density_options()?;
+            self.density_placement()?;
+        }
+        if self.payload.histogram_cumulative != crate::stats::Cumulative::Off
+            && kde_overlay.is_none()
+            && (self.histogram_composite_spec().is_enabled()
+                || self
+                    .histogram_geometry_input()
+                    .is_some_and(|g| g.get_kde().is_some()))
+        {
+            return Err(Error::Data(
+                "histogram: a density curve cannot share a cumulative axis".into(),
+            ));
+        }
         if let Some(geometry) = self.histogram_geometry_input() {
+            geometry.validate_resupply()?;
             if kind != PlotKind::Histogram {
                 return Err(Error::Data(format!(
                     "plot kind {kind:?}: precomputed histogram composite geometry is supported only by Histogram"
@@ -705,7 +783,29 @@ impl PlotDescription {
                     "histogram: supplied bin heights cannot change their declared statistic".into(),
                 ));
             }
-            if self.histogram_bins_spec() != HistogramBins::Auto
+            if kde_overlay.is_some() && geometry.get_kde().is_none() {
+                return Err(Error::Data(
+                    "histogram: kde_overlay requires a supplied KDE curve on geometry".into(),
+                ));
+            }
+            if kde_overlay.is_none()
+                && geometry.get_kde().is_some()
+                && geometry.get_bins().bin_stat() != HistogramStat::Density
+            {
+                return Err(Error::Data(
+                    "histogram: a supplied KDE density curve requires density bin heights".into(),
+                ));
+            }
+            if self.payload.histogram_bin_scope != crate::stats::DistributionScope::Panel
+                || self.payload.distribution_normalization
+                    != crate::stats::DistributionNormalization::WithinGroup
+            {
+                return Err(Error::Data(
+                    "histogram: pooling requires sample observations".into(),
+                ));
+            }
+            if self.payload.histogram_bin_closure != crate::stats::BinClosure::Left
+                || self.histogram_bins_spec() != &HistogramBins::Auto
                 || self.histogram_composite_spec() != &HistogramComposite::HistogramOnly
             {
                 return Err(Error::Data(
@@ -772,7 +872,7 @@ impl PlotDescription {
                     .into(),
                 ));
             }
-            if self.histogram_stat_spec() != HistogramStat::Density {
+            if kde_overlay.is_none() && self.histogram_stat_spec() != HistogramStat::Density {
                 return Err(Error::Data(
                     "histogram: HistogramComposite::KdeAndRug requires HistogramStat::Density so bars and curve share one density axis"
                         .into(),
@@ -797,6 +897,29 @@ impl PlotDescription {
             }
             self.validate_trajectory_x_axis()?;
         }
+        if kind == PlotKind::Step {
+            if self.step_where_spec() == crate::spec::StepWhere::Mid
+                && matches!(
+                    self.x_col().and_then(|col| self.data_column(col)),
+                    Some(crate::data::DataColumn::Category(_))
+                )
+            {
+                return Err(Error::Data(
+                    "step: where=\"mid\" requires a numeric or temporal x-axis that supports midpoints; use \"pre\" or \"post\" on a categorical axis"
+                        .into(),
+                ));
+            }
+            if self.line_connection.is_some() {
+                return Err(Error::Data(
+                    "step: arbitrary connection templates are not supported; use step_where".into(),
+                ));
+            }
+        }
+        if self.step_where_spec() != crate::spec::StepWhere::Post && kind != PlotKind::Step {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: StepWhere is supported only by Step").into(),
+            ));
+        }
         if kind == PlotKind::LinePath {
             self.validate_path_x_axis()?;
         }
@@ -816,10 +939,16 @@ impl PlotDescription {
         let supports_hue = matches!(
             kind,
             PlotKind::Scatter
+                | PlotKind::Histogram
                 | PlotKind::Density
+                | PlotKind::Ecdf
                 | PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::SummaryLine
                 | PlotKind::Trajectory
+                | PlotKind::Stackplot
                 | PlotKind::LinePath
+                | PlotKind::Stem
                 | PlotKind::Interaction
                 | PlotKind::Bar
                 | PlotKind::HorizontalBar
@@ -828,26 +957,29 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
+                | PlotKind::Waterfall
                 | PlotKind::Marginal
                 | PlotKind::Matrix
         );
         if let Some(column) = self.hue_name().filter(|_| !supports_hue) {
-            if kind == PlotKind::Histogram {
-                return Err(Error::Data(format!(
-                    "histogram: hue column {column:?} is not supported yet; render separate single-series histograms"
-                ).into()));
-            }
             return Err(Error::Data(
                 format!("plot kind {kind:?}: hue column {column:?} is not supported").into(),
             ));
         }
         let supports_group = matches!(
             kind,
-            PlotKind::Line
+            PlotKind::Scatter
+                | PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::SummaryLine
                 | PlotKind::Trajectory
+                | PlotKind::Stackplot
                 | PlotKind::LinePath
+                | PlotKind::Stem
                 | PlotKind::Interaction
+                | PlotKind::Histogram
                 | PlotKind::Density
+                | PlotKind::Ecdf
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar
@@ -857,6 +989,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
+                | PlotKind::Waterfall
                 | PlotKind::Dumbbell
         );
         if let Some(column) = self.group_col().filter(|_| !supports_group) {
@@ -936,8 +1069,18 @@ impl PlotDescription {
                 self.point_color_spec(),
                 Some(crate::scales::ColorChannel::Numeric { .. })
             );
-        if (self.color_label_spec().is_provided() || self.color_label_format_spec().is_some())
-            && !has_numeric_color
+        let has_numeric_color_labels = has_numeric_color
+            || matches!(
+                self.point_color_spec(),
+                Some(crate::scales::ColorChannel::Components { .. })
+            );
+        let has_color_titles = has_numeric_color_labels
+            || matches!(
+                self.point_color_spec(),
+                Some(crate::scales::ColorChannel::Categorical(_))
+            );
+        if (self.color_label_spec().is_provided() && !has_color_titles)
+            || (self.color_label_format_spec().is_some() && !has_numeric_color_labels)
         {
             return Err(Error::Data(
                 format!(
@@ -957,6 +1100,14 @@ impl PlotDescription {
         if self.highlight_cells_col().is_some() && kind != PlotKind::Heatmap {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: a heatmap highlight column is not supported").into(),
+            ));
+        }
+        if (self.display_mask_col().is_some() || self.annotation_values_spec().is_some())
+            && kind != PlotKind::Heatmap
+        {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: a heatmap display mask or annotation source is not supported")
+                    .into(),
             ));
         }
         if (self.estimate_labels_spec() || self.estimate_label_format_spec().is_some())
@@ -1004,6 +1155,22 @@ impl PlotDescription {
             )
                 .into(),
             ));
+        }
+        if kind == PlotKind::Waterfall {
+            if self.payload.waterfall_invalid_base_column {
+                return Err(Error::Data(
+                    "waterfall: per-row base_values requires waterfall_stages; legacy delta waterfall accepts only a scalar base"
+                        .into(),
+                ));
+            }
+            if let Some(crate::input::WaterfallInput::Deltas { .. }) = self.waterfall_input() {
+                if self.series_values().is_some() {
+                    return Err(Error::Data(
+                        "waterfall: series grouping requires waterfall_stages; legacy waterfall(category, delta, base) is single-series"
+                            .into(),
+                    ));
+                }
+            }
         }
         if kind == PlotKind::Matrix {
             self.validate_matrix_variables()?;

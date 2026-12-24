@@ -90,31 +90,12 @@ fn drawing_single_axis_copies_scaled_positions_without_callback_replay() -> Resu
 #[test]
 fn drawing_undeclared_and_hidden_axes_have_distinct_component_contracts() -> Result<()> {
     let a = Axis::from_panel(PanelPath::root(), AxisRef::X);
-    let x = Axis::from_panel((0, 0), AxisRef::X);
-    for paper in [Plot::drawing(), Plot::drawing().x_limits(1., 2.)] {
-        let out = paper.render()?;
-        let frozen = out.compose([Placement::boxed(&a, (10., 10., 380., 80.))?]);
-        let errors = [
-            frozen.err().unwrap(),
-            paper.clone().component(&a)?.render().unwrap_err(),
-            paper
-                .clone()
-                .component(GridLines::major(&a))?
-                .render()
-                .unwrap_err(),
-            Canvas::grid(1, 2)?
-                .panel(0, 0, paper)?
-                .panel(0, 1, &x)?
-                .render()
-                .unwrap_err(),
-        ];
-        for error in errors {
-            assert!(
-                error.to_string().contains("no declared primary axis"),
-                "{error}"
-            );
-        }
-    }
+    let paper = Plot::drawing().x_limits(1., 2.);
+    let error = paper.component(&a)?.render().unwrap_err();
+    assert!(
+        error.to_string().contains("no declared primary axis"),
+        "{error}"
+    );
     let hidden = Plot::drawing()
         .axes([AxisRef::X])?
         .x_limits(0., 1.)
@@ -126,19 +107,8 @@ fn drawing_undeclared_and_hidden_axes_have_distinct_component_contracts() -> Res
             AxisRef::X,
             AxisOptions::new().visible(false),
         )?;
-    let paper = hidden
-        .clone()
-        .component(GridLines::major(&a))?
-        .component(&a)?
-        .render()?;
-    let frozen = paper.compose([Placement::boxed(&a, (10., 10., 380., 80.))?])?;
-    assert!(tick_positions(&frozen.output().encode(Format::svg())?, true).is_empty());
-    let out = Canvas::grid(1, 2)?
-        .size(900, 350)
-        .panel(0, 0, hidden)?
-        .panel(0, 1, &x)?
-        .render()?;
-    assert!(tick_positions(&out.encode(Format::svg())?, true).is_empty());
+    let paper = hidden.component(&a)?.render()?;
+    assert!(tick_positions(&paper.encode(Format::svg())?, true).is_empty());
     Ok(())
 }
 

@@ -76,6 +76,8 @@ choice!(spacing, core::plots::BarSpacing, {
 });
 choice!(histogram_stat, core::stats::HistogramStat, {
     "count" => core::stats::HistogramStat::Count,
+    "frequency" => core::stats::HistogramStat::Frequency,
+    "percent" => core::stats::HistogramStat::Percent,
     "probability" => core::stats::HistogramStat::Probability,
     "density" => core::stats::HistogramStat::Density,
 });
@@ -91,6 +93,15 @@ choice!(regression_band, core::stats::RegressionBand, {
 choice!(line_path_style, core::plots::LinePathStyle, {
     "neutral" => core::plots::LinePathStyle::Neutral,
     "hue" => core::plots::LinePathStyle::Hue,
+});
+choice!(step_where, core::plots::StepWhere, {
+    "pre" => core::plots::StepWhere::Pre,
+    "post" => core::plots::StepWhere::Post,
+    "mid" => core::plots::StepWhere::Mid,
+});
+choice!(orientation, core::coordinates::Orientation, {
+    "vertical" => core::coordinates::Orientation::Vertical,
+    "horizontal" => core::coordinates::Orientation::Horizontal,
 });
 choice!(endpoints, core::plots::LabelEndpoints, {
     "none" => core::plots::LabelEndpoints::None,
@@ -169,3 +180,47 @@ pub(super) fn size_unit(value: &str) -> PyResult<core::layout::SizeUnit> {
         )),
     }
 }
+
+pub(super) fn size_request(
+    py: Python<'_>,
+    request: Option<core::layout::SizeRequest>,
+) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+    use core::layout::SizeRequest;
+    use pyo3::types::{PyDict, PyDictMethods};
+    let Some(request) = request else {
+        return Ok(None);
+    };
+    let fields = PyDict::new(py);
+    match request {
+        SizeRequest::Width(w) => fields.set_item("width", w)?,
+        SizeRequest::Height(h) => fields.set_item("height", h)?,
+        SizeRequest::MaxWidth(w) => fields.set_item("max_width", w)?,
+        SizeRequest::Size(w, h) => {
+            fields.set_item("width", w)?;
+            fields.set_item("height", h)?;
+        }
+        SizeRequest::Physical(page) => {
+            fields.set_item("width", page.width())?;
+            fields.set_item("height", page.height())?;
+            fields.set_item("unit", crate::output::size_unit_name(page.unit()))?;
+        }
+    }
+    Ok(Some(fields.unbind()))
+}
+
+choice!(stack_alignment, core::plots::StackAlignment, {
+    "exact" => core::plots::StackAlignment::Exact,
+    "interpolate" => core::plots::StackAlignment::Interpolate,
+    "union_support" => core::plots::StackAlignment::UnionSupport,
+});
+choice!(stack_baseline, core::plots::StackBaseline, {
+    "zero" => core::plots::StackBaseline::Zero,
+    "sym" => core::plots::StackBaseline::Sym,
+    "wiggle" => core::plots::StackBaseline::Wiggle,
+    "weighted_wiggle" => core::plots::StackBaseline::WeightedWiggle,
+});
+choice!(stack_normalization, core::plots::StackNorm, {
+    "none" => core::plots::StackNorm::None,
+    "total" => core::plots::StackNorm::Total,
+    "sign" => core::plots::StackNorm::Sign,
+});

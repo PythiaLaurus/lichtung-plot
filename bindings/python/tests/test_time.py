@@ -110,3 +110,63 @@ def test_naive_datetime_and_numeric_format_rejected_on_temporal_axes() -> None:
     naive_pd = pd.DataFrame({"t": pd.to_datetime(["2024-01-01", "2024-01-02"]), "y": [1.0, 2.0]})
     with pytest.raises(TypeError):
         lp.scatter(naive_pd, x="t", y="y")
+
+
+def test_numpy_calendar_days_keep_selection_mask_and_exact_recipe_values(tmp_path) -> None:
+    from lichtung_plot.data import DataRole
+
+    ticks = np.array([2, 1, np.iinfo("i8").min, -1], dtype=">i8").view(">M8[D]")
+    days = np.ma.array(ticks, mask=[False, True, False, False])[::-1]
+    expected = [dt.date(1969, 12, 31), None, None, dt.date(1970, 1, 3)]
+    source = days[:, None]
+    table = lp.table(source)
+    assert [table.cell(i, 0).value for i in range(4)] == expected
+    y = [1., 2., 3., 4.]
+    selected = lp.scatter(source, x=0, y=y)
+    assert selected.data(DataRole.X).info.selector.index == 0
+    direct = lp.scatter(x=days, y=y)
+    for plot in (direct, selected, selected.get_recipe().build({"data": source, "y": y})):
+        assert list(plot.data(DataRole.X).axis().get_date()) == expected
+
+    path = tmp_path / "days.npy"
+    np.save(path, days.filled(np.datetime64("NaT")))
+    recipe = direct.get_recipe().set_binding_source("x", path)
+    rebuilt = recipe.build({"y": y})
+    assert list(rebuilt.data(DataRole.X).axis().get_date()) == expected
+    weeks = np.array([-1, 0, 1, 2], dtype="datetime64[2W]")
+    assert list(recipe.build({"x": weeks, "y": y}).data(DataRole.X).axis().get_date()) == [
+        dt.date(1970, 1, 1) + dt.timedelta(weeks=2 * n) for n in range(-1, 3)
+    ]
+
+
+def test_polars_and_parquet_rebind_the_same_fall_back_keys(tmp_path) -> None:
+    from lichtung_plot.data import DataRole
+
+    zone = "America/New_York"
+    ns = [1_730_611_800_000_000_001, 1_730_615_400_000_000_002]
+    frame = pl.DataFrame({"t": pl.Series(ns, dtype=pl.Datetime("ns", zone)), "y": [1., 2.]})
+    plot = lp.scatter(frame, x="t", y="y")
+    recipe = plot.get_recipe()
+    memory = recipe.build({"data": frame})
+    path = tmp_path / "fold.parquet"
+    frame.write_parquet(path, compression="uncompressed")
+    file = recipe.set_binding_source("data", path).build()
+    keys = tuple(plot.data(DataRole.X).axis().get_instant())
+    assert [(k.unix_ns, k.zone.get_iana(), k.offset_seconds, k.fold) for k in keys] == [
+        (ns[0], zone, -14400, 0), (ns[1], zone, -18000, 1),
+    ]
+    lookup = lp.line(x=[1, 2], y=[3, 4]).get_recipe().set_selector("plot.input.xy.x", key=keys[1])
+    for rebuilt in (memory, file):
+        actual = tuple(rebuilt.data(DataRole.X).axis().get_instant())
+        assert actual == keys
+        selected = lookup.build({"x": {actual[0]: [1, 2], actual[1]: [5, 6]}, "y": [3, 4]})
+        assert list(selected.data(DataRole.X)) == [5., 6.]
+
+
+def test_zoned_keys_at_calendar_conversion_limits() -> None:
+    seconds = int(np.datetime64("262142-12-31T23:30:00", "s").astype("i8"))
+    instant = Timestamp.from_unix(seconds, 1)
+    fixed = instant.with_zone(TimeZone.fixed_offset(3600))
+    assert (fixed.unix_ns, fixed.offset_seconds, fixed.fold) == (instant.unix_ns, 3600, 0)
+    with pytest.raises(lp.DataError, match="calendar range"):
+        instant.with_zone(TimeZone.iana("Asia/Tokyo"))

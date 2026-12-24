@@ -201,6 +201,10 @@ impl Owners<'_> {
                     geometry_kinds: vec![kind],
                     declaration: Some(declaration.declaration()),
                     reference: Some(reference),
+                    group_key: span
+                        .and_then(|s| s.group_id)
+                        .map(|id| part.groups[id as usize].clone()),
+                    source_members: None,
                     source_rows,
                     member_key: member,
                     data_position: None,
@@ -222,11 +226,11 @@ impl Owners<'_> {
 fn kind(role: ElementRole, op: &DrawOp) -> Option<GeometryKind> {
     Some(match op {
         DrawOp::Path(_) => match role {
-            ElementRole::Point => GeometryKind::Point,
+            ElementRole::Point | ElementRole::StemHead => GeometryKind::Point,
             ElementRole::Line => GeometryKind::Line,
             ElementRole::Rectangle => GeometryKind::Rectangle,
             ElementRole::Polygon => GeometryKind::Polygon,
-            ElementRole::Segment => GeometryKind::Segment,
+            ElementRole::Segment | ElementRole::Stem => GeometryKind::Segment,
             _ => GeometryKind::Path,
         },
         DrawOp::Text { .. } => GeometryKind::Text,

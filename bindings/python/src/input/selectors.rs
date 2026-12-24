@@ -113,6 +113,30 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("cols", Py::new(module.py(), CollectionEntry)?)
 }
 
+/// Decode a single column selector as a typed mapping start input.
+pub(crate) fn mapping_start(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<lichtung_plot::elements::MappingInput>> {
+    let Ok(selector) = value.cast::<ColumnSelector>() else {
+        return Ok(None);
+    };
+    let selection = selector
+        .try_borrow()?
+        .selection
+        .as_ref()
+        .map(|selection| selection.clone_ref(value.py()))
+        .ok_or_else(|| PyValueError::new_err("this selector has been cleared"))?;
+    let Selection::One(key) = selection else {
+        return Err(PyTypeError::new_err(
+            "mapping start requires one selected column",
+        ));
+    };
+    let bound = key.bind(value.py());
+    Ok(Some(lichtung_plot::elements::MappingInput::Selector(
+        lichtung_plot::data::BindingSelector::Key(crate::values::data::capture_key(bound)?),
+    )))
+}
+
 pub(super) fn description(value: &Bound<'_, PyAny>) -> PyResult<Option<Selection>> {
     // Only INCREF while a selector is borrowed. No key methods or formatting here.
     let snapshot = if let Ok(selector) = value.cast::<ColumnSelector>() {

@@ -3,49 +3,133 @@
 
 [English](../en/index.html#families)
 
-构造函数返回精确的 `Plot<kind::Family>`。封闭能力只暴露适用的配置方法；
-不存在的 setter 不是一个可以在运行时忽略的选项。
+每张图都属于一个确定的图族，各有自己的构造函数和选项。
 [Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
-给出签名和各图族专属配置。
+列出可用签名；不适用于某个图族的选项会被拒绝，而不会悄悄忽略。选图族时，先看手里
+的数据和要表达的比较，而不只看图元外形。
 
-每一行都链接到本页含实际图形及所属源码的讲解。多面板示例分别展示各图族的输入语法；
-共用一个可执行程序，不会把多个面板变成一个科学场景。
+下表列出全部 31 个图族，并链接到本指南中对应的图形与代码讲解：
 
-| 构造函数 | 用途与输入区别 | 图形及源码讲解 |
+| 构造函数 | 用途与必需输入 | 图形及源码讲解 |
 | --- | --- | --- |
-| `scatter` | 成对数值观测 | [酶反应](#first-plot) |
-| `histogram` | 样本或调用者给定几何 | [校准残差](#calibration) |
-| `density` | 平滑的样本分布 | [分布诊断](#distribution-diagnostics) |
-| `qq` | 样本分位数与正态分位数比较 | [分布诊断](#distribution-diagnostics) |
-| `point_interval` | 带位置的估计及区间 | [估计比较](#estimate-comparisons) |
-| `line` | 普通数值线系列 | [时间响应](#time-response) |
-| `trajectory` | 构造时持有分组身份的重复轨迹 | [有序过程](#ordered-processes) |
-| `line_path` | 保持来源顺序的数值路径 | [有序过程](#ordered-processes) |
-| `interaction` | 分类条件上的分组估计、边界与剖面 | [有序过程](#ordered-processes) |
-| `coefficient` | 具名估计，可带状态、详情和数值标签 | [估计比较](#estimate-comparisons) |
-| `forest` | 相对参考值的估计及边界，包括 Log10 展示 | [效应与区间](#effect-intervals) |
-| `dumbbell` | 成对位置及连接线 | [估计比较](#estimate-comparisons) |
-| `heatmap` | 分类单元坐标与构造时持有的连续颜色通道 | [响应热图](#expression-heatmap) |
+| `scatter` | 在 x、y 上成对出现的数值观测 | [酶反应](#first-plot) |
+| `histogram` | 原始样本或调用者给定的箱高 | [校准残差](#calibration) |
+| `density` | 平滑后的样本分布 | [分布诊断](#distribution-diagnostics) |
+| `ecdf` | 经验累计分布，可带权重与尾部方向 | [分布诊断](#distribution-diagnostics) |
+| `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
+| `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
+| `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
+| `step` | 有序观测阶跃系列（`pre`、`post` 或 `mid`） | [时间响应](#time-response) |
+| `stairs` | `n + 1` 单调边界上的分段常量阶梯，可选基线与填充 | [时间响应](#time-response) |
+| `summary_line` | 重复观测的分组汇总折线，支持单级与多级样本区间 | [Python](#python) |
+| `trajectory` | 按显式分组保持分离的重复轨迹 | [有序过程](#ordered-processes) |
+| `stackplot` | 共同或独立采样的 x 轴上各系列的贡献量 | [叠面积](#stackplot) |
+| `line_path` | 按输入顺序连接的数值路径 | [有序过程](#ordered-processes) |
+| `stem` | 从真实基线指向各观测值的二维针状／棒棒糖图，可选圆头与竖／横方向 | [有序过程](#ordered-processes) |
+| `interaction` | 分类条件上的剖面，以及分组估计和边界 | [有序过程](#ordered-processes) |
+| `coefficient` | 具名加性对比或估计，可带可用性状态、详情和数值标签 | [估计比较](#estimate-comparisons) |
+| `forest` | 相对参照值的估计与区间，可按 Log10 显示 | [效应与区间](#effect-intervals) |
+| `dumbbell` | 用连接线配对的成对位置 | [估计比较](#estimate-comparisons) |
+| `heatmap` | 用连续数值着色的分类行列网格 | [响应热图](#expression-heatmap) |
 | `bar` | 竖向样本或给定估计 | [估计比较](#estimate-comparisons) |
 | `horizontal_bar` | 横向样本或给定估计 | [估计比较](#estimate-comparisons) |
-| `stacked_bar` | 必须给定系列身份的竖向堆叠 | [组成剖面](#composition-profiles) |
-| `stacked_horizontal_bar` | 必须给定系列身份的横向堆叠 | [组成剖面](#composition-profiles) |
-| `boxplot` | 分组样本分布摘要 | [分布诊断](#distribution-diagnostics) |
-| `violin` | 分组镜像样本密度 | [分布诊断](#distribution-diagnostics) |
-| `raincloud` | 样本或完整给定的分布几何 | [不止于均值](#distributions) |
-| `regression` | 数值关系及展示回归 | [校准](#calibration) |
-| `marginal` | 带原生边际展示的数值关系 | [联合测量](#joint-measurements) |
+| `stacked_bar` | 带显式类别与系列／组成标签的竖向堆叠 | [组成剖面](#composition-profiles) |
+| `stacked_horizontal_bar` | 带显式类别与系列／组成标签的横向堆叠 | [组成剖面](#composition-profiles) |
+| `boxplot` | 分组样本的四分位摘要 | [分布诊断](#distribution-diagnostics) |
+| `violin` | 分组的镜像、单侧或 split 样本／供值曲线小提琴及真实内标 | [分布诊断](#distribution-diagnostics) |
+| `raincloud` | 带密度、摘要和散点的分组样本，或完整给定的几何 | [不止于均值](#distributions) |
+| `regression` | 数值关系与展示用拟合回归线 | [校准](#calibration) |
+| `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
-| `beeswarm` | 分类行、点打包及可选颜色映射 | [组成剖面](#composition-profiles) |
-| `waterfall` | 有序增量及显式起始总量 | [有序过程](#ordered-processes) |
+| `beeswarm` | 分类行上打包排列的散点，可用固定颜色或数值变量着色 | [组成剖面](#composition-profiles) |
+| `waterfall` | 从显式起始总量开始累积的有序正负增量，或按系列分阶段的 `relative`/`absolute`/`total` 瀑布 | [有序过程](#ordered-processes) |
 
-构造函数要求的通道不能用可选 hue／group／color setter 替换。给定几何也不意味着
-允许重新分析数据。应按科学表达语法选择图族，而不是仅凭图元外形选择。
+每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
+例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
+或雨云摘要等几何时，绘图器直接展示这些值，不会重新分析来生成它们。
 
-`Plot::erase()` 显式产生用于异构存储的 `Plot<kind::Any>`，保留公共配置、预检和发布，
-但不会重新获得图族专属 setter。应在插入 Canvas 前配置精确类型的图。
-Matrix 和 Marginal 在嵌套 Canvas 中或作为整图加入 `facet_series` 时保留内部区域。
-要按每组原始行生成一张复合图，使用 `facet_map`。参见[组合](#composition)。
+#### 分系列阶段瀑布
 
-[Python 接口](#python)同样提供这 25 个图族的精确类，而不是拥有全部方法的通用对象。
-[图库](#gallery)按科学问题组织图形，不按 setter 清单组织。
+当各阶段同时包含相对增量（`relative`）、重设余额的绝对量（`absolute`）与不回加的
+小计（`total`）时，可使用 `Plot::waterfall_stages(category, value, measures)`
+（或 Python `waterfall(category=..., value=..., measure=..., series=..., base=...)`、
+`nd::Waterfall::stages(c, v, m)`、`pl::Waterfall::stages_from_data(&df, "stage", "v", "measure")`），
+并按需绑定 `.series(...)` 独立系列、标量 `.base(...)` 或逐行真实基线 `.base_values(...)`：
+
+```rust
+use lichtung_plot::{plots::WaterfallMeasure as M, CategoryValues, NumericValues, Plot};
+
+let plot = Plot::waterfall_stages(
+    CategoryValues::new("stage", ["Start", "Sub", "Reset", "Adjust", "Final"])?,
+    NumericValues::nullable("v", [Some(3.0), None, Some(10.0), Some(-2.0), None]),
+    vec![M::Relative, M::Total, M::Absolute, M::Relative, M::Total],
+)
+.base(5.0)
+.connectors(true)
+.terminal_total(false);
+```
+
+```python
+import lichtung_plot as lp
+
+plot = lp.waterfall(
+    category=["Start", "Sub", "Reset", "Adjust", "Final"],
+    value=[3.0, None, 10.0, -2.0, None],
+    measure=["relative", "total", "absolute", "relative", "total"],
+    base=5.0,
+).connectors(True).terminal_total(False)
+```
+
+### 混用图族与排列子图
+
+`Plot::erase()` 把精确图族转换为 `Plot<kind::Any>`，便于与其他图族放在一起。
+它保留公共配置、预检和发布能力，但之后不能再用图族专属的设置方法，因此应先配置好
+精确图，再擦除或放入 Canvas。`Matrix` 和 `Marginal` 嵌套在 Canvas 中，或作为
+整图加入 `facet_series` 时，会保留各自的内部区域；`facet_map` 可按分组行构造
+复合图。参见[分面与 Canvas](#composition)。
+
+[Python 接口](#python)同样以精确类提供这 31 个图族及各自的选项。可按科学问题浏览
+[图库](#gallery)，找到完整图形和源码。
+
+<a id="stackplot"></a>
+### 在不同采样位置叠面积
+
+两台仪器隔日交替报告速率。要保留两份记录各自的完整时间范围，可分别传入系列，
+选择 `union_support`：
+
+```python
+import lichtung_plot as lp
+
+p = lp.stackplot(
+    series=[("A", [1, 3, 5], [2, 5, 1]), ("B", [2, 4, 6], [3, 6, 7])],
+    alignment="union_support",
+)
+run = p.render_with_results()
+result = run.results[0].value
+```
+
+第 5 天 B 的厚度为 6.5。随着 A 结束，B 的底从 1 跳到 0。
+`result.spans` 的最后两段保留了两侧的值。显式缺值会断开支撑；
+同一 x 上的多条记录按输入次序表达跳跃。`interpolate` 只保留所有系列的共同连续
+支撑。默认的 `exact` 只连接相邻采样列，缺格留空。
+
+单张表可用 `lp.stackplot(d, x="day", value="rate", series="arm")`。
+用 `.group(segment_ids)` 为每条观测指定段键，各系列在段内按 x 排序。
+同一系列的两段不能覆盖同一开区间。
+已有共同网格时，传入 `x`、`series_keys` 和每行一个系列的 `thickness`。
+Rust 提供 `Plot::stackplot`、`Plot::stackplot_series` 和 `Plot::stackplot_matrix`。
+ndarray 与 Polars 适配器提供 `Stackplot::new`、`from_data`、`series`、
+`series_from_data` 和 `matrix`。
+
+默认零基线分别累加正负贡献。`normalization="sign"` 把各非空侧的绝对总量
+分别归一到 1；`"total"` 要求各值非负且总和为正。非负数据还可选
+`baseline="sym"`、`"wiggle"` 或 `"weighted_wiggle"`。
+
+即使显示百分比，原始贡献也必须能够相加。温度变化量可用 `Δ°C` 或 `Δ°F`，
+温度读数（如 20 °C）不能直接堆叠。温标角色未知时，须按原刻度明确声明为差量。
+独立功率若以 dBm 记录，先换算成 mW 再传入；显示未归一的厚度时也要用线性功率单位。
+
+两种归一方式都可用 `.y_unit("kg").y_target_unit("%")` 声明输入为千克，
+按百分比显示份额。贡献量为 1 kg 和 3 kg 时，两层厚度为 25 和 75，
+结果中的 `value` 仍以千克计。插值和过零点按原 x 坐标计算，
+把波长换算成频率后，结果仍按原波长顺序保留两端。

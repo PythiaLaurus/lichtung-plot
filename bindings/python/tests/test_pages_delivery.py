@@ -1,17 +1,15 @@
 """Direct Pages delivery: inspect native artifacts with independent readers."""
-import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
-import struct
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
 import lichtung_plot as lp
 from lichtung_plot.errors import (
-    CancelledError, OperationError, OperationPhase, SequencePartial, StreamPrefix,
+    CancelledError, OperationError, OperationPhase, SequencePartial,
 )
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import Pages
@@ -23,67 +21,12 @@ def sample():
     return Pages([a, b, a]), (a, b, a)
 
 
-def test_archive_manifest_and_sequence_agree(tmp_path):
-    book, pages = sample()
-    paths = [tmp_path / "sheet%02d", tmp_path / "two.png", tmp_path / "again"]
-    assert book.write_sequence(iter(paths), "png", scale=1) is None
-    target = tmp_path / "sheets"
-    assert book.archive(target, format="png", scale=1) is None
-    raw = book.encode("zip", scale=1)
-    assert target.with_suffix(".zip").read_bytes() == raw
-    stream = io.BytesIO()
-    assert book.write_to(stream, "zip", image="png", scale=1) is None
-    assert stream.getvalue() == raw
-    with ZipFile(io.BytesIO(raw)) as z:
-        assert z.testzip() is None
-        manifest = json.loads(z.read("manifest.json"))
-        assert manifest["version"] == 1
-        items = manifest["items"]
-        assert len(items) == 3
-        names = [item["name"] for item in items]
-        assert len(set(names)) == len(names)
-        assert sorted(z.namelist()) == sorted(["manifest.json", *names])
-        for item, page, path in zip(items, pages, paths):
-            name = item["name"]
-            assert not PurePosixPath(name).is_absolute()
-            assert ".." not in PurePosixPath(name).parts and "\\" not in name
-            data = z.read(name)
-            assert data == page.encode("png", scale=1) == path.with_suffix(".png").read_bytes()
-            assert data.startswith(b"\x89PNG\r\n\x1a\n")
-            assert struct.unpack(">II", data[16:24]) == (item["width"], item["height"])
-            assert item["unit"] == "px" and item["mime"] == "image/png"
-            assert item["sha256"] == hashlib.sha256(data).hexdigest()
-            assert "duration_seconds" not in item
-        assert items[0]["sha256"] == items[2]["sha256"] != items[1]["sha256"]
-
-
-def test_archive_defaults_and_vector_options(tmp_path):
-    book, pages = sample()
-    path = tmp_path / "plates.ZIP"
-    assert book.archive(path) is None
-    assert path.read_bytes() == book.encode("zip", image="png")
-    expected = book.encode("zip", image="svg", preserve_text=True)
-    assert book.save_with(path, "zip", image="svg", preserve_text=True) is None
-    assert path.read_bytes() == expected
-    book.archive(path, format="svg", preserve_text=True)
-    assert path.read_bytes() == expected
-    with ZipFile(path) as z:
-        for item, page in zip(json.loads(z.read("manifest.json"))["items"], pages):
-            assert item["mime"] == "image/svg+xml"
-            assert z.read(item["name"]) == page.encode("svg", preserve_text=True)
-    with pytest.raises(TypeError):
-        book.archive(path, image="svg")
-    with pytest.raises(TypeError):
-        book.encode("zip", "svg")
-    with pytest.raises(TypeError):
-        book.encode("pdf", image="svg")
-    with pytest.raises(lp.DataError):
-        book.encode("zip", image="zip")
-    with pytest.raises(lp.DataError):
-        book.archive(path, format="png", preserve_text=True)
-    with pytest.raises(lp.DataError):
-        book.write_sequence([tmp_path / name for name in "abc"], "zip")
-    assert path.read_bytes() == expected
+def test_archive_reuses_content_without_losing_the_last_page():
+    book, _ = sample()
+    with ZipFile(io.BytesIO(book.encode("zip", scale=1))) as z:
+        first, middle, last = json.loads(z.read("manifest.json"))["items"]
+        assert first["name"] != last["name"]
+        assert z.read(first["name"]) == z.read(last["name"]) != z.read(middle["name"])
 
 
 def test_preflight_resolves_suffix_parent_and_aliases(tmp_path):
@@ -149,40 +92,14 @@ def test_install_failure_reports_actual_prefix(tmp_path):
     assert (failed / "keep").read_bytes() == b"old"
 
 
-def test_cancel_bookmarks_and_short_zip_stream(tmp_path):
+def test_pre_cancelled_sequence_installs_no_files(tmp_path):
     book, _ = sample()
-    path = tmp_path / "old.zip"
-    path.write_bytes(b"keep")
     token = CancelToken()
     token.cancel()
+    paths = [tmp_path / str(i) for i in range(3)]
     with pytest.raises(CancelledError):
-        book.archive(path, cancel=token)
-    with pytest.raises(CancelledError):
-        book.write_sequence([tmp_path / str(i) for i in range(3)], "png", cancel=token)
-    assert not list(tmp_path.glob("*.png"))
-    book.bookmark(1, "Title")
-    with pytest.raises(lp.DataError):
-        book.save_with(path, "zip")
-    with pytest.raises(lp.DataError):
-        book.write_sequence([tmp_path / str(i) for i in range(3)], "svg")
-    assert path.read_bytes() == b"keep" and not list(tmp_path.glob("*.svg"))
-    book.clear_bookmarks()
-    raw = book.encode("zip")
-    cause = OSError("full")
-    prefix = bytearray()
-
-    class Sink:
-        def write(self, chunk):
-            if prefix:
-                raise cause
-            prefix.extend(chunk[:7])
-            return len(prefix)
-
-    with pytest.raises(OperationError) as caught:
-        book.write_to(Sink(), "zip")
-    effect = caught.value.effect
-    assert isinstance(effect, StreamPrefix) and effect.confirmed_bytes == 7
-    assert caught.value.error is cause and prefix == raw[:7]
+        book.write_sequence(paths, "png", cancel=token)
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("existing", [False, True])

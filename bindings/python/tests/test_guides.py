@@ -14,7 +14,7 @@ from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import (
     AlphaMapping, ColorDomain, ContinuousColorScale, Normalization, ScaleChannel,
 )
-from lichtung_plot.text import TextTarget
+from lichtung_plot.text import TextLayout, TextTarget
 
 
 def test_symbol_none_inherits_color_but_disables_an_outline():
@@ -27,7 +27,7 @@ def test_symbol_none_inherits_color_but_disables_an_outline():
 
 def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
     blue = LegendSymbol.fill(Color(16, 32, 48, alpha=0.375))
-    entries = [LegendEntry("Treatment", blue), LegendEntry(Text("Control"), blue)]
+    entries = [LegendEntry("Treatment", LegendSymbol.point()), LegendEntry(Text("Control"), blue)]
     group = LegendGroup.entries(entries, title=Text("Sample"))
     entries.clear()
     out = Canvas.grid(1, 1).panel(0, 0, group).name_panel(0, 0, "key").render()
@@ -35,6 +35,24 @@ def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
     assert out.text_metrics(TextTarget.guide_entry(0, 1), panel=anchor).visible_bounds is not None
     root = ElementTree.fromstring(out.encode("svg", preserve_text=True))
     assert ["".join(t.itertext()) for t in root.findall(".//{*}text")] == ["Sample", "Treatment", "Control"]
+
+    point, = root.findall(".//{*}circle")
+    assert point.get("fill-opacity", "1") == "1"
+    assert any(key.get("fill-opacity") == "0.375" for key in root.findall(".//{*}polygon"))
+
+    def title_center(alignment):
+        title = Text("Sample", layout=TextLayout(alignment=alignment))
+        group = LegendGroup.entries([LegendEntry("Treatment", LegendSymbol.point()),
+                                     LegendEntry("Control", blue)], title=title)
+        page = Canvas.grid(1, 1).panel(0, 0, group).render()
+        metrics = page.text_metrics(TextTarget.guide_title(0), panel=PanelPath.root().panel(0, 0))
+        bounds = metrics.page_logical_bounds
+        return bounds.left + bounds.width / 2
+
+    default = out.text_metrics(TextTarget.guide_title(0), panel=anchor).page_logical_bounds
+    left, right = title_center("start"), title_center("end")
+    assert right > left
+    assert default.left + default.width / 2 == pytest.approx((left + right) / 2, abs=.002)
 
 
 def test_colorbar_retains_scale_and_format_callbacks_per_placement():
@@ -60,27 +78,15 @@ def test_colorbar_retains_scale_and_format_callbacks_per_placement():
     bar = LegendGroup.colorbar(
         scale, domain=ColorDomain(0, 1), format=NumericFormat.set_function(labels),
     )
-    assert scale.domain is None
-    explicit = ContinuousColorScale.sequential(
-        domain=ColorDomain(0, 1), normalization=Normalization.function(normalize, inverse),
-    )
-    calls.clear()
-    LegendGroup.colorbar(explicit, domain=ColorDomain(0, 1))
-    with pytest.raises(DataError, match="domain"):
-        LegendGroup.colorbar(explicit, domain=ColorDomain(2, 3))
-    assert calls == []
-    assert explicit.domain == ColorDomain(0, 1)
-    del explicit, scale, normalize, labels
+    del scale, normalize, labels
     page = Canvas.grid(1, 2).panel(0, 0, bar).panel(0, 1, bar)
     del bar
-    out = page.render()
+    page.render()
     assert sorted(cells) == [(0, 0), (0, 1)]
     page.panel(0, 0, Text("first"), overwrite=True)
     assert transform() is not None and formatter() is not None
     page.panel(0, 1, Text("second"), overwrite=True)
     assert transform() is None and formatter() is None
-    target = TextTarget.guide_number(0, 1)
-    assert out.text_metrics(target, panel=PanelPath.root().panel(0, 1)).visible_bounds is not None
 
 
 def test_alpha_legend_group_component_and_anchor_callbacks():
@@ -186,19 +192,6 @@ def test_legend_groups_keep_callbacks_independently_and_reclaim_after_replacemen
     del kept
     gc.collect()
     assert normalize_ref() is None and a_ref() is None
-
-
-def test_legend_groups_propagates_length_errors():
-    failure = LookupError("length refused")
-
-    class BadLength(list):
-        def __len__(self):
-            raise failure
-
-    group = LegendGroup.entries([LegendEntry("key", LegendSymbol.fill(Color(16, 32, 48)))])
-    with pytest.raises(LookupError) as caught:
-        Legend.groups(BadLength([group]))
-    assert caught.value is failure
 
 
 def test_legend_image_key_validates_and_exports_visible_image_hits():

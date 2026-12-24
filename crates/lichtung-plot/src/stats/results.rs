@@ -7,7 +7,7 @@ use crate::{
         DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataRole, DataValueType,
         GroupKey, MemberAddress, SourceMembers,
     },
-    elements::ElementRef,
+    elements::{ElementRef, MemberKey},
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
     layout::PanelPath,
     Error, Output, Result,
@@ -40,48 +40,80 @@ fields!(BinField {
     Lower => "lower", Upper => "upper", Center => "center", Width => "width",
     Count => "count", Mass => "mass", Probability => "probability",
     Frequency => "frequency", Percent => "percent", Density => "density",
+    CumulativeMass => "cumulative_mass", CumulativeProbability => "cumulative_probability",
+    CumulativePercent => "cumulative_percent", Group=>"group", Hue=>"hue",
+});
+
+fields!(CountPointsField {
+    X=>"x",Y=>"y",Hue=>"hue",Group=>"group",Count=>"count",WeightSum=>"weight_sum",Prop=>"prop",
 });
 
 fields!(DensityField {
-    X => "x", Density => "density", Group => "group", Hue => "hue",
+    X => "x", Density => "density", Cumulative => "cumulative", Group => "group", Hue => "hue",
 });
+
+fields!(EcdfField {
+    X => "x", Mass => "mass", Values => "values", Group => "group", Hue => "hue",
+});
+
+fields!(RankField { X=>"x", Group=>"group", Score=>"score", Rank=>"rank" });
 
 fields!(FitField {
     X => "x", Fitted => "fitted", Lower => "lower", Upper => "upper",
 });
 
+fields!(IntervalField {
+    X=>"x", Group=>"group", Hue=>"hue", Level=>"level", Lower=>"lower", Upper=>"upper",
+});
+
+fields!(PercentileField {
+    Percentile=>"percentile", Y=>"y", Group=>"group", Hue=>"hue",
+});
+
 fields!(SummaryField {
-    X => "x", Group => "group", Hue => "hue", Estimate => "estimate", Lower => "lower", Upper => "upper", N => "n",
+    X => "x", Group => "group", Hue => "hue", Estimate => "estimate", Lower => "lower", Upper => "upper", N => "n", WeightSum => "weight_sum",
 });
 
 fields!(WaterfallField {
-    Category => "category", Delta => "delta", Start => "start", End => "end",
+    Category => "category",
+    Series => "series",
+    Measure => "measure",
+    Value => "value",
+    Delta => "delta",
+    Baseline => "baseline",
+    Start => "start",
+    End => "end",
+    Balance => "balance",
 });
 
-/// Kernel of the actual density computation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Kernel {
-    /// Gaussian kernel.
-    Gaussian,
-}
-
 /// A reference to a scientific output field, separate from original input roles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StatField {
     /// An actual histogram/bin field.
     Bin(BinField),
+    /// Output of a coincident-point count.
+    CountPoints(CountPointsField),
     /// Actual one-dimensional density field.
     Density(DensityField),
+    /// Actual empirical cumulative distribution field.
+    Ecdf(EcdfField),
+    /// One panel-wide ranking record at its original position.
+    Rank(RankField),
     /// Actual prediction field from one fitted model.
     Fit(FitField),
-    /// Actual categorical statistical summary field.
+    /// A level-specific field from a summary interval table.
+    Interval(IntervalField),
+    /// Actual requested-percentile output field.
+    Percentile(PercentileField),
+    /// A field from a summary table.
     Summary(SummaryField),
     /// Actual ordered cumulative contribution field.
     Waterfall(WaterfallField),
     /// An explicitly retained original field of this actual preparation.
     Original(DataRole),
+    /// An output selected by its declaration identity.
+    Custom(super::CustomField),
 }
 
 impl From<DataRole> for StatField {
@@ -96,15 +128,45 @@ impl From<BinField> for StatField {
     }
 }
 
+impl From<CountPointsField> for StatField {
+    fn from(value: CountPointsField) -> Self {
+        Self::CountPoints(value)
+    }
+}
+
 impl From<DensityField> for StatField {
     fn from(value: DensityField) -> Self {
         Self::Density(value)
     }
 }
 
+impl From<EcdfField> for StatField {
+    fn from(value: EcdfField) -> Self {
+        Self::Ecdf(value)
+    }
+}
+
+impl From<RankField> for StatField {
+    fn from(value: RankField) -> Self {
+        Self::Rank(value)
+    }
+}
+
 impl From<FitField> for StatField {
     fn from(value: FitField) -> Self {
         Self::Fit(value)
+    }
+}
+
+impl From<IntervalField> for StatField {
+    fn from(value: IntervalField) -> Self {
+        Self::Interval(value)
+    }
+}
+
+impl From<PercentileField> for StatField {
+    fn from(value: PercentileField) -> Self {
+        Self::Percentile(value)
     }
 }
 
@@ -121,39 +183,175 @@ impl From<WaterfallField> for StatField {
 }
 
 impl StatField {
+    pub(crate) fn is_hue(&self) -> bool {
+        matches!(
+            self,
+            Self::Summary(SummaryField::Hue)
+                | Self::Interval(IntervalField::Hue)
+                | Self::CountPoints(CountPointsField::Hue)
+                | Self::Percentile(PercentileField::Hue)
+                | Self::Density(DensityField::Hue)
+                | Self::Bin(BinField::Hue)
+                | Self::Original(DataRole::Hue)
+        )
+    }
+
     /// Field spelling within its own scientific family.
-    pub const fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Bin(field) => field.name(),
+            Self::CountPoints(field) => field.name(),
             Self::Density(field) => field.name(),
+            Self::Ecdf(field) => field.name(),
+            Self::Rank(field) => field.name(),
             Self::Fit(field) => field.name(),
             Self::Summary(field) => field.name(),
+            Self::Interval(field) => field.name(),
+            Self::Percentile(field) => field.name(),
             Self::Waterfall(field) => field.name(),
             Self::Original(role) => role.as_str(),
+            Self::Custom(field) => field.name(),
         }
     }
 }
 
 /// An actual field in an owning scientific result.
 #[derive(Debug, Clone)]
-pub struct StatFieldInfo {
+pub struct StatFieldInfo<D = DataDomainRef> {
     field: StatField,
-    domain: DataDomainRef,
+    domain: D,
+    key_fields: &'static [StatField],
+    nullable: Option<bool>,
     value_type: DataValueType,
+    unit: Option<crate::units::Unit>,
 }
 
 impl StatFieldInfo {
-    /// Typed producer field.
-    pub const fn field(&self) -> StatField {
-        self.field
-    }
     /// Actual output domain containing this field.
     pub const fn domain(&self) -> &DataDomainRef {
         &self.domain
     }
+}
+
+impl StatFieldInfo<()> {
+    pub(super) fn builtin(
+        field: StatField,
+        value_type: DataValueType,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        Self {
+            field,
+            value_type,
+            unit: unit.cloned(),
+            domain: (),
+            key_fields: &[],
+            nullable: None,
+        }
+    }
+
+    pub(super) fn declared(field: StatField) -> Result<Self> {
+        let declaration = field.custom()?;
+        Ok(Self {
+            value_type: declaration.kind(),
+            unit: declaration.unit().cloned(),
+            field,
+            domain: (),
+            key_fields: &[],
+            nullable: None,
+        })
+    }
+}
+
+impl<D> StatFieldInfo<D> {
+    // Other producers (including supplied estimates) can use the same
+    // field family with different keys. Only the producer declares a row key.
+    pub(super) fn bin_cell(&mut self) {
+        self.key_fields = &[
+            StatField::Bin(BinField::Lower),
+            StatField::Bin(BinField::Upper),
+        ];
+        self.nullable = Some(matches!(
+            self.field,
+            StatField::Bin(
+                BinField::Width
+                    | BinField::Density
+                    | BinField::Frequency
+                    | BinField::Probability
+                    | BinField::Percent
+                    | BinField::CumulativeProbability
+                    | BinField::CumulativePercent
+            )
+        ));
+    }
+    pub(super) fn rank_row(&mut self, omit_null: bool) {
+        self.key_fields = &[
+            StatField::Rank(RankField::X),
+            StatField::Rank(RankField::Group),
+        ];
+        self.nullable = Some(
+            omit_null
+                && matches!(
+                    self.field,
+                    StatField::Rank(RankField::Score | RankField::Rank)
+                ),
+        );
+    }
+
+    pub(super) fn density_node(&mut self) {
+        self.key_fields = &[StatField::Density(DensityField::X)];
+        self.nullable = Some(false);
+    }
+
+    pub(super) fn ecdf_jump(&mut self) {
+        self.key_fields = &[StatField::Ecdf(EcdfField::X)];
+        self.nullable = Some(false);
+    }
+
+    pub(super) fn summary_cell(&mut self) {
+        self.key_fields = match self.field {
+            StatField::Summary(_) => &[StatField::Summary(SummaryField::X)],
+            StatField::Interval(_) => &[
+                StatField::Interval(IntervalField::X),
+                StatField::Interval(IntervalField::Level),
+            ],
+            _ => unreachable!("grouped summary field"),
+        };
+        self.nullable = Some(matches!(
+            self.field,
+            StatField::Summary(SummaryField::Lower | SummaryField::Upper)
+        ));
+    }
+
+    pub(super) fn percentile_cell(&mut self) {
+        self.key_fields = match self.field {
+            StatField::Percentile(_) => &[StatField::Percentile(PercentileField::Percentile)],
+            _ => unreachable!("percentile field"),
+        };
+        self.nullable = Some(false);
+    }
+
+    /// Fields identifying one row within the producer's group. Empty when no
+    /// key is declared. This does not identify a particular invocation.
+    pub const fn key_fields(&self) -> &[StatField] {
+        self.key_fields
+    }
+
+    /// Whether the producer permits a missing value, if declared.
+    pub const fn nullable(&self) -> Option<bool> {
+        self.nullable
+    }
+
+    /// Typed producer field.
+    pub fn field(&self) -> StatField {
+        self.field.clone()
+    }
     /// Canonical field spelling.
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> &str {
         self.field.name()
+    }
+    /// Physical representation of the actual result field, when measured.
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.unit.as_ref()
     }
     /// Actual native values held by the field.
     pub const fn value_type(&self) -> DataValueType {
@@ -166,6 +364,27 @@ impl StatFieldInfo {
 pub(crate) struct ResultDomains {
     infos: Vec<DataDomainInfo>,
     relations: Vec<Arc<[Option<SourceMembers>]>>,
+}
+
+/// A scientific layer invocation can produce several independent tables.
+/// Every table must belong to this occurrence and the same actual group.
+pub(crate) fn layer_group(
+    owner: &ElementRef,
+    domains: &[DataDomainInfo],
+) -> Result<Option<GroupKey>> {
+    let mut domains = domains.iter().map(DataDomainInfo::reference);
+    let domain = domains
+        .next()
+        .ok_or_else(|| Error::Render("statistical result has no output domains".into()))?;
+    let group = domain.group_key();
+    if domain.owner() != Some(owner)
+        || domains.any(|d| d.owner() != Some(owner) || d.group_key() != group)
+    {
+        return Err(Error::Render(
+            "statistical domains disagree on the producing layer or group".into(),
+        ));
+    }
+    Ok(group.cloned())
 }
 
 impl ResultDomains {
@@ -291,7 +510,21 @@ pub(crate) fn nullable_column(
 }
 
 #[derive(Debug)]
+struct RecordProjection {
+    first_slots: Vec<usize>,
+    retains_rows: bool,
+}
+
+#[derive(Debug)]
+struct IntervalReport {
+    method: super::IntervalMethod,
+    nested: bool,
+}
+
+#[derive(Debug)]
 struct StatData {
+    intervals: Option<IntervalReport>,
+    record_projection: Option<RecordProjection>,
     fields: Vec<StatFieldInfo>,
     values: Vec<DataPayload>,
     domains: ResultDomains,
@@ -301,6 +534,78 @@ struct StatData {
 #[derive(Debug, Clone)]
 pub struct StatResult(Arc<StatData>);
 
+/// One actual row domain selected by the fields of a single mark.
+/// Keep the owning result alive across axis training and picking.
+#[derive(Clone, Debug)]
+pub(crate) struct MappedDomain {
+    result: StatResult,
+    index: usize,
+    bin_bounds: Option<[usize; 2]>,
+}
+
+impl MappedDomain {
+    pub(crate) fn info(&self) -> &DataDomainInfo {
+        &self.result.domains()[self.index]
+    }
+
+    pub(crate) fn members(&self, row: usize) -> Result<Option<SourceMembers>> {
+        self.result.members_in(self.info().reference(), row)
+    }
+
+    fn qualified_key(&self, key: MemberKey) -> MemberKey {
+        match self.info().reference().group_key() {
+            Some(group) => key.group(group.clone()),
+            None => key,
+        }
+    }
+
+    pub(crate) fn index_key(&self, row: usize) -> Result<MemberKey> {
+        Ok(self.qualified_key(MemberKey::index([row])?))
+    }
+
+    /// Original statistical edges identify the cell even if the point maps
+    /// different fields or its screen coordinates use another unit.
+    pub(crate) fn bin_key(&self, row: usize) -> Result<Option<MemberKey>> {
+        let Some(bounds) = self.bin_bounds else {
+            return Ok(None);
+        };
+        let [lower, upper] = bounds.map(|index| {
+            let DataPayload::Numeric(values) = &self.result.0.values[index] else {
+                unreachable!("bin bounds are numeric")
+            };
+            values.get(row).flatten().expect("non-null bin bound")
+        });
+        Ok(Some(self.qualified_key(MemberKey::bin(lower, upper)?)))
+    }
+
+    pub(crate) fn interval_levels(&self) -> Option<&crate::NumericValues> {
+        let level = StatField::Interval(IntervalField::Level);
+        let index = self
+            .result
+            .0
+            .fields
+            .iter()
+            .position(|info| info.field == level && info.domain() == self.info().reference())?;
+        let DataPayload::Numeric(levels) = &self.result.0.values[index] else {
+            unreachable!("level is numeric")
+        };
+        Some(levels)
+    }
+
+    // Each level covers the same observed positions. Concatenate the disjoint
+    // cells once in position order, never the repeated rows from every level.
+    pub(crate) fn band_members(&self) -> Result<Option<SourceMembers>> {
+        if self.interval_levels().is_none() {
+            return Ok(None);
+        }
+        SourceMembers::concatenate(self.result.get_members(SummaryField::Estimate)?)
+    }
+
+    pub(crate) fn representative(&self, row: usize) -> Option<usize> {
+        self.result.representative_slots()?.get(row).copied()
+    }
+}
+
 pub(crate) struct StatDomainInput {
     pub(crate) columns: Vec<(StatField, DataPayload)>,
     pub(crate) members: Vec<Option<SourceMembers>>,
@@ -309,25 +614,21 @@ pub(crate) struct StatDomainInput {
     pub(crate) rows: Option<crate::data::SourceRows>,
 }
 
-/// Actual complete category address of a result row, with a single tuple key
+/// Actual complete position or category address of a result row, with a single tuple key
 /// kept distinct from a combination of two or more grouping columns.
 pub(crate) fn result_keys(
     columns: &[(StatField, DataPayload)],
     fields: &[StatField],
 ) -> Result<crate::data::RawKeyValues> {
-    use crate::data::{KeyValues, RawKey, RawKeyValues};
+    use crate::data::{RawKey, RawKeyValues};
     let keys = crate::data::source::collect_source(fields.iter().map(|field| {
-        match columns
+        columns
             .iter()
             .find(|(candidate, _)| candidate == field)
-            .map(|(_, value)| value)
-        {
-            Some(DataPayload::Category(values)) => Ok(values.key_values()),
-            Some(DataPayload::RawKeys(values)) => Ok(KeyValues::Raw(values.clone())),
-            _ => Err(Error::Render(
-                "result member key field is not an actual category column".into(),
-            )),
-        }
+            .and_then(|(_, value)| value.as_axis())
+            .ok_or_else(|| {
+                Error::Render("result member key field is not an actual axis column".into())
+            })
     }))?;
     let length = keys
         .first()
@@ -341,7 +642,7 @@ pub(crate) fn result_keys(
     let values = crate::data::source::collect_source((0..length).map(|slot| {
         let parts = crate::data::source::collect_source(keys.iter().map(|column| {
             column
-                .key_at(slot)
+                .position_key(slot)
                 .ok_or_else(|| Error::Render("result member key is missing".into()))
         }))?;
         Ok(match parts.as_slice() {
@@ -375,10 +676,19 @@ impl StatResult {
         owner: &ElementRef,
         inputs: impl IntoIterator<Item = StatDomainInput>,
     ) -> Result<Self> {
+        Self::from_assigned(inputs.into_iter().map(|input| {
+            let reference = DataDomainRef::scientific(owner, input.group.as_ref());
+            (reference, input)
+        }))
+    }
+
+    pub(super) fn from_assigned(
+        inputs: impl IntoIterator<Item = (DataDomainRef, StatDomainInput)>,
+    ) -> Result<Self> {
         let mut fields: Vec<StatFieldInfo> = Vec::new();
         let mut values = Vec::new();
         let mut domains = ResultDomains::default();
-        for input in inputs {
+        for (reference, input) in inputs {
             let mut components = Vec::new();
             crate::data::source::reserve_source(&mut components, input.columns.len())?;
             crate::data::source::reserve_source(&mut fields, input.columns.len())?;
@@ -400,7 +710,6 @@ impl StatResult {
                     &input.members,
                 )?);
             }
-            let reference = DataDomainRef::scientific(owner, input.group.as_ref());
             let mut info = DataDomainInfo::bound(
                 reference,
                 input.members.len(),
@@ -416,16 +725,57 @@ impl StatResult {
                 info = info.with_keys(keys);
             }
             let reference = domains.push_info(info, input.members)?;
+            let measured_bins = input.columns.iter().any(|(field, value)| {
+                matches!((field, value), (StatField::Bin(BinField::Lower), DataPayload::Numeric(position)) if position.get_unit().is_some())
+            });
+            let measured_ecdf = input.columns.iter().any(|(field, value)| {
+                matches!((field, value), (StatField::Ecdf(EcdfField::X), DataPayload::Numeric(position)) if position.get_unit().is_some())
+            });
             for (field, value) in input.columns {
                 fields.push(StatFieldInfo {
-                    field,
                     domain: reference.clone(),
+                    key_fields: &[],
+                    nullable: None,
                     value_type: value.value_type(),
+                    unit: match &value {
+                        DataPayload::Numeric(column) => column.get_unit().cloned(),
+                        DataPayload::Integer(_) if field == StatField::Rank(RankField::Rank) => {
+                            Some(crate::units::Unit::parse("1")?)
+                        }
+                        DataPayload::Integer(_)
+                            if measured_bins
+                                && matches!(
+                                    field,
+                                    StatField::Bin(
+                                        BinField::Count | BinField::Mass | BinField::CumulativeMass
+                                    )
+                                ) =>
+                        {
+                            Some(crate::units::Unit::parse("count")?)
+                        }
+                        DataPayload::Integer(_)
+                            if measured_ecdf
+                                && matches!(
+                                    field,
+                                    StatField::Ecdf(EcdfField::Mass | EcdfField::Values)
+                                ) =>
+                        {
+                            Some(crate::units::Unit::parse("count")?)
+                        }
+                        DataPayload::Axis(axis) => axis
+                            .as_numeric()
+                            .and_then(crate::NumericValues::get_unit)
+                            .cloned(),
+                        _ => None,
+                    },
+                    field,
                 });
                 values.push(value);
             }
         }
         Ok(Self(crate::data::source::source_arc(StatData {
+            intervals: None,
+            record_projection: None,
             fields,
             values,
             domains,
@@ -434,6 +784,95 @@ impl StatResult {
 
     pub(crate) fn result_domains(&self) -> &ResultDomains {
         &self.0.domains
+    }
+
+    pub(crate) fn with_bin_cells(mut self) -> Self {
+        for field in &mut Arc::get_mut(&mut self.0).expect("new bin table").fields {
+            field.bin_cell();
+        }
+        self
+    }
+
+    pub(crate) fn with_density_nodes(mut self) -> Self {
+        for field in &mut Arc::get_mut(&mut self.0).expect("new result").fields {
+            field.density_node();
+        }
+        self
+    }
+
+    pub(crate) fn with_ecdf_jumps(mut self) -> Self {
+        for field in &mut Arc::get_mut(&mut self.0).expect("new result").fields {
+            field.ecdf_jump();
+        }
+        self
+    }
+
+    pub(super) fn with_summary_cells(
+        mut self,
+        intervals: Option<(super::IntervalMethod, bool)>,
+    ) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new result");
+        for field in &mut data.fields {
+            field.summary_cell();
+        }
+        data.intervals = intervals.map(|(method, nested)| IntervalReport { method, nested });
+        self
+    }
+
+    pub(super) fn with_percentile_cells(mut self) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new result");
+        for field in &mut data.fields {
+            field.percentile_cell();
+        }
+        self
+    }
+
+    /// Estimation method used for a separate table of probability intervals.
+    pub fn interval_method(&self) -> Option<super::IntervalMethod> {
+        self.0.intervals.as_ref().map(|r| r.method)
+    }
+
+    /// Whether every wider probability interval contains all smaller levels at each position.
+    /// Absent for results without a separate interval table.
+    pub fn intervals_nested(&self) -> Option<bool> {
+        self.0.intervals.as_ref().map(|r| r.nested)
+    }
+
+    pub(super) fn with_rank_rows(mut self, slots: Vec<usize>, omit_null: bool) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new rank table");
+        for field in &mut data.fields {
+            field.rank_row(omit_null);
+        }
+        self.with_record_projection(slots, true)
+    }
+
+    pub(super) fn with_record_projection(
+        mut self,
+        first_slots: Vec<usize>,
+        retains_rows: bool,
+    ) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new result");
+        data.record_projection = Some(RecordProjection {
+            first_slots,
+            retains_rows,
+        });
+        self
+    }
+
+    // All members agree on the original visual keys. Aggregates can
+    // project those keys without granting edit rights to the first row.
+    pub(crate) fn record_slots(&self) -> Option<&[usize]> {
+        Some(&self.0.record_projection.as_ref()?.first_slots)
+    }
+
+    /// Logical input slots of the retained records, in result order.
+    /// Aggregates and generated values have no representative observation.
+    pub fn representative_slots(&self) -> Option<&[usize]> {
+        self.0
+            .record_projection
+            .as_ref()
+            .filter(|cells| cells.retains_rows)
+            .map(|cells| cells.first_slots.as_slice())
     }
 
     /// Actual output field descriptions, in producer order.
@@ -446,11 +885,11 @@ impl StatResult {
         self.0.domains.infos()
     }
 
-    fn field_index(&self, field: StatField) -> Result<usize> {
+    fn field_index(&self, field: &StatField) -> Result<usize> {
         self.0
             .fields
             .iter()
-            .position(|info| info.field == field)
+            .position(|info| &info.field == field)
             .ok_or_else(|| {
                 Error::Data(
                     Diagnostic::new(
@@ -464,14 +903,55 @@ impl StatResult {
             })
     }
 
+    pub(crate) fn column(&self, field: &StatField) -> Result<(&StatFieldInfo, &DataPayload)> {
+        let index = self.field_index(field)?;
+        Ok((&self.0.fields[index], &self.0.values[index]))
+    }
+
+    pub(crate) fn field_domain(&self, field: &StatField) -> Result<&DataDomainInfo> {
+        let reference = self.0.fields[self.field_index(field)?].domain();
+        Ok(&self.domains()[self.0.domains.index(reference)?])
+    }
+
+    /// An element consumes one row domain, even when the producer publishes
+    /// multiple tables of the same length. The first coordinate selects the
+    /// domain; all other mapped columns must belong to that same instance.
+    pub(crate) fn mapped_domain(
+        &self,
+        anchor: &StatField,
+        fields: impl Iterator<Item = StatField>,
+    ) -> Result<MappedDomain> {
+        let reference = self.0.fields[self.field_index(anchor)?].domain();
+        for field in fields {
+            let other = &self.0.fields[self.field_index(&field)?];
+            if other.domain() != reference {
+                return Err(Error::Data(format!(
+                    "after_stat: {anchor:?} and {field:?} belong to different result domains; map them on separate elements"
+                ).into()));
+            }
+        }
+        Ok(MappedDomain {
+            result: self.clone(),
+            index: self.0.domains.index(reference)?,
+            bin_bounds: if matches!(anchor, StatField::Bin(_)) {
+                Some([
+                    self.field_index(&BinField::Lower.into())?,
+                    self.field_index(&BinField::Upper.into())?,
+                ])
+            } else {
+                None
+            },
+        })
+    }
+
     /// Read the actual owning native field, without a scientific calculation.
     pub fn values(&self, field: impl Into<StatField>) -> Result<&DataPayload> {
-        Ok(&self.0.values[self.field_index(field.into())?])
+        Ok(self.column(&field.into())?.1)
     }
 
     /// Per-member source relations of this field's actual output domain.
     pub fn get_members(&self, field: impl Into<StatField>) -> Result<&[Option<SourceMembers>]> {
-        let field = &self.0.fields[self.field_index(field.into())?];
+        let field = &self.0.fields[self.field_index(&field.into())?];
         let index = self.0.domains.index(field.domain())?;
         Ok(&self.0.domains.relations[index])
     }
@@ -494,6 +974,10 @@ pub enum ScientificResult {
     Histogram(crate::plots::HistogramResult),
     /// Actual evaluated one-dimensional density.
     Density(crate::plots::DensityResult),
+    /// Actual empirical cumulative distribution.
+    Ecdf(crate::plots::EcdfResult),
+    /// Aligned stack contributions and boundaries.
+    Stackplot(crate::plots::StackplotResult),
     /// Actual probability-plot quantile pairs.
     ProbabilityPlot(crate::plots::ProbabilityPlotResult),
     /// Actual fitted model parameters, predictions and observation diagnostics.
@@ -563,5 +1047,35 @@ impl RenderWithResults {
     /// Actual scientific results in occurrence order.
     pub fn results(&self) -> &[ScientificResultEntry] {
         &self.results
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_length_columns_keep_their_distinct_result_domains() -> Result<()> {
+        let layer = crate::Layer::new([]);
+        let input = |field: WaterfallField| StatDomainInput {
+            columns: vec![(
+                field.into(),
+                DataPayload::Numeric(crate::NumericValues::new(field.name(), [1., 2.])),
+            )],
+            members: vec![None; 2],
+            group: None,
+            keys: None,
+            rows: None,
+        };
+        let result = StatResult::from_domains(
+            layer.reference(),
+            [input(WaterfallField::Start), input(WaterfallField::End)],
+        )?;
+        let start = StatField::from(WaterfallField::Start);
+        let end = StatField::from(WaterfallField::End);
+        let selected = result.mapped_domain(&end, std::iter::empty())?;
+        assert_eq!(selected.info().reference(), result.fields()[1].domain());
+        assert!(result.mapped_domain(&end, std::iter::once(start)).is_err());
+        Ok(())
     }
 }

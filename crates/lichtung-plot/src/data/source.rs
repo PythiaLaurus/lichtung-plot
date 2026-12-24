@@ -3,6 +3,36 @@
 use super::PlotData;
 use crate::Error;
 
+/// Original observation slot and optional row ID for user-facing diagnostics.
+#[derive(Clone, Copy)]
+pub(crate) struct ObservationLocation {
+    slot: usize,
+    row_id: Option<usize>,
+}
+
+impl ObservationLocation {
+    pub(crate) const fn new(slot: usize, row_id: Option<usize>) -> Self {
+        Self { slot, row_id }
+    }
+
+    /// Locate a dense occurrence slot in its aligned source declaration.
+    pub(crate) fn from_source(source: &crate::builder::PlotDescription, slot: usize) -> Self {
+        Self::new(
+            source.observation_slot(slot),
+            source.source_row_map().and_then(|rows| rows.get(slot)),
+        )
+    }
+}
+
+impl std::fmt::Display for ObservationLocation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.row_id {
+            Some(row_id) => write!(formatter, "original slot {} (row ID {row_id})", self.slot),
+            None => write!(formatter, "original slot {}", self.slot),
+        }
+    }
+}
+
 pub(crate) struct RowSourceContext<'src> {
     source: &'src crate::builder::PlotDescription,
     owner: crate::orchestrator::registration::PlotOccurrenceId,
@@ -172,6 +202,14 @@ pub(crate) fn copy_source_pair(
     })
 }
 
+pub(crate) fn push_source<T>(values: &mut Vec<T>, value: T) -> Result<(), Error> {
+    if values.len() == values.capacity() {
+        reserve_source(values, values.len().max(1))?;
+    }
+    values.push(value);
+    Ok(())
+}
+
 pub(crate) fn reserve_source<T>(values: &mut Vec<T>, additional: usize) -> Result<(), Error> {
     values
         .len()
@@ -193,11 +231,7 @@ pub(crate) fn collect_source<T>(
     for value in values {
         let value = value?;
         crate::operation::check()?;
-        if retained.len() == retained.capacity() {
-            let additional = retained.len().max(1);
-            reserve_source(&mut retained, additional)?;
-        }
-        retained.push(value);
+        push_source(&mut retained, value)?;
     }
     Ok(retained)
 }

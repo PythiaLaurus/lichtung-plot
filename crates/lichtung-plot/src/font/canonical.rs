@@ -353,6 +353,34 @@ impl FontPreparation {
 pub(crate) struct FaceIdentity {
     pub(crate) sha256: [u8; 32],
     pub(crate) face_index: u32,
+    // Exact design coordinate. All other axes stay at the defaults in
+    // this immutable file and collection member.
+    weight_bits: Option<u32>,
+}
+
+const WEIGHT: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"wght");
+
+impl FaceIdentity {
+    pub(crate) fn weight_axis(self) -> Option<f32> {
+        self.weight_bits.map(f32::from_bits)
+    }
+
+    pub(crate) fn apply(self, face: &mut ttf_parser::Face<'_>) -> Result<(), FontError> {
+        if let Some(weight) = self.weight_axis() {
+            face.set_variation(WEIGHT, weight).ok_or(FontError::Shape {
+                identity: self,
+                reason: "cannot apply retained weight axis",
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_bold(self, face: &ttf_parser::Face<'_>) -> bool {
+        self.weight_axis().map_or_else(
+            || face.is_bold() || face.weight().to_number() >= 700,
+            |w| w >= 700.,
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -403,7 +431,72 @@ pub(crate) struct FaceMetadata {
     pub(crate) style: Style,
     pub(crate) stretch: Stretch,
     pub(crate) weight: u16,
-    pub(crate) metrics: DesignMetrics,
+    instances: [Instance; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Instance {
+    weight_bits: Option<u32>,
+    metrics: DesignMetrics,
+}
+
+impl Instance {
+    // Cache the three supported requests at admission. Sealed validation
+    // must not reopen or probe a font to recover its varied metrics.
+    fn for_face(face: &ttf_parser::Face<'_>) -> [Self; 3] {
+        let Some(axis) = face
+            .variation_axes()
+            .into_iter()
+            .find(|axis| axis.tag == WEIGHT)
+        else {
+            return [Self {
+                weight_bits: None,
+                metrics: design_metrics(face),
+            }; 3];
+        };
+        [
+            RequestedWeight::Normal,
+            RequestedWeight::Semibold,
+            RequestedWeight::Bold,
+        ]
+        .map(|request| {
+            let weight = f32::from(request.value()).clamp(axis.min_value, axis.max_value);
+            let mut instance = face.clone();
+            let weight_bits = instance
+                .set_variation(WEIGHT, weight)
+                .map(|()| weight.to_bits());
+            Self {
+                weight_bits,
+                metrics: design_metrics(&instance),
+            }
+        })
+    }
+}
+
+impl FaceMetadata {
+    fn selected(&self, request: RequestedWeight) -> FaceIdentity {
+        let index = match request.text_weight() {
+            TextWeight::Normal => 0,
+            TextWeight::Semibold => 1,
+            TextWeight::Bold => 2,
+        };
+        FaceIdentity {
+            weight_bits: self.instances[index].weight_bits,
+            ..self.identity
+        }
+    }
+
+    fn metrics_for(&self, identity: FaceIdentity) -> Option<DesignMetrics> {
+        if self.identity.sha256 != identity.sha256
+            || self.identity.face_index != identity.face_index
+        {
+            return None;
+        }
+        self.instances
+            .iter()
+            .find(|i| i.weight_bits == identity.weight_bits)
+            .map(|i| i.metrics)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -489,14 +582,17 @@ impl RequestedWeight {
         Some((first_matching_stack_entry(&face.names, names)?, distance))
     }
 
-    const fn value(self) -> u16 {
-        let weight = match self {
+    const fn text_weight(self) -> TextWeight {
+        match self {
             Self::Normal => TextWeight::Normal,
             Self::Semibold => TextWeight::Semibold,
             Self::Bold => TextWeight::Bold,
             Self::Italic(weight) | Self::Oblique(weight) => weight,
-        };
-        match weight {
+        }
+    }
+
+    const fn value(self) -> u16 {
+        match self.text_weight() {
             TextWeight::Normal => 400,
             TextWeight::Semibold => 600,
             TextWeight::Bold => 700,
@@ -1846,7 +1942,7 @@ impl CanonicalFontCore {
             for identity in &pair.provenance.candidates {
                 let mut metadata = None;
                 for face in &self.fonts.faces {
-                    if face.identity == *identity {
+                    if face.metrics_for(*identity).is_some() {
                         metadata = Some(face);
                         break;
                     }
@@ -1978,11 +2074,12 @@ impl PreparedFontEnvironment {
             })?;
             Arc::clone(&core.fonts.files[metadata.file_ordinal].bytes)
         };
-        let face =
+        let mut face =
             ttf_parser::Face::parse(&bytes, identity.face_index).map_err(|_| FontError::Shape {
                 identity,
                 reason: "cannot inspect retained face",
             })?;
+        identity.apply(&mut face)?;
         Ok(inspect(&face))
     }
 
@@ -2458,7 +2555,7 @@ impl CanonicalFontCore {
             reason: "identity is not retained",
         })?;
         let file = &self.fonts.files[metadata.file_ordinal];
-        shape_retained_run(file, metadata, text, direction, script, context)
+        shape_retained_run(file, identity, text, direction, script, context)
     }
 
     pub(crate) fn face_metrics(&self, identity: FaceIdentity) -> Result<DesignMetrics, FontError> {
@@ -2468,14 +2565,16 @@ impl CanonicalFontCore {
             identity,
             reason: "identity is not retained",
         })?;
-        face.metrics.validate(identity)
+        face.metrics_for(identity)
+            .ok_or(FontError::InvalidMetrics { identity })?
+            .validate(identity)
     }
 
     fn find_face(&self, identity: FaceIdentity) -> Option<&FaceMetadata> {
         self.fonts
             .faces
             .iter()
-            .find(|&face| face.identity == identity)
+            .find(|&face| face.metrics_for(identity).is_some())
             .map(|v| v as _)
     }
 
@@ -2698,7 +2797,10 @@ impl CanonicalFontCore {
 impl FrozenFontRegistry {
     /// Bytes of the sealed file, for permission checks on a face actually used by the page.
     pub(crate) fn retained_file(&self, identity: FaceIdentity) -> Option<&Arc<Vec<u8>>> {
-        let face = self.faces.iter().find(|face| face.identity == identity)?;
+        let face = self
+            .faces
+            .iter()
+            .find(|face| face.metrics_for(identity).is_some())?;
         Some(&self.files[face.file_ordinal].bytes)
     }
 
@@ -2776,7 +2878,11 @@ impl FrozenFontRegistry {
                     self.validate_run(run, pair)?;
                 }
                 for rule in &object.rules {
-                    if !self.faces.iter().any(|face| face.identity == rule.face) {
+                    if !self
+                        .faces
+                        .iter()
+                        .any(|face| face.metrics_for(rule.face).is_some())
+                    {
                         return Err(invalid());
                     }
                 }
@@ -2793,10 +2899,10 @@ impl FrozenFontRegistry {
         let invalid = || FontError::UnadmittedText {
             pair_ordinal: pair.pair_ordinal,
         };
-        let metadata = self
+        let metrics = self
             .faces
             .iter()
-            .find(|face| face.identity == run.face)
+            .find_map(|face| face.metrics_for(run.face))
             .ok_or_else(invalid)?;
         if pair.pair_ordinal != run.pair_ordinal
             || run
@@ -2804,10 +2910,10 @@ impl FrozenFontRegistry {
                 .as_ref()
                 .is_some_and(|s| s.request() != pair.weight)
             || !pair.candidates.contains(&run.face)
-            || metadata.metrics.units_per_em != run.units_per_em
-            || metadata.metrics.ascender != run.design_ascender
-            || metadata.metrics.descender != run.design_descender
-            || metadata.metrics.source != run.metric_source
+            || metrics.units_per_em != run.units_per_em
+            || metrics.ascender != run.design_ascender
+            || metrics.descender != run.design_descender
+            || metrics.source != run.metric_source
             || run.glyphs.iter().any(|g| g.face != run.face)
         {
             return Err(invalid());
@@ -2881,21 +2987,25 @@ impl FrozenFontRegistry {
         let metadata = self
             .faces
             .iter()
-            .find(|face| face.identity == identity)
+            .find(|face| face.metrics_for(identity).is_some())
             .ok_or(FontError::Outline {
                 identity,
                 glyph_id,
                 reason: "identity is not retained",
             })?;
         let file = &self.files[metadata.file_ordinal];
-        let metrics = metadata.metrics.validate(identity)?;
-        let face = ttf_parser::Face::parse(&file.bytes, identity.face_index).map_err(|_| {
+        let metrics = metadata
+            .metrics_for(identity)
+            .ok_or(FontError::InvalidMetrics { identity })?
+            .validate(identity)?;
+        let mut face = ttf_parser::Face::parse(&file.bytes, identity.face_index).map_err(|_| {
             FontError::Outline {
                 identity,
                 glyph_id,
                 reason: "ttf-parser rejected the retained face",
             }
         })?;
+        identity.apply(&mut face)?;
         let ink = face
             .outline_glyph(ttf_parser::GlyphId(glyph_id), builder)
             .map(|bounds| GlyphInk {
@@ -3180,7 +3290,7 @@ fn materialize_candidate_occurrences(
                 style_distance,
                 stretch_distance,
                 weight_distance: face.weight.abs_diff(requested_weight.value()),
-                identity: face.identity,
+                identity: face.selected(requested_weight),
             },
             face_ordinal,
         });
@@ -3507,7 +3617,7 @@ impl ShapingContext<'_> {
 
 fn shape_retained_run(
     file: &RetainedFontFile,
-    metadata: &FaceMetadata,
+    identity: FaceIdentity,
     text: &str,
     direction: ShapingDirection,
     script: rustybuzz::Script,
@@ -3515,17 +3625,17 @@ fn shape_retained_run(
 ) -> Result<ShapedRun, FontError> {
     if text.chars().any(is_nonrendering_mandatory_break) {
         return Err(FontError::Shape {
-            identity: metadata.identity,
+            identity,
             reason: "run crosses a mandatory paragraph break",
         });
     }
-    let metrics = metadata.metrics.validate(metadata.identity)?;
-    let face = rustybuzz::Face::from_slice(&file.bytes, metadata.identity.face_index).ok_or(
-        FontError::Shape {
-            identity: metadata.identity,
+    let mut face =
+        rustybuzz::Face::from_slice(&file.bytes, identity.face_index).ok_or(FontError::Shape {
+            identity,
             reason: "rustybuzz rejected the retained face",
-        },
-    )?;
+        })?;
+    identity.apply(&mut face)?;
+    let metrics = design_metrics(&face).validate(identity)?;
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     if let Some(replacement) = context.soft_hyphen {
         if !text
@@ -3533,7 +3643,7 @@ fn shape_retained_run(
             .is_some_and(|suffix| suffix.starts_with('\u{ad}'))
         {
             return Err(FontError::Shape {
-                identity: metadata.identity,
+                identity,
                 reason: "invalid selected soft-hyphen source",
             });
         }
@@ -3555,12 +3665,12 @@ fn shape_retained_run(
     buffer.set_language(
         rustybuzz::Language::from_str(context.language.unwrap_or("und")).map_err(|_| {
             FontError::Shape {
-                identity: metadata.identity,
+                identity,
                 reason: "invalid shaping language",
             }
         })?,
     );
-    let features = context.open_type_features(metadata.identity)?;
+    let features = context.open_type_features(identity)?;
     #[cfg(test)]
     FONT_SHAPE_CALLS.with(|calls| calls.set(calls.get() + 1));
     let shaped = rustybuzz::shape(&face, &features, buffer);
@@ -3570,12 +3680,12 @@ fn shape_retained_run(
     for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
         crate::operation::check().map_err(FontError::Reservation)?;
         let glyph_id = u16::try_from(info.glyph_id).map_err(|_| FontError::Shape {
-            identity: metadata.identity,
+            identity,
             reason: "shaper emitted an out-of-range glyph id",
         })?;
         if glyph_id == 0 && !text.is_empty() {
             return Err(FontError::Shape {
-                identity: metadata.identity,
+                identity,
                 reason: "shaper emitted the missing-glyph id",
             });
         }
@@ -3587,7 +3697,7 @@ fn shape_retained_run(
                 x_max: rect.x_max,
                 y_max: rect.y_max,
             });
-        validate_selected_glyph_paint(&face, metadata.identity, glyph_id, ink.is_some())?;
+        validate_selected_glyph_paint(&face, identity, glyph_id, ink.is_some())?;
         glyphs.push(ShapedGlyph {
             glyph_id,
             cluster: info.cluster,
@@ -3600,7 +3710,7 @@ fn shape_retained_run(
         });
     }
     Ok(ShapedRun {
-        identity: metadata.identity,
+        identity,
         direction,
         script,
         metrics,
@@ -4828,6 +4938,7 @@ pub(crate) mod tests {
     mod query;
     mod styled;
     mod svg;
+    pub(crate) mod variable;
 
     #[test]
     fn poisoned_environment_returns_synchronization_without_discarding_fonts() {
@@ -5038,6 +5149,7 @@ pub(crate) mod tests {
         FaceIdentity {
             sha256: [byte; 32],
             face_index,
+            weight_bits: None,
         }
     }
 

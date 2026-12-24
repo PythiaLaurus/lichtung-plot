@@ -13,10 +13,16 @@ from ._native import (
     DrawnElement,
     DrawnSelector,
     ElementInfo,
+    ElementMapping,
+    MappingExpression,
+    after_scale,
+    after_stat,
+    stage,
     ElementProperties,
     ElementRef,
     CellHit,
     ElementSelection,
+    IntervalSelection,
     FrameId,
     Geometry2D,
     Hit,
@@ -38,6 +44,54 @@ from ._native import (
     SignificanceTarget,
     SignificanceTargetInput,
 )
+
+
+class MappingExpressionKind(_Enum):
+    INPUT = "input"
+    STAT = "stat"
+    LITERAL = "literal"
+    PROPERTY = "property"
+    BINARY = "binary"
+    FUNCTION = "function"
+    NORMALIZE_MAX = "normalize_max"
+    WITH_ALPHA = "with_alpha"
+    MIX = "mix"
+    STAGE = "stage"
+
+
+class AestheticProperty(_Enum):
+    """Native base visual properties readable at the after_scale stage."""
+
+    STROKE_PAINT = "stroke_paint"
+    FILL_PAINT = "fill_paint"
+    POINT_COLOR = "point_color"
+    POINT_SIZE = "point_size"
+    POINT_SHAPE = "point_shape"
+    POINT_ALPHA = "point_alpha"
+    POINT_OUTLINE = "point_outline"
+    LINE_WIDTH = "line_width"
+    LINE_PATTERN = "line_pattern"
+    LINE_ALPHA = "line_alpha"
+    FILL_PATTERN = "fill_pattern"
+    FILL_ALPHA = "fill_alpha"
+    EDGE_COLOR = "edge_color"
+    EDGE_WIDTH = "edge_width"
+    EDGE_ALPHA = "edge_alpha"
+    TEXT_COLOR = "text_color"
+    TEXT_ALPHA = "text_alpha"
+    FONT_SIZE = "font_size"
+    ROTATION = "rotation"
+    HATCH_SPACING = "hatch_spacing"
+    VECTOR_LENGTH = "vector_length"
+    TUBE_RADIUS = "tube_radius"
+    FLOW_WIDTH = "flow_width"
+
+
+class MappingOp(str, _Enum):
+    ADD = "add"
+    SUBTRACT = "subtract"
+    MULTIPLY = "multiply"
+    DIVIDE = "divide"
 
 
 class LayerSlot(_Enum):
@@ -62,6 +116,7 @@ class ElementRole(_Enum):
     IMAGE = "image"
     CUSTOM = "custom"
     BAND = "band"
+    AREA = "area"
     BIN = "bin"
     DENSITY_CURVE = "density_curve"
     DENSITY_FILL = "density_fill"
@@ -79,8 +134,11 @@ class ElementRole(_Enum):
     ERROR_CAP = "error_cap"
     REFERENCE_LINE = "reference_line"
     REFERENCE_BAND = "reference_band"
+    SCALE_BAR = "scale_bar"
     CONNECTOR = "connector"
     ENDPOINT = "endpoint"
+    STEM = "stem"
+    STEM_HEAD = "stem_head"
     FIT_LINE = "fit_line"
     DATA_LABEL = "data_label"
     STATUS_LABEL = "status_label"
@@ -240,10 +298,19 @@ __all__ = [
     "ElementAttachment",
     "ElementEditField",
     "ElementInfo",
+    "ElementMapping",
+    "MappingExpression",
+    "MappingExpressionKind",
+    "AestheticProperty",
+    "MappingOp",
+    "after_stat",
+    "after_scale",
+    "stage",
     "ElementProperties",
     "ElementRef",
     "ElementRole",
     "ElementSelection",
+    "IntervalSelection",
     "ElementSelectionKind",
     "ElementSide",
     "FrameId",

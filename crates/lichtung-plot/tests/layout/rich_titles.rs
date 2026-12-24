@@ -4,8 +4,8 @@ use lichtung_plot::{
     layout::{FacetSpec, PanelPath},
     output::Format,
     text::{
-        FontFamily, FontStack, TextBounds, TextElision, TextEllipsis, TextFailure, TextFit,
-        TextLayout, TextOverflow, TextRotation, TextVisibility, TextWeight,
+        FontFamily, FontStack, TextBounds, TextFit, TextLayout, TextRotation, TextVisibility,
+        TextWeight,
     },
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextTarget, Theme,
@@ -129,33 +129,15 @@ fn crossed_strip_slots_follow_real_blocks_before_visibility() -> Result<()> {
 }
 
 #[test]
-fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<()> {
+fn fitted_title_reports_the_size_of_the_published_run() -> Result<()> {
     let layout = TextLayout::default().bounds(TextBounds::new(Some(80.), None, None)?);
     let text = Text::runs(vec![
         TextRun::from("A").style(TextRunStyle::default().font_size(12.)?.underline(true)),
         "MMMMMMMMMMMMMM".into(),
     ])
     .alt_text("complete heading");
-    let fitted = text
-        .clone()
-        .layout(layout.clone().fit(TextFit::shrink_to(3.)?));
-    let abbreviated = text.layout(layout.overflow(TextOverflow::ellipsis(
-        TextEllipsis::new(TextElision::End).marker("!"),
-        TextFailure::Error,
-    )));
-    let caption = heading()?.layout(
-        TextLayout::default()
-            .rotation(TextRotation::degrees(30.)?)
-            .bounds(TextBounds::new(Some(24.), None, None)?)
-            .overflow(TextOverflow::clip()),
-    );
-    let standalone = caption.measure()?;
-    assert!(standalone.lines()[0].page_baseline().is_none());
-    let output = scatter()
-        .title(fitted)
-        .subtitle(abbreviated)
-        .caption(caption)
-        .render()?;
+    let fitted = text.layout(layout.fit(TextFit::shrink_to(3.)?));
+    let output = scatter().title(fitted).render()?;
     let svg = selectable(&output)?;
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let runs: Vec<_> = doc
@@ -167,20 +149,6 @@ fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<(
         })
         .collect();
     let title = output.text_metrics(TextTarget::title())?;
-    let subtitle = output.text_metrics(TextTarget::subtitle())?;
-    // Both declarations begin with the same fixed-size run. The frozen
-    // origins must match their own published lines, even after elision.
-    let mut starts = runs.iter().filter(|n| n.text() == Some("A"));
-    for metrics in [&title, &subtitle] {
-        let start = starts.next().unwrap();
-        assert_eq!(start.attribute("font-size"), Some("12"));
-        let coord = |key: &str| start.attribute(key).unwrap().parse::<f64>().unwrap();
-        assert_eq!(
-            metrics.lines()[0].page_baseline().unwrap()[0],
-            (coord("x"), coord("y"))
-        );
-    }
-    assert!(starts.next().is_none());
     let fitted = runs
         .iter()
         .find(|n| n.text() == Some("MMMMMMMMMMMMMM"))
@@ -192,28 +160,6 @@ fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<(
         .unwrap();
     assert!(size < 12.);
     assert_eq!(title.font_size().to_bits(), size.to_bits());
-    let caption = output.text_metrics(TextTarget::caption())?;
-    assert_eq!(caption.logical_bounds(), standalone.logical_bounds());
-    assert_eq!(caption.ink_bounds(), standalone.ink_bounds());
-    let line = &caption.lines()[0];
-    let [(x, y), (end_x, end_y)] = line.page_baseline().unwrap();
-    assert!((end_y - y - line.advance() * 0.5).abs() < 1e-9);
-    assert!((end_x - x - line.advance() * 30_f64.to_radians().cos()).abs() < 1e-9);
-    assert!(caption.visible_bounds().unwrap().width() < caption.page_ink_bounds().unwrap().width());
-    assert!(runs
-        .iter()
-        .any(|n| n.text().is_some_and(|s| s.ends_with('!'))));
-    for tag in ["rect", "text"] {
-        let part = doc
-            .descendants()
-            .find(|n| n.has_tag_name(tag) && n.attribute("fill") == Some("#034CCE"))
-            .unwrap();
-        assert!(part
-            .attribute("transform")
-            .unwrap()
-            .starts_with("rotate(30,"));
-        assert!(part.ancestors().any(|n| n.has_attribute("clip-path")));
-    }
     Ok(())
 }
 

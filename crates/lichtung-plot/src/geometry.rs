@@ -13,7 +13,7 @@ pub(crate) use raincloud::validate_raincloud_counts;
 /// Complete supplied raincloud geometry in three independently aligned domains.
 ///
 /// Summary row order determines group order. Density and point rows name their
-/// summary group by raw category/hue strings and retain their relative order.
+/// summary group by original position and hue keys and retain their relative order.
 #[derive(Debug, Clone)]
 pub struct RaincloudGeometry {
     pub(crate) data: std::sync::Arc<RaincloudData>,
@@ -31,7 +31,7 @@ pub(crate) struct RaincloudData {
     /// Scientific hue dimension; present together with all three hue columns.
     pub(crate) hue_dimension: Option<String>,
     /// One category per summary row.
-    pub(crate) category: CategoryValues,
+    pub(crate) category: crate::input::Positions,
     /// One hue per summary row when hue is present.
     pub(crate) hue: Option<CategoryValues>,
     /// First quartiles aligned with summary categories.
@@ -41,7 +41,7 @@ pub(crate) struct RaincloudData {
     /// Third quartiles aligned with summary categories.
     pub(crate) q3: NumericValues,
     /// Category keys for density rows.
-    pub(crate) density_category: CategoryValues,
+    pub(crate) density_category: crate::input::Positions,
     /// Hue keys for density rows when hue is present.
     pub(crate) density_hue: Option<CategoryValues>,
     /// Density support coordinates, strictly increasing within each group.
@@ -49,7 +49,7 @@ pub(crate) struct RaincloudData {
     /// Density widths in the inclusive range `[0, 1]`.
     pub(crate) normalized_width: NumericValues,
     /// Category keys for raw-point rows.
-    pub(crate) point_category: CategoryValues,
+    pub(crate) point_category: crate::input::Positions,
     /// Hue keys for raw-point rows when hue is present.
     pub(crate) point_hue: Option<CategoryValues>,
     /// Raw-point data-space coordinates.
@@ -69,7 +69,7 @@ impl PartialEq for RaincloudGeometry {
                 (&self.data.point_category, &other.data.point_category),
             ]
             .into_iter()
-            .all(|(left, right)| category_equal(left, right))
+            .all(|(left, right)| position_equal(left.values(), right.values()))
             && [
                 (&self.data.hue, &other.data.hue),
                 (&self.data.density_hue, &other.data.density_hue),
@@ -97,8 +97,23 @@ impl PartialEq for RaincloudGeometry {
 
 pub(crate) fn numeric_equal(left: &NumericValues, right: &NumericValues) -> bool {
     left.name() == right.name()
+        && left.get_unit() == right.get_unit()
         && left.len() == right.len()
         && (0..left.len()).all(|row| left.get(row) == right.get(row))
+}
+
+fn position_equal(a: &crate::data::AxisValues, b: &crate::data::AxisValues) -> bool {
+    use crate::data::AxisValues;
+    if a.name() != b.name() || a.len() != b.len() {
+        return false;
+    }
+    match (a, b) {
+        (AxisValues::Numeric(l), AxisValues::Numeric(r)) => return numeric_equal(l, r),
+        (AxisValues::Duration(l), AxisValues::Duration(r)) if l.unit() != r.unit() => return false,
+        _ if std::mem::discriminant(a) != std::mem::discriminant(b) => return false,
+        _ => {}
+    }
+    (0..a.len()).all(|i| a.position_key(i) == b.position_key(i))
 }
 
 fn category_equal(left: &CategoryValues, right: &CategoryValues) -> bool {

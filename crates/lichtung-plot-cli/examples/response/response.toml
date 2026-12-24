@@ -1,4 +1,4 @@
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 
 [bindings.data]
 path = "response.csv"

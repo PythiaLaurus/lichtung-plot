@@ -43,7 +43,7 @@ fn reused_declarations_map_whole_bindings_and_edit_independent_use_points() {
     std::fs::write(
         &path,
         r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings]
 jan = {path="jan.csv"}
 feb = {path="feb.csv",key_map={rain={key="reading"}}}
@@ -115,7 +115,7 @@ fn maps_are_simultaneous_and_do_not_apply_old_file_options_to_memory() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.a]
 path="missing.csv"
 [bindings.b]
@@ -155,7 +155,7 @@ fn unused_definitions_reject_cycles_and_misdirected_maps_before_loading_data() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("check.toml");
     let prefix = r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.obs]
 path="does-not-exist.csv"
 [bindings.other]
@@ -191,7 +191,7 @@ fn definition_default_shorthand_pending_roles_and_local_assets_survive_separate_
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings]
 path="rain.csv"
 [definitions.binding.plot]
@@ -248,7 +248,7 @@ fn independent_draw_rails_follow_the_outer_recipe_on_relocation() -> lichtung_pl
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.data]
 path="obs.csv"
 [definitions.photo]

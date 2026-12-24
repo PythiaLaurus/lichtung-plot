@@ -1,6 +1,7 @@
 //! Exact group keys, independent of display labels and renderer tokens.
 
 use super::RawKey;
+use crate::CategoryValues;
 use std::sync::Arc;
 
 /// Original fields of a primary line's Hue and Group roles, respectively.
@@ -96,10 +97,124 @@ impl From<String> for GroupKey {
     }
 }
 
+/// Ordered statistical partition shared by authored statistics and distribution
+/// plots. Ordinary line connection keys have a separate channel order.
+#[derive(Clone, Copy)]
+pub(crate) struct StatisticalGroups<'a> {
+    group: Option<&'a CategoryValues>,
+    hue: Option<&'a CategoryValues>,
+    collapsed: bool,
+}
+
+impl<'a> StatisticalGroups<'a> {
+    pub(crate) fn new(group: Option<&'a CategoryValues>, hue: Option<&'a CategoryValues>) -> Self {
+        let collapsed = group
+            .zip(hue)
+            .is_some_and(|(g, h)| g.original_field() == h.original_field());
+        Self {
+            group,
+            hue,
+            collapsed,
+        }
+    }
+
+    pub(crate) const fn collapsed(self) -> bool {
+        self.collapsed
+    }
+
+    pub(crate) fn validate_alias(
+        self,
+        mask: Option<&[bool]>,
+        ids: Option<&super::SourceRows>,
+    ) -> crate::Result<()> {
+        if let Some((group, hue)) = self.group.zip(self.hue).filter(|_| self.collapsed) {
+            for slot in 0..group.len() {
+                crate::operation::check()?;
+                if mask.is_none_or(|m| m.get(slot) == Some(&true))
+                    && group.key_at(slot) != hue.key_at(slot)
+                {
+                    let row = ids.and_then(|ids| ids.get(slot)).unwrap_or(slot);
+                    return Err(crate::Error::Data(
+                        format!(
+                            "group and hue share field {:?} but differ at source row {row}",
+                            group.original_name()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn columns(self) -> Vec<(GroupDimensionRef, &'a CategoryValues)> {
+        let mut columns = Vec::new();
+        if let Some(g) = self.group {
+            columns.push((GroupDimension::Group.into(), g));
+        }
+        if let Some(h) = self.hue.filter(|_| !self.collapsed) {
+            columns.push((GroupDimension::Hue.into(), h));
+        }
+        columns
+    }
+
+    /// Keep the original values of both roles even when they share a key.
+    pub(crate) fn collective_at(self, slot: usize) -> crate::Result<CollectiveKeys> {
+        let get = |column: &CategoryValues| -> crate::Result<_> {
+            let key = column.key_at(slot).ok_or_else(|| {
+                crate::Error::Data(format!("missing group key at slot {slot}").into())
+            })?;
+            Level::new(column, key)
+        };
+        Ok(CollectiveKeys {
+            group: self.group.map(get).transpose()?,
+            hue: self.hue.map(get).transpose()?,
+            collapsed: self.collapsed,
+        })
+    }
+
+    pub(crate) fn key_at(self, slot: usize) -> Option<GroupKey> {
+        match (self.group, self.hue.filter(|_| !self.collapsed)) {
+            (Some(g), Some(h)) => Some(GroupKey::tuple([g.key_at(slot)?, h.key_at(slot)?])),
+            (Some(v), None) | (None, Some(v)) => v.key_at(slot).map(GroupKey::single),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Even a string level may come from a mixed raw-key column. Its storage
+/// type is determined by the source column, independently of this group.
+pub(crate) struct Level {
+    name: String,
+    key: RawKey,
+    raw: bool,
+}
+impl Level {
+    fn new(values: &CategoryValues, key: RawKey) -> crate::Result<Self> {
+        Ok(Self {
+            name: super::source::copy_source_string(values.original_name())?,
+            raw: matches!(values.key_values(), super::KeyValues::Raw(_)),
+            key,
+        })
+    }
+
+    pub(crate) fn column(&self, len: usize) -> crate::Result<super::DataPayload> {
+        let values = std::iter::repeat_n(self.key.clone(), len);
+        if self.raw {
+            let keys = super::source::collect_source(values.map(Ok))?;
+            Ok(super::DataPayload::RawKeys(super::RawKeyValues::new(
+                &self.name, keys,
+            )?))
+        } else {
+            key_column(&self.name, values)
+        }
+    }
+}
+
 /// Resolved original keys for the two actual collective channels.
 pub(crate) struct CollectiveKeys {
-    pub(crate) group: Option<(String, RawKey)>,
-    pub(crate) hue: Option<(String, RawKey)>,
+    pub(crate) group: Option<Level>,
+    pub(crate) hue: Option<Level>,
     collapsed: bool,
 }
 
@@ -112,12 +227,10 @@ impl CollectiveKeys {
             values
                 .zip(level)
                 .map(|(values, level)| {
-                    Ok::<_, crate::Error>((
-                        super::source::copy_source_string(values.original_name())?,
-                        values.key_for_level(level).ok_or_else(|| {
-                            crate::Error::Render("collective has no original group key".into())
-                        })?,
-                    ))
+                    let key = values.key_for_level(level).ok_or_else(|| {
+                        crate::Error::Render("collective has no original group key".into())
+                    })?;
+                    Level::new(values, key)
                 })
                 .transpose()
         };
@@ -129,11 +242,11 @@ impl CollectiveKeys {
     }
 
     pub(crate) fn key(&self) -> Option<GroupKey> {
-        let group = self.group.as_ref().map(|(_, key)| key);
+        let group = self.group.as_ref().map(|v| &v.key);
         let hue = self
             .hue
             .as_ref()
-            .map(|(_, key)| key)
+            .map(|v| &v.key)
             .filter(|_| !self.collapsed || group.is_none());
         let keys = group.into_iter().chain(hue).cloned().collect::<Vec<_>>();
         (!keys.is_empty()).then(|| GroupKey::tuple(keys))
@@ -203,6 +316,17 @@ pub enum GroupDimensionRef {
     Named(RawKey),
 }
 
+impl From<&str> for GroupDimensionRef {
+    fn from(value: &str) -> Self {
+        Self::Named(value.into())
+    }
+}
+impl From<String> for GroupDimensionRef {
+    fn from(value: String) -> Self {
+        Self::Named(value.into())
+    }
+}
+
 impl From<GroupDimension> for GroupDimensionRef {
     fn from(value: GroupDimension) -> Self {
         Self::Role(value)
@@ -215,6 +339,14 @@ pub struct GroupKeys {
     dimensions: Arc<[GroupDimensionRef]>,
     columns: Arc<[super::AxisValues]>,
     keys: Arc<[GroupKey]>,
+}
+
+impl PartialEq for GroupKeys {
+    fn eq(&self, other: &Self) -> bool {
+        self.dimensions == other.dimensions
+            && self.columns == other.columns
+            && self.keys == other.keys
+    }
 }
 
 impl GroupKeys {
@@ -255,17 +387,7 @@ impl GroupKeys {
         }
         let keys = super::source::collect_source((0..length).map(|row| {
             let mut fields = super::source::collect_source(columns.iter().map(|column| {
-                match column {
-                    AxisValues::Numeric(values) => values.get(row).flatten().map(RawKey::Float),
-                    AxisValues::Category(values) => values.get(row).flatten().map(RawKey::from),
-                    AxisValues::Keys(values) => values.get(row).flatten().cloned(),
-                    AxisValues::Date(values) => values.get(row).flatten().map(RawKey::Date),
-                    AxisValues::Instant(values) => {
-                        values.get(row).flatten().cloned().map(RawKey::Instant)
-                    }
-                    AxisValues::Duration(values) => values.get(row).flatten().map(RawKey::Duration),
-                }
-                .ok_or_else(|| {
+                column.position_key(row).ok_or_else(|| {
                     crate::Error::Data(
                         format!(
                             "group key column {:?} is missing at row {row}",
@@ -335,4 +457,51 @@ impl GroupKeys {
             }),
         )
     }
+}
+
+/// Resolve an explicit original group from observed panel collectives.
+pub(crate) fn resolve_group(
+    chart: &crate::builder::PlotDescription,
+    owner: &crate::elements::ElementRef,
+    identities: &[super::CollectivePair],
+    selected: Option<&GroupKey>,
+) -> crate::Result<usize> {
+    use crate::errors::{
+        Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase,
+    };
+    use crate::Error;
+    let family = chart.kind().name();
+    if let Some(key) = selected {
+        for (index, identity) in identities.iter().enumerate() {
+            crate::operation::check()?;
+            if CollectiveKeys::new(chart, identity)?.key().as_ref() == Some(key) {
+                return Ok(index);
+            }
+        }
+    } else if identities.len() == 1 {
+        return Ok(0);
+    } else if !identities.is_empty() {
+        let candidates = crate::data::source::collect_source(identities.iter().map(|identity| {
+            let key = CollectiveKeys::new(chart, identity)?.key().ok_or_else(|| {
+                Error::Render(format!("grouped {family} has an unkeyed group").into())
+            })?;
+            Ok(DiagnosticReference::Element(owner.group(key)))
+        }))?;
+        return Err(Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::Ambiguous { candidates },
+                format!("{family} has several scientific groups; select an actual group"),
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+        ));
+    }
+    Err(Error::Data(
+        Diagnostic::new(
+            DiagnosticKind::UnknownKey {
+                key: selected.map(|group| crate::data::RawKey::Tuple(group.keys().to_vec())),
+            },
+            format!("{family} has no result for the selected group"),
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+    ))
 }

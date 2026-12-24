@@ -22,7 +22,7 @@ pub(crate) fn prepare(
 ) -> Result<Vec<PointIntervalRow>, Error> {
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let line_alpha = chart.prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Observation, &[])?;
-    if chart.y_axis_spec() != &AuthoredAxisSpec::default() {
+    if chart.native_positions().is_none() && chart.y_axis_spec() != &AuthoredAxisSpec::default() {
         return Err(Error::Data(
             "point_interval: categorical y-axis limits are not supported".into(),
         ));
@@ -55,6 +55,7 @@ pub(crate) fn prepare(
         ));
     }
 
+    let axis = data.primary_input(0);
     let mut rows: Vec<PointIntervalRow> = Vec::new();
     crate::data::source::reserve_source(&mut rows, length)?;
     for (index, (label, estimate)) in labels.into_iter().zip(estimates).enumerate() {
@@ -79,6 +80,13 @@ pub(crate) fn prepare(
             let upper = tuple.upper.ok_or_else(|| {
                 Error::Render("point_interval: prepared upper bound is absent".into())
             })?;
+            if axis.spec.scale.is_nonlinear() {
+                for value in [lower, tuple.estimate, upper] {
+                    axis.spec.scale.forward(value).map_err(|e| {
+                        e.with_prefix(&format!("point_interval: source row {source_row}"))
+                    })?;
+                }
+            }
             if lower > tuple.estimate || tuple.estimate > upper {
                 return Err(Error::Data(format!(
                     "point_interval: source row {source_row} must satisfy lower <= estimate <= upper; got {lower} <= {} <= {upper}",

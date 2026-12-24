@@ -35,6 +35,73 @@ corresponding value and algorithm contracts. Source owners include
 `crates/lichtung-plot/src/builder/configuration.rs`, `crates/lichtung-plot/src/alpha.rs`,
 `crates/lichtung-plot/src/alpha/encoding.rs` and `crates/lichtung-plot/src/decorations/legend/source.rs`.
 
+An ordinary single-series Bar or HorizontalBar whose categories only position
+the bars uses one theme accent. Independent color or series, sign coloring,
+an authored categorical palette or map, and categorical guide or sharing
+requirements retain their existing color owners and validation. Position
+keys, order, geometry, fill alpha and outline ownership are unchanged.
+The inherited accent keeps its first color when it meets the local 3:1
+engineering target. With a known uniform fill alpha, preparation may adjust
+its lightness against the structural background; authored accents and cases
+without a known uniform alpha keep the original color.
+
+A Scatter categorical point-color channel, Scatter hue, ordinary Line hue, or
+grouped/stacked bar fill with an inherited extendable qualitative palette may
+select a prefix-stable palette during preparation over the canonicalized
+structural backgrounds, legend-key surfaces, and known paint alphas of its
+scope. A Line and its same-color band keep one mapping; preparation compares
+the line against both the panel and the composited band. An unknown physical
+background or varying paint alpha keeps the existing mapping. Visible keys
+contribute their own structural contrast conditions. Mounted scientific
+overlays and simple categorical point layers over a known bare structural host
+surface participate on the host background.
+
+Faceted plots select once on the parent raw-key domain across all occupied
+facet surfaces and the parent key surface, preserving exact category slots
+across empty facets and hidden legends. `ScaleShare::Full` categorical groups
+and shared Canvas discrete legend groups collect all explicit scale and theme
+constraints before deciding colors: conflicting explicit declarations still
+fail atomically, an explicit categorical scale or authored theme qualitative
+palette locks the group without reselection, and fully inherited compatible
+groups jointly select one order-invariant palette over the union of member
+conditions. Categorical Scatter points use the same primary role
+opacity for hue and `point_color`. Palette selection evaluates the composited
+marks and keys at their actual uniform alpha on each known surface. Authored
+theme `fill_alpha` and explicit `point_alpha` retain their precedence.
+`ScaleShare::Domain` shares
+only the raw-key order while allowing each member to select its own local
+automatic palette. When an automatic categorical palette of two or more
+categories has a grayscale or 6-observer CVD separation below its screen
+threshold (OKLab `< 0.05` in grayscale or `< 0.07` under CVD), preparation
+enables deterministic slot-aligned auxiliary encodings bound to the color key:
+11 topology-interleaved built-in point shapes (starting at `Circle` for slot 0)
+for categorical `Scatter` hue or categorical `point_color`, 4 built-in line
+dash patterns (starting at `Solid` for slot 0) for ordinary `Line` hue
+(including lines with uncertainty bands), and 6 low-frequency anti-Moiré area
+hatch patterns (starting at solid for slot 0) for categorical `Bar`,
+`HorizontalBar`, `StackedBar` and `StackedHorizontalBar` series/hue. Auxiliary
+point shapes are suppressed whenever a `SizeScale` (`point_size`), explicit
+plot or theme `point_shape`, or graphical `group` column is present; auxiliary
+line patterns are suppressed whenever a graphical `group` column or explicit
+theme `line_pattern` is present; auxiliary area hatches are suppressed when
+coloring by sign, when primary element overrides exist, or when `bar_body`
+fill alpha is explicitly authored; explicit color scales and authored theme
+palettes never enable automatic auxiliary cues. Automatic palette selection
+keys its canonical cache by the active auxiliary cycle period (`Some(11)` for
+eligible Scatter, `Some(6)` for eligible categorical bars, `Some(4)` for
+eligible Line, or `None` when auxiliary cues are locked or disagree across a
+shared `ScaleShare::Full` scope). After securing 3:1 structural visibility and
+the `0.07` OKLab 6-observer CVD separation floor, slots at or beyond an active
+auxiliary cycle period (`slot >= period`) stratify grayscale OKLab lightness by
+at least `0.14` against prior slots sharing the same auxiliary index
+(`j % period == slot % period`), while unassisted scopes (`None`) apply a
+`0.04` grayscale separation floor from slot 6 onward; low-cardinality slots
+below the active cycle period preserve bright seeds verbatim and every prefix
+remains strictly stable (`7 ⊂ 12 ⊂ 13 ⊂ 17`). Shared
+and faceted scopes propagate the exact same slot-to-auxiliary-cue mapping across
+all member panels. These are contrast screens, not substitutes for measured
+interior coverage or reader tasks.
+
 ## Scope And Precedence
 
 Resolve complete appearance first: explicit Plot Theme, otherwise the effective
@@ -60,6 +127,11 @@ the independent Theme caption field. Canvas root prose uses its own Text request
 over the Canvas Theme, separately from embedded-panel defaults.
 Canvas panel instructions do not affect Canvas root prose, headers or TextPanel.
 Resolve concrete physical Start/Center/End before measurement and freeze it.
+Canvas root headings align across the Canvas post-inset content span. Centered
+Plot headings in an ordinary single-plot root or embedded Canvas child reference
+the actual scientific plot area horizontally when their frozen block remains
+within its post-inset span; otherwise the block stays complete inside that span.
+Explicit Start/End, anchors and offsets keep the content-span reference.
 
 Prose and x/y-title content and instructions share one Text slot. Plain replacement
 retains earlier style/layout; present exact appearance and whole layout replace their
@@ -94,12 +166,15 @@ title gaps and edge padding. Physical line alignment defaults to Center inside
 the centered block before the title transform; shared facet titles retain the same
 requests and selected metrics. Matrix variable names remain automatic axis titles.
 
-Continuous color titles retain authored Text through source preparation and guide
-union. A local complete style overrides the actual consuming guide-title role;
+Continuous color titles retain authored or automatic complete Text through source
+preparation and guide union; automatic compositions resolve meaningful Labels names
+and units, suppress generated placeholders, and participate in Shared equality with
+explicit hidden empty titles. A local complete style overrides the actual consuming guide-title role;
 Shared Canvas uses its role for omissions and requires exact equality of authored
-requests before fonts. Line alignment defaults to Start inside the left-positioned
-block. Title gap uses the section's selected size, independently of label/key/frame
-metrics. A gap before a later section uses that incoming title's gap plus row_gap.
+requests before fonts. Guide titles default to Center over the section
+contents. Title gap uses the section's selected size, independently of label/key/frame
+metrics. The independent section_gap separates all sections; title_gap only
+separates a section's title from its body.
 
 Canvas column headers, row headers and row titles retain independent Text requests
 over composition_header. Selected appearance enters census and intrinsics before
@@ -160,14 +235,41 @@ Guide entries retain complete Text, and repeated raw identities require exact
 display/style/layout-presence equality in addition to complete mark-key equality.
 Local legend-label appearance is independent of point annotation/mark paint;
 shared guide-label metric relationships use the maximum actual selected label size.
+Discrete point keys use the resolved point role fill alpha. An exact authored
+color or fixed alpha replaces it; a data binding uses a full-strength category
+key with a separate alpha section. An independent categorical `point_color`
+key includes its resolved opacity when deduplicating shared scales. Authored
+element layers keep their own opaque scale swatches.
+
+## Automatic mark properties
+
+The [theme declaration](03_THEME_SYSTEM.md#automatic-and-authored-fields)
+owns automatic permission for individual leaves. Changing a line's width
+keeps its pattern and alpha sources. Disabling an outline keeps it absent;
+editing its color leaves the width source intact. Reading contexts replace
+only their designated dimensions. Automatic radius permission applies to
+unbound sizes. A data size scale, an authored point size or shape, explicit
+layer or element appearance, and independent alpha retain their existing
+precedence. A resolved appearance never writes back to the declaration.
 
 ## Paint And Geometry
 
 Each final fill, stroke, text, bracket, outline and gradient stop has one RGBA
-paint. Opaque mapped RGB receives its owning role alpha once. Exact `Color`
-replaces complete RGBA; a separately admitted alpha instruction replaces that
-alpha afterward in either setter order. Never multiply alpha or apply an enclosing
-SVG group opacity as a second paint route. Independent fill/stroke/outline paints
+paint. Mapped RGB receives its owning role alpha once. For numeric Scatter and
+Beeswarm lookups, RGB-only samples default to opaque unless the role alpha was
+authored. A declared alpha range or exact under/over/missing color in those
+lookups supplies complete RGBA, as do component color results and direct `Color`
+values. A separately admitted alpha instruction replaces that alpha afterward in
+either setter order. In those numeric Scatter and Beeswarm lookups (including
+scientific mounts painted directly over a known bare host surface), an
+inherited primary point outline whose RGB matches the known opaque structural
+panel surface and whose resolved minimum-radius stroke width is strictly below
+1 CSS px is omitted uniformly when mark separation is established and no
+custom path shape or path effect is active. Scatter uses conservative ink
+bounds; Beeswarm keeps its existing packing geometry. Authored outline and
+edge styles, point sizes, independent alpha and guide keys remain unchanged.
+Never multiply alpha or apply an enclosing SVG group opacity as a second paint
+route. Independent fill/stroke/outline paints
 remain independent. Structural `None` is absence; zero width or transparent paint
 must not stand in for an absent component.
 
@@ -243,7 +345,8 @@ and independent optional paint/alpha/range/facet fields. The geometry
 constructors need no paint. `style` supplies a complete GuideStyle, while color,
 width, pattern, fill and alpha can be overridden separately. Omitted fields use
 the effective receiver's estimate-reference stroke when preparing the scene; the
-getters retain explicit presence.
+getters retain explicit presence, and explicit color/width/pattern fields replace
+only their own components.
 A mounted guide declaration in an Added single-element layer retains that
 GuideSpec exactly through readback and re-adding. Readback/properties expose its
 explicit fields; edits update the native guide fields without freezing omitted
@@ -257,8 +360,9 @@ and radius. Automatic marks use MarkTheme supplemental radius/alpha and stable
 accent slots. The complete point-layer-label text role remains unchanged by
 automatic accent/mark alpha; explicit layer Color replaces text RGBA, explicit
 alpha replaces text alpha, and radius affects only point geometry. Keys use the
-final mark style, not label paint. Every layer consumes its append position even
-with an exact paint. An unkeyed primary uses accent slot 0, first layer slot 1;
+final mark style, including its role, explicit color or explicit alpha.
+Every layer consumes
+its append position even with an exact paint. An unkeyed primary uses accent slot 0, first layer slot 1;
 a categorically mapped primary uses no accent slot, first layer slot 0. Extension
 does not cycle.
 
@@ -436,6 +540,7 @@ and Single. A dash means no setter capability; it does not synthesize a componen
 | Forest | R available estimates | R present uncertainty | — |
 | Line | R visible primary markers | K group/hue path | K complete configured band |
 | Trajectory | R condition markers | K graphical-group path | — |
+| Stackplot | — | — | — |
 | LinePath | R visible markers | K group/hue under Hue, group under Neutral | — |
 | Interaction | R condition estimates | K group/hue trace connector/uncertainty | — |
 | Dumbbell | R paired endpoint fills | R pair connector | — |

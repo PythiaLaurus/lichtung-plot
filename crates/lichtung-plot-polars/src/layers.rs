@@ -5,7 +5,7 @@ use polars_core::prelude::DataFrame;
 use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::{
-    binding::{CategoryInput, NumericInput},
+    binding::{AxisInput, CategoryInput, NumericInput},
     elements::{BarPointLayer, PointLayer, ViewTarget},
     layout::{FacetBinding, FacetCell},
     text::TextLayout,
@@ -256,7 +256,7 @@ pub struct BarPointLayerAdapter<'source> {
 impl<'source> BarPointLayerAdapter<'source> {
     /// Bind direct category and value variables.
     pub fn new(
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         Self::bind(None, category, value)
@@ -264,19 +264,19 @@ impl<'source> BarPointLayerAdapter<'source> {
     /// Bind this layer's own source, independently of parent bar observations.
     pub fn from_data(
         source: &'source DataFrame,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         Self::bind(Some(source), category, value)
     }
     fn bind(
         source: Option<&'source DataFrame>,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source);
         let category = capture.bind(category, 1, |input, source| {
-            input.bind_category(source, "bar point layer category")
+            input.bind_axis(source, "bar point layer category")
         })?;
         let value = capture.bind(value, 1, |input, source| {
             input.bind_numeric(source, "bar point layer value")
@@ -365,7 +365,7 @@ impl<'source> BarPointLayerAdapter<'source> {
         self.layer.get_split()
     }
     /// Inspect categories used to resolve prepared native bar cells.
-    pub fn category_values(&self) -> &CategoryValues {
+    pub fn category_values(&self) -> &crate::data::AxisValues {
         self.layer.category_values()
     }
     /// Inspect optional native positioned-series values.
@@ -439,6 +439,52 @@ impl<'source> LayerAdapter<'source> {
         })
     }
 
+    /// Attach a native producer without interpreting its field names as source selectors.
+    pub fn stat(
+        mut self,
+        stat: impl Into<crate::stats::Stat>,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.stat(stat)?;
+        Ok(self)
+    }
+
+    /// Inspect the declared output schema through the same native producer.
+    pub fn get_stat(&self) -> Option<&crate::stats::Stat> {
+        self.layer.get_stat()
+    }
+
+    /// Compute this independently bound layer's unique observed group.
+    pub fn stat_result(&self) -> std::result::Result<crate::stats::StatResult, AdapterError> {
+        Ok(self.layer.stat_result()?)
+    }
+
+    /// Compute the unique group with explicit native operation options.
+    pub fn stat_result_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> std::result::Result<crate::stats::StatResult, AdapterError> {
+        Ok(self.layer.stat_result_with_operation(options)?)
+    }
+
+    /// Compute one explicitly selected original group of this layer.
+    pub fn stat_result_group(
+        &self,
+        group: &crate::data::GroupKey,
+    ) -> std::result::Result<crate::stats::StatResult, AdapterError> {
+        Ok(self.layer.stat_result_group(group)?)
+    }
+
+    /// Compute one explicitly selected group with native operation options.
+    pub fn stat_result_group_with_operation(
+        &self,
+        group: &crate::data::GroupKey,
+        options: &crate::operation::OperationOptions,
+    ) -> std::result::Result<crate::stats::StatResult, AdapterError> {
+        Ok(self
+            .layer
+            .stat_result_group_with_operation(group, options)?)
+    }
+
     /// Replace the ordered element templates without rebinding columns.
     pub fn set_elements(
         mut self,
@@ -476,6 +522,71 @@ impl<'source> LayerAdapter<'source> {
         self.source_ref = cap.reference();
         self.layer = self.layer.y(vals)?;
         Ok(self)
+    }
+
+    /// Bind an extra column for exact row comparisons.
+    pub fn compare_key(
+        mut self,
+        input: impl crate::binding::AxisInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_axis(s, "layer compare_key"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.compare_key(vals)?;
+        Ok(self)
+    }
+
+    /// Bind the numeric mass contribution of each observation.
+    pub fn weights(mut self, input: impl NumericInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer weights"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.weights(vals)?;
+        Ok(self)
+    }
+
+    /// Bind exact integer frequency counts before any floating-point conversion.
+    pub fn frequency_weights(
+        mut self,
+        input: impl crate::binding::WeightInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| {
+            crate::binding::WeightInput::frequency(i, s)
+        })?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.weights(vals)?;
+        Ok(self)
+    }
+
+    /// Bind aligned independent sampling-unit keys.
+    pub fn sampling_units(
+        mut self,
+        input: impl CategoryInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer sampling_units"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.sampling_units(vals)?;
+        Ok(self)
+    }
+
+    /// Borrow the bound weight column, if any.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+        self.layer.get_weights()
+    }
+
+    /// Interpretation of the bound weights, if any.
+    #[must_use]
+    pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+        self.layer.get_weight_kind()
+    }
+
+    /// Borrow the aligned sampling-unit keys, if any.
+    #[must_use]
+    pub fn get_sampling_units(&self) -> Option<&crate::CategoryValues> {
+        self.layer.get_sampling_units()
     }
 
     /// Bind categorical hue keys.
@@ -614,27 +725,34 @@ impl<'source> LayerAdapter<'source> {
     }
 
     /// Bind horizontal target axis reference.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] or [`crate::coordinates::AxisSide`].
     pub fn x_axis(
         mut self,
-        axis: crate::coordinates::AxisRef,
+        axis: impl Into<crate::coordinates::AxisRef>,
     ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.x_axis(axis)?;
         Ok(self)
     }
 
     /// Bind vertical target axis reference.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] or [`crate::coordinates::AxisSide`].
     pub fn y_axis(
         mut self,
-        axis: crate::coordinates::AxisRef,
+        axis: impl Into<crate::coordinates::AxisRef>,
     ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.y_axis(axis)?;
         Ok(self)
     }
 
     /// Set layer-level point color channel.
+    ///
+    /// Accepts [`crate::scales::ColorChannel`], [`crate::Color`], `Vec<Color>`,
+    /// [`crate::NumericValues`], or [`crate::CategoryValues`].
     pub fn point_color(
         mut self,
-        channel: crate::scales::ColorChannel,
+        channel: impl Into<crate::scales::ColorChannel>,
     ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.point_color(channel)?;
         Ok(self)
@@ -732,7 +850,7 @@ impl<'source> LayerAdapter<'source> {
 
     /// Inspect ordered element templates when backed by an authored layer.
     #[must_use]
-    pub fn get_elements(&self) -> Option<&[crate::Element]> {
+    pub fn get_elements(&self) -> Option<Vec<crate::Element>> {
         self.layer.get_elements()
     }
 
@@ -774,6 +892,14 @@ impl<'source> LayerAdapter<'source> {
         selector: impl Into<crate::data::DataSelector>,
     ) -> crate::Result<NumericValues> {
         self.layer.numeric(selector)
+    }
+
+    /// Read a bound exact integer role column by selector.
+    pub fn integer(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> crate::Result<crate::data::IntegerValues> {
+        self.layer.integer(selector)
     }
 
     /// Read a bound category role column by selector.

@@ -1,6 +1,7 @@
 //! Immutable, validated opaque scale inputs. Backend stops are publication operands.
 
 use std::sync::Arc;
+mod physical;
 
 use crate::spec::CategoricalColorMap;
 use crate::{Error, Result};
@@ -9,7 +10,7 @@ use super::color_spaces::{
     cubehelix_at, hue_ring_palette, mix_opaque, ColorSpace, CubehelixOptions, DivergingHueOptions,
     GamutPolicy, HueDirection, PaletteHueOptions,
 };
-use super::named_colors::lookup_named_palette;
+use super::named_colors::{lookup_named_palette, NAMED_PALETTE_IDS};
 use super::normalization::{ColorExtremes, Normalization};
 use super::{Color, OpaqueColor};
 
@@ -109,9 +110,24 @@ impl QualitativePalette {
         Self::fixed(hue_ring_palette(n, options, true)?)
     }
 
-    /// Load a vetted built-in named qualitative palette (e.g. `"seaborn:deep"`, `"okabe_ito"`, `"tableau10"`).
+    /// Load a vetted built-in named qualitative palette.
+    ///
+    /// Accepted names (exact match; see [`Self::named_ids`]):
+    /// - `"seaborn:deep"` (10 colors)
+    /// - `"seaborn:muted"` (10 colors)
+    /// - `"seaborn:pastel"` (10 colors)
+    /// - `"seaborn:colorblind"` (10 colors)
+    /// - `"okabe_ito"` (8 colors, Okabe & Ito 2008 colorblind-safe palette)
+    /// - `"tableau10"` (10 colors)
     pub fn named(name: &str) -> Result<Self> {
         Self::fixed(lookup_named_palette(name)?)
+    }
+
+    /// The complete pinned catalog of built-in qualitative palette names
+    /// accepted by [`Self::named`].
+    #[must_use]
+    pub const fn named_ids() -> &'static [&'static str] {
+        NAMED_PALETTE_IDS
     }
 
     /// Sample `n >= 1` concrete opaque colors as a fixed palette using the palette's real capacity contract (`22`).
@@ -220,6 +236,18 @@ impl CategoricalColorScale {
     }
 }
 
+impl From<QualitativePalette> for CategoricalColorScale {
+    fn from(palette: QualitativePalette) -> Self {
+        Self::from_palette(palette)
+    }
+}
+
+impl From<CategoricalColorMap> for CategoricalColorScale {
+    fn from(map: CategoricalColorMap) -> Self {
+        Self::from_map(map)
+    }
+}
+
 /// An exact semantic gradient offset in zero through one and an opaque color.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorStop {
@@ -264,6 +292,35 @@ pub(crate) const HEATMAP_DIVERGING_STOPS: [ColorStop; 3] = [
     ColorStop::builtin(0.0, OpaqueColor::rgb(49, 130, 189)),
     ColorStop::builtin(0.5, OpaqueColor::rgb(247, 247, 247)),
     ColorStop::builtin(1.0, OpaqueColor::rgb(222, 45, 38)),
+];
+
+/// Consumer role for resolving an omitted continuous gradient against Theme defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContinuousColorRole {
+    Point,
+    Area,
+}
+
+// Native OKLab / ReduceChroma, θ = τi/16, L = .60 + .05 cos(θ - 2.3),
+// a = .115 cos(θ), b = .115 sin(θ). Repeat the first RGB8 stop at 1.
+pub(super) const CYCLIC_DEFAULT_STOPS: [ColorStop; 17] = [
+    ColorStop::builtin(0.0, OpaqueColor::rgb(172, 87, 116)),
+    ColorStop::builtin(1.0 / 16.0, OpaqueColor::rgb(182, 93, 91)),
+    ColorStop::builtin(2.0 / 16.0, OpaqueColor::rgb(185, 105, 67)),
+    ColorStop::builtin(3.0 / 16.0, OpaqueColor::rgb(180, 120, 47)),
+    ColorStop::builtin(4.0 / 16.0, OpaqueColor::rgb(166, 136, 41)),
+    ColorStop::builtin(5.0 / 16.0, OpaqueColor::rgb(144, 149, 58)),
+    ColorStop::builtin(6.0 / 16.0, OpaqueColor::rgb(112, 159, 85)),
+    ColorStop::builtin(7.0 / 16.0, OpaqueColor::rgb(71, 163, 114)),
+    ColorStop::builtin(8.0 / 16.0, OpaqueColor::rgb(0, 160, 141)),
+    ColorStop::builtin(9.0 / 16.0, OpaqueColor::rgb(0, 151, 160)),
+    ColorStop::builtin(10.0 / 16.0, OpaqueColor::rgb(0, 141, 178)),
+    ColorStop::builtin(11.0 / 16.0, OpaqueColor::rgb(58, 127, 186)),
+    ColorStop::builtin(12.0 / 16.0, OpaqueColor::rgb(91, 112, 185)),
+    ColorStop::builtin(13.0 / 16.0, OpaqueColor::rgb(117, 100, 175)),
+    ColorStop::builtin(14.0 / 16.0, OpaqueColor::rgb(139, 91, 159)),
+    ColorStop::builtin(15.0 / 16.0, OpaqueColor::rgb(157, 87, 139)),
+    ColorStop::builtin(1.0, OpaqueColor::rgb(172, 87, 116)),
 ];
 
 fn validate_stops(stops: &[ColorStop], diverging: bool) -> Result<()> {
@@ -813,6 +870,26 @@ impl SequentialGradient {
         )
     }
 
+    /// Read the declared stops as scalar consumers do when building their
+    /// effective ramp. The caller supplies a finite fraction in [0, 1].
+    pub(crate) fn source_stop_color(&self, fraction: f64) -> Result<OpaqueColor> {
+        let position = if self.cyclic && fraction >= 1.0 {
+            0.0
+        } else {
+            fraction
+        };
+        let upper = self.stops.partition_point(|stop| stop.offset() < position);
+        let lower = upper.saturating_sub(1);
+        eval_stops(
+            &self.stops[lower..=upper],
+            position,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            false,
+        )
+    }
+
     /// Sample `n >= 1` colors into a fixed [`QualitativePalette`] (`22`).
     /// Non-cyclic gradients include both endpoints (`n == 1` returns midpoint `0.5`);
     /// cyclic gradients sample half-open `[0, 1)` without repeating the endpoint.
@@ -1128,50 +1205,41 @@ impl DivergingGradient {
     }
 }
 
-/// Complete default qualitative, sequential and diverging mappings of one theme.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ColorScales {
-    qualitative: QualitativePalette,
-    sequential: SequentialGradient,
-    diverging: DivergingGradient,
-}
+super::component::sourced_component!(
+    /// Complete default qualitative, sequential and diverging mappings of one theme.
+    ColorScales, ScaleOrigins {
+        borrow qualitative: QualitativePalette => get_qualitative,
+        borrow sequential: SequentialGradient => get_sequential,
+        borrow diverging: DivergingGradient => get_diverging,
+    } validate |_value| {}
+);
 
 impl ColorScales {
-    /// Construct three complete validated default mappings.
-    pub fn new(
-        qualitative: QualitativePalette,
-        sequential: SequentialGradient,
-        diverging: DivergingGradient,
-    ) -> Result<Self> {
-        Ok(Self {
-            qualitative,
-            sequential,
-            diverging,
-        })
+    pub(crate) const fn sequential_is_explicit(&self) -> bool {
+        self.origins.sequential.is_none()
     }
-    /// Borrow the default categorical palette, independent of mark accents.
-    pub fn get_qualitative(&self) -> &QualitativePalette {
-        &self.qualitative
+    pub(crate) const fn diverging_is_explicit(&self) -> bool {
+        self.origins.diverging.is_none()
     }
-    /// Borrow the default sequential gradient.
-    pub fn get_sequential(&self) -> &SequentialGradient {
-        &self.sequential
+
+    pub(crate) fn resolved_sequential(
+        &self,
+        role: ContinuousColorRole,
+    ) -> Result<SequentialGradient> {
+        if self.sequential_is_explicit() || role == ContinuousColorRole::Area {
+            return Ok(self.sequential.clone());
+        }
+        super::ordered_color::default_point_sequential()
     }
-    /// Borrow the default diverging gradient.
-    pub fn get_diverging(&self) -> &DivergingGradient {
-        &self.diverging
-    }
-    /// Replace only the complete default categorical palette.
-    pub fn qualitative(self, value: QualitativePalette) -> Result<Self> {
-        Self::new(value, self.sequential, self.diverging)
-    }
-    /// Replace only the complete default sequential gradient.
-    pub fn sequential(self, value: SequentialGradient) -> Result<Self> {
-        Self::new(self.qualitative, value, self.diverging)
-    }
-    /// Replace only the complete default diverging gradient.
-    pub fn diverging(self, value: DivergingGradient) -> Result<Self> {
-        Self::new(self.qualitative, self.sequential, value)
+
+    pub(crate) fn resolved_diverging(
+        &self,
+        role: ContinuousColorRole,
+    ) -> Result<DivergingGradient> {
+        if self.diverging_is_explicit() || role == ContinuousColorRole::Area {
+            return Ok(self.diverging.clone());
+        }
+        super::ordered_color::default_point_diverging()
     }
 }
 
@@ -1186,6 +1254,7 @@ fn zero(value: f64) -> f64 {
 /// Finite exact color limits, including a constant domain.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorDomain {
+    unit: Option<crate::units::Unit>,
     minimum: f64,
     maximum: f64,
 }
@@ -1193,17 +1262,25 @@ impl Eq for ColorDomain {}
 
 impl ColorDomain {
     /// Construct finite minimum/maximum with maximum at least minimum; normalize zero.
-    pub fn exact(minimum: f64, maximum: f64) -> Result<Self> {
+    pub fn exact<B: Into<crate::coordinates::AxisBound>>(minimum: B, maximum: B) -> Result<Self> {
+        let (minimum, maximum, unit) = crate::scales::channels::physical_domain(minimum, maximum)?;
         if !minimum.is_finite() || !maximum.is_finite() || maximum < minimum {
             return Err(invalid(
                 "color domain must be finite and ascending, including a constant domain",
             ));
         }
         Ok(Self {
+            unit,
             minimum: zero(minimum),
             maximum: zero(maximum),
         })
     }
+    /// Physical reference of a domain constructed from quantities.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.unit.as_ref()
+    }
+
     /// Inspect the finite normalized minimum.
     pub fn minimum(&self) -> f64 {
         self.minimum
@@ -1215,6 +1292,140 @@ impl ColorDomain {
     pub(crate) fn as_pair(&self) -> (f64, f64) {
         (self.minimum(), self.maximum())
     }
+}
+
+/// How an automatic continuous-color domain is trained from active finite
+/// observations. A rule selects the candidate endpoints (the observed
+/// minimum/maximum, or unweighted Type-7 quantiles); optional fixed endpoints
+/// pin one or both actual bounds. Pinning both endpoints is equivalent to an
+/// exact color domain, and uses that same representation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorRange {
+    rule: ColorRangeRule,
+    lower: Option<f64>,
+    upper: Option<f64>,
+}
+impl Eq for ColorRange {}
+
+/// The automatic candidate-endpoint rule of a color range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum ColorRangeRule {
+    /// Minimum/maximum of the active finite observations.
+    Auto,
+    /// Unweighted Type-7 quantiles at q = 0.02 and q = 0.98.
+    Robust,
+    /// Unweighted Type-7 quantiles at custom probabilities.
+    Quantiles {
+        /// Lower probability, 0 <= lower < upper.
+        lower: f64,
+        /// Upper probability, lower < upper <= 1.
+        upper: f64,
+    },
+}
+
+impl Default for ColorRange {
+    fn default() -> Self {
+        Self::auto()
+    }
+}
+
+impl ColorRange {
+    /// Minimum/maximum over the active finite observations.
+    #[must_use]
+    pub fn auto() -> Self {
+        Self {
+            rule: ColorRangeRule::Auto,
+            lower: None,
+            upper: None,
+        }
+    }
+    /// Robust q = 0.02 / q = 0.98 unweighted Type-7 quantiles.
+    #[must_use]
+    pub fn robust() -> Self {
+        Self {
+            rule: ColorRangeRule::Robust,
+            lower: None,
+            upper: None,
+        }
+    }
+    /// Custom unweighted Type-7 quantiles with 0 <= lower < upper <= 1.
+    pub fn quantiles(lower: f64, upper: f64) -> Result<Self> {
+        if !lower.is_finite()
+            || !upper.is_finite()
+            || !(0.0..=1.0).contains(&lower)
+            || !(0.0..=1.0).contains(&upper)
+            || lower >= upper
+        {
+            return Err(invalid(
+                "color range quantiles require 0 <= lower < upper <= 1",
+            ));
+        }
+        Ok(Self {
+            rule: ColorRangeRule::Quantiles { lower, upper },
+            lower: None,
+            upper: None,
+        })
+    }
+    /// Pin the lower endpoint without moving it during automatic training.
+    pub fn lower(mut self, value: f64) -> Result<Self> {
+        if !value.is_finite() {
+            return Err(invalid("color range lower endpoint must be finite"));
+        }
+        if self.upper.is_some_and(|hi| hi < value) {
+            return Err(invalid("color range lower endpoint exceeds upper endpoint"));
+        }
+        self.lower = Some(zero(value));
+        Ok(self)
+    }
+    /// Pin the upper endpoint without moving it during automatic training.
+    pub fn upper(mut self, value: f64) -> Result<Self> {
+        if !value.is_finite() {
+            return Err(invalid("color range upper endpoint must be finite"));
+        }
+        if self.lower.is_some_and(|lo| lo > value) {
+            return Err(invalid(
+                "color range upper endpoint is below lower endpoint",
+            ));
+        }
+        self.upper = Some(zero(value));
+        Ok(self)
+    }
+    /// The automatic candidate-endpoint rule.
+    #[must_use]
+    pub const fn rule(&self) -> ColorRangeRule {
+        self.rule
+    }
+    /// The pinned lower endpoint, if any.
+    #[must_use]
+    pub const fn get_lower(&self) -> Option<f64> {
+        self.lower
+    }
+    /// The pinned upper endpoint, if any.
+    #[must_use]
+    pub const fn get_upper(&self) -> Option<f64> {
+        self.upper
+    }
+    /// The unweighted Type-7 probabilities this rule probes, if any.
+    #[must_use]
+    pub const fn quantile_probes(&self) -> Option<(f64, f64)> {
+        match self.rule {
+            ColorRangeRule::Auto => None,
+            ColorRangeRule::Robust => Some((0.02, 0.98)),
+            ColorRangeRule::Quantiles { lower, upper } => Some((lower, upper)),
+        }
+    }
+    /// Whether this is the default with no pinned endpoints.
+    #[must_use]
+    pub const fn is_auto(&self) -> bool {
+        matches!(self.rule, ColorRangeRule::Auto) && self.lower.is_none() && self.upper.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DomainPolicy {
+    Exact(ColorDomain),
+    Trained(ColorRange),
 }
 
 /// Closed kind of a complete continuous-color selection.
@@ -1257,13 +1468,23 @@ pub enum ContinuousScaleKind {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContinuousColorScale {
+    pub(crate) ticks: Option<Arc<ColorbarTicks>>,
+    pub(crate) reference: Option<crate::units::Unit>,
+    pub(crate) reference_relation: Option<crate::units::Equivalency>,
     selection: ContinuousSelection,
-    domain: Option<ColorDomain>,
+    domain: Option<Arc<DomainPolicy>>,
     normalization: Normalization,
     extremes: ColorExtremes,
     alpha_range: Option<(f64, f64)>,
+    resolved_default: Option<ContinuousColorRole>,
 }
 impl Eq for ContinuousColorScale {}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ColorbarTicks {
+    Positions(Vec<f64>),
+    Count(usize),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum ContinuousSelection {
@@ -1277,57 +1498,139 @@ enum ContinuousSelection {
 }
 impl Eq for ContinuousSelection {}
 
+impl From<SequentialGradient> for ContinuousColorScale {
+    fn from(gradient: SequentialGradient) -> Self {
+        Self::sequential(Some(gradient), None)
+            .expect("sequential scale with validated gradient and automatic domain is always valid")
+    }
+}
+
 impl ContinuousColorScale {
-    /// Select sequential mapping; None gradient/domain means owner default/automatic domain.
+    pub(super) fn inherit_domain(&mut self, source: &Self) {
+        self.domain.clone_from(&source.domain);
+    }
+    /// Set strictly increasing colorbar positions in the scale's reference unit.
+    /// This replaces any requested tick count. A binned bar accepts boundaries only.
+    pub fn tick_positions(mut self, values: impl IntoIterator<Item = f64>) -> Result<Self> {
+        let values = crate::data::source::collect_source(values.into_iter().map(Ok))?;
+        self.ticks = Some(crate::data::source::source_arc(ColorbarTicks::Positions(
+            values,
+        ))?);
+        self.validate_ticks()?;
+        Ok(self)
+    }
+    /// Request an exact count, evenly spaced in data units including both ends.
+    /// A singleton marks the domain midpoint. Binned scales use boundary positions.
+    pub fn tick_count(mut self, count: usize) -> Result<Self> {
+        if count == 0 || matches!(self.normalization, Normalization::Binned { .. }) {
+            return Err(invalid(
+                "a positive tick count requires an unbinned color scale",
+            ));
+        }
+        self.ticks = Some(crate::data::source::source_arc(ColorbarTicks::Count(
+            count,
+        ))?);
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
+        Ok(self)
+    }
+    /// Inspect the authored positions, before any display-unit conversion.
+    pub fn get_tick_positions(&self) -> Option<&[f64]> {
+        match self.ticks.as_deref() {
+            Some(ColorbarTicks::Positions(values)) => Some(values),
+            _ => None,
+        }
+    }
+    /// Inspect the authored exact tick count, if any.
+    pub fn get_tick_count(&self) -> Option<usize> {
+        match self.ticks.as_deref() {
+            Some(ColorbarTicks::Count(count)) => Some(*count),
+            _ => None,
+        }
+    }
+    /// Select sequential mapping.
+    ///
+    /// `gradient` accepts [`SequentialGradient`], `Some(SequentialGradient)`, or `None` (owner default).
+    /// `domain` accepts [`ColorDomain`], `Some(ColorDomain)`, or `None` (automatic from data).
     pub fn sequential(
-        gradient: Option<SequentialGradient>,
-        domain: Option<ColorDomain>,
+        gradient: impl Into<Option<SequentialGradient>>,
+        domain: impl Into<Option<ColorDomain>>,
     ) -> Result<Self> {
+        let gradient = gradient.into();
+        let domain = domain.into();
         Ok(Self {
+            ticks: None,
+            reference_relation: None,
+            reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Sequential(gradient),
-            domain,
+            domain: domain.map(DomainPolicy::Exact).map(Arc::new),
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         })
     }
     /// Select a finite center and optional complete gradient/domain containing that center.
+    ///
+    /// `gradient` accepts [`DivergingGradient`], `Some(DivergingGradient)`, or `None` (owner default).
+    /// `domain` accepts [`ColorDomain`], `Some(ColorDomain)`, or `None` (automatic from data).
     pub fn diverging(
         center: f64,
-        gradient: Option<DivergingGradient>,
-        domain: Option<ColorDomain>,
+        gradient: impl Into<Option<DivergingGradient>>,
+        domain: impl Into<Option<ColorDomain>>,
     ) -> Result<Self> {
+        let gradient = gradient.into();
+        let domain = domain.into();
         let value = Self {
+            ticks: None,
+            reference_relation: None,
+            reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Diverging {
                 center: zero(center),
                 gradient,
             },
-            domain,
+            domain: domain.map(DomainPolicy::Exact).map(Arc::new),
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         };
         value.validate()?;
         Ok(value)
     }
     /// Select a periodic cyclic mapping wrapping modulo `period > 0` from `start` (`22`).
-    pub fn cyclic(start: f64, period: f64, gradient: Option<SequentialGradient>) -> Result<Self> {
+    ///
+    /// `gradient` accepts [`SequentialGradient`], `Some(SequentialGradient)`, or `None` (default cyclic ramp).
+    pub fn cyclic(
+        start: f64,
+        period: f64,
+        gradient: impl Into<Option<SequentialGradient>>,
+    ) -> Result<Self> {
         let norm = Normalization::cyclic(start, period)?;
         let domain = Some(ColorDomain::exact(start, start + period)?);
-        let grad = gradient.map(|g| g.with_cyclic(true));
+        let grad = gradient.into().map(|g| g.with_cyclic(true));
         Ok(Self {
+            ticks: None,
+            reference_relation: None,
+            reference: None,
             selection: ContinuousSelection::Cyclic(grad),
-            domain,
+            domain: domain.map(DomainPolicy::Exact).map(Arc::new),
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         })
     }
     /// Select a discrete boundary-binned mapping (`BoundaryNorm`, `22`).
+    ///
+    /// `boundaries` accepts any iterator of strictly increasing `f64` values (e.g. an array or `Vec<f64>`).
+    /// `gradient` accepts [`SequentialGradient`], `Some(SequentialGradient)`, or `None` (owner default).
     pub fn binned(
         boundaries: impl IntoIterator<Item = f64>,
         right_closed: bool,
-        gradient: Option<SequentialGradient>,
+        gradient: impl Into<Option<SequentialGradient>>,
     ) -> Result<Self> {
         let norm = Normalization::binned(boundaries, right_closed)?;
         let (lo, hi) = match &norm {
@@ -1337,27 +1640,70 @@ impl ContinuousColorScale {
             _ => unreachable!(),
         };
         Ok(Self {
-            selection: ContinuousSelection::Binned(gradient),
-            domain: Some(ColorDomain::exact(lo, hi)?),
+            ticks: None,
+            reference_relation: None,
+            reference: None,
+            selection: ContinuousSelection::Binned(gradient.into()),
+            domain: Some(Arc::new(DomainPolicy::Exact(ColorDomain::exact(lo, hi)?))),
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         })
     }
+    // A tick edit does not change the domain or normalization. In particular,
+    // it must not re-enter a user normalization callback during configuration.
+    fn validate_ticks(&self) -> Result<()> {
+        if self.get_tick_count().is_some()
+            && matches!(self.normalization, Normalization::Binned { .. })
+        {
+            return Err(invalid(
+                "binned colorbars require boundary positions instead of a count",
+            ));
+        }
+        if let Some(positions) = self.get_tick_positions() {
+            if positions.is_empty() || positions.windows(2).any(|p| p[0] >= p[1]) {
+                return Err(invalid(
+                    "colorbar positions must be nonempty and strictly increasing",
+                ));
+            }
+            for &value in positions {
+                crate::operation::check()?;
+                if !value.is_finite()
+                    || self
+                        .get_domain()
+                        .is_some_and(|d| value < d.minimum || value > d.maximum)
+                {
+                    return Err(invalid(
+                        "colorbar position must be finite and inside the color domain",
+                    ));
+                }
+                if let Normalization::Binned { boundaries, .. } = &self.normalization {
+                    if boundaries
+                        .binary_search_by(|v| v.partial_cmp(&value).expect("finite boundary"))
+                        .is_err()
+                    {
+                        return Err(invalid("binned colorbar positions must be boundaries"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<()> {
+        self.validate_ticks()?;
         if let Some(center) = self.get_center() {
             if !center.is_finite()
-                || self
-                    .domain
-                    .as_ref()
-                    .is_some_and(|domain| center < domain.minimum || center > domain.maximum)
+                || self.get_color_range().lower.is_some_and(|v| v > center)
+                || self.get_color_range().upper.is_some_and(|v| v < center)
             {
                 return Err(invalid(
                     "diverging center must be finite and the exact domain must contain center",
                 ));
             }
         }
-        if let Some(domain) = &self.domain {
+        if let Some(domain) = self.get_domain() {
             self.normalization.validate_domain(domain.as_pair())?;
         }
         if let Some((a0, a1)) = self.alpha_range {
@@ -1382,9 +1728,51 @@ impl ContinuousColorScale {
             _ => None,
         }
     }
+    pub(crate) const fn resolved_default_role(&self) -> Option<ContinuousColorRole> {
+        self.resolved_default
+    }
     /// Borrow the optional exact domain; None means automatic from active finite values.
     pub fn get_domain(&self) -> Option<&ColorDomain> {
-        self.domain.as_ref()
+        match self.domain.as_deref() {
+            Some(DomainPolicy::Exact(domain)) => Some(domain),
+            _ => None,
+        }
+    }
+    /// Replace the domain policy while preserving the color mapping. Two
+    /// fixed endpoints set an exact domain; a single endpoint pins that side.
+    pub fn color_range(mut self, range: ColorRange) -> Result<Self> {
+        if matches!(
+            self.kind(),
+            ContinuousScaleKind::Cyclic | ContinuousScaleKind::Binned
+        ) {
+            return Err(invalid(
+                "cyclic and binned scales determine their own color domain",
+            ));
+        }
+        if let (Some(lo), Some(hi)) = (range.lower, range.upper) {
+            return self.domain(ColorDomain::exact(lo, hi)?);
+        }
+        self.domain = (!range.is_auto()).then(|| Arc::new(DomainPolicy::Trained(range)));
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Inspect the declared policy, including fixed bounds of an exact domain.
+    #[must_use]
+    pub fn get_color_range(&self) -> ColorRange {
+        match self.domain.as_deref() {
+            None => ColorRange::auto(),
+            Some(DomainPolicy::Trained(range)) => *range,
+            Some(DomainPolicy::Exact(domain)) => ColorRange {
+                lower: Some(domain.minimum()),
+                upper: Some(domain.maximum()),
+                ..ColorRange::auto()
+            },
+        }
     }
     /// Borrow a supplied sequential/cyclic/binned gradient, if applicable.
     pub fn get_sequential_gradient(&self) -> Option<&SequentialGradient> {
@@ -1437,8 +1825,25 @@ impl ContinuousColorScale {
             || self.extremes.missing.is_some_and(|c| c.get_alpha() < 1.0)
     }
     /// Replace the optional exact domain, preserving kind, center containment, and normalization.
-    pub fn domain(mut self, domain: Option<ColorDomain>) -> Result<Self> {
-        self.domain = domain;
+    ///
+    /// Accepts [`ColorDomain`], `Some(ColorDomain)`, or `None` (automatic from data).
+    pub fn domain(mut self, domain: impl Into<Option<ColorDomain>>) -> Result<Self> {
+        let domain = domain.into();
+        if let Some(unit) = domain.as_ref().and_then(ColorDomain::get_unit) {
+            if let Some(existing) = &self.reference {
+                if !existing.same_representation(unit) {
+                    return Err(invalid(
+                        "color domain and scale parameters use different references",
+                    ));
+                }
+            }
+            self.reference = Some(unit.clone());
+        }
+        self.domain = domain.map(DomainPolicy::Exact).map(Arc::new);
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -1447,7 +1852,72 @@ impl ContinuousColorScale {
     pub(crate) fn without_domain(&self) -> Self {
         let mut cloned = self.clone();
         cloned.domain = None;
+        cloned.reference = None;
+        cloned.reference_relation = None;
         cloned
+    }
+
+    /// Install the common definition after graph compatibility was checked,
+    /// retaining this member's declared scientific domain and unit reference.
+    pub(crate) fn use_mapping(&mut self, common: &Self) {
+        self.selection.clone_from(&common.selection);
+        self.resolved_default = common.resolved_default;
+    }
+
+    /// Replace only the gradient of a validated ordered mapping. The candidate
+    /// is already a valid gradient; the scientific normalization and domain
+    /// were checked before selection and must not be revalidated by the edit.
+    pub(crate) fn with_ordered_gradient(mut self, gradient: SequentialGradient) -> Self {
+        let (ContinuousSelection::Sequential(slot) | ContinuousSelection::Binned(slot)) =
+            &mut self.selection
+        else {
+            unreachable!("ordered selection only admits sequential and binned mappings")
+        };
+        *slot = Some(gradient);
+        self
+    }
+
+    /// Replace only the gradient of a validated diverging mapping, preserving
+    /// its center, domain, and normalization without re-entering callbacks.
+    pub(crate) fn with_diverging_gradient(mut self, gradient: DivergingGradient) -> Self {
+        let ContinuousSelection::Diverging { gradient: slot, .. } = &mut self.selection else {
+            unreachable!("diverging selection requires a diverging mapping")
+        };
+        *slot = Some(gradient);
+        self
+    }
+
+    pub(crate) fn without_resolved_default(&self) -> Self {
+        let mut cloned = self.clone();
+        cloned.resolved_default = None;
+        cloned
+    }
+
+    pub(crate) fn with_resolved_default(mut self, role: Option<ContinuousColorRole>) -> Self {
+        self.resolved_default = role;
+        self
+    }
+
+    pub(crate) fn compatible_mapping_declarations(&self, other: &Self) -> bool {
+        self.same_non_gradient_definition(other)
+            && (!self.has_gradient() || !other.has_gradient() || self.selection == other.selection)
+    }
+
+    pub(crate) fn same_builtin_default_definition(&self, other: &Self) -> bool {
+        self.resolved_default.is_some()
+            && other.resolved_default.is_some()
+            && self.resolved_default != other.resolved_default
+            && self.same_non_gradient_definition(other)
+            && self.gradient_options() == other.gradient_options()
+    }
+
+    fn same_non_gradient_definition(&self, other: &Self) -> bool {
+        self.kind() == other.kind()
+            && self.ticks == other.ticks
+            && self.get_center().map(f64::to_bits) == other.get_center().map(f64::to_bits)
+            && self.normalization == other.normalization
+            && self.extremes == other.extremes
+            && self.alpha_range == other.alpha_range
     }
 
     /// Clone the resolved selection without retaining user normalization callbacks.
@@ -1467,8 +1937,67 @@ impl ContinuousColorScale {
         self.validate()?;
         Ok(self)
     }
+    /// Install generated component stops without re-validating the scalar
+    /// domain (which may evaluate an authored normalization).
+    pub(crate) fn with_component_stops(
+        mut self,
+        stops: impl IntoIterator<Item = ColorStop>,
+    ) -> Result<Self> {
+        let cyclic = self.kind() == ContinuousScaleKind::Cyclic;
+        match &mut self.selection {
+            ContinuousSelection::Diverging { gradient, .. } => {
+                *gradient = Some(DivergingGradient::with_options(
+                    stops,
+                    ColorSpace::Srgb,
+                    HueDirection::Shorter,
+                    GamutPolicy::ClipRgb,
+                )?);
+            }
+            ContinuousSelection::Sequential(gradient)
+            | ContinuousSelection::Binned(gradient)
+            | ContinuousSelection::Cyclic(gradient) => {
+                *gradient = Some(SequentialGradient::with_options(
+                    stops,
+                    ColorSpace::Srgb,
+                    HueDirection::Shorter,
+                    GamutPolicy::ClipRgb,
+                    cyclic,
+                )?);
+            }
+        }
+        Ok(self)
+    }
+
+    /// Materialize only the authored Theme fallback for mounted compatibility
+    /// checks. No color or normalization evaluation takes place here.
+    pub(crate) fn apply_component_theme_lock(&mut self, owner: &ColorScales) {
+        match &mut self.selection {
+            ContinuousSelection::Diverging { gradient, .. } => {
+                if gradient.is_none() && owner.diverging_is_explicit() {
+                    *gradient = Some(owner.get_diverging().clone());
+                }
+            }
+            ContinuousSelection::Sequential(gradient) | ContinuousSelection::Binned(gradient) => {
+                if gradient.is_none() && owner.sequential_is_explicit() {
+                    *gradient = Some(owner.get_sequential().clone());
+                }
+            }
+            ContinuousSelection::Cyclic(gradient) => {
+                if gradient.is_none() && owner.sequential_is_explicit() {
+                    *gradient = Some(owner.get_sequential().clone().with_cyclic(true));
+                }
+            }
+        }
+    }
+
     /// Replace the optional sequential gradient; reject a diverging selection.
-    pub fn sequential_gradient(mut self, value: Option<SequentialGradient>) -> Result<Self> {
+    ///
+    /// Accepts [`SequentialGradient`], `Some(SequentialGradient)`, or `None` (owner default).
+    pub fn sequential_gradient(
+        mut self,
+        value: impl Into<Option<SequentialGradient>>,
+    ) -> Result<Self> {
+        let value = value.into();
         match &mut self.selection {
             ContinuousSelection::Sequential(gradient) | ContinuousSelection::Binned(gradient) => {
                 *gradient = value;
@@ -1484,19 +2013,29 @@ impl ContinuousColorScale {
         Ok(self)
     }
     /// Replace the optional diverging gradient; reject a non-diverging selection.
-    pub fn diverging_gradient(mut self, value: Option<DivergingGradient>) -> Result<Self> {
+    ///
+    /// Accepts [`DivergingGradient`], `Some(DivergingGradient)`, or `None` (owner default).
+    pub fn diverging_gradient(
+        mut self,
+        value: impl Into<Option<DivergingGradient>>,
+    ) -> Result<Self> {
         let ContinuousSelection::Diverging { gradient, .. } = &mut self.selection else {
             return Err(invalid(
                 "non-diverging scale cannot take a diverging gradient",
             ));
         };
-        *gradient = value;
+        *gradient = value.into();
         self.validate()?;
         Ok(self)
     }
     /// Replace the scalar normalization (`22`).
     pub fn normalization(mut self, norm: Normalization) -> Result<Self> {
+        norm.validate_log_parameters()?;
         self.normalization = norm;
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -1508,8 +2047,10 @@ impl ContinuousColorScale {
     }
     /// Set an optional RGBA alpha ramp `(alpha_at_0, alpha_at_1)` (used for full-paint
     /// consumers and `ComponentColorScale::combine` alpha products, `22a`).
-    pub fn alpha_range(mut self, range: Option<(f64, f64)>) -> Result<Self> {
-        if let Some((a0, a1)) = range {
+    ///
+    /// Accepts `(f64, f64)`, `Some((f64, f64))`, or `None` (opaque).
+    pub fn alpha_range(mut self, range: impl Into<Option<(f64, f64)>>) -> Result<Self> {
+        if let Some((a0, a1)) = range.into() {
             let v0 = crate::alpha::validated_alpha(a0)?;
             let v1 = crate::alpha::validated_alpha(a1)?;
             self.alpha_range = Some((v0, v1));
@@ -1524,7 +2065,7 @@ impl ContinuousColorScale {
     }
     /// Direct lookup when both an explicit gradient and an explicit domain are attached.
     pub fn map_value(&self, value: Option<f64>) -> Result<Color> {
-        let Some(dom) = self.domain.as_ref() else {
+        let Some(dom) = self.get_domain() else {
             return Err(invalid(
                 "ContinuousColorScale::map_value requires an explicit domain",
             ));

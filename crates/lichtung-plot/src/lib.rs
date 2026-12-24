@@ -128,6 +128,7 @@ pub mod stats;
 pub mod text;
 /// Complete theme components and immutable theme construction.
 pub mod theme;
+pub mod units;
 mod values;
 
 /// Coordinate axes, positions, domains and tick policies.
@@ -155,6 +156,7 @@ pub use canvas::{
     CanvasPlacementAnchor, CanvasPlacementDeclaration, FreePanelReplacement,
     IntoFreePanelReplacement,
 };
+pub use data::{CellValueData, CellValues};
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;
@@ -165,4 +167,4 @@ pub use text::{
 };
 pub use theme::paint::Color;
 pub use theme::value::Theme;
-pub use values::{BooleanValues, CategoryValues, NumericValues};
+pub use values::{AnnotationValues, BooleanValues, CategoryValues, NumericValues};

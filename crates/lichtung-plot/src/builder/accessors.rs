@@ -4,9 +4,9 @@ use crate::Error;
 
 use super::{Plot, PlotDescription};
 use crate::data::{
-    DataColumn, BAR_INTERVAL_LOWER, BAR_INTERVAL_UPPER, BAR_UNITS, COLOR, DUMBBELL_RIGHT,
-    FACET_COLUMN, FACET_ROW, FACET_WRAP, GROUP, HIGHLIGHT_CELLS, HUE, INTERVAL_LOWER,
-    INTERVAL_UPPER, SERIES, X, Y,
+    DataColumn, ANNOTATION_VALUES, BAR_INTERVAL_LOWER, BAR_INTERVAL_UPPER, BAR_UNITS, COLOR,
+    DISPLAY_MASK, DUMBBELL_RIGHT, FACET_COLUMN, FACET_ROW, FACET_WRAP, GROUP, HIGHLIGHT_CELLS, HUE,
+    INTERVAL_LOWER, INTERVAL_UPPER, SERIES, X, Y,
 };
 use crate::input::{AxisValues, PlotInput};
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
@@ -21,8 +21,116 @@ use crate::spec::{
 };
 use crate::{
     plots::{HistogramGeometry, RaincloudGeometry},
+    stats::{Bandwidth, Kernel},
     NumericFormat,
 };
+
+fn temporal_axis_value(
+    value: &crate::coordinates::AxisValue,
+) -> Option<(
+    crate::coordinates::time::TemporalKind,
+    i128,
+    Option<&crate::data::TimeZone>,
+)> {
+    use crate::coordinates::AxisValue;
+    match value {
+        AxisValue::Date(value) => Some((
+            crate::coordinates::time::TemporalKind::Date,
+            i128::from(value.days_since_epoch()),
+            None,
+        )),
+        AxisValue::Instant(value) => Some((
+            crate::coordinates::time::TemporalKind::Instant,
+            value.unix_ns(),
+            value.zone(),
+        )),
+        AxisValue::Duration(value) => Some((
+            crate::coordinates::time::TemporalKind::Duration,
+            value.nanoseconds(),
+            None,
+        )),
+        AxisValue::Numeric(_) => None,
+    }
+}
+
+fn temporal_axis_value_at(
+    values: &AxisValues,
+    index: usize,
+) -> Option<(
+    crate::coordinates::time::TemporalKind,
+    i128,
+    Option<&crate::data::TimeZone>,
+)> {
+    match values {
+        AxisValues::Date(dates) => dates.get(index).flatten().map(|day| {
+            (
+                crate::coordinates::time::TemporalKind::Date,
+                i128::from(day.days_since_epoch()),
+                None,
+            )
+        }),
+        AxisValues::Instant(times) => times.get(index).flatten().map(|instant| {
+            (
+                crate::coordinates::time::TemporalKind::Instant,
+                instant.unix_ns(),
+                instant.zone(),
+            )
+        }),
+        AxisValues::Duration(durations) => durations.get(index).flatten().map(|duration| {
+            (
+                crate::coordinates::time::TemporalKind::Duration,
+                duration.nanoseconds(),
+                None,
+            )
+        }),
+        AxisValues::Numeric(_) | AxisValues::Category(_) | AxisValues::Keys(_) => None,
+    }
+}
+
+fn bar_baseline_temporal_kind(
+    baseline: &crate::plots::Baseline,
+) -> Option<crate::coordinates::time::TemporalKind> {
+    if let Some(value) = baseline.get_constant() {
+        return temporal_axis_value(value).map(|(kind, _, _)| kind);
+    }
+    baseline.get_values().and_then(|values| match values {
+        crate::data::QuantityValues::Scalar(value) => {
+            temporal_axis_value(value).map(|(kind, _, _)| kind)
+        }
+        crate::data::QuantityValues::Vector(values) => values.temporal_kind(),
+        crate::data::QuantityValues::Keyed(cells) => match cells.values() {
+            crate::data::CellValueData::Axis(AxisValues::Date(_)) => {
+                Some(crate::coordinates::time::TemporalKind::Date)
+            }
+            crate::data::CellValueData::Axis(AxisValues::Instant(_)) => {
+                Some(crate::coordinates::time::TemporalKind::Instant)
+            }
+            crate::data::CellValueData::Axis(AxisValues::Duration(_))
+            | crate::data::CellValueData::Duration(_) => {
+                Some(crate::coordinates::time::TemporalKind::Duration)
+            }
+            _ => None,
+        },
+        crate::data::QuantityValues::Matrix(_) => None,
+    })
+}
+
+fn bar_value_column(input: &BarInput) -> Option<DataColumn<'_>> {
+    if let Some(values) = input.numeric_values() {
+        return Some(DataColumn::Numeric(values));
+    }
+    let values = input
+        .heights_values()
+        .or_else(|| input.spans_values().map(|(_, end)| end))?;
+    match values {
+        AxisValues::Numeric(values) => Some(DataColumn::Numeric(values)),
+        AxisValues::Category(values) => Some(DataColumn::Category(values)),
+        AxisValues::Date(values) => Some(DataColumn::Date(values)),
+        AxisValues::Instant(values) => Some(DataColumn::Instant(values)),
+        AxisValues::Duration(values) => Some(DataColumn::Duration(values)),
+        AxisValues::Keys(_) => None,
+    }
+}
 
 impl PlotInput {
     /// Only a complete pair of generated axes establishes a grid. Ordinary
@@ -75,6 +183,83 @@ impl PlotInput {
         (values.get_source().generation() == Some(BindingGeneration::WideExpansion))
             .then_some((role, values))
     }
+}
+
+fn compose_color_text(
+    source: Option<String>,
+    unit: Option<&crate::units::Unit>,
+) -> Result<Option<crate::Text>, Error> {
+    let source = source.filter(|source| !source.is_empty());
+    match (source, unit) {
+        (Some(source), Some(unit)) => unit.display_title(&source).map(Some),
+        (Some(source), None) => Ok(Some(crate::Text::new(source))),
+        (None, Some(unit)) => unit.display_text("", "").map(Some),
+        (None, None) => Ok(None),
+    }
+}
+
+fn compose_color_title(
+    labels: &crate::formatting::Labels,
+    source: Option<&str>,
+    unit: Option<&crate::units::Unit>,
+) -> Result<Option<crate::Text>, Error> {
+    let source = match source.filter(|source| !source.is_empty()) {
+        Some(raw) => {
+            let resolved = labels.resolve_color_source(raw)?;
+            (!resolved.is_empty()).then_some(resolved)
+        }
+        None => None,
+    };
+    compose_color_text(source, unit)
+}
+
+fn omitted_color_title(configured: &crate::Text) -> Result<crate::Text, Error> {
+    let text = configured.try_copy_with_source(String::new())?;
+    let layout = text
+        .get_layout()
+        .cloned()
+        .unwrap_or_else(crate::text::TextLayout::default)
+        .visibility(crate::text::TextVisibility::hidden());
+    Ok(text.layout(layout))
+}
+
+fn component_color_titles(
+    configured: &crate::Text,
+    labels: &crate::formatting::Labels,
+    values: &[crate::NumericValues],
+    scale: &crate::scales::ComponentColorScale,
+) -> Result<Vec<crate::Text>, Error> {
+    let mut titles = Vec::new();
+    titles.try_reserve_exact(scale.arity()).map_err(|error| {
+        Error::Render(format!("component color titles allocation: {error}").into())
+    })?;
+    for index in 0..scale.arity() {
+        let value = values.get(index).ok_or_else(|| {
+            Error::Render("component color title is missing a scale component".into())
+        })?;
+        let unit = value.get_unit();
+        let base = scale
+            .get_labels()
+            .get(index)
+            .and_then(Option::as_deref)
+            .filter(|label| !label.is_empty());
+        let automatic = match base {
+            Some(base) => compose_color_text(Some(base.to_owned()), unit)?,
+            None => compose_color_title(labels, Some(value.raw_name()), unit)?,
+        };
+        titles.push(match automatic {
+            Some(text) => configured.resolve_generated(text)?,
+            None => omitted_color_title(configured)?,
+        });
+    }
+    Ok(titles)
+}
+
+enum BarBaselineDomain<'a> {
+    Constant(crate::coordinates::AxisValue),
+    Values(&'a AxisValues),
+    Keyed(&'a crate::CellValues),
+    None,
 }
 
 impl PlotDescription {
@@ -161,6 +346,9 @@ impl PlotDescription {
             } | PlotInput::Scatter {
                 y: AxisValues::Keys(_),
                 ..
+            } | PlotInput::Step {
+                x: AxisValues::Keys(_),
+                ..
             } | PlotInput::LinePath {
                 x: AxisValues::Keys(_),
                 ..
@@ -171,11 +359,71 @@ impl PlotDescription {
         )
     }
 
+    /// Group position axis in producer order. Category and raw-key variables
+    /// retain a categorical domain regardless of the declared setting.
+    pub(crate) fn native_positions(&self) -> Option<(&AxisValues, usize)> {
+        let (positions, mut logical) = self.input_ref().positions()?;
+        if self.kind == PlotKind::Violin
+            && self.payload.violin.orientation == crate::coordinates::Orientation::Horizontal
+        {
+            logical = 1;
+        }
+        (self.payload.native_scale
+            && !matches!(
+                positions.values(),
+                AxisValues::Category(_) | AxisValues::Keys(_)
+            ))
+        .then_some((positions.values(), logical))
+    }
+
+    pub(crate) fn violin_spec(&self) -> &crate::spec::ViolinSpec {
+        &self.payload.violin
+    }
+
+    pub(crate) fn violin_orientation(&self) -> crate::coordinates::Orientation {
+        self.payload.violin.orientation
+    }
+
+    pub(crate) fn violin_curves_input(&self) -> Option<&crate::plots::DensityProfiles> {
+        match self.payload.input.as_ref() {
+            PlotInput::ViolinCurves { profiles, .. } => Some(profiles),
+            _ => None,
+        }
+    }
+
     pub(crate) fn temporal_axis_values(&self, x: bool) -> Option<&AxisValues> {
+        if let Some((axis, side)) = self.native_positions() {
+            if x == (side == 0) && axis.temporal_kind().is_some() {
+                return Some(axis);
+            }
+        }
+        if let PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } =
+            self.payload.input.as_ref()
+        {
+            let value_side = usize::from(!matches!(
+                self.kind(),
+                PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
+            ));
+            if x == (value_side == 0) {
+                if let Some(values) = input.temporal_axis_values() {
+                    return Some(values);
+                }
+            }
+        }
         let axis = match (self.payload.input.as_ref(), x) {
+            (PlotInput::Stackplot(input), true) => &input.x,
+            (PlotInput::Stairs { edges, .. }, is_x)
+                if is_x
+                    == (self.payload.stairs_orientation
+                        == crate::coordinates::Orientation::Vertical) =>
+            {
+                edges
+            }
             (
                 PlotInput::Scatter { x, .. }
                 | PlotInput::Line { x, .. }
+                | PlotInput::Step { x, .. }
+                | PlotInput::SummaryLine { x, .. }
                 | PlotInput::Trajectory { x, .. }
                 | PlotInput::LinePath { x, .. },
                 true,
@@ -187,6 +435,22 @@ impl PlotDescription {
                 | PlotInput::LinePath { y, .. },
                 false,
             ) => y,
+            (
+                PlotInput::Stem {
+                    position,
+                    orientation: crate::coordinates::Orientation::Vertical,
+                    ..
+                },
+                true,
+            )
+            | (
+                PlotInput::Stem {
+                    position,
+                    orientation: crate::coordinates::Orientation::Horizontal,
+                    ..
+                },
+                false,
+            ) => position,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -196,6 +460,9 @@ impl PlotDescription {
         &self,
         x: bool,
     ) -> Option<crate::coordinates::time::TemporalKind> {
+        if let Some(kind) = self.bar_temporal_kind(x) {
+            return Some(kind);
+        }
         if let Some(kind) = self
             .temporal_axis_values(x)
             .and_then(AxisValues::temporal_kind)
@@ -228,6 +495,14 @@ impl PlotDescription {
                 match &entry.content {
                     crate::builder::AddedLayerContent::Authored(layer) => {
                         let mut found = None;
+                        if layer.stat.is_some() {
+                            if let Some(crate::elements::overlay::AxisDomainKind::Temporal(k)) =
+                                layer.stat_axis_kind(x, &target_axis)
+                            {
+                                return Some(k);
+                            }
+                            continue;
+                        }
                         let _ = layer.visit_axis_values(x, &target_axis, |col, _| {
                             if found.is_none() {
                                 found = col.temporal_kind();
@@ -258,6 +533,267 @@ impl PlotDescription {
             }
         }
         None
+    }
+
+    fn bar_value_side(&self) -> Option<usize> {
+        matches!(self.kind(), PlotKind::Bar | PlotKind::HorizontalBar).then(|| {
+            usize::from(!matches!(
+                self.kind(),
+                PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
+            ))
+        })
+    }
+
+    fn bar_temporal_kind(&self, x: bool) -> Option<crate::coordinates::time::TemporalKind> {
+        let value_side = self.bar_value_side()?;
+        if x != (value_side == 0) {
+            return None;
+        }
+        let input = self.bar_input()?;
+        match &input.source {
+            crate::spec::BarSource::Spans { start, end, .. } => {
+                start.temporal_kind().or_else(|| end.temporal_kind())
+            }
+            crate::spec::BarSource::Heights { values, .. } => {
+                if let Some(kind) = self
+                    .bar_baseline_spec()
+                    .and_then(bar_baseline_temporal_kind)
+                {
+                    return Some(kind);
+                }
+                values.temporal_kind()
+            }
+            _ => None,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::type_complexity,
+        reason = "temporal bar domain discovery handles constant, vector, keyed and missing baselines in one pass"
+    )]
+    pub(crate) fn observe_bar_temporal_domain(
+        &self,
+        side: usize,
+        selected: Option<&[usize]>,
+        collector: &mut crate::coordinates::time::TemporalDomainCollector,
+        axis_name: &str,
+    ) -> crate::Result<bool> {
+        use crate::coordinates::time::TemporalKind;
+        let Some(value_side) = self.bar_value_side() else {
+            return Ok(false);
+        };
+        if side != value_side {
+            return Ok(false);
+        }
+        let Some(input) = self.bar_input() else {
+            return Ok(false);
+        };
+        match &input.source {
+            crate::spec::BarSource::Spans { start, end, .. } => {
+                let a = collector.observe_axis_values(start, selected, None, true, axis_name)?;
+                let b = collector.observe_axis_values(end, selected, None, true, axis_name)?;
+                Ok(a || b)
+            }
+            crate::spec::BarSource::Heights { values, .. } => {
+                let AxisValues::Duration(durations) = values else {
+                    if self.bar_temporal_kind(side == 0).is_some() {
+                        return Err(Error::Data(
+                            "bar heights on a time value axis require exact duration deltas".into(),
+                        ));
+                    }
+                    return Ok(false);
+                };
+                collector.duration_unit.get_or_insert(durations.unit());
+                let baseline = self.bar_baseline_spec();
+                let domain = match baseline.and_then(|baseline| {
+                    if let Some(value) = baseline.get_constant() {
+                        return Some(BarBaselineDomain::Constant(value.clone()));
+                    }
+                    baseline.get_values().map(|values| match values {
+                        crate::data::QuantityValues::Scalar(value) => {
+                            BarBaselineDomain::Constant(value.clone())
+                        }
+                        crate::data::QuantityValues::Vector(values) => {
+                            BarBaselineDomain::Values(values)
+                        }
+                        crate::data::QuantityValues::Keyed(cells) => {
+                            BarBaselineDomain::Keyed(cells)
+                        }
+                        crate::data::QuantityValues::Matrix(_) => BarBaselineDomain::None,
+                    })
+                }) {
+                    Some(domain) => domain,
+                    None => BarBaselineDomain::None,
+                };
+                let mut observe = |kind: TemporalKind,
+                                   raw: i128,
+                                   zone: Option<&crate::data::TimeZone>|
+                 -> crate::Result<()> {
+                    collector.observe_exact(kind, raw, zone, axis_name)
+                };
+                let day_ns: i128 = 86_400_000_000_000;
+                let add_height = |kind: TemporalKind,
+                                  baseline_raw: i128,
+                                  height_ns: i128,
+                                  observe: &mut dyn FnMut(
+                    TemporalKind,
+                    i128,
+                    Option<&crate::data::TimeZone>,
+                ) -> crate::Result<()>|
+                 -> crate::Result<()> {
+                    match kind {
+                        TemporalKind::Instant | TemporalKind::Duration => {
+                            let end = baseline_raw.checked_add(height_ns).ok_or_else(|| {
+                                Error::Data(
+                                    "bar temporal height endpoint overflows exact range".into(),
+                                )
+                            })?;
+                            observe(kind, end, None)
+                        }
+                        TemporalKind::Date => {
+                            if height_ns % day_ns == 0 {
+                                let days = height_ns / day_ns;
+                                let end = baseline_raw.checked_add(days).ok_or_else(|| {
+                                    Error::Data(
+                                        "bar date height endpoint overflows exact days".into(),
+                                    )
+                                })?;
+                                observe(kind, end, None)
+                            } else {
+                                let floor = height_ns.div_euclid(day_ns);
+                                let ceil = floor + i128::from(height_ns.rem_euclid(day_ns) != 0);
+                                observe(kind, baseline_raw + floor, None)?;
+                                observe(kind, baseline_raw + ceil, None)
+                            }
+                        }
+                    }
+                };
+                let rows: Vec<usize> = match selected {
+                    Some(slots) => slots.to_vec(),
+                    None => (0..durations.len()).collect(),
+                };
+                match domain {
+                    BarBaselineDomain::Constant(value) => {
+                        let (kind, base_raw, zone) =
+                            temporal_axis_value(&value).ok_or_else(|| {
+                                Error::Data(
+                                    "bar heights on a time value axis require a temporal baseline"
+                                        .into(),
+                                )
+                            })?;
+                        observe(kind, base_raw, zone)?;
+                        for index in rows {
+                            let Some(height) = durations.get(index).flatten() else {
+                                continue;
+                            };
+                            add_height(kind, base_raw, height.nanoseconds(), &mut observe)?;
+                        }
+                        Ok(true)
+                    }
+                    BarBaselineDomain::Values(values) => {
+                        let Some(kind) = values.temporal_kind() else {
+                            return Err(Error::Data(
+                                "bar heights on a time value axis require a temporal baseline"
+                                    .into(),
+                            ));
+                        };
+                        if values.len() != durations.len() {
+                            return Err(Error::Data(
+                                "bar temporal baseline/height length mismatch".into(),
+                            ));
+                        }
+                        for index in rows {
+                            let Some((_, base_raw, zone)) = temporal_axis_value_at(values, index)
+                            else {
+                                continue;
+                            };
+                            let Some(height) = durations.get(index).flatten() else {
+                                continue;
+                            };
+                            observe(kind, base_raw, zone)?;
+                            add_height(kind, base_raw, height.nanoseconds(), &mut observe)?;
+                        }
+                        Ok(true)
+                    }
+                    BarBaselineDomain::Keyed(cells) => {
+                        let (kind, raw_values): (
+                            TemporalKind,
+                            Vec<(i128, Option<&crate::data::TimeZone>)>,
+                        ) = match cells.values() {
+                            crate::data::CellValueData::Axis(AxisValues::Date(dates)) => (
+                                TemporalKind::Date,
+                                dates
+                                    .iter()
+                                    .flatten()
+                                    .map(|day| (i128::from(day.days_since_epoch()), None))
+                                    .collect(),
+                            ),
+                            crate::data::CellValueData::Axis(AxisValues::Instant(times)) => (
+                                TemporalKind::Instant,
+                                times
+                                    .iter()
+                                    .flatten()
+                                    .map(|instant| (instant.unix_ns(), instant.zone()))
+                                    .collect(),
+                            ),
+                            crate::data::CellValueData::Axis(AxisValues::Duration(vals)) => (
+                                TemporalKind::Duration,
+                                vals.iter()
+                                    .flatten()
+                                    .map(|duration| (duration.nanoseconds(), None))
+                                    .collect(),
+                            ),
+                            crate::data::CellValueData::Duration(vals) => (
+                                TemporalKind::Duration,
+                                vals.iter()
+                                    .flatten()
+                                    .map(|duration| (duration.nanoseconds(), None))
+                                    .collect(),
+                            ),
+                            _ => {
+                                return Err(Error::Data(
+                                    "bar keyed temporal baseline requires temporal values".into(),
+                                ))
+                            }
+                        };
+                        let mut heights = Vec::new();
+                        for &index in &rows {
+                            if let Some(height) = durations.get(index).flatten() {
+                                heights.push(height.nanoseconds());
+                            }
+                        }
+                        if heights.is_empty() {
+                            return Ok(true);
+                        }
+                        let min_height = *heights.iter().min().expect("nonempty");
+                        let max_height = *heights.iter().max().expect("nonempty");
+                        let (mut min_base, mut max_base) = (i128::MAX, i128::MIN);
+                        for (raw, zone) in raw_values {
+                            observe(kind, raw, zone)?;
+                            min_base = min_base.min(raw);
+                            max_base = max_base.max(raw);
+                        }
+                        if min_base <= max_base {
+                            add_height(kind, min_base, min_height, &mut observe)?;
+                            add_height(kind, max_base, max_height, &mut observe)?;
+                        }
+                        Ok(true)
+                    }
+                    BarBaselineDomain::None => {
+                        observe(TemporalKind::Duration, 0, None)?;
+                        for index in rows {
+                            let Some(height) = durations.get(index).flatten() else {
+                                continue;
+                            };
+                            observe(TemporalKind::Duration, height.nanoseconds(), None)?;
+                        }
+                        Ok(true)
+                    }
+                }
+            }
+            _ => Ok(false),
+        }
     }
 
     pub(crate) fn secondary_axis_temporal_kind(
@@ -291,6 +827,14 @@ impl PlotDescription {
             match &entry.content {
                 crate::builder::AddedLayerContent::Authored(layer) => {
                     let mut found = None;
+                    if layer.stat.is_some() {
+                        if let Some(crate::elements::overlay::AxisDomainKind::Temporal(k)) =
+                            layer.stat_axis_kind(horiz, &target)
+                        {
+                            return Some(k);
+                        }
+                        continue;
+                    }
                     let _ = layer.visit_axis_values(horiz, &target, |col, _| {
                         if found.is_none() {
                             found = col.temporal_kind();
@@ -425,7 +969,12 @@ impl PlotDescription {
     ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
         let (collector, explicit_window) =
             crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
-                self, side, None, None, None,
+                self,
+                side,
+                None,
+                None,
+                None,
+                &[],
             )?;
         collector.build(explicit_window)
     }
@@ -434,10 +983,15 @@ impl PlotDescription {
         self.payload.input.len()
     }
 
-    fn series_values(&self) -> Option<&crate::CategoryValues> {
+    pub(crate) fn series_values(&self) -> Option<&crate::CategoryValues> {
         self.payload
             .input
             .required_series()
+            .or_else(|| {
+                self.bar_input()
+                    .and_then(|input| input.matrix())
+                    .map(|matrix| &matrix.expanded_series)
+            })
             .or(self.payload.series.as_ref())
     }
 
@@ -534,6 +1088,15 @@ impl PlotDescription {
                 .highlight_cells
                 .as_ref()
                 .map(DataColumn::Boolean),
+            DISPLAY_MASK => self
+                .payload
+                .display_mask
+                .as_ref()
+                .map(|mask| DataColumn::Boolean(&mask.aligned)),
+            ANNOTATION_VALUES => match self.annotation_values_spec()? {
+                crate::AnnotationValues::Numeric(values) => Some(DataColumn::Numeric(values)),
+                crate::AnnotationValues::Text(_) => None,
+            },
             INTERVAL_LOWER => self
                 .drawable_bounds()
                 .map(|bounds| DataColumn::Numeric(bounds.lower())),
@@ -565,7 +1128,8 @@ impl PlotDescription {
                     ErrorBarKind::Hidden
                     | ErrorBarKind::StandardDeviation(_)
                     | ErrorBarKind::PercentileInterval(_)
-                    | ErrorBarKind::StandardError(_) => None,
+                    | ErrorBarKind::StandardError(_)
+                    | ErrorBarKind::Function(_) => None,
                 }),
             DUMBBELL_RIGHT => match self.payload.input.as_ref() {
                 PlotInput::Dumbbell { right, .. } => Some(DataColumn::Numeric(right)),
@@ -612,8 +1176,19 @@ impl PlotDescription {
         use crate::plots::PlotKind;
         Some(match key {
             X => match self.kind() {
-                PlotKind::Histogram => Role::Samples,
-                PlotKind::Density | PlotKind::Qq | PlotKind::Beeswarm => Role::Value,
+                PlotKind::Histogram | PlotKind::Ecdf => Role::Samples,
+                PlotKind::Stem => match self.stem_orientation_spec() {
+                    crate::coordinates::Orientation::Vertical => Role::Position,
+                    crate::coordinates::Orientation::Horizontal => Role::Value,
+                },
+                PlotKind::Density => {
+                    if self.is_supplied_density() {
+                        Role::X
+                    } else {
+                        Role::Value
+                    }
+                }
+                PlotKind::Qq | PlotKind::Beeswarm => Role::Value,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -631,6 +1206,11 @@ impl PlotDescription {
             },
             Y => match self.kind() {
                 PlotKind::PointInterval | PlotKind::Beeswarm => Role::Category,
+                PlotKind::Stem => match self.stem_orientation_spec() {
+                    crate::coordinates::Orientation::Vertical => Role::Value,
+                    crate::coordinates::Orientation::Horizontal => Role::Position,
+                },
+                PlotKind::Density if self.is_supplied_density() => Role::Density,
                 PlotKind::Forest | PlotKind::Coefficient => Role::Term,
                 PlotKind::Interaction => Role::Estimate,
                 PlotKind::Dumbbell => Role::Left,
@@ -641,12 +1221,22 @@ impl PlotDescription {
                         Role::Estimate
                     }
                 }
-                PlotKind::StackedBar
+                PlotKind::Stackplot
+                | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud => Role::Value,
-                PlotKind::Waterfall => Role::Delta,
+                PlotKind::Waterfall => {
+                    if self
+                        .waterfall_input()
+                        .is_some_and(crate::input::WaterfallInput::is_stages)
+                    {
+                        Role::Value
+                    } else {
+                        Role::Delta
+                    }
+                }
                 _ => Role::Y,
             },
             HUE => Role::Hue,
@@ -655,6 +1245,8 @@ impl PlotDescription {
             COLOR if self.kind() == PlotKind::Heatmap => Role::Fill,
             COLOR => Role::Color,
             HIGHLIGHT_CELLS => Role::HighlightCells,
+            DISPLAY_MASK => Role::DisplayMask,
+            ANNOTATION_VALUES => Role::AnnotationValues,
             INTERVAL_LOWER | BAR_INTERVAL_LOWER => Role::Lower,
             INTERVAL_UPPER | BAR_INTERVAL_UPPER => Role::Upper,
             BAR_UNITS => Role::SamplingUnits,
@@ -666,7 +1258,7 @@ impl PlotDescription {
         })
     }
 
-    fn axis_column(values: &AxisValues) -> Option<DataColumn<'_>> {
+    pub(crate) fn axis_column(values: &AxisValues) -> Option<DataColumn<'_>> {
         match values {
             AxisValues::Numeric(values) => Some(DataColumn::Numeric(values)),
             AxisValues::Category(values) => Some(DataColumn::Category(values)),
@@ -677,29 +1269,54 @@ impl PlotDescription {
         }
     }
 
-    fn x_data_column(&self) -> Option<DataColumn<'_>> {
+    fn position_column(position: &crate::input::Positions) -> crate::Result<DataColumn<'_>> {
+        if let Some(column) = Self::axis_column(position.values()) {
+            return Ok(column);
+        }
+        Ok(DataColumn::Category(position.groups(false)?))
+    }
+
+    pub(crate) fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
                 Some(DataColumn::Numeric(x))
             }
             PlotInput::Scatter { x, .. }
             | PlotInput::Line { x, .. }
+            | PlotInput::Step { x, .. }
+            | PlotInput::SummaryLine { x, .. }
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
+            PlotInput::Stackplot(input) => Self::axis_column(&input.x),
+            PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(edges),
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(values)),
+            },
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(position),
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
+            },
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
-            PlotInput::Density { values } | PlotInput::Qq { values } => {
-                Some(DataColumn::Numeric(values))
-            }
+            PlotInput::Density { values, .. }
+            | PlotInput::Ecdf { values, .. }
+            | PlotInput::Qq { values } => Some(DataColumn::Numeric(values)),
+            PlotInput::DensityCurve { x, .. } => Some(DataColumn::Numeric(x)),
             PlotInput::PointInterval { estimate, .. } | PlotInput::Forest { estimate, .. } => {
                 Some(DataColumn::Numeric(estimate))
             }
             PlotInput::Coefficient { input, .. } => Some(DataColumn::Numeric(input.values())),
-            PlotInput::Interaction { condition, .. }
-            | PlotInput::Dumbbell {
+            PlotInput::Interaction { condition, .. } | PlotInput::Heatmap { x: condition, .. } => {
+                Some(DataColumn::Category(condition))
+            }
+            PlotInput::Waterfall { input } => Some(DataColumn::Category(input.category())),
+            PlotInput::Dumbbell {
                 category: condition,
                 ..
             }
-            | PlotInput::Heatmap { x: condition, .. }
             | PlotInput::Bar {
                 category: condition,
                 ..
@@ -724,31 +1341,56 @@ impl PlotDescription {
                 category: condition,
                 ..
             }
-            | PlotInput::Waterfall {
-                labels: condition, ..
-            } => Some(DataColumn::Category(condition)),
+            | PlotInput::ViolinCurves {
+                category: condition,
+                ..
+            } => condition
+                .groups(self.payload.native_scale)
+                .ok()
+                .map(DataColumn::Category),
             PlotInput::Raincloud { input } => input
                 .samples_input()
-                .map(|(category, _)| DataColumn::Category(category)),
+                .and_then(|(category, _)| category.groups(self.payload.native_scale).ok())
+                .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Drawing | PlotInput::Table(_) | PlotInput::Matrix { .. } => None,
         }
     }
 
-    fn y_data_column(&self) -> Option<DataColumn<'_>> {
+    pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
+            PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
             PlotInput::Scatter { y, .. }
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
             | PlotInput::LinePath { y, .. } => Self::axis_column(y),
-            PlotInput::Regression { y, .. } | PlotInput::Marginal { y, .. } => {
-                Some(DataColumn::Numeric(y))
+            PlotInput::Step { y, .. }
+            | PlotInput::Regression { y, .. }
+            | PlotInput::Marginal { y, .. } => Some(DataColumn::Numeric(y)),
+            PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(values)),
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(edges),
+            },
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(position),
+            },
+            PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
+                category
+                    .groups(self.payload.native_scale)
+                    .ok()
+                    .map(DataColumn::Category)
             }
-            PlotInput::PointInterval { category, .. }
-            | PlotInput::Coefficient { term: category, .. }
-            | PlotInput::Forest { term: category, .. }
-            | PlotInput::Beeswarm { category, .. } => Some(DataColumn::Category(category)),
+            PlotInput::Coefficient { term: category, .. }
+            | PlotInput::Forest { term: category, .. } => Some(DataColumn::Category(category)),
             PlotInput::Interaction { estimate, .. }
+            | PlotInput::SummaryLine {
+                value: estimate, ..
+            }
             | PlotInput::Dumbbell { left: estimate, .. }
             | PlotInput::StackedBar {
                 value: estimate, ..
@@ -761,21 +1403,24 @@ impl PlotDescription {
             }
             | PlotInput::Violin {
                 value: estimate, ..
-            }
-            | PlotInput::Waterfall {
-                deltas: estimate, ..
             } => Some(DataColumn::Numeric(estimate)),
+            PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
+            PlotInput::ViolinCurves { profiles, .. } => {
+                Some(DataColumn::Numeric(profiles.coordinate()))
+            }
             PlotInput::Raincloud { input } => input
                 .samples_input()
                 .map(|(_, values)| DataColumn::Numeric(values)),
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
-                Some(DataColumn::Numeric(input.values()))
+                bar_value_column(input)
             }
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
+            PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
             PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
             | PlotInput::Density { .. }
+            | PlotInput::Ecdf { .. }
             | PlotInput::Qq { .. }
             | PlotInput::Matrix { .. } => None,
         }
@@ -794,7 +1439,8 @@ impl PlotDescription {
                     } else if let PlotInput::Raincloud { input } = self.payload.input.as_ref() {
                         input
                             .geometry_input()
-                            .map(|g| DataColumn::Category(&g.data.category))
+                            .and_then(|g| g.data.category.groups(self.payload.native_scale).ok())
+                            .map(DataColumn::Category)
                     } else {
                         None
                     }
@@ -804,10 +1450,19 @@ impl PlotDescription {
                 | PlotKind::Bar
                 | PlotKind::StackedBar
                 | PlotKind::Boxplot
-                | PlotKind::Violin
                 | PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::SummaryLine
                 | PlotKind::Trajectory
-                | PlotKind::LinePath => self.x_data_column(),
+                | PlotKind::LinePath
+                | PlotKind::Stem => self.x_data_column(),
+                PlotKind::Violin => {
+                    if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
+                        None
+                    } else {
+                        self.x_data_column()
+                    }
+                }
                 _ => None,
             }
         } else {
@@ -816,11 +1471,19 @@ impl PlotDescription {
                 | PlotKind::Coefficient
                 | PlotKind::Forest
                 | PlotKind::Beeswarm
-                | PlotKind::Heatmap => self.y_data_column(),
+                | PlotKind::Heatmap
+                | PlotKind::Stem => self.y_data_column(),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Waterfall => self.x_data_column(),
+                PlotKind::Violin => {
+                    if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
+                        self.x_data_column()
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             }
         };
@@ -841,25 +1504,49 @@ impl PlotDescription {
         clippy::too_many_lines,
         reason = "one exhaustive closed-input match keeps every family's aligned channels auditable"
     )]
-    pub(crate) fn aligned_columns(&self) -> Vec<DataColumn<'_>> {
+    pub(crate) fn aligned_columns(&self) -> crate::Result<Vec<DataColumn<'_>>> {
         let mut columns = match self.payload.input.as_ref() {
             PlotInput::Scatter { x, y } => Self::axis_column(x)
                 .into_iter()
                 .chain(Self::axis_column(y))
+                .collect(),
+            PlotInput::Stem {
+                position, value, ..
+            } => Self::axis_column(position)
+                .into_iter()
+                .chain(std::iter::once(DataColumn::Numeric(value)))
                 .collect(),
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
             PlotInput::Histogram { input } => input
                 .samples_input()
-                .map_or_else(Vec::new, |values| vec![DataColumn::Numeric(values)]),
-            PlotInput::Density { values } | PlotInput::Qq { values } => {
+                .into_iter()
+                .chain(input.weights())
+                .map(DataColumn::Numeric)
+                .collect(),
+            PlotInput::Density {
+                values, weights, ..
+            }
+            | PlotInput::Ecdf {
+                values, weights, ..
+            } => std::iter::once(values)
+                .chain(weights)
+                .map(DataColumn::Numeric)
+                .collect(),
+            PlotInput::DensityCurve { x, density } => {
+                vec![DataColumn::Numeric(x), DataColumn::Numeric(density)]
+            }
+            PlotInput::Qq { values } | PlotInput::Stairs { values, .. } => {
                 vec![DataColumn::Numeric(values)]
             }
             PlotInput::PointInterval {
                 estimate, category, ..
-            }
-            | PlotInput::Forest {
+            } => vec![
+                DataColumn::Numeric(estimate),
+                Self::position_column(category)?,
+            ],
+            PlotInput::Forest {
                 estimate,
                 term: category,
                 ..
@@ -876,6 +1563,35 @@ impl PlotDescription {
                 columns.extend(Self::axis_column(y));
                 if let PlotInput::Trajectory { group, .. } = self.payload.input.as_ref() {
                     columns.push(DataColumn::Category(group));
+                }
+                columns
+            }
+            PlotInput::Stackplot(input) => Self::axis_column(&input.x)
+                .into_iter()
+                .chain([
+                    DataColumn::Numeric(&input.value),
+                    DataColumn::Category(&input.series),
+                ])
+                .collect(),
+            PlotInput::Step { x, y } => Self::axis_column(x)
+                .into_iter()
+                .chain(std::iter::once(DataColumn::Numeric(y)))
+                .collect(),
+            PlotInput::SummaryLine {
+                x,
+                value,
+                weights,
+                sampling_units,
+            } => {
+                let mut columns: Vec<DataColumn<'_>> = Self::axis_column(x)
+                    .into_iter()
+                    .chain(std::iter::once(DataColumn::Numeric(value)))
+                    .collect();
+                if let Some(crate::stats::FitWeights::Numeric(w)) = weights {
+                    columns.push(DataColumn::Numeric(w));
+                }
+                if let Some(u) = sampling_units {
+                    columns.push(DataColumn::Category(u));
                 }
                 columns
             }
@@ -903,7 +1619,7 @@ impl PlotDescription {
                 right,
                 ..
             } => vec![
-                DataColumn::Category(category),
+                Self::position_column(category)?,
                 DataColumn::Numeric(left),
                 DataColumn::Numeric(right),
             ],
@@ -913,10 +1629,10 @@ impl PlotDescription {
                 DataColumn::Numeric(fill),
             ],
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
-                let mut columns = vec![
-                    DataColumn::Category(category),
-                    DataColumn::Numeric(input.values()),
-                ];
+                let mut columns = vec![Self::position_column(category)?];
+                if let Some(column) = bar_value_column(input) {
+                    columns.push(column);
+                }
                 if let Some(bounds) = input.bounds() {
                     columns.push(DataColumn::Numeric(bounds.lower()));
                     columns.push(DataColumn::Numeric(bounds.upper()));
@@ -936,32 +1652,42 @@ impl PlotDescription {
                 value,
                 series,
             } => vec![
-                DataColumn::Category(category),
+                Self::position_column(category)?,
                 DataColumn::Numeric(value),
                 DataColumn::Category(series),
             ],
             PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
-                vec![DataColumn::Category(category), DataColumn::Numeric(value)]
+                vec![Self::position_column(category)?, DataColumn::Numeric(value)]
             }
             PlotInput::Beeswarm {
                 category, value, ..
             } => {
-                let mut columns = vec![DataColumn::Category(category), DataColumn::Numeric(value)];
+                let mut columns =
+                    vec![Self::position_column(category)?, DataColumn::Numeric(value)];
                 columns.extend(self.color_values().map(DataColumn::Numeric));
                 columns
             }
-            PlotInput::Raincloud { input } => {
-                input.samples_input().map_or_else(Vec::new, |input| {
-                    vec![DataColumn::Category(input.0), DataColumn::Numeric(input.1)]
-                })
-            }
+            PlotInput::Raincloud { input } => match input.samples_input() {
+                Some((category, values)) => vec![
+                    Self::position_column(category)?,
+                    DataColumn::Numeric(values),
+                ],
+                None => Vec::new(),
+            },
             PlotInput::Matrix { variables } => {
                 variables.columns().map(DataColumn::Numeric).collect()
             }
-            PlotInput::Waterfall { labels, deltas, .. } => {
-                vec![DataColumn::Category(labels), DataColumn::Numeric(deltas)]
+            PlotInput::Waterfall { input } => {
+                let mut cols = vec![
+                    DataColumn::Category(input.category()),
+                    DataColumn::Numeric(input.numeric()),
+                ];
+                if let Some(base_col) = input.base_column() {
+                    cols.push(DataColumn::Numeric(base_col));
+                }
+                cols
             }
-            PlotInput::Drawing | PlotInput::Table(_) => Vec::new(),
+            PlotInput::ViolinCurves { .. } | PlotInput::Drawing | PlotInput::Table(_) => Vec::new(),
         };
         columns.extend(self.payload.series.iter().map(DataColumn::Category));
         columns.extend(self.payload.hue.iter().map(DataColumn::Category));
@@ -971,10 +1697,19 @@ impl PlotDescription {
             columns.push(DataColumn::Numeric(bounds.upper()));
         }
         columns.extend(self.payload.highlight_cells.iter().map(DataColumn::Boolean));
+        columns.extend(
+            self.payload
+                .display_mask
+                .iter()
+                .map(|mask| DataColumn::Boolean(&mask.aligned)),
+        );
+        if let Some(values) = self.data_column(ANNOTATION_VALUES) {
+            columns.push(values);
+        }
         if let Some(facet) = &self.payload.facet {
             columns.extend(facet.values().map(DataColumn::Category));
         }
-        columns
+        Ok(columns)
     }
 
     /// Authored continuous color title, including explicit empty content.
@@ -1049,7 +1784,12 @@ impl PlotDescription {
             default = ContinuousColorScale::sequential(None, None)?;
             &default
         };
-        selection.resolved_in(owner).map_err(context)
+        let role = if self.kind() == crate::plots::PlotKind::Heatmap {
+            crate::theme::ContinuousColorRole::Area
+        } else {
+            crate::theme::ContinuousColorRole::Point
+        };
+        selection.resolved_for(owner, role).map_err(context)
     }
 
     /// Requested heatmap annotation policy.
@@ -1069,6 +1809,17 @@ impl PlotDescription {
             .highlight_cells
             .as_ref()
             .map(|_| HIGHLIGHT_CELLS)
+    }
+
+    pub(crate) fn display_mask_col(&self) -> Option<&'static str> {
+        self.payload.display_mask.as_ref().map(|_| DISPLAY_MASK)
+    }
+
+    pub(crate) fn annotation_values_spec(&self) -> Option<&crate::AnnotationValues> {
+        self.payload
+            .annotation_values
+            .as_ref()
+            .map(|values| &values.aligned)
     }
 
     /// Fixed numeric labels configured for point-only coefficient estimates.
@@ -1168,6 +1919,21 @@ impl PlotDescription {
         slot.as_deref()
     }
 
+    pub(crate) fn categorical_axis(&self, index: usize) -> bool {
+        self.native_positions()
+            .is_none_or(|(_, side)| side != index)
+            && self
+                .automatic_axis_category_values(self.kind(), index == 0)
+                .is_some()
+    }
+
+    pub(crate) fn numeric_axis(&self, index: usize) -> bool {
+        use crate::kind::Capability;
+        [Capability::NumericX, Capability::NumericY][index].admits(self.kind())
+            && !self.categorical_axis(index)
+            && self.temporal_axis_kind(index == 0).is_none()
+    }
+
     pub(crate) fn validate_numeric_target(
         &self,
         target: &crate::formatting::NumericTarget,
@@ -1175,16 +1941,8 @@ impl PlotDescription {
         use crate::{kind::Capability, numeric::target::Target};
         let kind = self.kind();
         let supported = match &target.0 {
-            Target::XTick | Target::XMinorTick => {
-                Capability::NumericX.admits(kind)
-                    && self.automatic_axis_category_values(kind, true).is_none()
-                    && self.temporal_axis_kind(true).is_none()
-            }
-            Target::YTick | Target::YMinorTick => {
-                Capability::NumericY.admits(kind)
-                    && self.automatic_axis_category_values(kind, false).is_none()
-                    && self.temporal_axis_kind(false).is_none()
-            }
+            Target::XTick | Target::XMinorTick => self.numeric_axis(0),
+            Target::YTick | Target::YMinorTick => self.numeric_axis(1),
             Target::SecondaryTick(axis_ref) | Target::SecondaryMinorTick(axis_ref) => {
                 self.get_secondary_axis_spec(axis_ref).is_some()
             }
@@ -1218,7 +1976,7 @@ impl PlotDescription {
             Target::LineWidthLabel => {
                 matches!(
                     kind,
-                    PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+                    PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath
                 ) && self.payload.line_width.is_some()
             }
             Target::TableValue(key) => {
@@ -1293,8 +2051,8 @@ impl PlotDescription {
 
     /// Requested histogram bin-selection strategy.
     #[must_use]
-    pub(crate) fn histogram_bins_spec(&self) -> HistogramBins {
-        self.payload.histogram_bins
+    pub(crate) fn histogram_bins_spec(&self) -> &HistogramBins {
+        &self.payload.histogram_bins
     }
 
     /// Requested histogram vertical-axis normalization.
@@ -1304,6 +2062,22 @@ impl PlotDescription {
             || self.payload.histogram_stat.unwrap_or_default(),
             |geometry| geometry.get_bins().bin_stat(),
         )
+    }
+
+    pub(crate) fn cumulative_label(&self) -> &'static str {
+        use crate::stats::Cumulative;
+        let direction = self.payload.histogram_cumulative;
+        match (
+            direction == Cumulative::Reverse,
+            direction.height(self.histogram_stat_spec()),
+        ) {
+            (true, HistogramStat::Percent) => "Reverse cumulative percent",
+            (false, HistogramStat::Percent) => "Cumulative percent",
+            (true, HistogramStat::Probability) => "Reverse cumulative probability",
+            (false, HistogramStat::Probability) => "Cumulative probability",
+            (true, _) => "Reverse cumulative mass",
+            (false, _) => "Cumulative mass",
+        }
     }
 
     pub(crate) fn histogram_sample_stat(&self) -> Option<HistogramStat> {
@@ -1316,11 +2090,52 @@ impl PlotDescription {
         &self.payload.histogram_composite
     }
 
+    pub(crate) fn histogram_kde_overlay_spec(&self) -> Option<crate::spec::KdeOverlay> {
+        self.payload.histogram_kde_overlay
+    }
+
+    pub(crate) fn histogram_element_spec(&self) -> crate::spec::HistogramElement {
+        self.payload.histogram_element
+    }
+
     pub(crate) fn histogram_geometry_input(&self) -> Option<&HistogramGeometry> {
         match self.payload.input.as_ref() {
             PlotInput::Histogram { input } => input.get_geometry(),
             _ => None,
         }
+    }
+
+    /// Whether this plot uses supplied `(x, density)` coordinates rather than samples.
+    #[must_use]
+    pub(crate) fn is_supplied_density(&self) -> bool {
+        matches!(self.payload.input.as_ref(), PlotInput::DensityCurve { .. })
+    }
+
+    pub(crate) fn supplied_density_curve(
+        &self,
+    ) -> Option<(&crate::NumericValues, &crate::NumericValues)> {
+        match self.payload.input.as_ref() {
+            PlotInput::DensityCurve { x, density } => Some((x, density)),
+            _ => None,
+        }
+    }
+
+    /// Requested sample density kernel.
+    #[must_use]
+    pub(crate) fn density_kernel_spec(&self) -> &Kernel {
+        &self.payload.density_kernel
+    }
+
+    /// Requested sample density bandwidth policy.
+    #[must_use]
+    pub(crate) fn density_bandwidth_spec(&self) -> &Bandwidth {
+        &self.payload.density_bandwidth
+    }
+
+    /// Requested sample density bandwidth adjustment factor.
+    #[must_use]
+    pub(crate) fn density_adjust_spec(&self) -> f64 {
+        self.payload.density_adjust
     }
 
     /// Requested normal Q-Q reference-line policy.
@@ -1398,6 +2213,18 @@ impl PlotDescription {
     #[must_use]
     pub(crate) const fn line_path_style_spec(&self) -> LinePathStyle {
         self.line_path_style
+    }
+
+    pub(crate) fn line_connection_spec(&self) -> Option<&crate::plots::ConnectionTemplate> {
+        if self.kind == PlotKind::Step {
+            Some(self.step_where.connection_template())
+        } else {
+            self.line_connection.as_deref()
+        }
+    }
+
+    pub(crate) const fn step_where_spec(&self) -> crate::spec::StepWhere {
+        self.step_where
     }
 
     /// Configured original-observation overlay.
@@ -1562,30 +2389,29 @@ impl PlotDescription {
     ) -> Option<(f64, f64)> {
         let resolved = crate::scales::resolve::resolve_plot_scale(self, reference).ok()?;
         if !self.payload.scale_groups.is_empty() {
-            if let Ok(reconciled) =
-                crate::scales::resolve::reconcile_scale_groups(&self.payload.scale_groups, |sref| {
-                    crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r))
-                })
+            let reconciled = crate::scales::resolve::reconcile_scale_groups(
+                &self.payload.scale_groups,
+                |sref| crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r)),
+            )
+            .ok()?;
+            let root_key = (
+                crate::layout::PanelPath::root(),
+                resolved.key.0,
+                resolved.key.1,
+                resolved.key.2,
+            );
+            if let Some(dom) = reconciled
+                .numeric_domain(0, &resolved.scoped_key)
+                .or_else(|| reconciled.numeric_domain(0, &root_key))
             {
-                let root_key = (
-                    crate::layout::PanelPath::root(),
-                    resolved.key.0,
-                    resolved.key.1,
-                    resolved.key.2,
-                );
-                if let Some(dom) = reconciled
-                    .numeric_domain(0, &resolved.scoped_key)
-                    .or_else(|| reconciled.numeric_domain(0, &root_key))
-                {
-                    return Some(dom);
-                }
+                return Some(dom);
             }
         }
         self.payload
             .shared_channel_domains
             .get(&resolved.key)
             .copied()
-            .or_else(|| resolved.descriptor.scalar_domain().map(|(d, _)| d))
+            .or_else(|| resolved.descriptor.local_domain().ok().flatten())
     }
 
     pub(crate) const fn interaction_connectors_spec(&self) -> Option<bool> {
@@ -1645,11 +2471,38 @@ impl PlotDescription {
         })
     }
 
-    pub(crate) fn waterfall_base(&self) -> Option<f64> {
+    pub(crate) fn waterfall_input(&self) -> Option<&crate::input::WaterfallInput> {
         match self.payload.input.as_ref() {
-            PlotInput::Waterfall { base, .. } => Some(*base),
+            PlotInput::Waterfall { input } => Some(input),
             _ => None,
         }
+    }
+
+    pub(crate) fn waterfall_connectors(&self) -> bool {
+        self.payload.waterfall_display.connectors.unwrap_or(true)
+    }
+
+    pub(crate) fn waterfall_terminal_total(&self) -> bool {
+        self.payload
+            .waterfall_display
+            .terminal_total
+            .unwrap_or_else(|| {
+                !self
+                    .waterfall_input()
+                    .is_some_and(crate::input::WaterfallInput::is_stages)
+            })
+    }
+
+    pub(crate) fn waterfall_direction_cues(&self) -> bool {
+        self.payload
+            .waterfall_display
+            .direction_cues
+            .unwrap_or_else(|| {
+                !(self
+                    .waterfall_input()
+                    .is_some_and(crate::input::WaterfallInput::is_stages)
+                    && self.series_values().is_some())
+            })
     }
 
     /// Caller-owned waterfall annotation labels, if configured.
@@ -1824,7 +2677,7 @@ impl PlotDescription {
 
     /// Neutral LinePath and Trajectory use hue only for point paint.
     pub(crate) fn line_uses_hue_partition(&self) -> bool {
-        self.kind() == PlotKind::Line
+        matches!(self.kind(), PlotKind::Line | PlotKind::Step)
             || (self.kind() == PlotKind::LinePath
                 && self.line_path_style_spec() == LinePathStyle::Hue)
     }
@@ -1845,7 +2698,10 @@ impl PlotDescription {
     }
 
     pub(crate) fn line_group_domain(&self) -> Option<Arc<crate::data::group_key::LineGroupDomain>> {
-        if !matches!(self.kind(), PlotKind::Line | PlotKind::LinePath) {
+        if !matches!(
+            self.kind(),
+            PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+        ) {
             return None;
         }
         let (hue, group) = self.line_group_columns();
@@ -1935,17 +2791,18 @@ impl PlotDescription {
 
     pub(crate) fn prepare_axis_labels(
         &self,
-
         policy: Option<&crate::formatting::Labels>,
+        ticks_present_unit: impl Fn(usize) -> bool,
     ) -> Result<[Option<crate::Text>; 2], Error> {
         let mut labels = [None, None];
-        for ((target, source), authored) in labels
+        for (side, ((target, source), authored)) in labels
             .iter_mut()
             .zip(self.axis_label_sources(self.kind))
             .zip([
                 self.payload.x_label.provided(),
                 self.payload.y_label.provided(),
             ])
+            .enumerate()
         {
             *target = if let Some(text) = authored {
                 text.validate_content("axis title")?;
@@ -1958,6 +2815,20 @@ impl PlotDescription {
                                 .unwrap_or(&self.payload.labels)
                                 .resolve(raw)
                                 .map(crate::Text::from)
+                        } else if self.kind == PlotKind::Density
+                            || self.kind == PlotKind::Ecdf
+                            || (self.kind == PlotKind::Histogram
+                                && matches!(
+                                    self.histogram_stat_spec(),
+                                    HistogramStat::Percent
+                                        | HistogramStat::Probability
+                                        | HistogramStat::Density
+                                ))
+                        {
+                            self.payload
+                                .distribution_normalization
+                                .axis_title(raw, policy.unwrap_or(&self.payload.labels))
+                                .map(crate::Text::from)
                         } else {
                             crate::text::validate_for(raw, "axis title")?;
                             crate::data::source::copy_source_string(raw).map(crate::Text::from)
@@ -1965,6 +2836,21 @@ impl PlotDescription {
                     })
                     .transpose()?
             };
+            if authored.is_none() {
+                if self.payload.position.fills() && side == self.payload.axis_order.pair([0, 1])[1]
+                {
+                    if let Some(title) = target {
+                        *title = crate::Text::from(format!("Group share of {}", title.as_str()));
+                    }
+                }
+                if let Some(unit) = self.payload.axes[side]
+                    .effective_unit()
+                    .filter(|_| !ticks_present_unit(side))
+                {
+                    let name = target.as_ref().map_or("", crate::Text::as_str);
+                    *target = Some(unit.display_title(name)?);
+                }
+            }
         }
         Ok(labels)
     }
@@ -2002,9 +2888,19 @@ impl PlotDescription {
             | PlotKind::Waterfall
             | PlotKind::Dumbbell
             | PlotKind::Qq => x_name,
+            PlotKind::Histogram
+                if self.payload.histogram_cumulative != crate::stats::Cumulative::Off =>
+            {
+                Some((self.cumulative_label(), false))
+            }
             PlotKind::Histogram => self.histogram_geometry_input().map_or_else(
                 || match self.histogram_stat_spec() {
+                    HistogramStat::Count if self.payload.input.distribution_weights().is_some() => {
+                        Some(("Mass", false))
+                    }
                     HistogramStat::Count => Some(("Count", false)),
+                    HistogramStat::Frequency => Some(("Frequency", false)),
+                    HistogramStat::Percent => Some(("Percent", false)),
                     HistogramStat::Probability => Some(("Probability", false)),
                     HistogramStat::Density => Some(("Density", false)),
                 },
@@ -2014,29 +2910,122 @@ impl PlotDescription {
                 || y_name,
                 |input| Some((input.data.value_dimension.as_str(), true)),
             ),
+            PlotKind::Density if self.is_supplied_density() => y_name,
+            PlotKind::Density if self.payload.density_domain.cumulative => {
+                Some(("Cumulative probability", false))
+            }
             PlotKind::Density => Some(("Density", false)),
+            PlotKind::Ecdf => Some((
+                match self.ecdf_stat_spec() {
+                    crate::spec::EcdfStat::Proportion => "Proportion",
+                    crate::spec::EcdfStat::Count => "Count",
+                    crate::spec::EcdfStat::Percent => "Percent",
+                },
+                false,
+            )),
             PlotKind::Matrix => None,
             _ => y_name,
         };
         self.payload.axis_order.pair([x, y])
     }
 
+    fn prepare_color_title(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        source: Option<&str>,
+        unit: Option<&crate::units::Unit>,
+    ) -> Result<crate::Text, Error> {
+        if let Some(label) = self.payload.color_label.provided() {
+            label.validate_content("color guide title")?;
+            return label.try_copy();
+        }
+        let labels = policy.unwrap_or(&self.payload.labels);
+        match compose_color_title(labels, source, unit)? {
+            Some(text) => self.payload.color_label.resolve_generated(text),
+            None => omitted_color_title(&self.payload.color_label),
+        }
+    }
+
     pub(crate) fn prepare_color_label(
         &self,
-
         policy: Option<&crate::formatting::Labels>,
     ) -> Result<crate::Text, Error> {
         if let Some(label) = self.payload.color_label.provided() {
             label.validate_content("color guide title")?;
-            label.try_copy()
-        } else if let Some(values) = self.color_values() {
-            let source = policy
-                .unwrap_or(&self.payload.labels)
-                .resolve(values.raw_name())?;
-            self.payload.color_label.resolve_source(source)
-        } else {
-            Ok(crate::Text::new(String::new()))
+            return label.try_copy();
         }
+        let Some(values) = self.color_values() else {
+            return omitted_color_title(&self.payload.color_label);
+        };
+        let labels = policy.unwrap_or(&self.payload.labels);
+        let mut source = Some(values.raw_name());
+        if self.kind() == PlotKind::Heatmap
+            && self.payload.input.grid_primary()?.is_some()
+            && values.name() == "Value"
+            && labels.resolve_color_source(values.raw_name())? == "Value"
+        {
+            source = None;
+        }
+        let unit = values.get_unit();
+        self.prepare_color_title(policy, source, unit)
+    }
+
+    pub(crate) fn prepare_numeric_color_label(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        values: &crate::NumericValues,
+        unit: Option<&crate::units::Unit>,
+    ) -> Result<crate::Text, Error> {
+        let unit = unit.or_else(|| values.get_unit());
+        self.prepare_color_title(policy, Some(values.raw_name()), unit)
+    }
+
+    pub(crate) fn prepare_categorical_color_label(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        values: &crate::CategoryValues,
+    ) -> Result<crate::Text, Error> {
+        self.prepare_color_title(policy, Some(values.name()), None)
+    }
+
+    pub(crate) fn prepare_component_color_labels(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        values: &[crate::NumericValues],
+        scale: &crate::scales::ComponentColorScale,
+    ) -> Result<Vec<crate::Text>, Error> {
+        if let Some(label) = self.payload.color_label.provided() {
+            label.validate_content("color guide title")?;
+            let mut titles = Vec::new();
+            titles.try_reserve_exact(scale.arity()).map_err(|error| {
+                Error::Render(format!("component color titles allocation: {error}").into())
+            })?;
+            for _ in 0..scale.arity() {
+                titles.push(label.try_copy()?);
+            }
+            return Ok(titles);
+        }
+        let labels = policy.unwrap_or(&self.payload.labels);
+        component_color_titles(&self.payload.color_label, labels, values, scale)
+    }
+
+    pub(crate) fn automatic_color_title(
+        labels: &crate::formatting::Labels,
+        source: Option<&str>,
+        unit: Option<&crate::units::Unit>,
+    ) -> Result<crate::Text, Error> {
+        match compose_color_title(labels, source, unit)? {
+            Some(text) => Ok(text),
+            None => omitted_color_title(&crate::Text::UNSET),
+        }
+    }
+
+    pub(crate) fn automatic_component_color_titles(
+        labels: &crate::formatting::Labels,
+        values: &[crate::NumericValues],
+        scale: &crate::scales::ComponentColorScale,
+    ) -> Result<Vec<crate::Text>, Error> {
+        component_color_titles(&crate::Text::UNSET, labels, values, scale)
     }
 
     pub(crate) fn color_dimension_key(&self) -> Option<&str> {
@@ -2044,6 +3033,15 @@ impl PlotDescription {
     }
 
     pub(crate) fn legend_group_values(&self) -> Option<&crate::CategoryValues> {
+        if let Some(profiles) = self.violin_curves_input() {
+            let idx =
+                crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
+            return profiles
+                .groups()
+                .columns()
+                .get(idx)
+                .and_then(|c| c.as_category());
+        }
         if self.kind.uses_unified_series() {
             self.series_values()
         } else {
@@ -2055,6 +3053,15 @@ impl PlotDescription {
         if let Some(input) = self.raincloud_geometry_input() {
             return input.data.hue.as_ref();
         }
+        if let Some(profiles) = self.violin_curves_input() {
+            let idx =
+                crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
+            return profiles
+                .groups()
+                .columns()
+                .get(idx)
+                .and_then(|c| c.as_category());
+        }
         if self.kind.uses_unified_series() {
             self.series_values()
         } else {
@@ -2063,9 +3070,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn same_group_hue_field(&self) -> bool {
-        self.legend_group_values()
-            .zip(self.legend_hue_values())
-            .is_some_and(|(group, hue)| group.original_field() == hue.original_field())
+        crate::data::group_key::StatisticalGroups::new(
+            self.legend_group_values(),
+            self.legend_hue_values(),
+        )
+        .collapsed()
     }
 
     pub(crate) fn collective_legend_identity(
@@ -2152,10 +3161,19 @@ impl PlotDescription {
     }
 
     pub(crate) fn hue_dimension_key(&self) -> Option<&str> {
-        self.hue_name().or_else(|| {
-            self.raincloud_geometry_input()
-                .and_then(|input| input.data.hue_dimension.as_deref())
-        })
+        self.hue_name()
+            .or_else(|| {
+                self.raincloud_geometry_input()
+                    .and_then(|input| input.data.hue_dimension.as_deref())
+            })
+            .or_else(|| {
+                self.violin_curves_input().and_then(|profiles| {
+                    let idx = crate::plots::violin::curves::series_dim_index(
+                        profiles.groups().dimensions(),
+                    )?;
+                    profiles.groups().columns().get(idx).map(AxisValues::name)
+                })
+            })
     }
 
     pub(crate) fn categorical_color_field(&self) -> Option<crate::data::category::RawField> {
@@ -2190,8 +3208,9 @@ impl PlotDescription {
                     _ => None,
                 })
                 .or_else(|| {
-                    self.raincloud_geometry_input()
-                        .map(|input| &input.data.category)
+                    self.raincloud_geometry_input().and_then(|input| {
+                        input.data.category.groups(self.payload.native_scale).ok()
+                    })
                 }),
             _ => None,
         }
@@ -2247,6 +3266,17 @@ impl PlotDescription {
         self.payload.axes[0].exact_ticks.as_deref()
     }
 
+    pub(crate) fn stem_head_spec(&self) -> crate::plots::StemHead {
+        self.payload.stem_head
+    }
+
+    pub(crate) fn stem_orientation_spec(&self) -> crate::coordinates::Orientation {
+        match self.payload.input.as_ref() {
+            PlotInput::Stem { orientation, .. } => *orientation,
+            _ => crate::coordinates::Orientation::Vertical,
+        }
+    }
+
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {
         &self.payload.axes[1]
     }
@@ -2296,8 +3326,37 @@ impl PlotDescription {
         }
     }
 
-    pub(crate) fn bar_spacing_spec(&self) -> BarSpacing {
-        self.payload.bar_spacing
+    pub(crate) fn bar_width_spec(&self) -> Option<&crate::plots::MarkWidth> {
+        self.payload.bar_width.as_ref()
+    }
+
+    pub(crate) fn bar_align_spec(&self) -> crate::plots::BarAlign {
+        self.payload.bar_align
+    }
+
+    pub(crate) fn bar_baseline_spec(&self) -> Option<&crate::plots::Baseline> {
+        self.payload.bar_baseline.as_ref()
+    }
+
+    pub(crate) fn stairs_orientation_spec(&self) -> crate::coordinates::Orientation {
+        self.payload.stairs_orientation
+    }
+
+    pub(crate) fn stairs_fill_spec(&self) -> bool {
+        self.payload.stairs_fill
+    }
+
+    pub(crate) fn stairs_close_chord_spec(&self) -> bool {
+        self.payload.stairs_close_chord
+    }
+
+    pub(crate) fn bar_spacing_ref(&self) -> &BarSpacing {
+        &self.payload.bar_spacing
+    }
+
+    pub(crate) fn legend_uses_panel_backdrop(&self) -> bool {
+        let position = self.legend_position_spec();
+        position != LegendPosition::Auto && !crate::decorations::plan::is_outside(position)
     }
 
     pub(crate) fn point_style(
@@ -2310,15 +3369,48 @@ impl PlotDescription {
             color,
             radius,
             self.payload.point_outline_visible,
+            theme.known_panel_background(),
+        )
+    }
+
+    pub(crate) fn legend_point_style(
+        &self,
+        theme: &crate::theme::ResolvedTheme,
+        color: (u8, u8, u8),
+        radius: u32,
+    ) -> PointStyle {
+        theme.marks.get_points().get_primary().backend_style(
+            color,
+            radius,
+            self.payload.point_outline_visible,
+            theme.known_legend_background(self.legend_uses_panel_backdrop()),
         )
     }
 
     pub(crate) fn distribution_point_style(
         &self,
+        theme: &crate::theme::ResolvedTheme,
         role: &crate::theme::mark::SizedPointTheme,
         color: (u8, u8, u8),
     ) -> PointStyle {
-        role.backend_style(color, self.payload.point_outline_visible)
+        role.backend_style(
+            color,
+            self.payload.point_outline_visible,
+            theme.known_panel_background(),
+        )
+    }
+
+    pub(crate) fn legend_distribution_point_style(
+        &self,
+        theme: &crate::theme::ResolvedTheme,
+        role: &crate::theme::mark::SizedPointTheme,
+        color: (u8, u8, u8),
+    ) -> PointStyle {
+        role.backend_style(
+            color,
+            self.payload.point_outline_visible,
+            theme.known_legend_background(self.legend_uses_panel_backdrop()),
+        )
     }
 
     pub(crate) fn legend_policy_spec(&self) -> LegendPolicy {

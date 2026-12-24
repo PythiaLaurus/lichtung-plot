@@ -50,7 +50,6 @@ fn measure_major_label_extents(
             center: 0.,
             start: -UNBOUNDED_LABEL_HALF,
             end: UNBOUNDED_LABEL_HALF,
-            inward: None,
         };
         let plan = tick
             .measure_label(
@@ -195,6 +194,68 @@ fn parallel_tick_span(
     )?;
     let Some(spine) = parallel_label_span(&mut labels, horizontal)? else {
         return Ok(None);
+    };
+    let first = labels[0];
+    let last = labels[labels.len() - 1];
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "measured endpoint extents are layout quanta"
+    )]
+    let ends = [
+        (first.1 as f64 / 1024. - first.0 * spine).max(0.),
+        (last.2 as f64 / 1024. - (1. - last.0) * spine).max(0.),
+    ];
+    Ok(Some(FixedParallelSpan { spine, ends }))
+}
+
+/// Measure the parallel spine and endpoint overhang for any selected tick set.
+/// A single generated tick still needs one complete label span; exact/automatic
+/// callers that only allow fixed multi-tick sets retain parallel_tick_span.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "parallel requirement shares projection, labels, typography and fit scope"
+)]
+pub(crate) fn parallel_tick_requirement(
+    ticks: &[crate::layout::DisplayTick],
+    eligible: &[usize],
+    scaled: Option<&[f64]>,
+    projection: &Projection,
+    panel: PixelRect,
+    horizontal: bool,
+    side: AxisSide,
+    theme: &TextRequestContext<'_, '_>,
+    scope: &FitScope,
+) -> Result<Option<FixedParallelSpan>> {
+    let role = theme.tick_text_appearance(side);
+    if role.hidden() {
+        return Ok(None);
+    }
+    let mut labels: Vec<(f64, i64, i64, i64)> = Vec::new();
+    crate::data::source::reserve_source(&mut labels, ticks.len())?;
+    measure_major_label_extents(
+        &mut labels,
+        ticks,
+        eligible,
+        scaled,
+        projection,
+        panel,
+        horizontal,
+        side,
+        theme,
+        scope,
+    )?;
+    let Some(first) = labels.first().copied() else {
+        return Ok(None);
+    };
+    let spine = if labels.len() == 1 {
+        crate::layout::kernel::required_length(
+            first.3 as f64 / 1024.0 + 2.0 * crate::layout::LABEL_CLEARANCE,
+        )?
+    } else {
+        let Some(spine) = parallel_label_span(&mut labels, horizontal)? else {
+            return Ok(None);
+        };
+        spine
     };
     let first = labels[0];
     let last = labels[labels.len() - 1];
@@ -403,43 +464,6 @@ impl AxisSource {
         owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
-        self.measure_inner(
-            panel, range, categories, theme, binding, owner, scope, false,
-        )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "standalone measurement shares exact tick and label planning while allowing endpoint label overhang"
-    )]
-    pub(crate) fn measure_standalone(
-        &self,
-        panel: PixelRect,
-        range: (f64, f64),
-        categories: &[crate::layout::DisplayTick],
-        theme: &TextRequestContext<'_, '_>,
-        binding: NumericBinding<'_>,
-        owner: &crate::layout::PanelPath,
-        scope: &FitScope,
-    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
-        self.measure_inner(panel, range, categories, theme, binding, owner, scope, true)
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one axis measurement path owns endpoint-overhang admission for Canvas and standalone roots"
-    )]
-    fn measure_inner(
-        &self,
-        panel: PixelRect,
-        range: (f64, f64),
-        categories: &[crate::layout::DisplayTick],
-        theme: &TextRequestContext<'_, '_>,
-        binding: NumericBinding<'_>,
-        owner: &crate::layout::PanelPath,
-        scope: &FitScope,
-        endpoint_overhang: bool,
-    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
         let mut counts = [None; 2];
         if !categories.is_empty() {
@@ -529,7 +553,6 @@ impl AxisSource {
             binding.operation,
             owner,
             scope,
-            endpoint_overhang,
         )
     }
 
@@ -603,7 +626,6 @@ impl AxisSource {
             operation,
             owner,
             scope,
-            false,
         )
     }
 
@@ -659,7 +681,6 @@ impl AxisSource {
             operation,
             &crate::layout::PanelPath::root(),
             scope,
-            true,
         )?;
         if let Some(plan) = &plan {
             plan.validate_borrowed_label_spacing(scope)?;
@@ -731,7 +752,6 @@ impl AxisSource {
             operation,
             owner,
             scope,
-            false,
         )
     }
 
@@ -1051,7 +1071,6 @@ impl AxisSource {
         operation: &crate::font::canonical::OperationContext,
         owner: &crate::layout::PanelPath,
         scope: &FitScope,
-        endpoint_overhang: bool,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
         let rail = matches!(
@@ -1077,7 +1096,6 @@ impl AxisSource {
             &standard,
             scope,
             minor_scaled,
-            endpoint_overhang || rail,
             None,
         )?;
         // Discontinuities belong to this spine, even with tick strokes off.
@@ -1214,6 +1232,7 @@ fn borrowed_major_payload(
                 position: tick.position,
                 scaled,
                 label,
+                quantity: tick.quantity,
             })
         },
     ))?;
@@ -1568,6 +1587,16 @@ impl AxisPanelPlan {
             }
         }
         Ok(bands)
+    }
+
+    /// Retain measured reserves on both exposed parallel ends so an automatic
+    /// locator cannot oscillate between overhanging and interior tick lattices.
+    pub(crate) fn endpoint_band(&self, bands: [f64; 4]) -> [f64; 4] {
+        if self.edge.is_horizontal() {
+            [bands[0], bands[1], 0.0, 0.0]
+        } else {
+            [0.0, 0.0, bands[2], bands[3]]
+        }
     }
 
     /// Reject a frozen borrowed axis whose visible major/minor labels overlap

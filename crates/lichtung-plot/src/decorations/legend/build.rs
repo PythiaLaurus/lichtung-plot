@@ -88,7 +88,7 @@ fn validate_build_element(root: &Element) -> Result<()> {
             ));
         }
         match &element.kind {
-            ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+            ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
                 if x.is_none() || y.is_none() {
                     return Err(unsupported(
                         "coordinates must be inline, not layer-bound data references",

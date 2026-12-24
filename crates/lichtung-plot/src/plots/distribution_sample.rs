@@ -31,6 +31,23 @@ pub(crate) struct DistributionSample {
 }
 
 impl DistributionSample {
+    pub(super) fn convert_observations(
+        &mut self,
+        convert: &crate::units::Converter,
+    ) -> crate::Result<()> {
+        for observation in self
+            .groups
+            .iter_mut()
+            .flat_map(|group| &mut group.observations)
+        {
+            crate::operation::check()?;
+            observation.value = convert.convert(observation.value).map_err(|e| {
+                e.with_prefix(&format!("observation slot {}", observation.alpha.slot))
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn observes_hue(&self, hue: &str) -> bool {
         self.groups
             .iter()
@@ -194,14 +211,17 @@ pub(crate) fn prepare_scoped(
     clippy::cast_precision_loss,
     reason = "validated category counts are bounded by native input and rendering limits"
 )]
-pub(crate) fn center(group: &DistributionGroup, group_count: usize) -> f64 {
-    if group_count == 0 {
-        group.x_index as f64 + 0.5
+pub(crate) fn group_center(slot: usize, group: usize, count: usize) -> f64 {
+    let center = slot as f64 + 0.5;
+    if count == 0 {
+        center
     } else {
-        group.x_index as f64
-            + 0.5
-            + ((group.group_index as f64 + 0.5) / group_count as f64 - 0.5) * 0.72
+        center + ((group as f64 + 0.5) / count as f64 - 0.5) * 0.72
     }
+}
+
+pub(crate) fn center(group: &DistributionGroup, group_count: usize) -> f64 {
+    group_center(group.x_index, group.group_index, group_count)
 }
 
 pub(crate) fn overlay_x(
@@ -217,21 +237,6 @@ pub(crate) fn overlay_x(
     center + (unit * 2.0 - 1.0) * effective_width * 0.20
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "the upper 53 hash bits are intentionally mapped exactly onto an f64 mantissa"
-)]
 pub(crate) fn source_row_unit(source_row: usize) -> f64 {
-    let value = splitmix64_source_row(source_row);
-    ((value >> 11) as f64) * (1.0 / ((1_u64 << 53) as f64))
-}
-
-const fn splitmix64_source_row(source_row: usize) -> u64 {
-    // Rust's supported 32/64-bit pointer widths widen losslessly to u64. The
-    // same numeric row ID maps identically; usize::MAX is necessarily target-specific.
-    let mut value = (source_row as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
-    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    value ^= value >> 31;
-    value
+    super::position::unit(source_row, 0, 0)
 }

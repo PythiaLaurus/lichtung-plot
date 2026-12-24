@@ -88,6 +88,30 @@ pub enum LayerKey {
     Label(Text),
 }
 
+impl From<Text> for LayerKey {
+    fn from(text: Text) -> Self {
+        Self::Label(text)
+    }
+}
+
+impl From<&str> for LayerKey {
+    fn from(text: &str) -> Self {
+        Self::Label(Text::from(text))
+    }
+}
+
+impl From<String> for LayerKey {
+    fn from(text: String) -> Self {
+        Self::Label(Text::from(text))
+    }
+}
+
+impl From<&String> for LayerKey {
+    fn from(text: &String) -> Self {
+        Self::Label(Text::from(text.as_str()))
+    }
+}
+
 /// Explicit target panel selection for overlays, added layers, guides, and `axis_in` (`B04`).
 ///
 /// Crucially, [`ViewTarget::Each`] (`target="all"` in Python) explicitly broadcasts
@@ -118,12 +142,17 @@ impl ViewTarget {
     }
 
     /// Target one explicit panel path.
+    ///
+    /// Accepts [`PanelPath`], `&PanelPath`, `(row, column)` (`(usize, usize)`),
+    /// `&str`, or `String` panel name.
     #[must_use]
-    pub fn panel(path: PanelPath) -> Self {
-        Self::Members(vec![path])
+    pub fn panel(path: impl Into<PanelPath>) -> Self {
+        Self::Members(vec![path.into()])
     }
 
     /// Target a non-empty list of explicit panel paths.
+    ///
+    /// Accepts any iterator yielding [`PanelPath`] values (e.g. a `Vec<PanelPath>` or array).
     pub fn members(paths: impl IntoIterator<Item = PanelPath>) -> Result<Self> {
         let list = crate::data::source::collect_source(paths.into_iter().map(Ok))?;
         if list.is_empty() {
@@ -242,7 +271,11 @@ impl Overlay {
 
     /// Select one explicit sub-panel from a faceted or composite overlaid source plot
     /// (facet cell, `Marginal` region, `Matrix` variable pair, or faceted composite path).
-    pub fn source_panel(mut self, path: PanelPath) -> Self {
+    ///
+    /// Accepts [`PanelPath`], `&PanelPath`, `(row, column)` (`(usize, usize)`),
+    /// `&str`, or `String` panel name.
+    pub fn source_panel(mut self, path: impl Into<PanelPath>) -> Self {
+        let path = path.into();
         match path.steps() {
             [PanelStep::Facet(cell)] => {
                 self.source_view = Some(cell.clone());
@@ -299,8 +332,11 @@ impl Overlay {
 
     /// Override the source key on attachment. Omitting this option inherits the
     /// source series request; explicit `Auto` resets it to automatic mappings.
-    pub fn key(mut self, key: LayerKey) -> Self {
-        self.key = Some(key);
+    ///
+    /// Accepts [`LayerKey`] (`Auto`, `Hidden`, `Label(...)`), [`Text`], `&str`,
+    /// `String`, or `&String` (converted to `LayerKey::Label(...)`).
+    pub fn key(mut self, key: impl Into<LayerKey>) -> Self {
+        self.key = Some(key.into());
         self
     }
 
@@ -593,6 +629,7 @@ pub(crate) fn plan_secondary_axis_for_overlay(
     bare_side: bool,
     horizontal: bool,
     inherited_options: Option<&crate::coordinates::AxisOptions>,
+    positions_only: bool,
 ) -> Result<Option<SecondaryAxis>> {
     let Some(ax) = axis else {
         return Ok(None);
@@ -640,7 +677,8 @@ pub(crate) fn plan_secondary_axis_for_overlay(
             if let Some(found) = matching.get(*index) {
                 match found.kind() {
                     SecondaryAxisKind::Independent => Ok(None),
-                    SecondaryAxisKind::Converted(_) => Err(Error::Data(
+                    _ if positions_only => Ok(None),
+                    SecondaryAxisKind::Converted(_) | SecondaryAxisKind::ConvertedUnit(_) => Err(Error::Data(
                         format!(
                             "cannot attach an overlay layer to converted secondary axis {side:?}[{index}]; declare an independent secondary axis or choose a free index"
                         )
@@ -802,7 +840,16 @@ impl AxisDomainKind {
 
 /// Determine `[x_domain, y_domain]` for any [`PlotDescription`] across all `PlotKind`s.
 pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
+    if let Some((values, side)) = desc.native_positions() {
+        let mut domains = [AxisDomainKind::Numeric, AxisDomainKind::Numeric];
+        domains[side] = AxisDomainKind::from_axis_values(values);
+        return domains;
+    }
     match desc.input_ref() {
+        PlotInput::Stackplot(input) => [
+            AxisDomainKind::from_axis_values(&input.x),
+            AxisDomainKind::Numeric,
+        ],
         PlotInput::Scatter { x, y }
         | PlotInput::Line { x, y }
         | PlotInput::Trajectory { x, y, .. }
@@ -810,8 +857,35 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::from_axis_values(x),
             AxisDomainKind::from_axis_values(y),
         ],
+        PlotInput::Step { x, .. } => [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric],
+        PlotInput::Stairs { edges, .. } => match desc.stairs_orientation_spec() {
+            crate::coordinates::Orientation::Vertical => [
+                AxisDomainKind::from_axis_values(edges),
+                AxisDomainKind::Numeric,
+            ],
+            crate::coordinates::Orientation::Horizontal => [
+                AxisDomainKind::Numeric,
+                AxisDomainKind::from_axis_values(edges),
+            ],
+        },
+        PlotInput::Stem {
+            position,
+            orientation,
+            ..
+        } => {
+            let pos = AxisDomainKind::from_axis_values(position);
+            match orientation {
+                crate::coordinates::Orientation::Vertical => [pos, AxisDomainKind::Numeric],
+                crate::coordinates::Orientation::Horizontal => [AxisDomainKind::Numeric, pos],
+            }
+        }
+        PlotInput::SummaryLine { x, .. } => {
+            [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
+        }
         PlotInput::Histogram { .. }
         | PlotInput::Density { .. }
+        | PlotInput::DensityCurve { .. }
+        | PlotInput::Ecdf { .. }
         | PlotInput::Qq { .. }
         | PlotInput::Regression { .. }
         | PlotInput::Marginal { .. }
@@ -819,12 +893,24 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         PlotInput::Bar { .. }
         | PlotInput::StackedBar { .. }
         | PlotInput::Boxplot { .. }
-        | PlotInput::Violin { .. }
         | PlotInput::Raincloud { .. }
         | PlotInput::Interaction { .. } => [
             AxisDomainKind::Categorical { reversed: false },
             AxisDomainKind::Numeric,
         ],
+        PlotInput::Violin { .. } | PlotInput::ViolinCurves { .. } => {
+            if desc.violin_orientation() == crate::coordinates::Orientation::Horizontal {
+                [
+                    AxisDomainKind::Numeric,
+                    AxisDomainKind::Categorical { reversed: false },
+                ]
+            } else {
+                [
+                    AxisDomainKind::Categorical { reversed: false },
+                    AxisDomainKind::Numeric,
+                ]
+            }
+        }
         PlotInput::HorizontalBar { .. }
         | PlotInput::StackedHorizontalBar { .. }
         | PlotInput::Beeswarm { .. }
@@ -903,6 +989,12 @@ pub(crate) fn infer_drawing_axis_kind(desc: &PlotDescription, horizontal: bool) 
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
                 let mut found = None;
+                if layer.stat.is_some() {
+                    if let Some(kind) = layer.stat_axis_kind(horizontal, &target_axis) {
+                        return kind;
+                    }
+                    continue;
+                }
                 let _ = layer.visit_axis_values(horizontal, &target_axis, |col, _| {
                     if found.is_none() {
                         found = Some(AxisDomainKind::from_axis_values(col));
@@ -959,8 +1051,22 @@ fn extract_marginal_source(
                 y: AxisValues::Numeric(y.clone()),
             },
         ),
-        MarginalRegion::Top => (PlotKind::Density, PlotInput::Density { values: x.clone() }),
-        MarginalRegion::Right => (PlotKind::Density, PlotInput::Density { values: y.clone() }),
+        MarginalRegion::Top => (
+            PlotKind::Density,
+            PlotInput::Density {
+                grid: None,
+                values: x.clone(),
+                weights: None,
+            },
+        ),
+        MarginalRegion::Right => (
+            PlotKind::Density,
+            PlotInput::Density {
+                grid: None,
+                values: y.clone(),
+                weights: None,
+            },
+        ),
     };
     extracted.kind = new_kind;
     let p = extracted.payload_mut();
@@ -972,6 +1078,14 @@ fn extract_marginal_source(
     p.primary_present = true;
     p.primary_visible = other.primary_visible_override();
     if !matches!(part, MarginalRegion::Joint) {
+        if matches!(part, MarginalRegion::Right) {
+            p.axes[0].units = p.axes[1].units.take();
+        }
+        p.axes[1].units = None;
+        if let Some(units) = &mut p.axes[0].units {
+            units.window = [None, None];
+            units.ticks = None;
+        }
         p.axes[0].window = None;
         p.axes[1].window = None;
         p.axes[0].exact_ticks = None;
@@ -1010,7 +1124,8 @@ pub(crate) fn extract_composite_source_view(
                 (
                     PlotKind::Density,
                     PlotInput::Density {
-                        values: x_var.values.clone(),
+                        grid: None,
+                        values: x_var.values.clone(), weights: None,
                     },
                 )
             } else {
@@ -1035,6 +1150,7 @@ pub(crate) fn extract_composite_source_view(
             p.axes[1].window = None;
             p.axes[0].exact_ticks = None;
             p.axes[1].exact_ticks = None;
+            extracted.extract_matrix_units([x_key, y_key]);
             Ok(extracted)
         }
         _ => Err(Error::Data(
@@ -1483,11 +1599,28 @@ pub(crate) fn independent_secondary_bounds(
         }
         match content {
             AddedLayerContent::Authored(layer) => {
+                if layer.stat.is_some() {
+                    for overlays in scientific_overlay_sets {
+                        for view in crate::orchestrator::scientific_overlay::stat::views(
+                            overlays, entry.slot, layer,
+                        ) {
+                            view.axis_numeric_bounds_for_axis(
+                                horizontal,
+                                Some(&target),
+                                None,
+                                None,
+                                &mut acc,
+                            )?;
+                        }
+                    }
+                    continue;
+                }
                 let row_mask = layer.row_mask(if filter_by_facet { facet_cell } else { None });
                 layer.axis_numeric_bounds_for_axis(
                     horizontal,
                     Some(&target),
                     row_mask.as_deref(),
+                    None,
                     &mut acc,
                 )?;
             }

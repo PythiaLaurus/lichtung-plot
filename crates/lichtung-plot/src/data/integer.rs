@@ -42,6 +42,16 @@ impl ExactInteger {
         &self.magnitude
     }
 
+    pub(crate) fn to_bigint(&self) -> num_bigint::BigInt {
+        use num_bigint::{BigInt, Sign};
+        let sign = if self.negative {
+            Sign::Minus
+        } else {
+            Sign::Plus
+        };
+        BigInt::from_bytes_be(sign, self.magnitude_be())
+    }
+
     fn magnitude_u128(&self) -> Option<u128> {
         let mut bytes = [0; 16];
         let offset = bytes.len().checked_sub(self.magnitude.len())?;
@@ -178,18 +188,23 @@ impl IntegerValues {
         })
     }
 
-    pub(super) fn project(&self, indices: &[usize], panel: &Arc<super::PanelRows>) -> Result<Self> {
-        let values = super::source::collect_source(
-            indices.iter().map(|&slot| Ok(self.values[slot].clone())),
-        )?;
-        let mut source = self.source.select(indices)?;
-        source.bind_panel(panel);
+    pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
+        let values = super::source::collect_source(indices.iter().map(|&i| {
+            self.values.get(i).cloned().ok_or_else(|| {
+                crate::Error::Data(format!("integer selection index {i} out of bounds").into())
+            })
+        }))?;
         Ok(Self {
-            name: Arc::clone(&self.name),
-            field: self.field.clone(),
             values: values.into(),
-            source,
+            source: self.source.select(indices)?,
+            ..self.clone()
         })
+    }
+
+    pub(super) fn project(&self, indices: &[usize], panel: &Arc<super::PanelRows>) -> Result<Self> {
+        let mut result = self.select(indices)?;
+        result.source.bind_panel(panel);
+        Ok(result)
     }
 
     pub(crate) fn with_source(self, source: super::DataSourceInfo) -> Result<Self> {
@@ -270,6 +285,22 @@ impl PartialEq for IntegerValues {
     }
 }
 impl Eq for IntegerValues {}
+
+impl crate::values::ProjectedValue for IntegerValues {
+    fn gather(&self, rows: &Arc<super::PanelRows>) -> Result<Self> {
+        self.project(&rows.slots, rows)
+    }
+
+    fn projected(
+        mut self,
+        source: &super::VectorSource,
+        (key, name): (super::RawKey, String),
+    ) -> Result<Self> {
+        self.source = source.clone();
+        self.name = name.into();
+        Ok(self.with_field_key(key))
+    }
+}
 
 impl super::CapturedValue for IntegerValues {
     fn len(&self) -> usize {

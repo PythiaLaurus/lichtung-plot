@@ -1,10 +1,11 @@
-//! Observation and explicit-series alpha share one immutable guide lifecycle.
+//! Compare opacity for individual observations and for entire series.
 
 // ANCHOR: example
 #[path = "support/output.rs"]
 mod output;
 
 use lichtung_plot::{
+    coordinates::{TickGeneration, TickRequirement, TickSpace},
     guides::{LegendPolicy, LegendPosition},
     scales::{AlphaEncoding, AlphaValues},
     Canvas, CategoryValues, NumericValues, Plot,
@@ -21,7 +22,7 @@ fn main() -> lichtung_plot::Result<()> {
         (0.0, 1.0),
         (0.0, 1.0),
     )?))?
-    .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
+    .legend(LegendPolicy::Visible(LegendPosition::OutsideBottomLeft))
     .title("Original observation alpha");
     let paths = Plot::line(
         NumericValues::new("time", [0.0, 1.0, 2.0, 0.0, 1.0, 2.0]),
@@ -46,13 +47,19 @@ fn main() -> lichtung_plot::Result<()> {
             },
         )?,
     )?)?
-    .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
+    .legend(LegendPolicy::Visible(LegendPosition::OutsideBottomLeft))
+    .x_tick_generation(TickGeneration::interval(
+        0.25,
+        0.0,
+        TickSpace::Data,
+        TickRequirement::Fixed,
+    )?)
     .title("Explicit series alpha");
     let destination = directory.join("data_alpha");
     let output = Canvas::grid(1, 2)?
         .panel(0, 0, points)?
         .panel(0, 1, paths)?
-        .size(1600, 800)
+        .size(1080, 600)
         .svg_preserve_text(&destination)?
         .svg(destination.with_file_name("data_alpha_outlined"))?
         .png(destination.with_file_name("data_alpha_raster"))?;

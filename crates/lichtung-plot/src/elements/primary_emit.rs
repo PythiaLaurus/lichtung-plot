@@ -12,7 +12,7 @@
 )]
 //! Unified runtime consumer for primary scientific role/member `element_overrides`,
 //! `render_for_picking()` hit-shape capture, and `Output::drawn_element()` vector
-//! extraction across all 25 published scientific plot families (`02`).
+//! extraction across scientific plot families (`02`).
 //!
 //! Invariant: when a primary mark has no active `LocalEditRecord` override (and
 //! `primary_visible` is `true` and no stroke gap or second dash paint requires
@@ -54,13 +54,14 @@ use crate::render::primitives::{
     CanonicalPlannedText, CanonicalScatter,
 };
 use crate::render::vector::{
-    effect, CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath,
+    effect::{self, EffectPass},
+    CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath, FrozenPath,
     GapStroke,
 };
 use crate::scales::ColorChannel;
 use crate::style::{
-    BlendMode, FillRule, Isolation, LineCap, LineJoin, LinePattern, Paint, PointShape, Stroke,
-    StyleOverride,
+    BlendMode, FillRule, Isolation, LineCap, LineJoin, LinePattern, Paint, PathEffect, PointShape,
+    Stroke, StyleOverride,
 };
 use crate::{Color, Result};
 
@@ -72,10 +73,12 @@ pub(crate) struct PrimaryMarkTag {
     /// A selected text occurrence, bound by observation or scientific member.
     label: bool,
     connector: Option<usize>,
+    connection_members: Option<Arc<super::picking::ConnectionMembers>>,
     pub(crate) row_slot: Option<usize>,
     pub(crate) row_id: Option<usize>,
     /// Original IDs contributing to an aggregate, distinct from a single row selection.
     pub(crate) member_rows: Option<Arc<SourceRows>>,
+    pub(crate) source_members: Option<Arc<crate::data::SourceMembers>>,
     pub(crate) group_key: Option<GroupKey>,
     pub(crate) member_key: Option<MemberKey>,
     pub(crate) data_pos: Option<DataPosition>,
@@ -86,6 +89,85 @@ pub(crate) struct PrimaryMarkTag {
     pub(crate) auxiliary_layer: Option<(LayerSlot, InstanceId)>,
     /// True for non-data chrome drawn inline by self-managed payloads (colorbars, frames, axes, legends).
     pub(crate) is_chrome: bool,
+}
+
+/// A mark's scientific position is independent of its slot offset or jitter.
+/// The supplied raincloud strip indexes the point table, never the summary.
+fn positioned_observation(source: &PlotDescription, tag: &PrimaryMarkTag) -> Option<DataPosition> {
+    use crate::coordinates::{DataCoordinate, NumericCoordinate};
+    use crate::data::AxisValues;
+    use crate::input::PlotInput;
+
+    let row = tag.row_slot?;
+    let (mut positions, side) = source.native_positions()?;
+    let response = match (source.input_ref(), tag.role) {
+        (PlotInput::Bar { .. } | PlotInput::HorizontalBar { .. }, ElementRole::Point) => {
+            let (_, id) = tag.auxiliary_layer.as_ref()?;
+            let layer = source
+                .bar_point_layers()
+                .iter()
+                .find(|layer| &layer.identity == id)?;
+            positions = layer.category_values();
+            layer.values()
+        }
+        (
+            PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. },
+            ElementRole::Bar,
+        ) if !input.is_samples() => input.numeric_values()?,
+        (
+            PlotInput::Beeswarm { value, .. }
+            | PlotInput::PointInterval {
+                estimate: value, ..
+            },
+            ElementRole::Point,
+        )
+        | (PlotInput::Boxplot { value, .. }, ElementRole::RawPoint | ElementRole::Outlier)
+        | (PlotInput::Violin { value, .. }, ElementRole::RawPoint) => value,
+        (PlotInput::Dumbbell { left, right, .. }, ElementRole::Endpoint) => match tag.side? {
+            ElementSide::Left => left,
+            ElementSide::Right => right,
+            _ => return None,
+        },
+        (PlotInput::Raincloud { input }, ElementRole::StripPoint | ElementRole::RawPoint) => {
+            if let Some(geometry) = input.geometry_input() {
+                positions = geometry.point_category();
+                geometry.point_y()
+            } else {
+                input.samples_input()?.1
+            }
+        }
+        _ => return None,
+    };
+    let measured = |values: &crate::NumericValues, logical: usize| {
+        let value = values.get(row).flatten()?;
+        let physical = source.payload.axis_order.pair([0, 1])[logical];
+        let unit = values.get_unit().or_else(|| source.source_unit(physical));
+        let target = source.estimate_unit(logical);
+        let displayed = match (unit, target) {
+            (Some(from), Some(to)) if !from.same_representation(to) => from
+                .converter_in(to, source.axis_equivalency(physical))
+                .ok()?
+                .convert(value)
+                .ok()?,
+            _ => value,
+        };
+        DataCoordinate::numeric(NumericCoordinate(displayed, target.or(unit).cloned())).ok()
+    };
+    let anchor = match positions {
+        AxisValues::Numeric(v) => measured(v, side)?,
+        AxisValues::Date(v) => DataCoordinate::date(v.get(row).flatten()?),
+        AxisValues::Instant(v) => DataCoordinate::instant(v.get(row).flatten()?.clone()),
+        AxisValues::Duration(v) => DataCoordinate::duration(v.get(row).flatten()?),
+        AxisValues::Category(_) | AxisValues::Keys(_) => return None,
+    };
+    let value = measured(response, 1 - side)?;
+    let logical = if side == 0 {
+        [anchor, value]
+    } else {
+        [value, anchor]
+    };
+    let [x, y] = source.payload.axis_order.pair(logical);
+    Some(DataPosition::new(x, y))
 }
 
 fn resolve_exact_tag_data_position(
@@ -116,14 +198,28 @@ fn resolve_exact_tag_data_position(
                 return Some(DataCoordinate::key(key));
             }
         }
+        let unit = source.payload.axes[usize::from(!is_x)].effective_unit();
         if let Some(c) = fb {
+            // Batched scatter tags contain displayed magnitudes. Capture the
+            // winning axis unit without converting these magnitudes again.
+            if let (Some(value), None, Some(unit)) = (c.get_numeric_value(), c.get_unit(), unit) {
+                return DataCoordinate::numeric(crate::coordinates::NumericCoordinate(
+                    value,
+                    Some(unit.clone()),
+                ))
+                .ok();
+            }
             return Some(c.clone());
         }
         let col_name = if is_x { source.x_col() } else { source.y_col() };
         if let Some(crate::data::DataColumn::Numeric(nv)) =
             col_name.and_then(|name| source.data_column(name))
         {
-            return DataCoordinate::numeric(nv.get(row).flatten()?).ok();
+            return DataCoordinate::numeric(crate::coordinates::NumericCoordinate(
+                nv.get(row).flatten()?,
+                nv.get_unit().or(unit).cloned(),
+            ))
+            .ok();
         }
         None
     };
@@ -134,6 +230,7 @@ fn resolve_exact_tag_data_position(
             source.kind(),
             crate::plots::PlotKind::Scatter
                 | crate::plots::PlotKind::Line
+                | crate::plots::PlotKind::Step
                 | crate::plots::PlotKind::Trajectory
                 | crate::plots::PlotKind::LinePath
         )
@@ -154,9 +251,11 @@ impl PrimaryMarkTag {
             side: None,
             label: false,
             connector: None,
+            connection_members: None,
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_members: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -195,7 +294,12 @@ impl PrimaryMarkTag {
     }
 
     #[must_use]
-    pub(crate) const fn with_connector(mut self, index: usize) -> Self {
+    pub(crate) fn with_connector(
+        mut self,
+        index: usize,
+        members: Option<&Arc<super::picking::ConnectionMembers>>,
+    ) -> Self {
+        self.connection_members = members.cloned();
         self.connector = Some(index);
         self
     }
@@ -209,6 +313,15 @@ impl PrimaryMarkTag {
     #[must_use]
     pub(crate) fn with_member(mut self, member_key: MemberKey) -> Self {
         self.member_key = Some(member_key);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_source_members(
+        mut self,
+        source_members: Arc<crate::data::SourceMembers>,
+    ) -> Self {
+        self.source_members = Some(source_members);
         self
     }
 
@@ -229,9 +342,11 @@ impl PrimaryMarkTag {
             side: None,
             label: false,
             connector: None,
+            connection_members: None,
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_members: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -248,9 +363,11 @@ impl PrimaryMarkTag {
             side: None,
             label: false,
             connector: None,
+            connection_members: None,
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_members: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -694,7 +811,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
         source: &'a PlotDescription,
         ctx: &'a PrimaryRenderContext,
     ) -> Self {
-        let has_native_style_overrides = source.point_shape_override_spec().is_some()
+        let scatter_builtin_shape_only = source.kind() == crate::plots::PlotKind::Scatter
+            && source
+                .point_shape_override_spec()
+                .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
+        let has_native_style_overrides = (source.point_shape_override_spec().is_some()
+            && !scatter_builtin_shape_only)
             || matches!(source.point_outline_stroke_spec(), StyleOverride::Set(_))
             || !source.primary_path_effects_spec().is_empty();
         let has_overrides = crate::elements::ops::has_any_primary_overrides(source)
@@ -708,8 +830,6 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 if let Ok(mut guard) = pick_arc.lock() {
                     guard.reset_panel_primary(
                         &ctx.panel_path,
-                        ctx.projection.clone(),
-                        ctx.root_size.1,
                         source.layer_draw_order_spec().to_vec(),
                     );
                 }
@@ -1067,6 +1187,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     | ElementRole::StripPoint
                     | ElementRole::Outlier
                     | ElementRole::Endpoint
+                    | ElementRole::StemHead
             ) {
                 if rec.point_shape.is_none() {
                     if let Some(sh) = self.source.point_shape_override_spec() {
@@ -1347,12 +1468,21 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .as_deref()
             .cloned()
             .or_else(|| tag.row_id.and_then(|id| SourceRows::new([id]).ok()));
-        let data_position = if tag.auxiliary_layer.is_some() {
+        let prepared_bar_position = matches!(
+            self.source.kind(),
+            crate::plots::PlotKind::Bar | crate::plots::PlotKind::HorizontalBar
+        ) && tag.auxiliary_layer.is_none()
+            && tag.data_pos.is_some();
+        let data_position = if prepared_bar_position {
+            tag.data_pos.clone()
+        } else if self.source.native_positions().is_some() {
+            positioned_observation(self.source, tag).or_else(|| tag.data_pos.clone())
+        } else if tag.auxiliary_layer.is_some() {
             tag.data_pos.clone()
         } else {
             resolve_exact_tag_data_position(self.source, tag.row_slot, tag.data_pos.as_ref())
         };
-        let el = PickedElement {
+        let mut el = PickedElement {
             placement_index: None,
             frame_id: FrameId::new(),
             panel: panel.clone(),
@@ -1361,7 +1491,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             geometry_kinds: vec![geom_kind],
             declaration: decl_ref,
             reference: selected_ref,
+            group_key: tag.group_key.clone(),
             member_key: tag.member_key.clone(),
+            source_members: tag.source_members.as_deref().cloned(),
             source_rows,
             data_position,
             draw_order: 0,
@@ -1369,6 +1501,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             visible_bounds: None,
             parts: Vec::new(),
         };
+        if let Some(members) = &tag.connection_members {
+            members.attach(&mut el);
+        }
         let owner_id = if self.ctx.is_overlay() {
             pick_arc.lock().ok()?.register_authored_owner(&panel, el)?
         } else {
@@ -1429,14 +1564,22 @@ impl<'a> PrimaryOverrideBackend<'a> {
 
     fn emit_vector_with_wrappers(
         &mut self,
-        path_css: Path2D,
-        fill: Option<CanonicalSvgPaint>,
-        fill_rule: FillRule,
-        stroke: Option<CanonicalSvgStroke>,
+        vector: VectorEmission,
         rec: &LocalEditRecord,
-        geom_kind: GeometryKind,
     ) -> Result<()> {
-        let path_css = apply_path_transform(path_css, rec);
+        let VectorEmission {
+            path,
+            fill,
+            fill_rule,
+            stroke,
+            inner_stroke,
+            geom_kind,
+        } = vector;
+        let path_css = apply_path_transform(path, rec);
+        let inner_stroke = inner_stroke.map(|inner| InnerStrokePlan {
+            path: apply_path_transform(inner.path, rec),
+            fill_rule: inner.fill_rule,
+        });
         let path_clip = rec.clip.as_ref().and_then(|c| self.clip_path(c));
         if let Some((ref d, rule)) = path_clip {
             self.inner.begin_path_clip(d, rule)?;
@@ -1459,63 +1602,16 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if let Some(id) = owner {
             self.inner.begin_pick_owner(id);
         }
-        let emit_res: Result<()> = (|| {
-            let reservation = self.connector_gap();
-            let mut gap_stroke = GapStroke::default();
-            for fx in effect::passes(effects) {
-                let Some(pass) = effect::EffectPass::resolve(
-                    fx,
-                    fill.as_ref(),
-                    stroke.as_ref(),
-                    |p| paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size),
-                    |s| stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size),
-                )?
-                else {
-                    continue;
-                };
-                let shifted = effect::shifted(&path_css, fx.get_offset())?;
-                if let Some(alpha) = pass.shadow_opacity {
-                    self.inner.begin_composite_group(
-                        alpha,
-                        BlendMode::Normal,
-                        Isolation::Isolate,
-                    )?;
-                    self.scope_table
-                        .push_group(alpha, BlendMode::Normal, Isolation::Isolate)?;
-                }
-                // A Paint pass can fill the original open polyline. Only
-                // its stroke uses the connector's vertex reservations.
-                if let (Some(gap), Some(st)) = (reservation, pass.stroke.as_ref()) {
-                    let outlines = gap.outlines(&shifted, st, rec, &mut gap_stroke)?;
-                    if pass.fill.is_some() {
-                        self.emit_path(CanonicalVectorPath {
-                            contour: shifted.into_owned().into(),
-                            fill: pass.fill,
-                            fill_rule,
-                            stroke: None,
-                        })?;
-                    }
-                    for path in outlines {
-                        self.emit_path(path)?;
-                    }
-                } else {
-                    self.emit_path(CanonicalVectorPath {
-                        contour: shifted.into_owned().into(),
-                        fill: pass.fill,
-                        fill_rule,
-                        stroke: pass.stroke,
-                    })?;
-                }
-                if pass.shadow_opacity.is_some() {
-                    self.scope_table.pop()?;
-                    self.inner.end_composite_group()?;
-                }
-            }
-            if reservation.is_some() {
-                gap_stroke.require()?;
-            }
-            Ok(())
-        })();
+        let emit_res = self.emit_vector_passes(VectorPasses {
+            path: &path_css,
+            marker: matches!(geom_kind, GeometryKind::Point),
+            fill: fill.as_ref(),
+            fill_rule,
+            stroke: stroke.as_ref(),
+            inner_stroke: inner_stroke.as_ref(),
+            effects,
+            edit: rec,
+        });
         if owner.is_some() {
             self.inner.end_pick_owner();
         }
@@ -1531,9 +1627,217 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         Ok(())
     }
+
+    fn emit_vector_passes(&mut self, vector: VectorPasses<'_>) -> Result<()> {
+        let reservation = self.connector_gap();
+        let mut gap_stroke = GapStroke::default();
+        let marker_pass = if vector.marker {
+            effect::marker_pass(vector.effects, vector.fill, vector.stroke)
+        } else {
+            None
+        };
+        for (index, effect) in effect::passes(vector.effects).iter().enumerate() {
+            let Some(pass) = EffectPass::resolve(
+                effect,
+                vector.fill,
+                vector.stroke,
+                |p| paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size),
+                |s| stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size),
+            )?
+            else {
+                continue;
+            };
+            let shifted = effect::shifted(vector.path, effect.get_offset())?;
+            let shadow_opacity = pass.shadow_opacity;
+            if let Some(alpha) = shadow_opacity {
+                self.inner
+                    .begin_composite_group(alpha, BlendMode::Normal, Isolation::Isolate)?;
+                self.scope_table
+                    .push_group(alpha, BlendMode::Normal, Isolation::Isolate)?;
+            }
+            let result = self.emit_resolved_pass(
+                VectorEffectPass {
+                    vector: &vector,
+                    marker: marker_pass == Some(index),
+                    effect,
+                    pass,
+                    shifted: shifted.as_ref(),
+                    reservation,
+                },
+                &mut gap_stroke,
+            );
+            if shadow_opacity.is_some() {
+                self.scope_table.pop()?;
+                self.inner.end_composite_group()?;
+            }
+            result?;
+        }
+        if reservation.is_some() {
+            gap_stroke.require()?;
+        }
+        Ok(())
+    }
+
+    fn emit_resolved_pass(
+        &mut self,
+        emission: VectorEffectPass<'_, '_>,
+        gap_stroke: &mut GapStroke,
+    ) -> Result<()> {
+        let VectorEffectPass {
+            marker,
+            vector,
+            effect,
+            pass,
+            shifted,
+            reservation,
+        } = emission;
+        let EffectPass {
+            fill: pass_fill,
+            stroke: pass_stroke,
+            shadow_opacity: _,
+        } = pass;
+        let shadow = matches!(effect, PathEffect::Shadow { .. });
+        let inherits_base_stroke = matches!(effect, PathEffect::Normal | PathEffect::Shadow { .. });
+        if let (Some(inner), None) = (
+            vector.inner_stroke.filter(|_| inherits_base_stroke),
+            reservation,
+        ) {
+            let contour: FrozenPath = shifted.clone().into();
+            let has_fill = pass_fill.is_some();
+            if let Some(fill) = pass_fill {
+                self.emit_path(CanonicalVectorPath {
+                    contour: contour.clone(),
+                    fill: Some(fill),
+                    fill_rule: vector.fill_rule,
+                    stroke: None,
+                })?;
+            }
+            if let Some(stroke) = pass_stroke.filter(|_| !(shadow && has_fill)) {
+                if uses_inward_stroke_clip(&stroke) {
+                    // Clip the doubled-width original pen to the cell contour:
+                    // keeps dash phase, gap paint, caps, joins and paint style.
+                    let mut doubled = stroke;
+                    doubled.width *= 2.0;
+                    self.emit_clipped_inward_stroke(&contour, doubled)?;
+                } else {
+                    let ring = effect::shifted(&inner.path, effect.get_offset())?;
+                    self.emit_path(CanonicalVectorPath {
+                        contour: ring.into_owned().into(),
+                        fill: Some(stroke.paint),
+                        fill_rule: inner.fill_rule,
+                        stroke: None,
+                    })?;
+                }
+            }
+            return Ok(());
+        }
+        if let (Some(gap), Some(stroke)) = (reservation, pass_stroke.as_ref()) {
+            // A Paint pass can fill the original open polyline. Only
+            // its stroke uses the connector's vertex reservations.
+            let outlines = gap.outlines(shifted, stroke, vector.edit, gap_stroke)?;
+            if pass_fill.is_some() {
+                self.emit_path(CanonicalVectorPath {
+                    contour: shifted.clone().into(),
+                    fill: pass_fill,
+                    fill_rule: vector.fill_rule,
+                    stroke: None,
+                })?;
+            }
+            for path in outlines {
+                self.emit_path(path)?;
+            }
+            return Ok(());
+        }
+        self.emit_path(CanonicalVectorPath {
+            contour: if marker {
+                FrozenPath::marker(shifted.clone())
+            } else {
+                shifted.clone().into()
+            },
+            fill: pass_fill,
+            fill_rule: vector.fill_rule,
+            stroke: pass_stroke,
+        })
+    }
+
+    fn emit_clipped_inward_stroke(
+        &mut self,
+        contour: &FrozenPath,
+        stroke: CanonicalSvgStroke,
+    ) -> Result<()> {
+        self.inner.begin_path_clip(contour, FillRule::NonZero)?;
+        self.scope_table
+            .push_path_clip(contour, FillRule::NonZero)?;
+        let result = self.emit_path(CanonicalVectorPath {
+            contour: contour.clone(),
+            fill: None,
+            fill_rule: FillRule::NonZero,
+            stroke: Some(stroke),
+        });
+        let popped = self.scope_table.pop();
+        let ended = self.inner.end_clip();
+        result?;
+        popped?;
+        ended
+    }
+
     fn emit_path(&mut self, path: CanonicalVectorPath) -> Result<()> {
         self.inner.draw_vector_path(&path)?;
         self.record_drawn_op(DrawOp::Path(path));
+        Ok(())
+    }
+
+    fn record_polygon_drawn(&mut self, points: &[Point2D], style: &FillStyle) -> Result<()> {
+        if self.current_tag().is_none_or(|tag| tag.is_chrome) {
+            return Ok(());
+        }
+        let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
+        let Ok(path) = Path2D::from_points(css_pts, true) else {
+            return Ok(());
+        };
+        if style.stroke_inside {
+            let vp = CanonicalVectorPath {
+                contour: path.into(),
+                fill: style
+                    .fill_is_visible()
+                    .then(|| style.canonical_fill_paint()),
+                fill_rule: FillRule::NonZero,
+                stroke: None,
+            };
+            self.record_drawn_op(DrawOp::Path(vp));
+            if style.stroke.get_alpha() > 0.0 && style.stroke_width > 0.0 {
+                if let Some(plan) =
+                    inner_stroke_plan(points, f64::from(style.stroke_width), self.ctx.root_size.1)?
+                {
+                    let vp = CanonicalVectorPath {
+                        contour: crate::render::vector::FrozenPath::from(plan.path),
+                        fill: Some(CanonicalSvgPaint::Solid(style.stroke)),
+                        fill_rule: plan.fill_rule,
+                        stroke: None,
+                    };
+                    self.record_drawn_op(DrawOp::Path(vp));
+                }
+            }
+            return Ok(());
+        }
+        let vp = CanonicalVectorPath {
+            contour: path.into(),
+            fill: style
+                .fill_is_visible()
+                .then(|| style.canonical_fill_paint()),
+            fill_rule: FillRule::NonZero,
+            stroke: (style.stroke_width > 0.0).then_some(CanonicalSvgStroke {
+                paint: CanonicalSvgPaint::Solid(style.stroke),
+                width: f64::from(style.stroke_width),
+                dasharray: None,
+                dashoffset: 0.0,
+                gap_paint: None,
+                cap: LineCap::Butt,
+                join: LineJoin::Miter,
+                miter_limit: 4.0,
+            }),
+        };
+        self.record_drawn_op(DrawOp::Path(vp));
         Ok(())
     }
 }
@@ -1764,6 +2068,77 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
     }
 }
 
+struct VectorEmission {
+    path: Path2D,
+    fill: Option<CanonicalSvgPaint>,
+    fill_rule: FillRule,
+    stroke: Option<CanonicalSvgStroke>,
+    inner_stroke: Option<InnerStrokePlan>,
+    geom_kind: GeometryKind,
+}
+
+struct VectorPasses<'a> {
+    marker: bool,
+    path: &'a Path2D,
+    fill: Option<&'a CanonicalSvgPaint>,
+    fill_rule: FillRule,
+    stroke: Option<&'a CanonicalSvgStroke>,
+    inner_stroke: Option<&'a InnerStrokePlan>,
+    effects: &'a [PathEffect],
+    edit: &'a LocalEditRecord,
+}
+
+struct VectorEffectPass<'a, 'b> {
+    marker: bool,
+    vector: &'a VectorPasses<'b>,
+    effect: &'a PathEffect,
+    pass: EffectPass,
+    shifted: &'a Path2D,
+    reservation: Option<&'a line_gap::Gap>,
+}
+
+fn uses_inward_stroke_clip(stroke: &CanonicalSvgStroke) -> bool {
+    stroke.dasharray.is_some()
+        || stroke.gap_paint.is_some()
+        || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
+}
+
+#[derive(Clone)]
+struct InnerStrokePlan {
+    path: Path2D,
+    fill_rule: FillRule,
+}
+
+fn inner_stroke_plan(
+    points: &[Point2D],
+    width: f64,
+    height: f64,
+) -> Result<Option<InnerStrokePlan>> {
+    let canonical = crate::render::primitives::path(
+        points,
+        crate::render::primitives::PathKind::Polygon,
+        height,
+        None,
+    )?;
+    let width = crate::render::coordinates::CanonicalCoordinate::nonnegative_length(
+        width,
+        "polygon stroke width",
+    )?;
+    let Some(geometry) = crate::render::primitives::inner_stroke_geometry(&canonical, width)?
+    else {
+        return Ok(None);
+    };
+    let fill_rule = if geometry.inner.is_some() {
+        FillRule::EvenOdd
+    } else {
+        FillRule::NonZero
+    };
+    Ok(Some(InnerStrokePlan {
+        path: geometry.path()?,
+        fill_rule,
+    }))
+}
+
 pub(crate) fn apply_path_transform(path_css: Path2D, rec: &LocalEditRecord) -> Path2D {
     let mut out = path_css;
     if let Some(tf) = &rec.transform {
@@ -1799,20 +2174,16 @@ pub(crate) fn build_marker_css(
     r: f64,
     rot_deg: Option<f64>,
 ) -> Result<Path2D> {
-    let mut path = match shape {
-        PointShape::Circle => Path2D::circle(cx, cy, r)?,
-        PointShape::TriangleUp => {
-            let h = r * 1.15;
-            Path2D::from_points(
-                [(cx, cy - h), (cx - r, cy + h * 0.7), (cx + r, cy + h * 0.7)],
-                true,
-            )?
-        }
-        PointShape::Path(custom) => {
-            let ext = custom.max_axial_extent_from_origin();
-            let scale = if ext > 1e-12 { r / ext } else { 1.0 };
-            custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale))
-        }
+    let mut path = match shape.builtin_path(cx, cy, r)? {
+        Some(path) => path,
+        None => match shape {
+            PointShape::Path(custom) => {
+                let ext = custom.max_axial_extent_from_origin();
+                let scale = if ext > 1e-12 { r / ext } else { 1.0 };
+                custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale))
+            }
+            _ => unreachable!("all built-in shapes have a marker path"),
+        },
     };
     if let Some(deg) = rot_deg {
         if deg.abs() > 1e-12 {
@@ -1946,7 +2317,8 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 | ElementRole::Outlier
                 | ElementRole::RawPoint
                 | ElementRole::StripPoint
-                | ElementRole::Endpoint,
+                | ElementRole::Endpoint
+                | ElementRole::StemHead,
             ) => GeometryKind::Point,
             _ if path.fill.is_some() => GeometryKind::Path,
             _ => GeometryKind::Line,
@@ -2191,12 +2563,15 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     GeometryKind::Line
                 };
                 return self.emit_vector_with_wrappers(
-                    path,
-                    None,
-                    FillRule::NonZero,
-                    Some(st),
+                    VectorEmission {
+                        path,
+                        fill: None,
+                        fill_rule: FillRule::NonZero,
+                        stroke: Some(st),
+                        inner_stroke: None,
+                        geom_kind: kind,
+                    },
                     r,
-                    kind,
                 );
             }
         }
@@ -2261,12 +2636,15 @@ impl Backend for PrimaryOverrideBackend<'_> {
             )?;
             if gap {
                 return self.emit_vector_with_wrappers(
-                    path,
-                    None,
-                    FillRule::NonZero,
-                    Some(stroke),
+                    VectorEmission {
+                        path,
+                        fill: None,
+                        fill_rule: FillRule::NonZero,
+                        stroke: Some(stroke),
+                        inner_stroke: None,
+                        geom_kind: kind,
+                    },
                     &LocalEditRecord::default(),
-                    kind,
                 );
             }
             // The simple polyline backend only draws the main paint.
@@ -2333,8 +2711,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         &self.ctx.projection,
                         self.ctx.root_size,
                     )?),
-                    StyleOverride::Inherited => (style.color.get_alpha() > 0.0)
-                        .then_some(CanonicalSvgPaint::Solid(style.color)),
+                    StyleOverride::Inherited => style
+                        .fill_is_visible()
+                        .then(|| style.canonical_fill_paint()),
                 };
                 if let Some(c) = r.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
                     fill_opt = Some(CanonicalSvgPaint::Solid(c));
@@ -2397,14 +2776,26 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 let fill_rule = r.fill_rule.unwrap_or(FillRule::NonZero);
                 let css_pts: Vec<(f64, f64)> =
                     points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
+                let inner_stroke = if style.stroke_inside {
+                    if let Some(stroke) = stroke_opt.as_ref() {
+                        inner_stroke_plan(points, stroke.width, self.ctx.root_size.1)?
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let path = Path2D::from_points(css_pts, true)?;
                 return self.emit_vector_with_wrappers(
-                    path,
-                    fill_opt,
-                    fill_rule,
-                    stroke_opt,
+                    VectorEmission {
+                        path,
+                        fill: fill_opt,
+                        fill_rule,
+                        stroke: stroke_opt,
+                        inner_stroke,
+                        geom_kind: GeometryKind::Polygon,
+                    },
                     r,
-                    GeometryKind::Polygon,
                 );
             }
             let mut color = match &r.fill {
@@ -2415,6 +2806,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if let Some(c) = r.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
                 color = c;
             }
+            let mut hatch = if matches!(r.fill, StyleOverride::Inherited) && r.fill_color.is_none()
+            {
+                style.hatch.clone()
+            } else {
+                None
+            };
             if let Some(a) = r
                 .fill_alpha
                 .as_ref()
@@ -2422,6 +2819,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
             {
                 if !matches!(r.fill, StyleOverride::Disabled) {
                     color = color.with_alpha(a);
+                    if let Some(h) = hatch.as_mut() {
+                        h.color = h.color.with_alpha(a);
+                        if let Some(bg) = h.background.as_mut() {
+                            *bg = bg.with_alpha(a);
+                        }
+                    }
                 }
             }
             let (mut stroke, mut sw) = match &r.outline {
@@ -2447,51 +2850,16 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     stroke = stroke.with_alpha(a);
                 }
             }
-            let modified = FillStyle::new(color, stroke, sw);
-            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
-            if let Ok(path) = Path2D::from_points(css_pts, true) {
-                let vp = CanonicalVectorPath {
-                    contour: path.into(),
-                    fill: (modified.color.get_alpha() > 0.0)
-                        .then_some(CanonicalSvgPaint::Solid(modified.color)),
-                    fill_rule: FillRule::NonZero,
-                    stroke: (modified.stroke_width > 0.0).then_some(CanonicalSvgStroke {
-                        paint: CanonicalSvgPaint::Solid(modified.stroke),
-                        width: f64::from(modified.stroke_width),
-                        dasharray: None,
-                        dashoffset: 0.0,
-                        gap_paint: None,
-                        cap: LineCap::Butt,
-                        join: LineJoin::Miter,
-                        miter_limit: 4.0,
-                    }),
-                };
-                self.record_drawn_op(DrawOp::Path(vp));
+            let mut modified = FillStyle::new(color, stroke, sw).with_hatch(hatch);
+            if style.stroke_inside {
+                modified = modified.inner_stroke();
             }
+            self.record_polygon_drawn(points, &modified)?;
             return self.emit_owned(GeometryKind::Polygon, |b| b.draw_polygon(points, &modified));
         }
 
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
-            if let Ok(path) = Path2D::from_points(css_pts, true) {
-                let vp = CanonicalVectorPath {
-                    contour: path.into(),
-                    fill: (style.color.get_alpha() > 0.0)
-                        .then_some(CanonicalSvgPaint::Solid(style.color)),
-                    fill_rule: FillRule::NonZero,
-                    stroke: (style.stroke_width > 0.0).then_some(CanonicalSvgStroke {
-                        paint: CanonicalSvgPaint::Solid(style.stroke),
-                        width: f64::from(style.stroke_width),
-                        dasharray: None,
-                        dashoffset: 0.0,
-                        gap_paint: None,
-                        cap: LineCap::Butt,
-                        join: LineJoin::Miter,
-                        miter_limit: 4.0,
-                    }),
-                };
-                self.record_drawn_op(DrawOp::Path(vp));
-            }
+            self.record_polygon_drawn(points, style)?;
         }
         self.emit_owned(GeometryKind::Polygon, |b| b.draw_polygon(points, style))
     }
@@ -2531,11 +2899,21 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 || r.rotation.is_some()
                 || (radius_f - radius_f.round()).abs() > 1e-6;
             if use_vector {
+                let stroke_only = shape.is_stroke_only();
                 let mut stroke_opt = match &r.point_outline {
                     StyleOverride::Disabled => None,
                     StyleOverride::Set(st) => (!st.is_invisible())
                         .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size))
                         .transpose()?,
+                    StyleOverride::Inherited if stroke_only => {
+                        let sw = PointShape::builtin_stroke_width(radius_f);
+                        (fill_col.get_alpha() > 0.0 && sw > 0.0)
+                            .then(|| -> Result<CanonicalSvgStroke> {
+                                let st = shape.builtin_vector_stroke(fill_col, radius_f)?;
+                                stroke_to_canonical(&st, &self.ctx.projection, self.ctx.root_size)
+                            })
+                            .transpose()?
+                    }
                     StyleOverride::Inherited => style.outline.as_ref().and_then(|o| {
                         let w = o
                             .width_for_radius(radius_f.round().max(1.0) as u32)
@@ -2573,12 +2951,16 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     let cy = self.y_css(pt.y);
                     let marker = build_marker_css(&shape, cx, cy, radius_f, r.rotation)?;
                     self.emit_vector_with_wrappers(
-                        marker,
-                        (fill_col.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(fill_col)),
-                        FillRule::NonZero,
-                        stroke_opt.clone(),
+                        VectorEmission {
+                            path: marker,
+                            fill: (!stroke_only && fill_col.get_alpha() > 0.0)
+                                .then_some(CanonicalSvgPaint::Solid(fill_col)),
+                            fill_rule: FillRule::NonZero,
+                            stroke: stroke_opt.clone(),
+                            inner_stroke: None,
+                            geom_kind: GeometryKind::Point,
+                        },
                         r,
-                        GeometryKind::Point,
                     )?;
                 }
                 return Ok(());
@@ -2610,7 +2992,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         })
                     });
                     self.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
-                        contour: marker.into(),
+                        contour: crate::render::vector::FrozenPath::marker(marker),
                         fill: Some(CanonicalSvgPaint::Solid(modified.color)),
                         fill_rule: FillRule::NonZero,
                         stroke: st,

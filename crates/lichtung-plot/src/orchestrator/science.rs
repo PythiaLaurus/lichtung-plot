@@ -15,7 +15,7 @@ use crate::{
 
 use super::registration::{PlotRegistration, RowSelection, Scope};
 
-fn primary(registered: &PlotRegistration<'_>, panel: &PanelPath) -> Result<ElementRef> {
+pub(crate) fn primary(registered: &PlotRegistration<'_>, panel: &PanelPath) -> Result<ElementRef> {
     let occurrence = &registered.scope.occurrence;
     let rel = panel
         .steps()
@@ -72,7 +72,7 @@ pub(crate) fn collect(
                     }
                     let layer = primary(registered, &panel.clone().marginal(region))?;
                     for value in marks.scientific_results(registered.source, &layer, side)? {
-                        let group = value.domains()[0].reference().group_key().cloned();
+                        let group = crate::stats::results::layer_group(&layer, value.domains())?;
                         push_result(
                             &mut results,
                             layer.clone(),
@@ -100,7 +100,7 @@ pub(crate) fn collect(
                             .matrix(variable.key.clone(), variable.key.clone()),
                     )?;
                     for value in marks.scientific_results(registered.source, &layer, column)? {
-                        let group = value.domains()[0].reference().group_key().cloned();
+                        let group = crate::stats::results::layer_group(&layer, value.domains())?;
                         push_result(
                             &mut results,
                             layer.clone(),
@@ -130,6 +130,9 @@ const fn family_produces_result(family: &super::registration::PreparedFamily) ->
         family,
         PreparedFamily::Histogram(_)
             | PreparedFamily::Density(_)
+            | PreparedFamily::Ecdf(_)
+            | PreparedFamily::Stackplot(_)
+            | PreparedFamily::SummaryLine(_)
             | PreparedFamily::Qq(_)
             | PreparedFamily::Regression(_)
             | PreparedFamily::Bars { .. }
@@ -154,23 +157,42 @@ pub(crate) fn collect_family_results(
     match &registered.family {
         PreparedFamily::Histogram(marks) => {
             let data = registered.data(operation)?;
-            let value = marks.scientific_result(registered.source, data, layer)?;
-            push_result(
-                results,
-                layer.clone(),
-                None,
-                ScientificResult::Histogram(value),
-            )?;
+            for value in marks.scientific_results(registered.source, data, layer)? {
+                let group = crate::stats::results::layer_group(layer, value.domains())?;
+                push_result(
+                    results,
+                    layer.clone(),
+                    group,
+                    ScientificResult::Histogram(value),
+                )?;
+            }
         }
         PreparedFamily::Density(marks) => {
             for value in marks.scientific_results(registered.source, layer)? {
-                let group = value.domains()[0].reference().group_key().cloned();
+                let group = crate::stats::results::layer_group(layer, value.domains())?;
                 push_result(
                     results,
                     layer.clone(),
                     group,
                     ScientificResult::Density(value),
                 )?;
+            }
+        }
+        PreparedFamily::Ecdf(marks) => {
+            for value in marks.scientific_results(registered.source, layer)? {
+                let group = crate::stats::results::layer_group(layer, value.domains())?;
+                push_result(results, layer.clone(), group, ScientificResult::Ecdf(value))?;
+            }
+        }
+        PreparedFamily::Stackplot(marks) => push_result(
+            results,
+            layer.clone(),
+            None,
+            ScientificResult::Stackplot(marks.result.bind(registered.source, layer)?),
+        )?,
+        PreparedFamily::SummaryLine(marks) => {
+            for (group, value) in marks.scientific_results() {
+                push_result(results, layer.clone(), group, ScientificResult::Stat(value))?;
             }
         }
         PreparedFamily::Qq(marks) => {
@@ -195,7 +217,7 @@ pub(crate) fn collect_family_results(
             ));
             let categories = &registered
                 .axes
-                .categories(axis)
+                .groups(axis)
                 .expect("actual bar categories")
                 .raw;
             let value = marks.scientific_result(
@@ -252,11 +274,14 @@ pub(crate) fn collect_family_results(
             )?;
         }
         PreparedFamily::Distribution {
-            marks: crate::plots::categorical_distribution::PreparedDistribution::Supplied(_),
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Supplied(marks),
             ..
         } => {
-            let value =
-                crate::plots::violin::raincloud_result::supplied_result(registered.source, layer)?;
+            let value = crate::plots::violin::raincloud_result::supplied_result(
+                marks,
+                registered.source,
+                layer,
+            )?;
             push_result(
                 results,
                 layer.clone(),
@@ -290,10 +315,20 @@ pub(crate) fn with_scope<T>(
     source: &PlotDescription,
     panel: &PanelPath,
     options: &OperationOptions,
-    compute: impl FnOnce(PlotData<'_, '_>, &ElementRef) -> Result<T>,
+    compute: impl FnOnce(&PlotDescription, PlotData<'_, '_>, &ElementRef) -> Result<T>,
 ) -> Result<T> {
     crate::operation::run(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
+        // Native regional statistics resolve their own selected variable
+        // or strip. A full render still prepares every mounted measurement.
+        let measured = match (source.kind(), panel.steps()) {
+            (crate::plots::PlotKind::Matrix, [PanelStep::Matrix(..)]) => None,
+            (crate::plots::PlotKind::Marginal, [PanelStep::Marginal(_)]) => {
+                source.measured_strip(crate::plots::marginal::result::region(panel)?)?
+            }
+            _ => source.measured_copy()?,
+        };
+        let source = measured.as_deref().unwrap_or(source);
         let base = crate::elements::OccurrenceIdentity::root_plot(source);
         let resolved = source.resolve_inset_path(&base, panel.steps())?;
         let leaf = resolved.plot;
@@ -358,7 +393,7 @@ pub(crate) fn with_scope<T>(
         )?;
         let row_source = crate::data::source::RowSourceContext::new(leaf, &scope, &operation);
         let data = PlotData::checked(leaf, &scope, &row_source, &operation)?;
-        let value = compute(data, &layer)?;
+        let value = compute(leaf, data, &layer)?;
         crate::operation::checkpoint()?;
         Ok(value)
     })
@@ -398,15 +433,89 @@ macro_rules! stat_result_api {
                 panel: &crate::layout::PanelPath,
                 options: &crate::operation::OperationOptions,
             ) -> crate::Result<$result> {
-                let $source = self.description();
                 crate::orchestrator::science::with_scope(
-                    $source,
+                    self.description(),
                     panel,
                     options,
-                    |$data, $layer| $compute,
+                    |$source, $data, $layer| $compute,
                 )
             }
         }
     };
 }
 pub(crate) use stat_result_api;
+
+impl crate::Plot<crate::kind::Drawing> {
+    /// Compute the drawing's single unambiguous statistical result without
+    /// measuring text or rendering.
+    ///
+    /// Multiple statistical producers require selecting a layer; several
+    /// observed groups of one producer require that layer's
+    /// `stat_result_group`.
+    pub fn stat_result(&self) -> Result<crate::stats::StatResult> {
+        self.stat_result_with_operation(&OperationOptions::default())
+    }
+
+    /// Compute one statistical result with explicit resource and cancellation limits.
+    pub fn stat_result_with_operation(
+        &self,
+        options: &OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        self.stat_result_in_with_operation(&PanelPath::root(), options)
+    }
+
+    /// Compute the selected panel's statistical result without drawing it.
+    pub fn stat_result_in(&self, panel: &PanelPath) -> Result<crate::stats::StatResult> {
+        self.stat_result_in_with_operation(panel, &OperationOptions::default())
+    }
+
+    /// Compute a single panel result with this call's operation policy.
+    pub fn stat_result_in_with_operation(
+        &self,
+        panel: &PanelPath,
+        options: &OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        crate::operation::run(options, || {
+            crate::operation::phase(OperationPhase::Prepare)?;
+            let source = self.description();
+            let base = crate::elements::OccurrenceIdentity::root_plot(source);
+            let resolved = source.resolve_inset_path(&base, panel.steps())?;
+            let leaf = resolved.plot;
+            let panel = &resolved.canonical_panel;
+            let local = panel.local_to(&resolved.occurrence.declaring_panel);
+            leaf.check_panel(local.steps())?;
+            let facet = if leaf.has_facets() {
+                let [PanelStep::Facet(cell)] = local.steps() else {
+                    return Err(Error::Data(
+                        "select the actual facet panel for the drawing result".into(),
+                    ));
+                };
+                super::facets::scientific_rows(leaf, cell)?;
+                Some(cell)
+            } else {
+                None
+            };
+            let mut candidates = leaf.added_layers_spec().iter().filter_map(|entry| {
+                let layer = entry.as_authored()?;
+                let stat = layer.stat.as_ref()?;
+                (layer.visible && layer.matches_destination(leaf, facet, &local))
+                    .then_some((entry.slot, layer, stat))
+            });
+            let Some((slot, layer, stat)) = candidates.next() else {
+                return Err(Error::Data(
+                    "no statistical layer on this drawing panel".into(),
+                ));
+            };
+            if candidates.next().is_some() {
+                return Err(Error::Data("multiple statistical layers; select a layer with read_element before computing".into()));
+            }
+            let owner = self.element_ref(
+                ElementQuery::root()
+                    .slot(LayerSlot::Added(slot))
+                    .panel(panel.clone()),
+            )?;
+            let inputs = crate::elements::ops::authored_layer_data(layer, &owner, Some(leaf));
+            stat.prepare_one(layer, &owner, inputs, facet.zip(leaf.facet_spec()), None)
+        })
+    }
+}

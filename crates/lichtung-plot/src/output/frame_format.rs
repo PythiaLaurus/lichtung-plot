@@ -69,6 +69,12 @@ macro_rules! timed {
                 self
             }
 
+            /// Composite each frame over the same opaque sRGB background.
+            pub fn matte(mut self, matte: OpaqueColor) -> Self {
+                self.format = self.format.matte(matte);
+                self
+            }
+
             /// Omit the figure paper where possible.
             pub fn transparent(mut self, transparent: bool) -> Self {
                 self.format = self.format.transparent(transparent);
@@ -113,19 +119,6 @@ impl ApngOptions {
     }
 }
 
-macro_rules! matte {
-    ($($ty:ty),+) => {$(
-        impl $ty {
-            /// Composite the source on this opaque background.
-            pub fn matte(mut self, matte:OpaqueColor) -> Self {
-                self.format=self.format.matte(matte);
-                self
-            }
-        }
-    )+}
-}
-matte!(ApngOptions, GifAnimationOptions, AvifAnimationOptions);
-
 macro_rules! video {
     ($($ty:ty),+) => {$(
         impl From<$ty> for FrameFormat {
@@ -158,7 +151,12 @@ impl From<FrameHtmlOptions> for FrameFormat {
 impl FrameFormat {
     /// Use the encoder settings of a still PNG, GIF, WebP or AVIF for an
     /// animation. The duration of each occurrence comes from the sequence.
-    pub fn animated(format: Format, loop_count: u32) -> Result<Self> {
+    ///
+    /// `format` accepts [`Format`] or any still-image options type convertible
+    /// into [`Format`] (such as [`PngOptions`], [`GifOptions`], [`WebpOptions`],
+    /// or [`AvifOptions`]).
+    pub fn animated(format: impl Into<Format>, loop_count: u32) -> Result<Self> {
+        let format = format.into();
         Self::validate_image(&format, loop_count)?;
         Ok(Self(Device::Image { format, loop_count }))
     }

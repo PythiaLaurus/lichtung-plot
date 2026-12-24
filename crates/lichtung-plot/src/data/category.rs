@@ -89,6 +89,18 @@ impl CategoryKey {
         (&self.field, &self.value)
     }
 
+    pub(crate) fn raw_key(&self) -> &RawKey {
+        self.value.key()
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        self.value.as_str()
+    }
+
+    pub(crate) fn token_arc(&self) -> &Arc<str> {
+        &self.value.token
+    }
+
     /// String maps accept only the exact original UTF-8 identities.
     pub(crate) fn mapped_color(
         &self,
@@ -117,7 +129,7 @@ impl CategoryKey {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CategoryDomain {
     pub(crate) ordered: Vec<CategoryKey>,
 }
@@ -135,15 +147,58 @@ impl CategoryDomain {
         })
     }
 
+    /// Build an ordered raw-key domain before projecting local renderer tokens.
+    pub(crate) fn from_raw_order(field: &RawField, order: &[RawKey]) -> Result<Self> {
+        let mut ordered = Vec::new();
+        super::source::reserve_source(&mut ordered, order.len())?;
+        let mut seen = std::collections::HashSet::new();
+        seen.try_reserve(order.len())
+            .map_err(|_| Error::Render("cannot reserve categorical raw-key index".into()))?;
+        for key in order {
+            crate::operation::check()?;
+            if !seen.insert(key.clone()) {
+                return Err(Error::Data(
+                    format!("resolved categorical domain repeats raw key {key:?}").into(),
+                ));
+            }
+            let token_text = crate::labels::format_raw_key_identity(key);
+            let token = shared_text(&token_text)?;
+            ordered.push(CategoryKey::from_raw(
+                field.clone(),
+                RawCategory::from_key(token, key.clone()),
+            ));
+        }
+        Ok(Self { ordered })
+    }
+
     pub(crate) fn from_source(
         field: &RawField,
         levels: impl IntoIterator<Item = impl AsRef<str>>,
         values: &crate::CategoryValues,
     ) -> Result<Self> {
+        let keys = values.level_keys()?;
+        let mut key_by_level = std::collections::HashMap::new();
+        key_by_level
+            .try_reserve(values.levels().len())
+            .map_err(|_| Error::Render("cannot reserve categorical level index".into()))?;
+        for (level, key) in values.levels().iter().zip(keys.iter()) {
+            key_by_level.insert(level.as_str(), key);
+        }
         let mut ordered = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for level in levels {
-            let key = CategoryKey::from_raw(field.clone(), values.raw_category(level.as_ref())?);
-            if ordered.contains(&key) {
+            let level = level.as_ref();
+            let raw = if let Some(key) = key_by_level.get(level) {
+                match *key {
+                    RawKey::String(value) if value.as_str() == level => RawCategory::new(level)?,
+                    _ => RawCategory::from_key(shared_text(level)?, (**key).clone()),
+                }
+            } else {
+                // Preserve the missing-level diagnostic for levels outside the source dictionary.
+                values.raw_category(level)?
+            };
+            let key = CategoryKey::from_raw(field.clone(), raw);
+            if !seen.insert(key.raw_key().clone()) {
                 return Err(Error::Data(
                     format!(
                         "resolved categorical domain repeats raw key {:?}",
@@ -159,34 +214,51 @@ impl CategoryDomain {
     }
 
     /// Keep the parent's actual ordered categories and use the local owner's
-    /// captured renderer tokens for those categories that it owns.
+    /// actual captured renderer tokens for the categories it owns.
     pub(crate) fn project_for(
         &self,
         field: &RawField,
         values: &crate::CategoryValues,
     ) -> Result<Self> {
-        let local = super::source::collect_source(
+        let keys = values.level_keys()?;
+        self.project_for_tokens(
+            field,
             values
                 .levels()
                 .iter()
-                .map(|level| values.raw_category(level)),
-        )?;
+                .zip(keys.iter())
+                .map(|(token, key)| (key, token.as_str())),
+        )
+    }
+
+    /// Project one prepared local member token/key set onto this raw-key order.
+    pub(crate) fn project_for_tokens<'a>(
+        &self,
+        field: &RawField,
+        local: impl IntoIterator<Item = (&'a RawKey, &'a str)>,
+    ) -> Result<Self> {
+        let mut tokens: std::collections::HashMap<&'a RawKey, Arc<str>> =
+            std::collections::HashMap::new();
+        let mut occupied: std::collections::HashSet<Arc<str>> = std::collections::HashSet::new();
+        for (key, token) in local {
+            let token = shared_text(token)?;
+            if !tokens.contains_key(key) {
+                tokens.insert(key, Arc::clone(&token));
+            }
+            occupied.insert(token);
+        }
         let mut ordered: Vec<CategoryKey> = Vec::new();
         super::source::reserve_source(&mut ordered, self.ordered.len())?;
         for (index, key) in self.ordered.iter().enumerate() {
-            let value = if let Some(value) = local.iter().find(|value| **value == key.value) {
-                value.clone()
+            let value = if let Some(token) = tokens.get(key.value.key()) {
+                RawCategory::from_key(Arc::clone(token), key.value.key().clone())
             } else {
                 // An absent category still occupies its parent's palette slot.
                 // Its private token cannot alias any of this plot's actual levels.
                 let mut value = key.value.clone();
-                let occupied = |token: &str| {
-                    local.iter().any(|other| other.as_str() == token)
-                        || ordered.iter().any(|entry| entry.value.as_str() == token)
-                };
-                if occupied(value.as_str()) {
+                if occupied.contains(value.as_str()) {
                     let mut token = format!("__lichtung_unused_color_{index}");
-                    while occupied(&token) {
+                    while occupied.contains(token.as_str()) {
                         super::source::reserve_source_string(&mut token, 1)?;
                         token.push('_');
                     }
@@ -194,6 +266,7 @@ impl CategoryDomain {
                 }
                 value
             };
+            occupied.insert(Arc::clone(&value.token));
             ordered.push(CategoryKey::from_raw(field.clone(), value));
         }
         Ok(Self { ordered })

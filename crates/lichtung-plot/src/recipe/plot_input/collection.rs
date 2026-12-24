@@ -9,11 +9,11 @@ use crate::{
     recipe::{
         capture::{group_record, with_scope, Capture},
         codec::{field, invalid, Encode},
-        declaration::{BindingRequirement, BindingValueType, Group},
+        declaration::{BindingValueType, Group},
         resolve::ValueScope,
     },
     spec::PlotKind,
-    CategoryValues, NumericValues, Result,
+    NumericValues, Result,
 };
 
 use super::BuildInput;
@@ -44,25 +44,8 @@ pub(crate) fn mode(input: &Item, kind: PlotKind) -> Option<CollectionMode> {
     }
 }
 
-pub(super) fn read(
-    item: &Item,
-    kind: PlotKind,
-    mode: &str,
-    path: &str,
-    fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
-    allowed: &[&str],
-) -> Result<BuildInput> {
+pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Result<BuildInput> {
     if kind == PlotKind::Heatmap {
-        let mut group = Group::new(
-            item,
-            allowed,
-            format!("{path}.input.grid"),
-            format!("{path}.cells"),
-            fallback,
-            requirements,
-        )?
-        .rectangular(path);
         let fill = group.required("fill", BindingValueType::NumericVariables)?;
         return Ok(Box::new(move |resolver| {
             let fill = fill.primary_rectangle(resolver, "Value", None)?;
@@ -79,15 +62,6 @@ pub(super) fn read(
         "value"
     };
     let has_first = mode == "wide";
-    let mut group = Group::new(
-        item,
-        allowed,
-        format!("{path}.input.{mode}"),
-        format!("{path}.cells"),
-        fallback,
-        requirements,
-    )?
-    .rectangular(path);
     let identity = field(
         group.fields,
         "column_identity",
@@ -132,18 +106,24 @@ pub(super) fn read(
         }));
     }
     let category = has_first
-        .then(|| group.required_rows("category", BindingValueType::Category))
+        .then(|| super::Position::read(&mut group, true))
         .transpose()?;
     Ok(Box::new(move |resolver| {
         let value = values.primary_rectangle(resolver, "value", Some(identity))?;
         let category = if let Some(category) = category {
-            category.category(resolver)?
+            category.resolve(resolver)?
         } else {
-            resolver.generated_categories()?
+            AxisValues::Category(resolver.generated_categories()?)
         };
         Ok(match kind {
-            PlotKind::Boxplot => PlotInput::Boxplot { category, value },
-            PlotKind::Violin => PlotInput::Violin { category, value },
+            PlotKind::Boxplot => PlotInput::Boxplot {
+                category: crate::input::Positions::new(category),
+                value,
+            },
+            PlotKind::Violin => PlotInput::Violin {
+                category: crate::input::Positions::new(category),
+                value,
+            },
             PlotKind::Raincloud => PlotInput::Raincloud {
                 input: RaincloudInput::samples(category, value),
             },
@@ -247,13 +227,16 @@ fn capture_xy(
 }
 
 fn capture_distribution(
-    category: &CategoryValues,
+    category: &crate::input::Positions,
     values: &NumericValues,
     role: &str,
     context: &mut Capture,
     path: &str,
 ) -> Result<Value> {
-    let generated = category.get_source().generation() == Some(BindingGeneration::ColumnNames);
+    let generated = category
+        .values()
+        .as_category()
+        .is_some_and(|v| v.get_source().generation() == Some(BindingGeneration::ColumnNames));
     let mode = if generated { "columns" } else { "wide" };
     let prefix = format!("{path}.input.{mode}");
     let mut fields = InlineTable::new();
@@ -265,16 +248,16 @@ fn capture_distribution(
     if generated {
         // Verify that the constructor-owned category generation belongs to
         // this same declaration even though the mode already implies it.
-        context.category(category, "category", &format!("{prefix}.category"))?;
-    } else {
-        fields.insert(
+        context.category(
+            category.groups(false)?,
             "category",
-            explicit_records(context.category(
-                category,
-                "category",
-                &format!("{prefix}.category"),
-            )?),
-        );
+            &format!("{prefix}.category"),
+        )?;
+    } else {
+        super::position::capture(category, &prefix, &mut fields, context)?;
+        if let Some(slot) = fields.get_mut("category") {
+            *slot = explicit_records(slot.clone());
+        }
     }
     Ok(group_record(mode, fields))
 }

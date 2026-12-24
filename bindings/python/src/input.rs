@@ -2,9 +2,14 @@
 
 pub(crate) mod alpha;
 mod array;
+mod arrow;
+pub(crate) mod bar_controls;
 mod binding;
+mod external;
 pub(crate) use binding::defaults;
+mod cells;
 mod channels;
+pub(crate) use cells::{annotation_values, display_mask, PyCellValues};
 mod columns;
 mod facets;
 mod families;
@@ -14,6 +19,7 @@ mod layers;
 mod pandas;
 pub(crate) mod panel;
 pub(crate) mod polars;
+mod quantity;
 pub(crate) mod recipe;
 mod selectors;
 mod significance;
@@ -29,10 +35,12 @@ pub(crate) use channels::{
     column_labels, direct_numeric, estimate_status, estimate_status_boolean,
     estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
     hue_cells, hue_columns, line_width, point_color_categorical, point_color_components,
-    point_color_numeric, point_size, series, series_cells, series_columns, x_labels, y_labels,
-    LayerBinder,
+    point_color_numeric, point_size, series, series_cells, series_columns, waterfall_base,
+    x_labels, y_labels, LayerBinder,
 };
-pub(crate) use columns::{bootstrap_units, direct_axis};
+pub(crate) use columns::{
+    bootstrap_units, direct_axis, direct_profile_axis, direct_profile_numeric,
+};
 pub(crate) use facets::{
     facet_axes, facet_axes_mode, facet_column, facet_column_cells, facet_columns_column,
     facet_columns_row, facet_columns_wrap, facet_empty_mode, facet_empty_name, facet_grid,
@@ -43,27 +51,32 @@ pub(crate) use facets::{
     facet_wrap_cells,
 };
 pub(crate) use families::{
-    bar, beeswarm, coefficient, density, dumbbell, forest, horizontal_bar, interaction, line_path,
-    marginal, point_interval, qq, regression, stacked_bar, stacked_horizontal_bar, trajectory,
-    waterfall, BarArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, DensityArgs, DumbbellArgs,
-    ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs,
-    LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs,
-    RegressionArgs, StackedBarArgs, StackedHorizontalBarArgs, TrajectoryArgs, ViolinArgs,
-    WaterfallArgs,
+    bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
+    dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
+    interaction, line_path, marginal, point_interval, qq, regression, stacked_bar,
+    stacked_horizontal_bar, stackplot, stairs, stem, step, summary_line, trajectory, waterfall,
+    BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs,
+    CoefficientArgs, DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs,
+    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
+    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
+    StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs,
+    SummaryLineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
-pub(crate) use geometry::{composite_precomputed_kde, histogram, owned_raincloud, raincloud};
+pub(crate) use geometry::{
+    composite_precomputed_kde, histogram, owned_raincloud, owned_violin_curves, raincloud,
+};
 pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
     LinePointLayerArgs,
 };
-pub(crate) use selectors::register;
+pub(crate) use selectors::{mapping_start, register};
 pub(crate) use significance::{
     significance_attached, significance_pairwise, AttachedArgs, PairwiseArgs, ResultMarksArgs,
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
-pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin};
+pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin, violin_curves_data};
 
 use lichtung_plot::{
     coordinates::{AxisTick, AxisValue},
@@ -349,7 +362,7 @@ impl InputRoots {
         Ok(())
     }
 
-    fn stage(&self, py: Python<'_>) -> PyResult<Self> {
+    pub(crate) fn stage(&self, py: Python<'_>) -> PyResult<Self> {
         self.stage_capture(py, true)
     }
 
@@ -373,7 +386,8 @@ impl InputRoots {
 }
 
 fn is_table_source(src_bound: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(instance(src_bound, "pandas", "DataFrame")?
+    Ok(external::is_table(src_bound)?
+        || instance(src_bound, "pandas", "DataFrame")?
         || instance(src_bound, "polars", "DataFrame")?
         || (instance(src_bound, "numpy", "ndarray")?
             && src_bound
@@ -512,6 +526,24 @@ pub(crate) fn try_direct_temporal_axis(
     columns::try_temporal_axis(None, value, role, 1, &mut roots, &mut aliases)
 }
 
+/// Constructor-only callback pins travel with the first native declaration.
+/// Subsequent input transactions leave independent policy slots unchanged.
+pub(crate) struct InitialPlot<K: kind::Marker> {
+    pub(crate) prepared: Prepared<K>,
+    pub(crate) summary: crate::callbacks::CallbackRoots,
+    pub(crate) interval: crate::callbacks::CallbackRoots,
+}
+
+impl<K: kind::Marker> From<Prepared<K>> for InitialPlot<K> {
+    fn from(prepared: Prepared<K>) -> Self {
+        Self {
+            prepared,
+            summary: Vec::new(),
+            interval: Vec::new(),
+        }
+    }
+}
+
 pub(crate) struct Prepared<K: kind::Marker> {
     pub(crate) config: Config<K>,
     pub(crate) roots: InputRoots,
@@ -543,6 +575,22 @@ pub(crate) fn numeric_argument<'a, 'py, T: FromPyObject<'a, 'py>>(
         ));
     }
     value.extract().map_err(Into::into)
+}
+
+pub(crate) fn histogram_edge_values(value: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    let mut edges = Vec::new();
+    for edge in value.try_iter()? {
+        if edges.len() > lichtung_plot::stats::HistogramBins::MAX_BINS {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "histogram has too many bin edges",
+            ));
+        }
+        edges
+            .try_reserve(1)
+            .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+        edges.push(numeric_argument(&edge?)?);
+    }
+    Ok(edges)
 }
 
 fn nd_error(error: lichtung_plot_ndarray::AdapterError) -> PyErr {
@@ -589,6 +637,31 @@ fn pl_error(error: lichtung_plot_polars::AdapterError) -> PyErr {
         error @ AdapterError::UnsupportedDtype { .. } => PyTypeError::new_err(error.to_string()),
         _ => crate::data_error(message),
     }
+}
+
+pub(crate) fn integer_cells(
+    cells: Vec<Bound<'_, PyAny>>,
+    alias: &str,
+    role: &str,
+) -> PyResult<lichtung_plot::data::IntegerValues> {
+    use lichtung_plot::data::IntegerValues;
+    let mut values = Vec::with_capacity(cells.len());
+    for (slot, cell) in cells.into_iter().enumerate() {
+        if cell.is_none() {
+            values.push(None);
+        } else {
+            match crate::values::data::capture_key(&cell)? {
+                RawKey::Integer(value) => values.push(Some(value)),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "{role} requires exact integer values; got {} at slot {slot}",
+                        cell.repr()?
+                    )));
+                }
+            }
+        }
+    }
+    IntegerValues::nullable(alias, values).map_err(crate::native_error)
 }
 
 /// Retain the actual sequence entries before conversions can run Python code.

@@ -1,7 +1,10 @@
 //! Adopt the core's actual selected recipe fields through the existing host
 //! container bridges. No Python table or series survives a successful build.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use lichtung_plot::{
     data::{RawKey, RawKeyValues},
@@ -90,14 +93,7 @@ fn axis_binding_object<'a>(
             Ok(BindingObject::keys(raw, false))
         }
         lichtung_plot::data::AxisValues::Instant(values) => {
-            let raw = RawKeyValues::nullable(
-                values.name(),
-                values
-                    .iter()
-                    .map(|value| value.cloned().map(RawKey::Instant)),
-            )
-            .map_err(crate::native_error)?;
-            Ok(BindingObject::keys(raw, false))
+            BindingObject::instants(values).map_err(crate::native_error)
         }
         lichtung_plot::data::AxisValues::Duration(values) => {
             let raw = RawKeyValues::nullable(
@@ -121,6 +117,11 @@ fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingO
             geometry.native.clone(),
             roots.capture_labels(lichtung_plot::formatting::Labels::default()),
         )));
+    }
+    if let Ok(value) = value.extract::<PyRef<'_, crate::values::data::PyIntegerValues>>() {
+        return BindingObject::integer(&value.native)
+            .map(Some)
+            .map_err(crate::native_error);
     }
     if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
         return Ok(Some(BindingObject::numeric(value.native.clone())));
@@ -203,6 +204,9 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         }
         return Ok(BindingObject::members(fields));
     }
+    if super::quantity::is_vector(value)? {
+        return Ok(vector(value, value.len()?, failures));
+    }
     if super::instance(value, "numpy", "ndarray")? {
         let raw_shape = value.getattr("shape")?.extract::<Vec<usize>>()?;
         if raw_shape.len() == 3 {
@@ -214,6 +218,13 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
             return Ok(vector(value, rows, failures));
         }
         return table(value, rows, columns, failures);
+    }
+    if super::external::is_table(value)? {
+        let source = Source::new(value)?;
+        return table(value, source.shape().0, source.shape().1, failures);
+    }
+    if super::arrow::is_vector(value)? {
+        return Ok(vector(value, value.len()?, failures));
     }
     if super::instance(value, "pandas", "DataFrame")?
         || super::instance(value, "polars", "DataFrame")?
@@ -259,6 +270,15 @@ fn vector<'a>(value: &Bound<'_, PyAny>, rows: usize, failures: &Failures) -> Bin
 }
 
 fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
+    if super::quantity::is_vector(value)? {
+        return super::quantity::vector(value)?.recipe_vector("value", true);
+    }
+    if super::arrow::is_vector(value)? {
+        if let Some(axis) = super::arrow::temporal_vector(value, "value")? {
+            return axis_binding_object(value.py(), axis);
+        }
+        return super::arrow::vector(value)?.recipe_vector("value", true);
+    }
     if super::instance(value, "numpy", "ndarray")? {
         let kind = value
             .getattr("dtype")?
@@ -279,7 +299,7 @@ fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
             }
         }
         let (scratch, _) = array::numpy(value)?;
-        return scratch.recipe_vector("value");
+        return scratch.recipe_vector("value", false);
     }
     if super::instance(value, "pandas", "Series")? {
         let name = value.getattr("name")?;
@@ -290,7 +310,7 @@ fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
         };
         let dtype = pandas::logical_dtype(&value.getattr("dtype")?)?;
         if dtype.is_some_and(Dtype::numeric) || dtype == Some(Dtype::Bool) {
-            return pandas::series_values(value, Role::Numeric)?.recipe_vector(&name);
+            return pandas::series_values(value, Role::Numeric)?.recipe_vector(&name, false);
         }
         return raw_vector(&name, pandas::series_keys(value)?);
     }
@@ -301,16 +321,29 @@ fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
     lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error)
 }
 
-fn scalar(value: &Bound<'_, PyAny>) -> PyResult<Option<RawKey>> {
+fn scalar(
+    value: &Bound<'_, PyAny>,
+    row: usize,
+    numbers: &mut BTreeMap<usize, f64>,
+) -> PyResult<Option<RawKey>> {
     if value.is_none() {
         return Ok(None);
     }
-    // Scientific floating values preserve present NaN and the sign of zero;
-    // the key matcher has a different contract for nonportable NaN keys.
-    if value.is_instance_of::<PyFloat>() || super::instance(value, "numpy", "floating")? {
+    // A single binding can supply both numeric and key roles. Only numeric
+    // consumption may use the binary64 approximation of a wider float.
+    if value.is_instance_of::<PyFloat>() {
         return Ok(Some(RawKey::Float(value.extract()?)));
     }
-    capture_key(value).map(Some)
+    let key = capture_key(value)?;
+    if matches!(key, RawKey::Unavailable(_)) && super::instance(value, "numpy", "floating")? {
+        let number: f64 = value.extract()?;
+        if number.is_nan() {
+            // Preserve present scientific NaNs as before.
+            return Ok(Some(RawKey::Float(number)));
+        }
+        numbers.insert(row, number);
+    }
+    Ok(Some(key))
 }
 
 fn host_keys<'a>(
@@ -318,6 +351,11 @@ fn host_keys<'a>(
     values: RawKeyValues,
     dtype: BindingColumnType,
 ) -> PyResult<BindingObject<'a>> {
+    let labels = host_labels(py, &values)?;
+    Ok(BindingObject::display_keys(values, dtype, labels))
+}
+
+fn host_labels(py: Python<'_>, values: &RawKeyValues) -> PyResult<Vec<(RawKey, String)>> {
     let mut seen = std::collections::HashSet::new();
     let mut labels = Vec::new();
     for (slot, key) in values.iter().enumerate() {
@@ -325,12 +363,12 @@ fn host_keys<'a>(
             if seen.insert(key) {
                 labels.push((
                     key.clone(),
-                    crate::values::data::key_display(py, &values, slot, key)?,
+                    crate::values::data::key_display(py, values, slot, key)?,
                 ));
             }
         }
     }
-    Ok(BindingObject::display_keys(values, dtype, labels))
+    Ok(labels)
 }
 
 fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
@@ -341,17 +379,19 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
             .map(BindingObject::text_values);
     }
     let py = values.first().map(Bound::py);
+    let mut numbers = BTreeMap::new();
     let values = values
         .into_iter()
-        .map(|value| scalar(&value))
+        .enumerate()
+        .map(|(row, value)| scalar(&value, row, &mut numbers))
         .collect::<PyResult<Vec<_>>>()?;
     let present = values.iter().flatten();
     let dtype = if present.clone().next().is_none() {
         BindingColumnType::Null
-    } else if present
-        .clone()
-        .all(|key| matches!(key, RawKey::Integer(_) | RawKey::Float(_)))
-    {
+    } else if values.iter().enumerate().all(|(row, key)| {
+        matches!(key, None | Some(RawKey::Integer(_) | RawKey::Float(_)))
+            || numbers.contains_key(&row)
+    }) {
         BindingColumnType::Numeric
     } else if present.clone().all(|key| matches!(key, RawKey::String(_))) {
         BindingColumnType::Category
@@ -361,10 +401,12 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
         BindingColumnType::Keys
     };
     let values = RawKeyValues::nullable(name, values).map_err(crate::native_error)?;
-    if dtype == BindingColumnType::Keys {
-        return host_keys(py.expect("nonempty raw key input"), values, dtype);
-    }
-    Ok(BindingObject::typed_keys(values, dtype))
+    let labels = (dtype == BindingColumnType::Keys)
+        .then(|| host_labels(py.expect("nonempty raw key input"), &values))
+        .transpose()?;
+    Ok(BindingObject::projected_keys(
+        values, dtype, numbers, labels,
+    ))
 }
 
 fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
@@ -601,6 +643,12 @@ impl Field {
                 }
                 self.verify_dtype(&object.getattr("schema")?.get_item(&self.name)?)?;
             }
+            Source::External(table) => {
+                if table.names[index] != self.name {
+                    return Err(crate::data_error("recipe source identity changed"));
+                }
+                self.verify_dtype(&table.dtype(index)?)?;
+            }
             Source::Pandas(table) => {
                 let prior = self.host_key.as_ref().expect("pandas field");
                 if !pandas::same_captured_key(
@@ -618,9 +666,20 @@ impl Field {
 
     fn plot_vector<'a>(&self, source: &Source<'_>, index: usize) -> PyResult<BindingObject<'a>> {
         match source {
-            Source::Numpy { .. } => source
-                .numpy_column(index, Role::Numeric)?
-                .recipe_vector(&self.name),
+            Source::External(table) => {
+                if let Some(axis) = table.temporal(index)? {
+                    return axis_binding_object(table.object.py(), axis);
+                }
+                table.column(index)?.recipe_vector(&self.name, true)
+            }
+            Source::Numpy { object, .. } => {
+                if let Some(axis) = super::columns::numpy_date_column(object, index, &self.name)? {
+                    return axis_binding_object(object.py(), axis);
+                }
+                source
+                    .numpy_column(index, Role::Numeric)?
+                    .recipe_vector(&self.name, false)
+            }
             Source::Polars { object, .. } => {
                 let series = object.call_method1("to_series", (index,))?;
                 if let Some(axis) =
@@ -634,7 +693,7 @@ impl Field {
             }
             Source::Pandas(table) if self.numeric => table
                 .import(index, Role::Numeric)?
-                .recipe_vector(&self.name),
+                .recipe_vector(&self.name, false),
             Source::Pandas(table) => raw_vector(&self.name, table.raw_key_column(index)?),
         }
     }
@@ -688,6 +747,20 @@ fn table<'a>(
 
 fn describe(source: &Source<'_>) -> PyResult<Vec<Field>> {
     match source {
+        Source::External(table) => table
+            .names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                Ok(Field {
+                    key: Some(RawKey::from(name)),
+                    name: name.clone(),
+                    numeric: table.numeric(index)?,
+                    host_key: None,
+                    host_dtype: Arc::new(table.dtype(index)?.unbind()),
+                })
+            })
+            .collect(),
         Source::Numpy { object, shape } => {
             let dtype = object.getattr("dtype")?;
             let numeric = array::dtype(&dtype)?.is_some_and(Dtype::numeric);

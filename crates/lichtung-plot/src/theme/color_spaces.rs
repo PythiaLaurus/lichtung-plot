@@ -68,7 +68,13 @@ impl ColorSpace {
         }
     }
 
-    /// Parse canonical lowercase snake_case name.
+    /// Parse canonical lowercase `snake_case` name or accepted alias.
+    ///
+    /// Canonical names: `"srgb"`, `"srgb_linear"`, `"hsl"`, `"hsv"`, `"hsluv"`,
+    /// `"oklab"`, `"oklch"`, `"cielab"`, `"cielch"`, `"display_p3"`.
+    ///
+    /// Accepted aliases: `"husl"` ([`Self::Hsluv`]), `"lab"` ([`Self::CieLab`]),
+    /// and `"lch"` ([`Self::CieLch`]).
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "srgb" => Ok(Self::Srgb),
@@ -143,7 +149,7 @@ impl HueDirection {
         }
     }
 
-    /// Parse canonical lowercase name.
+    /// Parse canonical lowercase name: `"shorter"`, `"longer"`, `"increasing"`, or `"decreasing"`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "shorter" => Ok(Self::Shorter),
@@ -184,7 +190,7 @@ impl GamutPolicy {
         }
     }
 
-    /// Parse canonical lowercase snake_case name.
+    /// Parse canonical lowercase `snake_case` name: `"reduce_chroma"`, `"clip_rgb"`, or `"error"`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "reduce_chroma" => Ok(Self::ReduceChroma),

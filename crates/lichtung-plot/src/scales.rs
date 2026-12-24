@@ -2,6 +2,10 @@
 
 use crate::{Color, NumericValues};
 
+/// Configured scale limits and the unit in which they were specified.
+/// A missing unit denotes bare limits without a captured physical reference.
+pub type PhysicalDomain<'a> = ((f64, f64), Option<&'a crate::units::Unit>);
+
 /// A complete authored color source: one fixed paint or aligned numeric values.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -25,6 +29,7 @@ impl From<NumericValues> for ColorSource {
 }
 
 pub(crate) mod channels;
+pub(crate) mod color_plan;
 pub(crate) mod components;
 pub(crate) mod resolve;
 
@@ -38,9 +43,9 @@ pub use crate::theme::color_spaces::{
 pub use crate::theme::cvd::{contrast_ratio, contrast_ratio_with_backdrop, CvdSpec};
 pub use crate::theme::normalization::{ColorExtremes, CustomNormalization, Normalization};
 pub use crate::theme::scale_values::{
-    AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,
-    ContinuousScaleKind, DivergingGradient, PaletteCapacity, QualitativePalette,
-    SequentialGradient,
+    AccentPalette, CategoricalColorScale, ColorDomain, ColorRange, ColorRangeRule, ColorStop,
+    ContinuousColorScale, ContinuousScaleKind, DivergingGradient, PaletteCapacity,
+    QualitativePalette, SequentialGradient,
 };
 pub use channels::{
     ColorChannel, RangeShare, ScaleChannel, ScaleGroup, ScaleRef, ScaleShare, SizeMode, SizeScale,

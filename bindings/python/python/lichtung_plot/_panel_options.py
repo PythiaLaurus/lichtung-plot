@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ._owners import Plot
     from .data import PanelData
 
-_Kind = Literal["numeric", "category", "axis"]
+_Kind = Literal["numeric", "category", "axis", "id"]
 _Callback = Callable[["PanelData"], "Plot"]
 _Fields = tuple[tuple[str, str, object], ...]
 
@@ -23,12 +23,19 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "Drawing": {},
     "scatter": {"x": "axis", "y": "axis", "hue": "category"},
     "line": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
-    "density": {"value": "numeric", "hue": "category", "group": "category"},
+    "step": {"x": "axis", "y": "numeric", "hue": "category", "group": "category"},
+    "stairs": {"edges": "axis", "values": "numeric", "baseline": "numeric"},
+    "summary_line": {
+        "x": "axis", "value": "numeric", "hue": "category", "group": "category",
+        "units": "category", "weights": "numeric",
+    },
+    "density": {"value": "numeric", "weights": "numeric", "hue": "category", "group": "category"},
     "qq": {"value": "numeric"},
     "point_interval": {
         "category": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",
     },
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
+    "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
     "line_path": {
         "x": "axis", "y": "axis", "group": "category", "hue": "category",
     },
@@ -55,8 +62,8 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
         "lower": "numeric", "upper": "numeric", "series": "category",
     },
     "histogram": {
-        "samples": "numeric", "bin_lower": "numeric", "bin_upper": "numeric",
-        "bin_height": "numeric",
+        "samples": "numeric", "weights": "numeric", "bin_lower": "numeric", "bin_upper": "numeric",
+        "bin_height": "numeric", "decade_widths": "numeric",
     },
     "stacked_bar": {"category": "category", "value": "numeric", "series": "category"},
     "stacked_horizontal_bar": {
@@ -84,6 +91,8 @@ def _read_field(panel: "PanelData", kind: _Kind, alias: str) -> object:
         return panel.numeric(alias)
     if kind == "category":
         return panel.category(alias)
+    if kind == "id":
+        return panel.id(alias)
     return panel.data[alias]
 
 
@@ -148,6 +157,9 @@ def prepare(
                 has_coordinates="x" in options or "y" in options,
             )
     roles = _FIELDS[name]
+    if name in ("bar", "horizontal_bar"):
+        roles = roles.copy()
+        roles["weights"] = "id" if options.get("weight_kind") == "frequency" else "numeric"
     fields: list[tuple[str, str, object]] = []
     runtime_fields: list[tuple[_Kind, str]] = []
     literals: list[tuple[str, object]] = []
@@ -195,6 +207,10 @@ def prepare(
         key for key in roles if key in ("x", "y", "value")
         or signature.parameters[key].default is inspect.Parameter.empty
     }
+    if name == "stackplot":
+        # The long-form series column is required even though the shared
+        # constructor signature also accepts a thickness matrix.
+        implicit.add("series")
     if name == "heatmap":
         implicit.add("fill")
     if "samples" in roles and not options.keys() & {"samples", "estimate"}:
@@ -204,7 +220,7 @@ def prepare(
     # without inherited samples masking its missing-component diagnostic.
     if name == "histogram" and (
         options.keys() & {
-            "bin_lower", "bin_upper", "bin_height", "bin_stat", "kde_x", "kde_y",
+            "bin_lower", "bin_upper", "bin_height", "decade_widths", "bin_stat", "kde_x", "kde_y",
             "rug_x", "rug_baseline", "rug_top",
         }
         or options.get("value_dimension") is not None

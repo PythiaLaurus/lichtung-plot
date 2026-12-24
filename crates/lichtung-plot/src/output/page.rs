@@ -48,6 +48,21 @@ impl Output {
         self.device_page(false)
     }
 
+    pub(super) fn audit_device_page(
+        &self,
+        spec: super::audit::PublicationSpec,
+    ) -> Result<(PublicationPage, super::audit::color::ColorScopeReview)> {
+        build::Builder::default().finish_audit(self, spec)
+    }
+
+    pub(super) fn embedded_device_page(&self, transparent: bool) -> Result<PublicationPage> {
+        let mut builder = build::Builder::default();
+        builder.transparent = transparent;
+        builder.text_order = build::TextOrder::Logical;
+        builder.diagnostic_names = true;
+        builder.finish(self)
+    }
+
     pub(super) fn named_device_page(&self, transparent: bool) -> Result<PublicationPage> {
         let mut builder = build::Builder::default();
         builder.transparent = transparent;
@@ -92,6 +107,25 @@ impl PublicationPage {
 
     pub(super) fn is_math_run(&self, index: usize) -> bool {
         matches!(&self.0.items[index].op, Op::GlyphRun(run) if run.math)
+    }
+
+    pub(in crate::output) fn text_run_meta(&self, index: usize) -> Option<(usize, bool, bool)> {
+        match &self.0.items.get(index)?.op {
+            Op::GlyphRun(run) => Some((run.text_id, run.math, run.panel_tag)),
+            _ => None,
+        }
+    }
+
+    pub(in crate::output) fn item_marker_size(&self, index: usize) -> Option<f64> {
+        self.0.items.get(index)?.marker_size
+    }
+
+    pub(in crate::output) fn item_inner_stroke_width(&self, index: usize) -> Option<f64> {
+        self.0.items.get(index)?.inner_stroke_width
+    }
+
+    pub(in crate::output) fn item_is_surface(&self, index: usize) -> bool {
+        self.0.items.get(index).is_some_and(|mark| mark.surface)
     }
 
     /// Distinct native faces in order of first use.
@@ -232,6 +266,9 @@ pub enum PublicationItem<'a> {
 struct Mark {
     node: Option<usize>,
     layer: Option<Arc<str>>,
+    marker_size: Option<f64>,
+    inner_stroke_width: Option<f64>,
+    surface: bool,
     op: Op,
 }
 

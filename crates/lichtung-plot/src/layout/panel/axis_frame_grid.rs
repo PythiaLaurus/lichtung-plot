@@ -19,6 +19,23 @@ mod tests;
 
 impl AuthoredAxisSpec {
     pub(crate) fn validate(&self, axis: &str) -> Result<(), Error> {
+        // Compare typed limits and exact ticks only in a common unit. For
+        // instance [10 mm, 2 cm] is an increasing physical interval.
+        if let Some(units) = self.units.as_deref().filter(|u| u.effective.is_none()) {
+            if let Some(reference) = units
+                .target
+                .as_ref()
+                .and_then(crate::units::UnitTarget::fixed_unit)
+                .or(units.source.as_ref())
+                .or(units.window[0].as_ref())
+                .or(units.ticks.as_ref())
+            {
+                let mut numeric = self.clone();
+                numeric.capture_pending(reference);
+                numeric.convert_axis(reference)?;
+                return numeric.validate(axis);
+            }
+        }
         self.generation.validate_scale(self.scale.is_log10())?;
         if let Some(message) = &self.window_type_error {
             return Err(Error::Data(format!("{axis}: {message}").into()));
@@ -259,7 +276,7 @@ pub(super) fn minor_label_placement(
     anchor: f64,
     minor_len: f64,
 ) -> PlannedTextPlacement {
-    match side {
+    let mut placement = match side {
         AxisSide::Bottom => PlannedTextPlacement::middle(
             Point2D::new(parallel, anchor - minor_len - 2.0 - plan.height() / 2.0),
             TextAnchor::Middle,
@@ -270,7 +287,14 @@ pub(super) fn minor_label_placement(
             TextAnchor::End,
             0.0,
         ),
-    }
+    };
+    crate::layout::text::placement::center_tick_ink(
+        &mut placement,
+        plan,
+        side == AxisSide::Bottom,
+        parallel,
+    );
+    placement
 }
 
 #[derive(Debug, Clone)]
@@ -398,21 +422,21 @@ impl AxisSystemPlan {
         self.requirements
     }
 
-    /// Only exposed endpoint ink can change the horizontal allocation when
-    /// a new temporal lattice changes the digits or the first/last position.
-    pub(crate) fn temporal_endpoint_band(&self, gutters: [f64; 4]) -> [f64; 4] {
-        let axis = &self.x_axis;
-        let mut band = [0.0; 4];
-        if axis.source == TickSource::temporal(true) {
-            // Compare at the same outward rounding as the frozen requirements.
-            let outward = |ink: f64| (ink * 1024.0).ceil() / 1024.0;
-            if axis.start_overhang > self.y_axis.gutter
-                && outward(axis.start_overhang) >= self.requirements.left
-            {
-                band[0] = gutters[0];
-            }
-            if axis.end_overhang > 0.0 && outward(axis.end_overhang) >= self.requirements.right {
-                band[1] = gutters[1];
+    /// Retain only the sides where overhanging axis ink controls the
+    /// allocation. A different density can bring the last label inside
+    /// the frame and otherwise re-enable the previous, denser lattice.
+    pub(crate) fn endpoint_band(&self, gutters: [f64; 4]) -> [f64; 4] {
+        let mut band = [0.; 4];
+        let r = self.requirements;
+        let extents = [
+            (self.x_axis.start_overhang, self.y_axis.gutter, r.left),
+            (self.x_axis.end_overhang, 0., r.right),
+            (self.y_axis.start_overhang, self.x_axis.gutter, r.bottom),
+            (self.y_axis.end_overhang, 0., r.top),
+        ];
+        for (side, (ink, other, required)) in extents.into_iter().enumerate() {
+            if ink > other && (ink * 1024.).ceil() / 1024. >= required {
+                band[side] = gutters[side];
             }
         }
         band
@@ -514,7 +538,7 @@ mod independent;
 pub(crate) use grid::{
     build_plot_grid_lines, validate_borrowed_axis_source, validate_local_grid_lines,
 };
-pub(crate) use independent::AxisPanelPlan;
+pub(crate) use independent::{parallel_tick_requirement, AxisPanelPlan};
 
 impl FrozenAxisPlan {
     fn register_context_owner(
@@ -764,7 +788,6 @@ impl FrozenAxisPlan {
             if tick.label.is_some() {
                 round.observe_number(tick.cell.start)?;
                 round.observe_number(tick.cell.end)?;
-                round.observe_count(usize::from(tick.cell.inward.is_some()))?;
             }
         }
         for (plan, _) in self
@@ -912,7 +935,6 @@ impl Layout {
             &standard,
             &scope.child(crate::layout::AddressRole::AxisBottom, 0)?,
             None,
-            false,
             x_capture,
         );
         let y_axis = self.y_axis.measure_with_scaled(
@@ -922,7 +944,6 @@ impl Layout {
             &standard,
             &scope.child(crate::layout::AddressRole::AxisLeft, 0)?,
             None,
-            false,
             y_capture,
         );
         let (x_axis, y_axis) = match (x_axis, y_axis) {
@@ -1191,6 +1212,26 @@ impl Axis {
         Ok(())
     }
 
+    pub(crate) fn exact_x_overhang(
+        ticks: super::NumericTickPlan,
+        projection: &Projection,
+        theme: &TextRequestContext<'_, '_>,
+    ) -> Result<[f64; 2], PlanError> {
+        let mut axis = Self::empty();
+        axis.explicit_ticks = true;
+        axis.source = ticks.source;
+        axis.ticks = ticks.ticks;
+        let standard = super::CoordinateLayoutInputs::new(theme)?;
+        let plan = axis.measure(
+            projection,
+            AxisSide::Bottom,
+            theme,
+            &standard,
+            &fit::ROOT_SCOPE,
+        )?;
+        Ok([plan.start_overhang, plan.end_overhang])
+    }
+
     /// Measure the built-in vertical source at the natural scientific span.
     /// This is a gutter preference only: assigned panels select their own ticks.
     pub(crate) fn automatic_y_gutter(
@@ -1274,6 +1315,8 @@ impl Axis {
         theme: &crate::text::TextRequestContext<'_, '_>,
         standard: &super::CoordinateLayoutInputs,
         minor_len: f64,
+        minor_direction: crate::theme::TickDirection,
+        frame_half: f64,
         scope: &FitScope,
         minor_scaled: Option<&[f64]>,
         mut record_scaled: Option<&mut Vec<f64>>,
@@ -1281,6 +1324,16 @@ impl Axis {
         let mut minor_ticks = Vec::new();
         if !self.minor_ticks.is_empty() {
             let (x0, x1, y0, y1) = projection.pixel_box();
+            let (minor_out, minor_in) = minor_direction.split(minor_len);
+            let label_offset = if minor_len <= 0.0 {
+                0.0
+            } else {
+                match minor_direction {
+                    crate::theme::TickDirection::Outward => minor_len,
+                    crate::theme::TickDirection::Both => minor_out.max(frame_half),
+                    crate::theme::TickDirection::Inward => frame_half,
+                }
+            };
             fit::reserve(
                 &mut minor_ticks,
                 self.minor_ticks.len(),
@@ -1306,13 +1359,19 @@ impl Axis {
                         if px < x0 - 0.5 || px > x1 + 0.5 {
                             continue;
                         }
-                        [Point2D::new(px, y0), Point2D::new(px, y0 - minor_len)]
+                        [
+                            Point2D::new(px, y0 + minor_in),
+                            Point2D::new(px, y0 - minor_out),
+                        ]
                     }
                     AxisSide::Left => {
                         if py < y0 - 0.5 || py > y1 + 0.5 {
                             continue;
                         }
-                        [Point2D::new(x0, py), Point2D::new(x0 - minor_len, py)]
+                        [
+                            Point2D::new(x0 + minor_in, py),
+                            Point2D::new(x0 - minor_out, py),
+                        ]
                     }
                 };
                 let label = if !minor.label.is_empty() && self.tick_labels_visible {
@@ -1332,7 +1391,8 @@ impl Axis {
                         AxisSide::Bottom => (px, y0),
                         AxisSide::Left => (py, x0),
                     };
-                    let placement = minor_label_placement(&plan, side, parallel, anchor, minor_len);
+                    let placement =
+                        minor_label_placement(&plan, side, parallel, anchor, label_offset);
                     Some((plan, placement))
                 } else {
                     None
@@ -1382,7 +1442,7 @@ impl Axis {
         standard: &super::CoordinateLayoutInputs,
         scope: &FitScope,
     ) -> Result<FrozenAxisPlan, PlanError> {
-        self.measure_with_scaled(projection, side, theme, standard, scope, None, false, None)
+        self.measure_with_scaled(projection, side, theme, standard, scope, None, None)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1398,7 +1458,6 @@ impl Axis {
         standard: &super::CoordinateLayoutInputs,
         scope: &FitScope,
         minor_scaled: Option<&[f64]>,
-        endpoint_overhang: bool,
         mut record_scaled: Option<&mut super::AxisScaledCapture>,
     ) -> Result<FrozenAxisPlan, PlanError> {
         if let Some(crate::text::orientation::Orientation::Automatic(angles)) = theme
@@ -1434,7 +1493,6 @@ impl Axis {
                         standard,
                         scope,
                         minor_scaled,
-                        endpoint_overhang,
                         record_scaled.as_deref_mut(),
                     ) {
                         Ok(mut plan) => {
@@ -1515,7 +1573,6 @@ impl Axis {
             projection,
             side,
             scope,
-            endpoint_overhang,
             record_scaled
                 .as_deref_mut()
                 .map(|capture| &mut capture.major),
@@ -1555,24 +1612,54 @@ impl Axis {
         let tick_style = break_style.clone().filter(|_| marks_visible);
         let major_length = tick_appearance.map_or(0.0, |ticks| f64::from(ticks.get_length()));
         let minor_length = tick_appearance.map_or(0., crate::theme::TickTheme::minor_length);
-        let tick_length = if self.ticks.is_empty() {
-            minor_length
-        } else {
-            major_length
-        };
+        let major_direction = tick_appearance
+            .map_or(crate::theme::TickDirection::Outward, |ticks| {
+                ticks.major_direction_for(side)
+            });
+        let minor_direction = tick_appearance
+            .map_or(crate::theme::TickDirection::Outward, |ticks| {
+                ticks.minor_direction_for(side)
+            });
         let frame_offset = ExactLength::pixels(frame_half)?;
-        let tick_end = frame_offset.add_pixels(tick_length)?;
-        let outward = tick_end.add_pixels(
-            tick_style
-                .as_ref()
-                .map_or(0.0, |style| f64::from(style.width) / 2.0),
-        )?;
+        let major_outward = match tick_appearance.filter(|_| !self.ticks.is_empty()) {
+            Some(ticks) => ticks.major_outward(side, &frame_offset)?,
+            None => frame_offset.clone(),
+        };
+        let minor_outward = match tick_appearance.filter(|_| !self.minor_ticks.is_empty()) {
+            Some(ticks) => ticks.minor_outward(side, &frame_offset)?,
+            None => frame_offset.clone(),
+        };
+        let outward = if minor_outward.compare(&major_outward).is_gt() {
+            minor_outward
+        } else {
+            major_outward
+        };
         let anchor = match side {
             AxisSide::Bottom => panel.y0,
             AxisSide::Left => panel.x0,
         };
-        let segment_start = AxisLengths::before(&frame_offset, anchor)?;
-        let segment_end = AxisLengths::before(&tick_end, anchor)?;
+        let (segment_start, segment_end) = if tick_appearance.is_some() {
+            match major_direction {
+                crate::theme::TickDirection::Outward => (
+                    AxisLengths::before(&frame_offset, anchor)?,
+                    AxisLengths::before(&frame_offset.add_pixels(major_length)?, anchor)?,
+                ),
+                crate::theme::TickDirection::Inward => (
+                    AxisLengths::after(&frame_offset, anchor)?,
+                    AxisLengths::after(&frame_offset.add_pixels(major_length)?, anchor)?,
+                ),
+                crate::theme::TickDirection::Both => {
+                    let half = ExactLength::pixels(major_length / 2.0)?;
+                    (
+                        AxisLengths::after(&half, anchor)?,
+                        AxisLengths::before(&half, anchor)?,
+                    )
+                }
+            }
+        } else {
+            let pos = AxisLengths::before(&frame_offset, anchor)?;
+            (pos, pos)
+        };
         let mut ticks = Vec::new();
         fit::reserve(&mut ticks, self.ticks.len(), "frozen axis ticks")?;
         let (title_gap, title_width, tick_role, title_role) = match side {
@@ -1818,6 +1905,8 @@ impl Axis {
             theme,
             standard,
             minor_length,
+            minor_direction,
+            frame_half,
             scope,
             minor_scaled,
             record_scaled.map(|capture| &mut capture.minor),
@@ -1973,6 +2062,11 @@ impl Axis {
         for (plan, placement) in ticks
             .iter()
             .filter_map(|tick| tick.label.as_ref())
+            .chain(
+                minor_ticks
+                    .iter()
+                    .filter_map(|(_, _, label)| label.as_ref()),
+            )
             .chain(title.iter())
             .chain(explanations.iter().map(|(_, placed)| placed))
             .chain(temporal_context.iter())

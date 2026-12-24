@@ -16,6 +16,7 @@ pub(crate) fn rows(layer: &AuthoredLayer, el: &Element) -> usize {
         ElementKind::Line {
             x: Some(x),
             y: Some(y),
+            ..
         } => x.len().min(y.len()),
         ElementKind::Line { .. } => layer
             .x
@@ -30,6 +31,9 @@ pub(crate) fn groups(
     layer: &AuthoredLayer,
     line: Option<&Element>,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if layer.statistical_groups().is_some() {
+        return layer.authored_group_keys();
+    }
     let Some(col) = column(layer) else {
         return (Vec::new(), Vec::new());
     };
@@ -78,13 +82,21 @@ pub(crate) fn line_layer(layer: &AuthoredLayer) -> bool {
 }
 
 pub(crate) fn shared(layer: &AuthoredLayer) -> bool {
-    layer.group.is_none() || layer.hue.is_none() || line_layer(layer)
+    layer.statistical_groups().is_some()
+        || layer.group.is_none()
+        || layer.hue.is_none()
+        || line_layer(layer)
 }
 
 pub(crate) fn domain(layer: &AuthoredLayer) -> Option<Arc<LineGroupDomain>> {
     let field = column(layer)?.original_field();
     Some(Arc::new(LineGroupDomain {
-        fields: if layer.group.is_some() {
+        fields: if layer.statistical_groups().is_some() {
+            [
+                layer.hue.as_ref().map(CategoryValues::original_field),
+                layer.group.as_ref().map(CategoryValues::original_field),
+            ]
+        } else if layer.group.is_some() {
             [None, Some(field)]
         } else {
             [Some(field), None]
@@ -131,4 +143,71 @@ pub(super) fn member_field(field: ElementEditField) -> bool {
 
 pub(crate) fn leaf(el: &Element) -> bool {
     matches!(el.kind, ElementKind::Line { .. })
+}
+
+pub(crate) fn partitions(
+    n: usize,
+    layer: &AuthoredLayer,
+    mask: Option<&[bool]>,
+) -> crate::Result<Vec<(Vec<usize>, Option<GroupKey>)>> {
+    let statistical = layer.statistical_groups();
+    super::grouped_indices(n, mask, |i| match statistical {
+        Some(groups) => groups.key_at(i),
+        None => column(layer)
+            .and_then(|c| c.key_at(i))
+            .map(GroupKey::single),
+    })
+}
+
+pub(crate) fn extend_connection(
+    layer: &AuthoredLayer,
+    template: &crate::plots::ConnectionTemplate,
+    horizontal: bool,
+    mask: Option<&[bool]>,
+    scale: Option<&crate::coordinates::AxisScale>,
+    mut include: impl FnMut(f64),
+) -> crate::Result<()> {
+    use crate::plots::connection::ConnectionCoordinate;
+    let Some(extent) = template.extrapolation(layer.axis_order, usize::from(!horizontal))? else {
+        return Ok(());
+    };
+    let (Some(x), Some(y)) = (&layer.x, &layer.y) else {
+        return Ok(());
+    };
+    let side = usize::from(!horizontal);
+    let Some(values) = (if horizontal { x } else { y }).as_numeric() else {
+        return Ok(());
+    };
+    let source_conv = layer.connection_sources[side].as_ref();
+    for (rows, group) in partitions(x.len().min(y.len()), layer, mask)? {
+        let mut previous = None;
+        for row in rows {
+            if !crate::input::axis_value_present(x, row)
+                || !crate::input::axis_value_present(y, row)
+            {
+                previous = None;
+                continue;
+            }
+            let display = values.get(row).flatten().expect("present line value");
+            let coord = match source_conv {
+                Some((src_col, converter)) => {
+                    if let Some(source) = src_col.get(row).flatten().filter(|v| v.is_finite()) {
+                        ConnectionCoordinate::converted_numeric(display, source, converter)
+                    } else {
+                        ConnectionCoordinate::numeric(display)
+                    }
+                }
+                None => ConnectionCoordinate::numeric(display),
+            };
+            if let Some((start, from)) = previous {
+                extent
+                    .include(from, coord, scale, &mut include)
+                    .map_err(|error| {
+                        error.with_prefix(&format!("line group {group:?} segment {start}->{row}"))
+                    })?;
+            }
+            previous = Some((row, coord));
+        }
+    }
+    Ok(())
 }

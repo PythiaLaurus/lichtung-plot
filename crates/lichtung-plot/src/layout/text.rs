@@ -45,18 +45,7 @@ pub(crate) use requirements::{
 pub(crate) const CSS_PIXEL_QUANTA: i64 = 1024;
 #[cfg(test)]
 thread_local! {
-    static TEXT_WORK: std::cell::Cell<TextWork> = const { std::cell::Cell::new(TextWork {
-        proposal_visits: 0, exact_trials: 0, shaping_scalars: 0, shaped_glyphs: 0,
-    }) };
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct TextWork {
-    proposal_visits: usize,
-    exact_trials: usize,
-    shaping_scalars: usize,
-    shaped_glyphs: usize,
+    static LINE_TRIALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,6 +374,7 @@ pub(crate) struct ResolvedTextPayload {
     pub(crate) paint_region: Option<[u64; 4]>,
     /// Empty for ordinary text; otherwise one frame plan per selected line.
     pub(crate) paths: std::sync::Arc<[path::PathPlan]>,
+    pub(crate) panel_tag: bool,
 }
 
 /// Selected text and pure fit metadata, without operational analysis or fonts.
@@ -401,6 +391,7 @@ pub(crate) struct FrozenText {
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
     pub(crate) paths: std::sync::Arc<[path::PathPlan]>,
+    pub(crate) panel_tag: bool,
 }
 
 impl std::ops::Deref for FrozenText {
@@ -527,6 +518,7 @@ impl ResolvedTextPlan {
             clip_size: self.clip_size,
             paint_region: self.paint_region,
             paths: self.paths.clone(),
+            panel_tag: self.panel_tag,
         }
     }
 
@@ -678,9 +670,13 @@ impl ResolvedTextPlan {
                 clip_size: None,
                 paint_region: None,
                 paths: std::sync::Arc::default(),
+                panel_tag: false,
             }),
             None,
         ))
+    }
+    pub(crate) fn mark_panel_tag(&mut self) {
+        self.payload_mut().panel_tag = true;
     }
     pub(crate) fn on_paths(mut self, paths: impl Into<std::sync::Arc<[path::PathPlan]>>) -> Self {
         let paths = paths.into();
@@ -969,6 +965,42 @@ impl ResolvedTextPlan {
             _ => false,
         }
     }
+    /// Common font-metric ascent and descent of a line box in canonical
+    /// quanta, excluding frame edges. Absent when no line is retained.
+    pub(crate) fn first_line_font_extents_quanta(&self) -> Option<(i64, i64)> {
+        let first = self.first_baseline_quanta?;
+        let last = self.last_baseline_quanta?;
+        let edges = self
+            .frame
+            .as_ref()
+            .map_or(frame::Edges::default(), |frame| frame.edges);
+        let ascent = first.checked_sub(edges.top)?;
+        let descent = self
+            .height_quanta
+            .checked_sub(edges.bottom)?
+            .checked_sub(last)?;
+        Some((ascent, descent))
+    }
+
+    /// Signed visual center of the first line box above its baseline, in
+    /// canonical y-up quanta, rounded nearest-even from exact font metrics.
+    pub(crate) fn first_line_center_above_baseline_quanta(&self) -> Option<i64> {
+        let (ascent, descent) = self.first_line_font_extents_quanta()?;
+        nearest_even_half(i128::from(ascent).checked_sub(i128::from(descent))?)
+    }
+
+    /// Signed y-up offset from the block middle (middle origin) to the first
+    /// line box's visual center, in canonical quanta rounded nearest-even.
+    pub(crate) fn first_line_center_from_middle_quanta(&self) -> Option<i64> {
+        let (ascent, descent) = self.first_line_font_extents_quanta()?;
+        let first = self.first_baseline_quanta?;
+        let delta = i128::from(self.height_quanta)
+            .checked_sub(i128::from(first).checked_mul(2)?)?
+            .checked_add(i128::from(ascent))?
+            .checked_sub(i128::from(descent))?;
+        nearest_even_half(delta)
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "immutable plans retain exact i64 quanta; layout adapters use pixels"
@@ -1636,13 +1668,6 @@ fn select_line(
     };
     let mut end = start + 1;
     for candidate in start + 1..=last {
-        #[cfg(test)]
-        TEXT_WORK.with(|work| {
-            work.update(|mut work| {
-                work.proposal_visits += 1;
-                work
-            });
-        });
         if prefix_difference(&prefixes[candidate], &prefixes[start])?
             .proposal_exceeds(maximum_width_quanta)?
         {
@@ -1707,12 +1732,7 @@ fn ink_width(line: &BuiltLine) -> Result<i64, TextPlanError> {
 
 fn exact_line_width(line: &BuiltLine) -> Result<i64, TextPlanError> {
     #[cfg(test)]
-    TEXT_WORK.with(|work| {
-        work.update(|mut work| {
-            work.exact_trials += 1;
-            work
-        });
-    });
+    LINE_TRIALS.set(LINE_TRIALS.get() + 1);
     Ok(line.advance.ceil_i64("wrap advance")?.max(ink_width(line)?))
 }
 
@@ -2083,15 +2103,6 @@ fn prepare_line<'a>(
             groups.reverse();
         }
         for group in groups {
-            #[cfg(test)]
-            let text = &source[group.span.range()];
-            #[cfg(test)]
-            TEXT_WORK.with(|work| {
-                work.update(|mut work| {
-                    work.shaping_scalars += text.chars().count();
-                    work
-                });
-            });
             let styles = context.styles.as_ref();
             if let Some((object, pieces)) = styles.and_then(|s| s.interval(group.span)) {
                 let mut placed = object.place(
@@ -2126,14 +2137,6 @@ fn prepare_line<'a>(
                 styles,
                 ShapeTarget::Prose(selected_soft_hyphen),
             )?;
-            #[cfg(test)]
-            TEXT_WORK.with(|work| {
-                work.update(|mut work| {
-                    work.shaped_glyphs += shaped.glyphs.len();
-                    work
-                });
-            });
-
             let range = group.span.range();
             let rtl = direction == ShapingDirection::RightToLeft;
             let mut at = if rtl { range.end } else { range.start };
@@ -3091,9 +3094,19 @@ fn finalize_plan(
             clip_size: None,
             paint_region: None,
             paths: std::sync::Arc::default(),
+            panel_tag: false,
         }),
         None,
     ))
+}
+
+fn nearest_even_half(value: i128) -> Option<i64> {
+    let magnitude = value.unsigned_abs();
+    let quotient = magnitude / 2;
+    let remainder = magnitude % 2;
+    let rounded = quotient + u128::from(remainder == 1 && quotient % 2 == 1);
+    let signed = i128::try_from(rounded).ok()?;
+    i64::try_from(if value < 0 { -signed } else { signed }).ok()
 }
 
 #[derive(Debug, Clone)]

@@ -1,7 +1,7 @@
 //! Shared Python decoding for scientific guides and panel text annotations.
 
 use core::elements::ViewTarget;
-use core::elements::{GuideSpec, InfiniteLineSpec, LineSpace, PlotTextAnnotation};
+use core::elements::{GuideSpec, LineSpace, PlotTextAnnotation};
 use core::layout::PanelSelection;
 use lichtung_plot as core;
 use pyo3::{
@@ -9,9 +9,9 @@ use pyo3::{
     prelude::*,
 };
 
-use crate::values::{
-    self, object_model::extract_view_target_with_selection, PyColor, PyTextPosition,
-};
+use crate::values::color_scales::extract_color_any;
+use crate::values::units::{coordinate, coordinate_pair};
+use crate::values::{self, object_model::extract_view_target_with_selection, PyTextPosition};
 
 pub(super) fn require_no_extra_text(
     text: &Bound<'_, PyAny>,
@@ -28,10 +28,6 @@ pub(super) fn require_no_extra_text(
     }
 }
 
-fn extract_pair(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
-    value.extract()
-}
-
 fn extract_f64(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     value.extract()
 }
@@ -39,8 +35,8 @@ fn extract_f64(value: &Bound<'_, PyAny>) -> PyResult<f64> {
 #[expect(clippy::too_many_arguments, reason = "guide style and target keywords")]
 fn guide_style<F>(
     mut guide: GuideSpec,
-    color: Option<PyRef<'_, PyColor>>,
-    fill: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
+    fill: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -53,10 +49,10 @@ where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
     if let Some(color) = color {
-        guide = guide.color(color.native);
+        guide = guide.color(extract_color_any(color)?);
     }
     if let Some(fill) = fill {
-        guide = guide.fill(fill.native);
+        guide = guide.fill(extract_color_any(fill)?);
     }
     if let Some(width) = width {
         let width = crate::input::numeric_argument::<f32>(width)?;
@@ -94,7 +90,7 @@ where
 )]
 pub(super) fn horizontal<F>(
     y: &Bound<'_, PyAny>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -106,7 +102,7 @@ pub(super) fn horizontal<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let y = crate::input::numeric_argument::<f64>(y)?;
+    let y = coordinate(y)?;
     guide_style(
         GuideSpec::horizontal(y),
         color,
@@ -127,7 +123,7 @@ where
 )]
 pub(super) fn vertical<F>(
     x: &Bound<'_, PyAny>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -139,7 +135,7 @@ pub(super) fn vertical<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let x = crate::input::numeric_argument::<f64>(x)?;
+    let x = coordinate(x)?;
     guide_style(
         GuideSpec::vertical(x),
         color,
@@ -163,7 +159,7 @@ pub(super) fn segment<F>(
     y_start: &Bound<'_, PyAny>,
     x_end: &Bound<'_, PyAny>,
     y_end: &Bound<'_, PyAny>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -175,10 +171,10 @@ pub(super) fn segment<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let x_start = crate::input::numeric_argument::<f64>(x_start)?;
-    let y_start = crate::input::numeric_argument::<f64>(y_start)?;
-    let x_end = crate::input::numeric_argument::<f64>(x_end)?;
-    let y_end = crate::input::numeric_argument::<f64>(y_end)?;
+    let x_start = coordinate(x_start)?;
+    let y_start = coordinate(y_start)?;
+    let x_end = coordinate(x_end)?;
+    let y_end = coordinate(y_end)?;
     guide_style(
         GuideSpec::segment(x_start, y_start, x_end, y_end),
         color,
@@ -203,7 +199,7 @@ pub(super) fn line<F>(
     slope: Option<&Bound<'_, PyAny>>,
     direction: Option<&Bound<'_, PyAny>>,
     space: Option<&Bound<'_, PyAny>>,
-    color: Option<PyRef<'_, PyColor>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -215,21 +211,21 @@ pub(super) fn line<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let anchor = anchor.extract::<(f64, f64)>()?;
-    let second = second.map(extract_pair).transpose()?;
+    let anchor = coordinate_pair(anchor)?;
+    let second = second.map(coordinate_pair).transpose()?;
     let slope = slope.map(extract_f64).transpose()?;
-    let direction = direction.map(extract_pair).transpose()?;
-    let definition = match (second, slope, direction) {
-        (Some(pt), None, None) => InfiniteLineSpec::Through(pt),
-        (None, Some(m), None) => InfiniteLineSpec::Slope(m),
-        (None, None, Some(dir)) => InfiniteLineSpec::Direction(dir),
+    let direction = direction.map(coordinate_pair).transpose()?;
+    let mut spec = match (second, slope, direction) {
+        (Some(pt), None, None) => GuideSpec::line_through(anchor, pt),
+        (None, Some(m), None) => GuideSpec::line(anchor, m),
+        (None, None, Some(dir)) => GuideSpec::line_direction(anchor, dir),
         _ => {
             return Err(PyTypeError::new_err(
                 "guide_line requires exactly one of second point, slope, or direction",
             ));
         }
-    };
-    let mut spec = GuideSpec::line(anchor, definition).map_err(crate::native_error)?;
+    }
+    .map_err(crate::native_error)?;
     if let Some(space) = space {
         let space = space.extract::<&str>()?;
         spec = spec.space(match space {
@@ -263,8 +259,8 @@ where
 pub(super) fn x_band<F>(
     lower: &Bound<'_, PyAny>,
     upper: &Bound<'_, PyAny>,
-    fill: Option<PyRef<'_, PyColor>>,
-    color: Option<PyRef<'_, PyColor>>,
+    fill: Option<&Bound<'_, PyAny>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -276,8 +272,8 @@ pub(super) fn x_band<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let lower = crate::input::numeric_argument::<f64>(lower)?;
-    let upper = crate::input::numeric_argument::<f64>(upper)?;
+    let lower = coordinate(lower)?;
+    let upper = coordinate(upper)?;
     let spec = GuideSpec::x_band(lower, upper).map_err(crate::native_error)?;
     guide_style(
         spec,
@@ -300,8 +296,8 @@ where
 pub(super) fn y_band<F>(
     lower: &Bound<'_, PyAny>,
     upper: &Bound<'_, PyAny>,
-    fill: Option<PyRef<'_, PyColor>>,
-    color: Option<PyRef<'_, PyColor>>,
+    fill: Option<&Bound<'_, PyAny>>,
+    color: Option<&Bound<'_, PyAny>>,
     width: Option<&Bound<'_, PyAny>>,
     pattern: Option<&Bound<'_, PyAny>>,
     alpha: Option<&Bound<'_, PyAny>>,
@@ -313,8 +309,8 @@ pub(super) fn y_band<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let lower = crate::input::numeric_argument::<f64>(lower)?;
-    let upper = crate::input::numeric_argument::<f64>(upper)?;
+    let lower = coordinate(lower)?;
+    let upper = coordinate(upper)?;
     let spec = GuideSpec::y_band(lower, upper).map_err(crate::native_error)?;
     guide_style(
         spec,
@@ -366,4 +362,36 @@ where
         annotation = annotation.target(destination);
     }
     Ok(annotation)
+}
+
+pub(super) fn scale_bar<F>(
+    length: &Bound<'_, PyAny>,
+    unit: Option<&Bound<'_, PyAny>>,
+    anchor: &str,
+    axis: &str,
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&Bound<'_, PyAny>>,
+    resolve: F,
+) -> PyResult<(
+    core::coordinates::AxisBound,
+    core::elements::ScaleBarOptions,
+)>
+where
+    F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
+{
+    if axis != "x" {
+        return Err(PyValueError::new_err("scale_bar requires axis='x'"));
+    }
+    let length = values::data::capture_axis_bound(length)?;
+    let mut options =
+        core::elements::ScaleBarOptions::default().anchor(PyTextPosition::parse_corner(anchor)?);
+    if let Some(unit) = unit {
+        options = options
+            .unit(values::units::extract_unit(unit)?)
+            .map_err(crate::native_error)?;
+    }
+    if let Some(destination) = extract_view_target_with_selection(facet, target, resolve)? {
+        options = options.target(destination);
+    }
+    Ok((length, options))
 }

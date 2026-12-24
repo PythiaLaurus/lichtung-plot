@@ -139,6 +139,12 @@ impl TryFrom<f64> for AlphaEncoding {
     }
 }
 
+impl From<AlphaValues> for AlphaEncoding {
+    fn from(values: AlphaValues) -> Self {
+        Self::observations(values)
+    }
+}
+
 impl AlphaEncoding {
     /// Reset a target to its independently owned normal role/exact paint alpha.
     #[must_use]
@@ -169,6 +175,39 @@ impl AlphaEncoding {
     pub fn observations(values: AlphaValues) -> Self {
         Self {
             binding: Binding::Observations(values),
+        }
+    }
+
+    /// Only the observations of this facet enter the numeric conversion.
+    /// Selection slots retain the original indexing of the materialized
+    /// coefficients.
+    pub(crate) fn select_scale_rows(&mut self, slots: &[usize]) -> Result<()> {
+        let Binding::Observations(values) = &mut self.binding else {
+            return Err(Error::Data(
+                "facet-local alpha requires observation values".into(),
+            ));
+        };
+        match &mut Arc::make_mut(&mut values.data).members {
+            super::AlphaMembers::Numeric(source) | super::AlphaMembers::Threshold(source, _) => {
+                source.select_scale_rows(slots)
+            }
+            _ => Err(Error::Data("alpha requires a numeric mapping".into())),
+        }
+    }
+
+    pub(crate) fn convert_measurement(
+        &mut self,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
+        match &mut self.binding {
+            Binding::Theme | Binding::Fixed(_) => {
+                Err(Error::Data("alpha has no numeric mapping".into()))
+            }
+            Binding::Observations(v)
+            | Binding::Single(v)
+            | Binding::Keyed(_, v)
+            | Binding::Bins(_, v) => v.convert_measurement(target, relation),
         }
     }
 
@@ -341,6 +380,16 @@ impl AlphaEncoding {
     #[must_use]
     pub const fn is_theme(&self) -> bool {
         matches!(self.binding, Binding::Theme)
+    }
+
+    /// A discrete key mirrors a uniform mark. A separate alpha key explains
+    /// row-dependent opacity, leaving the category key at full strength.
+    pub(crate) fn discrete_key_alpha(&self, role: f64) -> f64 {
+        if self.is_theme() {
+            role
+        } else {
+            self.get_fixed().unwrap_or(1.0)
+        }
     }
 
     /// Complete owned values, or None for Theme or Fixed.

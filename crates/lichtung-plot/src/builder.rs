@@ -16,13 +16,19 @@ pub(crate) mod alpha;
 mod configuration;
 mod facets;
 mod inset;
+mod intervals;
 mod layout;
 mod local_axis;
 mod marginal;
 mod matrix;
+mod matrix_units;
+pub(crate) mod measurements;
 pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
+mod scale_units;
+mod secondary_units;
+pub(crate) use scale_units::ScalePlan;
 mod table;
 mod text_clear;
 mod text_layout;
@@ -44,7 +50,7 @@ use crate::theme::Theme;
 use crate::{
     data::{Bounds, SourceRows},
     plots::{BarInput, CoefficientInput, HistogramInput, RaincloudInput},
-    BooleanValues, CategoryValues, NumericFormat, NumericValues,
+    AnnotationValues, BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
 
 /// One configured semantic plot backed by immutable Rust-native values.
@@ -602,10 +608,29 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Histogram { input })
     }
 
-    /// Construct a Gaussian density plot.
+    /// Construct a kernel density plot, defaulting to Gaussian with Scott bandwidth.
     #[must_use]
     pub fn density(values: NumericValues) -> Plot<crate::kind::Density> {
-        Self::new(PlotInput::Density { values })
+        Self::new(PlotInput::Density {
+            grid: None,
+            values,
+            weights: None,
+        })
+    }
+
+    /// Construct a density plot from precomputed `(x, density)` coordinates.
+    #[must_use]
+    pub fn density_curve(x: NumericValues, density: NumericValues) -> Plot<crate::kind::Density> {
+        Self::new(PlotInput::DensityCurve { x, density })
+    }
+
+    /// Construct a one-dimensional empirical cumulative distribution plot.
+    #[must_use]
+    pub fn ecdf(values: NumericValues) -> Plot<crate::kind::Ecdf> {
+        Self::new(PlotInput::Ecdf {
+            values,
+            weights: None,
+        })
     }
 
     /// Construct a normal Q-Q plot.
@@ -617,15 +642,69 @@ impl Plot<crate::kind::Any> {
     /// Construct a point-interval plot.
     #[must_use]
     pub fn point_interval(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         estimate: NumericValues,
         bounds: Bounds,
     ) -> Plot<crate::kind::PointInterval> {
         Self::new(PlotInput::PointInterval {
             estimate,
-            category,
+            category: crate::input::Positions::new(category),
             bounds,
         })
+    }
+
+    /// Stack contributions in first-observed series order.
+    #[must_use]
+    pub fn stackplot(
+        x: impl crate::data::QuantitativeAxis,
+        value: NumericValues,
+        series: CategoryValues,
+    ) -> Plot<crate::kind::Stackplot> {
+        Self::new(PlotInput::Stackplot(Box::new(
+            crate::plots::stackplot::StackInput::long(x.into(), value, series),
+        )))
+    }
+
+    /// Stack independently sampled series in declaration order.
+    pub fn stackplot_series<K: Into<crate::data::RawKey>, X: crate::data::QuantitativeAxis>(
+        series: impl IntoIterator<Item = (K, X, NumericValues)>,
+    ) -> crate::Result<Plot<crate::kind::Stackplot>> {
+        let input = crate::plots::stackplot::StackInput::independent(
+            series.into_iter().map(|(k, x, v)| (k.into(), x.into(), v)),
+        )?;
+        Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
+    }
+
+    /// Stack one thickness row per original series, with one column per shared x.
+    pub fn stackplot_matrix<K: Into<crate::data::RawKey>>(
+        x: impl crate::data::QuantitativeAxis,
+        keys: impl IntoIterator<Item = K>,
+        thickness: crate::data::NdArray<f64, 2>,
+    ) -> crate::Result<Plot<crate::kind::Stackplot>> {
+        let input = crate::plots::stackplot::StackInput::matrix(
+            x.into(),
+            keys.into_iter().map(Into::into).collect(),
+            thickness,
+            Box::default(),
+        )?;
+        Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
+    }
+
+    /// Retain measured matrix bindings supplied by adapters.
+    #[doc(hidden)]
+    pub fn captured_stackplot_matrix<K: Into<crate::data::RawKey>>(
+        x: impl crate::data::QuantitativeAxis,
+        keys: impl IntoIterator<Item = K>,
+        thickness: NumericValues,
+        series_columns: bool,
+    ) -> crate::Result<Plot<crate::kind::Stackplot>> {
+        let input = crate::plots::stackplot::StackInput::captured_matrix(
+            x.into(),
+            keys.into_iter().map(Into::into).collect(),
+            thickness,
+            series_columns,
+        )?;
+        Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
     }
 
     /// Construct an ordered line plot accepting numeric or exact temporal axes.
@@ -637,6 +716,65 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Line {
             x: x.into(),
             y: y.into(),
+        })
+    }
+
+    /// Construct an ordered observation step plot (`pre`, `post`, or `mid`).
+    #[must_use]
+    pub fn step(x: impl Into<AxisValues>, y: NumericValues) -> Plot<crate::kind::Step> {
+        Self::new(PlotInput::Step { x: x.into(), y })
+    }
+
+    /// Construct a stepped interval plot from `n + 1` monotonic edges and `n` values.
+    #[must_use]
+    pub fn stairs(
+        edges: impl Into<AxisValues>,
+        values: NumericValues,
+    ) -> Plot<crate::kind::Stairs> {
+        Self::new(PlotInput::Stairs {
+            edges: edges.into(),
+            values,
+            indexed: false,
+        })
+    }
+
+    /// Construct a stepped interval plot with explicitly generated `0..=n` edges.
+    #[must_use]
+    pub fn stairs_indexed(values: NumericValues) -> Plot<crate::kind::Stairs> {
+        let n = values.len();
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "indexed stairs edges represent exact interval boundary counts"
+        )]
+        let generated: Vec<f64> = (0..=n).map(|i| i as f64).collect();
+        let origin = crate::data::DataSourceInfo::direct(vec![n + 1])
+            .generated(crate::data::BindingGeneration::RowPosition, vec![n + 1]);
+        let col = NumericValues::new("edges", generated)
+            .with_source(origin)
+            .expect("generated stairs edges shape matches n + 1");
+        let edges = AxisValues::Numeric(col);
+        Self::new(PlotInput::Stairs {
+            edges,
+            values,
+            indexed: true,
+        })
+    }
+
+    /// Construct a grouped summary-line plot from repeated observations at each `x`.
+    ///
+    /// Defaults to the arithmetic mean with no interval band. Select a summary
+    /// statistic, single- or multi-level interval, weights, or sampling units
+    /// on the returned [`Plot`].
+    #[must_use]
+    pub fn summary_line(
+        x: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::SummaryLine> {
+        Self::new(PlotInput::SummaryLine {
+            x: x.into(),
+            value,
+            weights: None,
+            sampling_units: None,
         })
     }
 
@@ -678,6 +816,16 @@ impl Plot<crate::kind::Any> {
             x: x.into(),
             y: y.into(),
             group: Some(group),
+        })
+    }
+
+    /// Construct a two-dimensional stem (lollipop) plot from positions and values.
+    #[must_use]
+    pub fn stem(position: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Stem> {
+        Self::new(PlotInput::Stem {
+            position: position.into(),
+            value,
+            orientation: crate::coordinates::Orientation::Vertical,
         })
     }
 
@@ -725,13 +873,13 @@ impl Plot<crate::kind::Any> {
     /// Construct a horizontal paired-endpoint dumbbell plot.
     #[must_use]
     pub fn dumbbell(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         left: NumericValues,
         right: NumericValues,
         endpoints: DumbbellEndpoints,
     ) -> Plot<crate::kind::Dumbbell> {
         Self::new(PlotInput::Dumbbell {
-            category,
+            category: crate::input::Positions::new(category),
             left,
             right,
             endpoints,
@@ -750,21 +898,62 @@ impl Plot<crate::kind::Any> {
 
     /// Construct a vertical bar plot.
     #[must_use]
-    pub fn bar(category: CategoryValues, input: impl Into<BarInput>) -> Plot<crate::kind::Bar> {
+    pub fn bar(
+        category: impl Into<AxisValues>,
+        input: impl Into<BarInput>,
+    ) -> Plot<crate::kind::Bar> {
         Self::new(PlotInput::Bar {
-            category,
+            category: crate::input::Positions::new(category),
             input: input.into(),
+        })
+    }
+
+    /// Construct a grouped bar plot from `[category, series]` heights.
+    ///
+    /// Each cell draws from the resolved baseline to `baseline + height`.
+    /// Both ordered axes retain their original keys; the matrix orientation
+    /// is never transposed implicitly.
+    #[must_use]
+    pub fn bar_heights_matrix(
+        categories: impl Into<AxisValues>,
+        series_keys: impl Into<AxisValues>,
+        heights: crate::data::NdArray<f64, 2>,
+    ) -> Plot<crate::kind::Bar> {
+        let (categories, _series, input) =
+            crate::input::bar_matrix_inputs(categories.into(), series_keys.into(), heights, true);
+        Self::new(PlotInput::Bar {
+            category: crate::input::Positions::new(categories),
+            input,
+        })
+    }
+
+    /// Construct a grouped bar plot from `[category, series]` absolute estimates.
+    #[must_use]
+    pub fn bar_estimates_matrix(
+        categories: impl Into<AxisValues>,
+        series_keys: impl Into<AxisValues>,
+        estimates: crate::data::NdArray<f64, 2>,
+    ) -> Plot<crate::kind::Bar> {
+        let (categories, _series, input) = crate::input::bar_matrix_inputs(
+            categories.into(),
+            series_keys.into(),
+            estimates,
+            false,
+        );
+        Self::new(PlotInput::Bar {
+            category: crate::input::Positions::new(categories),
+            input,
         })
     }
 
     /// Construct a horizontal bar plot.
     #[must_use]
     pub fn horizontal_bar(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         input: impl Into<BarInput>,
     ) -> Plot<crate::kind::HorizontalBar> {
         Self::new(PlotInput::HorizontalBar {
-            category,
+            category: crate::input::Positions::new(category),
             input: input.into(),
         })
     }
@@ -772,12 +961,12 @@ impl Plot<crate::kind::Any> {
     /// Construct a stacked vertical bar plot.
     #[must_use]
     pub fn stacked_bar(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         value: NumericValues,
         series: CategoryValues,
     ) -> Plot<crate::kind::StackedBar> {
         Self::new(PlotInput::StackedBar {
-            category,
+            category: crate::input::Positions::new(category),
             value,
             series,
         })
@@ -786,12 +975,12 @@ impl Plot<crate::kind::Any> {
     /// Construct a stacked horizontal bar plot.
     #[must_use]
     pub fn stacked_horizontal_bar(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         value: NumericValues,
         series: CategoryValues,
     ) -> Plot<crate::kind::StackedHorizontalBar> {
         Self::new(PlotInput::StackedHorizontalBar {
-            category,
+            category: crate::input::Positions::new(category),
             value,
             series,
         })
@@ -799,14 +988,33 @@ impl Plot<crate::kind::Any> {
 
     /// Construct a box-and-whisker plot.
     #[must_use]
-    pub fn boxplot(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Boxplot> {
-        Self::new(PlotInput::Boxplot { category, value })
+    pub fn boxplot(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Boxplot> {
+        Self::new(PlotInput::Boxplot {
+            category: crate::input::Positions::new(category),
+            value,
+        })
     }
 
-    /// Construct a violin plot.
+    /// Construct a violin plot from raw samples.
     #[must_use]
-    pub fn violin(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Violin> {
-        Self::new(PlotInput::Violin { category, value })
+    pub fn violin(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Violin> {
+        Self::new(PlotInput::Violin {
+            category: crate::input::Positions::new(category),
+            value,
+        })
+    }
+
+    /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
+    #[must_use]
+    pub fn violin_curves(profiles: crate::plots::DensityProfiles) -> Plot<crate::kind::Violin> {
+        let category = crate::input::Positions::new(profiles.groups().columns()[0].clone());
+        Self::new(PlotInput::ViolinCurves { profiles, category })
     }
 
     /// Construct a raincloud plot.
@@ -892,10 +1100,13 @@ impl Plot<crate::kind::Any> {
 
     /// Construct a categorical beeswarm with the theme's default point color.
     #[must_use]
-    pub fn beeswarm(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Beeswarm> {
+    pub fn beeswarm(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Beeswarm> {
         Self::new(PlotInput::Beeswarm {
             value,
-            category,
+            category: crate::input::Positions::new(category),
             color: None,
         })
     }
@@ -903,13 +1114,13 @@ impl Plot<crate::kind::Any> {
     /// Construct a beeswarm with aligned numeric colors or a complete fixed color.
     #[must_use]
     pub fn beeswarm_colored(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         value: NumericValues,
         color: impl Into<crate::scales::ColorSource>,
     ) -> Plot<crate::kind::Beeswarm> {
         Self::new(PlotInput::Beeswarm {
             value,
-            category,
+            category: crate::input::Positions::new(category),
             color: Some(color.into()),
         })
     }
@@ -922,9 +1133,31 @@ impl Plot<crate::kind::Any> {
         base: f64,
     ) -> Plot<crate::kind::Waterfall> {
         Self::new(PlotInput::Waterfall {
-            labels,
-            deltas,
-            base,
+            input: crate::input::WaterfallInput::Deltas {
+                labels,
+                deltas,
+                base,
+            },
+        })
+    }
+
+    /// Construct a staged waterfall plot with per-stage `relative`, `absolute`, and `total`
+    /// measures. Use `.series(...)` for independent per-series accumulation, and
+    /// `.base(...)` or `.base_values(...)` for uniform or per-group baselines.
+    #[must_use]
+    pub fn waterfall_stages(
+        category: CategoryValues,
+        value: NumericValues,
+        measure: Vec<crate::spec::WaterfallMeasure>,
+    ) -> Plot<crate::kind::Waterfall> {
+        Self::new(PlotInput::Waterfall {
+            input: crate::input::WaterfallInput::Stages {
+                category,
+                value,
+                measure: std::sync::Arc::from(measure),
+                measure_source: None,
+                base: crate::input::WaterfallBase::Scalar(0.0),
+            },
         })
     }
 
@@ -1273,7 +1506,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         target: crate::elements::ViewTarget,
         axis: crate::coordinates::AxisRef,
-        edit: crate::coordinates::AxisOptions,
+        mut edit: crate::coordinates::AxisOptions,
     ) -> crate::Result<Self> {
         if self
             .description
@@ -1282,9 +1515,24 @@ impl<K: crate::kind::Marker> Plot<K> {
             return Ok(self);
         }
         validate_axis_in_entry(&self.description, &target, &axis, &edit)?;
+        self.description
+            .capture_local_units(&target, &axis, &mut edit)?;
         let overrides = &mut self.description.payload_mut().local_axis_overrides;
+        let independent_source = match axis {
+            crate::coordinates::AxisRef::Secondary { side, .. } if edit.get_unit().is_some() => {
+                Some(usize::from(!side.is_horizontal()))
+            }
+            _ => None,
+        };
+        let secondary = matches!(axis, crate::coordinates::AxisRef::Secondary { .. });
         overrides.push((target, axis, edit));
         local_axis::retire_callbacks(overrides);
+        if secondary {
+            self.description.capture_secondary_coordinates();
+        }
+        if let Some(side) = independent_source {
+            self.description.capture_layer_sources(side);
+        }
         Ok(self)
     }
 
@@ -1295,12 +1543,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         panel: &crate::layout::PanelPath,
         axis: &crate::coordinates::AxisRef,
     ) -> crate::Result<crate::coordinates::SecondaryAxis> {
+        self.description
+            .validate_axis_target(&crate::elements::ViewTarget::Members(vec![panel.clone()]))?;
         let base = self
             .get_secondary_axis(axis)
-            .ok_or_else(|| {
-                crate::Error::Data(format!("undeclared secondary axis {axis:?}").into())
-            })?
-            .clone();
+            .map_err(|e| e.with_prefix(&format!("panel {panel:?}")))?;
         let orig_facet = panel.steps().iter().rev().find_map(|step| match step {
             crate::layout::PanelStep::Facet(cell) => Some(cell),
             _ => None,
@@ -1311,7 +1558,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 merge_axis_options(&mut opts, edit);
             }
         }
-        base.options(opts)
+        base.with_effective_options(opts)
     }
 
     /// Override the primary marker shape (including custom [`crate::style::PointShape::path`], `03`).
@@ -1380,7 +1627,15 @@ pub(crate) fn validate_axis_in_entry(
     edit: &crate::coordinates::AxisOptions,
 ) -> crate::Result<()> {
     description.validate_axis_target(target)?;
-    if let Some((lo, hi)) = edit.window {
+    edit.validate_units()?;
+    if !matches!(axis, crate::coordinates::AxisRef::Secondary { .. })
+        && (edit.get_result_unit().is_some() || edit.patch.result_unit_clear)
+    {
+        return Err(crate::Error::Data(
+            format!("{target:?} {axis:?}: result_unit requires a manual secondary axis").into(),
+        ));
+    }
+    if let Some((lo, hi)) = edit.window.filter(|_| !edit.has_physical_window()) {
         if !lo.is_finite() || !hi.is_finite() || lo >= hi {
             return Err(crate::Error::Data(
                 format!("axis_in window requires finite lo < hi; got ({lo}, {hi})").into(),
@@ -1394,7 +1649,7 @@ pub(crate) fn validate_axis_in_entry(
     if !edit.breaks.is_empty() {
         let _ = crate::coordinates::scale::normalize_breaks(&edit.breaks, "axis_in")?;
     }
-    if let Some(win) = edit.window {
+    if let Some(win) = edit.window.filter(|_| !edit.has_physical_window()) {
         // Function scales need the actual panel and its resolved window.
         if !edit.scale.is_function() && (edit.patch.scale || edit.scale.is_nonlinear()) {
             let _ = edit.scale.validate_range(win, "axis_in")?;
@@ -1424,7 +1679,7 @@ pub(crate) fn validate_axis_in_entry(
                     ));
                 }
             }
-            if let Some((lo, hi)) = edit.window {
+            if let Some((lo, hi)) = edit.window.filter(|_| !edit.has_physical_window()) {
                 let tol = 1e-12 * (hi - lo).abs().max(1.0);
                 if t.position < lo - tol || t.position > hi + tol {
                     return Err(crate::Error::Data(
@@ -1538,7 +1793,15 @@ pub(crate) fn validate_axis_in_entry(
                             .into(),
                     )
                 })?;
+            found
+                .check_unit_edit(edit)
+                .map_err(|err| err.with_prefix(&format!("{target:?} {axis:?}")))?;
             let sec_temporal_kind = description.secondary_axis_temporal_kind(*side, *index);
+            if sec_temporal_kind.is_some() && edit.edits_units() {
+                return Err(crate::Error::Data(
+                    format!("{target:?} {axis:?}: units require a numeric axis").into(),
+                ));
+            }
             if edit.has_temporal_fields() {
                 let Some(temp_kind) = sec_temporal_kind else {
                     return Err(crate::Error::Data(
@@ -1674,6 +1937,11 @@ pub(crate) fn validate_axis_in_entry(
             }
         }
         crate::coordinates::AxisRef::Floating(name) => {
+            if edit.edits_units() {
+                return Err(crate::Error::Data(
+                    format!("{target:?} {axis:?}: a floating axis has no independent unit").into(),
+                ));
+            }
             if edit.has_temporal_fields() {
                 return Err(crate::Error::Data(
                     format!(
@@ -1787,13 +2055,7 @@ pub(crate) fn merge_axis_options(
         dst.visible = src.visible;
         dst.patch.visible = true;
     }
-    if src.patch.result_unit_clear {
-        dst.result_unit = None;
-        dst.patch.result_unit_clear = true;
-    } else if src.result_unit.is_some() {
-        dst.result_unit.clone_from(&src.result_unit);
-        dst.patch.result_unit_clear = false;
-    }
+    src.merge_unit_edit(dst);
 }
 
 impl PlotDescription {
@@ -1818,10 +2080,7 @@ impl PlotDescription {
             options.x_axis,
             Some(crate::coordinates::AxisRef::Secondary { .. })
         ) {
-            Some(crate::coordinates::AxisOptions::from_authored_spec(
-                other_desc.x_axis_spec(),
-                other_desc.x_label_text_provided().cloned(),
-            )?)
+            Some(other_desc.inherited_options(0)?)
         } else {
             None
         };
@@ -1829,10 +2088,7 @@ impl PlotDescription {
             options.y_axis,
             Some(crate::coordinates::AxisRef::Secondary { .. })
         ) {
-            Some(crate::coordinates::AxisOptions::from_authored_spec(
-                other_desc.y_axis_spec(),
-                other_desc.y_label_text_provided().cloned(),
-            )?)
+            Some(other_desc.inherited_options(1)?)
         } else {
             None
         };

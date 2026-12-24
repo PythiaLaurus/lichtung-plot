@@ -813,6 +813,13 @@ fn validate_element_snapshot_portability(
                 if let crate::elements::LayerKey::Label(text) = &al.layer_key {
                     text.validate_content("layer key")?;
                 }
+                if al
+                    .stat
+                    .as_ref()
+                    .is_some_and(crate::stats::Stat::is_function)
+                {
+                    return Err(invalid(format!("{path}.stat: process-local statistical functions cannot be exported in a portable recipe")));
+                }
                 if al.has_custom_callback() {
                     return Err(invalid(format!(
                         "{path}: non-portable custom callback or normalization in authored layer cannot be exported in a portable recipe"
@@ -1211,10 +1218,10 @@ impl Placement {
         match &self.target {
             Target::Connector => {}
             Target::At(at) => {
-                fields.insert("at", at.encode());
+                fields.insert("at", at.try_encode(None)?);
             }
             Target::Box(target) => {
-                fields.insert("box", target.encode());
+                fields.insert("box", target.try_encode(None)?);
             }
         }
         if let Some(fit) = self.fit {

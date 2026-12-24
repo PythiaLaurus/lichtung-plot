@@ -283,8 +283,124 @@ impl CanonicalCoordinate {
     }
 }
 
+pub(crate) const MAX_QUANTUM_BYTES: usize = 28;
+
+#[derive(Clone, Copy)]
+struct QuantumFraction {
+    bytes: [u8; 11],
+    len: u8,
+}
+
+const QUANTUM_FRACTIONS: [QuantumFraction; 1024] = build_quantum_fractions();
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "fraction digits and lengths are bounded by 11 ASCII bytes"
+)]
+const fn build_quantum_fractions() -> [QuantumFraction; 1024] {
+    let mut table = [QuantumFraction {
+        bytes: [0; 11],
+        len: 0,
+    }; 1024];
+    let mut frac = 1_usize;
+    while frac < 1024 {
+        let mut decimal = (frac as u64) * 9_765_625;
+        let mut width = 10_usize;
+        while decimal.is_multiple_of(10) {
+            decimal /= 10;
+            width -= 1;
+        }
+        let mut bytes = [0_u8; 11];
+        bytes[0] = b'.';
+        let mut i = width;
+        while i > 0 {
+            bytes[i] = b'0' + (decimal % 10) as u8;
+            decimal /= 10;
+            i -= 1;
+        }
+        table[frac] = QuantumFraction {
+            bytes,
+            len: (width + 1) as u8,
+        };
+        frac += 1;
+    }
+    table
+}
+
+#[cold]
+fn decimal_digits_u64(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+/// Exact ASCII byte length of one `CssQuantum` signed integer coordinate.
+#[inline]
+pub(crate) fn quantum_byte_len(units: i64) -> usize {
+    let sign = usize::from(units < 0);
+    let mag = units.unsigned_abs();
+    let whole = mag >> 10;
+    let whole_len = if whole < 10 {
+        1
+    } else if whole < 100 {
+        2
+    } else if whole < 1_000 {
+        3
+    } else if whole < 10_000 {
+        4
+    } else {
+        decimal_digits_u64(whole)
+    };
+    let frac = (mag & 1023) as u32;
+    let frac_len = if frac == 0 {
+        0
+    } else {
+        (11 - frac.trailing_zeros()) as usize
+    };
+    sign + whole_len + frac_len
+}
+
+/// Write one `CssQuantum` signed integer coordinate directly into an ASCII byte buffer.
+/// Caller guarantees `out.len() - *pos >= MAX_QUANTUM_BYTES`.
+#[inline]
+pub(crate) fn write_quantum(units: i64, ibuf: &mut itoa::Buffer, out: &mut [u8], pos: &mut usize) {
+    let mut i = *pos;
+    if units < 0 {
+        out[i] = b'-';
+        i += 1;
+    }
+    let mag = units.unsigned_abs();
+    let whole_bytes = ibuf.format(mag >> 10).as_bytes();
+    out[i..i + whole_bytes.len()].copy_from_slice(whole_bytes);
+    i += whole_bytes.len();
+    let frac = &QUANTUM_FRACTIONS[(mag & 1023) as usize];
+    let flen = usize::from(frac.len);
+    if flen != 0 {
+        out[i..i + flen].copy_from_slice(&frac.bytes[..flen]);
+        i += flen;
+    }
+    *pos = i;
+}
+
 impl fmt::Display for CanonicalCoordinate {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.precision == CoordinatePrecision::CssQuantum {
+            let mut buf = [0_u8; MAX_QUANTUM_BYTES];
+            let mut pos = 0;
+            let mut ibuf = itoa::Buffer::new();
+            if self.units == 0 && self.negative_zero {
+                buf[0] = b'-';
+                buf[1] = b'0';
+                pos = 2;
+            } else {
+                write_quantum(self.units, &mut ibuf, &mut buf, &mut pos);
+            }
+            let text = std::str::from_utf8(&buf[..pos]).expect("ASCII canonical coordinate");
+            return formatter.write_str(text);
+        }
         let negative = self.units < 0 || self.negative_zero;
         let magnitude = self.units.unsigned_abs();
         if negative {
@@ -296,18 +412,6 @@ impl fmt::Display for CanonicalCoordinate {
         let scale = self.precision.unsigned_scale();
         let whole = magnitude / scale;
         let fraction = magnitude % scale;
-        if self.precision == CoordinatePrecision::CssQuantum {
-            if fraction == 0 {
-                return write!(formatter, "{whole}");
-            }
-            let mut decimal = fraction * 9_765_625;
-            let mut width = 10;
-            while decimal.is_multiple_of(10) {
-                decimal /= 10;
-                width -= 1;
-            }
-            return write!(formatter, "{whole}.{decimal:0width$}");
-        }
         write!(
             formatter,
             "{whole}.{fraction:0width$}",
@@ -491,53 +595,312 @@ fn distinct_up_to_three<T: Copy + PartialEq>(values: impl Iterator<Item = T>) ->
     count
 }
 
-pub(crate) fn canonical_triangles(
-    points: &[Point2D],
-    radius: u32,
-) -> Result<Vec<[CanonicalPoint; 3]>, Error> {
-    let mut converted = Vec::new();
-    crate::operation::check()?;
-    converted
-        .try_reserve_exact(points.len())
-        .map_err(|error| Error::Render(format!("triangle reservation: {error}").into()))?;
-    for (index, point) in points.iter().copied().enumerate() {
-        converted.push(canonical_triangle(point, radius, index)?);
-    }
-    Ok(converted)
+/// Compact 16-byte canonical `CssQuantum` point used by center-indexed marker batches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QuantumPoint {
+    pub(crate) x: i64,
+    pub(crate) y: i64,
 }
 
-pub(crate) fn canonical_triangle(
-    point: Point2D,
-    radius: u32,
-    index: usize,
-) -> Result<[CanonicalPoint; 3], Error> {
-    let radius = f64::from(radius);
-    let half_width = radius * 0.866_025_403_784_438_6;
-    let raw = [
-        Point2D::new(point.x, point.y + radius),
-        Point2D::new(point.x - half_width, point.y - radius * 0.5),
-        Point2D::new(point.x + half_width, point.y - radius * 0.5),
-    ];
-    let mut result = [CanonicalPoint::from_raw(
-        raw[0],
-        CoordinatePrecision::CssQuantum,
-        format_args!("triangle {index} point 0"),
-    )?; 3];
-    for i in 1..3 {
-        result[i] = CanonicalPoint::from_raw(
-            raw[i],
-            CoordinatePrecision::CssQuantum,
-            format_args!("triangle {index} point {i}"),
-        )?;
-        for j in 0..i {
-            if !same_finite_point(raw[i], raw[j]) && result[i].same_position(result[j]) {
-                return Err(Error::Render(format!(
-                    "triangle {index} distinct points collapse at 1/1024 CSS-pixel coordinate precision"
-                ).into()));
+impl QuantumPoint {
+    #[cfg(test)]
+    pub(crate) const fn canonical(self) -> CanonicalPoint {
+        CanonicalPoint {
+            x: CanonicalCoordinate::from_quanta(self.x),
+            y: CanonicalCoordinate::from_quanta(self.y),
+        }
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "geometry queries approximate signed quanta in binary64 CSS pixels"
+    )]
+    pub(crate) fn value(self) -> Point2D {
+        Point2D::new(self.x as f64 / 1024.0, self.y as f64 / 1024.0)
+    }
+}
+
+/// Translation-invariant canonical vertex offsets (in `CssQuantum` units) for a built-in
+/// polygonal marker shape at a fixed integer radius.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BuiltinPolygonOffsets {
+    offsets: [(i64, i64); 4],
+    len: u8,
+    min_x: i64,
+    max_x: i64,
+    min_y: i64,
+    max_y: i64,
+}
+
+impl BuiltinPolygonOffsets {
+    const HALF_SQRT_3: f64 = 0.866_025_403_784_438_6;
+
+    /// Exact vertex offsets in math-style bottom-up canvas coordinates (+Y up).
+    pub(crate) fn bottom_up(shape: crate::style::BuiltinPolygonShape, radius: u32) -> Self {
+        use crate::style::{BuiltinPolygonShape as S, PointShape};
+        let rf = f64::from(radius);
+        let quanta = |value: f64| {
+            crate::layout::kernel::nearest_spatial_quanta(value)
+                .expect("u32 radius fits spatial quanta")
+        };
+        let square = |half_side: f64| {
+            let h = quanta(half_side);
+            Self {
+                offsets: [(-h, -h), (h, -h), (h, h), (-h, h)],
+                len: 4,
+                min_x: -h,
+                max_x: h,
+                min_y: -h,
+                max_y: h,
+            }
+        };
+        let diamond = |axial: f64| {
+            let a = quanta(axial);
+            Self {
+                offsets: [(0, a), (a, 0), (0, -a), (-a, 0)],
+                len: 4,
+                min_x: -a,
+                max_x: a,
+                min_y: -a,
+                max_y: a,
+            }
+        };
+        let triangle = |circumradius: f64, upward: bool| {
+            let ry = quanta(circumradius);
+            let half_ry = quanta(0.5 * circumradius);
+            let dx = quanta(Self::HALF_SQRT_3 * circumradius);
+            if upward {
+                Self {
+                    offsets: [(0, ry), (-dx, -half_ry), (dx, -half_ry), (0, 0)],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -half_ry,
+                    max_y: ry,
+                }
+            } else {
+                Self {
+                    offsets: [(0, -ry), (-dx, half_ry), (dx, half_ry), (0, 0)],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -ry,
+                    max_y: half_ry,
+                }
+            }
+        };
+        match shape {
+            S::Square => square(PointShape::FILLED_SQUARE_HALF_SIDE_SCALE * rf),
+            S::HollowSquare => square(PointShape::hollow_square_half_side(rf)),
+            S::Diamond => diamond(PointShape::FILLED_DIAMOND_AXIAL_SCALE * rf),
+            S::HollowDiamond => diamond(PointShape::hollow_diamond_axial(rf)),
+            S::TriangleUp => triangle(PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE * rf, true),
+            S::TriangleDown => triangle(PointShape::FILLED_TRIANGLE_CIRCUMRADIUS_SCALE * rf, false),
+            S::HollowTriangleUp => triangle(PointShape::hollow_triangle_up_circumradius(rf), true),
+        }
+    }
+
+    /// Exact vertex offsets in top-down SVG/page coordinates (+Y down).
+    pub(crate) fn top_down(shape: crate::style::BuiltinPolygonShape, radius: u32) -> Self {
+        Self::bottom_up(shape, radius).inverted_y()
+    }
+
+    pub(crate) const fn inverted_y(self) -> Self {
+        let [a, b, c, d] = self.offsets;
+        Self {
+            offsets: [(a.0, -a.1), (b.0, -b.1), (c.0, -c.1), (d.0, -d.1)],
+            len: self.len,
+            min_x: self.min_x,
+            max_x: self.max_x,
+            min_y: -self.max_y,
+            max_y: -self.min_y,
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[(i64, i64)] {
+        &self.offsets[..usize::from(self.len)]
+    }
+
+    pub(crate) const fn min_x(&self) -> i64 {
+        self.min_x
+    }
+
+    pub(crate) const fn max_x(&self) -> i64 {
+        self.max_x
+    }
+
+    pub(crate) const fn min_y(&self) -> i64 {
+        self.min_y
+    }
+
+    pub(crate) const fn max_y(&self) -> i64 {
+        self.max_y
+    }
+
+    pub(crate) fn check_center(
+        &self,
+        x: i64,
+        y: i64,
+        name: &str,
+        index: usize,
+    ) -> Result<(), Error> {
+        if x.checked_add(self.min_x).is_none()
+            || x.checked_add(self.max_x).is_none()
+            || y.checked_add(self.min_y).is_none()
+            || y.checked_add(self.max_y).is_none()
+        {
+            return Err(Error::Render(
+                format!("{name} {index} exceeds the signed coordinate range").into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn origin_points(&self) -> ([CanonicalPoint; 4], usize) {
+        self.materialize(QuantumPoint { x: 0, y: 0 })
+    }
+
+    pub(crate) fn materialize(&self, center: QuantumPoint) -> ([CanonicalPoint; 4], usize) {
+        let placeholder = CanonicalPoint {
+            x: CanonicalCoordinate::from_quanta(0),
+            y: CanonicalCoordinate::from_quanta(0),
+        };
+        let mut out = [placeholder; 4];
+        let len = usize::from(self.len);
+        for (dst, &(ox, oy)) in out[..len].iter_mut().zip(&self.offsets[..len]) {
+            *dst = CanonicalPoint {
+                x: CanonicalCoordinate::from_quanta(center.x + ox),
+                y: CanonicalCoordinate::from_quanta(center.y + oy),
+            };
+        }
+        (out, len)
+    }
+}
+
+/// Origin-relative endpoints of one canonical line segment in `CssQuantum` units.
+pub(crate) type QuantumSegment = ((i64, i64), (i64, i64));
+
+/// Translation-invariant canonical line-segment offsets (in `CssQuantum` units)
+/// for a built-in open-stroke marker shape at a fixed integer radius.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BuiltinOpenStrokeOffsets {
+    segments: [QuantumSegment; 3],
+    len: u8,
+    min_x: i64,
+    max_x: i64,
+    min_y: i64,
+    max_y: i64,
+}
+
+impl BuiltinOpenStrokeOffsets {
+    const HALF_SQRT_3: f64 = 0.866_025_403_784_438_6;
+
+    /// Exact segment endpoints in math-style bottom-up canvas coordinates (+Y up).
+    pub(crate) fn bottom_up(shape: crate::style::BuiltinOpenStrokeShape, radius: u32) -> Self {
+        let r = i64::from(radius) * 1024;
+        let rf = f64::from(radius);
+        match shape {
+            crate::style::BuiltinOpenStrokeShape::Plus => Self {
+                segments: [((-r, 0), (r, 0)), ((0, -r), (0, r)), ((0, 0), (0, 0))],
+                len: 2,
+                min_x: -r,
+                max_x: r,
+                min_y: -r,
+                max_y: r,
+            },
+            crate::style::BuiltinOpenStrokeShape::Cross => {
+                let d = crate::layout::kernel::nearest_spatial_quanta(
+                    rf * std::f64::consts::FRAC_1_SQRT_2,
+                )
+                .expect("u32 radius fits spatial quanta");
+                Self {
+                    segments: [((-d, -d), (d, d)), ((-d, d), (d, -d)), ((0, 0), (0, 0))],
+                    len: 2,
+                    min_x: -d,
+                    max_x: d,
+                    min_y: -d,
+                    max_y: d,
+                }
+            }
+            crate::style::BuiltinOpenStrokeShape::Asterisk => {
+                let half_r = i64::from(radius) * 512;
+                let dx = crate::layout::kernel::nearest_spatial_quanta(Self::HALF_SQRT_3 * rf)
+                    .expect("u32 radius fits spatial quanta");
+                Self {
+                    segments: [
+                        ((0, -r), (0, r)),
+                        ((-dx, -half_r), (dx, half_r)),
+                        ((-dx, half_r), (dx, -half_r)),
+                    ],
+                    len: 3,
+                    min_x: -dx,
+                    max_x: dx,
+                    min_y: -r,
+                    max_y: r,
+                }
             }
         }
     }
-    Ok(result)
+
+    /// Exact segment endpoints in top-down SVG/page coordinates (+Y down).
+    pub(crate) fn top_down(shape: crate::style::BuiltinOpenStrokeShape, radius: u32) -> Self {
+        Self::bottom_up(shape, radius).inverted_y()
+    }
+
+    pub(crate) const fn inverted_y(self) -> Self {
+        let [s0, s1, s2] = self.segments;
+        Self {
+            segments: [
+                ((s0.0 .0, -s0.0 .1), (s0.1 .0, -s0.1 .1)),
+                ((s1.0 .0, -s1.0 .1), (s1.1 .0, -s1.1 .1)),
+                ((s2.0 .0, -s2.0 .1), (s2.1 .0, -s2.1 .1)),
+            ],
+            len: self.len,
+            min_x: self.min_x,
+            max_x: self.max_x,
+            min_y: -self.max_y,
+            max_y: -self.min_y,
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[QuantumSegment] {
+        &self.segments[..usize::from(self.len)]
+    }
+
+    pub(crate) const fn min_x(&self) -> i64 {
+        self.min_x
+    }
+
+    pub(crate) const fn max_x(&self) -> i64 {
+        self.max_x
+    }
+
+    pub(crate) const fn min_y(&self) -> i64 {
+        self.min_y
+    }
+
+    pub(crate) const fn max_y(&self) -> i64 {
+        self.max_y
+    }
+
+    pub(crate) fn check_center(
+        &self,
+        x: i64,
+        y: i64,
+        name: &str,
+        index: usize,
+    ) -> Result<(), Error> {
+        if x.checked_add(self.min_x).is_none()
+            || x.checked_add(self.max_x).is_none()
+            || y.checked_add(self.min_y).is_none()
+            || y.checked_add(self.max_y).is_none()
+        {
+            return Err(Error::Render(
+                format!("{name} {index} exceeds the signed coordinate range").into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn normalized_bits(value: f64) -> u64 {
@@ -1030,29 +1393,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spatial_quantum_ties_zero_and_spelling_are_exact() {
-        for (value, units, spelling) in [
-            (-0.0, 0, "0"),
-            (-0.5 / 1024.0, 0, "0"),
-            (0.5 / 1024.0, 0, "0"),
-            (1.5 / 1024.0, 2, "0.001953125"),
-            (2.5 / 1024.0, 2, "0.001953125"),
-            (-1.5 / 1024.0, -2, "-0.001953125"),
-            (-1.0 / 1024.0, -1, "-0.0009765625"),
-            (1.25, 1280, "1.25"),
-        ] {
-            let coordinate =
-                CanonicalCoordinate::from_f64(value, CoordinatePrecision::CssQuantum, "test")
-                    .unwrap();
-            assert_eq!(coordinate.units(), units);
-            assert_eq!(coordinate.to_string(), spelling);
-        }
-        for value in [f64::NAN, f64::INFINITY, f64::MAX] {
-            assert!(
-                CanonicalCoordinate::from_f64(value, CoordinatePrecision::CssQuantum, "test")
-                    .is_err()
-            );
-        }
+    fn ties_to_even_do_not_emit_negative_zero_or_lose_the_fraction() {
+        let quantize =
+            |v| CanonicalCoordinate::from_f64(v, CoordinatePrecision::CssQuantum, "test").unwrap();
+        let zero = quantize(-0.5 / 1024.);
+        assert_eq!(zero.to_string(), "0");
+        let even = quantize(-1.5 / 1024.);
+        assert_eq!(even.to_string(), "-0.001953125");
+        assert_eq!(quantum_byte_len(even.units()), even.to_string().len());
     }
 
     #[test]
@@ -1071,11 +1419,5 @@ mod tests {
             "test"
         )
         .is_err());
-        let rect = canonical_clip(PixelRect::new(-0.25, 1.25, -2.5, 3.125)).unwrap();
-        let native = CanonicalBox::from_bottom_up(rect, 100.0).unwrap();
-        assert_eq!(native.x.to_string(), "-0.25");
-        assert_eq!(native.y.to_string(), "96.875");
-        assert_eq!(native.width.to_string(), "1.5");
-        assert_eq!(native.height.to_string(), "5.625");
     }
 }

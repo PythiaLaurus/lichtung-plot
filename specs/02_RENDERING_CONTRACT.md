@@ -112,28 +112,164 @@ partitions geometry without creating a guide identity.
 
 InteractionStyle consumes `point_shape(value)` / `line_pattern(value)` edits and
 retains `get_point_shape()` / `get_line_pattern()` readers. Its read-only raw
-selector keeps `group()`. Each edit validates the complete style.
+selector keeps `group()`. Point shapes use the shared built-in circle, square,
+diamond, upward-triangle and downward-triangle declarations or an explicit
+custom path. Each edit validates the complete style.
 
 ### Summaries And Closed Sources
 
-Ordinary bars consume one BarInput: samples, one estimate per cell, or estimates
-with drawable Bounds. Samples render arithmetic cell means; the default error
-bar is deterministic two-sided 95% percentile bootstrap with 1,000 resamples and
-seed zero. Sampling units select multilevel resampling within category/group/facet
-cells. The deterministic cell stream uses original complete facet field and
-level keys, category keys and series keys. Sampling-unit grouping and ordering
-also use the original keys. Display aliases, private renderer projections and
-independent captures of the same portable key do not change the scientific
-resampling. A singleton observation/unit renders its mean without error bar.
-Stacked bars retain separate sum semantics.
+Ordinary bars consume one BarInput: samples, one estimate per cell, estimates
+with enclosing error bars, or estimates with independent supplied intervals.
+`BarInput::estimates_with_error_bars` keeps the Bounds containment rule.
+`BarInput::estimates_with_intervals(value, lower, upper)` requires one aligned
+finite triplet per cell and `lower <= upper` in a common physical unit. A
+percentile interval can exclude the mean. Both endpoints are positions and
+inherit the estimate unit unless individually declared. Automatic ranges include
+the baseline, estimate and both endpoints. Recipe `input.estimates_with_intervals`
+requires `category`, `value`, `lower` and `upper`; `input.estimates` with endpoints
+continues to require containment. Supplied results retain their members and
+actual endpoints without estimating a level, sample count or new interval.
+`BarInput::heights(values)` draws signed increments from the resolved baseline
+to `baseline + height`; relative error offsets anchor at that actual end while
+absolute Bounds do not add the baseline. `BarInput::spans(start, end)` draws
+directed absolute endpoints and accepts no baseline. Both preserve exact temporal
+endpoints on temporal value axes; heights require exact durations and a matching
+explicit temporal baseline. `MarkWidth`, `Baseline`, `BarAlign` and the gap
+branch of `BarSpacing` resolve once into shared category/series slot geometry.
 
-Bounds is the sole caller lower/upper representation; it carries no inferred
+Ordinary Bar and HorizontalBar accept identity or one dodge on the category
+axis (x and y respectively). The default groups bound series side by side.
+Explicit identity co-locates their anchors. Dodge selects the bound Series by
+role or source field and preserves absent slots in the declaration's series
+order; compact dodge closes absent slots at each anchor. An explicit dodge
+span is the full group extent in slots, source units, elapsed time or CSS px.
+Each occupied subslot has equal width in that space. A supplied body width
+and its padding must fit; report the offending key, width, gap and span if
+they do not. An automatic width uses the subslot less the declared padding.
+When both widths and gaps are physical quantities, place the group in source
+space before converting edges on nonlinear axes. When a source difference is
+combined with pixel or slot spacing, center the complete group on the displayed
+category position. Apply each difference at its actual edge; fixed screen dodge
+moves the anchor before a source width is projected. Full recipes preserve the
+declaration; style application keeps the receiver's placement.
+
+Without a fixed span, a complete group with explicit widths and gaps uses the
+sum of body widths and the adjoining half-gaps, centered on the original
+category anchor. Comfort/compact spacing and gap-only automatic width retain
+their assigned subslots. Marks, uncertainty arms/caps, attached significance,
+pairwise series brackets, supplemental points, picking and recipe readback consume
+the same prepared centers and starts/ends. Data width, gap and baseline units
+convert in their role (deltas with difference conversions, points with point
+conversions); slot/px widths stay relative or post-projection. Numeric native
+positions require exact binary64 representability; ordinal key axes retain their
+exact original key identities rather than collapsing them through numeric
+conversion. Bar-matrix axes retain original keys and types (including exact
+integers, temporal values and explicit raw keys) across source binding,
+rebinding, recipes, results, legend, positioning, adapters and picking. Each
+matrix axis requires unique original keys by raw-key equality; duplicate keys
+reject with the axis and key named. Long-form height/span records may repeat
+original anchors. A point or label targeting one cell requires a unique measured
+center. Repeated rows with the same center share that anchor; distinct centers
+make the cell target ambiguous. A whole-mark width edit sets the full width in
+category-axis slots before alignment and anchor resolution. Bound width, gap
+and baseline payloads are exposed under their
+roles; scalar/getter-only configuration remains declaration readback. Recipe
+modes `heights`, `spans`, `heights_matrix` and `estimates_matrix` and the
+`bar_width`, `baseline`, `bar_align`, `bar_spacing` fields preserve
+declarations.
+
+Built-in summaries reduce each sample cell in observation space:
+`Summary::{Mean,Median,Quantile(q),Sum}`, default Mean, with type-7 quantiles
+for `0<=q<=1`. The typed policy is stored only in samples; `BarSamples` and
+the vertical/horizontal `Plot` accept `.statistic(summary)`, the latter
+rejecting supplied estimates and intervals, while `get_statistic()` reads the
+configuration without running a reduction. The default error bar is
+deterministic two-sided 95% percentile bootstrap with 1,000 resamples and seed
+zero; both ordinary and sampling-unit bootstrap paths recompute the selected
+statistic on every resample. Sampling units select multilevel resampling within
+category/group/facet cells. The deterministic cell stream uses original complete
+facet field and level keys, category keys and series keys. Sampling-unit
+grouping and ordering also use the original keys. Display aliases, private
+renderer projections and independent captures of the same portable key do not
+change the scientific resampling. `StandardDeviation` remains observation
+spread, `PercentileInterval` remains the original observation distribution, and
+`StandardError` and Student-t intervals require the mean statistic (rejecting
+other statistics even for singleton cells). With built-in intervals a singleton cell otherwise renders
+its selected statistic without error bar. `Sum` reuses stacked-bar additive unit
+validation, rejecting temperature points and logarithmic levels. Stacked bars
+retain separate supplied sum semantics. Picks of a stacked segment or sample
+bar refer to the source members of that cell, including original row IDs when
+available. The aggregate has no individual observation position.
+Recipe `input.samples` optionally stores
+`statistic` as `"mean"`, `"median"`, `"sum"`, or `{quantile=...}` (omitted
+defaults to mean).
+
+- Bind weights in the original sample domain. In each observed cell, compute
+  weighted sum as Σwv and mean as Σwv/Σw. Weighted quantiles use the first
+  positive-mass value whose cumulative mass reaches the requested fraction
+  of the total. The zero quantile selects the minimum positive-mass value.
+  Unweighted quantiles retain type 7. A denominator must be positive.
+  `SummaryField::N` counts source rows, including zero weights;
+  `SummaryField::WeightSum` reports total mass or the exact integer frequency.
+  Original members and callback rows include zero weights.
+- Frequency SD and mean SE use the repeated sample and an exact count.
+  Case weights have no inferred degrees of freedom. Resample positive cases
+  with their masses, or sample individual occurrences with frequency one,
+  retaining original slots, IDs and sampling units. When units are supplied,
+  draw units first and sample within each drawn unit. A single active unit
+  yields no bootstrap interval. Check the weighted population size against
+  1,000,000 occurrences and the population times resamples against 100,000,000
+  before expanding it. The same caps apply to each actual draw and the
+  cumulative drawn length when sampling unequal units. Student-t intervals
+  use exact frequency minus one for the degrees of freedom. At 8,192 or
+  more degrees of freedom use the Cornish–Fisher expansion through the
+  fourth power of the reciprocal degrees of freedom.
+  Custom centers receive original values and aligned
+  weights; the author decides how to combine them.
+
+`Summary::function` receives each observed cell in source order and must return
+one finite estimate. `ErrorBar::function` receives that cell and its estimate,
+including for singletons. It returns finite ordered absolute endpoints, which
+may coincide or lie to one side of the center, or `None` for an absent interval.
+Sample views carry the original category and optional series key, original
+facet keys through `SampleView::dimension` (row facets as `FacetRow`, column
+and wrapped facets as `FacetColumn`), input unit, slots and any explicit row IDs
+and sampling-unit keys. During bootstrap all columns follow the same draw,
+including repeated slots and unequal group lengths.
+The center callback has no estimate yet. View access ends with the callback.
+Copying a plot preserves the functions; `statistic` and `error_bar` replace
+their respective declarations independently. Both policies are readable
+without evaluation. Process-local functions cannot be saved to a recipe;
+report the corresponding `input.samples.statistic` or `input.samples.error_bar`
+path before writing the destination.
+
+Bounds represents enclosing error bars and drawable bounds; it carries no inferred
 classification, level, scale or statistical provenance. PointInterval and
 Interaction require bounds atomically, Interaction also its graphical group.
 Forest requires bounds and scientific reference. CoefficientInput selects
 estimates or estimates_with_intervals. Validate aligned finite drawable endpoints
 and `lower<=estimate<=upper`; unavailable rows retain explicit status semantics.
 Ordinary Line alone accepts optional band geometry via `Plot::band`.
+
+PointInterval, Forest, Coefficient with bounds, Interaction and ordinary Bar
+and HorizontalBar accept an `elements::IntervalSelection`. Validate the entire
+scientific input and compute every estimate and interval before selecting arms.
+Preserve every center, connector, reference, status, result field and member.
+Exclude omitted arms and caps from ink, picking, clearance and alpha guides.
+The default `IntervalDomain::Full` retains all finite bounds in automatic
+position training. `Drawn` trains on selected arms and the remaining visible
+marks. Explicit windows apply after selection. Clipping does not create caps.
+
+Observation indices, positive strides and half-open slices count original
+logical slots before display sorting, faceting or clipping. A Boolean mask is
+aligned to observations, true for selected rows, with no nulls. Source IDs
+refer to an explicit `SourceRows` binding. Sample bars count observed result
+cells in first-occurrence order over original facet dimensions, category and
+optional series. They accept complete `GroupKey` cells, and reject observation
+masks and IDs. `by_series()` counts slots separately per series. `center`
+and `intersects` compare closed numeric ranges on the estimate axis in the
+input unit before nonlinear axis transforms. A supplied independent bar
+interval can intersect such a range while its center lies outside.
 
 HistogramInput and RaincloudInput select samples or supplied geometry
 at construction. Supplied geometry is self-contained and rejects sample-only
@@ -143,7 +279,12 @@ HistogramGeometry::bins owns contiguous finite lower/upper edges, nonnegative
 finite supplied heights and their declared HistogramStat. Its optional KDE
 and rug components are independently aligned and never inferred or normalized.
 A supplied density curve requires density heights; sample normalization cannot
-redefine a supplied statistic. Absent components produce no marks. The inferred
+redefine a supplied statistic. Absent components produce no marks. A geometry
+returned by a histogram result with an active kde_overlay is display readback,
+not a raw density input: its KDE column is the scaled or derived overlay curve,
+and supplying that geometry directly is rejected instead of treating the curve
+as raw density or scaling it twice. Rebuild a fresh geometry from the bin
+columns and HistogramResult::kde_raw to reapply an overlay. The inferred
 scientific value dimension uses the original rug x name or "value"; the height
 dimension uses the original bin height name or the statistic name. Explicit
 scientific dimensions and display-title overrides are independent.
@@ -151,19 +292,25 @@ The sample and supplied KDE/rug paths apply the same geometry admission.
 Nominal sampled grids retain distinct representable coordinates and their
 exact endpoints. A sampled rug with zero representable height has no segments.
 Raincloud aligns summary, density and points in three independent domains.
-Summary order determines group order; child membership uses raw category/hue
-strings, retaining within-group input order and original point rows for
-observation alpha. Nullable columns preserve validity, but supplied geometry
+Summary order determines group order; child membership uses the original
+position and hue keys, retaining within-group input order and original point
+rows for observation alpha. On a native axis reserve one offset per hue in
+summary first-seen order at every position, including positions with missing
+series. The density, quartile box and strip share that offset. Nullable columns preserve validity, but supplied geometry
 requires present finite values. Private prepared marks/groups are operation
 results; the supplied geometry getters retain original native columns.
 For a mapped constructor, validate the supplied geometry against each
 panel's actual bins or summary. A density or point group absent from that
 summary is still an error; do not filter or recompute component data.
 Sampled violin/raincloud retain the nominal 64-node shared support and closing
-seams. At a narrow representable support, repeated rounded coordinates are
-omitted; when a group's interior densities all underflow to zero, additional
-actual observation coordinates are evaluated using its retained bandwidth on
-the same common grid. No artificial positive density or divisor is introduced.
+seams when the nominal nodes leave at least four intervals per fitted
+bandwidth. Otherwise add nodes near the samples for the fitted bandwidths on
+the same common support, skipping a gap only when the kernel values at both
+endpoints round to zero. At a narrow representable support, repeated rounded
+coordinates are omitted and exact endpoints retained. The generated nodes and
+their zero-valued gap endpoints use the actual fitted observations, positive
+mass and retained bandwidths; no artificial positive density or divisor is
+introduced.
 The resulting raincloud geometry obeys the same group/member admission as
 supplied geometry. Unrepresentable Tukey fences fail scientific preparation.
 Scientific zero, missing, finite-filtering and availability policies belong to
@@ -172,7 +319,52 @@ each closed family input; appearance cannot substitute another source policy.
 ### Paths, Layers And Specialized Inputs
 
 Ordinary Line sorts each series by x (exact temporal order for dates and
-instants) and rejects repeated x within a series. Trajectory requires
+instants) and rejects repeated x within a series. Step (`Plot::step(x, y)`)
+reuses the same sorted-series, grouping, hue, break, picking and line-element
+rendering path as Line, with `StepWhere::{Pre, Post, Mid}` (default `Post`,
+mapped to `ConnectionTemplate::vh`, `hv`, and `mid`), `show_markers` defaulting
+to `false`, and without arbitrary `connection(...)` overrides. Step accepts
+numeric, exact temporal (including odd nanosecond spacing via exact `i128`
+deltas), and categorical x; `StepWhere::Mid` requires an interpolable x axis
+and is rejected with `Error::Data` on categorical x.
+
+When a numeric Line, Step, LinePath, or connected `Element::line` layer
+undergoes unit conversion on either logical axis (including transposed axes),
+sorting, duplicate checking, and explicit connection template interpolation or
+extrapolation evaluate in the authored source unit before converting to display
+units, so decreasing or nonlinear unit conversions (such as wavelength to
+frequency) preserve original-data order, `Pre`/`vh` vs `Post`/`hv` semantics,
+exact source midpoints, and extrapolated automatic domains; undeclared-template
+Line and LinePath continue to connect projected display vertices directly.
+
+Stairs (`Plot::stairs(edges, values)`
+and `Plot::stairs_indexed(values)`) renders `n` supplied constant-height intervals
+over `n + 1` strictly monotonic numeric or exact temporal edges (preserving odd
+nanosecond distinctions on `i128` clocks) without fabricating samples, statistics,
+or corner points. Stairs defaults to an open contour (`ElementRole::Line`) with no
+lower edge. An optional shared `Baseline` (`Baseline::constant` or `Baseline::values`
+of length `n`) shares the value axis's unit and target conversion; mismatched baseline
+lengths report the required `n` interval count. Filling (`fill(true)`) emits
+`ElementRole::Area` and requires either a baseline or explicit `close_chord(true)`.
+The closing chord is cut at open axis breaks; each retained face belongs to its original interval.
+`coordinates::Orientation::Horizontal` swaps display axes only without altering `DataRole::{Edges, Value, Baseline}`.
+
+SummaryLine accepts
+repeated observations at each `(group, hue, x)` cell (with numeric, exact
+temporal, or categorical/key `x` and numeric `value`) and reuses
+`Stat::summary` directly for reduction, grouping, optional case or exact
+frequency weights, independent sampling units, sample callbacks, and
+`StatResult` readback without altering ordinary Line's unique-x or gap
+contract. SummaryLine defaults to `Summary::Mean` with `DisplayInterval::None`;
+single-level intervals (`SD`, `SE`, `Percentile`, `Bootstrap`, `Function`)
+split bands across cells without bounds (such as singletons) while keeping the
+center line continuous. Multi-level intervals (`DisplayInterval::Levels`) emit
+one `IntervalField` domain alongside the single center domain, draw wider
+probability levels underneath narrower levels, preserve non-nested HDI bounds
+without clamping, and address individual level bands by `MemberKey::level`
+(qualified with the actual `GroupKey` when grouped).
+
+Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
 conditions may be numeric or categorical. LinePath takes quantitative x/y, optionally
 an explicit group, and preserves source order/repeated x. With neither a group
@@ -195,13 +387,37 @@ multiple dimensions. Carry that key on the prepared route, its strokes,
 band and marker membership for editing, picking and frozen extraction.
 Neither color nor presentation order identifies a route.
 
-Ordinary Line and LinePath connect the actual projected vertices by
-straight screen segments, including on logarithmic axes. Retain the
-producer's break intersections and, for joint coordinates, its selected
-subdivision runs. Omit markers inside open breaks. A change of stroke
-width or paint batch is not a break. Consecutive fragments join only
-through a retained common vertex, even if an excursion into a break
-returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#path-labels)
+Ordinary Line and LinePath default to connecting the actual projected
+vertices by straight screen segments, including on logarithmic axes.
+When Line, LinePath or a line Element declares a `connection` template, each adjacent valid endpoint
+pair `P, Q` in a contiguous run of one group uses the template in
+declaration order. Each finite row `(u, v)` produces
+`(Px + u(Qx - Px), Py + v(Qy - Py))` in
+the original scientific coordinate space before axis scales, reversal or
+joint coordinates project it; the connection endpoints are retained, and
+smoothstep is the continuous `u in [0, 1]`, `v = 3u^2 - 2u^3` curve
+sampled adaptively against actual projected CSS curvature within the
+geometric tolerance and work budget. Built-in linear/hv/vh/mid templates
+and finite two-column templates share this kernel. Numeric automatic
+limits include extrapolated vertices from valid pairs within each group.
+A segment entirely removed by an open break contributes no endpoint pair
+to the picked line. A partially visible segment keeps both real endpoints.
+Temporal interpolation
+subtracts exact local endpoints before using the prepared temporal
+display divisor; categorical x uses the display path between actual slots
+rather than treating generated slot positions as time. Templates add no
+rows, markers, source keys or members: generated vertices and segments
+belong to the original group and endpoint pair. Line keeps its x-sorted
+contract; LinePath keeps source order and repeated x. Invalid explicit
+templates (missing column, non-finite or non-interpolable axis) report the
+row and axis and never silently become linear; complete precomputed paths
+are not re-templated. Gaps, group boundaries, facets and open breaks are
+never bridged. Retain the producer's break intersections and, for joint
+coordinates, its selected subdivision runs. Omit markers inside open
+breaks. A change of stroke width or paint batch is not a break.
+Consecutive fragments join only through a retained common vertex, even if
+an excursion into a break returns to the same display point. Clipping,
+member edits, picking, frozen paths and [path labels](05_LAYOUT_SYSTEM.md#path-labels)
 consume these same operands and connectivity, without another scientific
 preparation or projection callback.
 
@@ -292,8 +508,14 @@ labels. Project them as [native paths](05_LAYOUT_SYSTEM.md#native-path-ink).
 Scientific Line and LinePath instead connect their prepared screen vertices.
 
 Each native segment is one independent directed endpoint pair. Use the
-inline pairs of `Element::segment` or `Element::segments`, or the four
-`Layer::endpoints` columns for `Element::segment_template()`.
+inline pairs of `Element::segment_xy` or `Element::segments`, the four
+`Layer::endpoints` columns for `Element::segment_template()`, or the four
+statistical coordinate expressions of `Element::segment(x0, y0, x1, y1)`.
+`Element::segment_xy` retains finite scalar validation and explicit units;
+`Element::segments` keeps sequence length checks. Python's `Element.segment`
+accepts the same explicit scalar pair, sequence or template forms, or all four
+`MappingExpression` arguments, and rejects mixing mappings with inline
+coordinates or `start`/`end` pairs.
 
 A native `Element::bracket(start, end)` retains both typed `DataPosition`s.
 `Element::bracket_template()` reads one ordered pair per original
@@ -436,7 +658,15 @@ spans, source order and adjacent connector cardinality.
 
 Heatmap and Beeswarm share complete continuous-color scale selection and one
 final-domain mapping for marks/guides when the color source is numeric.
-Beeswarm may bind just category and value, using the theme's primary accent
+Omitted default gradients resolve by consumer role as defined in the Theme
+system: Heatmap area cells and pixel grids retain original ColorScales ranges,
+numeric point marks use the contrast-safe built-in point ranges, explicit
+gradients and explicit ColorScales role settings bypass substitution, and each
+mark agrees with its attached guide. Shared compatibility compares these
+resolved selections; a mixed default point/area shared group resolves both
+marks and its guide to the point-contrast mapping, while genuinely incompatible
+explicit mappings reject. Beeswarm may bind just category and value, using the
+theme's primary accent
 and point appearance, or select a complete fixed Color. Neither mode trains a
 continuous scale or contributes to a shared color domain. A continuous color
 label or scale requires actual numeric color values.
@@ -445,7 +675,66 @@ fill opacity, including a wholly transparent fixed Color.
 Point/cell alpha is independent of the scale's own RGBA gradient. Required
 labels are endpoints and an interior diverging center, or one constant,
 not every gradient stop. Heatmap missing blocks and fully-null-row annotations
-retain their distinct semantic owners.
+retain their distinct semantic owners. A highlighted heatmap cell keeps its fill
+boundary and fill paint unchanged and paints the independent highlight outline as
+one filled inner ring inside that rectangle. The ring uses the complete configured
+width inward; when that width reaches half the shorter cell side it clamps to the
+complete cell rectangle. It is not clipped per cell, does not overlap neighboring
+cells, is painted once without translucent double compositing, remains present on
+missing cells with their cross, and contributes no ink outside the cell. The
+inner ring also applies to non-solid cell fills and vector-wrapped path-effect
+passes: Normal and Shadow passes inherit the inward highlight outline, while an
+explicit author Stroke or Paint pass keeps its own outward expansion as authored.
+Semantic geometry, picking, frozen extraction, SVG and every other output device
+consume that same ring geometry.
+
+### Stackplot
+
+`Stackplot` consumes supplied contributions. The declaration owns one long
+table, ordered independent `(level, x, value)` series, or a common x axis and
+a `[series, x]` thickness matrix. Independent series and matrix rows stack
+in declaration order. A full recipe retains these
+operands, their keys and the `alignment`, `normalization` and `stack_baseline`
+options. The stack baseline selects the position of the entire stack.
+Style transfer leaves all three options on the destination.
+
+Within each panel, stack long-table series in local first-occurrence order.
+Sort each series stably by x within each optional `group`. The group keys
+partition one series into runs with disjoint interiors. An explicit missing
+contribution breaks support. `Exact` connects adjacent observed columns,
+`Interpolate` requires simultaneous support, and `UnionSupport` sweeps all
+supported open intervals. In union mode a tied x uses the first record on
+the left and the last on the right. Keep intermediate records. Split at internal zeros before
+projection and stack positive and negative sides independently. An inactive
+series contributes no observation, interpolation, denominator or area.
+A span retains its original endpoint indices and each one-sided value retains
+its interpolation fraction. Order, support, interpolation and zero crossings
+use the source coordinate. Map finished nodes to the display unit; a decreasing
+map preserves source order and both endpoint identities. Clip and subdivide
+the original linear edges through the unit and axis projections.
+An area hit belongs to the two endpoints of the
+picked series. The area member is keyed by that series and the ordered
+pair of original slots or IDs. A fixed element edit affects all visible
+pieces of the source segment.
+
+Apply the [additive-unit rule](10_SCIENTIFIC_UNITS.md) to the original
+contributions before computing prefixes or denominators. Recheck replacement
+inputs and follow the contribution axis through transposition. In raw mode
+the displayed thickness must also be additive.
+
+`StackNorm::None` preserves raw thickness. `Total` divides exact prefixes by
+the positive total of nonnegative values. `Sign` divides by each side's
+absolute total where present. A source declaration still checks the supplied
+contributions. In either normalized mode the vertical axis represents a
+dimensionless share. A positive ratio target such as `%` scales thickness,
+baseline, start and end without changing `value` or its measurement unit.
+Round only after division and display scaling. `Zero` admits signed
+layers. For nonnegative layers `Sym` centers the total, `Wiggle` centers
+the mean of layer midpoints, and `WeightedWiggle` integrates changes in
+thickness weighted by the layer midpoint's displacement from the stack
+center divided by total thickness. Restart after a gap and skip division
+at zero total. Drawing clips the prepared faces to visible axis segments;
+display windows leave the source observations and scientific spans intact.
 
 ### Facets And Composition
 
@@ -469,9 +758,9 @@ scales or tick policy. Resolve explicit windows and sharing as below. Raw
 training uses physical values before the display transform; reversing an
 axis does not exchange roles. A scale must admit the required geometry.
 
-- Ordinary sample bars use means, both interval endpoints, zero and actual
+- Ordinary sample bars use the selected estimates, both interval endpoints, zero and actual
   point layers. Stacks use signed segment spans. Raw mode includes the
-  selected observations before averaging or summing, on y for vertical bars
+  observations for built-in summaries and sums, on y for vertical bars
   and x for horizontal bars. Unpainted samples add no ink or pick targets.
 - Histogram bin edges and KDE supports already enclose their measurement
   samples. Counts, probabilities and density amplitudes never take sample
@@ -564,7 +853,7 @@ unrelated text.
 
 ## Presentation Owners
 
-Complete immutable appearance, inheritance, eighteen text roles, local spacing,
+Complete immutable appearance, inheritance, nineteen text roles, local spacing,
 scales and contrast are defined in [Theme system](03_THEME_SYSTEM.md). Exact
 styles/data-alpha use the [property contract](04_VISUAL_PROPERTY_OWNERSHIP.md).
 Select the effective theme along the actual parent chain before validation,
@@ -776,6 +1065,23 @@ of name content. Text defaults to the waterfall_total role and Center line align
 within the scientific endpoint's centered block. Shared shelf spacing uses the
 maximum selected size of its eligible totals.
 
+`Plot::waterfall_stages(category, value, measures)` extends the `Waterfall`
+family with per-stage `WaterfallMeasure::{Relative, Absolute, Total}`, optional
+`.series(...)` (via `kind::Series`), scalar `.base(f64)` or per-row
+`.base_values(NumericValues)`, and explicit display toggles `.connectors(bool)`,
+`.terminal_total(bool)` (default `false` in staged mode, `true` in legacy delta mode),
+and `.direction_cues(bool)`. Each series maintains an independent exact running
+balance `s` (via binary-rational accumulation) and unique baseline `b`:
+`Relative` draws `[b + s, b + s + v]` and accumulates `s += v`; `Absolute` draws
+`[b, b + v]` and resets `s = v` (resetting contributing `SourceMembers`); `Total`
+draws `[b, b + s]` without requiring `v` and without adding to `s` or fabricating
+member contributions. Distinct declared stages preserve first-appearance order and
+original `RawKey`s; missing stages leave their series sub-band empty while duplicate
+`(series, stage)` keys, unknown measures, missing `Relative`/`Absolute` values, or
+conflicting baselines within one series fail with the real stage/series key. The
+single `PreparedWaterfall` drives domains, geometry, labels, `StatResult`, picking,
+edits, provenance, legend, accessibility, and finalization.
+
 `Plot<kind::Scatter>::labels_at(values, PointLabels)` binds one optional label
 per original observation. Check length before filtering, grouping or faceting.
 Read the original `DataRole::Labels` through the layer or its `DataLabel`
@@ -843,15 +1149,20 @@ follow the [guide contract](08_GUIDE_SYSTEM.md#whole-series-keys).
 LegendPolicy is one automatic/hidden/explicit-position choice; placement and
 visibility are not independent switches. LegendComposition selects truthful
 Combined/Separate explanations under the [guide contract](08_GUIDE_SYSTEM.md).
-All 25 exact families are Legend-capable; Any is not. Source-owned key geometry,
+Scientific families and `Drawing` implement `kind::Legend`. `Any` and `Table`
+exclude legend configuration. Source-owned key geometry,
 complete final paints and mapping provenance feed one PreparedGuide. Native
 Heatmap/Beeswarm right tracks and Matrix trailing track place their guides once;
 transport for census/Shared identity must not create an outer duplicate.
 `color_label(impl Into<Text>)` retains complete local style and line alignment over
-the consuming Plot or Shared Canvas guide-title role. Shared contributors require
+the consuming Plot or Shared Canvas guide-title role for numeric, categorical and
+multi-component color guides. Omitted slots derive automatic titles from meaningful
+resolved source names and units, suppressing generated placeholders. Explicit empty
+hidden-layout Text omits the heading and its row; explicit empty visible Text keeps
+blank-line metrics. Shared contributors require
 equal complete Text requests before fonts, even when different requests could
-produce identical text or geometry. Guide titles default to Start inside the
-left-positioned block; selected title size owns its title gap.
+produce identical text or geometry. Guide titles default to Center over their
+own section; selected title size owns its title gap.
 
 ## Significance
 
@@ -889,14 +1200,17 @@ Complete selected style, label, bracket and shelf fit remain mandatory.
 
 ## Root Sizing And Scene Lifecycle
 
-Plot/Canvas each retain one complete sizing request: omitted is natural width
+Plot, Canvas and standalone Faceted each retain one complete sizing request: omitted is natural width
 chosen once followed by measured height; `width(u32)` is exact width/automatic
-height; `max_width(u32)` caps natural outer width with automatic height;
+height; `height(u32)` uses natural width and exact height;
+`max_width(u32)` caps natural outer width with automatic height;
 `size(u32,u32)` is an exact integral pair. Rust `size_with_unit(w,h,SizeUnit)`
 and Python `size(w,h,unit="in"|"cm"|"mm"|"pt")` request an exact physical pair
 of positive finite binary64 lengths; Python's default `unit="px"` retains
-integer inputs. Each call replaces the complete request, so width or maximum
-width clears earlier height and physical provenance. Zero in integer requests rejects at owning-root preflight
+integer inputs. Each call replaces the complete request, so each single-axis
+call clears the prior dimensions and physical provenance. `get_size()` reads
+the authored request (absent for natural sizing); `clear_size()` restores
+natural sizing. Publication lengths are independent of scientific axis units. Zero in integer requests rejects at owning-root preflight
 before preparation, without setter panic; a superseded zero has no effect.
 Canvas controls embedded dimensions and ignores child standalone requests,
 including `max_width(0)`. The owning Plot request also controls all its facets.
@@ -1429,6 +1743,26 @@ without a label is not a text placement. Neither hue order nor facet or
 window filtering renumbers rows. Visibility suppression retains the key
 without emitting a label; excluded windows and null inputs have no label.
 
+Heatmap `display_mask` is a strict, non-null Boolean column in original
+record order. A true slot contributes no fill, outline, cross, text, local or
+shared missing key, guide sample, automatic color training sample or pick.
+Keep its original fill, ID, highlight, levels and cell position. Validate all
+records, including duplicates, active triangles, finite numbers and the
+normalization's input domain, before display filtering. A missing record
+has no mask slot. An entirely hidden panel can use an exact or a shared
+color domain; it cannot infer a local range from an empty population.
+
+An optional `annotation_values` column supplies nullable numbers or literal
+strings. Only visible cells with a valid fill and a non-null annotation
+contribute labels. Apply the cell formatter to the complete set of eligible
+numbers, preserving the annotation's own value and the cell's identity.
+Literal strings bypass numeric formatting. Changing the source leaves
+visibility and format unchanged. Clearing it restores fill labels.
+A merged row must be entirely missing before display filtering, without
+highlights. Draw its missing background in separate contiguous visible
+runs; measure and place the text once in the widest run, breaking ties by
+display order. A completely hidden row contributes no text requirement.
+
 Heatmap `DataLabel` uses `MemberKey::cell(row, column)` or its original
 observation slot / source ID. Explicit triangular reordering can transpose
 a cell for display; the input pair still identifies its label and body.
@@ -1574,6 +1908,14 @@ default and an independent graphics state for each isolated group. It keeps axia
 and radial gradients as native shadings. Object-relative gradients derive
 from the unstroked bounds; user-space gradients retain the original axes.
 A colour jump uses adjacent intervals with distinct limits at a shared stop.
+Keep every stop boundary and jump, including single trailing intervals and
+reflected periods. Dense stop sequences use nested Type 3 stitching functions
+with at most 256 sub-functions per function; every `/Functions`, `/Bounds` and
+`/Encode` array stays within the 8191-entry PDF limit. Each `/Encode` pair
+maps to the exact raw domain endpoints of its sub-function at binary64
+precision, and the colour and alpha shadings keep identical groupings and
+boundaries. Reject genuinely unrepresentable operands and unsupported
+spread-period ranges before writing bytes.
 Variable opacity uses a separate grayscale soft mask. Hatches and tile paints
 use a native repeating pattern with its own resources and cell clip.
 Element opacity applies once to the union of its fill and stroke. Group
@@ -1609,14 +1951,71 @@ borrowed current page does not accept a book, including a one-page book.
 `PdfText::Outline` draws each glyph as a path. `PdfText::Embedded` emits
 visible text operators at the frozen glyph positions, with an embedded
 font program and a Unicode map. No auxiliary text layer is added.
-The same face can share a subset across pages. Font permissions apply to
-the exact face, including the selected index in a collection. If subsetting
-is forbidden, a permitted standalone TrueType face can be embedded whole.
-Unsupported faces (including variable fonts and CFF2), ambiguous cluster
-mappings, mixed-direction runs that cannot be put back in logical order,
-and assembled symbol parts fail before delivery. The diagnostic identifies
-the page and affected text. No font substitution or fallback to outlines
-is implicit.
+A subset is shared only for the same file digest, collection index and
+frozen variation coordinates. Family, style and weight ranking still
+select the physical face. On a face with a `wght` axis, freeze the
+requested weight (400, 600 or 700) clamped to its range. Other axes use
+their defaults in that file. `PublicationFont::weight_axis()` reports
+the selected coordinate. Shaping, metrics, outlines and PDF use this
+same instance. Publication never discovers a replacement or reshapes
+the text.
+
+Variable TrueType and variable CFF2 faces with complete instance data
+produce static TrueType subsets, including at the default location.
+The retained `fvar` axes must be readable. Variable TrueType needs
+`gvar` for its outlines. CFF2 needs `HVAR` for horizontal advances.
+Font permissions apply to the retained file and selected face before
+conversion. Only a permitted standalone static TrueType face can be
+embedded whole when subsetting is forbidden.
+
+Use the actual UTF-8 shaping buffer, byte span, monotone clusters and
+resolved level of each selected run. Within one line and compatible
+paint scope, publish runs in logical order at their frozen positions.
+Keep the source scalars of each cluster in logical order in `ToUnicode`
+and `ActualText`, including ligatures, combining marks and explicit
+directional isolates. Never reverse replacement text to compensate for
+a reader's bidi pass. Publication does not insert directional controls
+or change the visible order of signs, numbers or units.
+
+`ReversedChars` reverses character codes within each show string, not
+the order of strings (ISO 32000-1 §14.8.2.3.3). A simple RTL word may
+use one reversed string when each code represents one scalar and
+nominal advances reproduce the frozen origins exactly. Keep word
+boundaries outside the word. In a mixed `TJ` array under this tag,
+other strings must be single codes for single scalars. Each adjustment
+uses the font width and the difference between frozen origins. Use
+logical cluster order with explicit positioning when the word needs
+other adjustments, multiple encodings or a complex cluster.
+
+Use `ActualText` once for a multi-glyph cluster. An LTR cluster's
+replacement may include its following source space to preserve the word
+boundary after combining marks. A displaced sign or trailing degree
+sign painted with its digits may use a single replacement for that
+value in source order. Do not replace the surrounding phrase or nest
+replacement spans. Compatible multi-word LTR text and an RTL label
+can share a positioned array to preserve individual selection bounds.
+A separated LTR prefix before a final RTL embedding can use a Form
+XObject with a local baseline origin. Its invocation inherits the
+paint and clip and stays in reading order. Consumers must honor
+replacement spans and the per-string direction when extracting text.
+Readers that infer bidi order or line breaks from geometry can return
+different text.
+
+A substitution need not have a one-to-one character map.
+A cluster without independently mapped components owns its text once.
+A complete OpenType MATH assembly retains every visible part and maps
+once to its original scalar, including when the selected display glyph
+was mirrored. Neither accessibility descriptions nor source markup
+supply extra selectable characters.
+
+Invalid or incomplete source spans, broken assemblies, reordering across
+incompatible paint scopes, missing or inconsistent variation data,
+unsupported outlines and prohibited embedding fail before delivery.
+The diagnostic identifies the page and affected text. No font substitution
+or fallback to outlines is implicit. A tagged document retains semantic
+labels as structure titles where replacing embedded text would repeat a
+label for each marked span. Reader support for marked content, bidi and
+geometry-based word or line breaks varies.
 
 A `Pages` bookmark has a zero-based page index and an authored `Text`.
 The index selects an occurrence even if the same frozen figure appears
@@ -1657,6 +2056,199 @@ elements. Each table row contains its headers and cells with the applicable
 scope and spans. The same request works with outlined or embedded glyphs.
 Document properties, bookmarks and structure tags can be chosen separately.
 This option alone provides no PDF/UA or PDF/A conformance claim.
+
+### Publication width presets and final-size preflight
+
+`output::PublicationSpec` defines target publication widths independently of
+`Theme`, reading context, and recipes:
+
+- `PublicationSpec::nature(columns)`: 1 column (89 mm) or 2 columns (183 mm),
+  with a documented 170 mm height limit.
+- `PublicationSpec::science(columns)`: 1 (57 mm), 2 (121 mm), or 3 (184 mm)
+  columns.
+- `PublicationSpec::chi(columns)`: ACM `sigconf` 1 column (3.42 in / 86.868 mm)
+  or 2 columns (7 in / 177.8 mm).
+- `PublicationSpec::custom(width_mm)`: caller-supplied finite, positive,
+  representable target width in millimeters.
+
+Invalid column counts and non-finite, non-positive, or unrepresentable widths
+fail with a data error. `PublicationSpec::width_mm()` supplies the target
+width directly for `size_with_unit(..., SizeUnit::Millimeter)`.
+`PublicationSpec::preset()` returns an `output::PublicationPreset`; its
+`as_str()` and Python `spec.preset` expose `nature`, `science`, `chi` or `custom`.
+
+`Output::publication_report(spec)` (and `publication_report_with_operation`)
+inspects the frozen `PublicationPage` and its retained resources without
+repeating layout, shaping or scientific callbacks. It returns
+a typed `PublicationReport` containing proportional final height, linear scale
+factor, final-size text point bounds (overall, classified ordinary text, and
+panel tags), stroke point bounds, effective PPI of fixed embedded rasters where
+determinable, reliable native scatter marker point bounds, native font
+embedding and subsetting counts, and structured `PublicationFinding` records
+classified as `Warning`, `Advisory`, or `Limitation`.
+
+Reports default to one full-page sample at the final physical width, keeping
+native paper and applying no matte. `PublicationSpec` alone selects the initial
+DPI: 450 for Nature main figures and CHI, 300 for Science and custom widths.
+These defaults do not affect `Theme`, ordinary exports or mixed `raster_dpi`. `dpi(f64)` accepts a
+positive finite density and `raster_width_px(u32)` accepts a positive device
+width; either replaces the previous request. `without_sampling()` skips
+raster conversion and its device limits. `transparent(bool)` removes native
+structural paper when true; `matte(Option<OpaqueColor>)` composites the
+result over the supplied opaque sRGB color. Read these four options with
+their `get_` methods. The specification retains one sampling mode, with
+equality and hashing based on the represented DPI or fixed width and the
+canonical RGB bytes of the matte. These settings affect inspection only.
+
+Python exposes read-only `dpi`, `raster_width_px`, `transparent` and `matte`
+and a keyword-only `copy_with`. Omitted fields retain their settings. A new
+density or width replaces the current mode; two non-`None` requests conflict.
+`None` clears the named mode if active, so passing both as `None` always
+disables sampling. Matte input follows `pixels`, with readback as `OpaqueColor`
+or `None`. Report measurements exposed in Python use the names of their Rust accessors.
+
+DPI sampling uses the exact represented target length (inches for CHI,
+millimeters otherwise), DPI and source aspect ratio before rounding each
+axis to nearest pixel, ties upward. Fixed width rounds the proportional
+height up. Thus a 178 by 114 mm page at 89 mm yields 1577 by 1010
+at the Nature default, 1051 by 673 at explicit 300 DPI or the custom default,
+and 1051 by 674 for an explicit width of 1051 pixels. Neither mode changes
+embedded raster PPI measurements. The raster device converts the frozen
+scene once within the report's operation. Cancellation, parser limits,
+invalid device dimensions and other conversion failures propagate normally.
+
+`sample_width_px`, `sample_height_px` and `non_opaque_pixel_count` are absent
+when sampling is disabled. Otherwise inspect the entire straight RGBA8 grid.
+If any alpha is below 255, report a whole-page `mark_contrast` limitation and
+leave `max_pixel_contrast` absent. For an opaque grid the upper bound is
+`(max(Y) + 0.05) / (min(Y) + 0.05)` over all pixels using linear sRGB relative
+luminance Y. A bound below 3:1 raises a whole-page advisory with unit `ratio`.
+The bound cannot establish local contrast, visibility or pixel ownership.
+A locally proven opaque background may support local readings despite
+transparency elsewhere on the page.
+
+Rust reports local `text_contrast`, `mark_contrast`, and `mark_visibility`
+using the same frozen paint order and one finished RGBA8 buffer. Evaluate
+native glyph runs and mark paint occurrences (including paired native marker
+fill and outline) at bounded device sites. A compact native point uses a
+central stripe rather than treating its antialiased tips as weak core ink.
+Structural paper and standalone rectangular backdrops are not contrast
+subjects; they can be evidence of ground or overpaint. At a measured site,
+the stripe and neighboring pixel must share a proven flat ground, with no
+unresolved paint contribution. An opaque fill or a matte can provide that
+ground. Earlier translucent solid fills, including straight-edged bands,
+can preserve that proof when they cover the entire site. The strongest
+available ratio within the stripe describes that site, including partial
+pixel coverage. A solid pen on a straight-segment path uses its local
+envelope at each sampled stripe, regardless of the number of segments.
+A large solid rectangle can be measured at a local edge without a claim
+about its middle. A good site does not clear a weak site
+elsewhere on the same occurrence. Use 4.5:1 for text
+and 3:1 for other marks as engineering review screens, separately from
+publication presets and without certifying legibility or compliance.
+
+Geometrically disjoint clips and independently opaque overpaint can prove
+invisibility even without sampling. Optical separation can be absent or weak
+at sampled sites without implying geometric invisibility. Equal foreground
+and ground samples justify a 1:1 local reading only when geometry also
+establishes ink at that site, for example in the proven interior of a
+solid fill. A blank sample within a bounding box is not evidence of ink.
+Group effects, unresolved overlaps, external assets, unsupported geometry,
+unknown backgrounds and exhausted local query budgets limit attribution. Neither
+a nominal ink color nor RGB equality proves ownership. Local coverage
+partitions occurrences into measured, unknown, disabled and geometrically
+invisible, with a partial subset of measured occurrences having at least
+one unattributed attempted site. It also counts attempted, measured and
+weak sites. Local findings aggregate by accessibility owner occurrence and
+condition; each has affected and checked occurrence counts and a
+representative paint item and CSS position. Panel, layer, role and nearest
+placement come from the frozen accessibility tree. An unknown owner does
+not imply a panel or layer. Counts cover paint occurrences and measured
+sites, not source rows or full mark areas. Empty findings and incomplete
+coverage are not a pass.
+
+`color_scale`, `color_separation` and `guide_match` are static scope checks
+that also run without sampling. Accepted native panels retain a callback-free,
+scope-level (`O(scopes + categories/bins)`) color summary per active mapping
+scope without retaining raw row data or user callbacks. Repeated placements
+share the frozen summary and count separately with independent placement
+ordinals and figure owners. `color_scale` checks the one-sided source RGBA
+limits of a periodic mapping and exact source RGBA equality of adjacent
+resolved bins. `color_separation` evaluates composited sRGB RGB8 pairs in
+OKLab across normal vision, six Machado CVD observers (`protan`/`deutan`/`tritan`
+at `0.5` and `1.0`) and grayscale for discrete categorical, binned, diverging
+and bounded component scopes; bound distinguishing auxiliary cues suppress
+hard collision warnings on pairs whose assigned auxiliary cue slots differ
+(`slot_a % cue_count != slot_b % cue_count`, covering 11 scatter shapes, 4
+line patterns, and 6 area hatches), while colliding same-cue pairs remain
+flagged. `transparent` pages without an explicit `matte`
+and external assets without source mappings report explicit limitations
+(`unknown_backdrop`, `external_asset_without_source`) instead of assuming a
+white backdrop. `guide_match` compares composited mark appearance against bound
+visible guide/colorbar keys in OKLab, flagging visible appearance mismatches
+(`mark_guide_appearance_mismatch`) and reporting explicit limitations for
+independent data-mapped opacity (`independent_alpha_ambiguity`), unknown
+backdrops or external assets; per-row original data values (`source_values`)
+are not retained or inferred from pixels. Findings identify the actual panel,
+layer, channel and placement where known via `scale_scope`, with `affected`
+and `checked` counts referring to evaluated pairs/samples or missing scopes
+and zero pixel site counts.
+Native scatter markers retain their identity when emitted as vector paths.
+Each marker, including an outline-only marker, contributes the larger of its
+two unoutlined bounding-box dimensions once. Use the original non-transparent
+normal pass, otherwise the first non-transparent replacement at the original
+position or, failing that, the first non-transparent offset replacement. Apply
+clipping to that contour. Additional passes and shadows do not add markers.
+
+Size and resource inspection respects nested transforms and active clipping:
+invisible and completely clipped-out marks are excluded, while non-uniform or sheared
+transforms, partial clipping, mathematical runs and assembled glyph
+constructions, hollow or compound filled paths (excluding native inset
+rectangle borders emitted via `FillStyle.stroke_inside`, which are observed
+directly by their inset stroke width), stroked-only closed series
+contours, pattern tiles, unknown semantic text roles, deferred pixel fields,
+and embedded external SVG assets surface explicit advisories or limitations
+rather than hard-classifying uncertain geometry. Absent measurements (`None`)
+and zero measured mark counts distinguish missing evidence from passing checks. Preset
+heuristics cover Nature (170 mm max height, 5-7 pt ordinary text with 8 pt bold
+lowercase panel-tag exceptions, 0.25-1 pt strokes) and Science (5 pt minimum
+text, ~7 pt ordinary text guidance, 10 pt bold uppercase panel tags, 0.5 pt
+minimum stroke, 6 pt symbol guidance, 300 PPI embedded raster guidance). CHI
+and `custom` apply no mandatory figure font thresholds. Preflight findings
+assist manual review and never certify publisher, typographic, or font-licence
+compliance.
+
+A whole-page sampling grid never contributes to `min_raster_dpi`. Apply the
+following rules to unrounded effective pixels per inch of fixed assets at
+final placement, even without sampling. For example, 3242 pixels across
+183 mm give about 449.9825 PPI and 673 across 57 mm give about 299.8982 PPI.
+Unit conversion, placement transforms and scaling can give slightly different
+binary64 results for equivalent geometry. For comparisons only, treat a value
+within `8 × f64::EPSILON × target` of 300 or 450 PPI as equal to that target
+(about 9 or 14 ULP, respectively). Messages may show the equal target. Keep
+the original values in `min_raster_dpi`, `max_raster_dpi` and the finding's
+`measured` (unit `ppi`). Show enough precision to distinguish measurements
+outside this tolerance from the threshold.
+
+- Nature main figures: below 300 PPI advise checking the photographic minimum
+  if applicable. From 300 up to 450 PPI (exclusive), advise checking the
+  [image export checklist](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/).
+  The [photograph guidance](https://www.nature.com/nature/for-authors/final-submission)
+  gives 300–600 DPI. Prefer editable vectors; [Extended Data](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/)
+  has separate rules outside this preset.
+- [Science](https://www.science.org/content/page/instructions-preparing-revised-manuscript):
+  warn below 300 PPI at final size.
+- [CHI](https://chi2027.acm.org/publication-ready-author-instructions/) asks
+  for vector diagrams. If a vector diagram is impractical, the bitmap
+  alternative must have at least 300 PPI. Fixed assets carry no verified
+  content type; do not infer diagrams or photographs from MIME type, pixel
+  data or drawing primitives. Below 300 PPI, issue one advisory explaining
+  that the resolution falls below the CHI minimum **if this is a bitmap
+  diagram**, and include the [ACM TAPS](https://authors.acm.org/proceedings/production-information/taps-image-specifications)
+  recommendation of more than 300 PPI. At 300 PPI within the comparison
+  tolerance, advise only on TAPS. Above 300 PPI, omit this finding.
+  The library chooses 450 DPI for sampling; CHI imposes no such threshold.
+  Custom widths have no preset raster threshold.
 
 ### Photoshop pixel layers
 
@@ -1730,7 +2322,7 @@ Each occurrence has:
   SHA-256 of the exact member bytes after ZIP extraction. SVGZ uses
   `mime: image/svg+xml` and `content_encoding: gzip`; hash the gzip bytes.
 - For timed images only, `duration_seconds`: a reduced positive rational
-  string such as `"7/20"`, preserving integer nanoseconds. Omit it for pages.
+  string such as `"7/20"`, preserving the exact input seconds. Omit it for pages.
 
 Repeated images retain separate occurrences. The manifest describes delivery;
 it contains no scientific recipe.
@@ -1738,7 +2330,11 @@ it contains no scientific recipe.
 ### Finite timed frames
 
 `animation::Frames` captures the same owned native inputs as `Pages` at
-insertion. Each occurrence has a strictly positive `std::time::Duration`.
+insertion. Each occurrence has a strictly positive `animation::FrameDuration`.
+Accept `std::time::Duration` directly, or construct exact seconds with
+`FrameDuration::from_ratio(n, d)`. Store a reduced `u128` numerator and
+`u64` denominator. Check each sum against `std::time::Duration::MAX` and
+check that its denominator fits `u64` after reducing the sum to lowest terms.
 Collection, selection and replacement perform no rendering. `frame` takes a
 zero-based index or an exact local name through `output::ItemSelector`;
 `"1"` is a name. `replace` preserves the duration and name; `replace_frame`
@@ -1749,8 +2345,10 @@ or faceted declaration. A `TimedOutput` keeps the original frozen scene.
 `Frames::render() -> Result<Vec<TimedOutput>>` returns one item per
 occurrence in input order, including repetitions, with direct cuts.
 `TimedOutput::output()` borrows the `Output` and `duration()` returns the
-exact `Duration` before any device quantization. Rendering requires at
-least one frame and a total time representable by `Duration`. These checks
+exact `FrameDuration` before device quantization. Read `numerator()` and
+`denominator()` on configured and frozen holds. `as_nanos()` and
+`to_duration()` fail if any fractional nanosecond would be lost. Rendering
+requires at least one frame and a representable total. These checks
 precede scientific callbacks. Diagnostics for a particular frame record
 its zero-based index in `ErrorContext::frame`.
 
@@ -1763,8 +2361,9 @@ priority; conflicting windows, units or categorical key order require
 separate domains. Pool temporal observations in integer coordinates before
 projection. Train corresponding aesthetic mappings by panel, layer slot and concrete channel
 using the native scale-group rules, including original categorical keys
-and explicit color domains. Independent facet series keep their original
-panel keys. Row partitions use their parent plot's mapping policy. Each
+and explicit color domains. Joint mapping training includes each configured
+frame's native shared colorbar relationships. Independent facet series keep
+their original panel keys. Row partitions use their parent plot's mapping policy. Each
 snapshot retains its own theme.
 
 Independent secondary axes match by panel path, physical side and index
@@ -1785,6 +2384,14 @@ plan. `FrameDomains::PerFrame` and `FrameLayout::PerFrame` opt out
 independently. Frozen-only sequences reuse every scene directly. Mixing
 configured and frozen inputs requires both per-frame policies; authors
 can render configurations jointly before assembling a frozen sequence.
+
+Shared physical axes choose one target across the full set of original
+observations and the applicable Canvas range groups before training the
+display domain. Automatic policies include all members; explicit windows
+are compared in the common representation. An equivalency applies only to
+the axis that explicitly selected it, even when frames share a target.
+Per-frame domains retain each figure's own unit selection. Frozen
+occurrences retain the units of their original projections.
 
 ### Timed image and video export
 
@@ -1807,8 +2414,10 @@ GIF omits the loop extension for a single pass. AVIF collection selection
   Each frame replaces the previous full canvas, including transparent pixels.
 - GIF requires 1–65535 whole centiseconds per frame and at most 65536 passes.
 - WebP requires 1–16777215 whole milliseconds per frame and at most 65535 passes.
-- AVIF selects an exact track timescale and checks sample deltas, repeated
-  movie duration and the limit of 2147483648 passes.
+- AVIF prefers milliseconds when exact and in range, otherwise uses the
+  least common multiple of the reduced denominators. Check the 32-bit track
+  timescale and sample deltas, repeated movie duration and the limit of
+  2147483648 passes.
 
 Silent video uses `Mp4Options::h264()`, `WebmOptions::vp9()`,
 `MkvOptions::ffv1()`, `MovOptions::prores_422_hq()` or
@@ -1820,9 +2429,15 @@ preservation. Video files have no `loop_count`.
 
 `VideoOptions::timing` reports the source duration and encoded timeline.
 By default WebM and MKV require whole milliseconds. MP4 and MOV choose an
-exact integer timescale. With explicit integer `fps`, sample at `k / fps`
-while that time is less than the source duration; a boundary belongs to the
-next frame. Quantize absolute sample boundaries to milliseconds for Matroska.
+exact integer timescale using the least common multiple of all denominators.
+Explicit `fps` accepts whole rates or `FrameRate::from_ratio(n, d)` with
+positive `u32` components. `VideoOptions::fps()` returns the reduced rate.
+Sample at `k / fps` while that time is less than the source duration; a
+boundary belongs to the next frame. MP4 and MOV use `n` ticks per second
+and `d` ticks per sample after reduction. WebM and MKV round each absolute
+boundary `k * 1000 * d / n` to milliseconds (ties up), including the final
+end. Only their nominal `DefaultDuration` hint uses rounded nanoseconds.
+Cap requested rates at 1000 fps for WebM/MKV and 10⁹ fps for MP4/MOV.
 At 20 fps two holds of 200 ms and 350 ms become four and seven samples.
 A hold can be skipped if no sample falls inside it, and the last sample
 extends to the next boundary. Reject a timeline that exceeds device capacity.
@@ -1895,7 +2510,14 @@ JP2 accepts one image. `Jp2Options::lossless()` uses the reversible 5/3
 transform and preserves RGB and straight opacity exactly. `lossy_ratio`
 selects the irreversible 9/7 transform with a finite target compression
 ratio greater than one. Lossy coding can also change opacity. JP2 uses
-enumerated sRGB unless an ICC profile is supplied. It rejects DPI.
+enumerated sRGB unless an ICC profile is supplied. Explicit DPI sets both
+the sampling grid and the intended display size. Record equal horizontal
+and vertical resolution in the JP2 header's `res ` box, in both `resc`
+(capture) and `resd` (default display). Each axis records samples per
+metre as a positive 16-bit numerator and denominator times a signed
+8-bit power of ten. Conversion back to DPI using 127/5000 metres per inch
+must round to the requested binary64 value. Reject an unrepresentable
+density before publication. Other sizing modes omit the resolution box.
 
 ### Windows metafiles
 
@@ -2007,7 +2629,10 @@ A scale or pixel dimension by itself does not supply a physical density.
   sizes. The destination stream need not be seekable. Clear bookmarks
   before saving a book as TIFF.
 
-WebP and TIFF preserve alpha and reject `matte`. The full extensions are
+WebP and TIFF preserve alpha by default. An explicit opaque `matte`
+composites the completed samples before encoding, after any structural
+paper removal. This applies to every animated WebP frame and TIFF page.
+The full extensions are
 `.jpeg`, `.webp` and `.tiff`; `.jpg` and `.tif` are complete alternatives.
 
 ### PiCTeX document fragments
@@ -2164,7 +2789,7 @@ live figure. The player provides no scientific selection or axis editing.
 
 The player starts paused. `loop_count` counts total passes (default one,
 zero unlimited). Replay resets the counter. A seek uses milliseconds within
-one pass; exact cumulative nanosecond boundaries define half-open intervals.
+one pass; exact cumulative rational seconds define half-open intervals.
 At the end the final image stays visible. With 200 and 350 ms frames, 199 ms
 shows the first, 200 ms the second, and three passes span 1650 ms of media
 time. PNG playback uses elapsed monotonic time, so delayed callbacks can
@@ -2278,30 +2903,1005 @@ options. Ordinary rendering does not retain scientific result collections or
 extra member indices. Reading results and publishing the Output do not prepare
 the science again.
 
+A process-local `Stat::function` declares its outputs before evaluation.
+Each custom `StatField` has an immutable identity, native column type and
+optional physical unit. Cloning shares the identity; declaring another field
+of the same name or adding a unit creates a new identity. A producer rejects
+repeated names, built-in fields in a custom schema, undeclared outputs and
+type mismatches. A measured numeric column converts to the declared unit;
+bare numbers in that field are already in the declared unit. Field labels
+are independent of declaration identity.
+
+For an independently bound authored `Layer`, `Stat::compute(layer)` partitions
+the actual source rows by observed keys in first-occurrence order and returns
+one result per nonempty group in that order. Statistical layers use (group,
+hue) in this order for results, selection and drawing, omitting unbound roles.
+Two roles bound to one original field must agree on all selected rows and
+contribute one group key. Ordinary line connection keys retain their own order.
+It calls the function once per nonempty group, preserving input order,
+validity, native measurements and optional record IDs. Missing partition keys
+fail before any invocation. An authored layer may bind weights as numeric case
+weights or as explicit exact frequencies (`Layer::weights(IntegerValues)` ->
+`FitWeights::Frequency`), and independent sampling units with
+`Layer::sampling_units(CategoryValues)`. Both roles retain original keys,
+validity, slots, IDs, source identity and units through cloning, faceting,
+rebinding and `data_roles`/`values` readback. The group view exposes exact
+integer weights separately from numeric values (`StatGroup::integer`;
+Python `g.values(DataRole.WEIGHTS)` returns the native `IntegerValues`),
+sampling units as their original categorical/raw keys, and `StatGroup::axis`
+never packs integers into `AxisValues`. Invalid frequency rows (missing or
+negative counts) and missing or unavailable sampling-unit keys fail before
+the callback with the role, original slot and bound row ID when available.
+Column lengths must match. Numeric case weights keep their original
+validity; the generic function does not silently drop or reinterpret them.
+The callback builds its result through
+`StatGroup::result`. It supplies each declared field once and one explicit
+member relation per output row. `take` selects group-local positions and
+retains the underlying source addresses and record IDs. Reading a field
+through several roles contributes its original member once per selected
+observation. Repeated positions in `take` preserve their order and multiplicity.
+A pick reports `source_rows` only for a unique, aligned sequence of IDs;
+the complete member relations remain available independently. A known empty
+selection differs from an unavailable relation. A custom function returns one
+fresh domain, even for a zero-row result. Stale selections or results from
+another invocation fail. Errors and cancellation discard the operation's results.
+Reading a declaration or an already computed result never invokes the function.
+
+`Layer::stat` binds a producer to the input layer. `Layer::stat_result` and
+`stat_result_with_operation` start a new computation and return one
+`StatResult` for the unique observed group or the entire panel for a rank
+or point reduction. For a per-group producer, several distinct groups fail
+before invoking a callback and require selecting an original complete group
+key with `Layer::stat_result_group(&GroupKey)` or
+`stat_result_group_with_operation`. Selection validates all partition keys and
+same-source roles before matching the exact group key: ambiguous, unknown and
+no observed groups never invoke the callback, while an explicit selection
+invokes only that group. A selected group's result may contain one or more
+actual scientific domains; selection uses the group key, never the domain
+count, and never mixes domains or defaults to another group. In a plot,
+`after_stat` maps the producer's actual fields to point and line coordinates,
+the abscissa and bounds of a ribbon, or the four ordered endpoints of a
+segment template (`DataRole::{X0, Y0, X1, Y1}`). A segment template requires
+all four coordinate mappings; `x0`/`x1` are horizontal positions and
+`y0`/`y1` are vertical. Numeric, integer, category, raw-key, date, instant and
+duration outputs are accepted for ordinary axis roles; interval fields may be
+mapped to a ribbon band or a segment spanning interval endpoints, all from
+that one domain. Every mapped coordinate of one element must belong to the
+same actual result domain, even when two endpoints repeat one field or two
+domains have equal lengths. A field belonging to another declaration fails
+during binding, including when a setter changes a previously bound element.
+Each plotted coordinate of a custom reduction needs an explicit mapping.
+Source row numbers cannot be inferred by matching the lengths of an input and
+a result.
+
+The same segment template and a point marker can consume a summary table
+through one shared `Stat::summary` preparation, preserving its original row
+members and unit conversion for the endpoints and center. Supplied ranges use
+one `Layer` with point `x`/`y` columns and endpoint `x0`/`y0`/`x1`/`y1` columns
+together with `Element::segment_template()` and a marker; they compute no
+statistic and expose no synthetic source members. An author range-strip
+library composes these public primitives without registering a plot family.
+
+### Recursive staged mappings and paint properties
+
+`ElementMapping::target()` is a `MappingTarget::Data(DataRole)` for
+coordinates and non-visual slots or `MappingTarget::Property(AestheticProperty)`
+for a base visual property. `AestheticProperty` names the 23 declared visual
+properties, including complete `StrokePaint`/`FillPaint` materials,
+`PointColor`, line width/pattern/alpha, fill pattern/alpha, independent edge
+and text properties. `Element::get_mappings()` returns the owned ordered
+mapping declarations; editing a target replaces it in place.
+`MappingExpression` is one immutable recursive value shared by Rust and Python:
+direct `Input`, `Stat(StatField)`, `Literal`, `Property(AestheticProperty)`,
+`Binary`, `Function`, `NormalizeMax`, `WithAlpha` replacements of the material
+role coefficient (preserving gradient and texture spatial structure), `Mix`
+interpolation of usable solid colors, and `Stage` with optional start input,
+`after_stat`, and `after_scale` branches. Paint data branches accept the same
+arithmetic, normalization and row-function subexpressions as coordinate
+mappings; their projection runs once over every contributing group and panel,
+preserves exact values, keys, units and declared partitions, and invokes each
+callback once per result row with operation cancellation, retry and GC rules.
+Simple mappings project `stat_field`, `scale_property`, `scale_alpha`, and
+single start input without flattening the complete expression; simple getters
+return `None` for branches they cannot describe losslessly.
+
+Paint mappings cover point, line and ribbon elements. `line_color` writes the
+main stroke paint slot (including color-valued mappings); `fill_color` and
+`point_color` accept color values only and reject non-solid paint materials;
+`fill` accepts a complete paint expression, so
+`fill=after_scale(AestheticProperty::StrokePaint).with_alpha(0.4)` derives a
+complete material without converting gradients or textures to a solid color.
+`after_scale` reads the same element's mapped baseline snapshot: fixed, theme,
+level-of-member explicit overrides and earlier start/stat property mappings
+participate, while an explicit member or local override of the same target
+field wins over an older derivation. Reading a property whose material is
+disabled or absent fails before drawing; reading another element's or a
+name-matching property is never substituted. `stage` resolves every declared
+branch at its own stage: original input references must resolve against the
+layer's actual aligned bindings even when a later branch overrides them,
+statistical branches produce the data-stage paint baseline, and `after_scale`
+derivations read the same frozen baseline without overwriting one another.
+Each branch accepts only references allowed at that stage, and nested stages
+or wrong-stage references reject while the original categories, statistical
+output fields, and base properties remain distinct types. Categorical and
+continuous paint color scales are prepared once from each mapping's complete
+actual domain across statistical groups, using exact raw keys and aligned panel
+row masks; guides and materials bind the same keys and domains. Explicit Group
+or Hue paint mappings prepare their own categorical legend from the actual
+mapping keys, colors, material and effective alpha; continuous paint domains use
+the existing native continuous guide path rather than substituting a repeated
+`point_color` channel. A layer with no paint mapping adds no extra legend.
+Reading the elements of an authored layer preserves each mark's source
+bindings and statistical producer. `get_mappings()` marks each inherited
+coordinate, connection key, size, width and single-column paint mapping with
+`inherited=true` on the receiving mark. This includes the default count
+mass-to-area mapping and the ordinary line's fallback to Hue when Group is
+absent. Rank connects by Group and uses Hue for paint only on request.
+Fixed properties have no mapping entry. An explicit selection of the same
+field remains local. Readback does not turn inferred defaults into overrides.
+A bound start names a specific binding revision; replacing that column or
+importing its reference into a different layer requires rebinding. A directly
+supplied vector retains its own values and identity. Portable recipes require
+a layer binding for this input; a namesake column cannot stand in for it.
+A bare string selects an unambiguous input name. `col[key]` preserves its
+original selector, including the type of a table key or the signed index of
+an array. Matching selectors by display text is forbidden.
+Paint and staged mappings are retained in
+full recipes with producer families, property names, alpha fractions, and
+stage branches; readback restores the same native expression and reinstalling
+it through the same element setter is valid. Mapped base properties never
+retrain data scales or feed back into statistical inputs.
+
+An element selects its row domain through the mapped coordinate fields.
+All its coordinates and any mapped marker size must belong to the same
+actual domain, even when two domains have equal lengths. Separate elements
+may use separate domains of one result. An empty domain suppresses only
+its own marks. Row IDs, member relations and picking use the selected
+domain. All domains of a layer result share the producing layer and group.
+
+After applying the visible layer's row selection in each panel, the drawing
+pipeline prepares one result per observed group or one for the entire panel,
+according to the producer. Each element reads the same
+owning result in its own coordinate mapping. Automatic ranges and drawn marks
+use these coordinates; display conversion leaves the callback's observations
+and scientific outputs in their declared units. `render_with_results` retains
+each result with its actual layer, panel and optional group. Exporting a process-local
+producer to a portable recipe fails without executing it. Frozen output can
+be reused after the producer is dropped.
+
+**Arithmetic on statistical outputs.**
+
+`MappingExpression` is an immutable tree. `Stat` selects the declared
+field by identity. `Literal` broadcasts a typed scalar on the mark's
+actual domain, which must be supplied by at least one output field.
+All leaves of all expressions on a mark participate in domain checking.
+`Binary` applies add, subtract, multiply or divide to aligned operands.
+Missing operands propagate; an undefined point share is an error.
+Numeric operands and results must be finite. A zero divisor fails.
+
+Integer addition, subtraction and multiplication in the same representation
+are exact. Ratios and mixed arithmetic use the exact integer operands.
+An integer reaching a numeric coordinate must have an exact binary64
+representation. Addition and subtraction require compatible units, or
+two unmeasured operands. An affine conversion and the following sum or
+difference round together. Differences between temperature readings or
+between logarithmic positions have the matching interval unit. Products
+and ratios require linear quantities. Time differences and shifts use
+integer nanoseconds, with whole-day shifts required for calendar dates.
+
+`NormalizeMax` divides by the maximum defined value on each selected
+`DistributionScope` partition of this layer's actual results. It accepts
+linear numbers and durations, requires a defined nonzero maximum and
+produces a number with unit `1`. An occurrence of a plot has its own
+partitions. Display conversion follows evaluation. Original fields, keys,
+members and validity remain available on the unmodified result.
+
+A `Function` names its `MappingTarget` and one or more ordered input
+expressions. A data target must match the installed role, including for
+a function nested in arithmetic. The callback receives a slice of
+`MappingValue` in Rust and a tuple in Python. Keys retain their original
+types. Counts and logical values retain integer and boolean types.
+Measured real inputs carry their statistical units. A missing operand
+propagates a gap without calling the function.
+
+The producer's default field for the target supplies the coordinate
+type and measurement unit. Where no such field exists, the first operand
+supplies the numeric unit or axis type. On a categorical axis, a callback
+returns original keys, including tuples and exact integers. Numeric keys
+do not convert the axis to a continuous one. Other operands may provide
+context such as a group key. Numeric output may be integer or real, with
+a consistent type across rows. Return compatible quantities for measured
+real coordinates. Conversion to the declared representation precedes
+display conversion. A nonfinite value, a wrong target or an incompatible
+type or unit fails preparation. Reading or copying the expression retains
+the original callable without invoking it. A function is process-local:
+full recipe export rejects it and frozen replay does not call it.
+
+Portable mappings use one of `after_stat`, `literal`, `binary` or
+`normalize_max`. Binary operands `left` and `right` and the normalization
+operand `value` are recursive expressions. Full recipes retain the operator,
+scope, original scalar type and any unit definition. Rebinding computes
+the mapped values on the replacement results.
+
+`Stat::rank` requires X, numeric Y scores and Group. One result per actual
+panel compares every observed group at each X. A separate Hue is retained
+as `DataRole::Hue` for explicit selection. It never partitions the comparison
+or the paths. An explicit group query, weights, sampling units and comparison
+keys are invalid. Each `(X, Group)` identifies one record; duplicates fail
+with both source locations. Numeric signed zeros compare equal and instants
+compare by exact time across display zones. Physical positions sort in
+ascending order; categories and groups follow first appearance in the panel.
+
+The default order is descending. For a tie occupying positions i through j
+(one-based), `RankTies::Min` assigns i, `Dense` counts distinct scores
+through the tie, `Average` assigns (i+j)/2, and `Ordinal` assigns i through
+j in panel group order. Only `Average` uses a numeric column; the other rules
+return exact integers. A missing score fails by default. Explicit `omit_null`
+keeps its record with null score and rank, excludes it from the comparison
+and breaks the corresponding path. Present nonfinite scores always fail.
+
+`RankField::X` and `Group` form the key. `Score` retains the original unit
+and validity, and `Rank` has unit `1`. The ordered table carries the actual
+source slots, IDs and members. Marks default to X and Rank; a line connects
+by Group, also selectable through `LineGrouping::group`. Display reversal
+and member edits leave the computed order and ranks intact. Full recipes
+record the tie rule, direction, missing policy and typed selections.
+
+`Stat::bin` reduces the layer's numeric X observations and optional mass
+weights by the same edge, closure, width, unit and population policies as
+a sample Histogram. A row is identified within its group by the pair
+`[BinField::Lower, BinField::Upper]` in statistical coordinates. The default
+coordinates are `Center` and `Mass`, or `Center` and `CumulativeMass` when
+accumulation is enabled. All marks consume the same table. An integer
+field retains its declared unit when mapped to a coordinate or point size.
+
+Each bin cites its own X and weight contributors in input order, including
+zero-weight records. Frozen and picked points use `MemberKey::bin` with
+the statistical edges and the actual group, independent of the fields
+mapped to X and Y. An empty bin has a known empty membership. `Count` is
+always an exact record count. `Mass` and `CumulativeMass` are exact integers
+without weights; otherwise they use the original mass unit. Normalized
+fields are missing for a zero denominator. A cumulative field leaves the
+local fields and their memberships intact. The optional `Group` and `Hue`
+fields retain the input key representation.
+
+Split layers train edge populations and denominators on routed observations
+within one plot occurrence. A selected group may need other edge populations
+to determine admission to its denominator. The selection itself precedes
+all callbacks. Full recipes use `kind="bin"` and retain the bin rule,
+analysis space, rate measure, closure, cumulative direction, scope and
+normalization. Width and edge callbacks are process-local.
+
+`Stat::density` estimates a one-dimensional distribution from the layer's
+finite numeric X observations and optional nonnegative relative weights.
+The density and any cumulative probabilities use the same estimator,
+bandwidth, kernel, support, evaluation grid and mass rules as sample Density.
+Group and hue partition observations within actual panels. Grid sharing and
+normalization are independent. A split layer pools only its own routed rows
+within one plot occurrence. Sharing coordinates across panels fits each
+participating group once. A single-group read resolves the key before fitting;
+other groups need fitting only when they determine the chosen grid.
+
+`DensityField::X` is the unique key of the non-null evaluation rows. Density
+is per unit difference in X. `cumulative(true)` adds the dimensionless
+`DensityField::Cumulative` and selects it as the default y coordinate.
+Explicit mappings may still select `DensityField::Density`. Every node cites
+the group's original X and weight members, including records with zero weight.
+An explicit `DataRole::EvaluationGrid` has its own positional domain without
+observation IDs. Full recipes encode `kind="density"` and bind `grid.points`
+independently of the layer's observation columns. Custom bandwidths and
+kernels are process-local.
+
+`Stat::summary` reduces the finite y observations of each observed x in
+each actual group, preserving input order within cells. Numeric and temporal
+positions are ordered by their original values, using exact instant or duration
+ticks. Category positions retain first-observed order. A null numeric input is
+omitted jointly only under `omit_null`. Non-finite inputs and missing category
+or sampling-unit keys are errors; unavailable sampling keys are rejected at
+their original slot. The layer's own exact frequency or numeric case weights
+and independent `sampling_units` keys are read without secondary lookup, and
+are preserved on original slots, IDs, members and bootstrap draws. Built-in
+summary recipes are portable together with those bindings. The `SampleView`
+exposes the original position, dimensions, measurement unit, aligned weights,
+units of resampling, slots and optional IDs. An interval callback also sees the
+observed estimate. Only built-in estimates inherit the input unit; a custom
+output unit is explicit.
+
+Before computing, `StatFieldInfo::key_fields()` describes the row key
+within a group: `[SummaryField::X]` or `[IntervalField::X,IntervalField::Level]`.
+`nullable()` reports whether the producer permits missing values. An empty
+key description or absent nullability means the producer does not declare it.
+Only evaluation creates a real domain identity. Position equality and
+bootstrap streams use one numeric zero and exact UTC timestamps; the first
+observation retains its original sign or zone in the output.
+
+The summary domain contains `SummaryField::{X,Estimate,N}`, the actual
+`Group` and `Hue` fields when present, and `WeightSum` when weighted. N counts
+retained records, including records with zero weight. Frequency sums are exact
+integers. A single interval adds nullable absolute `Lower` and `Upper` columns.
+SD and SE follow the sample bar rules. Bootstrap draws rerun the estimator
+with their aligned observations. Percentile endpoints use numbers in `[0,100]`.
+A weighted percentile interval endpoint shares the 0–100 lookup of
+`Stat::percentiles(at)`, targeting the exact declared endpoint divided by 100;
+unweighted endpoints retain type-7 binary64 interpolation.
+A single retained observation supplies equal percentile endpoints at its value.
+
+`DisplayInterval::levels` instead produces a second domain, in requested
+level order and then position order. `IntervalField::{X,Level,Lower,Upper}`
+and any actual `Group` and `Hue` fields describe this domain. Members at each
+level are those of the corresponding cell. Each level must be distinct and
+in `(0,1]`. Quantile endpoints use `(1-level)/2` and `(1+level)/2`, with type 7
+on unweighted observations and the generalized inverse of the empirical CDF
+on weighted observations. `Hdi` selects one shortest closed interval with at
+least the requested empirical mass, resolving equal widths by the smaller
+lower endpoint. Zero mass cannot supply a bound. Bands connect positions
+only within one actual group, hue and level, drawing higher coverage first.
+Independent intervals need not nest; the result reports the method and
+whether the bounds nest at every position. `Element::ribbon(lower, upper)`
+accepts two mapped bounds, `Element::ribbon_xy(x, lower, upper)` takes supplied
+coordinates, and `Element::ribbon_template()` inherits layer roles.
+A band level is addressed with `MemberKey::level` and the actual group if
+present. Its membership covers the observed cells in position order.
+Full recipes preserve the group qualifier on a member key as a nested
+`group` array of original keys, separate from a whole-group selection.
+The same preparation supplies the line,
+the bands and the returned tables. Portable recipes preserve built-in choices
+and the distinct summary and interval field families.
+
+`Stat::percentiles(at)` and `Stat::percentiles_count(count)` request finite
+unique probabilities in `[0, 100]` in declaration order, or `count >= 2`
+equally spaced percentiles including both endpoints. `at` and `count` are
+mutually exclusive declarations; `get_at()` and `get_count()` read back which
+form was supplied. Rust constructors return `Result` and reject invalid
+requests before binding. Both forms accept at most 1,000,000
+nodes. Validate an explicit sequence as it is read and check the count before
+allocating equally spaced nodes.
+
+Each actual panel facet, explicit group and hue is one reduction unit over the
+bound numeric `Y`; `x` is not required. A group's observations are ordered once
+for all requested percentiles. The declaration fixes the actual lookup; the
+0–100 output field is never read back to form a probability. Bound numeric case
+weights or exact frequency weights use the empirical inverse CDF of the exact
+cumulative mass, with no conversion of frequencies through binary64. For `at`,
+each weighted target is the exact ratio of the declared binary64 percentile to
+exact 100. For `count`, each node index has exact ratio `index/(count-1)`.
+Unweighted explicit `at` retains the existing type-7 binary64 interpolation on
+the declared value divided by 100. Unweighted `count` uses the type-7 rank
+`(n-1)*index/(count-1)` directly as an integer quotient and remainder:
+a zero remainder returns that order statistic, and a nonzero remainder
+interpolates the adjacent order statistics through the numeric kernel using the
+exact remainder ratio, without first forming a rounded 0–100 probability.
+Missing or non-finite observations and weights are errors by default. Weights must be dimensionless, finite, nonnegative and have
+positive total mass in the selected group; percentiles reject `sampling_units`
+and `compare_key`. The result fields are
+`PercentileField::{Percentile, Y, Group, Hue}`; `Percentile` is the requested
+0–100 value, `Y` inherits the response unit, and `Group` / `Hue` appear when
+those roles are bound. Every output row's `key_fields()` is the percentile
+field and `nullable()` is false. The result domain keys are the requested
+percentiles; every row preserves membership of the actual response and bound
+weights, including zero-weight observations, without creating new observation
+IDs or including unrelated display columns. Point and line elements can consume
+the result through `after_stat`, defaulting their coordinates to the
+percentile and response; multiple marks on one layer share one result per group.
+Portable recipes preserve `at` and `count` declarations separately and the
+percentiles field family.
+
+`Stat::count_points()` and `Stat::unique_rows()` each produce one ordered
+domain of observed cells per panel. Equality uses the bound input columns
+in their original representations, before coordinate conversion, scales,
+clipping or projection. A column with the same display label or paint can
+still have a different original key. Row identity never joins the key
+implicitly. Finite numbers compare exactly, signed zero compares equal,
+and instants compare by UTC nanosecond. The first occurrence determines
+cell order. Both operations retain each cell's source relations in input
+order and return one whole scientific table from `Layer::stat_result`; an
+explicit group query fails because these tables have no per-group split. A
+`Drawing` with one unambiguous statistical result can compute it through
+`stat_result` without a rendering operation. Point reductions accept numeric
+mass. Explicit frequency weights and sampling units produce an error naming
+the unsupported role. The output declarations omit those columns.
+
+A count excludes the weight role from the key. `CountPointsField::Count`
+is an exact integer including zero-weight rows. `WeightSum` adds finite
+nonnegative weights in their additive unit, defaulting to one per row.
+`Prop` divides by the weight in the same panel and explicit group, falling
+back to hue and then the whole panel. Hue always contributes to cell identity.
+For a zero denominator `Prop` is null and mapping that field to a size or
+coordinate reports the group. An empty selection yields typed columns of
+length zero, with no markers or size guide.
+Explicit `omit_null` excludes missing observations and their weights together.
+Non-finite values and missing grouping keys remain errors. Default point area
+is proportional to mass with zero area at zero mass. An explicit statistical
+point size selects its own field and scale. The guide uses the prepared
+scale and domain. Distinct per-element size mappings have separate guides;
+repeated uses of the same mapping share one guide.
+
+Unique rows compare all bound columns, including weights and the optional
+`CompareKey`. Nulls compare equal regardless of their physical contents.
+Present NaNs form a distinct class. Each first representative retains its
+original values, validity, logical slot and optional ID. The result exposes
+`representative_slots` only for operations that retain actual rows. A point
+picked from a statistical layer exposes the contributing `source_members`
+and available original IDs. An aggregate has a result index, with no
+editable source-row reference. A unique row can address its representative.
+
+Full recipes preserve these built-in producers, the source selectors and
+ordered element mappings. Each `after_stat` selection names its producer
+family and exactly one dedicated `field` or retained input `role`. A size
+mapping includes its scale. Rebinding computes fresh cells and membership.
+Full recipes preserve authored-layer weights and independent sampling units:
+`weights` uses the sample-bar `weight_kind` choice (`case` default, or exact
+`frequency` integers with no floating-point conversion), and `sampling_units`
+retains original category/raw keys. Reading and source replacement restore the
+selectors and recompute results and memberships from the replacement rows.
+Omitting `weight_kind` selects case weights. Style application
+leaves the receiver's data bindings untouched. Process-local function
+producers still fail export.
+
+Fixed histogram edges are finite, strictly increasing coordinates in the
+sample unit. The default intervals are left-closed and right-open, with the
+final right endpoint included. `BinClosure::Right` assigns interior ties
+to the preceding bin. Both outer edges are always included. This rule
+applies in the original coordinate, before display conversion or reversal.
+Validate the full sample first. Only admitted rows
+contribute to bins, their denominator, the internal KDE and the sampled rug.
+Omitting a row from these domains preserves every other original slot and
+ID. Automatic edges must still cover all observations. A panel with zero
+admitted observations has zero counts and undefined normalized fields;
+requesting a normalized statistic requires positive mass. Display windows
+do not alter membership or mass. Full recipes store the ordered coordinates
+as `histogram_bins = { edges = [...] }`, mutually exclusive with `count`
+and `width`. Rebinding recomputes the partition.
+
+`HistogramBins::integers()` requires whole observations and covers every
+integer from the minimum to the maximum, including gaps. Its edges are
+half-integers. A fixed positive width w can be aligned by one finite
+`boundary(b)` or `center(c)`. The edges are b + kw or c + (k − 1/2)w
+for integer k, rounded once to binary64. Start at the greatest edge at
+or below the minimum and continue through the first edge that covers
+the maximum, with at least one bin. Reject nonfinite or indistinguishable
+edges and requests above 1,000,000 bins. All observations in the chosen
+edge population participate, including zero weights. Recipes declare
+`histogram_bins = "integers"` or `{ width = 2.0, center = 1.0 }` (or
+`boundary` in place of `center`), and `histogram_bin_closure = "right"`
+for right-closed bins. Supplied geometry accepts no bin training rule.
+
+`HistogramBins::width_function` and `HistogramBins::edges_function` are
+process-local bin selectors evaluated with a short-lived `SampleView` of the
+actual `bin_scope` population. The view keeps original observation order,
+source slots, explicit row IDs, aligned optional masses including zero-weight
+rows, the source measurement unit, and the selected partition keys via
+`dimension`. Each required scope range is invoked once in first-seen source
+order, including across facets, groups, shared normalization pools and
+selected results; static rules and supplied geometry never invoke them. A
+width function returns a finite positive width in the source unit in data
+space. Under `BinSpace::Log10` it follows static fixed-width semantics and
+returns a finite positive width in decades. An edge function returns finite
+strictly increasing original-unit edges with length in `2..=1,000,001`;
+under `BinSpace::Log10` the edges must be positive and remain distinct in
+both coordinates. Returned edges behave as explicit fixed edges for the
+scope: observations outside them do not enter masses, members, denominator
+pools (including cross-group pools), the internal KDE or the rug, while
+`BinClosure` still assigns admitted interior ties and both outer endpoints
+remain included. Callback errors propagate unchanged. Width functions always
+enclose all admitted observations; functions are not evaluated by recipe
+capture, which rejects live functions in `histogram_bins`. Frozen results
+and repeated publication reuse prepared edges without invoking callbacks.
+
+Histogram binning uses the original coordinate by default. Selecting
+`BinSpace::Log10 { reference }` specifies z = log10(x/reference), with a
+positive finite reference in the source unit. Validate every source x,
+including zero-weight and out-of-support rows, before grouping. Log
+coordinates require a meaningful ratio scale and positive values. Integer
+centers require data space. For a nonpositive logarithmic sample, fractional
+integer-bin sample or unrepresentable half-edge, identify the original
+observation slot and its row ID when supplied, including in grouped and
+projected inputs. Train automatic, count, width and aligned
+rules on z. Explicit edges remain in x. Use the original x intervals to
+assign observations; report Lower, Upper, Center and Width on z, retaining
+row correspondence when a decreasing physical conversion reverses the
+geometry. Edges must be finite and distinct in both spaces. Changing the
+reference translates the reported log positions and leaves unanchored
+physical boundaries, membership and rates unchanged. An explicit anchor
+denotes a coordinate relative to the specified reference.
+
+`BinMeasure::Data` uses the width in the displayed physical variable for
+density and frequency. `BinMeasure::Transformed` uses the width in z and
+requires a transformed bin space. KDEs on the same axis are estimated
+or supplied in x, and converted by multiplying by x ln(10) for rates per
+decade. Changing the display scale alone never changes the statistic.
+Per-decade rate geometry carries its own aligned positive `decade_widths`
+for replay and integration, including after nonlinear display conversion.
+The widths declare the rate measure even without a bin training rule.
+Their unit is Δdecade. Keep a missing position unit distinct from an
+explicit dimensionless position, including the KDE, bandwidth and rug.
+Recipes retain `histogram_bin_space = { log10_reference = 1.0 }` and
+`histogram_bin_measure = "transformed"`; supplied rate widths are an
+optional numeric binding in the supplied bin domain.
+
+Histogram weights are finite, nonnegative, aligned sample masses. Validate
+every row and any additive weight unit before selecting a support. The
+automatic edge estimator uses the original sample, including zero-weight
+observations. Each admitted row contributes one record to `BinField::Count`
+and its weight to `Mass`. Unweighted mass is an exact integer. Weighted mass
+and its denominator use the original weight unit. For bin mass m, total D
+and bin width d, the heights `count`, `frequency`, `probability`, `percent`
+and `density` are m, m/d, m/D, 100m/D and m/(D d), respectively. Only the
+last three require D > 0. Under a change of position units, frequency and
+density preserve the mass or probability in the bin. Sampled rugs retain
+zero-weight observations. The internal KDE uses the admitted positive
+weights for both bandwidth and density, with the same estimator as Density.
+The supplied KDE keeps its own domain, values and membership.
+
+Sample histograms produce one bin table per observed combination of
+`group` and `hue`, in first appearance order. Each group retains its own
+sample slots and optional IDs. Hue controls bin color and the categorical
+guide; a graphical group alone does not select a different color.
+Select one result by its original key, or by the ordered pair (group,
+hue). Two channels referring to the same field contribute one key.
+`BinField::Group` and `BinField::Hue` contain the original bound keys
+when present. Bin, KDE and rug domains all identify the same group.
+A query for one group fits only that group's KDE. The binning and mass
+populations still include every eligible observation. Supplied bin
+geometry is self-contained and accepts neither grouping channel.
+
+Sample histograms share automatic bin edges within a panel by default.
+`bin_scope` may select individual groups, the entire plot, or the groups
+that agree on chosen facet and grouping keys. Train the edges once from
+the original values in that population. Explicit edges take precedence.
+`normalization` independently selects the mass D of the current group
+(default), the panel, the plot, or groups matching chosen dimensions.
+Exclude observations outside explicit edges from every denominator. The
+unscaled count and frequency fields are independent of the normalization.
+An internal KDE uses the same population share W/D as the histogram, with
+W the local admitted mass. A zero contribution to a positive population
+requires no fit. Each supplied KDE retains its original ordinate.
+Supplied bin geometry cannot train shared bins or denominators.
+
+Histogram positions operate within a panel on completed heights, including
+any cumulative scan and conversion of the position unit. `stack`, `fill`
+and `dodge` require matching original edges. Diagnose the two groups and
+the first differing edge before arranging the bars. A missing series
+reserves its dodge slot unless `compact` is set. Use the declaration's
+observed series order for both stacking and slot allocation, even when a
+panel encounters the same series in another order.
+
+`stack` starts at zero and adds each group's height at the same bin.
+`fill` divides each prefix by the sum of the heights in that stack. A
+zero total produces no ink. Compute each endpoint from the exact prefix of
+the finite heights. Reject overflow or indistinguishable endpoints of a
+positive contribution. The share axis defaults to unit `1` and accepts
+positive ratio conversions such as `%`. The bin result retains its
+statistical unit. A KDE or rug with statistical ordinates cannot use this
+share axis. `stack` and `dodge` leave any such overlays at their original
+coordinates.
+
+`dodge` divides the actual bin on the displayed position scale. Its width
+is the fraction of the bin occupied by the whole set of slots, in `(0, 1]`
+(default 1). A `stack` or `fill` followed by `dodge` accumulates separately
+within each selected dodge key. Draw and pick from the adjusted rectangles;
+the scientific result, member key, group key and original rows still refer
+to the entire source bin of that series.
+
+`HistogramElement` selects how prepared bins are rendered: `Bars` (default,
+filled rectangles), `Step` (stepped outline), or `FrequencyPolygon` (polyline
+through bin centers). Changing `element` never alters bin edges, statistical
+heights, normalization denominators, observation membership, `HistogramResult`,
+accessibility summaries, or KDE/rug overlays. Both line elements use the theme
+distribution line role (`marks.data_lines.density_line`) colored by the series
+hue/accent and emit line legend keys for both discrete hue legends and mapped
+per-bin `fill_alpha` explanatory legends, keeping the bin `AlphaTarget::Fill`
+(`AlphaUnitKind::Bin`) channel independent of the KDE curve's `AlphaTarget::Line`
+(`AlphaUnitKind::Single`) channel.
+
+For `Step` and `FrequencyPolygon`, defined bins (excluding zero-denominator
+`fill` bins where no share exists) are partitioned into contiguous runs where
+consecutive bins share an exact finite positioned edge (`prev.x.1 == curr.x.0`,
+treating `-0.0` and `+0.0` as the same edge without any epsilon). `Step`
+traces each contiguous run along its positioned bin edges and displayed top
+heights without redundant vertical drops to zero between adjacent shared-edge
+bins; it rises from the displayed baseline at the start of a run and drops to
+the baseline at the end of a run whenever `y_top != y_base`, while a zero-height
+bin stays on the baseline. `FrequencyPolygon` connects consecutive bin centers
+computed with the overflow-safe `f64::midpoint` of `(x0, x1)` (matching
+`BinField::Center`) at their displayed top heights within each contiguous
+run without fabricating outer bins or synthetic zero tails (for example,
+non-uniform edges `[0, 1, 4]` have centers `0.5` and `2.5`). Disconnected
+dodged subslots, single-bin histograms, and bins separated by zero-denominator
+`fill` bins never connect across another group's slot or an undefined bin; an
+isolated defined bin renders a horizontal segment spanning only its own
+`(x0, x1)` at `y_top`. Within a multi-bin contiguous frequency polygon run, each
+bin owns the sub-polyline between adjacent segment midpoints around its center,
+so the union reproduces the exact center-to-center polyline while every emitted
+bin retains `ElementRole::Bin`, its original `MemberKey::bin(lower, upper)`
+(with group key when grouped), its `SourceRows` membership for picking, per-bin
+`fill_alpha` (`AlphaUnitKind::Bin`), and manual `edit_elements` overrides.
+`element_info` reports `GeometryKind::Line` for `ElementRole::Bin` under `Step`
+and `FrequencyPolygon` (and `GeometryKind::Rectangle` under `Bars`). Horizontal
+orientation, reversed axes, clipping, faceting, supplied `HistogramGeometry`,
+KDE/rug overlays, and post-aggregation `position` apply identically. Both full
+and style recipes preserve `histogram_element`.
+
+For all three elements the member bounds are the edges in the original
+histogram position unit, before conversion, dodging, or clipping. A decreasing
+conversion reverses the **order** of the members with the displayed bins.
+It does not rewrite the keys. For example, the bin `[1, 2]` kg keeps the
+member key `(1, 2)` when the displayed bounds are `[1000, 2000]` g.
+Floating bin edges identify signed zeros as the same boundary. Other raw
+keys, including group keys, keep their existing exact identity. The result's coordinate columns describe the displayed unit.
+
+Histogram accumulation is opt-in. `Cumulative::Forward` includes the current
+bin and all preceding bins in the original coordinate. `Reverse` includes
+the current bin and all following bins. Both directions leave bin members,
+counts and individual masses unchanged. Accumulate the exact contributions
+before division, display conversion, axis reversal or clipping. With
+accumulation enabled, sample results add `CumulativeMass`,
+`CumulativeProbability` and `CumulativePercent`. They hold C, C/D and 100C/D;
+the last two are null for zero D. Frequency integrates to mass, density to
+probability. Without a KDE overlay, the result geometry describes the
+integrated ordinate and can be used directly without repeating the scan.
+Supplied heights retain their original field and contribute only the
+corresponding cumulative field.
+Integrate supplied rates over actual widths. No denominator is inferred
+from supplied values. Without a KDE overlay, a raw density KDE cannot share a
+cumulative axis and supplied KDE heights require density bins; an explicit
+overlay permits count, probability, percent and frequency axes and both
+cumulative directions using the rules below.
+
+`Histogram::kde_overlay` selects `KdeOverlay::MatchArea` or
+`KdeOverlay::ExpectedBinMass`; the default is absent and preserves the legacy
+`HistogramComposite::KdeAndRug` density triple plot and raw supplied KDE
+behavior. A sample histogram with no composite fits its internal KDE for the
+overlay without adding a rug; `HistogramComposite::KdeAndRug` retains its rug
+and both internal and precomputed curve branches. A supplied geometry must
+already carry its own KDE curve; its values and membership are never
+re-estimated, normalized or replaced, and nondefault sample kernel or bandwidth
+options remain rejected. Sample weights, admitted bin ranges, shared bin
+scopes, normalization denominators, grouping and facets retain the ordinary
+histogram policies. The raw KDE uses the histogram's positive admitted
+weights and W/D share for internal estimates; supplied KDE keeps its own
+ordinate. The `kde_raw` columns independently convert the raw density to the
+target position coordinate and its natural inverse-position or Δdecade⁻¹ unit,
+rounding that raw readback once; a nonzero raw conversion that rounds to zero
+is rejected as underflow rather than zeroed. The displayed overlay is a
+`DENSITY_CURVE` element with the curve's normal editable stroke and picking, not
+sample observations.
+
+`KdeOverlay::MatchArea` keeps the continuous curve. For a non-cumulative
+histogram its actual display multiplier is `Σ(displayed bin height × measure
+width)` on the final displayed axes, where the measure width is the displayed
+physical bin width for `BinMeasure::Data` and the actual per-bin Δdecade width
+for `BinMeasure::Transformed`; the raw KDE multiplied by the factor has the
+area of the displayed bars (for equal width 2 and count total 10 the factor is
+20). The displayed non-cumulative density combines the original source-unit
+density, this exact multiplier and the absolute inverse display position
+Jacobian `|dx_source/dx_target|`, including affine, nonlinear and decreasing
+unit conversions, before one final displayed-value rounding; decreasing
+conversions reverse the displayed nodes. For a cumulative histogram the
+displayed line is the forward CDF or reverse survival integral, scaled by the
+highest displayed cumulative bin height and reversed with decreasing display
+coordinates; the direction follows the authored original-coordinate scan
+independent of display axis reversal. When an internal estimate already carries
+the W/D population share, the exposed multiplier is the quotient applied to that
+raw curve so the displayed result still matches the bars. Transformation of the
+displayed curve does not alter bin counts, members, denominators or supplied
+KDE rows.
+
+`KdeOverlay::ExpectedBinMass` integrates the KDE probability over each original
+bin in its measure (physical source/display interval for data rates, log10
+interval for transformed per-decade rates) and multiplies by the population.
+For sample histograms the local positive sample mass is split by the
+conditional bin probabilities; normalized statistics divide by the actual
+normalization denominator D, using the displayed physical or decade width for
+frequency and density. For supplied geometry, where no sample denominator
+exists, the represented population is inferred from the supplied raw,
+pre-cumulative heights: count, probability and percent use their raw height
+sum, while frequency and density use `Σ(raw height × measure width)`. The
+resulting expected bin values are converted with the same bin statistic and
+target-unit rules as the bars. In a cumulative histogram, expected increments
+are scanned inclusively in the authored direction; an axis reversal keeps the
+values attached to their bins. The displayed overlay is one derived polyline
+node per displayed bin center in the displayed statistic unit; these nodes are
+prepared expectations, not source records, and for supplied curves integrate
+the supplied density values without re-estimating them. A supplied curve is
+integrated piecewise-linearly and is not rescaled to unit area.
+
+Exact rational arithmetic preserves supplied piecewise-linear bin and cumulative
+integrals from the binary64 node/value operands; a bin needs at most two partial
+endpoint node segments plus middle whole segments, bounding its denominator
+growth. Do not round a segment, bin fraction, population product, width quotient
+or cumulative prefix before the final displayed ordinate. Expected-bin values
+keep the exact fraction through population/denominator and width division and
+through affine/ratio display conversion, rounding each displayed height once.
+Match-area accumulates `Σ(displayed height × width)` from exact products and
+combines the exact multiplier, original density and position Jacobian before
+final displayed node rounding for non-cumulative curves, or exact cumulative
+values and multiplier for cumulative curves; `kde_raw` remains the separately
+rounded natural-unit raw columns. The exposed `kde_scale` is the binary64
+rounding of that exact multiplier, so an unrepresentable nonzero multiplier can
+round to zero while a representable final displayed node remains nonzero.
+Numeric scaling rounds a nonzero final value that underflows binary64 to zero;
+an overflowing final value fails instead of claiming a finite result. A unit
+conversion of a nonzero raw or displayed density whose final conversion rounds
+to zero is rejected under `10_SCIENTIFIC_UNITS.md` instead of being zeroed.
+
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
 shares bin fields and the native geometry, retains the actual KDE bandwidth
 when computed, and distinguishes bin, curve and rug domains. A supplied bin
 height retains its actual declared statistic; missing sample counts, sample
 denominators and estimated bandwidths are not inferred. Its source membership
-identifies the supplied rows. A returned HistogramGeometry can itself be
-supplied to another histogram without re-binning.
+identifies the supplied rows. Without an overlay, a returned HistogramGeometry
+can itself be supplied to another histogram without re-binning. With an overlay,
+geometry contains the actual displayed overlay curve and displayed bin heights
+as display readback, not raw density input; supplying that geometry directly is
+rejected rather than treating the curve as raw density or scaling it twice. To
+re-supply raw KDE data, construct fresh geometry from the bin columns and
+`HistogramResult::kde_raw()` density columns in displayed coordinates and natural
+density units, preserving any explicit dimensions, decade widths or rug. The
+result also exposes `kde_overlay`, the actual `kde_scale` for match-area
+scaling, and `kde_raw`. The KDE result domain retains the raw KDE nodes and
+original members, not the derived expected-bin centers. Full recipes store
+`histogram_kde_overlay = "match_area"` or `"expected_bin_mass"`; overriding
+the geometry component or statistic changes the scientific inputs without
+synthesizing samples. Overlay scaling does not stack or fill histogram bars;
+those are shared position operations.
+
+Standalone one-dimensional ECDF consumes finite numeric samples and an optional
+row-aligned finite nonnegative mass column. Additive weight units are retained
+for count values; proportion and percent are dimensionless or percentage
+values. Sorting is stable and merges equal finite values (including signed
+zeros) into one jump while retaining every original member, including
+zero-weight rows. `EcdfTail::AtOrBelow` is the ordinary right-continuous
+`X <= x` cumulative share, `Above` is the strict `X > x` complement, and
+`AtOrAbove` is the inclusive `X >= x` reverse tail. `complementary` and an
+explicit `tail` are mutually exclusive declarations. A full recipe preserves
+even an explicit `false` or `at_or_below` so rebinding keeps the same
+validation for later edits. Normalization uses the
+declared `DistributionNormalization` population; the shared-denominator
+complement is always computed exactly as `(W - C) / D` from the group's own
+total `W`, never by subtracting a group share from one. A zero-mass observed
+group contributes zero under a positive pooled denominator; a required
+nonpositive denominator fails with the group and option. An `EcdfResult`
+carries the actual display `x`, each jump's original mass,
+selected tail values, tail, statistic, denominator, Group/Hue keys and member
+relations in `EcdfField::{X,Mass,Values,Group,Hue}`; a frozen output and its
+result are not recomputed. Coordinates convert to display targets without
+swapping the inequality or changing members; a strictly decreasing target
+reverses the displayed jump order and flips the step continuity, while
+collapsing distinct jump coordinates fails. Every actual jump is drawn from
+its preceding baseline: ordinary curves begin at zero, strict reverse curves
+begin at the group's total statistic, and the inclusive reverse curve drops to
+zero after its final jump; automatic ordinate ranges include those baselines.
+In original coordinate order the drawn line has no jitter, uses
+right-continuous steps for ordinary and strict reverse tails and
+left-continuous steps for the inclusive reverse tail, and records its original
+source members for picking.
+
+### Two-Dimensional Stem (`Plot::stem`)
+
+`Plot::stem(position, value)` constructs a native two-dimensional stem
+(lollipop) plot with authored `DataRole::Position` (`AxisValues`: categorical,
+raw-key, numeric, Gregorian date, exact UTC instant, or exact duration),
+`DataRole::Value` (`NumericValues`), and optional per-observation
+`DataRole::Baseline` when bound via `Baseline::values(...)`. Constant baselines
+(`Baseline::constant(...)`) and the default zero baseline are configuration
+rather than a bound data role.
+
+- **Orientation & Head.** `Orientation::Vertical` (default) maps `position` to
+  the horizontal axis and `value` to the vertical axis; `Orientation::Horizontal`
+  swaps displayed axes without altering data roles. `StemHead::Circle` (default)
+  draws each stem segment (`ElementRole::Stem`, `GeometryKind::Segment`) and
+  scientific circular endpoint (`ElementRole::StemHead`, `GeometryKind::Point`);
+  `StemHead::None` draws only stems and emits no `ElementRole::StemHead`.
+  Open axis breaks cut the stem and reference line into visible pieces.
+  The head belongs only to the actual endpoint, including a retained boundary;
+  cuts never manufacture heads. All retained pieces keep the observation ID.
+- **True Baseline & Nonlinear Domains.** The default baseline is true zero in
+  the value axis's source unit, converted to the effective display unit when a
+  unit transform is active. Automatic value-axis ranges include both values and
+  resolved baselines. Nonlinear value scales (such as `Log10`, `Log`, `Logit`,
+  or custom functions) reject out-of-domain baselines (including default zero on
+  logarithmic axes) rather than silently substituting an axis minimum.
+- **Identity & Shared Capabilities.** Duplicate positions are preserved without
+  aggregation or deduplication. Stems and heads carry exact original
+  `(row_slot, row_id)` and group/hue keys with no pseudo members, and connect to
+  shared picking, local edits, clipping, freezing, faceting, cross-layer
+  overlays, and full recipe roundtrip / source rebinding.
 
 Density results retain each actual group's evaluation grid, values, bandwidth,
-normalizing count and complete original group/hue keys. An explicit group
-selection computes only that group. Q-Q results retain the original plotting
+actual built-in kernel, normalizing mass and complete original group/hue keys.
+A standalone query of Density, a native Matrix diagonal or a native Marginal
+strip resolves the requested original key in the actual panel before fitting.
+Missing, unknown and ambiguous selections invoke no bandwidth or kernel
+callback. Ambiguity identifies the observed groups on the owning layer.
+A Marginal strip selects from complete pairs and uses all its curves for
+the shared display divisor. A Matrix diagonal fits the widths needed for
+its common grid and evaluates the selected curve with its original weight.
+An explicit Density group selection evaluates only that curve. It includes other
+groups in the selected denominator and fits neighbors only where their
+bandwidths are needed for automatic coordinates. Standalone sample Density
+defaults to the Gaussian kernel and strict Scott bandwidth per group. Selecting
+Epanechnikov, Triangular or Uniform uses its normalized compact shape; selecting
+Silverman uses `sd * (3 n / 4)^(-1/5)`; `Absolute(h)` uses `h` in the original
+measurement unit; `adjust` multiplies the selected width by a positive finite
+factor. Explicit positive absolute widths permit singleton and constant groups,
+while automatic Scott and Silverman still reject them. The automatic grid
+uses 128–2,048 nodes over the three-bandwidth outer extension. If a uniform
+grid would leave fewer than four intervals per bandwidth, add nodes around the
+samples for each bandwidth separately, skipping a gap only when the kernel
+values at both endpoints round to zero. If no grid within that limit provides
+the resolution, preparation fails for the affected group.
+Violin, Raincloud, internal Histogram KDE, native Marginal strips and native
+Matrix diagonals accept the same kernel, bandwidth and adjustment policies.
+Their defaults remain Gaussian and Scott. Each family keeps its own support,
+shared grid and ordinary nominal nodes when those nodes leave at least four
+intervals per fitted bandwidth; otherwise it adds nodes near the samples for
+each fitted bandwidth on the same support. Grids use the actual fitted
+observations, positive weights and actual adjusted bandwidths, retain distinct
+finite coordinates and exact endpoints, and skip a gap only when the kernel
+values at both endpoints round to zero. If no grid within 2,048 nodes provides
+the resolution, or the support cannot be represented, preparation fails for
+the affected group. Categorical profiles retain the
+existing Scott fallback for a constant cell in a nonconstant panel. An
+absolute width also allows a wholly constant panel. Each estimator fits in
+the source unit and uses its family's own grid, peak scaling and denominator.
+Each fitted sample needs only one bandwidth selection and one kernel
+normalization, including when generated nodes resolve a sparse profile or a
+marginal visible-support probe reuses the retained fit. Inactive regions do
+not invoke estimators.
+Supplied Histogram and Raincloud geometry and supplied Histogram curves
+reject nondefault estimation policies without running them.
+Frozen scientific results keep the actual bandwidth and kernel. Q-Q results retain the original plotting
 positions, paired theoretical and observed values, sorted member slots and
 the actual reference-line parameters. Simple OLS retains its fitted
 coefficients, predictions and optional band from the original fit, with a
 separate original observation domain (including excluded null and NaN rows)
 and an independent parameter domain. The prediction fields share the same
 native column buffers. No readback trains the model again.
+For simple OLS with an intercept, R² is undefined when every participating
+response is equal. `stats::regression::{ols, ols_with_operation}` return
+`(intercept, slope, Option<f64>)`; `FitDiagnostics::r_squared()` uses the
+same option and Python exposes `float | None`. Equality is tested on the
+original finite responses without a tolerance; raw squared deviations can
+underflow. The coefficients, predictions, residuals, leverage and applicable
+mean band remain available. A constant predictor still fails the fit.
+
+One-dimensional sample KDE accepts a dimensionless shape `k(u)` through
+`Kernel::function`. Its optional finite, strictly increasing `support`
+is expressed in standardized offsets `u=(x−sample)/h`. Outside those
+limits density is zero and the shape is never called. Without limits the
+domain is the real line. Shape values must be finite and nonnegative.
+Normalize by the declared positive finite integral or estimate it once
+per fitted group. Mirroring an asymmetric law about either physical
+boundary reverses its offset as well as reflecting the sample location.
+An unbounded custom shape has no assumed tail cutoff: where a uniform
+automatic grid cannot resolve the requested widths, supply explicit nodes.
+
+Numerical integrals use adaptive Gauss–Kronrod 7/15 quadrature and a
+rational change of variable on infinite tails. Stop when the sum of
+local absolute differences is at most `atol + rtol * abs(integral)`.
+Defaults are `atol=1e-11`, `rtol=1e-9` and `max_evals=16384` shape
+evaluations per numerical integral. Tolerances are finite, nonnegative
+and not both zero. The limit is positive. Reaching the limit without
+convergence fails the operation. The estimate gives no rigorous error
+bound for arbitrary functions. A supplied CDF describes the normalized
+law. Check its range, monotonicity along each evaluated component and
+agreement with integrated mass at sampled points. Compute short intervals
+and upper tails directly to preserve probabilities lost by subtraction.
+These checks cannot establish the behavior of code between evaluations.
+
+A one-dimensional sample KDE can select a width using a process-local
+`Bandwidth::function` or `Bandwidth::factor_function`. Each receives a
+short-lived `SampleView` of the group's positive-mass observations in input
+order. The former returns an absolute width in input units. The latter
+returns a dimensionless factor multiplying the sample standard deviation
+(using the same weighted covariance as Scott when masses are supplied).
+Both return finite positive values. Apply `adjust` after this selection.
+An absolute width requires no estimated variance. An observed group with
+zero mass contributes no fit to a shared grid and invokes no width function.
+Preparing the common grid and evaluating its curves reuse the same widths.
+
+Standalone Density evaluates at finite increasing coordinates. Explicit
+`support(lower, upper)` replaces the natural limits in the source measurement.
+`DensityBoundary::Truncate` retains all observations, including those outside
+the evaluation interval. `SupportNorm::WholeDensity` keeps their full kernel
+mass and integrates from negative infinity for a cumulative curve.
+`SupportNorm::WithinSupport` divides by the analytic mixture mass in the
+evaluation interval and integrates from its lower bound. Reject zero or
+unrepresentable conditioning mass. No numerical integration of rendered
+segments or viewport truncation changes the scientific fields.
+
+An explicit evaluation grid takes precedence over automatic node placement.
+Evaluate exactly the supplied points, with at least two finite coordinates,
+strictly increasing in the sample measure. A supplied `support` must enclose
+them. Use that interval for conditioning and for reflection, even when the
+first or last evaluation point is interior. Without explicit support, condition
+on the interval between the first and last points. Reflection still requires
+explicit physical limits. `DensityResult.support()` reports the actual first
+and last nodes in the displayed measure.
+
+Standalone Density has independent grid and denominator scopes. The defaults
+are `group` and `within_group`. For a shared grid, fit each observed
+group on its own samples, take the union of their natural support intervals
+and resolve all their bandwidths on common nodes. Explicit support replaces
+the natural interval and explicit coordinates replace automatic nodes.
+No display limit, label, panel order or shared axis changes the population.
+
+For group mass W and population mass D, multiply the density and its integral
+by W/D **after** boundary correction and any conditioning on support. The
+result's denominator is D; original members remain local to the group. On a
+decreasing coordinate integrate the upper tail before scaling. D must be
+positive. An automatic statistical axis title identifies any non-default
+denominator; authored titles take precedence. An observed zero-mass group in a positive population contributes
+zero without a fitted bandwidth. If its entire grid class has no positive
+members and no coordinates were given, use the outer endpoints of the
+participating denominator populations. Empty combinations produce no curves.
+Matrix and Marginal keep their respective display scaling policies.
+
+A standalone Density defaults to overlapping profiles. `identity` preserves
+that placement; at most one `stack` or `fill` may follow or precede identity
+steps. Compare every original evaluation coordinate in the panel before
+conversion. Reject unequal grids with the first different node and both
+group identities. Do not interpolate, pool bandwidths or change the grid or
+denominator policy to obtain a match.
+
+Stack the evaluated density (or the cumulative field when requested) at each
+node, in the order of observed groups in the entire declaration. Each area
+extends from its local prefix to the next prefix; the line follows the upper
+edge. `fill` divides both prefixes by the full total there. Its axis is a
+group share, dimensionless by default, with a positive ratio unit such as
+percent allowed. The source fields, units, memberships and group selection
+remain independent of this display calculation. Missing groups add no marks.
+A zero total breaks all filled profiles at that node. Clip each connected
+piece to the viewport, without joining across breaks or closing upper
+profiles down to zero. A tail too small to alter a rounded local endpoint
+still contributes to the exact prefix and retains its scientific value.
+
+Standalone sample Density accepts one optional row-aligned numeric mass
+column. Validate all weights as finite, nonnegative and free of physical units.
+All sample values must still be finite. A zero-weight observation retains its
+membership and contributes neither a kernel nor an endpoint for automatic
+support. Reflection constrains positive-mass observations. A group normalized
+by its own mass needs a positive representable total `W = Σw`.
+
+For weights, use `Σwᵢ K((x−xᵢ)/h)/(Wh)` under whole-density normalization.
+Condition or reflect the weighted mixture before drawing or integrating.
+Scott and Silverman use `n_eff = W²/Σw²` and unbiased weighted variance
+`(W Σwx² − (Σwx)²)/(W² − Σw²)`. These rules require two positive weights
+and nonzero scale. Absolute bandwidth bypasses the scale estimate. Unweighted
+curves retain their existing evaluation order. An explicit mass column is
+never interpreted as a count of repeated observations.
+
+`DensityBoundary::Reflect` requires explicit physical limits and positive-mass
+observations inside them. Add one image of every observation about each bound. Normalize
+the resulting mixture on the physical interval under either mass convention.
+`cumulative(true)` draws `DensityField::Cumulative` on the same grid and
+retains `DensityField::Density`; the cumulative field is absent by default.
+Both fields share the curve's original members. A selected group keeps its
+own kernel and normalization.
+
+Supplied density curves (`Plot::density_curve(x, density)`) belong to the same
+native `Density` family while staying distinct from sample KDE. They bind
+`DataRole::X` and `DataRole::Density` with optional graphical group, hue,
+facets, and original source row IDs. Each observed group requires at least two
+finite, strictly increasing `x` coordinates in original row order and finite,
+nonnegative `density` values. Supplied curves are never re-estimated,
+normalized, or interpolated; they reject sample-only options (`kernel`,
+`bandwidth`, `adjust`, `weights`, `grid`, `grid_scope`, `normalization`,
+`support`, `boundary`, `support_norm`, and `cumulative`). Their `DensityResult`
+reports `kernel() == None`, `bandwidth() == None`, `denominator() == None`, no
+`DensityField::Cumulative`, and per-node original `SourceMembers` referencing
+each node's original `(x, density)` slot. Stacking and filling reuse the same
+grid-matching check (diagnosing mismatched original grids before conversion)
+and preserve original group keys on both `ElementRole::DensityCurve` and
+`ElementRole::DensityFill`.
 
 Owned native numeric/category/key columns can be supplied directly to subsequent
 bindings; their actual original values, source selection and raw key identities
 remain available.
 
-Categorical bar summaries retain the actual mean or signed contribution
+Categorical bar summaries retain the selected estimate or signed contribution
 before placement and any explicitly selected interval. Exact observation
 counts are available for sample reductions; supplied estimates do not acquire
 sample counts. Interaction cells retain their actual supplied values and
@@ -2314,7 +3914,63 @@ Boxplot results retain the actual quartiles, whisker endpoints, theoretical
 fences and independently identified outlier observations. Violin profiles
 retain the evaluated Gaussian density and bandwidth, including the unmodified
 support endpoints. Closing the painted profile at zero and normalizing by the
-actual display maximum do not change scientific density values. Group counts,
+actual display maximum do not change scientific density values. On Cartesian
+axes, projected violin and raincloud outlines stop where the two sides
+coincide at each tail. Keep one closing node, all interior modes and the
+complete shared grid in the scientific result. Supplied half-profiles with
+nonzero endpoint widths close against the baseline at those endpoints.
+
+### Violin Sides, Inner Marks, Normalization And Supplied Curves
+
+Sampled `Plot::violin` and supplied `Plot::violin_curves(DensityProfiles)` share
+one prepared slot, side, spine, orientation and inner-mark geometry:
+
+- **Sides and spines (`ViolinSide`, `Side`, `ViolinSpine`)**: `both` (default)
+  mirrors around the allocated subslot center `c` (`[c - w/2*q, c + w/2*q]`).
+  `left` and `right` paint center-spined half-violins (`[c - w/2*q, c]` and
+  `[c, c + w/2*q]`). `split` paints half-violins alternating by the full
+  declared series order (or explicit `series_order`), or by an explicit complete
+  `split_by` mapping; absent series in a facet retain their full-order index and
+  side. Under the default `slot_edge` spine, even/left layers extend from
+  `c + w/2` (`[c + w/2 - w*q, c + w/2]`) and odd/right layers extend from
+  `c - w/2` (`[c - w/2, c - w/2 + w*q]`). Under `center` spine, all layers
+  extend from `c` by `w/2 * q`.
+- **Position slots and gap**: `Violin` implements `kind::Positioned` and accepts
+  `Position::identity()` or `Position::dodge()` (including slot span and
+  `compact(bool)`), plus fractional `gap` in `[0, 1)`. Default mirrored `both`
+  with zero gap retains the legacy 0.72 grouped span and `min(0.72/k, 0.34)`
+  body width; `split` or nonzero `gap` uses subslot width `(span/k) * (1 - gap)`.
+- **Orientation and axis reversal**: `Orientation::Vertical` (default) places
+  positions on X and values on Y; `Orientation::Horizontal` places values on X
+  and positions on Y. Both orientations and axis reversals project the same
+  prepared `(position, value)` geometry.
+- **Inner marks and independent cues (`ViolinInner`)**: `auto` draws a box-and-
+  whisker for sampled violins and for supplied curves that attach `summaries`,
+  and draws no box when supplied curves omit summaries. `box` places the IQR box
+  and whiskers inside the active side with spine clearance; `quartiles` draws
+  type-7 Q1, median and Q3 lines across the active profile; `points` plots real
+  observations along the active spine; `stick` draws one segment per real
+  observation interpolated across the active profile width; `none` omits inner
+  marks. Independent `show_means`, `show_extrema`, `show_medians` and
+  `quantiles` consume real summary/quantile domains. `raw_overlay` remains
+  independent of `inner` and preserves its legacy jitter algorithm.
+- **Width normalization and scopes (`ViolinNormalization`, `DistributionScope`)**:
+  `width` (default) normalizes each group by its own peak; `area` scales unit-
+  area profiles by the maximum unit-area peak across `profile_scope` (default
+  `panel`, also `group`, `plot`, or `by(...)`) using actual piecewise-linear
+  curve area; `count` scales peak width by `n_i / max(n)` across `profile_scope`
+  using real observation counts. `grid_scope` controls sampled KDE grid sharing
+  (`panel` default or `group`). Display windows never recompute normalization.
+- **Supplied `DensityProfiles`**: `DensityProfiles::new(groups, coordinate, density)`
+  preserves original `GroupKeys` and supplied curves without re-running KDE or
+  fabricating samples. Independent auxiliary domains `.summaries(BoxSummary)`,
+  `.observations(keys, values)`, `.counts(keys, n)`, `.means(keys, m)`,
+  `.extrema(keys, low, high)` and `.quantiles(keys, prob, values)` validate key
+  alignment and support clean rebinding. Requesting an inner mark, cue, overlay
+  or `count` normalization without the corresponding real domain fails with a
+  role-specific error. Picking a `ViolinBody` reports group/curve identity;
+  picking an individual observation point reports its observation row.
+Group counts,
 summaries and observations retain their own member domains and complete original
 category, series and applicable facet keys.
 
@@ -2373,7 +4029,7 @@ the marginal closing seam and shared display divisor, and from Matrix's
 common-normalization group weight and weighted density. The independent
 scientific operation selects the actual density region and group; it does not
 require fonts or numeric label formatting.
-Marginal prepares each selected native density region's actual Scott
+Marginal prepares each selected native density region's actual
 bandwidths and retains its common display divisor across groups. Mounted
 Joint, Top and Right plots contribute their own scientific results under
 their actual region paths. The remaining native densities retain paired
@@ -2383,7 +4039,10 @@ the bin key and, when IDs were bound, the reducer's actual contributing
 source rows, including on a gathered projection. A bin ordinal never
 identifies a sample row. Matrix evaluates only the selected
 diagonal group after determining that variable's common support and total
-count. Both evaluate distinct representable coordinates of their nominal grids.
+count. Both evaluate distinct finite increasing coordinates of their shared grids.
+Marginal projects strip amplitudes at the same spatial precision as the
+linked measurement axis. Coincident adjacent polygon vertices are stored once;
+the scientific result retains every distinct evaluation coordinate.
 
 Supplied estimate-family results retain the admitted original values,
 including null tuples for explicitly unavailable estimates. Category ordering

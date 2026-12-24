@@ -8,9 +8,13 @@ use std::{
 use toml_edit::{Item, TableLike, Value};
 
 use crate::{
+    animation::{FrameDuration, Frames},
     layout::LayoutReport,
     operation::{self, OperationOptions},
-    output::{save_inner, ArchiveOptions, Format, FrameFormat, Publication},
+    output::{
+        save_inner, ArchiveOptions, Format, FrameFormat, ImageSource, Pages, Publication,
+        PublicationReport, PublicationSpec,
+    },
     Output, Result,
 };
 
@@ -18,11 +22,41 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     codec::{choice, invalid, Codec, Encode},
-    source, Bindings, Recipe,
+    source, BindingArguments, Bindings, Recipe, RecipeDocument,
 };
 
 mod target;
 pub use target::LayoutTarget;
+
+/// Identity of one rendered occurrence in a recipe publication report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PublicationOccurrence {
+    /// A standalone figure or the complete composition.
+    Image,
+    /// An occurrence in the original page order.
+    Page {
+        /// Zero-based page index.
+        index: usize,
+        /// Optional local name, including numeric names.
+        name: Option<String>,
+    },
+    /// A frame before any encoder resampling.
+    Frame {
+        /// Zero-based frame index.
+        index: usize,
+        /// Optional local name.
+        name: Option<String>,
+        /// Exact duration declared by the recipe.
+        duration: FrameDuration,
+    },
+}
+
+enum Product {
+    Image(Box<dyn ImageSource>),
+    Pages(Pages),
+    Frames(Frames),
+}
 
 /// The implemented execution actions for a recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -575,8 +609,10 @@ impl Recipe {
                 let destination = destination
                     .ok_or_else(|| invalid("pages action requires an output destination"))?;
                 let format = settings.page_format(&destination)?;
-                self.pages_inner(bindings)?
-                    .save_document(&destination, format)?;
+                let Product::Pages(pages) = self.product(bindings)? else {
+                    unreachable!("validated pages action")
+                };
+                pages.save_document(&destination, format)?;
                 Ok(RunResult::Written)
             }
             RunAction::Animation => {
@@ -586,8 +622,10 @@ impl Recipe {
                 let destination = destination
                     .ok_or_else(|| invalid("animation action requires an output destination"))?;
                 let format = settings.frame_format(&destination)?;
-                self.frames_inner(bindings)?
-                    .save_frames(&destination, &format)?;
+                let Product::Frames(frames) = self.product(bindings)? else {
+                    unreachable!("validated animation action")
+                };
+                frames.save_frames(&destination, &format)?;
                 Ok(RunResult::Written)
             }
             RunAction::Image => {
@@ -600,20 +638,73 @@ impl Recipe {
                 let destination = destination
                     .ok_or_else(|| invalid("image action requires an output destination"))?;
                 let format = settings.image_format(&destination)?;
-                let output = if self.document.get("base").is_some() {
-                    let composite = self.composition_inner(bindings)?.compose_inner()?;
-                    save_inner(&composite, &destination, &format)?
-                } else {
-                    if self.document.get("placements").is_some() {
-                        return Err(invalid(
-                            "image action for placement declarations requires an explicit base",
-                        ));
-                    }
-                    let figure = self.build_inner(bindings)?;
-                    save_inner(&figure, &destination, &format)?
+                let Product::Image(image) = self.product(bindings)? else {
+                    unreachable!("validated image action")
                 };
-                Ok(RunResult::Image(output))
+                save_inner(image.as_ref(), &destination, &format).map(RunResult::Image)
             }
         }
+    }
+
+    // Choose the deliverable independently of any action or destination.
+    // A mixed document can have a base unrelated to its editable native root.
+    fn product(&self, bindings: &Bindings<'_>) -> Result<Product> {
+        if self.is_pages_document() || self.is_frames_document() {
+            return Ok(match self.collection_inner(bindings)? {
+                RecipeDocument::Pages(pages) => Product::Pages(pages),
+                RecipeDocument::Frames(frames) => Product::Frames(frames),
+                RecipeDocument::Composition(_) => unreachable!("collection request"),
+            });
+        }
+        if self.document.contains_key("base") {
+            let composite = self.composition_inner(bindings)?.compose_inner()?;
+            return Ok(Product::Image(Box::new(composite)));
+        }
+        if self.document.contains_key("placements") {
+            return Err(invalid(
+                "image action for placement declarations requires an explicit base",
+            ));
+        }
+        Ok(Product::Image(Box::new(self.build_inner(bindings)?)))
+    }
+
+    /// Inspect the complete figure, composition, pages or finite frame sequence
+    /// at the requested final size, without executing `[output]`. Pass an empty
+    /// [`Bindings`] for default inputs. Only the selected product's dependencies
+    /// are adopted. Each newly frozen scene is inspected and released in order,
+    /// after any shared frame training and layout, under the supplied operation.
+    pub fn publication_reports<M>(
+        &self,
+        spec: PublicationSpec,
+        bindings: impl BindingArguments<M>,
+        options: &OperationOptions,
+    ) -> Result<Vec<(PublicationOccurrence, PublicationReport)>> {
+        operation::run(options, || {
+            bindings.with_bindings(|bindings| match self.product(bindings)? {
+                Product::Image(source) => Ok(vec![(
+                    PublicationOccurrence::Image,
+                    source.frozen()?.publication_report_inner(spec)?,
+                )]),
+                Product::Pages(pages) => pages.map_pages(|index, name, output| {
+                    Ok((
+                        PublicationOccurrence::Page {
+                            index,
+                            name: name.map(str::to_owned),
+                        },
+                        output.publication_report_inner(spec)?,
+                    ))
+                }),
+                Product::Frames(frames) => frames.map_frames(|index, name, frame| {
+                    Ok((
+                        PublicationOccurrence::Frame {
+                            index,
+                            name: name.map(str::to_owned),
+                            duration: frame.duration(),
+                        },
+                        frame.output().publication_report_inner(spec)?,
+                    ))
+                }),
+            })
+        })
     }
 }

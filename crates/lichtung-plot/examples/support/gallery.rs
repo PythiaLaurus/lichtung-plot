@@ -10,7 +10,7 @@ use lichtung_plot::{
 // ANCHOR: gallery-theme
 pub fn theme() -> lichtung_plot::Result<Theme> {
     let base = Theme::publication();
-    let colors = ["#207F83", "#D47758", "#7772A5", "#B39545"]
+    let colors = ["#207F83", "#C06546", "#7772A5", "#947723"]
         .map(OpaqueColor::hex)
         .into_iter()
         .collect::<lichtung_plot::Result<Vec<_>>>()?;
@@ -66,7 +66,7 @@ pub fn theme() -> lichtung_plot::Result<Theme> {
         .color_scales(
             base.color_scales()
                 .clone()
-                .qualitative(QualitativePalette::fixed(colors)?)?,
+                .qualitative(QualitativePalette::extendable(colors)?)?,
         )
         .build()
 }

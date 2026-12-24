@@ -143,7 +143,7 @@ pub enum Normalization {
         linthresh: f64,
         /// Visual stretch factor for the linear zone (`> 0`, default `1.0`).
         linscale: f64,
-        /// Logarithm base (`> 0`, `!= 1`, default `10.0`).
+        /// Finite logarithm base (`> 1`, default `10.0`).
         base: f64,
     },
     /// Inverse hyperbolic sine normalization `asinh(x / linear_width)`.
@@ -202,6 +202,15 @@ pub(crate) enum NormalizedSample {
     Missing,
 }
 
+#[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
+pub(super) fn bin_fraction(bin: usize, bins: usize) -> f64 {
+    if bins == 1 {
+        0.5
+    } else {
+        bin as f64 / (bins - 1) as f64
+    }
+}
+
 impl Normalization {
     /// Standard linear normalization.
     #[must_use]
@@ -209,38 +218,64 @@ impl Normalization {
         Self::Linear
     }
 
-    /// Logarithmic normalization (`base > 0`, `base != 1`).
+    /// Logarithmic normalization with finite `base > 0`, `base != 1`.
+    /// A base below one gives decreasing scalar logs; the normalized
+    /// fraction still increases from the low to the high domain endpoint.
     pub fn log(base: f64) -> Result<Self> {
-        if !base.is_finite() || base <= 0.0 || (base - 1.0).abs() == 0.0 {
-            return Err(Error::Data(
-                format!("log normalization base must be finite, > 0, and != 1; got {base}").into(),
-            ));
-        }
-        Ok(Self::Log { base })
+        let norm = Self::Log { base };
+        norm.validate_log_parameters()?;
+        Ok(norm)
     }
 
-    /// Symmetric log normalization.
+    /// Symmetric log normalization with finite `base > 1` and finite,
+    /// positive `linthresh` and `linscale`. At `±linthresh` the linear
+    /// center meets the logarithmic branches at `±linscale`.
     pub fn symlog(linthresh: f64, linscale: f64, base: f64) -> Result<Self> {
-        if !linthresh.is_finite() || linthresh <= 0.0 {
-            return Err(Error::Data(
-                format!("symlog linthresh must be finite and > 0; got {linthresh}").into(),
-            ));
-        }
-        if !linscale.is_finite() || linscale <= 0.0 {
-            return Err(Error::Data(
-                format!("symlog linscale must be finite and > 0; got {linscale}").into(),
-            ));
-        }
-        if !base.is_finite() || base <= 0.0 || (base - 1.0).abs() == 0.0 {
-            return Err(Error::Data(
-                format!("symlog base must be finite, > 0, and != 1; got {base}").into(),
-            ));
-        }
-        Ok(Self::SymLog {
+        let norm = Self::SymLog {
             linthresh,
             linscale,
             base,
-        })
+        };
+        norm.validate_log_parameters()?;
+        Ok(norm)
+    }
+
+    // Rust callers can also construct the public variants directly.
+    pub(crate) fn validate_log_parameters(&self) -> Result<()> {
+        match *self {
+            Self::Log { base } => {
+                if !base.is_finite() || base <= 0.0 || base.to_bits() == 1.0_f64.to_bits() {
+                    return Err(Error::Data(
+                        format!("log normalization base must be finite, > 0, and != 1; got {base}")
+                            .into(),
+                    ));
+                }
+            }
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                if !linthresh.is_finite() || linthresh <= 0.0 {
+                    return Err(Error::Data(
+                        format!("symlog linthresh must be finite and > 0; got {linthresh}").into(),
+                    ));
+                }
+                if !linscale.is_finite() || linscale <= 0.0 {
+                    return Err(Error::Data(
+                        format!("symlog linscale must be finite and > 0; got {linscale}").into(),
+                    ));
+                }
+                // A decreasing wing would fold back over the increasing center.
+                if !base.is_finite() || base <= 1.0 {
+                    return Err(Error::Data(
+                        format!("symlog base must be finite and > 1; got {base}").into(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Inverse hyperbolic sine normalization (`linear_width > 0`).
@@ -405,6 +440,7 @@ impl Normalization {
 
     /// Validate that `x` belongs to the mathematical domain of this normalization.
     pub fn validate_input(&self, x: f64) -> Result<()> {
+        self.validate_log_parameters()?;
         if !x.is_finite() {
             return Err(Error::Data(
                 format!("color scale observation must be finite; got {x}").into(),
@@ -456,6 +492,7 @@ impl Normalization {
 
     /// Validate that `domain = (lo, hi)` is admissible for this normalization.
     pub fn validate_domain(&self, domain: (f64, f64)) -> Result<()> {
+        self.validate_log_parameters()?;
         let (lo, hi) = domain;
         if !lo.is_finite() || !hi.is_finite() || hi < lo {
             return Err(Error::Data(
@@ -577,13 +614,7 @@ impl Normalization {
                         pos.saturating_sub(1).min(n_bins - 1)
                     }
                 };
-                #[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
-                let frac = if n_bins == 1 {
-                    0.5
-                } else {
-                    bin as f64 / (n_bins - 1) as f64
-                };
-                Ok(NormalizedSample::Fraction(frac))
+                Ok(NormalizedSample::Fraction(bin_fraction(bin, n_bins)))
             }
             Self::ControlPoints { values, positions } => {
                 let first = values[0];
@@ -714,6 +745,9 @@ impl Normalization {
 
     /// Invert a normalized fraction `t` in `[0, 1]` back into a data value for colorbar tick placement.
     pub fn inverse(&self, domain: (f64, f64), t: f64) -> Result<f64> {
+        if matches!(self, Self::Log { .. } | Self::SymLog { .. }) {
+            self.validate_domain(domain)?;
+        }
         if !t.is_finite() {
             return Err(Error::Data(
                 format!("normalization inverse fraction must be finite; got {t}").into(),
@@ -795,5 +829,105 @@ fn piecewise_linear(xs: &[f64], ys: &[f64], x: f64) -> f64 {
         // The inverse can span -MAX..MAX. Form a convex combination
         // instead of constructing the unrepresentable output difference.
         a * (1.0 - t) + b * t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Normalization, NormalizedSample};
+
+    #[test]
+    fn invalid_log_parameters_are_rejected_by_normalizers_and_color_scales() {
+        use crate::scales::{ColorLut, ComponentColorScale, ContinuousColorScale};
+
+        // With base 1/2 the outer branch maps 2 to 1 + log_(1/2)(2) = 0,
+        // the same value as the origin. No inverse can recover both.
+        let folded = Normalization::SymLog {
+            linthresh: 1.0,
+            linscale: 1.0,
+            base: 0.5,
+        };
+        assert!(folded.inverse((0.0, 2.0), 1.0).is_err());
+        assert!(folded.inverse((0.0, 0.0), 0.0).is_err());
+        assert!(folded.forward_scalar(2.0).is_err());
+        assert!(folded.validate_domain((0.0, 2.0)).is_err());
+        assert!(folded.validate_input(0.0).is_err());
+        for base in [f64::NAN, f64::INFINITY, -2.0, 0.0, 0.5, 1.0] {
+            assert!(Normalization::symlog(1.0, 1.0, base).is_err());
+        }
+        for invalid in [
+            folded,
+            Normalization::SymLog {
+                linthresh: 0.,
+                linscale: 1.,
+                base: 2.,
+            },
+            Normalization::SymLog {
+                linthresh: 1.,
+                linscale: -1.,
+                base: 2.,
+            },
+            Normalization::Log { base: 1. },
+        ] {
+            assert!(invalid.validate_input(1.).is_err());
+            assert!(ContinuousColorScale::sequential(None, None)
+                .unwrap()
+                .normalization(invalid.clone())
+                .is_err());
+            let lut = ColorLut::from_rgb8(1, 1, &[0, 0, 0]).unwrap();
+            assert!(ComponentColorScale::table(lut)
+                .unwrap()
+                .table_normalizations([Normalization::Linear, invalid])
+                .is_err());
+        }
+    }
+
+    #[test]
+    fn symlog_increases_through_both_joins_and_inverts_the_gradient() {
+        let norm = Normalization::symlog(2.0, 1.5, 2.0).unwrap();
+        let domain = (-8.0, 8.0);
+        let mut previous = f64::NEG_INFINITY;
+        for (x, expected) in [
+            (-8.0, -3.5),
+            (-4.0, -2.5),
+            (-2.0, -1.5),
+            (-1.0, -0.75),
+            (0.0, 0.0),
+            (1.0, 0.75),
+            (2.0, 1.5),
+            (4.0, 2.5),
+            (8.0, 3.5),
+        ] {
+            let scalar = norm.forward_scalar(x).unwrap();
+            assert!(scalar > previous);
+            assert!((scalar - expected).abs() < 1e-12);
+            previous = scalar;
+            let NormalizedSample::Fraction(t) = norm.normalize(domain, Some(x)).unwrap() else {
+                panic!("in-domain symlog value");
+            };
+            assert!((norm.inverse(domain, t).unwrap() - x).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn reciprocal_log_preserves_data_order_and_inverts_color_positions() {
+        let norm = Normalization::log(0.5).unwrap();
+        let domain = (0.25, 4.0);
+        norm.validate_domain(domain).unwrap();
+        assert!((norm.forward_scalar(4.0).unwrap() + 2.0).abs() < 1e-12);
+        for (value, fraction) in [
+            (0.25, 0.0),
+            (0.5, 0.25),
+            (1.0, 0.5),
+            (2.0, 0.75),
+            (4.0, 1.0),
+        ] {
+            assert_eq!(
+                norm.normalize(domain, Some(value)).unwrap(),
+                NormalizedSample::Fraction(fraction)
+            );
+            assert!((norm.inverse(domain, fraction).unwrap() - value).abs() < 1e-12);
+        }
+        assert!(norm.validate_input(0.0).is_err());
     }
 }

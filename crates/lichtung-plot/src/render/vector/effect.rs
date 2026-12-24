@@ -31,6 +31,43 @@ pub(crate) fn shifted(path: &Path2D, (dx, dy): (f64, f64)) -> Result<Cow<'_, Pat
     }
 }
 
+/// Measure the original marker even if a halo is drawn first and clipped.
+/// Without visible original ink, use one replacement pass, preferring the
+/// data position over an offset copy. Never count a shadow as a data point.
+pub(crate) fn marker_pass(
+    effects: &[PathEffect],
+    fill: Option<&CanonicalSvgPaint>,
+    stroke: Option<&CanonicalSvgStroke>,
+) -> Option<usize> {
+    let original = fill.is_some_and(CanonicalSvgPaint::visible)
+        || stroke.is_some_and(|s| {
+            s.width > 0.
+                && (s.paint.visible()
+                    || s.gap_paint.as_ref().is_some_and(CanonicalSvgPaint::visible))
+        });
+    let mut replacement = None;
+    let mut shifted = None;
+    for (index, effect) in passes(effects).iter().enumerate() {
+        let ink = match effect {
+            PathEffect::Normal if original => return Some(index),
+            PathEffect::Normal | PathEffect::Shadow { .. } => false,
+            PathEffect::Stroke { stroke, .. } => !stroke.is_invisible(),
+            PathEffect::Paint { fill, stroke, .. } => {
+                fill.as_ref().is_some_and(|p| !p.is_fully_transparent())
+                    || stroke.as_ref().is_some_and(|s| !s.is_invisible())
+            }
+        };
+        if ink {
+            if matches!(effect.get_offset(), (0., 0.)) {
+                replacement.get_or_insert(index);
+            } else {
+                shifted.get_or_insert(index);
+            }
+        }
+    }
+    replacement.or(shifted)
+}
+
 impl EffectPass {
     pub(crate) fn resolve(
         effect: &PathEffect,

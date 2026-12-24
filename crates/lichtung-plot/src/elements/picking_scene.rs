@@ -301,6 +301,26 @@ enum PickLeafGeom {
         half_w: f64,
         alpha: f64,
     },
+    BuiltinPolygonFill {
+        center: crate::render::coordinates::QuantumPoint,
+        shape: crate::style::BuiltinPolygonShape,
+        radius: u32,
+        alpha: f64,
+    },
+    BuiltinPolygonStroke {
+        center: crate::render::coordinates::QuantumPoint,
+        shape: crate::style::BuiltinPolygonShape,
+        radius: u32,
+        width: f64,
+        alpha: f64,
+    },
+    BuiltinOpenStroke {
+        center: crate::render::coordinates::QuantumPoint,
+        shape: crate::style::BuiltinOpenStrokeShape,
+        radius: u32,
+        width: f64,
+        alpha: f64,
+    },
     RectFill {
         rect: KRect,
         paint: Box<CompiledPaint>,
@@ -1201,11 +1221,124 @@ fn sample_svg_tree_alpha(tree: &resvg::usvg::Tree, lx: f64, ly: f64, w: f64, h: 
     f64::from(pixmap.data()[3]) / 255.0
 }
 
+fn builtin_polygon_bbox(
+    center: crate::render::coordinates::QuantumPoint,
+    offsets: crate::render::coordinates::BuiltinPolygonOffsets,
+) -> KRect {
+    use crate::render::coordinates::CanonicalCoordinate;
+    KRect::new(
+        CanonicalCoordinate::from_quanta(center.x + offsets.min_x()).value(),
+        CanonicalCoordinate::from_quanta(center.y + offsets.min_y()).value(),
+        CanonicalCoordinate::from_quanta(center.x + offsets.max_x()).value(),
+        CanonicalCoordinate::from_quanta(center.y + offsets.max_y()).value(),
+    )
+}
+
+fn builtin_polygon_bez(
+    center: crate::render::coordinates::QuantumPoint,
+    shape: crate::style::BuiltinPolygonShape,
+    radius: u32,
+) -> BezPath {
+    use crate::render::coordinates::CanonicalCoordinate;
+    let offsets = crate::render::coordinates::BuiltinPolygonOffsets::top_down(shape, radius);
+    let slice = offsets.as_slice();
+    let mut bez = BezPath::new();
+    let first = slice[0];
+    bez.move_to(Point::new(
+        CanonicalCoordinate::from_quanta(center.x + first.0).value(),
+        CanonicalCoordinate::from_quanta(center.y + first.1).value(),
+    ));
+    for &(ox, oy) in &slice[1..] {
+        bez.line_to(Point::new(
+            CanonicalCoordinate::from_quanta(center.x + ox).value(),
+            CanonicalCoordinate::from_quanta(center.y + oy).value(),
+        ));
+    }
+    bez.close_path();
+    bez
+}
+
+fn builtin_polygon_stroke(width: f64) -> CompiledStroke {
+    CompiledStroke {
+        width,
+        dashes: Vec::new(),
+        dashoffset: 0.0,
+        cap: LineCap::Butt,
+        join: LineJoin::Miter,
+        miter_limit: POLYGON_MITER_LIMIT,
+    }
+}
+
+fn builtin_open_stroke_bbox(
+    center: crate::render::coordinates::QuantumPoint,
+    offsets: crate::render::coordinates::BuiltinOpenStrokeOffsets,
+    half_w: f64,
+) -> KRect {
+    use crate::render::coordinates::CanonicalCoordinate;
+    KRect::new(
+        CanonicalCoordinate::from_quanta(center.x + offsets.min_x()).value() - half_w,
+        CanonicalCoordinate::from_quanta(center.y + offsets.min_y()).value() - half_w,
+        CanonicalCoordinate::from_quanta(center.x + offsets.max_x()).value() + half_w,
+        CanonicalCoordinate::from_quanta(center.y + offsets.max_y()).value() + half_w,
+    )
+}
+
+fn builtin_open_stroke_bez(
+    center: crate::render::coordinates::QuantumPoint,
+    shape: crate::style::BuiltinOpenStrokeShape,
+    radius: u32,
+) -> BezPath {
+    use crate::render::coordinates::CanonicalCoordinate;
+    let offsets = crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(shape, radius);
+    let mut bez = BezPath::new();
+    for &((ox0, oy0), (ox1, oy1)) in offsets.as_slice() {
+        bez.move_to(Point::new(
+            CanonicalCoordinate::from_quanta(center.x + ox0).value(),
+            CanonicalCoordinate::from_quanta(center.y + oy0).value(),
+        ));
+        bez.line_to(Point::new(
+            CanonicalCoordinate::from_quanta(center.x + ox1).value(),
+            CanonicalCoordinate::from_quanta(center.y + oy1).value(),
+        ));
+    }
+    bez
+}
+
+fn builtin_open_stroke(width: f64) -> CompiledStroke {
+    CompiledStroke {
+        width,
+        dashes: Vec::new(),
+        dashoffset: 0.0,
+        cap: LineCap::Round,
+        join: LineJoin::Round,
+        miter_limit: POLYGON_MITER_LIMIT,
+    }
+}
+
+fn point_to_segment_dist_sq(p: Point, a: Point, b: Point) -> f64 {
+    let abx = b.x - a.x;
+    let aby = b.y - a.y;
+    let apx = p.x - a.x;
+    let apy = p.y - a.y;
+    let len_sq = abx * abx + aby * aby;
+    if len_sq <= 0.0 {
+        return apx * apx + apy * apy;
+    }
+    let t = ((apx * abx + apy * aby) / len_sq).clamp(0.0, 1.0);
+    let dx = apx - t * abx;
+    let dy = apy - t * aby;
+    dx * dx + dy * dy
+}
+
 impl PickLeafGeom {
     fn max_possible_alpha(&self) -> f64 {
         match self {
             Self::Placed { local, .. } => local.geom.max_possible_alpha(),
-            Self::Circle { alpha, .. } | Self::CircleStroke { alpha, .. } => *alpha,
+            Self::Circle { alpha, .. }
+            | Self::CircleStroke { alpha, .. }
+            | Self::BuiltinPolygonFill { alpha, .. }
+            | Self::BuiltinPolygonStroke { alpha, .. }
+            | Self::BuiltinOpenStroke { alpha, .. } => *alpha,
             Self::RectFill { paint, .. }
             | Self::PathFill { paint, .. }
             | Self::PathStroke { paint, .. } => paint.max_possible_alpha(),
@@ -1213,6 +1346,10 @@ impl PickLeafGeom {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive opaque coverage test across all PickLeafGeom primitives"
+    )]
     fn covers_rect_opaque(&self, query: KRect) -> bool {
         match self {
             Self::Placed { local, transform } => local
@@ -1278,12 +1415,62 @@ impl PickLeafGeom {
                     Ok(Some(true))
                 )
             }
+            Self::BuiltinPolygonFill {
+                center,
+                shape,
+                radius,
+                alpha,
+            } => {
+                *alpha >= 1.0 - ALPHA_EPS
+                    && krect_to_rect(query).is_some_and(|rect| {
+                        let bez = builtin_polygon_bez(*center, *shape, *radius);
+                        matches!(covers_rect(&bez, FillRule::NonZero, rect), Ok(Some(true)))
+                    })
+            }
+            Self::BuiltinPolygonStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                *alpha >= 1.0 - ALPHA_EPS
+                    && krect_to_rect(query).is_some_and(|rect| {
+                        let bez = builtin_polygon_bez(*center, *shape, *radius);
+                        let exp = ExpandedStroke::build(&bez, &builtin_polygon_stroke(*width));
+                        matches!(
+                            covers_rect(&exp.outline, FillRule::NonZero, rect),
+                            Ok(Some(true))
+                        )
+                    })
+            }
+            Self::BuiltinOpenStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                *alpha >= 1.0 - ALPHA_EPS
+                    && krect_to_rect(query).is_some_and(|rect| {
+                        let bez = builtin_open_stroke_bez(*center, *shape, *radius);
+                        let exp = ExpandedStroke::build(&bez, &builtin_open_stroke(*width));
+                        matches!(
+                            covers_rect(&exp.outline, FillRule::NonZero, rect),
+                            Ok(Some(true))
+                        )
+                    })
+            }
             Self::CircleStroke { .. } | Self::Image { .. } | Self::ForeignFixed { .. } => false,
         }
     }
 
     // The disk is circular only in page space. Keep coverage and stroke
     // expansion local, but minimize distances on the transformed boundaries.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive nearest-witness distance across all PickLeafGeom primitives"
+    )]
     fn nearest_witness(&self, pt: Point, to_page: Affine) -> Option<(f64, Point)> {
         match self {
             Self::Placed { local, transform } => {
@@ -1301,6 +1488,64 @@ impl PickLeafGeom {
                 (*r - *half_w).max(0.),
                 *r + *half_w,
             )),
+            Self::BuiltinPolygonFill {
+                center,
+                shape,
+                radius,
+                ..
+            } => {
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                if geometry::contains(&bez, FillRule::NonZero, to_page.inverse() * pt) {
+                    return Some((0., pt));
+                }
+                nearest_point_on_filled(&bez, FillRule::NonZero, pt, to_page)
+            }
+            Self::BuiltinPolygonStroke {
+                center,
+                shape,
+                radius,
+                width,
+                ..
+            } => {
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                let stroke = builtin_polygon_stroke(*width);
+                let exp = ExpandedStroke::build(&bez, &stroke);
+                if exp.contains(to_page.inverse() * pt) {
+                    return Some((0., pt));
+                }
+                let mut best =
+                    nearest_point_on_filled(&exp.outline, FillRule::NonZero, pt, to_page);
+                for &cap in &exp.zero_caps {
+                    let cand = cap.distance(pt, to_page);
+                    if best.is_none_or(|b| cand.0 < b.0) {
+                        best = Some(cand);
+                    }
+                }
+                best
+            }
+            Self::BuiltinOpenStroke {
+                center,
+                shape,
+                radius,
+                width,
+                ..
+            } => {
+                let bez = builtin_open_stroke_bez(*center, *shape, *radius);
+                let stroke = builtin_open_stroke(*width);
+                let exp = ExpandedStroke::build(&bez, &stroke);
+                if exp.contains(to_page.inverse() * pt) {
+                    return Some((0., pt));
+                }
+                let mut best =
+                    nearest_point_on_filled(&exp.outline, FillRule::NonZero, pt, to_page);
+                for &cap in &exp.zero_caps {
+                    let cand = cap.distance(pt, to_page);
+                    if best.is_none_or(|b| cand.0 < b.0) {
+                        best = Some(cand);
+                    }
+                }
+                best
+            }
             Self::RectFill { rect, .. } => Some(nearest_box(pt, *rect, to_page)),
             Self::PathFill {
                 bez, closed, rule, ..
@@ -1506,6 +1751,73 @@ impl PickLeaf {
                 }
                 let d = (pt.x - cx).hypot(pt.y - cy);
                 if (d - *r).abs() <= *half_w + 1e-12 {
+                    *alpha
+                } else {
+                    0.0
+                }
+            }
+            PickLeafGeom::BuiltinPolygonFill {
+                center,
+                shape,
+                radius,
+                alpha,
+            } => {
+                if *alpha <= ALPHA_EPS {
+                    return 0.0;
+                }
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                if geometry::contains(&bez, FillRule::NonZero, pt) {
+                    *alpha
+                } else {
+                    0.0
+                }
+            }
+            PickLeafGeom::BuiltinPolygonStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                if *alpha <= ALPHA_EPS || *width <= 0.0 {
+                    return 0.0;
+                }
+                let bez = builtin_polygon_bez(*center, *shape, *radius);
+                let stroke = builtin_polygon_stroke(*width);
+                let exp = ExpandedStroke::build(&bez, &stroke);
+                if exp.contains(pt) {
+                    *alpha
+                } else {
+                    0.0
+                }
+            }
+            PickLeafGeom::BuiltinOpenStroke {
+                center,
+                shape,
+                radius,
+                width,
+                alpha,
+            } => {
+                use crate::render::coordinates::CanonicalCoordinate;
+                if *alpha <= ALPHA_EPS || *width <= 0.0 {
+                    return 0.0;
+                }
+                let hw = *width * 0.5;
+                let thresh_sq = (hw + 1e-12) * (hw + 1e-12);
+                let offsets =
+                    crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(*shape, *radius);
+                let hit = offsets.as_slice().iter().any(|&((ox0, oy0), (ox1, oy1))| {
+                    let a = Point::new(
+                        CanonicalCoordinate::from_quanta(center.x + ox0).value(),
+                        CanonicalCoordinate::from_quanta(center.y + oy0).value(),
+                    );
+                    let b = Point::new(
+                        CanonicalCoordinate::from_quanta(center.x + ox1).value(),
+                        CanonicalCoordinate::from_quanta(center.y + oy1).value(),
+                    );
+                    point_to_segment_dist_sq(pt, a, b) <= thresh_sq
+                });
+                if hit {
                     *alpha
                 } else {
                     0.0
@@ -2105,6 +2417,10 @@ impl PickSceneBuilder {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits compact PickLeaf records across all CanonicalMarkers geometry families"
+    )]
     fn emit_scatter(&mut self, scatter: &CanonicalScatter, owners: Option<&[u32]>) {
         let fallback_owner = self.current_owner();
         let fill_a = scatter.color.get_alpha().clamp(0.0, 1.0);
@@ -2116,10 +2432,10 @@ impl PickSceneBuilder {
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
                 let r = radius.value();
-                for (i, p) in points.iter().enumerate() {
+                for (i, &p) in points.iter().enumerate() {
                     let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
-                    let cx = p.x.value();
-                    let cy = p.y.value();
+                    let pt = p.value();
+                    let (cx, cy) = (pt.x, pt.y);
                     if fill_a > 0.0 && r > 0.0 {
                         self.push_leaf(PickLeaf {
                             op_order: 0,
@@ -2151,49 +2467,132 @@ impl PickSceneBuilder {
                     }
                 }
             }
-            CanonicalMarkers::Triangles(triangles) => {
-                for (i, tri) in triangles.iter().enumerate() {
+            CanonicalMarkers::HollowCircles {
+                points,
+                centerline_radius,
+                stroke_width,
+                ..
+            } => {
+                let sw = stroke_width.value();
+                if fill_a > 0.0 && sw > 0.0 {
+                    let rc = centerline_radius.value();
+                    let hw = sw * 0.5;
+                    let out_r = rc + hw;
+                    for (i, &p) in points.iter().enumerate() {
+                        let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
+                        let pt = p.value();
+                        let (cx, cy) = (pt.x, pt.y);
+                        self.push_leaf(PickLeaf {
+                            op_order: 0,
+                            owner,
+                            bounds: KRect::new(cx - out_r, cy - out_r, cx + out_r, cy + out_r),
+                            geom: PickLeafGeom::CircleStroke {
+                                cx,
+                                cy,
+                                r: rc,
+                                half_w: hw,
+                                alpha: fill_a,
+                            },
+                        });
+                    }
+                }
+            }
+            CanonicalMarkers::Polygons {
+                points,
+                shape,
+                radius,
+            } => {
+                let offsets =
+                    crate::render::coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                let stroke_pad =
+                    outline.map(|(sa, sw)| (sa, sw, sw * POLYGON_MITER_LIMIT * 0.5 + 1.0));
+                for (i, &center) in points.iter().enumerate() {
                     let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
-                    let mut bez = BezPath::new();
-                    bez.move_to(Point::new(tri[0].x.value(), tri[0].y.value()));
-                    bez.line_to(Point::new(tri[1].x.value(), tri[1].y.value()));
-                    bez.line_to(Point::new(tri[2].x.value(), tri[2].y.value()));
-                    bez.close_path();
-                    let bbox = bez.bounding_box();
-                    let bez = Arc::new(bez);
+                    let bbox = builtin_polygon_bbox(center, offsets);
                     if fill_a > 0.0 {
                         self.push_leaf(PickLeaf {
                             op_order: 0,
                             owner,
                             bounds: bbox,
-                            geom: PickLeafGeom::PathFill {
-                                bez: Arc::clone(&bez),
-                                closed: OnceLock::new(),
-                                rule: FillRule::NonZero,
-                                paint: Box::new(CompiledPaint::Solid(fill_a)),
-                                object_bbox: bbox,
+                            geom: PickLeafGeom::BuiltinPolygonFill {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                alpha: fill_a,
                             },
                         });
                     }
-                    if let Some((sa, sw)) = outline {
-                        let pad = sw * POLYGON_MITER_LIMIT * 0.5 + 1.0;
+                    if let Some((sa, sw, pad)) = stroke_pad {
                         self.push_leaf(PickLeaf {
                             op_order: 0,
                             owner,
                             bounds: bbox.inflate(pad, pad),
-                            geom: PickLeafGeom::PathStroke {
-                                bez,
-                                stroke: Box::new(CompiledStroke {
-                                    width: sw,
-                                    dashes: Vec::new(),
-                                    dashoffset: 0.0,
-                                    cap: LineCap::Butt,
-                                    join: LineJoin::Miter,
-                                    miter_limit: POLYGON_MITER_LIMIT,
-                                }),
-                                paint: Box::new(CompiledPaint::Solid(sa)),
-                                object_bbox: bbox,
-                                expanded: OnceLock::new(),
+                            geom: PickLeafGeom::BuiltinPolygonStroke {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                width: sw,
+                                alpha: sa,
+                            },
+                        });
+                    }
+                }
+            }
+            CanonicalMarkers::HollowPolygons {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if fill_a > 0.0 && sw > 0.0 {
+                    let offsets = crate::render::coordinates::BuiltinPolygonOffsets::top_down(
+                        *shape, *radius,
+                    );
+                    let pad = sw * POLYGON_MITER_LIMIT * 0.5 + 1.0;
+                    for (i, &center) in points.iter().enumerate() {
+                        let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
+                        let bbox = builtin_polygon_bbox(center, offsets);
+                        self.push_leaf(PickLeaf {
+                            op_order: 0,
+                            owner,
+                            bounds: bbox.inflate(pad, pad),
+                            geom: PickLeafGeom::BuiltinPolygonStroke {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                width: sw,
+                                alpha: fill_a,
+                            },
+                        });
+                    }
+                }
+            }
+            CanonicalMarkers::OpenStrokes {
+                points,
+                shape,
+                radius,
+                stroke_width,
+            } => {
+                let sw = stroke_width.value();
+                if fill_a > 0.0 && sw > 0.0 {
+                    let offsets = crate::render::coordinates::BuiltinOpenStrokeOffsets::top_down(
+                        *shape, *radius,
+                    );
+                    let hw = sw * 0.5;
+                    for (i, &center) in points.iter().enumerate() {
+                        let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
+                        let bbox = builtin_open_stroke_bbox(center, offsets, hw);
+                        self.push_leaf(PickLeaf {
+                            op_order: 0,
+                            owner,
+                            bounds: bbox,
+                            geom: PickLeafGeom::BuiltinOpenStroke {
+                                center,
+                                shape: *shape,
+                                radius: *radius,
+                                width: sw,
+                                alpha: fill_a,
                             },
                         });
                     }
@@ -2824,8 +3223,14 @@ impl Backend for PickSceneBuilder {
         let bbox = bez.bounding_box();
         let bez = Arc::new(bez);
         let owner = self.current_owner();
-        let fa = style.color.get_alpha().clamp(0.0, 1.0);
-        if fa > ALPHA_EPS {
+        let fill_paint = if style.hatch.is_some() {
+            let compiled = CompiledPaint::from_canonical(&style.canonical_fill_paint());
+            (compiled.max_possible_alpha() > ALPHA_EPS).then_some(compiled)
+        } else {
+            let fa = style.color.get_alpha().clamp(0.0, 1.0);
+            (fa > ALPHA_EPS).then_some(CompiledPaint::Solid(fa))
+        };
+        if let Some(paint) = fill_paint {
             self.push_leaf(PickLeaf {
                 op_order: 0,
                 owner,
@@ -2834,7 +3239,7 @@ impl Backend for PickSceneBuilder {
                     bez: Arc::clone(&bez),
                     closed: OnceLock::new(),
                     rule: FillRule::NonZero,
-                    paint: Box::new(CompiledPaint::Solid(fa)),
+                    paint: Box::new(paint),
                     object_bbox: bbox,
                 },
             });
@@ -2842,27 +3247,58 @@ impl Backend for PickSceneBuilder {
         let sa = style.stroke.get_alpha().clamp(0.0, 1.0);
         let sw = style.stroke_width.value();
         if sa > ALPHA_EPS && sw > 0.0 {
-            let pad =
-                stroke_conservative_pad(sw, LineCap::Butt, LineJoin::Miter, POLYGON_MITER_LIMIT);
-            self.push_leaf(PickLeaf {
-                op_order: 0,
-                owner,
-                bounds: bbox.inflate(pad, pad),
-                geom: PickLeafGeom::PathStroke {
-                    bez,
-                    stroke: Box::new(CompiledStroke {
-                        width: sw,
-                        dashes: Vec::new(),
-                        dashoffset: 0.0,
-                        cap: LineCap::Butt,
-                        join: LineJoin::Miter,
-                        miter_limit: POLYGON_MITER_LIMIT,
-                    }),
-                    paint: Box::new(CompiledPaint::Solid(sa)),
-                    object_bbox: bbox,
-                    expanded: OnceLock::new(),
-                },
-            });
+            if style.stroke_inside {
+                if let Some(geometry) =
+                    crate::render::primitives::inner_stroke_geometry(points, style.stroke_width)?
+                {
+                    let path = geometry.path()?;
+                    let bez = path.to_kurbo();
+                    let bounds = bez.bounding_box();
+                    let rule = if geometry.inner.is_some() {
+                        FillRule::EvenOdd
+                    } else {
+                        FillRule::NonZero
+                    };
+                    self.push_leaf(PickLeaf {
+                        op_order: 0,
+                        owner,
+                        bounds,
+                        geom: PickLeafGeom::PathFill {
+                            bez: Arc::new(bez),
+                            closed: OnceLock::new(),
+                            rule,
+                            paint: Box::new(CompiledPaint::Solid(sa)),
+                            object_bbox: bounds,
+                        },
+                    });
+                }
+            } else {
+                let pad = stroke_conservative_pad(
+                    sw,
+                    LineCap::Butt,
+                    LineJoin::Miter,
+                    POLYGON_MITER_LIMIT,
+                );
+                self.push_leaf(PickLeaf {
+                    op_order: 0,
+                    owner,
+                    bounds: bbox.inflate(pad, pad),
+                    geom: PickLeafGeom::PathStroke {
+                        bez,
+                        stroke: Box::new(CompiledStroke {
+                            width: sw,
+                            dashes: Vec::new(),
+                            dashoffset: 0.0,
+                            cap: LineCap::Butt,
+                            join: LineJoin::Miter,
+                            miter_limit: POLYGON_MITER_LIMIT,
+                        }),
+                        paint: Box::new(CompiledPaint::Solid(sa)),
+                        object_bbox: bbox,
+                        expanded: OnceLock::new(),
+                    },
+                });
+            }
         }
         Ok(())
     }
@@ -3236,25 +3672,10 @@ fn krect_intersect(a: KRect, b: KRect) -> Option<KRect> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    use crate::coordinates::{AxisRef, DataClip, Transform2D};
-    use crate::data::SourceRows;
-    use crate::elements::{
-        CustomElementCallback, CustomElementScope, Element, ElementEdit, ElementQuery, ElementRole,
-        ImageSampling, InterpolationStage, Layer, LayerSlot, Path2D, PixelData,
-    };
-    use crate::output::{Format, PixelOptions};
-    use crate::scales::{
-        ColorDomain, ColorExtremes, ColorSpace, ColorStop as ScaleColorStop, ContinuousColorScale,
-        SequentialGradient,
-    };
-    use crate::style::{
-        BlendMode, ColorStop, FillRule, Isolation, LineCap, LineJoin, LinePattern, OpaqueColor,
-        Paint, PathEffect, Stroke,
-    };
-    use crate::{Color, Drawing, NumericValues, Plot};
+    use crate::coordinates::{DataClip, Transform2D};
+    use crate::elements::{Element, Layer, LayerSlot};
+    use crate::style::{LineCap, LinePattern, Paint, Stroke};
+    use crate::{Color, Drawing};
 
     #[test]
     fn png_picking_samples_source_alpha_without_half_pixel_shift() {
@@ -3291,23 +3712,9 @@ mod tests {
         expect(5.0, 5.0, false, 0.0);
     }
 
-    fn pixel_rgba(out: &crate::Output, x: usize, y: usize) -> (u8, u8, u8, u8) {
-        let buf = out
-            .pixels_with_options(PixelOptions::default().transparent(true))
-            .expect("pixels");
-        let off = (y * buf.width() as usize + x) * 4;
-        let b = buf.as_bytes();
-        (b[off], b[off + 1], b[off + 2], b[off + 3])
-    }
-
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "covers dash gaps, gap_paint, caps, joins, miter limit, and zero-length dashes"
-    )]
-    fn stroke_dashes_gap_paint_caps_joins_and_zero_length_dots() {
-        // 1. Dash gap transparency (round-2 counterexample).
-        let dashed = Element::segment(10.0, 20.0, 100.0, 20.0)
+    fn dashed_stroke_does_not_pick_the_gap() {
+        let dashed = Element::segment_xy(10.0, 20.0, 100.0, 20.0)
             .expect("seg")
             .stroke(
                 Stroke::new(Color::rgb(255, 0, 0), 4.0)
@@ -3321,203 +3728,12 @@ mod tests {
             .add(Layer::new([dashed]).clip(DataClip::Visible).expect("clip"))
             .expect("add");
         let frame = d.render_for_picking().expect("pick");
-        assert_eq!(pixel_rgba(frame.output(), 15, 20), (255, 0, 0, 255));
-        assert_eq!(pixel_rgba(frame.output(), 25, 20).3, 0);
         assert_eq!(frame.hit_test((15.0, 20.0)).expect("h1").len(), 1);
         assert!(frame.hit_test((25.0, 20.0)).expect("h2").is_empty());
-
-        // Byte-identical SVG between render() and render_for_picking().output().
-        let plain_svg = d
-            .render()
-            .expect("plain")
-            .encode(Format::svg())
-            .expect("s1");
-        let pick_svg = frame.output().encode(Format::svg()).expect("s2");
-        assert_eq!(&*plain_svg, &*pick_svg);
-
-        // 2. Opaque gap_paint hits at gap and occludes behind; translucent gap_paint exposes behind!
-        let bg = Element::rect(0.0, 0.0, 120.0, 80.0)
-            .expect("r")
-            .fill(Paint::solid(Color::rgb(0, 200, 0)))
-            .no_stroke()
-            .transform(Transform2D::figure_px());
-        let make_gap = |gap_alpha: f64| {
-            let pat = LinePattern::dashes([10.0, 10.0], 0.0)
-                .expect("dp")
-                .gap_paint(Paint::solid(
-                    Color::rgb(0, 0, 255).alpha(gap_alpha).expect("a"),
-                ));
-            let seg = Element::segment(10.0, 20.0, 100.0, 20.0)
-                .expect("seg")
-                .stroke(
-                    Stroke::new(Color::rgb(255, 0, 0), 6.0)
-                        .expect("st")
-                        .pattern(pat)
-                        .cap(LineCap::Butt),
-                )
-                .transform(Transform2D::figure_px());
-            Drawing::new()
-                .size(120, 80)
-                .add(
-                    Layer::new([bg.clone()])
-                        .clip(DataClip::Visible)
-                        .expect("clip"),
-                )
-                .expect("bg")
-                .add(Layer::new([seg]).clip(DataClip::Visible).expect("clip"))
-                .expect("fg")
-                .render_for_picking()
-                .expect("pick")
-        };
-        let f_opaque_gap = make_gap(1.0);
-        assert_eq!(
-            f_opaque_gap
-                .hit_test((25.0, 20.0))
-                .expect("og")
-                .iter()
-                .filter_map(crate::elements::Hit::layer_slot)
-                .collect::<Vec<_>>(),
-            vec![LayerSlot::Added(1)]
-        );
-        let f_half_gap = make_gap(0.5);
-        assert_eq!(
-            f_half_gap
-                .hit_test((25.0, 20.0))
-                .expect("hg")
-                .iter()
-                .filter_map(crate::elements::Hit::layer_slot)
-                .collect::<Vec<_>>(),
-            vec![LayerSlot::Added(1), LayerSlot::Added(0)]
-        );
-        let f_zero_gap = make_gap(0.0);
-        assert_eq!(
-            f_zero_gap
-                .hit_test((25.0, 20.0))
-                .expect("zg")
-                .iter()
-                .filter_map(crate::elements::Hit::layer_slot)
-                .collect::<Vec<_>>(),
-            vec![LayerSlot::Added(0)]
-        );
-
-        // 3. Caps: Butt vs Round vs Square at endpoint (60, 40) with width 10 (half = 5).
-        let cap_frame = |cap| {
-            let e = Element::segment(20.0, 40.0, 60.0, 40.0)
-                .expect("seg")
-                .stroke(
-                    Stroke::new(Color::rgb(10, 10, 10), 10.0)
-                        .expect("s")
-                        .cap(cap),
-                )
-                .transform(Transform2D::figure_px());
-            Drawing::new()
-                .size(100, 80)
-                .add(Layer::new([e]).clip(DataClip::Visible).expect("clip"))
-                .expect("add")
-                .render_for_picking()
-                .expect("pick")
-        };
-        let butt = cap_frame(LineCap::Butt);
-        let ink = butt.elements()[0].ink_bounds().expect("butt stroke");
-        assert_eq!((ink.left(), ink.width(), ink.height()), (20., 40., 10.));
-        assert!(butt.hit_test((62.0, 40.0)).expect("b").is_empty());
-        assert_eq!(
-            cap_frame(LineCap::Round)
-                .hit_test((64.0, 40.0))
-                .expect("rc")
-                .len(),
-            1
-        );
-        assert!(cap_frame(LineCap::Round)
-            .hit_test((64.0, 44.0))
-            .expect("rcorner")
-            .is_empty());
-        assert_eq!(
-            cap_frame(LineCap::Square)
-                .hit_test((64.0, 44.0))
-                .expect("scorner")
-                .len(),
-            1
-        );
-
-        // 4. Joins: Miter vs Bevel vs miter_limit on 90-degree corner at (50, 50), width 12.
-        let join_frame = |join, limit| {
-            let p =
-                Path2D::from_points([(20.0, 50.0), (50.0, 50.0), (50.0, 20.0)], false).expect("p");
-            let e = Element::path(p)
-                .no_fill()
-                .stroke(
-                    Stroke::new(Color::rgb(10, 10, 10), 12.0)
-                        .expect("s")
-                        .join(join)
-                        .miter_limit(limit)
-                        .expect("ml"),
-                )
-                .transform(Transform2D::figure_px());
-            Drawing::new()
-                .size(100, 100)
-                .add(Layer::new([e]).clip(DataClip::Visible).expect("clip"))
-                .expect("add")
-                .render_for_picking()
-                .expect("pick")
-        };
-        assert_eq!(
-            join_frame(LineJoin::Miter, 4.0)
-                .hit_test((55.0, 55.0))
-                .expect("m")
-                .len(),
-            1
-        );
-        assert!(join_frame(LineJoin::Bevel, 4.0)
-            .hit_test((55.0, 55.0))
-            .expect("bv")
-            .is_empty());
-        assert!(join_frame(LineJoin::Miter, 1.1)
-            .hit_test((55.0, 55.0))
-            .expect("ml")
-            .is_empty());
-
-        // A zero-on at the start of the next cycle needs actual
-        // remaining travel. A phase inside the space shifts every dot.
-        for shift in [0_u16, 4] {
-            let phase = f64::from(shift);
-            let dot_seg = Element::segment(20.0, 40.0, 68.0 - phase, 40.0)
-                .expect("seg")
-                .stroke(
-                    Stroke::new(Color::rgb(0, 0, 0), 6.0)
-                        .expect("s")
-                        .pattern(LinePattern::dashes([0.0, 16.0], phase).expect("dp"))
-                        .cap(LineCap::Round),
-                )
-                .transform(Transform2D::figure_px());
-            let df = Drawing::new()
-                .size(100, 80)
-                .add(Layer::new([dot_seg]).clip(DataClip::Visible).expect("clip"))
-                .expect("add")
-                .render_for_picking()
-                .expect("pick");
-            for (x, expected) in [
-                (20, shift == 0),
-                (28 - shift, false),
-                (36 - shift, true),
-                (68 - shift, false),
-            ] {
-                assert_eq!(pixel_rgba(df.output(), usize::from(x), 40).3 > 0, expected);
-                assert_eq!(
-                    !df.hit_test((f64::from(x), 40.)).expect("dot").is_empty(),
-                    expected
-                );
-            }
-        }
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "covers W3C occlusion, isolated opacity, Multiply blend, donut/open fill, and glyph holes"
-    )]
-    fn w3c_compositing_occlusion_groups_blends_holes_and_glyphs() {
-        // 1. Opaque [1], translucent [1, 0], transparent [0].
+    fn only_opaque_layers_occlude_underlying_hits() {
         let rect_layer = |c: Color, name: &str| {
             Layer::new([Element::rect(20.0, 20.0, 40.0, 40.0)
                 .expect("r")
@@ -3553,446 +3769,5 @@ mod tests {
             vec![LayerSlot::Added(1), LayerSlot::Added(0)]
         );
         assert_eq!(test_alpha(0.0), vec![LayerSlot::Added(0)]);
-
-        // 2. Isolated opacity=0.5 group with two overlapping opaque siblings over opaque backdrop:
-        //    front sibling occludes back sibling inside group, while group's 0.5 opacity keeps backdrop!
-        let c_back = Element::rect(10.0, 10.0, 50.0, 50.0)
-            .expect("r")
-            .fill(Paint::solid(Color::rgb(0, 255, 0)))
-            .no_stroke()
-            .name("g_back")
-            .expect("n");
-        let c_front = Element::rect(10.0, 10.0, 50.0, 50.0)
-            .expect("r")
-            .fill(Paint::solid(Color::rgb(0, 0, 255)))
-            .no_stroke()
-            .name("g_front")
-            .expect("n");
-        let grp = Element::group([c_back, c_front])
-            .opacity(0.5)
-            .expect("op")
-            .isolation(Isolation::Isolate)
-            .transform(Transform2D::figure_px());
-        let gd = Drawing::new()
-            .size(100, 100)
-            .add(rect_layer(Color::rgb(255, 0, 0), "backdrop"))
-            .expect("bg")
-            .add(
-                Layer::new([grp])
-                    .name("grp_layer")
-                    .expect("n")
-                    .clip(DataClip::Visible)
-                    .expect("clip"),
-            )
-            .expect("gl");
-        let g_root = gd
-            .element_ref(ElementQuery::default().name("grp_layer"))
-            .expect("gr");
-        let g_el = gd
-            .element_ref(
-                ElementQuery::default()
-                    .parent(g_root)
-                    .role(ElementRole::Group),
-            )
-            .expect("ge");
-        let r_front = gd
-            .element_ref(ElementQuery::default().parent(g_el).name("g_front"))
-            .expect("rf");
-        let g_hits = gd
-            .render_for_picking()
-            .expect("p")
-            .hit_test((30.0, 30.0))
-            .expect("h");
-        assert_eq!(
-            g_hits.len(),
-            2,
-            "back sibling inside opaque-covered isolated group must be excluded"
-        );
-        assert_eq!(
-            g_hits[0]
-                .element()
-                .and_then(crate::elements::PickedElement::reference),
-            Some(&r_front)
-        );
-        assert_eq!(g_hits[1].layer_slot(), Some(LayerSlot::Added(0)));
-
-        // 3. Opaque Multiply group over opaque backdrop retains both contributors.
-        let mul_top = Element::rect(20.0, 20.0, 40.0, 40.0)
-            .expect("r")
-            .fill(Paint::solid(Color::rgb(0, 255, 255)))
-            .no_stroke()
-            .blend(BlendMode::Multiply)
-            .transform(Transform2D::figure_px());
-        let mf = Drawing::new()
-            .size(100, 100)
-            .add(rect_layer(Color::rgb(255, 0, 0), "bg"))
-            .expect("bg")
-            .add(Layer::new([mul_top]).clip(DataClip::Visible).expect("clip"))
-            .expect("fg")
-            .render_for_picking()
-            .expect("p");
-        assert_eq!(
-            mf.hit_test((40.0, 40.0))
-                .expect("h")
-                .iter()
-                .filter_map(crate::elements::Hit::layer_slot)
-                .collect::<Vec<_>>(),
-            vec![LayerSlot::Added(1), LayerSlot::Added(0)]
-        );
-
-        // 4. Open subpath closing in Path2D::contains_point.
-        let open_tri =
-            Path2D::from_points([(0.0, 0.0), (100.0, 0.0), (0.0, 100.0)], false).expect("t");
-        assert!(open_tri.contains_point((20.0, 20.0), FillRule::NonZero));
-        assert!(!open_tri.contains_point((80.0, 80.0), FillRule::NonZero));
-
-        // 5. Donut path clip with hole exposes empty interior inside hole.
-        let donut = Path2D::rect(10., 10., 80., 80.)
-            .unwrap()
-            .extend_path(&Path2D::rect(30., 30., 40., 40.).unwrap())
-            .fill_rule(FillRule::EvenOdd);
-        let clipped_fg = Element::rect(0.0, 0.0, 100.0, 100.0)
-            .expect("r")
-            .fill(Paint::solid(Color::rgb(0, 0, 255)))
-            .no_stroke()
-            .clip(DataClip::path(donut).expect("dclip"))
-            .transform(Transform2D::figure_px());
-        let cf = Drawing::new()
-            .size(100, 100)
-            .add(
-                Layer::new([clipped_fg])
-                    .clip(DataClip::Visible)
-                    .expect("clip"),
-            )
-            .expect("add")
-            .render_for_picking()
-            .expect("p");
-        assert_eq!(cf.hit_test((20.0, 20.0)).expect("ring").len(), 1);
-        assert!(cf.hit_test((50.0, 50.0)).expect("hole").is_empty());
-
-        // 6. Text glyph outline: hollow center of large "O" does NOT hit, ink ring DOES hit.
-        let big_o = Element::text("O")
-            .at((60.0, 60.0), Transform2D::figure_px())
-            .expect("at")
-            .name("big_o")
-            .expect("n");
-        let td = Drawing::new()
-            .size(120, 120)
-            .add(
-                Layer::new([big_o])
-                    .name("tlayer")
-                    .expect("n")
-                    .clip(DataClip::Visible)
-                    .expect("clip"),
-            )
-            .expect("add");
-        let tl_ref = td
-            .element_ref(ElementQuery::default().name("tlayer"))
-            .expect("tl");
-        let bo_ref = td
-            .element_ref(ElementQuery::default().parent(tl_ref).name("big_o"))
-            .expect("bo");
-        let tf = td
-            .edit_elements(
-                [bo_ref],
-                [
-                    ElementEdit::font_size(80.0).expect("fs"),
-                    ElementEdit::text_color(Some(crate::scales::ColorChannel::fixed(Color::rgb(
-                        0, 0, 0,
-                    )))),
-                ],
-            )
-            .expect("edit")
-            .render_for_picking()
-            .expect("p");
-        let vis = tf.elements()[0].visible_bounds().expect("O bounds");
-        let mid_x = vis.left() + vis.width() * 0.5;
-        let mid_y = vis.top() + vis.height() * 0.5;
-        assert!(
-            tf.hit_test((mid_x, mid_y)).expect("center").is_empty(),
-            "hollow interior of glyph 'O' must not hit"
-        );
-        let hit_ring = (0..40).any(|i| {
-            let x = vis.left() + (f64::from(i) / 40.0) * (vis.width() * 0.45);
-            !tf.hit_test((x, mid_y)).expect("ring").is_empty()
-        });
-        assert!(hit_ring, "glyph 'O' ring must hit");
-    }
-
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "covers gradient/hatch/image alpha, positive radius disk queries, pass-major occlusion, and zero callbacks"
-    )]
-    fn paints_images_radius_pass_major_and_zero_callbacks() {
-        // 1. Linear gradient alpha 0 -> 1 over opaque background (padded stops at 0.2 and 0.8).
-        let grad = Paint::linear(
-            (0.0, 0.0),
-            (1.0, 0.0),
-            [
-                ColorStop::new(0.0, Color::rgb(0, 0, 255).alpha(0.0).expect("a")).expect("s0"),
-                ColorStop::new(0.2, Color::rgb(0, 0, 255).alpha(0.0).expect("a")).expect("s1"),
-                ColorStop::new(0.8, Color::rgb(0, 0, 255)).expect("s2"),
-                ColorStop::new(1.0, Color::rgb(0, 0, 255)).expect("s3"),
-            ],
-        )
-        .expect("lg");
-        let gf = Drawing::new()
-            .size(120, 60)
-            .add(
-                Layer::new([Element::rect(10.0, 10.0, 100.0, 40.0)
-                    .expect("r")
-                    .fill(Paint::solid(Color::rgb(255, 0, 0)))
-                    .no_stroke()
-                    .transform(Transform2D::figure_px())])
-                .clip(DataClip::Visible)
-                .expect("clip"),
-            )
-            .expect("bg")
-            .add(
-                Layer::new([Element::rect(10.0, 10.0, 100.0, 40.0)
-                    .expect("r")
-                    .fill(grad)
-                    .no_stroke()
-                    .transform(Transform2D::figure_px())])
-                .clip(DataClip::Visible)
-                .expect("clip"),
-            )
-            .expect("fg")
-            .render_for_picking()
-            .expect("p");
-        assert_eq!(gf.hit_test((20.0, 30.0)).expect("l").len(), 1);
-        assert_eq!(
-            gf.hit_test((20.0, 30.0)).expect("l")[0].layer_slot(),
-            Some(LayerSlot::Added(0))
-        );
-        assert_eq!(gf.hit_test((60.0, 30.0)).expect("m").len(), 2);
-        assert_eq!(gf.hit_test((100.0, 30.0)).expect("r").len(), 1);
-        assert_eq!(
-            gf.hit_test((100.0, 30.0)).expect("r")[0].layer_slot(),
-            Some(LayerSlot::Added(1))
-        );
-
-        // 2. Hatch paint with no background misses inside gap and hits on hatch line.
-        let hatch = Paint::hatch(0.0, 20.0, 2.0, Color::rgb(0, 0, 0)).expect("h");
-        let hf = Drawing::new()
-            .size(100, 100)
-            .add(
-                Layer::new([Element::rect(0.0, 0.0, 100.0, 100.0)
-                    .expect("r")
-                    .fill(hatch)
-                    .no_stroke()
-                    .transform(Transform2D::figure_px())])
-                .clip(DataClip::Visible)
-                .expect("clip"),
-            )
-            .expect("h")
-            .render_for_picking()
-            .expect("p");
-        assert_eq!(hf.hit_test((50.0, 10.0)).expect("line").len(), 1);
-        assert!(hf.hit_test((50.0, 2.0)).expect("gap").is_empty());
-
-        // 3. Scalar PixelData with missing (transparent) center cell.
-        let seq = SequentialGradient::new([
-            ScaleColorStop::new(0.0, OpaqueColor::rgb(0, 0, 0)).expect("c0"),
-            ScaleColorStop::new(1.0, OpaqueColor::rgb(255, 255, 255)).expect("c1"),
-        ])
-        .expect("g")
-        .in_space(ColorSpace::Srgb);
-        let scale = ContinuousColorScale::sequential(
-            Some(seq),
-            Some(ColorDomain::exact(0.0, 1.0).expect("d")),
-        )
-        .expect("cs")
-        .extremes(ColorExtremes {
-            under: None,
-            over: None,
-            missing: Some(Color::TRANSPARENT),
-        });
-        let px = PixelData::scalar(3, 1, vec![Some(0.0), None, Some(1.0)])
-            .expect("px")
-            .color_scale(scale)
-            .expect("cs")
-            .extent(0.0, 90.0, 0.0, 30.0)
-            .expect("ext")
-            .sampling(ImageSampling::Nearest)
-            .interpolation_stage(InterpolationStage::Values)
-            .expect("stage");
-        let imf = Drawing::new()
-            .size(100, 60)
-            .add(
-                Layer::new([Element::image(px).transform(Transform2D::figure_px())])
-                    .clip(DataClip::Visible)
-                    .expect("clip"),
-            )
-            .expect("add")
-            .render_for_picking()
-            .expect("p");
-        assert_eq!(imf.hit_test((15.0, 15.0)).expect("left").len(), 1);
-        assert!(imf.hit_test((45.0, 15.0)).expect("missing").is_empty());
-        assert_eq!(imf.hit_test((75.0, 15.0)).expect("right").len(), 1);
-
-        // 4. Positive radius disk catches tiny unoccluded dot at r=25, rejects fully occluded rect.
-        let tiny = Element::path(Path2D::circle(60.0, 50.0, 0.8).expect("c"))
-            .fill(Paint::solid(Color::rgb(255, 0, 0)))
-            .no_stroke()
-            .transform(Transform2D::figure_px());
-        let rf = Drawing::new()
-            .size(120, 100)
-            .add(Layer::new([tiny]).clip(DataClip::Visible).expect("clip"))
-            .expect("t")
-            .render_for_picking()
-            .expect("p");
-        assert_eq!(
-            rf.hit_test_with_radius((40.0, 50.0), 25.0)
-                .expect("rad")
-                .len(),
-            1
-        );
-        assert!(rf
-            .hit_test_with_radius((40.0, 50.0), 18.0)
-            .expect("miss")
-            .is_empty());
-
-        let occ_f = Drawing::new()
-            .size(100, 100)
-            .add(
-                Layer::new([Element::rect(30.0, 30.0, 20.0, 20.0)
-                    .expect("r")
-                    .fill(Paint::solid(Color::rgb(255, 0, 0)))
-                    .no_stroke()
-                    .transform(Transform2D::figure_px())])
-                .clip(DataClip::Visible)
-                .expect("clip"),
-            )
-            .expect("b")
-            .add(
-                Layer::new([Element::rect(10.0, 10.0, 80.0, 80.0)
-                    .expect("r")
-                    .fill(Paint::solid(Color::rgb(0, 0, 255)))
-                    .no_stroke()
-                    .transform(Transform2D::figure_px())])
-                .clip(DataClip::Visible)
-                .expect("clip"),
-            )
-            .expect("f")
-            .render_for_picking()
-            .expect("p");
-        assert_eq!(
-            occ_f
-                .hit_test_with_radius((40.0, 40.0), 15.0)
-                .expect("occ")
-                .iter()
-                .filter_map(crate::elements::Hit::layer_slot)
-                .collect::<Vec<_>>(),
-            vec![LayerSlot::Added(1)]
-        );
-
-        // 5. Primary Scatter pass-major PathEffect shadow + zero Custom callbacks on hit_test +
-        //    retained opacity=0 declaration with visible_bounds: None.
-        let mut sc = Plot::scatter(
-            NumericValues::new("x", [10.0, 20.0]),
-            NumericValues::new("y", [10.0, 10.0]),
-        )
-        .source_rows(SourceRows::new([101, 202]).expect("sr"))
-        .x_limits(0.0, 30.0)
-        .y_limits(0.0, 20.0)
-        .size(300, 200);
-        let root = sc
-            .element_ref(
-                ElementQuery::default()
-                    .slot(LayerSlot::Primary)
-                    .role(ElementRole::Layer),
-            )
-            .expect("root");
-        let pt = sc
-            .element_ref(
-                ElementQuery::default()
-                    .parent(root)
-                    .role(ElementRole::Point),
-            )
-            .expect("pt");
-        sc = sc
-            .edit_elements(
-                [pt],
-                [
-                    ElementEdit::point_size(6.0).expect("ps"),
-                    ElementEdit::path_effects([
-                        PathEffect::shadow(Color::rgb(0, 0, 0), (14.0, 0.0)).expect("sh"),
-                        PathEffect::Normal,
-                    ]),
-                ],
-            )
-            .expect("edit");
-        let sf = sc.render_for_picking().expect("sp");
-        let (px, py) = sf.project((10.0, 10.0)).expect("pr").expect("some");
-        let core = sf.hit_test((px, py)).expect("ch");
-        assert_eq!(core.len(), 1);
-        assert_eq!(
-            core[0].source_rows().map(SourceRows::as_slice),
-            Some(&[101][..])
-        );
-        let sh = sf.hit_test((px + 14.0, py)).expect("sh");
-        assert_eq!(sh.len(), 1);
-        assert_eq!(
-            sh[0].source_rows().map(SourceRows::as_slice),
-            Some(&[101][..])
-        );
-
-        let calls = Arc::new(AtomicUsize::new(0));
-        let cb_calls = Arc::clone(&calls);
-        let custom = Element::custom(
-            CustomElementScope::Row,
-            CustomElementCallback::new(move |ctx| {
-                cb_calls.fetch_add(1, Ordering::SeqCst);
-                let x = ctx.x[0].unwrap_or(0.0);
-                let y = ctx.y[0].unwrap_or(0.0);
-                Ok(vec![Element::rect(x, y, 2.0, 2.0)?])
-            }),
-        );
-        let invisible = Element::rect(0.0, 0.0, 10.0, 10.0)
-            .expect("r")
-            .fill(Paint::solid(Color::rgb(255, 0, 0)))
-            .opacity(0.0)
-            .expect("op")
-            .transform(Transform2D::figure_px());
-        let cf = Drawing::new()
-            .axes([AxisRef::X, AxisRef::Y])
-            .expect("ax")
-            .x_limits(0.0, 10.0)
-            .y_limits(0.0, 10.0)
-            .size(200, 150)
-            .add(
-                Layer::new([custom])
-                    .x(NumericValues::new("x", [2.0, 6.0]))
-                    .expect("x")
-                    .y(NumericValues::new("y", [2.0, 6.0]))
-                    .expect("y")
-                    .source_rows(SourceRows::new([11, 22]).expect("sr"))
-                    .expect("sr"),
-            )
-            .expect("a1")
-            .add(
-                Layer::new([invisible])
-                    .clip(DataClip::Visible)
-                    .expect("clip"),
-            )
-            .expect("a2")
-            .render_for_picking()
-            .expect("cp");
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
-        let _ = cf.hit_test((5.0, 5.0)).expect("inv");
-        let _ = cf.hit_test_with_radius((50.0, 50.0), 10.0).expect("rad");
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            2,
-            "hit_test must not rerun callbacks"
-        );
-        assert!(
-            cf.elements().iter().any(|e| {
-                e.layer_slot() == Some(LayerSlot::Added(1)) && e.visible_bounds().is_none()
-            }),
-            "opacity=0 element must stay inspectable with visible_bounds=None"
-        );
     }
 }

@@ -237,6 +237,8 @@ pub(crate) fn check_plot_with_axes(
     axes: &[&crate::coordinates::AxisSource],
 ) -> Result<()> {
     crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+    let measured = source.measured_scale_copy()?;
+    let source = measured.as_deref().unwrap_or(source);
     source.validate_configuration(source.kind())?;
     let appearance = source.resolve_theme()?;
     if source.kind() == PlotKind::Table {
@@ -249,12 +251,7 @@ pub(crate) fn check_plot_with_axes(
     let operation = crate::font::canonical::OperationContext::new();
     let (mut registry, composition) =
         crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;
-    crate::layout::interior::guide::validate_categorical_scale(
-        source,
-        &registry.panels,
-        &appearance,
-        None,
-    )?;
+    crate::layout::interior::guide::validate_categorical_scale(&mut registry.panels, &operation)?;
     let parent_count = registry.panels.len();
     let mut insets = crate::orchestrator::insets::PreparedInsets::default();
     if source.has_scientific_children() {
@@ -387,8 +384,10 @@ pub(crate) fn check_floats(
 }
 
 families! {
-    Scatter=>"scatter", Histogram=>"histogram", Density=>"density", Qq=>"qq",
-    PointInterval=>"point_interval", Line=>"line", Trajectory=>"trajectory", LinePath=>"line_path",
+    Scatter=>"scatter", Histogram=>"histogram", Density=>"density", Ecdf=>"ecdf", Qq=>"qq",
+    Stackplot=>"stackplot",
+    PointInterval=>"point_interval", Line=>"line", Step=>"step", SummaryLine=>"summary_line", Stairs=>"stairs", Trajectory=>"trajectory", LinePath=>"line_path",
+    Stem=>"stem",
     Interaction=>"interaction", Coefficient=>"coefficient", Forest=>"forest", Dumbbell=>"dumbbell",
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Violin=>"violin", Raincloud=>"raincloud",

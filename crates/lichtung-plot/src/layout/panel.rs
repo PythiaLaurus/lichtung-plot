@@ -38,16 +38,18 @@ pub(crate) use projection::FrozenProjectionAxis;
 pub(crate) use semantics::{
     range_policies, AxisSemanticInputs, CoordinateLayoutInputs, RangePolicy, RangeProvenance,
 };
+pub(crate) use sources::count::positions as count_positions;
 pub(crate) use sources::format_guide_label;
 pub(crate) use sources::format_label;
 pub(crate) use sources::interval::fixed_is_empty as fixed_interval_is_empty;
+pub(crate) use sources::{adaptive_positions, decimal_power};
 pub(crate) use sources::{
     labels_fit_for_source, NumericTickPlan, TickCoordinates, TickSource, UnlabelledOperands,
 };
 
 pub(crate) use axis_frame_grid::{
-    build_plot_grid_lines, validate_borrowed_axis_source, validate_local_grid_lines, AxisOmissions,
-    AxisPanelPlan, AxisSystemPlan, GridPlan,
+    build_plot_grid_lines, parallel_tick_requirement, validate_borrowed_axis_source,
+    validate_local_grid_lines, AxisOmissions, AxisPanelPlan, AxisSystemPlan, GridPlan,
 };
 pub(crate) use cells::category_label_span;
 pub(crate) use cells::{TickConstraint, LABEL_CLEARANCE};
@@ -56,6 +58,7 @@ pub(crate) use range_ticks::{anchored_auto_range, continuous_auto_range};
 /// User-configurable axis behavior.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AuthoredAxisSpec {
+    pub(crate) units: Option<Box<crate::builder::measurements::AxisUnits>>,
     /// Explicit visible data range. When `None`, the renderer computes one.
     pub(crate) window: Option<RawWindow>,
     /// Explicit visible temporal window (Date, Instant, or Duration).
@@ -144,6 +147,9 @@ pub(crate) struct DisplayTick<P = f64> {
     /// have to round-trip through the inverse scale to recover its position.
     pub(crate) scaled: Option<f64>,
     pub(crate) label: crate::Text,
+    // A generated quantity remains indivisible unless the tick role opts
+    // into wrapping. Keep this separate from an author's local layout.
+    pub(crate) quantity: bool,
 }
 
 impl<P> DisplayTick<P> {
@@ -152,6 +158,7 @@ impl<P> DisplayTick<P> {
             position,
             scaled: None,
             label: label.into(),
+            quantity: false,
         }
     }
 
@@ -163,6 +170,7 @@ impl<P> DisplayTick<P> {
             position: self.position.clone(),
             scaled: self.scaled,
             label: self.label.try_copy()?,
+            quantity: self.quantity,
         })
     }
 
@@ -318,9 +326,8 @@ pub(crate) struct ProjectionTransforms {
     pub(crate) base_pixel_box: (f64, f64, f64, f64),
     pub(crate) coordinates: Option<std::sync::Arc<crate::coordinates::Coordinates>>,
     pub(crate) coord_projected_ranges: Option<((f64, f64), (f64, f64))>,
-    /// Optional per-axis category slot-center remapping for overlaid categorical scientific layers
-    /// (`local slot k` in `[k, k+1)` maps `u -> centers[k] + (u - (k + 0.5))`).
-    pub(crate) slot_remap: [Option<std::sync::Arc<[f64]>>; 2],
+    /// Local slots for grouped marks, separate from the physical frame.
+    pub(crate) slot_remap: [Option<std::sync::Arc<crate::plots::shared_x::positions::SlotMap>>; 2],
 }
 
 /// A 2D data-to-pixel projection.
@@ -333,6 +340,8 @@ pub struct Projection {
     /// `y0 < y1`, with `y0` at the panel bottom and `y1` at the top.
     pixel_box: (f64, f64, f64, f64),
     category_counts: [Option<usize>; 2],
+    // Local owner for edges and offsets that can cross a slot boundary.
+    mark_slot: Option<usize>,
     transforms: Option<std::sync::Arc<ProjectionTransforms>>,
 }
 
@@ -462,6 +471,7 @@ impl FrozenAxis {
                 position: tick.position,
                 scaled: Some(tick.scaled),
                 label: tick.label,
+                quantity: false,
             })
         }))?;
         let mut minor_ticks = Vec::new();

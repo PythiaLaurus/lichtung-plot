@@ -68,17 +68,33 @@ pub(super) fn project(
     )?;
     let point_shape = style(styles.point_shape.as_ref(), projection);
     let line_pattern = style(styles.line_pattern.as_ref(), projection);
-    if point_shape == Some(StyleExplanation::NeutralizedGroup) {
+    let area_hatch = style(styles.area_hatch.as_ref(), projection);
+    if matches!(
+        point_shape,
+        Some(StyleExplanation::NeutralizedGroup | StyleExplanation::NeutralizedHueAuxiliary)
+    ) {
         key.point
             .as_mut()
             .ok_or_else(|| Error::Render("projected point style has no point".into()))?
             .shape = crate::style::PointShape::Circle;
     }
-    if line_pattern == Some(StyleExplanation::NeutralizedGroup) {
+    if matches!(
+        line_pattern,
+        Some(StyleExplanation::NeutralizedGroup | StyleExplanation::NeutralizedHueAuxiliary)
+    ) {
         key.line
             .as_mut()
             .ok_or_else(|| Error::Render("projected line style has no line".into()))?
             .pattern = crate::style::LinePattern::Solid;
+    }
+    if matches!(
+        area_hatch,
+        Some(StyleExplanation::NeutralizedGroup | StyleExplanation::NeutralizedHueAuxiliary)
+    ) {
+        key.fill
+            .as_mut()
+            .ok_or_else(|| Error::Render("projected fill style has no fill".into()))?
+            .hatch = None;
     }
     key.explanation = GuideExplanation::Projected(GuideExplanationMask {
         alpha: source.alpha_bindings.explanation(),
@@ -89,6 +105,7 @@ pub(super) fn project(
         fill_outline,
         point_shape,
         line_pattern,
+        area_hatch,
     });
     Ok(key)
 }
@@ -127,5 +144,159 @@ fn style(binding: Option<&StyleBinding>, projection: Projection) -> Option<Style
             StyleExplanation::ExplainedGroup
         }
         StyleBinding::InteractionGroup { .. } => StyleExplanation::NeutralizedGroup,
+        StyleBinding::HueAuxiliary { .. } if projection == Projection::HueColor => {
+            StyleExplanation::ExplainedHueAuxiliary
+        }
+        StyleBinding::HueAuxiliary { .. } => StyleExplanation::NeutralizedHueAuxiliary,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::category::{RawCategory, RawField};
+    use crate::decorations::legend::discrete::PreparedGuide;
+    use crate::decorations::legend::source::{LineRole, PointRole};
+    use crate::decorations::legend::{GuideEntryIdentity, GuideSourceKey};
+    use crate::guides::LegendComposition;
+    use crate::layout::ComponentAddress;
+    use crate::orchestrator::registration::PlotScopePolicy;
+    use crate::render::backend::{LineStyle, PointStyle};
+    use crate::style::{LinePattern, PointShape};
+    use crate::{CategoryValues, NumericValues, Plot, Theme};
+    use std::sync::Arc;
+
+    fn pair_key(
+        fields: (&RawField, &RawField),
+        values: (&str, &str),
+        color: Color,
+        shape: PointShape,
+        pattern: LinePattern,
+        plot: &crate::builder::PlotDescription,
+    ) -> Result<GuideSourceKey> {
+        let (group_field, hue_field) = fields;
+        let (group, hue) = values;
+        let identity = GuideEntryIdentity::Pair {
+            group_field: group_field.clone(),
+            group_value: RawCategory::from_shared(Arc::from(group)),
+            hue_field: hue_field.clone(),
+            hue_value: RawCategory::from_shared(Arc::from(hue)),
+        };
+        let point = PointStyle {
+            color,
+            radius: 4,
+            shape,
+            outline: None,
+        };
+        let line = LineStyle {
+            color,
+            width: 2.0,
+            pattern,
+        };
+        // InteractionGroup owns point_shape; HueAuxiliary owns line_pattern.
+        let mut key = GuideSourceKey::collective(identity, plot, true)?
+            .with_point(point, PointRole::Primary)
+            .with_line(line, LineRole::SeriesLine);
+        key.mapping.style_bindings.point_shape = Some(StyleBinding::InteractionGroup {
+            field: group_field.clone(),
+            value: RawCategory::from_shared(Arc::from(group)),
+        });
+        key.mapping.style_bindings.line_pattern = Some(StyleBinding::HueAuxiliary {
+            field: hue_field.clone(),
+            value: RawCategory::from_shared(Arc::from(hue)),
+        });
+        Ok(key)
+    }
+
+    #[test]
+    fn separate_guide_explains_only_each_channels_own_style() -> Result<()> {
+        let theme = Theme::publication().resolve()?;
+        let plot = Plot::interaction(
+            CategoryValues::new("cond", ["c1", "c1", "c1"])?,
+            NumericValues::new("y", [1.0, 2.0, 3.0]),
+            CategoryValues::new("g", ["g1", "g1", "g2"])?,
+            crate::spec::Bounds::new(
+                NumericValues::new("lo", [0.5, 1.5, 2.5]),
+                NumericValues::new("hi", [1.5, 2.5, 3.5]),
+            ),
+        )
+        .hue(CategoryValues::new("h", ["h1", "h2", "h1"])?)
+        .styles([
+            crate::plots::InteractionStyle::new("g1")?.point_shape(PointShape::Circle)?,
+            crate::plots::InteractionStyle::new("g2")?.point_shape(PointShape::Square)?,
+        ]);
+        let desc = plot.description();
+        let gf = RawField::from_shared(Arc::from("g"));
+        let hf = RawField::from_shared(Arc::from("h"));
+        let blue = Color::rgb(0, 114, 178);
+        let orange = Color::rgb(213, 94, 0);
+
+        let keys = vec![
+            pair_key(
+                (&gf, &hf),
+                ("g1", "h1"),
+                blue,
+                PointShape::Circle,
+                LinePattern::Solid,
+                desc,
+            )?,
+            pair_key(
+                (&gf, &hf),
+                ("g1", "h2"),
+                orange,
+                PointShape::Circle,
+                LinePattern::Dashed,
+                desc,
+            )?,
+            pair_key(
+                (&gf, &hf),
+                ("g2", "h1"),
+                blue,
+                PointShape::Square,
+                LinePattern::Solid,
+                desc,
+            )?,
+        ];
+        let mut policy = PlotScopePolicy::for_source(desc, None);
+        policy.guide_composition = LegendComposition::Separate;
+        let separate = PreparedGuide::prepare(
+            desc,
+            &policy,
+            &theme,
+            &ComponentAddress::root(),
+            keys,
+            None,
+            Vec::new(),
+        )?
+        .expect("separate guide");
+        assert_eq!(separate.sections.len(), 2);
+        let group_entries = separate.sections[0].entries();
+        assert_eq!(group_entries.len(), 2);
+        assert_eq!(
+            group_entries[0].key.point.as_ref().unwrap().shape,
+            PointShape::Circle
+        );
+        assert_eq!(
+            group_entries[1].key.point.as_ref().unwrap().shape,
+            PointShape::Square
+        );
+        assert!(group_entries
+            .iter()
+            .all(|e| e.key.line.as_ref().unwrap().pattern == LinePattern::Solid));
+
+        let hue_entries = separate.sections[1].entries();
+        assert_eq!(hue_entries.len(), 2);
+        assert_eq!(
+            hue_entries[0].key.line.as_ref().unwrap().pattern,
+            LinePattern::Solid
+        );
+        assert_eq!(
+            hue_entries[1].key.line.as_ref().unwrap().pattern,
+            LinePattern::Dashed
+        );
+        assert!(hue_entries
+            .iter()
+            .all(|e| e.key.point.as_ref().unwrap().shape == PointShape::Circle));
+        Ok(())
+    }
 }

@@ -1,18 +1,24 @@
 //! Immutable Python configuration values backed only by complete native values.
 
 mod alpha;
+pub(crate) mod bar;
+pub(crate) mod bins;
 pub(crate) mod color_scales;
 pub(crate) mod component;
 pub(crate) mod composition;
+pub(crate) mod connection;
 pub(crate) mod cvd;
 pub(crate) mod data;
+pub(crate) mod distribution;
 pub(crate) mod elements;
 mod font;
 mod guides;
 mod histogram;
+pub(crate) mod intervals;
 mod labels;
 pub(crate) mod layout_report;
 pub(crate) mod layout_values;
+pub(crate) mod moves;
 pub(crate) mod numeric;
 pub(crate) mod object_model;
 pub(crate) mod placement;
@@ -26,6 +32,7 @@ mod text;
 pub(crate) mod text_owners;
 mod theme;
 mod track;
+pub(crate) mod units;
 
 pub(crate) use alpha::{PyAlphaEncoding, PyAlphaMapping};
 pub(crate) use guides::{
@@ -36,13 +43,15 @@ pub(crate) use histogram::{PyHistogramGeometry, PyRaincloudGeometry};
 pub(crate) use labels::PyLabels;
 pub(crate) use layout_values::PyPanelTagSequence;
 pub(crate) use policy::{
-    PyCategoricalColorMap, PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale,
-    PyInteractionStyle, PySignificanceMarkStyle,
+    extract_categorical_color_scale, extract_continuous_color_scale, PyCategoricalColorMap,
+    PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale, PyInteractionStyle,
+    PySignificanceMarkStyle,
 };
 pub(crate) use position::{PyTextCoordinate, PyTextPosition};
 pub(crate) use scientific::{
-    error_bar, PyBootstrap, PyConfidenceInterval, PyPercentileInterval, PyStandardDeviation,
-    PyStandardError,
+    bandwidth, error_bar, error_bar_value, function_value, kernel_config, kernel_object, summary,
+    summary_value, PyBandwidth, PyBootstrap, PyConfidenceInterval, PyKernelFunction,
+    PyPercentileInterval, PyStandardDeviation, PyStandardError,
 };
 pub(crate) use text::metrics::{PyTextMetrics, PyTextTarget};
 pub(crate) use text::{
@@ -108,7 +117,7 @@ pub(crate) fn omitted() -> Py<PyAny> {
     })
 }
 
-fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
+pub(crate) fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
     OMITTED
         .get(value.py())
         .is_some_and(|omitted| value.is(omitted.bind(value.py())))
@@ -116,6 +125,7 @@ fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     OMITTED.get_or_try_init(m.py(), || Py::new(m.py(), Omitted))?;
+    bar::register(m)?;
     m.add_class::<PyTheme>()?;
     m.add_class::<PyLabels>()?;
     m.add_class::<PyTextTheme>()?;
@@ -145,5 +155,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     results::register(m)?;
     position::register(m)?;
     track::register(m)?;
+    units::register(m)?;
     table::register(m)
 }

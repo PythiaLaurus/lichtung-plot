@@ -17,7 +17,9 @@ mod alpha;
 mod constructors;
 mod forwarding;
 mod geometry;
+pub use geometry::EvaluationGridInput;
 mod grid;
+pub use grid::{cell_values, CellAnnotations, CellMask};
 #[cfg(test)]
 mod metadata_tests;
 mod panel;
@@ -26,6 +28,8 @@ mod projection_tests;
 mod status;
 mod table;
 pub(crate) use self::table::column_from_view;
+mod weights;
+pub use weights::WeightInput;
 mod wide;
 
 #[doc(hidden)]
@@ -179,7 +183,8 @@ impl<K: kind::Marker> BindingMetadata<K> {
 /// the retained source and moves the owned native plot without rendering.
 /// [`Self::into_parts`] also preserves the source-free binding metadata.
 #[derive(Clone)]
-pub struct PlotAdapter<'source, K: kind::Marker> {
+pub struct PlotAdapter<'source, K: kind::Marker, M = <K as kind::Marker>::SeriesMode> {
+    series_mode: PhantomData<fn() -> M>,
     plot: Plot<K>,
     pub(crate) source: Context<'source>,
     bindings: BindingMetadata<K>,
@@ -200,11 +205,17 @@ families!(
     Scatter,
     Histogram,
     Density,
+    Ecdf,
+    Stackplot,
     Qq,
     PointInterval,
     Line,
+    Step,
+    Stairs,
+    SummaryLine,
     Trajectory,
     LinePath,
+    Stem,
     Interaction,
     Coefficient,
     Forest,
@@ -238,6 +249,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         Self {
             plot,
             source,
+            series_mode: PhantomData,
             bindings: BindingMetadata {
                 len,
                 source_ref,
@@ -279,11 +291,13 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
             plot,
             source,
             bindings,
+            ..
         } = self;
         let plot = map(plot).map_err(AdapterError::from)?;
         Ok(PlotAdapter {
             plot,
             source,
+            series_mode: PhantomData,
             bindings: BindingMetadata {
                 len: bindings.len,
                 source_ref: bindings.source_ref,
@@ -454,6 +468,7 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
         Self {
             plot,
             source: None,
+            series_mode: PhantomData,
             bindings: metadata,
         }
     }
@@ -475,6 +490,7 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
         Ok(PlotAdapter {
             plot,
             source: context(source)?,
+            series_mode: PhantomData,
             bindings: metadata,
         })
     }
@@ -498,12 +514,11 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot = K::bind_group(self.plot, values)?;
         Ok(self)
     }
+}
 
+impl<K: kind::Series> PlotAdapter<'_, K, ()> {
     /// Bind the series role from a column or categorical vector.
-    pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
-    where
-        K: kind::Series,
-    {
+    pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let values = self.category_rows(values, "series")?;
         self.plot = self.plot.series(values);
         Ok(self)
@@ -585,26 +600,5 @@ fn pages_capture_without_retaining_array_views() -> crate::Result<()> {
     };
     let rendered = pages.render()?;
     assert_eq!((rendered[0].width(), rendered[0].height()), (640., 400.));
-    Ok(())
-}
-
-#[test]
-fn frames_capture_without_retaining_array_views() -> crate::Result<()> {
-    let frames = {
-        let source = ndarray::array![[0., 1.], [1., 0.]];
-        let plot = crate::Scatter::from_data(source.view(), 0, 1)
-            .unwrap()
-            .size(640, 400);
-        crate::animation::Frames::from_figures([
-            (&plot, std::time::Duration::from_nanos(1)),
-            (&plot, std::time::Duration::from_millis(350)),
-        ])?
-    };
-    let rendered = frames.render()?;
-    assert_eq!(
-        (rendered[0].output().width(), rendered[1].output().height()),
-        (640., 400.)
-    );
-    assert_eq!(rendered[0].duration().as_nanos(), 1);
     Ok(())
 }

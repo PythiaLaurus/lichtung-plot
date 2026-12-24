@@ -1,4 +1,4 @@
-//! Closed interior boundary. All 25 families consume prepared semantics and
+//! Closed interior boundary. All families consume prepared semantics and
 //! selected payloads. Parent composition adapters remain separately classified.
 //! Native coordinate axes and frames share one orientation-aware producer.
 
@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, Trajectory, LinePath, Histogram, Density, Qq, Regression },
+    StandardCoordinate { Scatter, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -164,13 +164,34 @@ pub(crate) fn measure_selected_interior(
     request: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
     let plot = context.registered.source;
+    let placed;
+    let layout =
+        if let Some(projection) = context.registered.axes.mark_projection(&layout.projection) {
+            placed = crate::layout::Layout {
+                projection,
+                x_axis: layout.x_axis.clone(),
+                y_axis: layout.y_axis.clone(),
+            };
+            &placed
+        } else {
+            layout
+        };
     match plot.kind() {
         PlotKind::Scatter => crate::plots::scatter::measure_marks(plot, context, request, layout),
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             crate::plots::line::measure_marks(plot, context, request, layout)
+        }
+        PlotKind::Stem => crate::plots::stem::measure_marks(plot, context, request, layout),
+        PlotKind::SummaryLine => {
+            crate::plots::summary_line::measure_marks(context, request, layout)
         }
         PlotKind::Histogram => crate::plots::histogram::measure_marks(context, request, layout),
         PlotKind::Density => crate::plots::density::measure_marks(context, request, layout),
+        PlotKind::Ecdf => crate::plots::ecdf::measure_marks(context, request, layout),
+        PlotKind::Stackplot => {
+            crate::plots::stackplot::measure_marks(plot, context, request, layout)
+        }
+        PlotKind::Stairs => crate::plots::stairs::measure_marks(context, request, layout),
         PlotKind::Qq => crate::plots::qq::measure_marks(plot, context, request, layout),
         PlotKind::Regression => {
             crate::plots::regression::measure_marks(plot, context, request, layout)
@@ -317,45 +338,50 @@ impl PlotDescription {
             PlotKind::Scatter => Some(crate::plots::scatter::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
+            PlotKind::Stackplot => None,
             PlotKind::Qq => Some(crate::plots::qq::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
             PlotKind::Regression => Some(crate::plots::regression::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
-            PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => Some(
+            PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => Some(
                 crate::plots::line::intrinsic_body_minimum(self, registered, theme)?,
             ),
+            PlotKind::Stem => Some(crate::plots::stem::intrinsic_body_minimum(
+                self, registered, theme,
+            )?),
+            PlotKind::SummaryLine => Some(crate::plots::summary_line::intrinsic_body_minimum(
+                registered, theme,
+            )?),
             PlotKind::Density => Some(crate::plots::density::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Ecdf => Some(crate::plots::ecdf::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Stairs => Some(crate::plots::stairs::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Histogram => Some(crate::plots::histogram::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
-                let prepared = registered
-                    .map(|registered| registered.family.as_ref())
-                    .and_then(|family| match family {
-                        crate::orchestrator::registration::FamilyRef::Estimate {
-                            marks, ..
-                        } => Some(marks),
-                        _ => None,
-                    })
-                    .ok_or_else(|| {
-                        Error::Render("estimate intrinsic requires root-prepared rows".into())
-                    })?;
-                Some(
-                    prepared.mark_intrinsic(
-                        registered.expect("prepared Estimate occurrence"),
-                        &registered
-                            .expect("prepared Estimate occurrence")
-                            .axes
-                            .categories(1)
-                            .expect("prepared Estimate categories")
-                            .raw,
-                        theme,
-                    )?,
-                )
+                let registered = registered.ok_or_else(|| {
+                    Error::Render("estimate intrinsic requires root-prepared rows".into())
+                })?;
+                let crate::orchestrator::registration::FamilyRef::Estimate { marks, .. } =
+                    registered.family.as_ref()
+                else {
+                    return Err(Error::Render(
+                        "estimate intrinsic requires prepared estimates".into(),
+                    ));
+                };
+                let categories = registered
+                    .axes
+                    .groups(1)
+                    .expect("prepared Estimate categories");
+                Some(marks.mark_intrinsic(registered, &categories.raw, theme)?)
             }
             PlotKind::Dumbbell => Some(crate::plots::dumbbell::intrinsic_body_minimum(
                 self, registered, theme,
@@ -520,58 +546,14 @@ pub(crate) fn automatic_mark_ink_expansions(
 
     scope: &crate::layout::fit::FitScope,
 ) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
-    let mut expansions = [None; 2];
-    if !automatic.into_iter().any(|axis| axis) || projection.has_custom_coordinates() {
-        return Ok(expansions);
-    }
-
-    let low = projection.project(source[0].0, source[1].0);
-    let high = projection.project(source[0].1, source[1].1);
-    let panel = projection.panel_box();
-    let reversed = [projection.x_reversed(), projection.y_reversed()];
-    for (index, (axis, current, pixels, raw_projected, raw_painted)) in [
-        (
-            ClearanceAxis::X,
-            projection.x_range(),
-            (panel.x0, panel.x1),
-            (low.0, high.0),
-            (bounds.left, bounds.right),
-        ),
-        (
-            ClearanceAxis::Y,
-            projection.y_range(),
-            (panel.y0, panel.y1),
-            (low.1, high.1),
-            (bounds.bottom, bounds.top),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if automatic[index] {
-            let (projected, painted) = if reversed[index] || raw_projected.0 > raw_projected.1 {
-                (
-                    (
-                        pixels.0 + pixels.1 - raw_projected.0,
-                        pixels.0 + pixels.1 - raw_projected.1,
-                    ),
-                    (-raw_painted.1, -raw_painted.0),
-                )
-            } else {
-                (raw_projected, raw_painted)
-            };
-            expansions[index] = automatic_mark_ink_domain(
-                axis,
-                source[index],
-                current,
-                pixels,
-                projected,
-                painted,
-                scope,
-            )?;
-        }
-    }
-    Ok(expansions)
+    ink_expansions(
+        source,
+        projection,
+        bounds,
+        automatic,
+        InkSpace::Relative,
+        scope,
+    )
 }
 
 /// An already selected polygon/line has exact canonical *absolute* ink. Relate
@@ -585,65 +567,106 @@ pub(crate) fn automatic_absolute_ink_expansions(
 
     scope: &crate::layout::fit::FitScope,
 ) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
+    ink_expansions(
+        source,
+        projection,
+        bounds,
+        automatic,
+        InkSpace::Absolute,
+        scope,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum InkSpace {
+    Relative,
+    Absolute,
+}
+
+fn ink_expansions(
+    source: [(f64, f64); 2],
+    projection: &crate::layout::Projection,
+    bounds: crate::render::geometry::GeometryBox,
+    automatic: [bool; 2],
+    space: InkSpace,
+    scope: &crate::layout::fit::FitScope,
+) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
+    use crate::layout::AxisSide;
     let mut expansions = [None; 2];
     if !automatic.into_iter().any(|axis| axis) || projection.has_custom_coordinates() {
         return Ok(expansions);
     }
-
-    let low = projection.project(source[0].0, source[1].0);
-    let high = projection.project(source[0].1, source[1].1);
+    // Pixel distances are proportional to scaled coordinates. Reuse the
+    // projected operands, including those of user-defined scale functions.
+    let (low, start) = projection.project_physical_with_scaled(source[0].0, source[1].0);
+    let (high, end) = projection.project_physical_with_scaled(source[0].1, source[1].1);
     let panel = projection.panel_box();
     let reversed = [projection.x_reversed(), projection.y_reversed()];
-    for (index, (axis, current, pixels, raw_projected, abs_bounds)) in [
+    for (index, (axis, side, pixels, raw, scaled, ink)) in [
         (
             ClearanceAxis::X,
-            projection.x_range(),
+            AxisSide::Bottom,
             (panel.x0, panel.x1),
             (low.0, high.0),
+            (start.0, end.0),
             (bounds.left, bounds.right),
         ),
         (
             ClearanceAxis::Y,
-            projection.y_range(),
+            AxisSide::Left,
             (panel.y0, panel.y1),
             (low.1, high.1),
+            (start.1, end.1),
             (bounds.bottom, bounds.top),
         ),
     ]
     .into_iter()
     .enumerate()
     {
-        if automatic[index] {
-            let (projected, painted) = if reversed[index] || raw_projected.0 > raw_projected.1 {
-                (
-                    (
-                        pixels.0 + pixels.1 - raw_projected.0,
-                        pixels.0 + pixels.1 - raw_projected.1,
-                    ),
-                    (
-                        raw_projected.0 - abs_bounds.1,
-                        raw_projected.1 - abs_bounds.0,
-                    ),
-                )
-            } else {
-                (
-                    raw_projected,
-                    (
-                        abs_bounds.0 - raw_projected.0,
-                        abs_bounds.1 - raw_projected.1,
-                    ),
-                )
-            };
-            expansions[index] = automatic_mark_ink_domain(
-                axis,
-                source[index],
-                current,
-                pixels,
-                projected,
-                painted,
-                scope,
-            )?;
+        if !automatic[index] {
+            continue;
         }
+        let reverse = reversed[index] || raw.0 > raw.1;
+        let projected = if reverse {
+            (pixels.0 + pixels.1 - raw.0, pixels.0 + pixels.1 - raw.1)
+        } else {
+            raw
+        };
+        let painted = match (space, reverse) {
+            (InkSpace::Relative, false) => ink,
+            (InkSpace::Relative, true) => (-ink.1, -ink.0),
+            (InkSpace::Absolute, false) => (ink.0 - raw.0, ink.1 - raw.1),
+            (InkSpace::Absolute, true) => (raw.0 - ink.1, raw.1 - ink.0),
+        };
+        let mapping = projection.axis_mapping(side);
+        let extrema = scaled.0.zip(scaled.1).ok_or_else(|| {
+            Error::Render("automatic mark ink source/projection must be finite".into())
+        })?;
+        let current = mapping.scaled_range;
+        let Some(mut request) =
+            automatic_mark_ink_domain(axis, extrema, current, pixels, projected, painted, scope)?
+        else {
+            continue;
+        };
+        // Feedback is in the input coordinates of the projection. Preserve
+        // an untouched bound exactly, without an inverse round trip.
+        if mapping.scale.is_nonlinear() {
+            let original = [projection.x_range(), projection.y_range()][index];
+            let (lo, hi) = request.limits;
+            request.limits = (
+                if lo < current.0 {
+                    mapping.scale.inverse(lo)?.min(original.0)
+                } else {
+                    original.0
+                },
+                if hi > current.1 {
+                    mapping.scale.inverse(hi)?.max(original.1)
+                } else {
+                    original.1
+                },
+            );
+        }
+        expansions[index] = Some(request);
     }
     Ok(expansions)
 }
@@ -688,10 +711,26 @@ pub(crate) enum MarkPayload {
     Dumbbell(crate::plots::dumbbell::DumbbellPayload),
     Scatter(crate::plots::scatter::ScatterPayload),
     Line(crate::plots::line::LinePayload),
+    Stem(crate::plots::stem::StemPayload),
+    SummaryLine(crate::plots::summary_line::SummaryLinePayload),
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
+    Ecdf(crate::plots::ecdf::EcdfPayload),
+    Stackplot(crate::plots::stackplot::StackPayload),
+    Stairs(crate::plots::stairs::StairsPayload),
     Qq(crate::plots::qq::QqPayload),
     Regression(crate::plots::regression::RegressionPayload),
+}
+
+impl MarkPayload {
+    pub(crate) fn legend_draw(&self) -> Option<&crate::decorations::legend::LegendDrawPlan> {
+        match self {
+            Self::Matrix(payload) => payload.legend_draw(),
+            Self::Heatmap(payload) => payload.legend_draw(),
+            Self::Beeswarm(payload) => payload.legend_draw(),
+            _ => None,
+        }
+    }
 }
 
 impl SelectedMarkPlan {
@@ -737,8 +776,13 @@ impl SelectedMarkPlan {
             MarkPayload::Estimate(payload) => payload.draw(backend),
             MarkPayload::Dumbbell(payload) => payload.draw(backend),
             MarkPayload::Scatter(payload) => payload.draw(backend),
+            MarkPayload::Stem(payload) => payload.draw(backend),
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
+            MarkPayload::Ecdf(payload) => payload.draw(backend),
+            MarkPayload::Stackplot(payload) => payload.draw(backend),
+            MarkPayload::Stairs(payload) => payload.draw(backend),
+            MarkPayload::SummaryLine(payload) => payload.draw(backend),
             MarkPayload::Qq(payload) => payload.draw(backend),
             MarkPayload::Regression(payload) => payload.draw(backend),
             MarkPayload::Line(_)
@@ -817,6 +861,49 @@ impl SelectedAnnotationPlan {
 mod automatic_ink_tests {
     use super::{automatic_mark_ink_domain, ClearanceAxis};
     use crate::layout::fit::{FitKind, PlanError, ROOT_SCOPE};
+
+    #[test]
+    fn nonlinear_clearance_uses_scaled_distances_and_returns_raw_limits() -> crate::Result<()> {
+        use crate::coordinates::{Aspect, AxisScale};
+        use crate::layout::Projection;
+        use crate::render::geometry::GeometryBox;
+        let project = |range| {
+            Projection::new(range, (0., 1.), (0., 100., 0., 100.)).with_axis_transforms(
+                AxisScale::Log10,
+                AxisScale::Linear,
+                true,
+                false,
+                vec![],
+                vec![],
+                Aspect::Auto,
+            )
+        };
+        let original = project((1., 100.))?;
+        let source = [(1., 100.), (0., 1.)];
+        // Reversed log axis: only the smallest observation overhangs.
+        let ink = GeometryBox {
+            left: 0.,
+            right: 120.,
+            bottom: 0.,
+            top: 100.,
+            weight: 1.,
+        };
+        let [Some(expanded), None] = super::automatic_absolute_ink_expansions(
+            source,
+            &original,
+            ink,
+            [true, false],
+            &ROOT_SCOPE,
+        )
+        .unwrap() else {
+            panic!("expected x clearance")
+        };
+        assert!(expanded.limits.0 > 0. && expanded.limits.0 < 1.);
+        let padded = project(expanded.limits)?;
+        assert!(padded.project(1., 0.).0 + 20. <= 100.);
+        assert!(padded.project(100., 0.).0 >= 0.);
+        Ok(())
+    }
 
     #[test]
     fn painted_extremes_request_one_finite_monotonic_domain_per_automatic_axis() {

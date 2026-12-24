@@ -1,0 +1,764 @@
+use super::*;
+use crate::composition::{ImageAsset, ObjectFit, Placement};
+use crate::coordinates::{DataClip, Transform2D};
+use crate::elements::Path2D;
+use crate::layout::{Rect, SizeUnit};
+use crate::render::svg_backend::PNG_TARGET_PLAN_CALLS;
+use crate::scales::SizeScale;
+use crate::style::FillRule;
+use crate::text::{FontFamily, FontStack, GenericFontFamily, TextWeight};
+use crate::theme::TextTheme;
+use crate::{Color, Element, NumericValues, Plot, Result, Text};
+
+fn text_style(pt: f64, weight: TextWeight) -> Result<TextTheme> {
+    TextTheme::new(
+        FontStack::new([FontFamily::generic(GenericFontFamily::SansSerif)])?,
+        Color::rgb(0, 0, 0),
+        pt * (4.0 / 3.0),
+        weight,
+        1.2,
+    )
+}
+
+fn png_asset(width: u32, height: u32) -> Result<ImageAsset> {
+    let pixels = vec![120_u8; (width as usize) * (height as usize) * 4];
+    let uri = crate::render::pixel_field::encode_rgba8_png_data_uri(width, height, &pixels)?;
+    let (_, bytes) = crate::composition::read_data_uri(&uri)?;
+    ImageAsset::from_png_bytes(&bytes)
+}
+
+fn assert_close(actual: f64, expected: f64, tol: f64) {
+    assert!(
+        (actual - expected).abs() <= tol,
+        "expected {expected} ± {tol}, got {actual}"
+    );
+}
+
+#[test]
+fn fixed_raster_width_and_dpi_replace_each_other() -> Result<()> {
+    let spec = PublicationSpec::nature(1)?.dpi(300.)?;
+    let fixed = spec.raster_width_px(750)?;
+    assert_eq!(fixed.get_dpi(), None);
+    assert_eq!(fixed.dpi(300.)?, spec);
+    Ok(())
+}
+
+fn warnings(spec: PublicationSpec, obs: &inspect::Observations) -> Vec<PublicationCheck> {
+    rules::evaluate(spec, obs)
+        .iter()
+        .filter(|f| f.severity() == PublicationSeverity::Warning)
+        .map(PublicationFinding::check)
+        .collect()
+}
+
+fn tagged_observations(letter: &str, size: f64) -> inspect::Observations {
+    let tag = inspect::PanelTagObservation {
+        text: letter.into(),
+        min_pt: Some(size),
+        max_pt: Some(size),
+        bold: inspect::BoldStatus::Bold,
+        ..Default::default()
+    };
+    inspect::Observations {
+        ordinary_text_min_pt: Some(5.),
+        ordinary_text_max_pt: Some(7.),
+        panel_tags: [(0, tag)].into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn nature_limits_are_inclusive_and_distinguish_lowercase_panel_letters() -> Result<()> {
+    let spec = PublicationSpec::nature(1)?;
+    let mut obs = tagged_observations("a", 8.);
+    obs.final_height_mm = 170.;
+    obs.min_stroke_pt = Some(0.25);
+    obs.max_stroke_pt = Some(1.);
+    assert!(warnings(spec, &obs).is_empty());
+
+    obs.final_height_mm = 180.;
+    obs.min_stroke_pt = Some(0.15);
+    obs.max_stroke_pt = Some(1.5);
+    obs.ordinary_text_min_pt = Some(4.);
+    obs.ordinary_text_max_pt = Some(9.);
+    let tag = obs.panel_tags.get_mut(&0).unwrap();
+    tag.text = "A".into();
+    tag.bold = inspect::BoldStatus::NonBold;
+    tag.min_pt = Some(6.);
+    let concerns = warnings(spec, &obs);
+    assert!(concerns.contains(&PublicationCheck::Height));
+    for (check, count) in [
+        (PublicationCheck::PanelTag, 3),
+        (PublicationCheck::TextSize, 2),
+        (PublicationCheck::StrokeWidth, 2),
+    ] {
+        assert_eq!(concerns.iter().filter(|&&c| c == check).count(), count);
+    }
+    Ok(())
+}
+
+#[test]
+fn science_limits_apply_to_final_marker_size_and_raster_resolution() -> Result<()> {
+    let spec = PublicationSpec::science(2)?;
+    let mut obs = tagged_observations("A", 10.);
+    obs.min_stroke_pt = Some(0.5);
+    obs.min_marker_pt = Some(6.);
+    obs.min_raster_dpi = Some(300.);
+    assert!(warnings(spec, &obs).is_empty());
+
+    obs.ordinary_text_min_pt = Some(4.);
+    obs.min_stroke_pt = Some(0.3);
+    obs.min_marker_pt = Some(3.);
+    obs.min_raster_dpi = Some(673. * 25.4 / 57.);
+    obs.panel_tags.get_mut(&0).unwrap().text = "a".into();
+    let concerns = warnings(spec, &obs);
+    for check in [
+        PublicationCheck::TextSize,
+        PublicationCheck::StrokeWidth,
+        PublicationCheck::MarkerSize,
+        PublicationCheck::RasterResolution,
+        PublicationCheck::PanelTag,
+    ] {
+        assert!(concerns.contains(&check), "{check:?}");
+    }
+    // Page width alone does not imply any preset-specific requirements.
+    assert!(warnings(PublicationSpec::chi(1)?, &obs).is_empty());
+    assert!(warnings(PublicationSpec::custom(121.)?, &obs).is_empty());
+    Ok(())
+}
+
+#[test]
+fn fixed_raster_guidance_depends_on_preset_and_placement_only() -> Result<()> {
+    let nature = PublicationSpec::nature(1)?;
+    let chi = PublicationSpec::chi(1)?;
+    for (spec, ppi, expected) in [
+        (nature, 299., Some("photograph")),
+        (nature, 300., Some("checklist")),
+        (nature, 3242. * 25.4 / 183., Some("checklist")),
+        (nature, 450., None),
+        (chi, 300., Some("TAPS")),
+        (chi, 301., None),
+        (PublicationSpec::custom(89.)?, 90., None),
+    ] {
+        let obs = inspect::Observations {
+            min_raster_dpi: Some(ppi),
+            ..Default::default()
+        };
+        for request in [
+            spec,
+            spec.dpi(600.)?,
+            spec.raster_width_px(90)?,
+            spec.without_sampling(),
+        ] {
+            let findings = rules::evaluate(request, &obs);
+            let mut raster = findings
+                .iter()
+                .filter(|f| f.check() == PublicationCheck::RasterResolution);
+            if let Some(text) = expected {
+                let f = raster.next().unwrap();
+                assert!(f.message().contains(text));
+                assert_eq!(f.measured(), Some(ppi));
+                assert_eq!(f.severity(), PublicationSeverity::Advisory);
+            }
+            assert!(raster.next().is_none());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn raster_thresholds_absorb_placement_roundoff_but_preserve_measurements() -> Result<()> {
+    let nature = PublicationSpec::nature(1)?;
+    let science = PublicationSpec::science(1)?;
+    let chi = PublicationSpec::chi(2)?;
+    let checklist = Some("checklist");
+    // Last representable offsets inside the relative tolerance, in ULP.
+    for (spec, target, edge, below, equal, above) in [
+        (science, 300_f64, 9., Some("Science"), None, None),
+        (
+            chi,
+            300.,
+            9.,
+            Some("If this is a bitmap diagram"),
+            Some("TAPS"),
+            None,
+        ),
+        (nature, 300., 9., Some("photograph"), checklist, checklist),
+        (nature, 450., 14., checklist, None, None),
+    ] {
+        let ulp = target.next_up() - target;
+        for (offset, expected) in [
+            (-edge - 1., below),
+            (-edge, equal),
+            (-1., equal),
+            (0., equal),
+            (1., equal),
+            (edge, equal),
+            (edge + 1., above),
+        ] {
+            let measured = target + offset * ulp;
+            let obs = inspect::Observations {
+                min_raster_dpi: Some(measured),
+                ..Default::default()
+            };
+            let findings = rules::evaluate(spec, &obs);
+            let mut raster = findings
+                .iter()
+                .filter(|f| f.check() == PublicationCheck::RasterResolution);
+            if let Some(hint) = expected {
+                let finding = raster.next().unwrap();
+                assert!(finding.message().contains(hint), "{}", finding.message());
+                assert_eq!(finding.unit(), Some("ppi"));
+                assert_eq!(finding.measured(), Some(measured));
+                if spec == chi {
+                    assert_eq!(finding.severity(), PublicationSeverity::Advisory);
+                    assert!(finding
+                        .message()
+                        .contains("TAPS recommends more than 300 PPI"));
+                    if offset < -edge {
+                        assert!(finding.message().contains("below CHI's 300 PPI minimum"));
+                    } else {
+                        assert!(!finding.message().contains("CHI"));
+                    }
+                }
+                let shown = if offset.abs() <= edge {
+                    target
+                } else {
+                    measured
+                };
+                assert!(finding.message().contains(&format!("{shown} PPI.")));
+            }
+            assert!(raster.next().is_none(), "{spec:?} at {measured}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
+    let spec = PublicationSpec::nature(2)?; // 183 mm
+    let child = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .size_with_unit(183.0, 100.0, SizeUnit::Millimeter)?
+    .point_shape(crate::style::PointShape::Diamond)
+    .point_size(
+        NumericValues::new("s", [1.0, 1.0]),
+        SizeScale::radius(4.0, 4.0)?,
+    )
+    .point_size_legend(false)
+    .render()?;
+    let png = png_asset(200, 200)?;
+    let child_with_img = child
+        .compose(
+            [Placement::boxed(&png, Rect::new(20.0, 20.0, 96.0, 96.0)?)?.fit(ObjectFit::Fill)],
+        )?
+        .output()
+        .clone();
+
+    // Place child at half width and half height inside a 183 x 100 mm parent.
+    let parent = Plot::drawing()
+        .size_with_unit(183.0, 100.0, SizeUnit::Millimeter)?
+        .render()?;
+    let half_w = child_with_img.width() * 0.5;
+    let half_h = child_with_img.height() * 0.5;
+    let uniform = parent
+        .compose([
+            Placement::boxed(&child_with_img, Rect::new(10.0, 10.0, half_w, half_h)?)?
+                .fit(ObjectFit::Fill),
+        ])?
+        .output()
+        .clone();
+    let uniform_report = uniform.publication_report(spec)?;
+    assert_eq!(uniform_report.marker_count(), 2);
+    // Diamond uses optical axial scale 1.20 * r: r=4 -> 9.6 px extent -> 0.5x -> 3.6 pt.
+    assert_close(uniform_report.min_marker_pt().unwrap(), 3.6, 0.05);
+    assert_close(uniform_report.min_raster_dpi().unwrap(), 400.0, 2.0);
+    let coarse = uniform.publication_report(spec.raster_width_px(80)?)?;
+    for report in [
+        &coarse,
+        &uniform_report,
+        &uniform.publication_report(spec.without_sampling())?,
+    ] {
+        assert_eq!(report.min_raster_dpi(), uniform_report.min_raster_dpi());
+        assert!(report
+            .findings()
+            .iter()
+            .any(|f| f.check() == PublicationCheck::RasterResolution
+                && f.severity() == PublicationSeverity::Advisory
+                && f.measured() == report.min_raster_dpi()));
+    }
+    assert!(!uniform_report
+        .findings()
+        .iter()
+        .any(|f| f.check() == PublicationCheck::Transform));
+
+    // Place child with non-uniform (anisotropic) scale: 0.5x width, 1.0x height.
+    let aniso = parent
+        .compose([Placement::boxed(
+            &child_with_img,
+            Rect::new(10.0, 10.0, half_w, child_with_img.height())?,
+        )?
+        .fit(ObjectFit::Fill)])?
+        .output()
+        .clone();
+    let aniso_report = aniso.publication_report(spec)?;
+    assert!(aniso_report.has_limitations());
+    assert!(aniso_report
+        .findings()
+        .iter()
+        .any(|f| f.severity() == PublicationSeverity::Limitation
+            && f.check() == PublicationCheck::Transform));
+    // Anisotropic markers must not be hard-classified as reliable scalar markers.
+    assert_eq!(aniso_report.marker_count(), 0);
+    assert_eq!(aniso_report.min_marker_pt(), None);
+    Ok(())
+}
+
+#[test]
+fn preflight_distinguishes_visible_ink_from_unsupported_or_clipped_content() -> Result<()> {
+    let spec = PublicationSpec::nature(1)?;
+    let clip =
+        DataClip::path(Path2D::rect(10., 10., 40., 40.)?)?.transform(Transform2D::figure_px())?;
+    let clipped = |value: &str, pt, x| -> Result<Element> {
+        let text = Text::new(value).style(text_style(pt, TextWeight::Normal)?);
+        Ok(
+            Element::group([Element::text(text).at((x, 30.), Transform2D::figure_px())?])
+                .clip(clip.clone()),
+        )
+    };
+    // A filled hollow shape must not invent a stroke measurement.
+    let ring = Path2D::rect(80., 20., 60., 60.)?
+        .extend_path(&Path2D::rect(90., 30., 40., 40.)?)
+        .fill_rule(FillRule::EvenOdd);
+    let svg = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="black"/></svg>"#,
+    )?;
+    let page = Plot::drawing()
+        .size_with_unit(spec.width_mm(), 60., SizeUnit::Millimeter)?
+        .add(clipped("invisible", 2., 200.)?)?
+        .add(clipped("crosses clip edge", 6., 45.)?)?
+        .add(
+            Element::text(Text::math(r"x_i^2").style(text_style(10., TextWeight::Normal)?))
+                .at((120., 100.), Transform2D::figure_px())?,
+        )?
+        .add(
+            Element::path(ring)
+                .transform(Transform2D::figure_px())
+                .fill_paint(Color::rgb(0, 0, 0))
+                .no_stroke(),
+        )?
+        .render()?
+        .compose([Placement::at(&svg, (200., 20.))?])?;
+    let before = PNG_TARGET_PLAN_CALLS.get();
+    let report = page.output().publication_report(spec)?;
+    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before + 1);
+    let disabled = page.output().publication_report(spec.without_sampling())?;
+    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before + 1);
+    let coverage = disabled
+        .local_coverage(PublicationCheck::MarkVisibility)
+        .unwrap();
+    assert!(coverage.invisible >= 1 && coverage.disabled >= 1);
+    assert_eq!(coverage.attempted_sites, 0);
+    assert!(disabled
+        .findings()
+        .iter()
+        .any(|finding| finding.reason() == Some("clipped_out")
+            && finding.site().is_some_and(|site| site.panel.is_some())
+            && finding
+                .affected()
+                .zip(finding.checked())
+                .is_some_and(|(affected, checked)| (1..=checked).contains(&affected))));
+    assert!(
+        report
+            .local_coverage(PublicationCheck::MarkVisibility)
+            .unwrap()
+            .unknown
+            >= 1
+    );
+    assert!(report.math_run_count() > 0);
+    assert_close(report.ordinary_text_min_pt().unwrap(), 6., 0.01);
+    assert_close(report.ordinary_text_max_pt().unwrap(), 6., 0.01);
+    assert_eq!(report.stroke_count(), 0);
+    assert_eq!(report.marker_count(), 0);
+    assert_eq!(report.external_svg_count(), 1);
+    assert_eq!(report.raster_image_count(), 0);
+    for check in [
+        PublicationCheck::MathText,
+        PublicationCheck::PathClassification,
+        PublicationCheck::Clipping,
+        PublicationCheck::ExternalSvg,
+    ] {
+        assert!(
+            report
+                .findings()
+                .iter()
+                .any(|f| f.severity() == PublicationSeverity::Limitation && f.check() == check),
+            "{check:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn non_embeddable_and_no_subset_fonts_trigger_font_embedding_advisory() {
+    let mut obs = inspect::Observations {
+        source_width_mm: 89.0,
+        source_height_mm: 60.0,
+        final_height_mm: 60.0,
+        scale: 1.0,
+        font_count: 2,
+        embeddable_font_count: 1,
+        subsettable_font_count: 0,
+        unknown_role_text_count: 1,
+        deferred_pixel_field_count: 1,
+        ..inspect::Observations::default()
+    };
+    let findings = rules::evaluate(PublicationSpec::chi(1).unwrap(), &obs);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|f| f.severity() == PublicationSeverity::Advisory
+                && f.check() == PublicationCheck::FontEmbedding)
+            .count(),
+        2
+    );
+    assert!(findings
+        .iter()
+        .any(|f| f.severity() == PublicationSeverity::Limitation
+            && f.check() == PublicationCheck::UnknownRole));
+    assert!(findings
+        .iter()
+        .any(|f| f.severity() == PublicationSeverity::Advisory
+            && f.check() == PublicationCheck::RasterResolution));
+
+    obs.font_count = 0;
+    obs.embeddable_font_count = 0;
+    obs.subsettable_font_count = 0;
+    obs.unknown_role_text_count = 0;
+    obs.deferred_pixel_field_count = 0;
+    assert!(rules::evaluate(PublicationSpec::custom(100.0).unwrap(), &obs).is_empty());
+}
+
+#[test]
+fn principal_scales_follow_rotation_and_shear() {
+    let rot = kurbo::Affine::rotate(0.7);
+    let (rotation_max, rotation_min) = inspect::singular_values(rot);
+    assert_close(rotation_max, 1.0, 1e-12);
+    assert_close(rotation_min, 1.0, 1e-12);
+    let shear = kurbo::Affine::new([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
+    let (shear_max, shear_min) = inspect::singular_values(shear);
+    assert_close(shear_max * shear_min, 1.0, 1e-12);
+    assert!(shear_max > 1.6 && shear_min < 0.65);
+}
+
+#[test]
+fn final_dimensions_round_exact_source_aspect_at_requested_width() -> Result<()> {
+    let size = crate::layout::RootSize::with_unit(178., 114., SizeUnit::Millimeter)?;
+    let spec = PublicationSpec::nature(1)?;
+    for (request, width, height) in [
+        (spec, 1577, 1010),
+        (spec.dpi(300.)?, 1051, 673),
+        (PublicationSpec::custom(89.)?, 1051, 673),
+        (spec.raster_width_px(1051)?, 1051, 674),
+        (spec.dpi(300.5)?, 1053, 674),
+        // Both dimensions land exactly on a half-pixel tie.
+        (spec.dpi(63.5)?, 223, 143),
+        (spec.dpi(63.5_f64.next_down())?, 222, 142),
+    ] {
+        assert_eq!(sample::dimensions(size, request)?, Some((width, height)));
+    }
+    // Seven inches give an exact tie; represented 3.42 inches times 25
+    // is just below 85.5, even though binary64 multiplication rounds to 85.5.
+    for (columns, dpi, width) in [(1, 25., 85), (2, 12.5, 88)] {
+        let request = PublicationSpec::chi(columns)?.dpi(dpi)?;
+        assert_eq!(sample::dimensions(size, request)?.unwrap().0, width);
+    }
+    assert_eq!(sample::dimensions(size, spec.without_sampling())?, None);
+    Ok(())
+}
+
+#[test]
+fn rgba_contrast_tracks_linear_luminance_and_residual_alpha_across_blocks() {
+    let mut stats = sample::PixelStats::default();
+    stats.observe(&[[0, 0, 0, 255]; 2]);
+    let black = stats.summary(2, 1);
+    assert_eq!(black.max_contrast, Some(1.));
+    let mut findings = Vec::new();
+    rules::evaluate_sample(black, &mut findings);
+    assert_eq!(findings[0].severity(), PublicationSeverity::Advisory);
+    assert_eq!(findings[0].measured(), Some(1.));
+    assert_eq!(findings[0].unit(), Some("ratio"));
+    stats.observe(&[[128, 128, 128, 255]]);
+    assert_close(
+        stats.summary(3, 1).max_contrast.unwrap(),
+        5.317_210_002_277_984,
+        1e-12,
+    );
+    stats.observe(&[[255, 255, 255, 255]]);
+    let clear = stats.summary(4, 1);
+    assert_eq!(clear.max_contrast, Some(21.));
+    assert_eq!(clear.non_opaque, 0);
+    findings.clear();
+    rules::evaluate_sample(clear, &mut findings);
+    assert!(findings.is_empty());
+    stats.observe(&[[0, 0, 0, 254], [255, 255, 255, 0], [1, 2, 3, 255]]);
+    let unknown = stats.summary(7, 1);
+    assert_eq!(unknown.non_opaque, 2);
+    assert_eq!(unknown.max_contrast, None);
+    rules::evaluate_sample(unknown, &mut findings);
+    assert_eq!(findings[0].severity(), PublicationSeverity::Limitation);
+    assert_eq!(findings[0].check(), PublicationCheck::MarkContrast);
+}
+
+#[test]
+fn static_color_scale_checks_limits_and_exact_bin_paint() -> Result<()> {
+    use crate::theme::{
+        ColorSpace, ContinuousColorScale, ContinuousColors, Normalization, OpaqueColor,
+        SequentialGradient,
+    };
+    use ScaleEvidence::{Binned, Custom, Periodic};
+
+    let red = OpaqueColor::rgb(180, 20, 40);
+    let blue = OpaqueColor::rgb(20, 80, 180);
+    let ramp = SequentialGradient::blend([red, blue], ColorSpace::Oklab)?;
+    let open = ContinuousColorScale::cyclic(10., 5., Some(ramp.clone()))?;
+    assert_eq!(open.map_value(Some(10.))?, open.map_value(Some(15.))?);
+    assert!(matches!(
+        ContinuousColors::source_evidence(&open, None)?,
+        Periodic { open: true }
+    ));
+
+    let wrapped = ContinuousColorScale::sequential(Some(ramp.clone().with_cyclic(true)), None)?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&wrapped, None)?,
+        Periodic { open: true }
+    ));
+
+    let loop_ramp = SequentialGradient::blend([red, blue, red], ColorSpace::Oklab)?;
+    let closed = ContinuousColorScale::sequential(Some(loop_ramp), None)?
+        .normalization(Normalization::cyclic(10., 5.)?)?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&closed, None)?,
+        Periodic { open: false }
+    ));
+    let alpha_seam = closed.alpha_range(Some((0.5, 1.)))?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&alpha_seam, None)?,
+        Periodic { open: true }
+    ));
+
+    let bins = ContinuousColorScale::binned(
+        [0., 1., 2., 3.],
+        true,
+        Some(SequentialGradient::blend(
+            [red, red, blue],
+            ColorSpace::Oklab,
+        )?),
+    )?;
+    for paint in [
+        None,
+        Some(ContinuousColors::selected((0., 3.), &bins)?.guide_paint([])?),
+    ] {
+        assert!(matches!(
+            ContinuousColors::source_evidence(&bins, paint.as_ref())?,
+            Binned {
+                equal: 1,
+                checked: 2
+            }
+        ));
+    }
+    let custom = ContinuousColorScale::sequential(Some(ramp), None)?.normalization(
+        Normalization::function(
+            |_| panic!("static audit called forward"),
+            |_| panic!("static audit called inverse"),
+        ),
+    )?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&custom, None)?,
+        Custom
+    ));
+    Ok(())
+}
+
+#[test]
+fn unspecified_backdrop_prevents_a_definite_color_collision_until_matted() -> Result<()> {
+    use crate::scales::{CategoricalColorScale, QualitativePalette};
+    use crate::style::OpaqueColor;
+
+    let same = OpaqueColor::rgb(0, 114, 178);
+    let output = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .hue(crate::CategoryValues::new("group", ["a", "b"])?)
+    .categorical_color_scale(CategoricalColorScale::from_palette(
+        QualitativePalette::fixed([same, same])?,
+    ))
+    .render()?;
+    let clear = PublicationSpec::custom(89.)?
+        .without_sampling()
+        .transparent(true);
+    let finding = |r: &PublicationReport| {
+        let mut sites = r
+            .findings()
+            .iter()
+            .filter(|f| f.check() == PublicationCheck::ColorSeparation);
+        let severity = sites.next().expect("color separation").severity();
+        assert!(sites.next().is_none());
+        severity
+    };
+    assert_eq!(
+        finding(&output.publication_report(clear)?),
+        PublicationSeverity::Limitation
+    );
+    let matted = clear.matte(Some(OpaqueColor::rgb(255, 255, 255)));
+    assert_eq!(
+        finding(&output.publication_report(matted)?),
+        PublicationSeverity::Warning
+    );
+    Ok(())
+}
+
+#[test]
+fn independent_point_alpha_cannot_be_judged_against_a_single_guide_color() -> Result<()> {
+    use crate::scales::{AlphaEncoding, AlphaValues, ColorChannel};
+
+    let alpha = AlphaValues::linear(
+        NumericValues::new("confidence", [0.2, 1.0]),
+        (0.2, 1.0),
+        (0.2, 1.0),
+    )?;
+    let report = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("z", [0., 1.])))
+    .point_alpha(AlphaEncoding::observations(alpha))?
+    .render()?
+    .publication_report(PublicationSpec::custom(89.)?.without_sampling())?;
+    let mut guides = report
+        .findings()
+        .iter()
+        .filter(|f| f.check() == PublicationCheck::GuideMatch);
+    let finding = guides.next().expect("indeterminate guide match");
+    assert_eq!(finding.severity(), PublicationSeverity::Limitation);
+    assert_eq!(finding.reason(), Some("independent_alpha_ambiguity"));
+    assert!(guides.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn repeated_placements_report_the_same_collision_at_both_locations() -> Result<()> {
+    use crate::scales::{CategoricalColorScale, QualitativePalette};
+    use crate::style::OpaqueColor;
+    use crate::CategoryValues;
+
+    let same = OpaqueColor::rgb(20, 90, 160);
+    let small = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .hue(CategoryValues::new("g", ["a", "b"])?)
+    .categorical_color_scale(CategoricalColorScale::from_palette(
+        QualitativePalette::fixed([same, same])?,
+    ))
+    .render()?;
+    let sheet = Plot::drawing().size(660, 260).render()?;
+    let composed = sheet
+        .compose([
+            Placement::boxed(&small, Rect::new(0.0, 0.0, 320.0, 240.0)?)?.fit(ObjectFit::Fill),
+            Placement::boxed(&small, Rect::new(330.0, 0.0, 320.0, 240.0)?)?.fit(ObjectFit::Fill),
+        ])?
+        .output()
+        .clone();
+    let spec = PublicationSpec::custom(89.0)?.without_sampling();
+    let report = composed.publication_report(spec)?;
+    assert_eq!(
+        report
+            .local_coverage(PublicationCheck::ColorSeparation)
+            .unwrap()
+            .measured,
+        2
+    );
+    let findings: Vec<_> = report
+        .findings()
+        .iter()
+        .filter(|f| f.check() == PublicationCheck::ColorSeparation)
+        .collect();
+    assert_eq!(findings.len(), 2);
+    assert_eq!(findings[0].scale_scope().unwrap().placement, Some(0));
+    assert_eq!(findings[1].scale_scope().unwrap().placement, Some(1));
+    assert_ne!(
+        findings[0].scale_scope().unwrap().owner,
+        findings[1].scale_scope().unwrap().owner
+    );
+    Ok(())
+}
+
+#[test]
+fn repeated_shapes_cannot_excuse_a_color_collision() -> Result<()> {
+    use crate::output::audit::color::ColorScopeReview;
+    use crate::output::audit::{
+        FrozenColorKind, FrozenColorScale, FrozenColorSummary, FrozenSurfaceStack,
+    };
+    use crate::scales::ScaleChannel;
+    use crate::style::OpaqueColor;
+    use crate::Color;
+
+    let spec = PublicationSpec::custom(89.0)?.without_sampling();
+    let white = Color::rgb(255, 255, 255);
+    let surfaces = FrozenSurfaceStack {
+        canvas: white,
+        panel: white,
+        legend_frame: None,
+        legend_inside: false,
+    };
+    let check_colors = |colors: Vec<OpaqueColor>| -> Result<ColorScopeReview> {
+        let mut review = ColorScopeReview::new(spec);
+        review.mapping(
+            &FrozenColorScale {
+                panel: crate::layout::PanelPath::root(),
+                layer: None,
+                channel: ScaleChannel::PointColor,
+                evidence: None,
+                summary: Some(FrozenColorSummary {
+                    surfaces,
+                    has_guide: true,
+                    mark_alpha: Some(1.0),
+                    guide_alpha: Some(1.0),
+                    has_independent_alpha: false,
+                    kind: FrozenColorKind::Categorical {
+                        colors,
+                        has_auxiliary_cue: true,
+                        auxiliary_cue_count: Some(2),
+                    },
+                }),
+            },
+            None,
+            None,
+        )?;
+        Ok(review)
+    };
+
+    let blue = OpaqueColor::rgb(0, 70, 140);
+    let yellow = OpaqueColor::rgb(220, 190, 20);
+    // A pair of identical colors is distinguishable only before the cue repeats.
+    let separated = check_colors(vec![blue, blue, yellow])?;
+    assert_eq!(
+        separated.findings[0].severity(),
+        PublicationSeverity::Advisory
+    );
+    assert_eq!(
+        separated.findings[0].reason(),
+        Some("assisted_by_auxiliary_cue")
+    );
+    let repeated = check_colors(vec![blue, yellow, blue])?;
+    assert_eq!(
+        repeated.findings[0].severity(),
+        PublicationSeverity::Warning
+    );
+    assert_eq!(repeated.findings[0].reason(), Some("color_collision"));
+    Ok(())
+}

@@ -17,6 +17,8 @@ mod interpreter;
 mod operation;
 mod panel;
 pub(crate) use panel::{draw_batch, panel_function};
+pub(crate) mod position;
+pub(crate) mod sample;
 mod scope;
 pub(crate) use scope::{with_device_writer, ContextKey};
 
@@ -390,6 +392,94 @@ fn invoke<T>(
             }
         }
     })
+}
+
+/// Keep an escaped view inert after the callback returns, including on unwind.
+pub(crate) struct ScopedView<T> {
+    name: &'static str,
+    token: operation::OperationToken,
+    group: Weak<T>,
+}
+
+impl<T> ScopedView<T> {
+    pub(crate) fn new(group: &Arc<T>, name: &'static str) -> PyResult<Self> {
+        Ok(Self {
+            name,
+            token: operation::current_token().ok_or_else(|| {
+                PyRuntimeError::new_err(format!("{name} requires an active operation"))
+            })?,
+            group: Arc::downgrade(group),
+        })
+    }
+
+    pub(crate) fn live(&self, py: Python<'_>) -> PyResult<Arc<T>> {
+        if self.token.thread != std::thread::current().id() {
+            return Err(PyRuntimeError::new_err(format!(
+                "{} belongs to another thread",
+                self.name
+            )));
+        }
+        let expired = || PyRuntimeError::new_err(format!("{} is no longer active", self.name));
+        if self.token.interpreter != interpreter::current(py)? || !operation::is_active(&self.token)
+        {
+            return Err(expired());
+        }
+        self.group.upgrade().ok_or_else(expired)
+    }
+}
+
+pub(crate) fn mapping_function(
+    inputs: Vec<core::elements::MappingExpression>,
+    target: core::elements::MappingTarget,
+    callable: &Bound<'_, PyAny>,
+) -> PyResult<(core::elements::MappingExpression, CallbackRoots)> {
+    let (holder, roots) = gc::holder(callable.py(), callable)?;
+    let holder = std::panic::AssertUnwindSafe(holder);
+    let native = core::elements::MappingExpression::function(inputs, target, move |values| {
+        invoke(
+            &holder,
+            CallbackKind::Mapping,
+            CallbackSite::mapping(target),
+            |py, callback| {
+                use crate::values::elements::mapping;
+                let args = values
+                    .iter()
+                    .map(|v| mapping::to_py(py, v))
+                    .collect::<PyResult<Vec<_>>>()?;
+                let result = callback.call1((pyo3::types::PyTuple::new(py, args)?,))?;
+                mapping::returned(&result)
+            },
+        )
+    })
+    .map_err(crate::native_error)?;
+    let (_, _, function) = native.get_function().expect("function node");
+    roots[0]
+        .try_borrow(callable.py())?
+        .bind_element(gc::ElementCallback::Mapping(function.clone()));
+    Ok((native, roots))
+}
+
+pub(crate) fn stat_function(
+    fields: impl IntoIterator<Item = core::stats::StatField>,
+    callable: &Bound<'_, PyAny>,
+) -> PyResult<(core::stats::Stat, CallbackRoots)> {
+    let (target, roots) = gc::holder(callable.py(), callable)?;
+    // The closure only keeps a weak reference. An unwind drops the operation
+    // frame and its pins; the next invocation rechecks the cell and interpreter.
+    let target = std::panic::AssertUnwindSafe(target);
+    let native = core::stats::Stat::function(fields, move |group| {
+        invoke(
+            &target,
+            CallbackKind::Stat,
+            CallbackSite::stat(group.key()),
+            |_, callback| crate::values::results::function::call(callback, group),
+        )
+    })
+    .map_err(crate::native_error)?;
+    roots[0]
+        .try_borrow(callable.py())?
+        .bind_element(gc::ElementCallback::Stat(native.clone()));
+    Ok((native, roots))
 }
 
 pub(crate) fn value_function(
@@ -861,6 +951,8 @@ pub(crate) fn legend_build_function(
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
+    sample::register(module)?;
+    position::register(module)?;
     component::register(module)?;
     context::register(module)
 }

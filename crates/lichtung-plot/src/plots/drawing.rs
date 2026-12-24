@@ -69,8 +69,14 @@ pub(crate) fn declares_projection(
             return Ok(true);
         }
         if let crate::builder::AddedLayerContent::Authored(layer) = &entry.content {
+            if layer.stat.is_some() {
+                if layer.visible && !layer.elements.is_empty() {
+                    return Ok(true);
+                }
+                continue;
+            }
             let (mut x, mut y) = (None, None);
-            layer.data_bounds(&mut x, &mut y)?;
+            layer.data_bounds([None; 2], &mut x, &mut y)?;
             for (side, (axis, bounds)) in [(AxisRef::X, x), (AxisRef::Y, y)].into_iter().enumerate()
             {
                 present[side] |= bounds.is_some();
@@ -118,39 +124,51 @@ pub(crate) fn prepare(
         }
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
-                layer.data_bounds(&mut x_acc, &mut y_acc)?;
-                layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
-                    if include_bounds
-                        && matches!(
-                            col,
-                            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
-                        )
-                    {
-                        push_authored_axis_categories(
-                            source,
-                            Some(col),
-                            None,
-                            x_cats.get_or_insert_with(Vec::new),
-                        );
-                    }
-                    Ok(())
-                })?;
-                layer.visit_axis_values(false, &AxisRef::Y, |col, include_bounds| {
-                    if include_bounds
-                        && matches!(
-                            col,
-                            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
-                        )
-                    {
-                        push_authored_axis_categories(
-                            source,
-                            Some(col),
-                            None,
-                            y_cats.get_or_insert_with(Vec::new),
-                        );
-                    }
-                    Ok(())
-                })?;
+                for layer in crate::orchestrator::scientific_overlay::stat::views(
+                    scientific_overlays,
+                    entry.slot,
+                    layer,
+                ) {
+                    layer.data_bounds(
+                        inputs.map(|input| Some(&input.spec.scale)),
+                        &mut x_acc,
+                        &mut y_acc,
+                    )?;
+                    layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
+                        if include_bounds
+                            && matches!(
+                                col,
+                                crate::data::AxisValues::Category(_)
+                                    | crate::data::AxisValues::Keys(_)
+                            )
+                        {
+                            push_authored_axis_categories(
+                                source,
+                                Some(col),
+                                None,
+                                x_cats.get_or_insert_with(Vec::new),
+                            );
+                        }
+                        Ok(())
+                    })?;
+                    layer.visit_axis_values(false, &AxisRef::Y, |col, include_bounds| {
+                        if include_bounds
+                            && matches!(
+                                col,
+                                crate::data::AxisValues::Category(_)
+                                    | crate::data::AxisValues::Keys(_)
+                            )
+                        {
+                            push_authored_axis_categories(
+                                source,
+                                Some(col),
+                                None,
+                                y_cats.get_or_insert_with(Vec::new),
+                            );
+                        }
+                        Ok(())
+                    })?;
+                }
             }
             crate::builder::AddedLayerContent::Scientific(sci) => {
                 if !sci.visible {
@@ -351,10 +369,7 @@ fn validate_guide_domain(source: &PlotDescription, side: usize) -> Result<()> {
             if el.get_visible() == Some(false) {
                 return Ok(None);
             }
-            if el
-                .get_guide()
-                .is_some_and(|g| g.anchors(side == 0).is_some())
-            {
+            if el.get_guide().is_some_and(|g| g.uses_axis(side == 0)) {
                 let explicit = el.get_transform().and_then(|tf| {
                     if side == 0 {
                         tf.get_x_axis()
@@ -397,7 +412,7 @@ pub(crate) fn measure(
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
         raw_panel.as_tuple(),
         context.registered,
-    );
+    )?;
     let pw = (inset_box.1 - inset_box.0).max(1.0);
     let ph = (inset_box.3 - inset_box.2).max(1.0);
     // When no domain was supplied and the axis is hidden, map 1:1 to panel CSS pixels

@@ -23,6 +23,7 @@ def main() -> int:
         "lichtung_plot",
         "lichtung_plot._owners",
         "lichtung_plot._native",
+        "lichtung_plot.units",
         "typing_inputs",
         "typing_lifecycle",
     ]

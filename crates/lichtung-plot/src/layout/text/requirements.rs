@@ -11,7 +11,7 @@ use crate::font::canonical::{
 use crate::layout::kernel::ComponentAddress;
 #[cfg(test)]
 use crate::theme::TextTheme;
-use crate::{plots::PlotKind, text::TextWeight, Error};
+use crate::{plots::PlotKind, text::TextWeight, Color, Error};
 use std::sync::Arc;
 
 const SCALAR_MAP_WORDS: usize = 0x11_0000 / u64::BITS as usize;
@@ -848,10 +848,9 @@ impl PreparedTextRequirement {
             prepared_stage.as_deref_mut(),
         )?;
         if kind != PlotKind::Matrix {
-            let labels = plot.prepare_axis_labels(
-                plots
-                    .and_then(|plots| plots.first())
-                    .map(|registered| &registered.policy.labels),
+            let labels = crate::orchestrator::registration::prepare_axis_labels(
+                plot,
+                plots.unwrap_or_default(),
             )?;
             let labels = labels.each_ref().map(Option::as_ref);
             let mut push_pair = |owner: &ComponentAddress,
@@ -1179,7 +1178,7 @@ fn push_deferred_plot_requirements(
                     &body_address,
                     &mut body_index,
                     tag.get_text().expect("automatic identifier"),
-                    &registered.appearance.typography.annotations.panel_text,
+                    &registered.appearance.typography.annotations.panel_tag,
                     prepared_stage.as_deref_mut(),
                 )?;
             }
@@ -1217,8 +1216,8 @@ fn push_deferred_plot_requirements(
                     collect_labels(&overlay.registration)?;
                 }
             }
-            // A scientific Heatmap layer paints its merged cells on the
-            // host's tracks, but its display style belongs to the layer.
+            // Attached Heatmaps borrow the host's paper, while the text and
+            // fills still belong to the layer.
             for overlay in registered
                 .scientific_overlays
                 .iter()
@@ -1228,12 +1227,14 @@ fn push_deferred_plot_requirements(
                     &overlay.registration.family
                 {
                     if overlay.has_visible_target(registered) {
-                        push_null_rows(
+                        let layer = &overlay.registration.appearance;
+                        push_heatmap_annotations(
                             requirements,
                             &body_address,
                             &mut body_index,
                             marks,
-                            &overlay.registration.appearance,
+                            layer,
+                            &layer.text_contrast_over(&registered.appearance)?,
                             prepared_stage.as_deref_mut(),
                         )?;
                     }
@@ -1241,12 +1242,13 @@ fn push_deferred_plot_requirements(
             }
             collect_channel_guide_census_texts(registered, |value, alphabet| {
                 let text = match value {
-                    channel_titles::ChannelText::Title(title, slot, kind) => {
+                    channel_titles::ChannelText::Title(title, slot, kind, component) => {
                         channel_titles::append_requirements(
                             registered,
                             title,
                             slot,
                             kind,
+                            component,
                             requirements,
                             prepared_stage.as_deref_mut(),
                         )?;
@@ -1270,28 +1272,54 @@ fn push_deferred_plot_requirements(
     }
     if kind == PlotKind::Matrix {
         let grid = plot.matrix_variables().expect("Matrix variables");
+        let prepared = plots
+            .and_then(|plots| plots.first())
+            .and_then(|registered| registered.axes.matrix());
         let labels = plots
             .and_then(|plots| plots.first())
             .map_or(plot.get_labels(), |registered| &registered.policy.labels);
         for (index, variable) in grid.columns().enumerate() {
             let [x, y] = grid.directions(index);
+            let resolved = prepared
+                .and_then(|axes| axes.get(index))
+                .and_then(Option::as_ref)
+                .and_then(|axis| axis.label.get());
             for (role, active) in [y, x].into_iter().enumerate() {
                 if !active {
                     continue;
                 }
-                let variable = variable.raw_name();
-                let address = body_address.clone();
-                push_owned(
-                    requirements,
-                    address,
-                    PreparedTextRole::AxisTitle,
-                    body_index,
-                    labels.resolve(variable)?,
-                    &[],
+                let appearance =
                     crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
-                        .layout(theme.text_layouts.matrix[role].as_ref()),
-                    prepared_stage.as_deref_mut(),
-                )?;
+                        .layout(theme.text_layouts.matrix[role].as_ref());
+                if let Some(label) = resolved {
+                    let axis_role = if role == 0 {
+                        AddressRole::AxisLeft
+                    } else {
+                        AddressRole::AxisBottom
+                    };
+                    PreparedTextRequirement::push_authored(
+                        requirements,
+                        body_address.child(axis_role, body_index)?,
+                        PreparedTextRole::AxisTitle,
+                        Some(label),
+                        appearance,
+                        false,
+                        prepared_stage.as_deref_mut(),
+                    )?;
+                } else {
+                    let variable = variable.raw_name();
+                    let address = body_address.clone();
+                    push_owned(
+                        requirements,
+                        address,
+                        PreparedTextRole::AxisTitle,
+                        body_index,
+                        labels.resolve(variable)?,
+                        &[],
+                        appearance,
+                        prepared_stage.as_deref_mut(),
+                    )?;
+                }
                 body_index = body_index
                     .checked_add(1)
                     .ok_or_else(|| Error::Render("deferred text census index overflowed".into()))?;
@@ -1357,47 +1385,24 @@ fn push_deferred_plot_requirements(
             else {
                 continue;
             };
+            let contrast = theme.text_contrast()?;
             if let Some(text) = marks.numeric_explanation() {
                 push_annotation(
                     requirements,
                     &body_address,
                     &mut body_index,
                     text,
-                    theme.contrasting_text(theme.surfaces.get_plot_panel())?,
+                    contrast.select(Color::TRANSPARENT),
                     prepared_stage.as_deref_mut(),
                 )?;
             }
-            let eligible = crate::data::source::collect_source(
-                marks
-                    .annotation_labels(theme.marks.get_cells().get_fill_alpha())
-                    .map(|(index, _, _)| Ok(index)),
-            )?;
-            for (index, label, fill) in
-                marks.annotation_labels(theme.marks.get_cells().get_fill_alpha())
-            {
-                if !crate::text::TextAppearance::from(theme.contrasting_text(fill)?)
-                    .layout(theme.text_layouts.value.as_ref())
-                    .includes(index, &eligible)
-                {
-                    continue;
-                }
-                push_deferred_body(
-                    requirements,
-                    &body_address,
-                    &mut body_index,
-                    label,
-                    &[],
-                    crate::text::TextAppearance::from(theme.contrasting_text(fill)?)
-                        .layout(theme.text_layouts.value.as_ref()),
-                    prepared_stage.as_deref_mut(),
-                )?;
-            }
-            push_null_rows(
+            push_heatmap_annotations(
                 requirements,
                 &body_address,
                 &mut body_index,
                 marks,
-                &registered.appearance,
+                theme,
+                &contrast,
                 prepared_stage.as_deref_mut(),
             )?;
         }
@@ -1470,21 +1475,41 @@ fn push_deferred_plot_requirements(
     Ok(())
 }
 
-fn push_null_rows(
+fn push_heatmap_annotations(
     requirements: &mut Vec<PreparedTextRequirement>,
     body_address: &ComponentAddress,
     body_index: &mut u32,
     marks: &crate::plots::heatmap::HeatmapData,
     theme: &crate::theme::ResolvedTheme,
+    contrast: &crate::theme::contrast::TextContrast<'_>,
     mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<(), Error> {
+    let cells = || marks.annotation_labels(theme.marks.get_cells().get_fill_alpha());
+    let eligible = crate::data::source::collect_source(cells().map(|(index, _, _)| Ok(index)))?;
+    for (index, label, fill) in cells() {
+        let appearance = crate::text::TextAppearance::from(contrast.select(fill))
+            .layout(theme.text_layouts.value.as_ref());
+        if appearance.includes(index, &eligible) {
+            push_deferred_body(
+                requirements,
+                body_address,
+                body_index,
+                label,
+                &[],
+                appearance,
+                prepared_stage.as_deref_mut(),
+            )?;
+        }
+    }
+
     let eligible =
         crate::data::source::collect_source(marks.null_row_sources().map(|(index, _)| Ok(index)))?;
-    for (index, annotation) in marks.null_row_sources() {
-        let role = crate::text::TextAppearance::from(
-            theme.contrasting_text(marks.missing_cell_fill(theme))?,
-        )
+    if eligible.is_empty() {
+        return Ok(());
+    }
+    let role = crate::text::TextAppearance::from(contrast.select(marks.missing_cell_fill(theme)))
         .layout(theme.text_layouts.null_row.as_ref());
+    for (index, annotation) in marks.null_row_sources() {
         if annotation.appearance(role).includes(index, &eligible) {
             push_annotation(
                 requirements,
@@ -1556,6 +1581,18 @@ pub(crate) fn append_standalone_scientific_requirements(
     };
     crate::plots::scatter::label_census(registered, registered, [false, false], &mut push)?;
     crate::plots::line::label_census(registered, registered, [false, false], push)?;
+    if let crate::orchestrator::registration::PreparedFamily::Heatmap(marks) = &registered.family {
+        let theme = &registered.appearance;
+        push_heatmap_annotations(
+            requirements,
+            &body_address,
+            &mut body_index,
+            marks,
+            theme,
+            &theme.text_contrast()?,
+            prepared_stage,
+        )?;
+    }
     Ok(())
 }
 
@@ -1854,13 +1891,18 @@ fn automatic_category_labels(
     kind: PlotKind,
     x_axis: bool,
 ) -> Result<Option<Vec<String>>, Error> {
+    if plot
+        .native_positions()
+        .is_some_and(|(_, i)| x_axis == (i == 0))
+    {
+        return Ok(None);
+    }
     if kind == PlotKind::Raincloud && x_axis {
         if let Some(input) = plot.raincloud_geometry_input() {
             return plot
                 .resolve_label_domain(
                     "x-axis categories",
-                    (0..input.data.category.len())
-                        .filter_map(|row| input.data.category.get(row).flatten()),
+                    input.data.category.groups(false)?.iter().flatten(),
                 )
                 .map(Some);
         }

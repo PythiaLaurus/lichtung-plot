@@ -3,7 +3,7 @@
 use super::{Insets, LengthUnit, Rect, RectRef};
 use crate::coordinates::{AxisRef, DataPosition, IntoDataCoordinate, IntoDataPosition};
 use crate::text::TextPosition;
-use crate::{Error, Result};
+use crate::{units::Unit, Error, Result};
 
 mod sealed {
     use super::ProjectedPosition;
@@ -67,7 +67,7 @@ fn validate_text_position(position: &TextPosition) -> Result<()> {
 /// typed `(X, Y)` coordinate tuples), 04 [`TextPosition`] values constructed with
 /// [`TextPosition::new`], and [`ProjectedPosition`] directly.
 pub trait IntoProjectedPosition: sealed::Sealed {
-    /// Convert into a validated [`ProjectedPosition`].
+    /// Convert the raw coordinate values into a validated [`ProjectedPosition`].
     fn into_projected_position(self) -> Result<ProjectedPosition>;
 }
 
@@ -366,7 +366,8 @@ impl PlacePoint {
     }
 
     /// Place at a typed scientific data coordinate or independently qualified 04
-    /// [`TextPosition`] projected against the target frozen base.
+    /// [`TextPosition`] projected against the target frozen base. Either
+    /// member of a coordinate pair may be a [`crate::units::Quantity`].
     pub fn project(point: impl IntoProjectedPosition) -> Result<Self> {
         Ok(Self {
             target: PointTarget::Project {
@@ -500,6 +501,26 @@ impl PlacePoint {
         match &self.target {
             PointTarget::Project { point, panel, .. } => Some((point, panel.as_ref())),
             _ => None,
+        }
+    }
+
+    /// Physical references of projected x and y. An unqualified coordinate
+    /// uses the selected frozen axis's own representation.
+    #[must_use]
+    pub fn projected_units(&self) -> [Option<&Unit>; 2] {
+        use crate::text::position::{Coordinate, Position};
+        match self.projected_target() {
+            Some((ProjectedPosition::Data(point), _)) => {
+                [point.get_x().get_unit(), point.get_y().get_unit()]
+            }
+            Some((ProjectedPosition::Text(point), _)) => match &point.0 {
+                Position::Coordinates(x, y) => [x, y].map(|value| match &value.0 {
+                    Coordinate::Data(coordinate) => coordinate.get_unit(),
+                    _ => None,
+                }),
+                Position::Corner(_) => [None; 2],
+            },
+            None => [None; 2],
         }
     }
 

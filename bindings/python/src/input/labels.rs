@@ -10,7 +10,9 @@ use pyo3::{exceptions::PyTypeError, prelude::*, types::PyString};
 use super::{array::Role, columns::Scalar, families, Config, InputRoots, Origin, Prepared};
 use crate::{
     native_error,
-    values::{data::PyTextValues, text_syntax, PyColor, PyText, PyTextLayout},
+    values::{
+        color_scales::extract_color_any, data::PyTextValues, text_syntax, PyText, PyTextLayout,
+    },
 };
 
 pub(crate) fn options(
@@ -25,7 +27,7 @@ pub(crate) fn options(
         options = options.layout(layout.extract::<PyRef<'_, PyTextLayout>>()?.native.clone());
     }
     if !color.is_none() {
-        options = options.color(color.extract::<PyRef<'_, PyColor>>()?.native);
+        options = options.color(extract_color_any(color)?);
     }
     if !alpha.is_none() {
         options = options

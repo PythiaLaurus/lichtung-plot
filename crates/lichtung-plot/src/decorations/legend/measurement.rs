@@ -102,6 +102,17 @@ impl KeyExtent {
             descent: crate::layout::kernel::ceil_spatial_quanta((-ink.bottom).max(0.))?,
         })
     }
+
+    fn baseline_extents(&self, offset_above_baseline: i64) -> Result<(i64, i64), Error> {
+        let top = offset_above_baseline
+            .checked_add(self.ascent)
+            .ok_or_else(|| Error::Render("guide key ascent overflow".into()))?;
+        let bottom = self
+            .descent
+            .checked_sub(offset_above_baseline)
+            .ok_or_else(|| Error::Render("guide key descent overflow".into()))?;
+        Ok((top.max(0), bottom.max(0)))
+    }
 }
 
 struct SectionIntrinsics {
@@ -245,6 +256,7 @@ fn text_extents(plan: &ResolvedTextPlan) -> Result<(i64, i64), Error> {
 struct MeasuredEntry {
     width: ExactLength,
     key_origin: i64,
+    key_offset: i64,
     chrome: ExactLength,
     ascent: i64,
     descent: i64,
@@ -260,7 +272,6 @@ impl MeasuredEntry {
 struct MeasuredSection {
     horizontal: bool,
     title: Option<TextBlock>,
-    title_gap: ExactLength,
     title_ascent: i64,
     title_width: ExactLength,
     title_occupancy: ExactLength,
@@ -279,6 +290,23 @@ struct ColorSection {
 }
 
 impl MeasuredSection {
+    fn horizontal_offsets(
+        &self,
+        width: &ExactLength,
+        body: &ExactLength,
+    ) -> Result<(i64, i64), Error> {
+        let Some(block) = &self.title else {
+            return Ok((0, 0));
+        };
+        let extent = hard(width)?;
+        let shift = |width| match block.plan().style.alignment {
+            crate::layout::PhysicalTextAlignment::Start => 0,
+            crate::layout::PhysicalTextAlignment::Center => (extent - width) / 2,
+            crate::layout::PhysicalTextAlignment::End => extent - width,
+        };
+        Ok((shift(hard(&self.title_width)?), shift(hard(body)?)))
+    }
+
     fn place_explanation(
         &mut self,
         top: &ExactLength,
@@ -603,7 +631,7 @@ fn measure_title(
         text,
         appearance,
         pixels(width),
-        text.resolved_alignment(crate::text::TextAlignment::Start)
+        text.resolved_alignment(crate::text::TextAlignment::Center)
             .into(),
         "legend section title",
         &scope.child(AddressRole::LegendTitle, 0)?,
@@ -670,21 +698,32 @@ fn measure_section(
                 .into());
         }
     }
-    let (title, title_gap, title_ascent, title_width, title_occupancy) =
+    let (title, title_ascent, title_width, title_occupancy) =
         if let Some(source) = &section.display_title {
             let (plan, gap) = measure_title(source, inner_width, theme, scope)?;
             let (ascent, descent) = text_extents(&plan)?;
-            let width = ExactLength::pixels(plan.occupied_size().0.max(plan.fit_width()))?;
+            // fit_width is the unrotated baseline advance. The title
+            // occupies its projected box when rotated, just as in the
+            // intrinsic width calculation and final placement.
+            let width = ExactLength::pixels(
+                if plan
+                    .selected_rotation
+                    .is_some_and(|r| r.get_degrees() != 0.)
+                {
+                    plan.occupied_size().0
+                } else {
+                    plan.occupied_size().0.max(plan.fit_width())
+                },
+            )?;
             let occupancy = length(add(ascent, descent)?)?.add_length(&gap);
             (
                 Some(TextBlock::from_resolved(plan)),
-                gap,
                 ascent,
                 width,
                 occupancy,
             )
         } else {
-            (None, length(0)?, 0, length(0)?, length(0)?)
+            (None, 0, length(0)?, length(0)?)
         };
     let eligible = crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
     let mut entries = fit::collect(
@@ -735,6 +774,7 @@ fn measure_section(
                 Ok(MeasuredEntry {
                     width: allocated,
                     key_origin: width.key.origin,
+                    key_offset: 0,
                     chrome: width.key.chrome.clone(),
                     ascent: width.key.ascent,
                     descent: width.key.descent,
@@ -748,8 +788,11 @@ fn measure_section(
     crate::layout::text::font_fit::uniform(theme, &mut text, scope)?;
     for ((entry, text), intrinsic) in entries.iter_mut().zip(text).zip(&intrinsic.entries) {
         let (ascent, descent) = text_extents(&text)?;
-        entry.ascent = ascent.max(intrinsic.key.ascent);
-        entry.descent = descent.max(intrinsic.key.descent);
+        let key_offset = text.first_line_center_above_baseline_quanta().unwrap_or(0);
+        let (key_ascent, key_descent) = intrinsic.key.baseline_extents(key_offset)?;
+        entry.key_offset = key_offset;
+        entry.ascent = ascent.max(key_ascent);
+        entry.descent = descent.max(key_descent);
         entry.block = TextBlock::from_resolved(text);
     }
     let explanation = section
@@ -786,7 +829,6 @@ fn measure_section(
     };
     Ok(MeasuredSection {
         horizontal,
-        title_gap,
         title_width,
         title,
         title_ascent,
@@ -855,10 +897,8 @@ fn section_capacities(
         tracks.push(track);
     }
     let mut gaps = length(0)?;
-    for section in sections.iter().skip(1) {
-        gaps = gaps
-            .add_length(&section.title_gap)
-            .add_length(&metrics.exact.row_gap);
+    for _ in sections.iter().skip(1) {
+        gaps = gaps.add_length(&metrics.exact.section_gap);
     }
     let reserve = hard(&gaps)?;
     let available = height
@@ -904,9 +944,8 @@ fn stack_sections(
     for (ordinal, mut section) in measured.into_iter().enumerate() {
         crate::operation::check()?;
         if ordinal > 0 {
-            let gap = section.title_gap.add_length(&metrics.exact.row_gap);
-            top = top.add_length(&gap);
-            required_height = required_height.add_length(&gap);
+            top = top.add_length(&metrics.exact.section_gap);
+            required_height = required_height.add_length(&metrics.exact.section_gap);
         }
         let horizontal = section.horizontal;
         let section_scope = scope.child(AddressRole::LegendSection, ordinal)?;
@@ -935,13 +974,14 @@ fn stack_sections(
         let section_width = if explanation.is_some() {
             length(assignment.inner_width)?
         } else if section.title_width.compare(&flow.width) == Ordering::Greater {
-            section.title_width
+            section.title_width.clone()
         } else {
-            flow.width
+            flow.width.clone()
         };
+        let (title_x, body_x) = section.horizontal_offsets(&section_width, &flow.width)?;
         let region = crate::layout::PixelRect::new(
-            0.0,
-            pixels(hard(&section_width)?),
+            -pixels(body_x),
+            pixels(hard(&section_width)? - body_x),
             -pixels(hard(&top.add_length(&occupied))?),
             -pixels(hard(&top)?),
         );
@@ -950,6 +990,8 @@ fn stack_sections(
             width = section_width.clone();
         }
         sections.push(SectionLayout {
+            title_x,
+            body_x,
             title: section.title,
             title_baseline: top
                 .add_length(&length(section.title_ascent)?)
@@ -1134,10 +1176,17 @@ fn measure_layout(
             for (entry, source) in section.entries.iter_mut().zip(source.entries()) {
                 let key = KeyExtent::new(&source.key, metrics)?;
                 let (ascent, descent) = text_extents(entry.block.plan())?;
+                let key_offset = entry
+                    .block
+                    .plan()
+                    .first_line_center_above_baseline_quanta()
+                    .unwrap_or(0);
+                let (key_ascent, key_descent) = key.baseline_extents(key_offset)?;
                 entry.key_origin = key.origin;
                 entry.chrome = key.chrome;
-                entry.ascent = ascent.max(key.ascent);
-                entry.descent = descent.max(key.descent);
+                entry.key_offset = key_offset;
+                entry.ascent = ascent.max(key_ascent);
+                entry.descent = descent.max(key_descent);
             }
             if let Some(plan) = &section.explanation {
                 section.explanation_height = metrics.exact.row_gap.add_pixels(plan.height)?;
@@ -1330,7 +1379,7 @@ pub(super) fn panel_intrinsics(
     for (ordinal, section) in descriptor.sections.iter().enumerate() {
         crate::operation::check()?;
         if ordinal > 0 {
-            min_height = min_height.add_length(&metrics.exact.row_gap);
+            min_height = min_height.add_length(&metrics.exact.section_gap);
         }
         let horizontal = section.is_horizontal(placement);
         let section_height = match &section.body {
@@ -1454,7 +1503,11 @@ pub(super) fn measure_assigned(
     )
 }
 
-fn measure_uncached(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "native heatmaps supply a cell-aligned length after the common section measurement"
+)]
+pub(super) fn measure_uncached(
     descriptor: Arc<PreparedGuide>,
     available: (f64, Option<f64>),
     placement: GuidePlacement,
@@ -1462,11 +1515,15 @@ fn measure_uncached(
     theme: &crate::text::TextRequestContext<'_, '_>,
     compact_changes: &mut bool,
     scope: &FitScope,
+    ramp_length: Option<f64>,
 ) -> Result<FitOutcome<Legend>, Error> {
     if !compact {
         *compact_changes = false;
     }
     let (mut metrics, frame_minimum) = Legend::allocation_metrics(&descriptor, theme, placement)?;
+    if let Some(length) = ramp_length {
+        metrics.preferred = length;
+    }
     let available = match (placement, available.1) {
         (GuidePlacement::Inside, Some(height)) if available.0 > 0.0 && height > 0.0 => {
             let region = metrics.inside_region(crate::layout::PixelRect::new(

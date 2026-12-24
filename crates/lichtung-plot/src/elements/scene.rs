@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use crate::composition::{ImageAsset, ImageRendering};
-use crate::coordinates::{AxisRef, DataClip, Transform2D};
+use crate::coordinates::{AxisRef, DataClip, NumericCoordinate, Transform2D};
 use crate::data::{AxisValues, InstanceId, RawKey, SourceRows};
 use crate::elements::path::{
     canon_bits, check_finite_pair, AngleUnit, CurveShape, Geometry2D, MultiPolygon, Path2D, Polygon,
@@ -642,12 +642,10 @@ impl PixelData {
                 }
                 let effective_scale = color_scale.as_ref().or(layer_color_scale);
                 let selection = if let Some(sel) = effective_scale {
-                    sel.resolved_in(theme.color_scales())?
+                    sel.resolved_area_in(theme.color_scales())?
                 } else {
-                    crate::theme::ContinuousColorScale::sequential(
-                        Some(theme.color_scales().get_sequential().clone()),
-                        None,
-                    )?
+                    crate::theme::ContinuousColorScale::sequential(None, None)?
+                        .resolved_area_in(theme.color_scales())?
                 };
                 for (idx, item) in values.iter().enumerate() {
                     if idx % 4096 == 0 {
@@ -1234,7 +1232,7 @@ pub enum ElementKind {
         /// Original endpoints and shape.
         spec: Box<super::ConnectorSpec>,
     },
-    /// A scientific reference line or band, projected against the receiving axes.
+    /// A scientific guide, projected against the receiving axes.
     Guide {
         /// Original geometry, styling, range policy and facet key.
         guide: Box<crate::elements::GuideSpec>,
@@ -1252,6 +1250,8 @@ pub enum ElementKind {
         x: Option<Vec<f64>>,
         /// Optional inline `y` coordinates.
         y: Option<Vec<f64>>,
+        /// Optional dual-axis template for adjacent bound layer vertices.
+        connection: Option<crate::plots::ConnectionTemplate>,
     },
     /// Directed pair with a screen-space bracket.
     Bracket {
@@ -1439,6 +1439,8 @@ impl ElementKind {
 /// An authorable, immutable-when-shared native vector element (`01` / `03` / `03a` / `04`).
 #[derive(Debug)]
 pub struct Element {
+    pub(crate) mappings: Vec<super::ElementMapping>,
+    pub(crate) references: Option<Box<super::measurements::References>>,
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
     pub(crate) kind: ElementKind,
@@ -1465,6 +1467,8 @@ pub struct Element {
     pub(crate) component_layout: Option<SharedComponentLayout>,
     pub(crate) closed_env: Option<Arc<ClosedElementEnv>>,
     pub(crate) local_edits: Option<Arc<super::ops::local::LocalEdits>>,
+    pub(crate) mapped_fill_alpha: Option<f64>,
+    pub(crate) mapped_stroke_alpha: Option<f64>,
 }
 
 enum ElementCloneFrame<'a> {
@@ -1646,6 +1650,8 @@ impl Element {
     pub(super) fn new(kind: ElementKind) -> Self {
         Self {
             id: InstanceId::new(),
+            references: None,
+            mappings: Vec::new(),
             name: None,
             kind,
             visible: None,
@@ -1671,6 +1677,8 @@ impl Element {
             component_layout: None,
             closed_env: None,
             local_edits: None,
+            mapped_fill_alpha: None,
+            mapped_stroke_alpha: None,
         }
     }
 
@@ -1684,6 +1692,8 @@ impl Element {
     fn clone_shallow(&self, kind: ElementKind) -> Self {
         Self {
             id: self.id.clone(),
+            references: self.references.clone(),
+            mappings: self.mappings.clone(),
             name: self.name.clone(),
             kind,
             visible: self.visible,
@@ -1709,6 +1719,8 @@ impl Element {
             component_layout: self.component_layout.clone(),
             closed_env: self.closed_env.clone(),
             local_edits: self.local_edits.clone(),
+            mapped_fill_alpha: self.mapped_fill_alpha,
+            mapped_stroke_alpha: self.mapped_stroke_alpha,
         }
     }
 
@@ -1761,15 +1773,45 @@ impl Element {
     }
 
     /// Single point at `(x, y)`.
-    pub fn point_at(x: f64, y: f64) -> Result<Self> {
+    pub fn point_at(
+        x: impl Into<NumericCoordinate>,
+        y: impl Into<NumericCoordinate>,
+    ) -> Result<Self> {
+        let (NumericCoordinate(x, xu), NumericCoordinate(y, yu)) = (x.into(), y.into());
         let (x, y) = check_finite_pair((x, y), "point")?;
-        Self::points([x], [y])
+        Ok(Self::points([x], [y])?.with_units([xu, yu], [None, None]))
     }
 
     /// Unbound open polyline template (reads `x`/`y` from its owning `Layer`).
     #[must_use]
     pub fn line() -> Self {
-        Self::new(ElementKind::Line { x: None, y: None })
+        Self::new(ElementKind::Line {
+            x: None,
+            y: None,
+            connection: None,
+        })
+    }
+
+    /// Set the dual-axis connection template for this line element.
+    ///
+    /// The template applies to adjacent retained layer endpoints; a complete
+    /// inline `line_xy` path is not re-templated. Non-line elements reject the
+    /// declaration.
+    pub fn connection(mut self, template: crate::plots::ConnectionTemplate) -> Result<Self> {
+        let ElementKind::Line { connection, .. } = &mut self.kind else {
+            return Err(Error::Data("connection requires a line element".into()));
+        };
+        *connection = Some(template);
+        Ok(self)
+    }
+
+    /// Borrow the declared line connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {
+        match &self.kind {
+            ElementKind::Line { connection, .. } => connection.as_ref(),
+            _ => None,
+        }
     }
 
     /// Open polyline with explicit `(x, y)` vertices.
@@ -1792,6 +1834,7 @@ impl Element {
         Ok(Self::new(ElementKind::Line {
             x: Some(xv),
             y: Some(yv),
+            connection: None,
         }))
     }
 
@@ -1806,8 +1849,33 @@ impl Element {
         })
     }
 
+    /// Statistical line segment template from four coordinate mappings.
+    #[must_use]
+    pub fn segment(
+        x0: super::MappingExpression,
+        y0: super::MappingExpression,
+        x1: super::MappingExpression,
+        y1: super::MappingExpression,
+    ) -> Self {
+        Self::segment_template()
+            .map_data_role(crate::data::DataRole::X0, x0)
+            .map_data_role(crate::data::DataRole::Y0, y0)
+            .map_data_role(crate::data::DataRole::X1, x1)
+            .map_data_role(crate::data::DataRole::Y1, y1)
+    }
+
     /// Single finite line segment `(x0, y0) -> (x1, y1)`.
-    pub fn segment(x0: f64, y0: f64, x1: f64, y1: f64) -> Result<Self> {
+    pub fn segment_xy(
+        x0: impl Into<NumericCoordinate>,
+        y0: impl Into<NumericCoordinate>,
+        x1: impl Into<NumericCoordinate>,
+        y1: impl Into<NumericCoordinate>,
+    ) -> Result<Self> {
+        let NumericCoordinate(x0, x0_unit) = x0.into();
+        let NumericCoordinate(y0, y0_unit) = y0.into();
+        let NumericCoordinate(x1, x1_unit) = x1.into();
+        let NumericCoordinate(y1, y1_unit) = y1.into();
+
         let (x0, y0) = check_finite_pair((x0, y0), "segment start")?;
         let (x1, y1) = check_finite_pair((x1, y1), "segment end")?;
         Ok(Self::new(ElementKind::Segment {
@@ -1815,7 +1883,8 @@ impl Element {
             y0: Some(vec![y0]),
             x1: Some(vec![x1]),
             y1: Some(vec![y1]),
-        }))
+        })
+        .with_units([x0_unit, y0_unit], [x1_unit, y1_unit]))
     }
 
     /// Multiple independent finite segments.
@@ -1875,10 +1944,17 @@ impl Element {
     }
 
     /// Single open curvature connector (`27cb`, `grid::curveGrob`).
-    pub fn curve(start: (f64, f64), end: (f64, f64), shape: CurveShape) -> Result<Self> {
-        let (x0, y0) = check_finite_pair(start, "curve start")?;
-        let (x1, y1) = check_finite_pair(end, "curve end")?;
-        if (x1 - x0).hypot(y1 - y0) < 1e-12 {
+    pub fn curve(
+        start: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        end: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        shape: CurveShape,
+    ) -> Result<Self> {
+        let (NumericCoordinate(x0, xu), NumericCoordinate(y0, yu)) =
+            (start.0.into(), start.1.into());
+        let (NumericCoordinate(x1, xv), NumericCoordinate(y1, yv)) = (end.0.into(), end.1.into());
+        let (x0, y0) = check_finite_pair((x0, y0), "curve start")?;
+        let (x1, y1) = check_finite_pair((x1, y1), "curve end")?;
+        if xu == xv && yu == yv && (x1 - x0).hypot(y1 - y0) < 1e-12 {
             return Err(Error::Data(
                 "curve endpoints are coincident and cannot be oriented".into(),
             ));
@@ -1889,7 +1965,8 @@ impl Element {
             x1: Some(vec![x1]),
             y1: Some(vec![y1]),
             shape,
-        }))
+        })
+        .with_units([xu, yu], [xv, yv]))
     }
 
     /// Unbound curvature connector template (reads `endpoints` from `Layer`).
@@ -1940,7 +2017,20 @@ impl Element {
     }
 
     /// Explicit rectangle `(x, y, width, height)`.
-    pub fn rect(x: f64, y: f64, width: f64, height: f64) -> Result<Self> {
+    /// In data space, bare values use the axis reference at installation.
+    /// The origin is a position; width and height are differences, so a
+    /// temperature offset only shifts the origin. Other frames stay local.
+    pub fn rect(
+        x: impl Into<NumericCoordinate>,
+        y: impl Into<NumericCoordinate>,
+        width: impl Into<NumericCoordinate>,
+        height: impl Into<NumericCoordinate>,
+    ) -> Result<Self> {
+        let NumericCoordinate(x, x_unit) = x.into();
+        let NumericCoordinate(y, y_unit) = y.into();
+        let NumericCoordinate(width, width_unit) = width.into();
+        let NumericCoordinate(height, height_unit) = height.into();
+
         let (x, y) = check_finite_pair((x, y), "rect origin")?;
         if !width.is_finite() || !height.is_finite() || width < 0.0 || height < 0.0 {
             return Err(Error::Data(
@@ -1952,7 +2042,8 @@ impl Element {
             y,
             width,
             height,
-        }))
+        })
+        .with_units([x_unit, y_unit], [width_unit, height_unit]))
     }
 
     /// Explicit polygon, multi-polygon, or `Geometry2D`.
@@ -1975,8 +2066,15 @@ impl Element {
         })
     }
 
-    /// Ribbon spanning `(x, lower)` to `(x, upper)`.
-    pub fn ribbon(
+    /// Map the lower and upper bounds of a statistical band. Supply `x` for
+    /// a separate interval domain, or inherit the producer's default position.
+    #[must_use]
+    pub fn ribbon(lower: super::MappingExpression, upper: super::MappingExpression) -> Self {
+        Self::ribbon_template().lower(lower).upper(upper)
+    }
+
+    /// Ribbon spanning explicit `(x, lower)` and `(x, upper)` coordinates.
+    pub fn ribbon_xy(
         x: impl IntoIterator<Item = f64>,
         lower: impl IntoIterator<Item = f64>,
         upper: impl IntoIterator<Item = f64>,
@@ -1989,7 +2087,7 @@ impl Element {
         if xv.len() != lv.len() || xv.len() != uv.len() {
             return Err(Error::Data(
                 format!(
-                    "Element::ribbon length mismatch: x={}, lower={}, upper={}",
+                    "Element::ribbon_xy length mismatch: x={}, lower={}, upper={}",
                     xv.len(),
                     lv.len(),
                     uv.len()
@@ -2045,7 +2143,9 @@ impl Element {
         &self,
         theme: &'a crate::theme::ResolvedTheme,
     ) -> &'a crate::theme::TextTheme {
-        if self.get_at().is_some() {
+        if self.role() == crate::elements::ElementRole::PanelTag {
+            &theme.typography.annotations.panel_tag
+        } else if self.get_at().is_some() {
             &theme.typography.annotations.panel_text
         } else {
             &theme.typography.axes.tick_label
@@ -2113,7 +2213,7 @@ impl Element {
         el
     }
 
-    /// A numeric reference line or band. Missing style fields resolve on the receiving plot.
+    /// A numeric reference line, band or scale bar. Missing style fields resolve on the receiving plot.
     #[must_use]
     pub fn guide(guide: crate::elements::GuideSpec) -> Self {
         let transform = guide.default_transform();
@@ -2177,6 +2277,23 @@ impl Element {
         self.component_layout
             .as_ref()
             .map(SharedComponentLayout::layout)
+    }
+
+    pub(crate) fn set_mapped_alphas(&mut self, fill: Option<f64>, stroke: Option<f64>) {
+        if fill.is_some() {
+            self.mapped_fill_alpha = fill;
+        }
+        if stroke.is_some() {
+            self.mapped_stroke_alpha = stroke;
+        }
+    }
+
+    pub(crate) const fn mapped_fill_alpha(&self) -> Option<f64> {
+        self.mapped_fill_alpha
+    }
+
+    pub(crate) const fn mapped_stroke_alpha(&self) -> Option<f64> {
+        self.mapped_stroke_alpha
     }
 
     pub(crate) fn has_component_layout(&self) -> bool {
@@ -2341,8 +2458,24 @@ impl Element {
     }
 
     /// Anchor this element at `(x, y)` resolved through `transform` (`04`).
-    pub fn at(mut self, point: (f64, f64), transform: Transform2D) -> Result<Self> {
-        let point = check_finite_pair(point, "element at")?;
+    pub fn at(
+        mut self,
+        point: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        transform: Transform2D,
+    ) -> Result<Self> {
+        let (NumericCoordinate(x, xu), NumericCoordinate(y, yu)) = (point.0.into(), point.1.into());
+        let point = check_finite_pair((x, y), "element at")?;
+        if (xu.is_some() && !transform.uses_data_x()) || (yu.is_some() && !transform.uses_data_y())
+        {
+            return Err(Error::Data(
+                "element anchor: Quantity requires a data coordinate".into(),
+            ));
+        }
+        if self.references.is_some() || xu.is_some() || yu.is_some() {
+            let refs = self.references.get_or_insert_with(Default::default);
+            refs.at = [xu, yu];
+            refs.at_relations = [None; 2];
+        }
         self.at = Some((point, transform));
         Ok(self)
     }
@@ -2364,6 +2497,10 @@ impl Element {
     #[must_use]
     pub fn clip(mut self, clip: DataClip) -> Self {
         self.clip = Some(clip);
+        if let Some(refs) = &mut self.references {
+            refs.clip = [None, None];
+            refs.clip_relations = [None; 2];
+        }
         self
     }
 
@@ -2414,16 +2551,20 @@ impl Element {
         self
     }
 
-    /// Set fill paint override (`Paint`, `Color`, or `StyleOverride::Disabled`).
-    #[must_use]
-    pub fn fill(mut self, fill: impl Into<StyleOverride<Paint>>) -> Self {
-        self.fill = fill.into();
-        self
+    fn clear_property_mappings_for(&mut self, properties: &[super::mapping::AestheticProperty]) {
+        self.mappings.retain(|m| match m.target() {
+            super::mapping::MappingTarget::Property(property) => !properties.contains(&property),
+            super::mapping::MappingTarget::Data(_) => true,
+        });
     }
 
     /// Convenience: set solid or gradient fill from any `impl Into<Paint>`.
     #[must_use]
     pub fn fill_paint(mut self, paint: impl Into<Paint>) -> Self {
+        self.clear_property_mappings_for(&[
+            super::mapping::AestheticProperty::FillPaint,
+            super::mapping::AestheticProperty::PointColor,
+        ]);
         self.fill = StyleOverride::Set(paint.into());
         self
     }
@@ -2431,6 +2572,10 @@ impl Element {
     /// Explicitly disable fill (`fill=False`).
     #[must_use]
     pub fn no_fill(mut self) -> Self {
+        self.clear_property_mappings_for(&[
+            super::mapping::AestheticProperty::FillPaint,
+            super::mapping::AestheticProperty::PointColor,
+        ]);
         self.fill = StyleOverride::Disabled;
         self
     }
@@ -2445,6 +2590,7 @@ impl Element {
     /// Set stroke override (`Stroke` or `StyleOverride::Disabled`).
     #[must_use]
     pub fn stroke(mut self, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        self.clear_property_mappings_for(&[super::mapping::AestheticProperty::StrokePaint]);
         self.stroke = stroke.into();
         self
     }
@@ -2452,11 +2598,15 @@ impl Element {
     /// Explicitly disable stroke (`stroke=False`).
     #[must_use]
     pub fn no_stroke(mut self) -> Self {
+        self.clear_property_mappings_for(&[super::mapping::AestheticProperty::StrokePaint]);
         self.stroke = StyleOverride::Disabled;
         self
     }
 
-    /// Set marker shape (`Circle`, `TriangleUp`, or `PointShape::path(...)`).
+    /// Set marker shape (`Circle`, `Square`, `Diamond`, `TriangleUp`,
+    /// `TriangleDown`, `Plus`, `Cross`, `Asterisk`, `HollowCircle`,
+    /// `HollowSquare`, `HollowTriangleUp`, `HollowDiamond`, or
+    /// `PointShape::path(...)`).
     #[must_use]
     pub fn point_shape(mut self, shape: PointShape) -> Self {
         self.point_shape = Some(shape);
@@ -2477,6 +2627,7 @@ impl Element {
     /// Set point outline stroke override.
     #[must_use]
     pub fn point_outline(mut self, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        self.clear_property_mappings_for(&[super::mapping::AestheticProperty::StrokePaint]);
         self.point_outline = stroke.into();
         self
     }
@@ -2596,6 +2747,7 @@ impl Element {
         match &self.kind {
             ElementKind::Point { .. } | ElementKind::Markers { .. } => R::Point,
             ElementKind::Line { .. } => R::Line,
+            ElementKind::Guide { guide } if guide.is_scale_bar() => R::ScaleBar,
             ElementKind::Guide { guide } if guide.is_band() => R::ReferenceBand,
             ElementKind::Guide { .. } => R::ReferenceLine,
             ElementKind::Connector { .. } => R::Connector,
@@ -2699,10 +2851,26 @@ impl Element {
     /// Discover actual original input roles carried by this element snapshot (`02`).
     #[must_use]
     pub fn data_roles(&self) -> Vec<crate::data::DataRoleInfo> {
+        let mut roles = self
+            .closed_env
+            .iter()
+            .flat_map(|e| &e.data_values)
+            .map(|v| v.info().clone())
+            .collect::<Vec<_>>();
+        self.visit_direct_inputs(|value| roles.push(value.info().clone()));
+        roles
+    }
+
+    /// The statistical callbacks retained by a closed leaf.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn binding_stat(&self) -> Option<&crate::stats::Stat> {
         self.closed_env
+            .as_ref()?
+            .authored_layer
+            .as_ref()?
+            .stat
             .as_ref()
-            .map(|e| e.data_values.iter().map(|v| v.info().clone()).collect())
-            .unwrap_or_default()
     }
 
     /// A closed snapshot reuses these bindings even when the selected
@@ -2746,7 +2914,14 @@ impl Element {
             .closed_env
             .as_ref()
             .map_or(&[][..], |e| e.data_values.as_slice());
-        crate::data::select_value(vals, selector.into())
+        let selector = selector.into();
+        if matches!(&selector,crate::data::DataSelector::Reference(r) if r.direct_axis().is_some())
+        {
+            let mut direct = Vec::new();
+            self.visit_direct_inputs(|value| direct.push(value));
+            return crate::data::select_value(&direct, selector);
+        }
+        crate::data::select_value(vals, selector)
     }
 
     /// Read an actual unique numeric vector captured with this element snapshot.
@@ -2776,7 +2951,7 @@ impl Element {
     }
 
     /// True if this element or any descendant contains a non-portable callback
-    /// (`ElementKind::Custom`, callback-backed `PixelData` normalization, or callback-backed tile paint).
+    /// (custom elements, mapping functions, pixel normalization or tile paint).
     #[must_use]
     pub fn has_custom_callback(&self) -> bool {
         fn has_own_callback(el: &Element) -> bool {
@@ -2785,7 +2960,7 @@ impl Element {
                 ElementKind::PixelImage { pixels } => !pixels.is_portable(),
                 _ => false,
             };
-            if kind_cb {
+            if kind_cb || el.mappings.iter().any(|m| m.expression().has_function()) {
                 return true;
             }
             if let StyleOverride::Set(p) = &el.fill {
@@ -2869,6 +3044,7 @@ impl Element {
             && self.transform == other.transform
             && self.anchor == other.anchor
             && self.at == other.at
+            && self.references == other.references
             && self.offset.map(|p| (canon_bits(p.0), canon_bits(p.1)))
                 == other.offset.map(|p| (canon_bits(p.0), canon_bits(p.1)))
             && self.clip == other.clip
@@ -2985,6 +3161,7 @@ impl Element {
             ElementKind::Line {
                 x: Some(xv),
                 y: Some(yv),
+                ..
             } => {
                 let path = Path2D::from_points(
                     xv.iter()
@@ -3303,10 +3480,21 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
         (ElementKind::Bracket { spec: a }, ElementKind::Bracket { spec: b }) => a == b,
         (ElementKind::Connector { spec: a }, ElementKind::Connector { spec: b }) => a == b,
         (ElementKind::Guide { guide: a }, ElementKind::Guide { guide: b }) => a == b,
-        (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 })
-        | (ElementKind::Line { x: x1, y: y1 }, ElementKind::Line { x: x2, y: y2 }) => {
+        (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 }) => {
             opt_vec_eq(x1, x2) && opt_vec_eq(y1, y2)
         }
+        (
+            ElementKind::Line {
+                x: x1,
+                y: y1,
+                connection: c1,
+            },
+            ElementKind::Line {
+                x: x2,
+                y: y2,
+                connection: c2,
+            },
+        ) => opt_vec_eq(x1, x2) && opt_vec_eq(y1, y2) && c1 == c2,
         (
             ElementKind::Segment {
                 x0: a1,
@@ -3519,11 +3707,25 @@ fn axis_values_eq(a: &AxisValues, b: &AxisValues) -> bool {
 /// `lower`, `upper`, `text`, `arc_stop`/`arc_sweep`, aesthetic channels) (`01`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredLayer {
+    // Regional factories exchange the bound columns at acquisition. Interpolation
+    // parameters still refer to the original logical predictor and response.
+    pub(crate) axis_order: crate::builder::AxisOrder,
+    pub(crate) stat: Option<crate::stats::Stat>,
+    // Present only on a transient projection. Retains the actual output
+    // domain for picking and translates edits to representative input rows.
+    pub(crate) mapped_result: Option<crate::stats::results::MappedDomain>,
+    pub(crate) paint_columns:
+        std::collections::HashMap<crate::elements::AestheticProperty, Vec<Option<AxisValues>>>,
+    pub(crate) weights: Option<crate::stats::FitWeights>,
+    pub(crate) sampling_units: Option<CategoryValues>,
+    pub(crate) compare_key: Option<AxisValues>,
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
     pub(crate) elements: Vec<Element>,
     pub(crate) x: Option<AxisValues>,
     pub(crate) y: Option<AxisValues>,
+    /// Pre-conversion source coordinates and unit converters for `Element::line(connection=...)`.
+    pub(crate) connection_sources: [Option<(NumericValues, crate::units::Converter)>; 2],
     pub(crate) hue: Option<CategoryValues>,
     pub(crate) group: Option<CategoryValues>,
     pub(crate) source_rows: Option<SourceRows>,
@@ -3545,6 +3747,7 @@ pub(crate) struct AuthoredLayer {
     pub(crate) point_size: Option<(NumericValues, SizeScale)>,
     pub(crate) line_width: Option<(NumericValues, WidthScale)>,
     pub(crate) clip: DataClip,
+    pub(crate) coordinate_refs: super::measurements::LayerReferences,
     pub(crate) x_axis: Option<AxisRef>,
     pub(crate) y_axis: Option<AxisRef>,
     pub(crate) transform: Option<Transform2D>,
@@ -3577,6 +3780,7 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn validate_panel_placement(&self) -> Result<()> {
+        self.validate_mappings(true)?;
         if self.elements.iter().any(|el| {
             el.get_connector()
                 .is_some_and(|spec| spec.resolved.is_none())
@@ -3631,13 +3835,32 @@ impl AuthoredLayer {
         })
     }
 
+    pub(crate) fn has_connected_line(&self) -> bool {
+        fn walk(elements: &[Element]) -> bool {
+            elements.iter().any(|el| match &el.kind {
+                ElementKind::Line { connection, .. } => connection.is_some(),
+                ElementKind::Group { children } => walk(children),
+                _ => false,
+            })
+        }
+        walk(&self.elements)
+    }
+
     pub(crate) fn new(elements: Vec<Element>) -> Self {
         Self {
+            axis_order: crate::builder::AxisOrder::Direct,
+            stat: None,
+            mapped_result: None,
+            paint_columns: std::collections::HashMap::new(),
+            weights: None,
+            sampling_units: None,
+            compare_key: None,
             id: InstanceId::new(),
             name: None,
             elements,
             x: None,
             y: None,
+            connection_sources: [None, None],
             hue: None,
             group: None,
             source_rows: None,
@@ -3659,6 +3882,7 @@ impl AuthoredLayer {
             point_size: None,
             line_width: None,
             clip: DataClip::Panel,
+            coordinate_refs: super::measurements::LayerReferences::default(),
             x_axis: None,
             y_axis: None,
             transform: None,
@@ -3678,11 +3902,19 @@ impl AuthoredLayer {
     /// sibling tree or its attachment. Even a cold read must not clone it.
     pub(crate) fn closed_bindings(&self) -> Self {
         Self {
+            axis_order: self.axis_order,
+            stat: self.stat.clone(),
+            mapped_result: self.mapped_result.clone(),
+            paint_columns: self.paint_columns.clone(),
+            weights: self.weights.clone(),
+            sampling_units: self.sampling_units.clone(),
+            compare_key: self.compare_key.clone(),
             id: self.id.clone(),
             name: None,
             elements: Vec::new(),
             x: self.x.clone(),
             y: self.y.clone(),
+            connection_sources: self.connection_sources.clone(),
             hue: self.hue.clone(),
             group: self.group.clone(),
             source_rows: self.source_rows.clone(),
@@ -3704,6 +3936,7 @@ impl AuthoredLayer {
             point_size: self.point_size.clone(),
             line_width: self.line_width.clone(),
             clip: self.clip.clone(),
+            coordinate_refs: self.coordinate_refs.clone(),
             x_axis: self.x_axis.clone(),
             y_axis: self.y_axis.clone(),
             transform: self.transform.clone(),
@@ -3721,10 +3954,19 @@ impl AuthoredLayer {
 
     pub(crate) fn bump_role(&mut self, role: crate::data::DataRole) {
         self.binding_revisions.insert(role, InstanceId::new());
+        self.refresh_stat();
+    }
+
+    /// Facet routing changes the bound roles without replacing observation columns.
+    pub(crate) fn refresh_stat(&mut self) {
+        if let Some(stat) = self.stat.take() {
+            self.stat = Some(stat.bound_to(self));
+        }
     }
 
     pub(crate) fn refresh_identity(&mut self, mut record: impl FnMut(InstanceId, InstanceId)) {
-        let old = std::mem::replace(&mut self.id, InstanceId::new());
+        let old = self.id.clone();
+        self.refresh_mapping_owner();
         record(old, self.id.clone());
         for el in &mut self.elements {
             el.refresh_identity(&mut record);
@@ -3740,7 +3982,10 @@ impl AuthoredLayer {
             .continuous_color_scale
             .as_ref()
             .is_some_and(|s| !s.is_portable());
-        self.elements.iter().any(Element::has_custom_callback)
+        self.stat
+            .as_ref()
+            .is_some_and(crate::stats::Stat::is_function)
+            || self.elements.iter().any(Element::has_custom_callback)
             || non_portable_channel
             || non_portable_scale
     }
@@ -3764,7 +4009,10 @@ impl AuthoredLayer {
     /// True when this layer carries genuine columnar or host bindings (distinct
     /// from inline-coordinate record counts on standalone bare elements).
     pub(crate) fn has_column_bindings(&self) -> bool {
-        self.x.is_some()
+        self.weights.is_some()
+            || self.sampling_units.is_some()
+            || self.compare_key.is_some()
+            || self.x.is_some()
             || self.y.is_some()
             || self.x0.is_some()
             || self.y0.is_some()
@@ -3806,6 +4054,9 @@ impl AuthoredLayer {
             .or_else(|| self.upper.as_ref().map(NumericValues::len))
             .or_else(|| self.hue.as_ref().map(CategoryValues::len))
             .or_else(|| self.group.as_ref().map(CategoryValues::len))
+            .or_else(|| self.weights.as_ref().map(crate::stats::FitWeights::len))
+            .or_else(|| self.sampling_units.as_ref().map(CategoryValues::len))
+            .or_else(|| self.compare_key.as_ref().map(AxisValues::len))
             .or_else(|| self.text.as_ref().map(CategoryValues::len))
             .or_else(|| self.split.as_ref().map(CategoryValues::len))
             .or_else(|| self.split_col.as_ref().map(CategoryValues::len))
@@ -3911,34 +4162,12 @@ impl AuthoredLayer {
         if !self.visible {
             return Ok(());
         }
-        let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
-        let layer_axis = if horizontal {
-            self.x_axis.as_ref()
-        } else {
-            self.y_axis.as_ref()
-        };
         let layer_includes = if horizontal {
             self.domain_use.includes_x()
         } else {
             self.domain_use.includes_y()
         };
-        let layer_tf = self.transform.as_ref();
-        let layer_uses_data = if horizontal {
-            layer_tf.is_none_or(Transform2D::uses_data_x)
-        } else {
-            layer_tf.is_none_or(Transform2D::uses_data_y)
-        };
-        let resolved_layer_axis = layer_tf
-            .and_then(|t| {
-                if horizontal {
-                    t.get_x_axis()
-                } else {
-                    t.get_y_axis()
-                }
-            })
-            .or(layer_axis)
-            .unwrap_or(&default_axis);
-        if layer_uses_data && resolved_layer_axis == target_axis {
+        if self.binding_frame()?[usize::from(!horizontal)].matches(target_axis) {
             let cols = if horizontal {
                 [
                     self.training_coordinate(true),
@@ -3987,36 +4216,28 @@ impl AuthoredLayer {
         include: bool,
         mut visit: impl FnMut(&'a Element, bool) -> Result<()>,
     ) -> Result<()> {
-        let default = if horizontal { AxisRef::X } else { AxisRef::Y };
-        let axis = if horizontal {
-            self.x_axis.as_ref()
-        } else {
-            self.y_axis.as_ref()
-        };
+        let side = usize::from(!horizontal);
         super::ops::visit_authored(
             &self.elements,
-            (self.transform.as_ref(), include),
-            |el, (parent, include)| {
+            (self.space(), include, false),
+            |el, (parent, include, local)| {
                 if el.visible == Some(false) {
                     return Ok(None);
                 }
                 let include = include && el.range_effect != Some(GuideRangeEffect::Exclude);
-                let tf = el.transform.as_ref().or(parent);
+                let tf = el
+                    .transform
+                    .as_ref()
+                    .map_or(parent, |tf| super::measurements::frame(tf, self.base()));
                 if matches!(el.kind, ElementKind::Group { .. }) {
-                    return Ok(Some((tf, include)));
+                    return Ok(Some((tf, include, local || el.at.is_some())));
                 }
-                let (uses_data, selected) = if horizontal {
-                    (
-                        tf.is_none_or(Transform2D::uses_data_x),
-                        tf.and_then(Transform2D::get_x_axis),
-                    )
-                } else {
-                    (
-                        tf.is_none_or(Transform2D::uses_data_y),
-                        tf.and_then(Transform2D::get_y_axis),
-                    )
-                };
-                if uses_data && target.is_none_or(|t| t == selected.or(axis).unwrap_or(&default)) {
+                if local && el.transform.is_none() {
+                    return Ok(None);
+                }
+                if tf[side] != super::measurements::Space::Device
+                    && target.is_none_or(|t| tf[side].matches(t))
+                {
                     visit(el, include)?;
                 }
                 Ok(None)
@@ -4036,6 +4257,11 @@ impl AuthoredLayer {
     /// Validate that all bound columns on this authored layer share a consistent row count
     /// and that paired geometry groups (`endpoints`, `arc_*`, `split_col`) are complete.
     pub(crate) fn validate_alignment(&self) -> Result<()> {
+        self.validate_binding_sets()?;
+        self.validate_column_lengths()
+    }
+
+    fn validate_binding_sets(&self) -> Result<()> {
         let endpoint_count = [
             self.x0.is_some(),
             self.y0.is_some(),
@@ -4066,6 +4292,10 @@ impl AuthoredLayer {
         if self.split_col.is_some() && self.split.is_none() {
             return Err(Error::Data("split_col requires split".into()));
         }
+        Ok(())
+    }
+
+    fn validate_column_lengths(&self) -> Result<()> {
         let mut expected: Option<(&'static str, usize)> = None;
         let mut check = |role: &'static str, len: usize| -> Result<()> {
             if let Some((first_role, first_len)) = expected {
@@ -4087,6 +4317,18 @@ impl AuthoredLayer {
             ("y", self.y.as_ref().map(AxisValues::len)),
             ("hue", self.hue.as_ref().map(CategoryValues::len)),
             ("group", self.group.as_ref().map(CategoryValues::len)),
+            (
+                "weights",
+                self.weights.as_ref().map(crate::stats::FitWeights::len),
+            ),
+            (
+                "sampling_units",
+                self.sampling_units.as_ref().map(CategoryValues::len),
+            ),
+            (
+                "compare_key",
+                self.compare_key.as_ref().map(AxisValues::len),
+            ),
             (
                 "source_rows",
                 self.source_rows.as_ref().map(SourceRows::len),
@@ -4140,6 +4382,7 @@ impl AuthoredLayer {
     /// Accumulate finite numeric `(x, y)` data bounds contributed by this layer.
     pub(crate) fn data_bounds(
         &self,
+        scales: [Option<&crate::coordinates::AxisScale>; 2],
         x_acc: &mut Option<(f64, f64)>,
         y_acc: &mut Option<(f64, f64)>,
     ) -> Result<()> {
@@ -4147,10 +4390,10 @@ impl AuthoredLayer {
             return Ok(());
         }
         if self.domain_use.includes_x() {
-            self.axis_numeric_bounds_for_axis(true, Some(&AxisRef::X), None, x_acc)?;
+            self.axis_numeric_bounds_for_axis(true, Some(&AxisRef::X), None, scales[0], x_acc)?;
         }
         if self.domain_use.includes_y() {
-            self.axis_numeric_bounds_for_axis(false, Some(&AxisRef::Y), None, y_acc)?;
+            self.axis_numeric_bounds_for_axis(false, Some(&AxisRef::Y), None, scales[1], y_acc)?;
         }
         Ok(())
     }
@@ -4162,32 +4405,14 @@ impl AuthoredLayer {
         horizontal: bool,
         target_axis: Option<&AxisRef>,
         row_mask: Option<&[bool]>,
+        scale: Option<&crate::coordinates::AxisScale>,
         acc: &mut Option<(f64, f64)>,
     ) -> Result<()> {
         let row_mask = row_mask.or(self.overlay_row_mask.as_deref());
-        let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
-        let layer_axis = if horizontal {
-            self.x_axis.as_ref()
-        } else {
-            self.y_axis.as_ref()
-        };
-        let layer_tf = self.transform.as_ref();
-        let layer_uses_data = if horizontal {
-            layer_tf.is_none_or(Transform2D::uses_data_x)
-        } else {
-            layer_tf.is_none_or(Transform2D::uses_data_y)
-        };
-        let resolved_layer_axis = layer_tf
-            .and_then(|t| {
-                if horizontal {
-                    t.get_x_axis()
-                } else {
-                    t.get_y_axis()
-                }
-            })
-            .or(layer_axis)
-            .unwrap_or(&default_axis);
-        if layer_uses_data && target_axis.is_none_or(|t| t == resolved_layer_axis) {
+        let owner = self.binding_frame()?[usize::from(!horizontal)];
+        if owner != super::measurements::Space::Device
+            && target_axis.is_none_or(|t| owner.matches(t))
+        {
             let columns = if horizontal {
                 [
                     self.training_coordinate(true),
@@ -4224,6 +4449,21 @@ impl AuthoredLayer {
         self.visit_axis_leaves(horizontal, target_axis, true, |el, include| {
             if include {
                 extend_element_bounds(el, horizontal, row_mask, acc);
+                if let ElementKind::Line {
+                    x: None,
+                    y: None,
+                    connection: Some(template),
+                } = &el.kind
+                {
+                    super::ops::polyline::extend_connection(
+                        self,
+                        template,
+                        horizontal,
+                        row_mask,
+                        scale,
+                        |v| include_bound(acc, v),
+                    )?;
+                }
             }
             Ok(())
         })
@@ -4267,7 +4507,7 @@ fn extend_element_bounds(
         }
     };
     match &el.kind {
-        ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+        ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
             series(if horizontal { x } else { y });
         }
         ElementKind::Guide { guide } => {
@@ -4438,7 +4678,7 @@ mod tests {
         );
 
         // Horizontal 20px segment with 2px butt stroke -> [0, 20] x [-1, 1].
-        let seg = Element::segment(0.0, 0.0, 20.0, 0.0).unwrap().stroke(
+        let seg = Element::segment_xy(0.0, 0.0, 20.0, 0.0).unwrap().stroke(
             Stroke::new(Color::rgb(0, 0, 0), 2.0)
                 .unwrap()
                 .cap(LineCap::Butt),

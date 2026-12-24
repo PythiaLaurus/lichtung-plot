@@ -24,6 +24,7 @@ pub(crate) const STYLE_GUIDE: &[grammar::Field] = &[
             "vertical",
             "segment",
             "line",
+            "scale_bar",
             "x_band",
             "y_band",
         ])
@@ -103,6 +104,7 @@ fn put_array<T>(
 
 fn guide_kind(guide: &GuideSpec) -> &'static str {
     match guide.geometry() {
+        GuideGeometry::ScaleBar { .. } => "scale_bar",
         GuideGeometry::Horizontal { .. } => "horizontal",
         GuideGeometry::Vertical { .. } => "vertical",
         GuideGeometry::Segment { .. } => "segment",
@@ -126,7 +128,7 @@ impl GuideAppearance {
         let kind: String = field(fields, "kind", None)?;
         if !matches!(
             kind.as_str(),
-            "horizontal" | "vertical" | "segment" | "line" | "x_band" | "y_band"
+            "horizontal" | "vertical" | "segment" | "line" | "x_band" | "y_band" | "scale_bar"
         ) {
             return Err(invalid("unknown guide style role"));
         }

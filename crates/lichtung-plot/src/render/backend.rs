@@ -66,7 +66,7 @@ impl PointStyle {
     #[must_use]
     pub(crate) fn new(color: (u8, u8, u8), radius: u32) -> Self {
         Self {
-            color: color_from_rgb(color).with_alpha(209.0 / 255.0),
+            color: color_from_rgb(color),
             radius,
             outline: Some(PointOutline::publication().unwrap()),
             shape: PointShape::Circle,
@@ -142,10 +142,14 @@ impl LineStyle {
 #[derive(Debug, Clone)]
 pub(crate) struct FillStyle {
     pub(crate) color: Color,
+    pub(crate) hatch: Option<crate::style::HatchPaint>,
     pub(crate) stroke: Color,
     /// Stroke width in pixels (0.0 for no outline).
     pub(crate) stroke_width: f32,
     pub(crate) crisp_edges: bool,
+    /// Paint the complete stroke inward from the polygon boundary instead of
+    /// centering it on the boundary. Supported for axis-aligned rectangles.
+    pub(crate) stroke_inside: bool,
 }
 
 impl FillStyle {
@@ -159,10 +163,51 @@ impl FillStyle {
         };
         Self {
             color,
+            hatch: None,
             stroke,
             stroke_width,
             crisp_edges: false,
+            stroke_inside: false,
         }
+    }
+
+    /// Attach an optional repeating line hatch fill pattern.
+    #[must_use]
+    pub(crate) fn with_hatch(mut self, hatch: Option<crate::style::HatchPaint>) -> Self {
+        self.hatch = hatch;
+        self
+    }
+
+    /// Whether the fill pass (solid color or hatch paint) has any visible ink.
+    pub(crate) fn fill_is_visible(&self) -> bool {
+        self.color.get_alpha() > 0.0
+            || self.hatch.as_ref().is_some_and(|hatch| {
+                hatch.color.get_alpha() > 0.0
+                    || hatch.background.is_some_and(|bg| bg.get_alpha() > 0.0)
+            })
+    }
+
+    /// Resolve the fill pass to a canonical SVG paint operand.
+    pub(crate) fn canonical_fill_paint(&self) -> crate::render::vector::CanonicalSvgPaint {
+        match &self.hatch {
+            Some(hatch) => crate::render::vector::CanonicalSvgPaint::Hatch {
+                angle: hatch.angle,
+                spacing: hatch.spacing,
+                width: hatch.width,
+                color: hatch.color,
+                background: hatch.background,
+                origin: hatch.origin,
+                transform: None,
+            },
+            None => crate::render::vector::CanonicalSvgPaint::Solid(self.color),
+        }
+    }
+
+    /// Keep the complete stroke within the polygon boundary.
+    #[must_use]
+    pub(crate) const fn inner_stroke(mut self) -> Self {
+        self.stroke_inside = true;
+        self
     }
 
     /// One axis-aligned cell in a contiguous tiling. Sample the shared
@@ -971,13 +1016,6 @@ pub(crate) fn validate_surface_bounds(bounds: PixelRect) -> Result<CanonicalRect
     coordinates::canonical_clip(bounds)
 }
 
-pub(crate) fn validate_points(
-    points: &[Point2D],
-    context: &str,
-) -> Result<Vec<CanonicalPoint>, Error> {
-    coordinates::canonical_points(points, context)
-}
-
 pub(crate) fn points_share_canonical_position(
     first: Point2D,
     second: Point2D,
@@ -993,13 +1031,6 @@ pub(crate) fn validate_line_points(points: &[Point2D]) -> Result<Vec<CanonicalPo
 
 pub(crate) fn validate_polygon_points(points: &[Point2D]) -> Result<Vec<CanonicalPoint>, Error> {
     coordinates::canonical_polygon_points(points)
-}
-
-pub(crate) fn validate_triangle_points(
-    points: &[Point2D],
-    radius: u32,
-) -> Result<Vec<[CanonicalPoint; 3]>, Error> {
-    coordinates::canonical_triangles(points, radius)
 }
 
 pub(crate) fn validate_point_style(style: &PointStyle) -> Result<(), Error> {
@@ -1034,6 +1065,36 @@ pub(crate) fn validate_fill_style(style: &FillStyle) -> Result<(), Error> {
             )
             .into(),
         ));
+    }
+    if let Some(hatch) = &style.hatch {
+        if !hatch.angle.is_finite() {
+            return Err(Error::Render(
+                format!("fill hatch angle must be finite; got {}", hatch.angle).into(),
+            ));
+        }
+        if !hatch.spacing.is_finite() || hatch.spacing <= 0.0 {
+            return Err(Error::Render(
+                format!(
+                    "fill hatch spacing must be finite and positive; got {}",
+                    hatch.spacing
+                )
+                .into(),
+            ));
+        }
+        if !hatch.width.is_finite() || hatch.width <= 0.0 {
+            return Err(Error::Render(
+                format!(
+                    "fill hatch width must be finite and positive; got {}",
+                    hatch.width
+                )
+                .into(),
+            ));
+        }
+        if !hatch.origin.0.is_finite() || !hatch.origin.1.is_finite() {
+            return Err(Error::Render(
+                format!("fill hatch origin must be finite; got {:?}", hatch.origin).into(),
+            ));
+        }
     }
     Ok(())
 }

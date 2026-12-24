@@ -1,4 +1,4 @@
-//! Geometric eligibility for the default, unanchored numeric locator.
+//! Geometric eligibility for automatic and target numeric locators.
 
 use super::super::projection::{axis_quanta, ratio_position, AxisMapping};
 use super::{AxisSide, Projection};
@@ -11,6 +11,7 @@ use crate::{Error, Result};
 #[derive(Clone, Copy)]
 pub(super) struct CornerSpan<'a> {
     range: (f64, f64),
+    scaled_input: bool,
     mapping: AxisMapping<'a>,
     origin: i64,
     span: i64,
@@ -22,15 +23,13 @@ impl<'a> CornerSpan<'a> {
     pub(super) fn new(
         projection: &'a Projection,
         side: AxisSide,
+        range: (f64, f64),
+        scaled_input: bool,
         frame: Option<&FrameTheme>,
         ticks: Option<&TickTheme>,
     ) -> Result<Option<Self>> {
         let (Some(frame), Some(ticks)) = (frame, ticks) else {
             return Ok(None);
-        };
-        let range = match side {
-            AxisSide::Bottom => projection.x_range(),
-            AxisSide::Left => projection.y_range(),
         };
         // An invisible stroke has no corner ink. Adjacent binary64 endpoints
         // have no representable interior; retain their existing endpoint source.
@@ -61,6 +60,7 @@ impl<'a> CornerSpan<'a> {
         let (origin, span) = axis_quanta(start, end)?;
         Ok(Some(Self {
             range,
+            scaled_input,
             mapping: projection.axis_mapping(side),
             origin,
             span,
@@ -70,11 +70,27 @@ impl<'a> CornerSpan<'a> {
     }
 
     fn contains(self, value: f64) -> Result<bool> {
-        if self.mapping.in_break(value) {
-            return Ok(false);
-        }
-        let Some(key) = self.mapping.key(value)? else {
-            return Ok(false);
+        let key = if self.scaled_input {
+            for gap in self.mapping.breaks {
+                if gap.upper() > 0.0
+                    && (gap.lower() <= 0.0 || value > crate::numeric::log10(gap.lower())?)
+                    && value < crate::numeric::log10(gap.upper())?
+                {
+                    return Ok(false);
+                }
+            }
+            let Some(key) = self.mapping.scaled_key(value) else {
+                return Ok(false);
+            };
+            key
+        } else {
+            if self.mapping.in_break(value) {
+                return Ok(false);
+            }
+            let Some(key) = self.mapping.key(value)? else {
+                return Ok(false);
+            };
+            key
         };
         let center = ratio_position(
             self.origin,
@@ -120,12 +136,15 @@ impl<'a> CornerSpan<'a> {
         } else {
             offset
         };
-        let value = self.mapping.at_offset(
-            usize::try_from(offset)
-                .map_err(|_| Error::Render("automatic tick offset overflow".into()))?,
-            usize::try_from(self.span)
-                .map_err(|_| Error::Render("automatic tick span overflow".into()))?,
-        )?;
+        let offset_usize = usize::try_from(offset)
+            .map_err(|_| Error::Render("automatic tick offset overflow".into()))?;
+        let span_usize = usize::try_from(self.span)
+            .map_err(|_| Error::Render("automatic tick span overflow".into()))?;
+        let value = if self.scaled_input {
+            self.mapping.scaled_at_offset(offset_usize, span_usize)?
+        } else {
+            self.mapping.at_offset(offset_usize, span_usize)?
+        };
         if let Some(value) = value {
             for candidate in [value, value.next_down(), value.next_up()] {
                 if candidate >= self.range.0
@@ -139,8 +158,19 @@ impl<'a> CornerSpan<'a> {
         // A visual gap has no inverse; its raw boundaries are still legal.
         for interval in self.mapping.breaks {
             for edge in [interval.lower(), interval.upper()] {
-                if self.contains(edge)? {
-                    return Ok(Some(edge));
+                let candidate = if self.scaled_input {
+                    if edge <= 0.0 {
+                        continue;
+                    }
+                    crate::numeric::log10(edge)?
+                } else {
+                    edge
+                };
+                if candidate >= self.range.0
+                    && candidate <= self.range.1
+                    && self.contains(candidate)?
+                {
+                    return Ok(Some(candidate));
                 }
             }
         }
@@ -171,7 +201,11 @@ mod tests {
         let ticks = TickTheme::new(stroke(0.8), 5).unwrap();
         let projection = Projection::new((2.0, 13.0), (2.0, 13.0), (0.1, 440.1, -0.1, 439.9));
         for side in [AxisSide::Bottom, AxisSide::Left] {
-            let span = CornerSpan::new(&projection, side, Some(&frame), Some(&ticks))
+            let range = match side {
+                AxisSide::Bottom => projection.x_range(),
+                AxisSide::Left => projection.y_range(),
+            };
+            let span = CornerSpan::new(&projection, side, range, false, Some(&frame), Some(&ticks))
                 .unwrap()
                 .unwrap();
             assert_eq!(span.lower, 5940);
@@ -189,28 +223,50 @@ mod tests {
             stroke(0.8),
         )
         .unwrap();
-        let span = CornerSpan::new(&projection, AxisSide::Bottom, Some(&left), Some(&ticks))
-            .unwrap()
-            .unwrap();
+        let span = CornerSpan::new(
+            &projection,
+            AxisSide::Bottom,
+            projection.x_range(),
+            false,
+            Some(&left),
+            Some(&ticks),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             span.select(vec![2.0, 4.0, 13.0]).unwrap().unwrap(),
             [4.0, 13.0]
         );
-        assert!(
-            CornerSpan::new(&projection, AxisSide::Left, Some(&left), Some(&ticks))
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            CornerSpan::new(&projection, AxisSide::Bottom, None, Some(&ticks))
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            CornerSpan::new(&projection, AxisSide::Bottom, Some(&frame), None)
-                .unwrap()
-                .is_none()
-        );
+        assert!(CornerSpan::new(
+            &projection,
+            AxisSide::Left,
+            projection.y_range(),
+            false,
+            Some(&left),
+            Some(&ticks)
+        )
+        .unwrap()
+        .is_none());
+        assert!(CornerSpan::new(
+            &projection,
+            AxisSide::Bottom,
+            projection.x_range(),
+            false,
+            None,
+            Some(&ticks)
+        )
+        .unwrap()
+        .is_none());
+        assert!(CornerSpan::new(
+            &projection,
+            AxisSide::Bottom,
+            projection.x_range(),
+            false,
+            Some(&frame),
+            None
+        )
+        .unwrap()
+        .is_none());
     }
 
     #[test]
@@ -222,9 +278,16 @@ mod tests {
         .unwrap();
         let ticks = TickTheme::new(stroke(4.0), 9).unwrap();
         let projection = Projection::new((0.0, 20.0), (0.0, 1.0), (0.0, 20.0, 0.0, 20.0));
-        let span = CornerSpan::new(&projection, AxisSide::Bottom, Some(&frame), Some(&ticks))
-            .unwrap()
-            .unwrap();
+        let span = CornerSpan::new(
+            &projection,
+            AxisSide::Bottom,
+            projection.x_range(),
+            false,
+            Some(&frame),
+            Some(&ticks),
+        )
+        .unwrap()
+        .unwrap();
         // The original midpoint (10) is too close to the visible left side.
         assert_eq!(span.midpoint().unwrap(), Some(16.0));
         assert_eq!(
@@ -243,9 +306,16 @@ mod tests {
                 crate::coordinates::Aspect::Auto,
             )
             .unwrap();
-        let span = CornerSpan::new(&reversed, AxisSide::Bottom, Some(&frame), Some(&ticks))
-            .unwrap()
-            .unwrap();
+        let span = CornerSpan::new(
+            &reversed,
+            AxisSide::Bottom,
+            reversed.x_range(),
+            false,
+            Some(&frame),
+            Some(&ticks),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(span.midpoint().unwrap(), Some(4.0));
         assert_eq!(
             span.select(vec![0.0, 8.0, 9.0]).unwrap().unwrap(),
@@ -254,10 +324,54 @@ mod tests {
 
         let adjacent =
             Projection::new((1.0, 1.0_f64.next_up()), (0.0, 1.0), (0.0, 20.0, 0.0, 20.0));
-        assert!(
-            CornerSpan::new(&adjacent, AxisSide::Bottom, Some(&frame), Some(&ticks))
+        assert!(CornerSpan::new(
+            &adjacent,
+            AxisSide::Bottom,
+            adjacent.x_range(),
+            false,
+            Some(&frame),
+            Some(&ticks)
+        )
+        .unwrap()
+        .is_none());
+
+        // Scaled exponent-space inputs on Log10 axes project through scaled_key
+        // and return exponent-space midpoints without inverting back to raw data.
+        let log_proj = Projection::new((1.0, 10_000.0), (0.0, 1.0), (0.0, 400.0, 0.0, 200.0))
+            .with_axis_transforms(
+                crate::coordinates::AxisScale::Log10,
+                crate::coordinates::AxisScale::Linear,
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+                crate::coordinates::Aspect::Auto,
+            )
+            .unwrap();
+        let all_sides = FrameTheme::new(
+            FrameSides::new(true, true, true, true).unwrap(),
+            stroke(0.8),
+        )
+        .unwrap();
+        let log_ticks = TickTheme::new(stroke(0.8), 5).unwrap();
+        let scaled_range = log_proj.axis_mapping(AxisSide::Bottom).scaled_range;
+        let log_span = CornerSpan::new(
+            &log_proj,
+            AxisSide::Bottom,
+            scaled_range,
+            true,
+            Some(&all_sides),
+            Some(&log_ticks),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            log_span
+                .select(vec![0.0, 1.0, 2.0, 3.0, 4.0])
                 .unwrap()
-                .is_none()
+                .unwrap(),
+            [1.0, 2.0, 3.0]
         );
+        assert_eq!(log_span.midpoint().unwrap(), Some(2.0));
     }
 }

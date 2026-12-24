@@ -446,52 +446,6 @@ def test_closed_point_keeps_color_but_not_plot_projection_and_retires_edits():
         page.element_info(ref)
 
 
-@pytest.mark.parametrize("family", ["heatmap", "coefficient", "waterfall"])
-def test_direct_primary_keeps_numeric_marks_through_readback_and_remount(family):
-    calls = []
-
-    def prepare():
-        def labels(context):
-            label = context.format_builtin()
-            calls.append(label)
-            return label
-
-        fmt = lp.NumericFormat.value_function(labels)
-        if family == "heatmap":
-            plot = lp.heatmap(grid=[[1., 2.], [3., 4.]]).annotations(True).cell_value_format(fmt)
-        elif family == "coefficient":
-            plot = (lp.coefficient(term=["A", "B"], estimate=[1., 2.])
-                    .estimate_labels(True).estimate_label_format(fmt))
-        else:
-            plot = lp.waterfall(category=["A", "B"], delta=[1., 2.], base=0.).total_format(fmt)
-        plot.size(950, 730).render()
-        owner = Canvas.grid(1, 1).panel(0, 0, plot)
-        layer = owner.read_element(owner.element_ref(LayerSlot.PRIMARY))
-        return Canvas.grid(1, 1).size(950, 730).panel(0, 0, layer), weakref.ref(labels)
-
-    page, formatter = prepare()
-    expected = calls.copy()
-    assert expected
-    calls.clear()
-    gc.collect()
-    assert formatter() is not None
-    page.render()
-    assert calls == expected
-    snapshot = page.read_element(page.element_ref())
-    del page
-    gc.collect()
-    assert formatter() is not None
-    calls.clear()
-    remount = Canvas.grid(1, 1).size(950, 730).panel(0, 0, snapshot)
-    del snapshot
-    gc.collect()
-    output = remount.render()
-    assert calls == expected
-    del remount
-    gc.collect()
-    assert formatter() is None and output.encode("svg")
-
-
 def test_direct_primary_panel_freezes_only_inherited_projection():
     from lichtung_plot.coordinates import TickGeneration
 

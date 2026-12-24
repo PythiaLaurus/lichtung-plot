@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use super::panel_selection::PanelTarget;
 use super::{
-    Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds, CategoryOrders,
-    CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
-    HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle, NumericFormat,
-    PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay, RegressionBand,
-    SourceRows, Theme, WaterfallLabels,
+    AnnotationValues, Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds,
+    CategoryOrders, CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation,
+    HistogramBins, HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle,
+    NumericFormat, PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay,
+    RegressionBand, SourceRows, Theme, WaterfallLabels,
 };
+use crate::stats::{Bandwidth, Kernel};
 
 /// Single authoritative whole-owner declaration for primary `point_size` (`Scatter`).
 #[derive(Debug, Clone)]
@@ -1446,6 +1447,44 @@ impl PlotGuideDeclaration {
 }
 
 impl SharedPayload {
+    fn inherit_interval_settings(&mut self, src: &Self) {
+        self.bar_spacing = src.bar_spacing.clone();
+        self.bar_width.clone_from(&src.bar_width);
+        self.bar_align = src.bar_align;
+        self.bar_baseline.clone_from(&src.bar_baseline);
+        self.stairs_orientation = src.stairs_orientation;
+        self.stairs_fill = src.stairs_fill;
+        self.stairs_close_chord = src.stairs_close_chord;
+    }
+
+    fn inherit_distribution_settings(&mut self, src: &Self) {
+        self.histogram_bins.clone_from(&src.histogram_bins);
+        self.histogram_stat = src.histogram_stat;
+        self.histogram_bin_closure = src.histogram_bin_closure;
+        self.histogram_space = src.histogram_space;
+        self.histogram_measure = src.histogram_measure;
+        self.histogram_cumulative = src.histogram_cumulative;
+        self.histogram_composite
+            .clone_from(&src.histogram_composite);
+        self.histogram_kde_overlay = src.histogram_kde_overlay;
+        self.histogram_element = src.histogram_element;
+        self.density_kernel.clone_from(&src.density_kernel);
+        self.density_bandwidth.clone_from(&src.density_bandwidth);
+        self.density_adjust = src.density_adjust;
+        self.density_grid_scope.clone_from(&src.density_grid_scope);
+        self.histogram_bin_scope
+            .clone_from(&src.histogram_bin_scope);
+        self.distribution_normalization
+            .clone_from(&src.distribution_normalization);
+        self.density_domain = src.density_domain;
+        self.density_sample_options = src.density_sample_options;
+        self.ecdf_tail = src.ecdf_tail;
+        self.ecdf_complementary = src.ecdf_complementary;
+        self.ecdf_stat = src.ecdf_stat;
+        self.violin.clone_from(&src.violin);
+        self.summary_line_spec.clone_from(&src.summary_line_spec);
+    }
+
     // Dense slots are the common case. Imports, point additions and deletions
     // can leave holes or assign a slot unrelated to its declaration index.
     fn added_at(&self, slot: &crate::elements::LayerSlot) -> Option<&AddedLayerEntry> {
@@ -1670,7 +1709,10 @@ pub(crate) struct PlotDescription {
     pub(crate) regression_band: RegressionBand,
     /// None preserves the original per-family position training policy.
     pub(crate) facet_shrink: Option<bool>,
+    pub(crate) stack: crate::plots::stackplot::StackOptions,
     pub(super) line_path_style: LinePathStyle,
+    pub(crate) line_connection: Option<Box<crate::plots::ConnectionTemplate>>,
+    pub(crate) step_where: crate::spec::StepWhere,
     pub(crate) interaction_connectors: Option<bool>,
     pub(crate) payload: Arc<SharedPayload>,
 }
@@ -1719,6 +1761,41 @@ impl PlotInset {
     }
 }
 
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub(crate) struct SampleDensityOptions: u16 {
+        const KERNEL = 1 << 0;
+        const BANDWIDTH = 1 << 1;
+        const ADJUST = 1 << 2;
+        const SUPPORT = 1 << 3;
+        const BOUNDARY = 1 << 4;
+        const SUPPORT_NORM = 1 << 5;
+        const CUMULATIVE = 1 << 6;
+        const GRID_SCOPE = 1 << 7;
+        const NORMALIZATION = 1 << 8;
+    }
+}
+
+impl SampleDensityOptions {
+    pub(crate) fn names(self) -> String {
+        [
+            (Self::KERNEL, "kernel"),
+            (Self::BANDWIDTH, "bandwidth"),
+            (Self::ADJUST, "adjust"),
+            (Self::SUPPORT, "support"),
+            (Self::BOUNDARY, "boundary"),
+            (Self::SUPPORT_NORM, "support_norm"),
+            (Self::CUMULATIVE, "cumulative"),
+            (Self::GRID_SCOPE, "grid_scope"),
+            (Self::NORMALIZATION, "normalization"),
+        ]
+        .into_iter()
+        .filter_map(|(flag, name)| self.contains(flag).then_some(name))
+        .collect::<Vec<_>>()
+        .join(", ")
+    }
+}
+
 #[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -1733,6 +1810,8 @@ pub(crate) struct SharedPayload {
         std::collections::HashMap<crate::data::DomainSlot, crate::data::InstanceId>,
     pub(crate) alpha: crate::alpha::AlphaInputs,
     pub(super) alpha_label_formats: [Option<Arc<NumericFormat>>; 3],
+    pub(super) matrix_units:
+        std::collections::HashMap<crate::data::RawKey, super::matrix_units::MatrixUnits>,
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     /// A plot-level override takes precedence over inherited panel IDs.
@@ -1759,10 +1838,36 @@ pub(crate) struct SharedPayload {
     pub(crate) panel_themes: super::panel_themes::PanelThemes,
     pub(crate) significance_layout: Option<crate::elements::SignificanceLayout>,
     pub(crate) significance: Vec<crate::significance::SignificanceAnnotation>,
-    pub(super) bar_spacing: BarSpacing,
+    pub(crate) bar_spacing: BarSpacing,
+    pub(crate) bar_width: Option<crate::plots::MarkWidth>,
+    pub(crate) bar_align: crate::plots::BarAlign,
+    pub(crate) bar_baseline: Option<crate::plots::Baseline>,
+    pub(crate) stairs_orientation: crate::coordinates::Orientation,
+    pub(crate) stairs_fill: bool,
+    pub(crate) stairs_close_chord: bool,
+    pub(crate) stem_head: crate::plots::StemHead,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
+    pub(crate) histogram_space: crate::stats::BinSpace,
+    pub(crate) histogram_measure: crate::stats::BinMeasure,
+    pub(crate) histogram_bin_closure: crate::stats::BinClosure,
+    pub(crate) histogram_cumulative: crate::stats::Cumulative,
     pub(crate) histogram_composite: Arc<HistogramComposite>,
+    pub(crate) histogram_kde_overlay: Option<crate::spec::KdeOverlay>,
+    pub(crate) histogram_element: crate::spec::HistogramElement,
+    pub(super) density_kernel: Kernel,
+    pub(super) density_bandwidth: Bandwidth,
+    pub(super) density_adjust: f64,
+    pub(crate) histogram_bin_scope: crate::stats::DistributionScope,
+    pub(crate) density_grid_scope: crate::stats::DistributionScope,
+    pub(crate) distribution_normalization: crate::stats::DistributionNormalization,
+    pub(crate) density_domain: crate::stats::DensityDomain,
+    pub(crate) density_sample_options: SampleDensityOptions,
+    pub(crate) ecdf_tail: Option<crate::spec::EcdfTail>,
+    pub(crate) ecdf_complementary: Option<bool>,
+    pub(crate) ecdf_stat: crate::spec::EcdfStat,
+    pub(crate) violin: crate::spec::ViolinSpec,
+    pub(crate) summary_line_spec: crate::stats::grouped::SummarySpec,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
     pub(super) legend_policy: LegendPolicy,
@@ -1776,8 +1881,11 @@ pub(crate) struct SharedPayload {
     pub(super) cell_value_format: Option<Arc<NumericFormat>>,
     pub(crate) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
     pub(super) highlight_cells: Option<BooleanValues>,
+    pub(super) display_mask: Option<crate::data::CellBinding<BooleanValues>>,
+    pub(super) annotation_values: Option<crate::data::CellBinding<AnnotationValues>>,
     pub(crate) estimate_labels: bool,
     pub(super) estimate_label_format: Option<Arc<NumericFormat>>,
+    pub(crate) native_scale: bool,
     pub(super) category_orders: CategoryOrders,
     pub(super) color_by_sign: bool,
     pub(crate) zero_line: bool,
@@ -1785,6 +1893,7 @@ pub(crate) struct SharedPayload {
     pub(crate) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(crate) markers_visible: bool,
     pub(crate) coefficient_reference_line: Option<f64>,
+    pub(crate) interval_selection: Option<crate::elements::IntervalSelection>,
     pub(super) aspect: crate::coordinates::Aspect,
     pub(super) secondary_axes: Vec<crate::coordinates::SecondaryAxis>,
     pub(super) coordinates: crate::coordinates::Coordinates,
@@ -1812,14 +1921,21 @@ pub(crate) struct SharedPayload {
     pub(crate) scale_color_formats:
         std::collections::HashMap<crate::scales::ScaleRef, Arc<NumericFormat>>,
     pub(crate) scale_groups: Vec<crate::scales::ScaleGroup>,
+    pub(crate) facet_scale_views: Vec<(crate::layout::PanelPath, PlotDescription)>,
+    pub(crate) scale_targets: Vec<(crate::scales::ScaleRef, super::scale_units::ScaleTarget)>,
     pub(crate) shared_channel_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
     pub(super) facet: Option<FacetSpec>,
     pub(super) interaction_styles: Option<Vec<crate::plots::InteractionStyle>>,
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
+    pub(crate) waterfall_display: crate::spec::WaterfallDisplayOptions,
+    pub(crate) waterfall_invalid_base_column: bool,
     pub(super) total_format: Option<Arc<NumericFormat>>,
     pub(crate) series_key: crate::elements::LayerKey,
+    pub(crate) position: crate::plots::Positions,
+    /// Original coordinate columns before operation-local measurement filtering.
+    pub(crate) position_input: Option<Arc<PlotInput>>,
     pub(crate) point_labels: Option<Arc<crate::elements::point_labels::BoundLabels>>,
     pub(crate) point_layers: Vec<PointLayer>,
     pub(crate) point_layer_slots: Vec<usize>,
@@ -1840,6 +1956,11 @@ pub(crate) struct SharedPayload {
     pub(crate) point_shape_override: Option<crate::style::PointShape>,
     pub(crate) point_outline_stroke: crate::style::StyleOverride<crate::style::Stroke>,
     pub(crate) primary_path_effects: Vec<crate::style::PathEffect>,
+    /// Operation-local copies keyed by original facet, before presentation labels.
+    pub(crate) measured_facets:
+        std::collections::HashMap<crate::layout::FacetCell, PlotDescription>,
+    pub(crate) measurement_rows: [Option<Arc<[usize]>>; 2],
+    pub(crate) measurement_facet: Option<crate::layout::FacetCell>,
     pub(crate) local_axis_overrides: Vec<(
         crate::elements::ViewTarget,
         crate::coordinates::AxisRef,
@@ -1859,11 +1980,27 @@ impl Drop for SharedPayload {
 }
 
 impl SharedPayload {
+    /// Capture before measurement filtering. Relative slots need the full
+    /// declaration; position callbacks need the original observations.
+    pub(super) fn retain_slot_coordinates(&mut self) {
+        if self.position_input.is_none() && self.position.needs_original_coordinates() {
+            self.position_input = Some(Arc::clone(&self.input));
+        }
+    }
+
+    fn inherit_waterfall_settings(&mut self, src: &Self) {
+        self.waterfall_display = src.waterfall_display;
+        self.waterfall_invalid_base_column = src.waterfall_invalid_base_column;
+        self.waterfall_labels.clone_from(&src.waterfall_labels);
+        self.total_format.clone_from(&src.total_format);
+    }
+
     fn inherit_primary_bindings(&mut self, src: &Self) {
         self.binding_revisions.clone_from(&src.binding_revisions);
         self.domain_revisions.clone_from(&src.domain_revisions);
         self.source_rows.clone_from(&src.source_rows);
         self.panel_rows.clone_from(&src.panel_rows);
+        self.matrix_units.clone_from(&src.matrix_units);
         self.matrix_regions.clone_from(&src.matrix_regions);
         self.strips.clone_from(&src.strips);
     }
@@ -1941,6 +2078,9 @@ impl PlotDescription {
         primary.regression_band = self.regression_band;
         primary.facet_shrink = self.facet_shrink;
         primary.line_path_style = self.line_path_style;
+        primary.line_connection.clone_from(&self.line_connection);
+        primary.step_where = self.step_where;
+        primary.stack = self.stack;
         primary.interaction_connectors = self.interaction_connectors;
         primary.inherit_panel_projection(self);
 
@@ -1953,16 +2093,16 @@ impl PlotDescription {
         dst.group.clone_from(&src.group);
         dst.facet.clone_from(&src.facet);
         dst.panel_themes.clone_from(&src.panel_themes);
+        dst.native_scale = src.native_scale;
         dst.category_orders.clone_from(&src.category_orders);
         dst.labels.clone_from(&src.labels);
         dst.theme.clone_from(&src.theme);
         dst.alpha.clone_from(&src.alpha);
         dst.significance_layout = src.significance_layout;
         dst.significance.clone_from(&src.significance);
-        dst.bar_spacing = src.bar_spacing;
-        dst.histogram_bins.clone_from(&src.histogram_bins);
-        dst.histogram_stat = src.histogram_stat;
-        dst.histogram_composite.clone_from(&src.histogram_composite);
+        dst.inherit_interval_settings(src);
+        dst.stem_head = src.stem_head;
+        dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
         dst.color_label.clone_from(&src.color_label);
@@ -1975,6 +2115,8 @@ impl PlotDescription {
         dst.heatmap_null_row_annotations
             .clone_from(&src.heatmap_null_row_annotations);
         dst.highlight_cells.clone_from(&src.highlight_cells);
+        dst.display_mask.clone_from(&src.display_mask);
+        dst.annotation_values.clone_from(&src.annotation_values);
         dst.estimate_labels = src.estimate_labels;
         dst.estimate_label_format
             .clone_from(&src.estimate_label_format);
@@ -1988,15 +2130,21 @@ impl PlotDescription {
         dst.point_size_legend = src.point_size_legend;
         dst.point_size_label.clone_from(&src.point_size_label);
         dst.point_color.clone_from(&src.point_color);
+        dst.scale_targets.extend(
+            src.scale_targets
+                .iter()
+                .filter(|(r, _)| matches!(r.slot(), crate::elements::LayerSlot::Primary))
+                .cloned(),
+        );
         dst.line_width.clone_from(&src.line_width);
         dst.line_width_legend = src.line_width_legend;
         dst.line_width_label.clone_from(&src.line_width_label);
         dst.interaction_styles.clone_from(&src.interaction_styles);
         dst.categorical_color_scale
             .clone_from(&src.categorical_color_scale);
-        dst.waterfall_labels.clone_from(&src.waterfall_labels);
-        dst.total_format.clone_from(&src.total_format);
+        dst.inherit_waterfall_settings(src);
         dst.series_key.clone_from(&src.series_key);
+        dst.position.clone_from(&src.position);
         dst.point_labels.clone_from(&src.point_labels);
         dst.primary_visible = src.primary_visible;
         dst.primary_child_ids.clone_from(&src.primary_child_ids);
@@ -2085,6 +2233,7 @@ impl PlotDescription {
         host.coordinates.clone_from(&source.payload.coordinates);
         host.aspect = source.payload.aspect;
         for (axis, original) in host.axes.iter_mut().zip(&source.payload.axes) {
+            axis.units.clone_from(&original.units);
             axis.window = original.window;
             axis.window_type_error
                 .clone_from(&original.window_type_error);
@@ -2136,7 +2285,10 @@ impl PlotDescription {
             raw_overlay: RawOverlay::default(),
             regression_band: RegressionBand::default(),
             facet_shrink: None,
+            stack: crate::plots::stackplot::StackOptions::default(),
             line_path_style: LinePathStyle::default(),
+            line_connection: None,
+            step_where: crate::spec::StepWhere::default(),
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {
                 input,
@@ -2144,6 +2296,7 @@ impl PlotDescription {
                 domain_revisions: std::collections::HashMap::new(),
                 alpha: crate::alpha::AlphaInputs::default(),
                 alpha_label_formats: [None, None, None],
+                matrix_units: std::collections::HashMap::new(),
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
                 panel_rows: None,
@@ -2167,9 +2320,35 @@ impl PlotDescription {
                 significance_layout: None,
                 significance: Vec::new(),
                 bar_spacing: BarSpacing::default(),
+                bar_width: None,
+                bar_align: crate::plots::BarAlign::default(),
+                bar_baseline: None,
+                stairs_orientation: crate::coordinates::Orientation::Vertical,
+                stairs_fill: false,
+                stairs_close_chord: false,
+                stem_head: crate::plots::StemHead::default(),
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
+                histogram_cumulative: crate::stats::Cumulative::Off,
+                histogram_bin_closure: crate::stats::BinClosure::Left,
+                histogram_space: crate::stats::BinSpace::Data,
+                histogram_measure: crate::stats::BinMeasure::Data,
                 histogram_composite: Arc::new(HistogramComposite::default()),
+                histogram_kde_overlay: None,
+                histogram_element: crate::spec::HistogramElement::default(),
+                density_kernel: Kernel::Gaussian,
+                density_bandwidth: Bandwidth::default(),
+                density_adjust: 1.0,
+                density_grid_scope: crate::stats::DistributionScope::Group,
+                histogram_bin_scope: crate::stats::DistributionScope::Panel,
+                distribution_normalization: crate::stats::DistributionNormalization::WithinGroup,
+                density_domain: crate::stats::DensityDomain::default(),
+                density_sample_options: SampleDensityOptions::empty(),
+                ecdf_tail: None,
+                ecdf_complementary: None,
+                ecdf_stat: crate::spec::EcdfStat::Proportion,
+                violin: crate::spec::ViolinSpec::default(),
+                summary_line_spec: crate::stats::grouped::SummarySpec::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
                 legend_policy: LegendPolicy::Automatic,
@@ -2183,15 +2362,19 @@ impl PlotDescription {
                 cell_value_format: None,
                 heatmap_null_row_annotations: Vec::new(),
                 highlight_cells: None,
+                display_mask: None,
+                annotation_values: None,
                 estimate_labels: false,
                 estimate_label_format: None,
+                native_scale: false,
                 category_orders: CategoryOrders::default(),
                 color_by_sign: false,
                 zero_line: false,
                 line_band: None,
                 estimate_status: None,
-                markers_visible: true,
+                markers_visible: kind != PlotKind::Step,
                 coefficient_reference_line: None,
+                interval_selection: None,
                 aspect: crate::coordinates::Aspect::Auto,
                 secondary_axes: Vec::new(),
                 coordinates: crate::coordinates::Coordinates::cartesian(),
@@ -2217,13 +2400,19 @@ impl PlotDescription {
                 line_width_label_format: None,
                 scale_color_formats: std::collections::HashMap::new(),
                 scale_groups: Vec::new(),
+                facet_scale_views: Vec::new(),
+                scale_targets: Vec::new(),
                 shared_channel_domains: std::collections::HashMap::new(),
                 facet: None,
                 interaction_styles: None,
                 categorical_color_scale: None,
                 waterfall_labels: None,
+                waterfall_display: crate::spec::WaterfallDisplayOptions::default(),
+                waterfall_invalid_base_column: false,
                 total_format: None,
                 series_key: crate::elements::LayerKey::Auto,
+                position: crate::plots::Positions::default(),
+                position_input: None,
                 point_labels: None,
                 point_layers: Vec::new(),
                 point_layer_slots: Vec::new(),
@@ -2245,6 +2434,9 @@ impl PlotDescription {
                 point_shape_override: None,
                 point_outline_stroke: crate::style::StyleOverride::Inherited,
                 primary_path_effects: Vec::new(),
+                measured_facets: std::collections::HashMap::new(),
+                measurement_rows: Default::default(),
+                measurement_facet: None,
                 local_axis_overrides: Vec::new(),
             }),
         }
@@ -2374,12 +2566,14 @@ impl PlotDescription {
                 )?;
             }
         }
+        let positions_only=items.iter().all(|(content,_)|matches!(content,AddedLayerContent::Authored(layer) if !layer.owns_observations()));
         let new_horiz_sec = crate::elements::overlay::plan_secondary_axis_for_overlay(
             self.secondary_axes_spec(),
             options.x_axis.as_ref(),
             options.x_axis_bare_side,
             true,
             inherited_horiz,
+            positions_only,
         )?;
         let mut provisional_sec = self.secondary_axes_spec().to_vec();
         if let Some(ref created) = new_horiz_sec {
@@ -2391,6 +2585,7 @@ impl PlotDescription {
             options.y_axis_bare_side,
             false,
             inherited_vert,
+            positions_only,
         )?;
 
         let mut pending_names: std::collections::HashSet<String> = self
@@ -2476,6 +2671,7 @@ impl PlotDescription {
                         layer.clip = clip.clone();
                     }
                     layer.domain_use = options.domain;
+                    layer.refresh_stat();
                     if transfer.is_none() {
                         path_text::bind_layer(self, layer)?;
                     }
@@ -2554,9 +2750,20 @@ impl PlotDescription {
             })
         };
 
+        for (content, _) in &mut items {
+            if let AddedLayerContent::Authored(layer) = content {
+                self.capture_layer_coordinates(layer);
+            }
+        }
         // Rebinding can still reject a filtered or invalid dependency after
         // slot allocation. Publish axes, order, edits and births together.
-        let mut staged = transfer.as_ref().map(|_| self.clone());
+        let mut staged = (transfer.is_some()
+            || !self.secondary_axes_spec().is_empty()
+            || self.source_unit(0).is_some()
+            || self.source_unit(1).is_some()
+            || new_horiz_sec.is_some()
+            || new_vert_sec.is_some())
+        .then(|| self.clone());
         let destination = staged.as_mut().unwrap_or(self);
         let payload = destination.payload_mut();
         if let Some(created) = new_horiz_sec {
@@ -2587,8 +2794,15 @@ impl PlotDescription {
                 .insert(cursor, crate::elements::LayerSlot::Added(slot));
             slots.push(slot);
         }
-        if let (Some(t), Some(mut staged)) = (transfer, staged) {
-            t.finish(&mut staged)?;
+        destination.capture_new_sources();
+        destination.capture_scale_bars()?;
+        if let Some(mut staged) = staged {
+            if let Some(t) = transfer {
+                t.finish(&mut staged)?;
+            }
+            for side in 0..2 {
+                staged.capture_secondary_references(side)?;
+            }
             *self = staged;
         }
         Ok(slots)
@@ -2629,6 +2843,7 @@ impl PlotDescription {
         }
         if let AddedLayerContent::Authored(layer) = &mut content {
             crate::elements::ops::path_text::bind_layer(self, layer)?;
+            self.capture_layer_coordinates(layer);
         }
         if let AddedLayerContent::Scientific(sci) = &content {
             crate::elements::overlay::validate_scientific_overlay_compatibility(
@@ -2660,6 +2875,8 @@ impl PlotDescription {
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
         payload.install_snapshot_edits(&mut content)?;
         payload.install_added_entry(AddedLayerEntry { slot, content });
+        self.capture_new_sources();
+        self.capture_scale_bars()?;
         Ok(slot)
     }
 
@@ -2667,13 +2884,21 @@ impl PlotDescription {
         self.push_annotation_layer(annotation.into_layer());
     }
 
-    pub(crate) fn push_guide(&mut self, guide: GuideSpec) {
+    pub(crate) fn push_guide(&mut self, mut guide: GuideSpec) {
+        // The infallible guide API can receive a clone from an unbound Drawing.
+        // Leave an ambiguous reference unresolved so preflight diagnoses it.
+        if guide.is_scale_bar() && guide.get_scale_bar_unit().is_none() {
+            if let Ok(reference) = self.scale_bar_reference() {
+                guide.scale_bar_unit = reference;
+            }
+        }
         self.push_annotation_layer(crate::elements::AuthoredLayer::new(vec![
             crate::Element::guide(guide),
         ]));
     }
 
-    fn push_annotation_layer(&mut self, layer: crate::elements::AuthoredLayer) {
+    fn push_annotation_layer(&mut self, mut layer: crate::elements::AuthoredLayer) {
+        self.capture_layer_coordinates(&mut layer);
         let payload = self.payload_mut();
         let slot = payload.next_added_slot;
         payload.next_added_slot = slot.saturating_add(1);
@@ -2722,16 +2947,19 @@ impl PlotDescription {
 
     pub(crate) fn set_point_color(&mut self, channel: Option<crate::scales::ColorChannel>) {
         self.payload_mut().point_color = channel;
+        self.capture_color_reference();
         self.renew_role(crate::data::DataRole::PointColor);
     }
 
     pub(crate) fn set_point_size(&mut self, decl: Option<PointSizeDeclaration>) {
         self.payload_mut().point_size = decl;
+        self.capture_size_reference();
         self.renew_role(crate::data::DataRole::PointSize);
     }
 
     pub(crate) fn set_line_width(&mut self, decl: Option<LineWidthDeclaration>) {
         self.payload_mut().line_width = decl;
+        self.capture_width_reference();
         self.renew_role(crate::data::DataRole::LineWidth);
     }
 
@@ -2843,6 +3071,14 @@ impl PlotDescription {
         &self.payload.layer_draw_order
     }
 
+    /// True when no other data or added layer is painted between the panel
+    /// surface and `slot`.
+    pub(crate) fn is_first_paint_layer(&self, slot: crate::elements::LayerSlot) -> bool {
+        let order = self.layer_draw_order_spec();
+        order.first() == Some(&slot)
+            || (order.is_empty() && slot == crate::elements::LayerSlot::Primary)
+    }
+
     pub(crate) fn prune_source_row_overrides(&mut self, rows: Option<&SourceRows>) {
         if self.payload.element_overrides.is_empty() {
             return;
@@ -2908,6 +3144,9 @@ impl PlotDescription {
 
     pub(crate) fn prune_facet_occurrence_overrides(&mut self) {
         let payload = self.payload_mut();
+        payload
+            .scale_targets
+            .retain(|(key, _)| key.panel().steps().is_empty());
         payload.element_overrides.retain(|key, _| {
             let Some(occ) = &key.occurrence else {
                 return true;
@@ -3284,6 +3523,35 @@ impl PlotDescription {
     pub(crate) fn input_ref(&self) -> &PlotInput {
         &self.payload.input
     }
+
+    pub(crate) fn ecdf_tail_spec(&self) -> crate::Result<crate::spec::EcdfTail> {
+        let payload = &self.payload;
+        if payload.ecdf_tail.is_some() && payload.ecdf_complementary.is_some() {
+            return Err(crate::Error::Data(
+                "ecdf: complementary and tail are mutually exclusive tail declarations; specify one"
+                    .into(),
+            ));
+        }
+        Ok(self.ecdf_tail_readback())
+    }
+
+    pub(crate) fn ecdf_tail_readback(&self) -> crate::spec::EcdfTail {
+        self.payload
+            .ecdf_tail
+            .unwrap_or(if self.payload.ecdf_complementary == Some(true) {
+                crate::spec::EcdfTail::Above
+            } else {
+                crate::spec::EcdfTail::AtOrBelow
+            })
+    }
+
+    pub(crate) fn ecdf_stat_spec(&self) -> crate::spec::EcdfStat {
+        self.payload.ecdf_stat
+    }
+
+    pub(crate) fn summary_line_spec(&self) -> &crate::stats::grouped::SummarySpec {
+        &self.payload.summary_line_spec
+    }
 }
 
 /// Unique primary point-mark role directly owned by single-point scientific families.
@@ -3299,6 +3567,8 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::SummaryLine
         | PlotKind::Trajectory
         | PlotKind::LinePath
         | PlotKind::Interaction
@@ -3314,13 +3584,17 @@ pub(crate) const fn primary_single_point_role(
         },
         PlotKind::Violin => Some(R::RawPoint),
         PlotKind::Raincloud => Some(R::StripPoint),
+        PlotKind::Stem => Some(R::StemHead),
         PlotKind::Dumbbell
         | PlotKind::Histogram
         | PlotKind::Density
+        | PlotKind::Ecdf
+        | PlotKind::Stairs
         | PlotKind::Heatmap
         | PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
+        | PlotKind::Stackplot
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
         | PlotKind::Drawing

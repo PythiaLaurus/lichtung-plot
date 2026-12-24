@@ -1,6 +1,6 @@
 # Python reference
 
-This reference covers `lichtung-plot` 0.6.0. Use a matching wheel for your
+This reference covers `lichtung-plot` 0.7.0. Use a matching wheel for your
 platform and standard CPython 3.10 or later. Install it in the environment
 that runs your Python code. Start with [your first figure](README.md) or
 browse the [complete examples](examples/).
@@ -10,6 +10,7 @@ browse the [complete examples](examples/).
 - [Map opacity to data](#map-opacity-to-data)
 - [Arrange and align panels](#arrange-and-align-panels)
 - [Attach components to a plot](#attach-components-to-a-plot)
+- [Scientific units](#scientific-units-on-plot-axes), [Pint and Astropy](#bind-measurements-and-arrow-columns), [measured tables](#recording-a-unit-on-an-arrow-field) and [CF time](#fixed-durations-and-cf-time-coordinates)
 - [Independent axes](#independent-axes)
 - [Format numbers and dates](#format-numbers-and-dates)
 - [Move a legend into the grid](#move-a-legend-into-the-grid)
@@ -26,13 +27,19 @@ browse the [complete examples](examples/).
 
 ## Select columns and preserve row identity
 
-Pass a table as the first argument and each variable by keyword. Here
-`frame` is a pandas or eager Polars DataFrame with three numeric columns
-named `Time`, `Control` and `Treated`.
+Pass a table as the first argument and each variable by keyword. For example,
+a pandas DataFrame with three numeric columns named `Time`, `Control` and
+`Treated`:
 
 ```python
+import pandas as pd
 from lichtung_plot import col, cols, scatter
 
+frame = pd.DataFrame({
+    "Time": [0., 1., 2.],
+    "Control": [1., 2., 3.],
+    "Treated": [2., 3., 4.],
+})
 plot = scatter(frame, x=col["Time"], y=cols["Control", "Treated"])
 plot.x_label("Time (hours)")
 ```
@@ -52,7 +59,102 @@ discovery. These modes do not infer x or source IDs from a DataFrame index.
 `line_path(x=..., y=...)` connects a single path in input order, retaining
 repeated x coordinates. For independent paths supply the actual `group=`
 variable. Ordinary `line` keeps its increasing-x and unique-x-per-series
-rules. Use `show_markers(False)` to hide the existing path or line markers.
+rules. `step(x=..., y=..., where="post", group=None, hue=None)` creates an
+ordered observation step plot (`where` is `"pre"`, `"post"`, or `"mid"`,
+configurable via `.where(...)` and readable via `.get_where()`). Step accepts
+numeric, exact temporal, and categorical x (`where="mid"` requires an
+interpolable x axis), hides observation markers by default (`.show_markers(True)`
+shows real observations only, never step corners), and preserves original-unit
+ordering and midpoints under unit conversion. Use `show_markers(False)` to hide
+the existing path or line markers.
+
+`stairs(data=None, *, edges=..., values=..., baseline=None, fill=False, close_chord=False, orientation="vertical", indexed=False)`
+renders `n` constant-height intervals over `n + 1` strictly monotonic numeric
+or exact temporal edges (or explicit `indexed=True` for `0..=n` edges),
+with optional scalar or `n`-length `baseline`, explicit `fill`/`close_chord`,
+and display-only `orientation`.
+
+### Stack independently sampled rates
+
+`stackplot(frame, x="day", value="rate", series="arm")` expects one row per
+observation. Use `RawKeyValues` for typed series keys such as the number
+`1` and the string `"1"` in the same column. For separate sources supply
+`(key, x, value)` or `(key, table, x_selector, value_selector)` per series.
+To retain the parts of each record outside the other series' time range:
+
+```python
+from lichtung_plot import stackplot
+
+p = stackplot(
+    series=[("A", [1, 3, 5], [2, 5, 1]), ("B", [2, 4, 6], [3, 6, 7])],
+    alignment="union_support",
+)
+run = p.render_with_results()
+result = run.results[0].value
+before, after = result.spans[-2:]
+assert before.right.start == 1 and after.left.start == 0
+assert before.right.thickness == after.left.thickness == 6.5
+```
+
+`span.members` indexes `result.observations`; `result.members(i)` traces
+span `i` back to the two recorded endpoints. The default `exact` leaves
+missing cells open. `interpolate` uses only common continuous support.
+Use `.group(segment_ids)` to separate continuous runs
+within each series. Supply keys in observation order, concatenating independent
+series in declaration order and reading a matrix row by row. Two runs of
+the same series must have disjoint interiors.
+
+Interpolation and zero crossings use the source x coordinate. Converting
+wavelength to frequency reverses the displayed x values. `span.left` and
+`span.right` still follow increasing wavelength, and the member pair keeps
+that order.
+
+When the grid is already shared, `stackplot(x=x, series_keys=keys, thickness=t)`
+reads `t[series, x]` in logical order. Choose `normalization="sign"` for
+separate positive and negative shares, or `"total"` for a positive total
+of nonnegative contributions. The centered `sym`, `wiggle` and
+`weighted_wiggle` baselines require nonnegative thicknesses.
+
+Stack only quantities that can be added, even when displaying percentages.
+Use temperature **differences** (`"Δ°C"` or `"Δ°F"`). For a column whose
+temperature role is unknown, declare the difference in its original scale.
+Temperature readings (`"K"`, `"degC"`) and logarithmic positions (`"dBm"`,
+`"dB_SPL_20uPa"`, logarithmic ratios) cannot supply thicknesses. Convert
+independent power levels to linear power before passing them to `stackplot`.
+The raw thickness axis must also use an additive unit.
+
+For normalized stacks, `y_unit` declares the input unit. `y_target_unit`
+controls the share scale. Here the lower layer contributes 1 kg and occupies
+25% of the stack:
+
+```python
+amounts = stackplot(
+    x=[0, 1], series_keys=["A", "B"], thickness=[[1, 1], [3, 3]],
+    normalization="total",
+).y_unit("kg").y_target_unit("%")
+node = amounts.stat_result().spans[0].left
+assert (node.value, node.thickness, node.end) == (1, 25, 25)
+```
+
+To replace a table later, supply it with its column names when constructing
+the plot. Here `a` has `day` and `rate` columns, and `b` and `b_next` have
+`t` and `flow` columns:
+
+```python
+p = stackplot(
+    series=[("A", a, "day", "rate"), ("B", b, "t", "flow")],
+    alignment="union_support",
+)
+frozen = p.render_with_results()
+recipe = p.get_recipe()
+first, second = recipe.bindings()
+updated = recipe.build({first.name: a, second.name: b_next})
+```
+
+The new plot uses the time range of `b_next`. `frozen` retains the earlier
+result and output. If a replacement column is missing, the exception's
+`diagnostic.message` identifies its binding and role, such as
+`plot.input.series[1].value`.
 
 ### If a column fails to bind
 
@@ -61,9 +163,10 @@ Categorical `hue` accepts strings/nulls at construction or through `.hue(...)`.
 NumPy strided/reversed views and MaskedArray inputs retain logical order and
 validity; a true NumPy mask means missing. pandas nullable columns retain their
 available null/NaN distinction. Dates, timezone-aware datetimes and durations
-bind as exact temporal coordinates from native Python values and NumPy, pandas or
-Polars data; naive datetimes, including NumPy `datetime64`, are rejected rather
-than assigned a zone. Decimal/nested observations and NumPy object arrays require
+bind as exact temporal coordinates from built-in Python values and NumPy, pandas or
+Polars data. NumPy `datetime64[D]` and `datetime64[W]` arrays supply calendar
+dates; `NaT` and masked entries are missing. Sub-day `datetime64` columns
+carry no timezone and cannot supply instants. Decimal/nested observations and NumPy object arrays require
 an explicit upstream projection. pandas object columns are admitted only as
 string/null categories. Unbound columns are not materialized
 merely because they belong to a source.
@@ -79,22 +182,303 @@ tuples need no data provider.
 Use explicit axis titles for pandas variables. `Labels(aliases=...)` expects
 an ordered sequence of pairs addressing raw identities, independent of pandas
 lookup labels. `labels.copy_with(aliases=None)` clears the aliases.
+Use `point_color(categories=groups, name="Treatment")` to name a list, tuple
+or unnamed array. The same rule applies to numeric color vectors. Named
+`CategoryValues`, `NumericValues`, Series and selected table columns keep their
+own names. Without a name the color key shows just the unit, if any.
 
 ### Supply computed geometry
+
+Sample histograms accept `.bins(count=5)`, `.bins(width=2.)` or
+`.bins(edges=[0., 1., 4.])`. Call `.bins()` to restore automatic selection.
+For these choices `get_bins()` returns the count, width, tuple of edges or
+`"auto"`, respectively.
+`.bins(discrete=True)` uses integer centers with half-integer edges
+and reads back as `"integers"`. A fixed width accepts either `center` or
+`boundary` for alignment. For example, `.bins(width=2., center=1.)` reads
+back as `("center", 2., 1.)`. The boundary form returns `("boundary", width, b)`.
+Explicit edges are finite and strictly increasing in the sample unit. Only
+observations inside the outer edges enter the denominator, internal KDE
+and rug. `.bin_closure("left")` (default) assigns an interior tie to the
+bin on its right. `.bin_closure("right")` assigns it to the preceding bin.
+Both rules include the outer endpoints. `get_bin_closure()` reads back
+the rule, independently of `.bins()`. The frozen result records it in
+`result.bin_closure`, which is `None` for supplied heights. `x_limits` only
+clips the view.
+
+Use `.bins(width=f)` or `.bins(edges=f)` to choose bins from the data. Each
+call to `f` receives the `SampleView` for one `bin_scope` population, in
+source order, including zero-weight rows. The view exposes original slots,
+optional row IDs and weights, the sample unit and the keys defining that
+population. The width must be positive and finite, in sample units or in
+decades for log10 bins. Returned edges follow the explicit-edge rules above.
+With a shared denominator, each population contributes only the observations
+inside its own edges.
+
+A preparation calls `f` once per required population in first-seen order.
+`get_bins()` returns `f` itself. Replacing the rule releases that reference.
+Callback exceptions propagate unchanged. Full recipes cannot store functions.
+Exporting a frozen result reuses the computed edges.
+
+`.bin_space("log10", reference=1.)` trains bins on log10(x/reference).
+Give the positive reference in the original sample unit. All samples must
+be positive. Explicit edges still use the original variable. The bin
+table gives log coordinates; the geometry uses display coordinates.
+`.bin_measure("transformed")` selects density or frequency per decade.
+The default `"data"` gives a rate per unit of the displayed variable.
+`get_bin_space()` and `result.bin_space` return `("data", None)` or
+`("log10", reference)`. Read the rate measure via `get_bin_measure()` or
+`result.bin_measure`. A per-decade rate keeps its integration widths in
+`result.geometry.get_bins().decade_widths` when reconstructing raw supplied
+geometry from its bins and `kde_raw` for `histogram(geometry=...)`.
+For supplied `bin_stat="density"` or `"frequency"`, pass `decade_widths=`
+with one positive integration width per bin in the same input table.
+The heights are already per decade. Display coordinates may have been
+converted, so the supplied widths determine the integral.
+
+`histogram(data, samples="x", weights="w")` adds each finite, nonnegative
+weight to its bin. `.weights(None)` restores equal weights. `get_weights()`
+returns the original column. For mass m in a bin of width d and total
+admitted mass D, `.stat(...)` selects `"count"` (m), `"frequency"` (m/d),
+`"probability"` (m/D), `"percent"` (100m/D) or `"density"` (m/(D d)).
+`result.bins.values(BinField.COUNT)` always counts rows. `BinField.MASS`
+contains sums of weights, and `result.denominator` is a float with weights,
+an integer without them and `None` for supplied geometry. Zero-weight rows
+still affect automatic edges and appear in the rug. Only admitted rows of
+positive weight enter the internal density estimate.
+
+`histogram(data, samples="rain", hue="arm")` computes a histogram for each
+observed arm. Use `.stat_result(group="X")` to select one arm or
+`.render_with_results()` to keep all groups. For two distinct fields,
+pass `GroupKey.tuple((group_key, hue_key))`. The optional `BinField.GROUP`
+and `BinField.HUE` columns carry original keys, including in empty bins.
+Each bin's members refer only to that group's observations.
+
+`histogram(..., position="stack")` adds group heights in each bin;
+`"fill"` shows each group's share of that sum. `"dodge"` puts the bars
+side by side. All three need matching bin edges across the panel.
+`Position.dodge(width=0.8, compact=True)` fills the central 80% of each
+bin with the series present in the panel. To stack replicates separately
+within each treatment, use
+`Position.stack().then(Position.dodge(by=["arm"]))` with `arm` bound as
+a grouping field. `get_position()` returns the declaration.
+`.position(None)` restores the default overlap. The original heights,
+units and memberships remain available from `stat_result(group=...)`.
+Use a separate plot for a density curve or rug when showing filled shares.
+
+`.bin_scope("panel")` estimates edges within each panel, the default.
+Use `"plot"` for one set of edges, or `.bin_scope(by=["site"])` to train
+separate edges at each site across all sampling periods. The normalization
+is independent: `.normalization("pooled")` divides probabilities by the
+admitted mass across the plot; `.normalization(by=["period"])` uses all
+sites in the same period. `"within_group"` is the default, and
+`"within_panel"` pools within a panel. `get_bin_scope()` and
+`get_normalization()` return the selected name or dimension tuple.
+
+Use `.cumulative(True)` to include each bin and the bins to its left, or
+`.cumulative("reverse")` to include the bin and those to its right. A display
+axis reversal leaves these sums unchanged. `.cumulative(False)` restores
+separate bin heights. `get_cumulative()` returns `"off"`, `"forward"` or
+`"reverse"`. `get_stat()` reports the original statistic. A cumulative
+frequency reports mass; a cumulative density reports probability. Sample
+results retain each original bin and add `BinField.CUMULATIVE_MASS`,
+`CUMULATIVE_PROBABILITY` and `CUMULATIVE_PERCENT`. For supplied bins only
+the field implied by the declared height is added. Use `result.cumulative`
+and `result.bin_stat` to inspect the direction and resulting height.
 
 For already computed histograms, supply `bin_lower`, `bin_upper`,
 `bin_height` and `bin_stat` (count, probability or density). KDE and rug
 are independent optional components: use `kde_x/kde_y` and
 `rug_x/rug_baseline/rug_top` with their own `kde_data` and `rug_data`
 if selecting fields. Without an auxiliary source, those components require
-direct values. `get_geometry()` reads owned original components; use
+direct values. `get_geometry()` reads the retained original components; use
 `value_dimension` and `height_dimension` to override scientific names
 independently of display labels.
+
+Sample `density`, `violin`, `raincloud`, internal `histogram` KDE, and
+native `matrix` and `marginal` densities accept `kernel` (`"gaussian"`, `"epanechnikov"`,
+`"triangular"`, `"uniform"`), `bandwidth` (`"scott"`, `"silverman"`, a
+positive absolute width in source units, or `Bandwidth.absolute(h)`) and a
+positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
+`.adjust(...)` and read the declarations with `.get_kernel()`,
+`.get_bandwidth()`, `.get_adjust()`. `DensityResult.kernel` and
+`.bandwidth` and frozen results retain the actual computation; an explicit
+positive absolute bandwidth allows singleton and constant samples.
+The parameters leave grid selection and display normalization specific
+to each family. The legacy histogram density triple plot uses
+`.stat("density").composite("kde_and_rug")`. `kde_overlay="match_area"` or
+`"expected_bin_mass"` instead scales a sample internal KDE (without a rug
+unless the composite is also selected) or a supplied KDE to the displayed
+histogram units; supplied curves are never re-estimated. `get_kde_overlay()`
+reads the rule and `.kde_overlay(None)` clears it. Results expose `.kde_overlay`,
+`.kde_scale` and raw `.kde_raw` columns while `result.geometry.get_kde()` holds
+the displayed overlay. A result geometry with an overlay is display readback and
+is rejected as direct supplied geometry instead of being scaled twice; construct
+a fresh histogram from its bins and `.kde_raw` columns to apply a rule again.
+Supplied piecewise-linear integrals, expected-bin scaling and match-area
+products retain exact values until rounding final displayed nodes; `.kde_scale`
+is that multiplier rounded to binary64 and `.kde_raw` remains unscaled.
+Supplied geometry and curves reject nondefault estimation policies. A replacement
+region uses its own plot's configuration.
+
+`histogram(..., element="bars")` (default), `"step"`, or `"frequency_polygon"`
+and chained `.element(...)` / `.get_element()` select how prepared histogram
+bins are drawn without changing bin edges, statistics, membership, or KDE/rug
+overlays. `"step"` traces shared-edge runs without redundant drop-to-zero
+vertical segments between adjacent bins; `"frequency_polygon"` connects real
+bin centers (exact overflow-safe midpoints of each bin interval, matching
+`BinField.CENTER`) without fabricating outer observations,
+and keeps disconnected dodged subslots, single bins, and bins separated by
+zero-denominator `fill` bins isolated within their own interval. Emitted marks
+keep `ElementRole.BIN`, original `MemberKey.bin(lower, upper)`, per-bin alpha,
+manual edits, and picking. Both full and style recipes preserve
+`histogram_element`.
+
+`Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))` declares a
+triangular shape on standardized offsets. Omit `support` for the real line.
+Optional keywords are `integral` (positive area), `cdf` (normalized cumulative
+probability), `atol=1e-11`, `rtol=1e-9`, and `max_evals=16384` per integral.
+Read `.get_kernel().shape` and `.cdf` on a custom `KernelFunction`.
+`DensityResult.kernel` reports `Kernel.FUNCTION` for such a law. A full
+recipe requires a built-in kernel.
+
+`bandwidth=lambda g: 2.0` and `Bandwidth.function(f)` choose an absolute
+width in input units. `Bandwidth.factor_function(f)` returns a multiplier
+of the sample standard deviation. `adjust` applies afterwards. Each
+function receives a `SampleView` of positive-mass observations. Its
+`dimension(GroupDimension.HUE)` reads the original hue key. The view
+expires on return. Read the callable back with `get_bandwidth().callback`.
+A full recipe cannot include a callable bandwidth.
+
+`support=(lower, upper)` sets the evaluation interval in input units.
+`boundary="truncate"` keeps all samples. `boundary="reflect"` requires positive-mass samples
+inside explicit physical limits and mirrors their kernels about each end.
+`support_norm="whole_density"` keeps the full probability distribution;
+`"within_support"` conditions it on the evaluation interval. Reflected
+densities already integrate to one inside the limits. Use `cumulative=True`
+to draw the integral. The result includes `DensityField.CUMULATIVE` alongside
+`DensityField.DENSITY`. Use the four same-named methods and their `get_`
+counterparts to edit and inspect these settings. `.support(None)` restores
+the natural interval.
+
+Pass `weights=` or call `.weights(values)` on `density` for nonnegative
+probability masses. Inspect them with `.get_weights()` or restore equal mass
+with `.weights(None)`. Scott and Silverman use the effective sample size
+`sum(w)**2 / sum(w**2)` and unbiased weighted covariance. An absolute
+bandwidth also works with one positive weight. Zero weights retain their
+original members and have no effect on the fitted curve. The result's
+`denominator` is the sum of the weights (`float`), or the observation count
+(`int`) when weights were omitted.
+
+Use `grid=[-1., 0., 1.]` or `.grid(EvaluationGrid.points(points))` to
+evaluate a density at exact coordinates. Provide at least two finite, strictly
+increasing points. With explicit `support`, all nodes must lie inside it.
+`.get_grid()` and `DataRole.EVALUATION_GRID` retain the original coordinates.
+`.grid(None)` restores automatic placement. The grid has its own length and
+stays intact when observations are divided into panels.
+
+`density` accepts `grid_scope="group" | "panel" | "plot"` and
+`normalization="within_group" | "within_panel" | "pooled"`. Choose original
+keys with `.grid_scope(by=["site"])` and
+`.normalization(by=["site", GroupDimension.HUE])`. A getter returns the
+policy string or a tuple of the selected dimensions. Each curve retains
+its own bandwidth and members. The result's `denominator` reports the
+population mass. Both density and cumulative probability include the
+group's share of that mass.
+
+`density(..., position="stack")` adds the evaluated heights at each
+coordinate. `"fill"` shows each group's fraction of that total, leaving
+gaps where the total is zero. With `cumulative=True`, the heights are
+cumulative probabilities. Use `grid_scope="panel"` or set `grid` to give
+all groups matching coordinates. Each group keeps its own bandwidth.
+Neither placement changes the denominator or the fields returned by
+`stat_result(group=...)`. Use `.position(None)` to restore overlap.
+
+`density_curve(data=None, *, x, density, hue=None, group=None, position=None)`
+renders precomputed `(x, density)` curves within the same `Density` family.
+Each group requires at least two finite strictly increasing `x` coordinates
+and finite nonnegative `density` values; supplied curves are never re-estimated,
+normalized, or interpolated, and reject sample-only options (`kernel`,
+`bandwidth`, `adjust`, `weights`, `grid`, `grid_scope`, `normalization`,
+`support`, `boundary`, `support_norm`, `cumulative`). `DensityResult` reports
+`kernel=None`, `bandwidth=None`, `denominator=None`, per-node original
+members for `DataRole.X` and `DataRole.DENSITY`, and no `DensityField.CUMULATIVE`.
+Stacking and filling require matching original `x` coordinates across groups
+in each panel.
+
+### Empirical cumulative distributions
+
+`ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal
+values are merged into one jump in a stable sort, and all source rows of a tie
+remain members of that jump. `tail="at_or_below"` (default) is the right-continuous
+`X <= x` cumulative share; `complementary=True` or `tail="above"` is the strict
+right-continuous `X > x` reverse tail; `tail="at_or_above"` is the inclusive
+`X >= x` left-continuous reverse tail. `complementary` and `tail` are mutually
+exclusive declarations. Use `.get_tail()`, `.get_complementary()` and
+`.get_stat()` to read the configuration. `stat="proportion"` (default),
+`"count"` and `"percent"` select the vertical statistic.
+
+`weights=` or `.weights(values)` supplies finite nonnegative mass; inspect it
+with `.get_weights()` and restore equal mass with `.weights(None)`. For mass `m`
+at a jump, cumulative mass `C`, group total `W` and selected population
+denominator `D`, ordinary values are `C/D` (or `C` for count), complementary
+values are `(W-C)/D`, and `at_or_above` values are `(W-C_previous)/D`; `percent`
+multiplies by 100. The complement is always computed from the group's own `W`,
+never as `1 - F` against a shared denominator. `.normalization("within_group" |
+"within_panel" | "pooled")` and `.normalization(by=[...])` choose `D`. A
+positive required denominator must exist; a zero-mass observed group contributes
+zero to a positive pooled denominator, while a zero required denominator fails
+with its group and option. A non-default normalization scope is named on the
+automatic statistic axis unless an explicit `y_label` is supplied.
+
+`result = plot.stat_result()` returns an `EcdfResult` with `.x`, `.mass`,
+`.values`, `.tail`, `.stat`, `.denominator`, `.fields`, `.domains()` and
+`.members(at, domain=...)`. Unweighted mass is exact integer counts; weighted
+mass is numeric with the weight unit. Count remains an exact integer payload
+without weights (with a `count` field unit when the x axis is measured);
+proportion has unit `1` and percent has unit `%`. `EcdfField.X`, `MASS` and `VALUES`
+name the fields, with `GROUP` and `HUE` for grouped and colored curves;
+`.fields.values(EcdfField.VALUES)` reads the payload and
+`.fields.members(EcdfField.VALUES)` reads each jump's original members. A
+grouped or faceted ECDF uses `.stat_result(group=...)` or `render_with_results()`;
+`result.denominator` reports the selected count or weight sum.
+
+The line preserves the original x coordinate and converts x display targets with
+`x_unit`/`x_target_unit` without swapping the inequality; a decreasing target
+reverses the displayed jump order and continuity without changing members.
+`y_unit` and `y_target_unit` follow the count mass unit or the dimensionless
+probability unit (including `%`); target conversion uses the exact mass ratio
+and rounds only the final binary64 value, including strict-tail baselines and
+weighted counts. `hide` and style edits affect the line appearance only. A full
+recipe stores `input.samples.values` and optional `weights`, plus
+`ecdf_normalization`, `ecdf_stat`, and, when set, either a Boolean `ecdf_complementary` or
+`ecdf_tail = "at_or_below" | "above" | "at_or_above"`. Replacing data recomputes
+the jumps and members; a frozen output and its result are not recomputed.
+
+`stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
+constructs a `Stem` plot with `DataRole.POSITION`, `DataRole.VALUE`, and
+optional bound `DataRole.BASELINE` (when using `Baseline.values(...)`).
+`position` accepts categorical, raw-key, numeric, date, instant, or duration
+values; duplicate positions are retained. The default baseline is true zero in
+the value source unit; nonlinear value scales require an explicit in-domain
+baseline. `head="circle"` (default) emits `ElementRole.STEM` and
+`ElementRole.STEM_HEAD`, while `head="none"` draws stems only without
+`ElementRole.STEM_HEAD`. `orientation="vertical" | "horizontal"` swaps the
+displayed axes. `.baseline(...)`, `.clear_baseline()`, `.get_baseline()`,
+`.head(...)`, `.get_head()`, `.orientation(...)`, and `.get_orientation()`
+configure and inspect these settings; full recipes store `input.records`
+(`position`, `value`, optional `position_type`), optional `baseline`,
+`stem_head`, and `orientation`.
 
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the
-underlying value visible.
+underlying value visible. The highlight outline is painted inward from the
+unchanged cell boundary: its full width runs into the cell and clamps to the
+cell when it reaches half the shorter side, so it adds no outward extent and
+remains visible on missing cells. The style comes from
+`theme.annotations.cells.highlight_outline`; ordinary cell and merged-row
+outlines remain centered.
 
 `annotations(False)` on a heatmap hides cell values while retaining their
 format and the color guide. See [scientific_composition.py](examples/scientific_composition.py).
@@ -110,6 +494,32 @@ theme and have no separate legend or alpha option.
 
 For reference lines, `guide_horizontal`, `guide_vertical` and `guide_segment`
 accept color, width and pattern overrides. They leave data limits intact.
+Pass a `Quantity` for a position in a different unit. For example,
+`plot.guide_horizontal(Quantity(12, "mm"))` marks 1.2 on a cm axis.
+`DataCoordinate.numeric(Quantity(12, "mm"))` exposes `value == 12` and
+`unit == Unit("mm")`. A bare `copy_with(value=15)` keeps that unit;
+`copy_with(value=Quantity(1.5, "cm"))` sets both fields. Use
+`DataCoordinate.numeric(15)` for a new, unqualified coordinate.
+
+### Place scatter points with a function
+
+Import `Position` and `PositionOffset` from `lichtung_plot.plots`. Use
+`plot.position(Position.function(f, space="data"))` to move anchors in the
+input units before training the axes, or `space="css_px"` to move them
+after projection. For example, `lambda c: [(m.anchor[0], 0) for m in c.items]`
+doubles each current numeric x coordinate in data space. `m.original` stays
+unchanged. Compose with `.then(...)`; on an individual step, `get_function()`
+returns the original callable.
+
+`PositionContext.items` follows the panel's input order. Each item exposes
+`slot`, `source_rows`, `group_key`, `original`, `anchor` and `ink_radius`.
+Inspect `context.ranges` and `context.units`; screen callbacks also have
+`panel_size` and `project(x, y)` in panel-local CSS pixels, positive right
+and down. Return one `(dx, dy)` per item or use `item.shift` to address
+items by slot. For example, on a time x axis with a numeric y axis, use
+`item.shift(PositionOffset.duration(delta), PositionOffset.data(0))`.
+Keep the views within the call. Export the rendered output to share a plot
+that uses a function; a full TOML recipe cannot store executable code.
 
 ### Label individual points
 
@@ -143,7 +553,7 @@ direct values only. Use `facet="site A"` or `facet=(row, column)` for one actual
 panel, `split=...` for per-result facet keys, or `split_row=..., split_column=...`
 for per-result grid keys. These scope forms are mutually exclusive.
 Explicit `target_value`/`left_value`/`right_value`, `mark` and `facet`
-select native scalar broadcasting;
+select scalar broadcasting;
 ordinary length-one variables stay vectors. Targets and facets use raw levels,
 not display aliases.
 
@@ -164,6 +574,133 @@ supplied `ns` marks while preserving the records. `step_px` and
 `tick_height_px` override theme spacing. Use `plot.significance_layout(None)`
 to reset. Each layout node's `significance` records retain the original
 `source_index`, level, line and tips. See [supplied_results.py](examples/supplied_results.py).
+
+### Sample bar statistics
+
+`bar` and `horizontal_bar` with `samples=` accept
+`statistic="mean"`, `"median"`, `"sum"`, or `("quantile", q)` with
+`0 <= q <= 1`; omission keeps the arithmetic mean. The same bars accept
+`error_bar=` with a built-in `ErrorBar` or callable. `statistic(...)` and
+`error_bar(...)` replace the raw-sample policies independently after
+construction, and `get_statistic()` / `get_error_bar()` read them back,
+including callables, without evaluating them. Supplied estimates and intervals
+reject these sample-only setters and return `None` from both getters.
+Standard error and Student-t error bars require the mean statistic; standard
+deviation remains observation spread and percentile intervals remain the
+original observation distribution. Bootstrap intervals recompute the selected
+statistic on every resample, including sampling-unit bootstrap. A `sum` statistic
+uses the same additive-unit validation as stacked bars, rejecting temperature
+points and logarithmic levels. Sample `stat_result()` fields report the selected
+estimate. Built-in policies are recorded in recipes; a callable summary or
+interval policy is readable in-process but cannot be saved to a portable recipe.
+Custom summary and interval callables receive a `SampleView` whose
+`dimension(GroupDimension.FACET_ROW)` returns row-facet original keys and
+`dimension(GroupDimension.FACET_COLUMN)` returns column- and wrap-facet original
+keys, or `None` for an absent role, including in each bootstrap draw.
+
+### Supplied bar intervals
+
+`bar` and `horizontal_bar` accept `estimate` with `interval=(lower, upper)`.
+For example, `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`
+shows a mean outside its central percentile interval. Each endpoint is a
+column or a data selector. All positions must be finite and `lower <= upper`.
+Use the separate `lower=` and `upper=` keywords for error bars that must
+enclose the estimate. Both forms preserve the supplied values and member
+rows in `stat_result()` and omit sample counts.
+
+### Bar extents and directed records
+
+`bar` and `horizontal_bar` accept `height=` (a signed delta from
+`baseline=`) and `start=`/`end=` (directed absolute endpoints that reject a
+baseline), in addition to samples and absolute estimates. `bar` also accepts
+`categories=`, `series_keys=`, and a `heights=` or `estimates=` matrix in
+`[category, series]` order. Width, baseline, intra-group gap and alignment are
+independent declarations:
+
+```python
+from lichtung_plot.plots import BarSpacing, Baseline, GapUnit, MarkWidth, WidthUnit
+from lichtung_plot.data import CellValues
+
+p = bar(frame, category="x", height="h", baseline="b", native_scale=True)
+p.bar_width(data="w")          # or slot=..., duration=..., px=..., MarkWidth...
+p.baseline(Baseline.values([10., -3.]))  # constant(...) or a bound column/table
+p.bar_align("start")           # "center", "start" or "end"
+p.spacing(gap=0.25)            # fraction, data=..., duration=..., px=...
+p.get_bar_width(); p.get_baseline(); p.get_bar_align(); p.get_spacing()
+p.clear_bar_width(); p.clear_baseline()
+```
+
+On ordinary grouped bars, `p.position(Position.dodge(x=4.0))` sets the full
+group span in original units on a native numeric axis. Use `y` for horizontal
+bars, `PositionOffset.slot(0.8)` for a relative span, a `Duration` on a time
+axis, or `PositionOffset.px(40)` for screen space. Missing series reserve
+slots unless `compact=True`. Select the bound series with
+`by=[GroupDimension.SERIES]` or its column name. `p.position("identity")`
+overlays series; `p.position(None)` clears the declaration. Read it with
+`p.get_position()`. With a fixed span, a width and its padding must fit the
+series slot. `spacing("compact")` removes padding.
+
+Scalar controls broadcast; per-cell vectors must be consistent and
+`CellValues.keyed(keys=["station", "dose", "arm"], values="w")` supplies an
+entity table by original facet, position and series keys. Bound controls are
+read back with `plot.data(DataRole.BAR_WIDTH)`, `BASELINE`, and `GAP`
+payloads `MarkWidth`, `Baseline`, and `BarSpacing`. Error bars, attached
+significance, bar point layers, picking and frozen recipes all use the same
+prepared entity center and endpoints. Full recipes preserve the input mode and
+control declarations; style recipes transfer only scalar width, spacing and
+alignment without moving target baselines.
+
+### Select interval strokes
+
+Use `interval_selection` on point intervals, forest plots, coefficients
+with bounds, interactions and ordinary bars in either orientation. Choose
+one rule per call. All observations and calculated intervals remain in the
+scientific result, including bounds omitted from the drawing.
+
+```python
+from lichtung_plot import point_interval
+
+p = point_interval(category=list("abcdef"), estimate=[10.] * 6,
+                   lower=[9.] * 6, upper=[13.] * 6)
+p.interval_selection(every=2, start=1)
+saved = p.get_interval_selection()
+p.interval_selection(intersects=(11., 12.), domain="drawn")
+p.interval_selection(saved)
+p.interval_selection(None)
+```
+
+- `every=2, start=1`, `slice=slice(1, 6, 2)`, and `indices=[1, 3, 5]` select
+  the same three slots here. Counting starts at zero in input order, before
+  facet and category ordering. Add `by="series"` for a separate count per
+  series. In an interaction, each observed group and hue pair forms a trace.
+- For supplied bounds, `source_rows=[42]` matches an explicit ID.
+  `mask="show"` or a Boolean vector selects the true entries. A mask must
+  have one non-null entry per observation.
+- Sample bars count summary cells in order of first occurrence. Pass
+  `cells=[("A", "treated")]` for category A and series treated. Prepend
+  the original facet keys when faceted.
+- `center=(lo, hi)` tests the estimate. `intersects=(lo, hi)` tests whether
+  any part of the arm touches this closed range in the input unit.
+  Automatic limits include every valid bound by default. Choose
+  `domain="drawn"` to exclude the omitted bounds, or `indices=[]` to hide
+  every arm.
+
+### Read R² for a constant response
+
+`FitDiagnostics.r_squared` is `float | None`. Equal responses have zero
+total variation, so R² is undefined even when every prediction is exact.
+The fitted coefficients and residuals remain available. If a downstream
+score must be finite, choose a convention explicitly. This example counts an
+exact constant fit as 1.0 and otherwise preserves the defined R²:
+
+```python
+from lichtung_plot import regression
+
+fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
+r2 = fit.groups()[0].diagnostics.r_squared
+assert r2 is None
+score = 1.0 if r2 is None else r2
+```
 
 ## Map opacity to data
 
@@ -266,9 +803,11 @@ preserve the cuts of a split canvas.
 
 For facets, `facet_space` accepts `"equal"`, `"by_x_span"`, `"by_y_span"`
 or `"by_both"`. `facet_empty("keep")` preserves unobserved grid crossings;
-`"drop"` omits them. `facet_shrink(True)` trains positions on computed
-geometry; `False` uses raw samples. Pass a Python `bool`.
-`get_facet_shrink()` returns `None` until explicitly set.
+`"drop"` omits them. `facet_shrink(True)` trains automatic positions on
+statistical outputs, intervals and required geometry; `False` also includes
+raw observations of the same quantity. Pass a Python `bool`.
+`get_facet_shrink()` returns `None` when no policy applies, otherwise the
+stored or effective `bool`.
 
 ### Position and reorder free panels
 
@@ -356,6 +895,363 @@ the complete `category_order` you supplied. Reversal and label selection
 leave these tick indices intact. Selection accepts the same `every`, `offset`
 and `endpoints` options as `plot.x_category_labels()`.
 
+### Scientific units on plot axes
+
+Use `x_unit` or `y_unit` to declare what the original numbers measure.
+Choose a target to convert measurements on the same axis. Bare limits
+capture the current fixed target or, without one, the source unit.
+
+```python
+from lichtung_plot import line
+from lichtung_plot.data import DataRole
+from lichtung_plot.units import Quantity, Unit, UnitRegistry, UnitTarget
+
+plot = line(x=[0., 1.], y=[10., 20.]).x_unit("s").y_unit("mm")
+plot.y_limits(0, 20).y_target_unit("cm")  # displays 0–2 cm
+assert plot.get_y_target_unit().fixed_unit == Unit("cm")
+assert plot.get_y_physical_limits()[1] == (20, Unit("mm"))
+assert plot.data(DataRole.Y).numeric().unit.expression == "mm"
+plot.overlay(line(x=[0., 1.], y=[1., 2.]).x_unit("s").y_unit("cm"))
+```
+
+Calling `y_limits(0, 20)` after selecting cm would set a 0–20 cm window.
+Use `y_limits(Quantity(0, "mm"), Quantity(20, "mm"))` to make the window
+independent of call order. `UnitTarget.automatic()` uses the training domain;
+`domain="visible"` selects the visible range. Passing `None` to a target
+setter restores inference. Clearing a source declaration preserves units
+attached to the original column. Read the effective unit and explicit limits
+from the rendered panel’s `LayoutNode.y_unit` and `y_physical_limits`.
+Use `NumericValues.converted("cm")` to produce a separate column with its
+original validity mask and source positions.
+
+`UnitRegistry.standard().define("lab_step", Quantity(0.5, "mm"))` returns
+a new scope. Pass its `parse("lab_step")` result directly to the plot to
+retain the definition. For scalar conversions use `Quantity(20, "°C").to("°F")`;
+for repeated conversions use `Unit("°C").converter_to("°F")`. The converter's
+`convert` method accepts exact Python integers as well as floats. Use
+`Unit("°C").delta()` for temperature differences.
+
+Select physical equivalencies explicitly on each axis or conversion:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.units import Equivalency
+
+spectral = Equivalency.spectral()
+spectrum = line(x=[500., 600.], y=[1., 2.]).x_unit("nm").x_limits(400, 800)
+spectrum.x_target_unit("Hz", equivalency=spectral)
+assert spectrum.get_x_equivalency() == spectral
+```
+
+A 500 nm vacuum wavelength corresponds to 599,584,916,000,000 Hz. The
+800 nm endpoint gives the lower frequency. A fixed target is required.
+Passing `x_target_unit(None)` clears the target and active relation. Limits
+already set in Hz retain the relation needed to recover their wavelengths,
+including after a full recipe round trip. To convert a column independently,
+pass `equivalency=spectral` to `NumericValues.converted("Hz", ...)`.
+
+Before replacing measured data, inspect the requirements for each role:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.units import Equivalency, Unit
+
+plot = line(x=[500., 600.], y=[1., 2.]).x_unit("nm")
+plot.x_target_unit("Hz", equivalency=Equivalency.spectral())
+recipe = plot.get_recipe()
+roles = {r.role: r for b in recipe.bindings() for r in b.requirements}
+axis = roles["plot.input.xy.x"]
+assert axis.source_unit == Unit("nm")
+assert axis.target_unit.fixed_unit == Unit("Hz")
+assert axis.equivalency == Equivalency.spectral()
+```
+
+Here bare replacement numbers are wavelengths in nanometres. When the
+original column supplies its own unit instead, `observed_unit` records
+that fact and the replacement needs compatible metadata. You can replace
+a column in nm with a column in µm. A column in Hz would change the
+measured quantity. The spectral relation applies only to the display.
+For a group of columns, `observed_column_units` pairs each original
+selector with its measurement unit.
+
+A sample recipe also remembers the unit used for the statistic. Here the
+instrument switches from millimetres to centimetres between runs. The
+10 mm bins still span 1 cm after rebinding.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+from lichtung_plot.stats import BinField
+
+first = NumericValues.measured([0., 4., 10., 20.], "mm")
+chart = lp.histogram(samples=first).bins(width=10.).x_target_unit("cm")
+second = NumericValues.measured([0., 0.4, 1., 2.], "cm")
+updated = chart.get_recipe().build({"values": second})
+assert list(updated.stat_result().bins.values(BinField.WIDTH)) == [1., 1.]
+```
+
+Add local distance guides with `scale_bar`. A bare length captures the current
+fixed target or unique source unit; with x in km, `scale_bar(5)` still measures
+5 km after `x_target_unit("m")`. Pass a `Quantity` or `unit=` (not both) for a
+length independent of the target:
+
+```python
+from lichtung_plot import line
+
+profile = line(x=[0., 5., 10.], y=[80., 65., 50.]).x_unit("km").y_unit("m")
+profile.scale_bar(5).x_target_unit("m")
+profile.scale_bar(500, unit="m", anchor="top_right")
+```
+
+`anchor` is `"bottom_left"` (default), `"bottom_right"`, `"top_left"` or
+`"top_right"`; only the primary x axis is supported. A scale bar converts
+interval magnitudes as differences (a 10 °C interval spans 18 °F), labels the
+declared magnitude and unit, and measures one local interval at its corner,
+not across a break. It requires a measured numeric x axis and rejects gaps at
+the anchor, spans over a break, collapsed endpoints, non-positive lengths,
+insufficient room and mappings without a verifiable horizontal inverse rather
+than trimming the distance. The segment and full label stay clear of the
+visible panel frame: the default 12 CSS px corner inset applies unless a visible
+frame stroke reserves its inward half-width plus 2 CSS px (and the segment
+includes its own stroke half-width), which moves the anchor inward and
+re-projects the length instead of shortening it. Labels shift inward just enough
+to fit or the bar fails rather than clipping. `facet` or `target` broadcasts to
+selected panels, using each panel's own unit for a bare length and requiring a
+`Quantity` to be compatible with every selected panel. Read a bar back from its
+element with `get_scale_bar()` (`length`, `Unit | None`, `anchor`); recipes,
+frozen replay, remounting and style transfer retain the length.
+
+### Matrix variables and marginal densities
+
+Use original column keys to set the measurement on both axes of a matrix
+variable. For example, a wavelength column can display frequency alongside
+a power column in dBm:
+
+```python
+import pandas as pd
+from lichtung_plot import cols, matrix
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.units import Equivalency, Quantity, Unit
+
+data = pd.DataFrame({"wave": [490., 500., 512., 532.], "power": [8., 9., 10., 11.]})
+plot = matrix(data, variables=cols["wave", "power"])
+plot.matrix_unit("wave", "nm").matrix_unit("power", "mW")
+plot.matrix_target_unit("wave", "THz", equivalency=Equivalency.spectral())
+plot.matrix_target_unit("power", "dBm")
+curve = plot.stat_result(panel=PanelPath.root().matrix("wave", "wave"))
+assert curve.bandwidth_reference == Unit("nm")
+assert curve.display_bandwidth is None
+```
+
+`matrix_target_unit("wave", None)` clears the target and relation.
+`matrix_unit("wave", None)` removes the explicit declaration and keeps
+any column metadata. For `marginal`, use `x_target_unit` for the top
+strip and `y_target_unit` for the right strip. A custom power level can
+be passed as `Unit.log_level("dB", Quantity(2., "mW"), "power")`.
+
+The kernel is evaluated in the original coordinates. Under a nonlinear
+projection, `bandwidth` is still the source width, `bandwidth_unit` is
+its interval unit, and the display has no single width. Each density
+is converted at its own position. On a dBm axis the density unit is
+`Unit("dBm").delta().pow(-1)`.
+
+### Align table columns to a physical X axis
+
+```python
+from lichtung_plot import line, table
+from lichtung_plot.layout import PanelPath
+
+clock = line(x=[0, 10000], y=[0, 1]).x_unit("ms").x_limits(0, 10000)
+labels = table(rows=[["start", "sample", "end"]])
+labels.align_columns(PanelPath.root(), positions=[0, 2, 10]).column_position_reference("s")
+clock.component(labels, side="bottom")
+clock.x_target_unit("s")  # "sample" stays at 2 s, previously 2000 ms
+```
+
+For different units in the same table, pass a `Quantity` for each position.
+`get_column_alignment()` returns the `(panel_path, axis, positions)` tuple
+with the original magnitudes, and `get_column_position_references()` returns
+the units in column order.
+Bare numbers without a reference use the panel's current coordinates.
+`column_position_unit()` accepts a `Unit` or unit string `str` and declares
+a literal tick-unit constraint that must match major tick labels when present;
+it never converts positions.
+
+### Logarithmic levels and densities
+
+```python
+from lichtung_plot.units import Quantity, Unit
+
+air = Unit("dB_SPL_20uPa")
+water = Unit("dB_SPL_1uPa")
+custom = Unit.log_level("SPL", Quantity(5, "µPa"), kind="rms_sound_pressure")
+reading = Quantity(20, "µPa")
+assert reading.to(air).value == 0
+assert round(reading.to(water).value, 4) == 26.0206
+assert air.reference == Quantity(20, "µPa")
+assert air.format("unicode") == "dB re 20 µPa"
+assert Quantity(50, "µPa").to(custom).value == 20
+assert air.delta().log_kind == "amplitude"
+```
+
+A level captures a positive linear reference with physical dimensions.
+Use `Unit.log_ratio("dB", kind="power")` for a power ratio or
+`kind="amplitude"` for an amplitude ratio. Named levels such as `dBm`
+carry their own reference. Bare `SPL` needs a reference pressure. Bare
+`dBu` is ambiguous. Use `dBu_audio` for voltage relative to 775 mV RMS,
+`dBu_field` for field strength relative to 1 µV/m, or `dBµW` for power
+relative to 1 µW. Read the original spelling with `expression` and use
+`format("unicode")` for a canonical label. Automatic axis titles use the
+canonical unit spelling; `plot.y_label(air.format("unicode"))` sets an
+explicit title.
+
+Inspect `Unit.family`, `kind`, `dimension` and `symbolic_factors` to identify
+the measurement and its remaining dependencies. `contexts` maps conditional
+identities to descriptions. `measurements` maps versioned CODATA identities
+to immutable `Measurement` records with a source definition name (`unit`),
+decimal strings (`nominal`, `standard_uncertainty`) and a rational `exponent`.
+A nominal value alone cannot authorize conversion. These factors must cancel.
+
+`Converter.derivative(at)` returns the signed local slope.
+`propagate_uncertainty(at, uncertainty)` uses its magnitude for first-order
+propagation. Use `convert_density(at, density)` for a continuous density and
+`convert_bin_density((lower, upper), density)` for the mean density of a
+finite bin. Both take values in the source coordinate. See
+`examples/scientific_units.py` for sound pressure plots and a vacuum
+spectrum converted from W/nm to W/THz.
+
+### Bind measurements and Arrow columns
+
+Pass a one-dimensional quantity directly, or select a column by its original
+key. Selecting a quantity copies the magnitudes, mask and source unit, so
+changing the original array later leaves the bound measurements intact.
+Keep the source table available for subsequent selectors, such as `.hue("site")`.
+
+```python
+import numpy as np
+import pint
+from lichtung_plot import scatter
+from lichtung_plot.data import DataRole
+
+ureg = pint.UnitRegistry()
+length = ureg.Quantity(np.ma.array([10, 15, 20], mask=[0, 1, 0]), "mm")
+plot = scatter(x=[1, 2, 3], y=length)
+assert list(plot.data(DataRole.Y)) == [10, None, 20]
+```
+
+The optional producer integrations support these versions:
+
+- **Pint 0.24.4 or 0.26.2**: `Quantity` with a NumPy magnitude, including masked
+  arrays. Scale, offset, converter type and dependencies are checked
+  for standard units, including metre, second, gram, mole, derived SI units,
+  electronvolts, Celsius, Fahrenheit and their differences. A verified Pint
+  year of 365.25 days imports as `yr`. Simple positive scale definitions
+  such as `lab_step = 0.5 * mm` retain their own registry dependencies.
+  Arbitrary converters, fractional powers and redefined standard units fail.
+- **Pint-Pandas 0.7.1 or 0.8.0**: `PintArray` or a Series with `PintType`, including
+  DataFrame columns. Its storage and `isna()` determine which
+  values are available. Data already merged into a missing entry remain missing.
+- **Astropy 6.1.7 or 8.0.3**: `Quantity`, masked quantities, `Column`, `MaskedColumn`,
+  `Table` and `QTable`. Built-in unit identity is checked for supported SI
+  units and integer powers. Use Astropy's `Table.read` or `QTable.read` for
+  FITS, ECSV, VOTable (VOUnit) and Astropy Parquet metadata. The plot receives
+  the decoded table. Astropy's `ct` means `count` and `AU` maps to `au`.
+  Other supported units include `Angstrom`, `pc`, `Jy`, `eV`, and decimal
+  prefixes such as `mJy` or `THz`. One mJy is 10⁻²⁹ W m⁻² Hz⁻¹.
+  Custom units with a standard unit's name are rejected.
+- **PyArrow 22.0.0**: `Array` and `RecordBatch` export Arrow C Data;
+  `ChunkedArray` and `Table` export C streams. Numeric, Boolean, UTF-8 and
+  dictionary columns preserve logical order, offsets and validity. Timezone-aware
+  timestamps and durations retain integer precision. Table cells and row IDs
+  preserve large integers.
+
+When plotting Arrow or Astropy integer columns, the numeric values must
+fit exactly in binary64, including when you rebind a recipe. For example,
+`2**53 + 1` can be a row ID or a table cell, but cannot be a plotted coordinate.
+
+### Recording a unit on an Arrow field
+
+Use the field key `org.lichtung.plot.unit`. The short value `v1:mm` names a
+standard scientific unit. The full value also carries custom definitions,
+the quantity kind and any logarithmic reference:
+
+```python
+from lichtung_plot.units import Quantity, Unit, UnitRegistry
+
+registry = UnitRegistry.standard().define("gauge_step", Quantity(0.5, "mm"))
+step = registry.parse("gauge_step")
+metadata = {b"org.lichtung.plot.unit": step.to_arrow_metadata().encode("utf-8")}
+assert Unit.from_arrow_metadata(metadata[b"org.lichtung.plot.unit"].decode()) == step
+```
+
+Pass `metadata=metadata` when constructing the PyArrow field. Keep the
+field on a table or record batch and preserve the Arrow schema when writing
+Parquet. Extracting just the array discards its field declaration.
+An Arrow schema with `Conventions` set to `CF-1.10`, `CF-1.11` or `CF-1.12`
+can also use recognized CF field `units`, such as `m s-1`, `kg m-2 s-1`,
+`degree_Celsius` or a fixed-interval time coordinate like
+`days since 2000-01-01`. An unrelated `units` key alone does not declare a
+unit.
+
+For a displayed table, `table.table_field(i).unit` gives the original unit
+text. Read `measurement_unit` for the resolved scientific `Unit`, including
+custom definitions, or `cf_reference` for a decoded time coordinate. A plain
+label supplies neither. Integer cells retain their exact values even if a
+floating-point plotting vector would round them.
+
+CF temperatures without a known point or difference role have
+`unit.kind == "temperature_unspecified"`. Confirm the role with the data
+provider before assigning `temperature` or `temperature_difference` via
+`unit.with_kind(...)`. On a Celsius column use
+`plot.y_unit("°C").y_target_unit("K")` for readings or
+`plot.y_unit("Δ°C").y_target_unit("ΔK")` for differences. A reading of
+20 °C becomes 293.15 K. A difference of 20 °C is a difference of 20 K.
+A display target alone cannot resolve the missing role.
+
+### Fixed durations and CF time coordinates
+
+```python
+from lichtung_plot.data import CfTimeReference, Duration, TimeValues
+from lichtung_plot.units import Quantity, Unit
+
+step = Duration.from_ratio(1, 1000, "s")
+assert step == Duration.from_unit(1, Unit("ms")) == Quantity(1, "ms").to_duration()
+assert step.whole_units("ns") == 1_000_000
+assert step.to_quantity("s").value == 0.001
+
+ref = CfTimeReference("ns since 2000-01-01 00:00:00.000000001Z")
+times = TimeValues.from_cf("clock", [0, None, 1], ref)
+assert times.cf_reference == ref
+assert ref.encode_integer(ref.decode_integer(2**63 + 1)) == 2**63 + 1
+```
+
+Use integer counts or `from_ratio` for exact input. `whole_units` requires a
+whole count. Use fixed linear units such as `yr` (365.25 days). Calendar
+`month`, ambiguous `year` and logarithmic levels are rejected. Convert
+a level to a linear quantity before taking its duration.
+`Quantity` holds a binary64 value. Converting to nanoseconds
+rounds once, with ties to even; a nonzero duration that rounds to zero fails.
+
+`TimeValues.from_cf("clock", offsets, units="hours since 2000-01-01",
+calendar="gregorian", time_scale="unix")` also accepts the declaration
+directly. Integer offsets stay exact. For fractional offsets `decode` and
+`decode_ratio` round the final instant to even nanoseconds. An offset that
+would disappear at the epoch raises `DataError`. `encode` returns a float
+after exact subtraction; `encode_integer` requires a whole offset.
+
+Read `cf_reference` on a time column, its role or component info, or a recipe
+binding requirement. For a key vector, `requirement.temporal_type` identifies
+a date, instant or duration even when no values are present. Other roles
+return `None`. A full CF recipe expects another decoded CF time column.
+It keeps the replacement column's own epoch and reference.
+
+CF time uses a fixed-day Gregorian subset. Supported calendars are
+`standard`, `gregorian` and `proleptic_gregorian`; `standard` and `gregorian`
+apply only after the Gregorian reform, while `proleptic_gregorian` also covers
+earlier Gregorian dates. Missing scale uses Unix civil time. UTC/TAI
+conversion needs an authoritative offset history and leap-second policy.
+Keep other calendar coordinates with their source offsets and metadata.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
@@ -377,12 +1273,13 @@ original = detail.get_values()
 assert isinstance(original, TimeValues) and tuple(original) == tuple(times)
 ```
 
-`values` accepts one quantitative column: a native vector, a list or tuple,
-a one-dimensional NumPy array or a pandas or Polars Series. Nulls stay in the
-snapshot but do not set limits. `get_values()` returns the original
-`NumericValues`, `DateValues`, `TimeValues` or `DurationValues`, or `None`
-for a window alone. Even two observations use automatic limits when passed
-as `values`.
+`values` accepts one quantitative column: a `NumericValues`, `DateValues`,
+`TimeValues` or `DurationValues` object, a list or tuple, a one-dimensional
+NumPy array or a pandas or Polars Series. Nulls stay in the
+snapshot but do not set limits. On a numeric or temporal ruler,
+`get_values()` returns the original `NumericValues`, `DateValues`,
+`TimeValues` or `DurationValues`, or `None` for a window alone. Even two
+observations use automatic limits when passed as `values`.
 
 For a numeric window with exact labels:
 
@@ -407,12 +1304,62 @@ second = out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor)
 original positions and `Text` labels; it is `None` when using `generation`.
 Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use the
 `axis_in` keywords for `scale`, `reversed`, `breaks`, `format`, `minor`,
-`minor_format`, `title`, `visible` and `result_unit`. The effective minor
+`minor_format`, `title`, `visible`, `unit` and `target_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
 
-Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
+Automatic and target tick locators on an unanchored continuous numeric axis
+keep ticks clear of visible frame corners when the perpendicular frame side and
+tick stroke are visible, including with explicit limits or an explicit maximum
+tick count. For outward ticks, the tick center stays at least one tick length
+plus half the frame and tick stroke widths from that side; the display domain,
+explicit window and mark positions stay unchanged. Fixed tick lists are the
+exception: explicit positions keep their authored endpoints. Exact-count,
+fixed-requirement/interval, callback, calendar/time, anchored-baseline and
+categorical ticks also retain their original endpoint membership.
+
+### Secondary measurements
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.coordinates import AxisOptions, AxisRef
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.units import Quantity, Unit
+
+plot = scatter(x=[1., 2.], y=[15., 25.]).y_unit("°C")
+plot.secondary_axis("right", unit="°F")
+rain = AxisOptions(unit="mm", target_unit="cm", window=(Quantity(0, "mm"), Quantity(3, "cm")))
+plot.secondary_axis("right", independent=rain)
+rain_axis = AxisRef.secondary("right", 1)
+plot.overlay(scatter(x=[1., 2.], y=[10., 20.]), y_axis=rain_axis)
+plot.axis_in(rain_axis, target_unit="m")
+assert plot.get_secondary_axis(rain_axis, panel=PanelPath.root()).independent.unit == Unit("mm")
+```
+
+`unit=` on a standard secondary axis names its fixed display unit. Use
+`equivalency=Equivalency.spectral()` explicitly to show wavelength as frequency.
+`factor=` with optional `offset=`, or `transform=UnitTransform...`, installs
+a manual relationship. Its `input_unit` retains the primary reference used
+when it was installed; `result_unit` describes its output. The three forms
+are mutually exclusive. Missing secondary indices raise `DataError`.
+
+`axis_in` accepts `unit`, `target_unit`, `equivalency` and `result_unit`
+where applicable. Pass `None` to clear a source, independent target, or manual
+result. An independent facet can have its own display target while all rows
+keep their source unit. `AxisOptions.physical_limits` records both endpoint
+references. `get_secondary_axis` without `panel` reads the original declaration.
+
+### Date and time coordinates
+
+Dates outside years 1–9999 are returned as immutable `data.Date` values.
+For example, `data.Date(0, 2, 29).isoformat()` returns `"0000-02-29"`.
+Use `data.Date.fromisoformat("-0001-12-31")` or pass a signed year, month
+and day. The `year`, `month` and `day` properties are exact. A date works
+as a recipe key or axis coordinate without a timezone. Years 1–9999 read
+back as `datetime.date` and match the corresponding `data.Date` keys.
+
+Use `datetime.date` or `data.Date` for dates, an aware `datetime` or `Timestamp` for
 instants, and `timedelta` or `Duration` for elapsed time. The `window` and
-`exact_ticks` properties return `date`, `Timestamp` or `Duration`, respectively.
+`exact_ticks` properties return `date`/`data.Date`, `Timestamp` or `Duration`, respectively.
 Use `major=TimeTicks(...)` for time ticks, or pair typed positions with
 `str` or `Text` labels. Numeric scales, breaks, formatters, minor ticks
 and result units do not apply.
@@ -474,7 +1421,10 @@ neither `side` nor `gap`. Inspect them with `plot.get_grid_lines()`.
 
 `numeric_format(format, target=...)` changes one display role. Major and
 minor tick labels, guide labels, heatmap cells, estimates and totals can use
-different formats. A unit suffix leaves the data unchanged.
+different formats. Plot, axis, secondary/floating axis, `MinorTicks` and
+`LegendGroup` format setters accept `NumericFormat | str | None`, parsing a
+string specifier via `NumericFormat.from_specifier(...)`. A unit suffix leaves
+the data unchanged.
 `NumericFormat.value_function` formats individual values; `.set_function`
 sees the set together. Keep any data you need from a callback before it
 returns, since its context expires then.
@@ -485,7 +1435,8 @@ reuse on another plot. See [complete_numeric.py](examples/complete_numeric.py).
 
 `TimeFormat.concise()` shares common date and zone information in an axis
 note. Set `show_context=False` to keep the necessary fields on the ticks.
-The default is invariant; a supported BCP 47 locale selects bundled ICU data.
+The default format is locale-invariant; a supported BCP 47 locale selects
+that locale's date and time conventions.
 
 ```python
 from datetime import date
@@ -506,6 +1457,20 @@ boundary ticks and the note respectively. Each accepts a mapping from
 Quarter and week steps use month and day formatting. `TimeTicks.elapsed`
 and `TimeTicks.function` accept the same format. A plain pattern string is
 shorthand for `TimeFormat.pattern(...)`; explicit tick labels are verbatim.
+
+`TimeTicks.calendar("minute", step=15, ambiguous="both", nonexistent="skip")`
+keeps both occurrences of a repeated local time and skips missing readings.
+For `ambiguous`, choose `"earlier"` or `"later"` to select one occurrence
+before clipping, or `"error"` to reject ambiguity. For `nonexistent`,
+`"next_valid"` moves to the first valid time on the same date and `"error"`
+rejects a gap. Seconds, minutes and hours default to `"skip"`; day and
+larger units default to `"next_valid"`. Both omit a wholly skipped date.
+`TimeFormat.concise()` shows each repeated reading's actual UTC offset.
+
+Weekly ticks align to the Monday of the opening week. Set `week_anchor`
+to a `datetime.date` or `data.Date` to choose a weekday and a fixed starting week. For
+example, `TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))`
+keeps the same alternating Sundays when the window changes.
 
 ## Move a legend into the grid
 
@@ -550,7 +1515,8 @@ no data plot and stays independent of any shared legend.
 ### Colorbars
 
 For a colorbar, give the scale its own domain or pass `domain=` to
-`LegendGroup.colorbar`; an automatic scale without data validates and applies
+`LegendGroup.colorbar` (accepting `ColorDomain` or a `(min, max)` tuple, as do
+`ContinuousColorScale` and `ComponentColorScale`); an automatic scale without data validates and applies
 the supplied domain without changing the original scale. An existing scale
 domain may be omitted or passed equal (checked without re-running callbacks),
 while a conflicting domain raises `DataError` directly. Values increase upwards
@@ -573,17 +1539,93 @@ anchor = PanelPath.root().panel("change")
 center = out.text_metrics(TextTarget.guide_number(0, 1), panel=anchor)
 ```
 
-`format=None` uses the native numeric defaults. A set formatter sees the
+`format=None` uses the default numeric formatting. A set formatter sees the
 complete tick set for each placement, with `context.owner.canvas_cell`
 identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
-formatter again.
+formatter again. Vertical colorbar numbers center on each tick's first-line
+visual center; horizontal colorbar labels share a common top-aligned first line
+below the bar. Colorbar ticks point outwards by default. Automatic layout
+can skip crowded labels. Text metrics and picking retain the source tick
+indices, so the visible indices can have gaps. Use `with_ticks(...)` to
+request fixed positions when you need a particular tick.
+
+Color keys use the field name and display unit. A `Labels` alias replaces
+the field name. Unnamed data and plain matrices contribute no placeholder
+title. To hide the heading and free its space, use `color_label(None)`.
+Use `color_label("")` to reserve one blank line instead.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+
+dose = NumericValues.measured([1., 2.], "Gy", name="Dose")
+heat = lp.heatmap(x=["A", "B"], y=["Day 1", "Day 1"], fill=dose)
+automatic = heat.render()                    # Dose (Gy)
+no_heading = heat.color_label(None).render()
+renamed = heat.color_label("Dose on day 1 (Gy)").render()
+```
+
+The same title applies to each component of a multi-component key. Pass
+`layout=TextLayout(alignment="start")` or `"end"` to change the default
+center alignment. For shared guides, use the same text, style and layout on
+every contributing plot. Numeric labels stay visible when the title is hidden.
+
+A single vertical heatmap bar matches the cell array by default. Use
+`heatmap_fraction` in `(0, 1]` to center a shorter bar, or `None` for the
+compact `minimum` and `preferred` lengths in label em. Required labels
+can increase the minimum. `thickness` is independent of other legend keys
+and defaults to one label em. Set `colorbar_tick_direction` to `"inward"`,
+`"outward"`, `"both"` or `None` (numbers only).
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.layout import RelativeSpacing
+from lichtung_plot.scales import ContinuousColorScale, Normalization
+
+theme = lp.Theme.publication()
+bar = theme.legend.gradient_lengths.copy_with(
+    heatmap_fraction=0.75, thickness=RelativeSpacing(1.2),
+)
+legend = theme.legend.copy_with(gradient_lengths=bar, colorbar_tick_direction="both")
+scale = ContinuousColorScale.sequential(normalization=Normalization.log(10.0))
+heat = lp.heatmap(grid=[[1., 10.], [25., 100.]]).size(640, 420)
+heat.theme(theme.copy_with(legend=legend))
+heat.continuous_color_scale(scale.with_ticks([1., 10., 100.]))
+out = heat.render()
+```
+
+Heatmaps and standalone bars adapt the default numeric labels to the bar length.
+Explicit formats, control points and custom normalization functions keep a stable
+set. Compact channel keys keep the endpoints and any interior center by default.
+`with_ticks(count=5)` requests five equally spaced data values including the
+ends; a single tick marks the midpoint. Explicit positions use the scale’s
+reference unit and must increase strictly within its domain. For bins, choose
+a subset of boundaries or keep all boundaries by default. Format values with
+`heat.color_label_format(...)`. A whole-set formatter receives the selected
+values and the full domain even when both endpoints are omitted.
+
+Numeric points use darker default gradients than cells. When a heatmap and a
+beeswarm share a colorbar, both use the point gradient. To use the same light
+end as a standalone heatmap, pass
+`gradient=lp.Theme.publication().color_scales.sequential` to
+`ContinuousColorScale.sequential(...)`. An explicit gradient on the scale
+overrides the theme. All contributors to a shared colorbar must agree on the
+final gradient and tick settings. For shorthand scale configuration,
+`categorical_color_scale(...)` accepts a `QualitativePalette` or
+`CategoricalColorMap` directly, and `continuous_color_scale(...)` and
+`PixelData.scalar(...)` accept a `SequentialGradient` directly
+(`DivergingGradient` still requires an explicit `center`). General color inputs
+accept `Color | OpaqueColor | str` (hex `#RRGGBB`/`#RRGGBBAA` or namespaced
+`css:`, `xkcd:` or `crayon:`), while opaque palette, map, stop and gradient
+roles accept `OpaqueColor | str` and reject translucent alpha.
 
 ### Swatches
 
 To choose three colors, use `QualitativePalette.named("tableau10").sample(3).colors`.
-Other names are `okabe_ito`, `seaborn:deep`, `seaborn:muted`, `seaborn:pastel`
-and `seaborn:colorblind`. Sampling a fixed palette requires enough entries
+Call `QualitativePalette.named_ids()` for the complete tuple of built-in names
+(`okabe_ito`, `tableau10`, `seaborn:deep`, `seaborn:muted`, `seaborn:pastel`
+and `seaborn:colorblind`). Sampling a fixed palette requires enough entries
 for all categories. `hls(n)` and `husl(n)` both default to `hue=0.0`,
 `saturation=0.7` and `lightness=0.55`.
 
@@ -672,12 +1714,35 @@ anchor = PanelPath.root().panel("key")
 treatment = out.text_metrics(TextTarget.guide_entry(0, 1), panel=anchor)
 ```
 
-Omit the first color or pass `None` to use the Canvas theme. A point
-inherits its marker outline; `fill()` inherits the bar outline, while
-`fill(color)` alone is a plain swatch. Set `outline=None` to disable a
+Omit the first color or pass `None` to use the Canvas theme. Built-in point
+shapes are the closed filled shapes `circle`, `square`, `diamond`,
+`triangle_up`, and `triangle_down`, the open stroke shapes `plus`, `cross`,
+and `asterisk`, and the closed hollow shapes `hollow_circle`, `hollow_square`,
+`hollow_triangle_up`, and `hollow_diamond`, accepted as strings or via the
+matching `PointShape.<name>()` constructors; `PointShape.path(...)` supplies a
+custom marker. Built-in shapes share equal-optical-weight outer extents aligned between
+filled and hollow twins: `circle`/`hollow_circle` use outer radius `1.00 * r`,
+`square`/`hollow_square` use outer half-side `0.90 * r`,
+`diamond`/`hollow_diamond` use outer axial half-extent `1.20 * r`, and
+`triangle_up`/`triangle_down`/`hollow_triangle_up` use outer circumradius
+`1.35 * r`. Open stroke and
+hollow markers draw with `fill="none"`, category-colored strokes of width
+`max(1.5, 0.30 * r)` CSS px (round caps for open strokes, inset mitered
+contours for hollow polygons), and omit the backdrop halo outline. The same
+names work for `plot.point_shape(...)`, `Element.point_shape(...)`,
+`LegendSymbol.point(...)` and `InteractionStyle`. A point inherits its marker outline; ordinary point
+keys use opaque paint rather than the theme's mark alpha, while an explicit
+`Color` alpha or fixed alpha is preserved and mapped alpha appears in alpha
+guide sections instead of the symbol key. `fill()` uses the theme bar body,
+while `fill(color)` alone is a plain swatch. Set `outline=None` to disable a
 stroke, or supply `lichtung_plot.theme.PointOutlineTheme` for a point and
 `lichtung_plot.theme.OutlineTheme` for a fill. Point radius is a positive
-integer in CSS pixels. Lines accept native dash patterns without gap paint.
+integer in CSS pixels. Lines accept `LinePattern` values or the built-in
+pattern names; gap paint is not supported. Line handles span twice the key
+width (2em by default), while point, fill, swatch, continuous-guide, image and
+callback-built keys use the key width. Key centers follow the first line's
+visual center, keeping multi-line labels aligned to the first line and row
+baselines consistent.
 
 For a custom drawing, `LegendSymbol.build(callback)` calls a no-argument
 function returning an `Element`. A single `LegendEntry` or bare `LegendSymbol`
@@ -688,7 +1753,11 @@ can also occupy a panel directly.
 Use `Legend.groups([...])` to stack independent `LegendGroup` sections in
 one panel in declaration order. Each section keeps its own orientation,
 title, labels and callbacks; shared callback objects and equal colorbar
-domains are still prepared separately for each section.
+domains are still evaluated separately for each section. Sections are
+separated by `theme.legend.spacing.section_gap` (default 1.5 legend-label em),
+independently of `title_gap`, which remains the gap between a section title and
+its body; adjust it with `copy_with(section_gap=RelativeSpacing(...))`.
+Omitting `section_gap` or passing `None` to `LegendSpacing(...)` uses 1.5 em.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
@@ -748,15 +1817,16 @@ only. Omit `domain` for an alpha interval.
 
 For each hit from `frame.hit_test(x, y)`, read `guide = hit.guide`. It is
 `None` for an element hit. Otherwise `hit.panel` identifies the destination
-panel, including for a moved legend. The read-only `guide.section` and
-`guide.index` are zero-based positions in the complete guide and its section.
-Use `guide.kind` to select the applicable fields:
+panel, including for a moved legend. Indices refer to the complete guide
+before hiding or clipping: `guide.section` is the zero-based section, and
+`guide.index` is the zero-based key ordinal in that section (or the source
+tick or bin for colorbars). Use `guide.kind` to select the applicable fields:
 
 | `guide.kind` | Fields |
 | --- | --- |
 | `"swatch"` | `color` is the original RGBA `Color`. |
-| `"symbol"` | `part` is the zero-based position in the flattened key, including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
-| `"image"`, `"custom"` | `part` is the zero-based position in the flattened key; `color` and `outline` are `None`. |
+| `"symbol"` | `part` is the zero-based paint order in the flattened key (back to front), including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
+| `"image"`, `"custom"` | `part` is the zero-based paint order in the flattened key (back to front); `color` and `outline` are `None`. |
 | `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
 | `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
 | `"axis_tick"` | `section` is `None`. Read `axis`, `is_minor`, `index`, `value`, `numeric_operand` or `category_key`. |
@@ -767,7 +1837,7 @@ describing which endpoints belong to the bin.
 ## Customize themes and measure text
 
 `with Theme.context(theme): ...` sets the default for new figures in that
-Python context. Each new figure captures it before calling user input converters.
+Python context. Each new figure captures the current theme when constructed.
 A new asyncio task inherits the context at task creation. `asyncio.to_thread`
 propagates the context when its coroutine runs. For a thread pool, use
 `copy_context().run` from `contextvars` when you need explicit propagation.
@@ -776,9 +1846,23 @@ with matching getters; either can be cleared using `None`. A child without an
 explicit theme inherits its parent's effective theme before considering its
 own default. Copying and publishing use the already captured configuration.
 
+`Theme.publication()`, `Theme.nature()`, `Theme.science()` and `Theme.chi()`
+return complete appearance presets; a preset selects appearance, not page
+width. `theme.for_reading(context)` returns a new theme with absolute sizes for
+text roles, pen widths, point radii and tick lengths in the `"paper"`,
+`"screen"`, `"presentation"` or `"poster"` reading contexts; other names
+raise `ValueError`. It keeps palette, typefaces, weights, patterns, visible frame
+sides and optional mark visibility unchanged. Contexts assign absolute sizes,
+so reapplying or switching never compounds them; later role edits take
+precedence, font-relative spacing follows its resized role while fixed pixel
+spacing stays fixed. Recipes record the reading context and subsequent edits.
+See [Portable Theme declarations](../../specs/03_THEME_SYSTEM.md#portable-theme-declarations).
+
 Theme values are immutable. Derive a leaf with `copy_with` and replace it
-in each parent. Omitted fields keep their values; `None` clears an optional
-field. For example, to add a legend frame and heatmap cell outlines:
+in each parent. Omitted fields keep their values and sources. Supplying
+a mark property, palette or gradient fixes it even when it matches the
+preset. `None` disables an optional field. For example, to add a legend
+frame and heatmap cell outlines:
 
 ```python
 from lichtung_plot import Color, Theme
@@ -798,6 +1882,64 @@ theme = base.copy_with(
     marks=base.marks.copy_with(cells=cells),
 )
 ```
+
+Ordinary, grouped and stacked bars in both orientations, histogram bins,
+waterfall bars and their automatic swatches omit outlines by default; add
+outlines via `theme.marks.fills.bodies.bar_body`, `histogram_bin` or
+`waterfall_bar` using `DataOutlineTheme.fixed(OutlineTheme(color=..., width=...))`
+from `lichtung_plot.theme`. Uncertainty marks keep their own strokes.
+
+#### Staged Waterfall (`waterfall`)
+
+`waterfall(...)` retains the legacy single-series cumulative signature
+`waterfall(data=None, *, category, delta, base)` and adds the staged mode
+`waterfall(data=None, *, category, value, measure, series=None, base=0.0)`:
+
+- `measure`: a sequence of `WaterfallMeasure = Literal["relative", "absolute", "total"]`
+  or a real data column validated strictly against those three spellings.
+- `value`: per-stage difference values (`total` rows may be `None`; `relative` and
+  `absolute` rows require finite values).
+- `series`: optional categorical grouping (also configurable via `.series(...)`) with
+  independent running balances and dodged sub-bands per stage.
+- `base`: scalar `float` (default `0.0`) or per-row numeric baseline column (also
+  configurable via `.base(...)`); every row in the same series must share one unique
+  finite baseline.
+- Display controls: `.connectors(bool)`, `.terminal_total(bool)` (defaults to `True`
+  for legacy delta mode, `False` for staged mode), and `.direction_cues(bool)`.
+- Data role & scientific result readback: `DataRole.CATEGORY`, `DataRole.VALUE`,
+  `DataRole.MEASURE` (`tuple[WaterfallMeasure, ...]`), optional `DataRole.SERIES` and
+  `DataRole.BASELINE` (never forging `DataRole.DELTA` in staged mode); `stat_result()`
+  reports `WaterfallField.CATEGORY`, `SERIES`, `MEASURE`, `VALUE`, `BASELINE`,
+  `START`, `END`, and `BALANCE` with exact per-series `SourceMembers`.
+
+`typography.annotations.panel_tag` is a separate text role from `panel_text`.
+When constructing `AnnotationTextRoles(...)`, omit `panel_tag` or pass `None`
+to initialize it from `panel_text`. Later edits keep the two roles independent.
+Explicit `plot.panel_tag(text, corner=...)` identifiers and automatic
+`Canvas.auto_panel_tags(PanelTagSequence.lower_alpha(...))` tags use
+`panel_tag`, so restyling ordinary corner notes does not restyle panel
+identifiers. Built-in presets use bold panel tags; `None` clears automatic tag
+rules.
+
+`TickTheme` owns tick `stroke`, positive integer `length`, and four independent
+directions: `x_major_direction`, `x_minor_direction`, `y_major_direction` and
+`y_minor_direction`. Each accepts `"outward"` (default), `"inward"` or
+`"both"`: outward extends away from the data area toward the labels, inward
+extends into the data area, and both splits the total tick length evenly across
+the spine centerline. Directions apply to standard primary and secondary x and
+y axes, including top/right and axis panels; labels stay outside the plot and
+ticks are not clipped to the data area. Floating axes keep their independent
+`tick_side` control. Fixed/exact tick positions stay unchanged (and keep their
+authored endpoints). Change one direction with
+`ticks.copy_with(x_major_direction="inward")`.
+
+`title_alignment(alignment)` and `subtitle_alignment(alignment)` choose
+`"start"`, `"center"` or `"end"`. A title or subtitle whose alignment is
+`"center"` (the built-in default) on an ordinary single plot or embedded Canvas
+child plot centers on the actual scientific plot area and clamps to stay
+complete within its post-inset span; long headings wrap. `"start"`/`"end"`,
+explicit text anchors or offsets, Canvas root headings, captions and complex
+compositions remain relative to the content span.
 
 ### Edit a formula or locate a run
 
@@ -907,11 +2049,51 @@ out = filled.render()
 data = out.encode("png", width=960)
 ```
 
-Recipes retain original selections, native configuration and named input
+Recipes retain original selections, plot configuration and named input
 requirements without serializing observation rows. `Recipe.read`,
-`Recipe.template`, `check` and `run` use the native grammar. Local CSV/TSV,
-JSON, NPY/NPZ and Parquet readers require no optional provider. Explicit memory
-inputs replace the corresponding default file source.
+`Recipe.template`, `check` and `run` use the same TOML recipe format. Local
+CSV/TSV, JSON, NPY/NPZ and Parquet readers require no optional provider.
+Explicit memory inputs replace the corresponding default file source.
+
+For CSV/TSV, `add_binding` and `set_binding_source` accept `schema` and
+per-column `null_values` dictionaries keyed by plain `str` or `int`. Use
+positions for headerless files and repeated headers. Build a table-backed
+recipe, then point its `"data"` binding at a small headerless CSV in a
+temporary directory so the example never touches files in the current
+directory:
+
+```python
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+
+frame = pd.DataFrame({"time": [0, 1], "depth": [10., 12.]})
+recipe = lp.scatter(frame, x=lp.col["time"], y=lp.col["depth"]).get_recipe()
+assert [binding.name for binding in recipe.bindings()] == ["data"]
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "readings.csv"
+    path.write_text("0,10\n1,NA\n2,14\n", encoding="utf-8")
+    recipe.set_binding_source(
+        "data", path, has_header=False,
+        schema={0: "u16", -1: "f64"}, null_values={-1: ["NA"]},
+        key_map={"time": {"index": 0}, "depth": {"index": -1}},
+    )
+    recipe.check()
+    built = recipe.build()
+    assert list(built.data(DataRole.Y)) == [10., None, 14.]
+    built.svg(Path(tmp) / "readings.svg")
+```
+
+Positions start at zero and count back from the current width when negative.
+`"0"` selects a unique original header named `0`. Names and positions can
+mix, but each dictionary must address a physical column at most once.
+Boolean keys and subclasses of `str` or `int` are rejected. A list of
+strings in `null_values` applies to every column. File options refer to
+the original columns before `key_map`. Use `recipe.check()` to validate
+the selected values against the declared types.
 
 To apply appearance alone, use `target.apply_style(Recipe.read(path).style())`.
 This also works for `facet_series` and portable `facet_map` draws. Function
@@ -949,8 +2131,141 @@ requested result domain's shape, group and statistic, including histogram
 
 Set `page = output.publication_page()` to inspect the drawing operations.
 `page.accessibility()` reads the same report. For each `index, item` in
-`enumerate(page.items)`, `page.item_node(index)` returns the owning node
-index or `None` for operations without a semantic owner.
+`enumerate(page.items)`, `page.item_node(index)` returns the matching node
+index or `None` when an operation has no corresponding accessibility node.
+
+`output.publication_report(spec, *, cancel=None)` checks a frozen output at a target width
+without repeating layout or scientific callbacks. A
+`PublicationSpec` is independent of theme and reading context:
+`PublicationSpec.nature(1)` and `nature(2)` select 89 mm and 183 mm widths with
+a 170 mm maximum height; `science(1)`, `science(2)` and `science(3)` select
+57, 121 and 184 mm respectively. `chi(1)` and `chi(2)` select ACM CHI `sigconf`
+widths 3.42 in (86.868 mm) and 7 in (177.8 mm);
+`custom(width_mm)` accepts a finite positive, representable width. Read `preset`,
+`columns` (`None` for custom), `width_mm`, `width_in` and `max_height_mm`; use
+`spec.width_mm` with `.size(width, height, unit="mm")` to lay out directly at
+final size. Invalid column counts or widths raise `DataError`. `PublicationSpec`,
+`PublicationReport`, `PublicationFinding`, `PublicationCoverage` and
+`PublicationSite` are exported from `lichtung_plot.output`.
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.output import PublicationSpec
+
+spec = PublicationSpec.science(2)
+output = scatter(x=[0, 1], y=[2, 4]).size(spec.width_mm, 70, unit="mm").render()
+report = output.publication_report(spec)
+print(report.spec.preset, report.spec.width_mm, report.final_height_mm, report.scale)
+print(report.sample_width_px, report.sample_height_px, report.max_pixel_contrast)
+print(report.ordinary_text_min_pt, report.min_marker_pt, report.min_raster_dpi)
+for finding in report.findings:
+    print(finding.severity, finding.check, finding.message)
+```
+
+Nature main figures and CHI start with `dpi=450.0`, Science and custom
+widths with `dpi=300.0`. All start with `raster_width_px=None`,
+`transparent=False`, `matte=None`. Use `spec.copy_with(...)` to change
+these read-only properties. Either a positive finite `dpi` or an integer
+`raster_width_px` from 1 through 4294967295 replaces the sampling choice.
+Giving both non-`None` values raises `DataError`. Omitting both preserves the
+choice. `None` clears the corresponding mode when active; use
+`spec.copy_with(dpi=None, raster_width_px=None)` to disable sampling in
+either mode. `transparent=True` removes native paper before sampling; `matte`
+accepts `style.OpaqueColor` or a fully opaque `Color` and reads back as an
+`OpaqueColor`. Use `matte=None` to clear it.
+
+DPI applies to the final physical width. The report rounds both axes to the
+nearest pixel, with ties up; a fixed pixel width rounds the proportional
+height up. For a final 89 × 57 mm figure, Nature defaults to 1577 × 1010 pixels.
+`spec.copy_with(dpi=300)` or `PublicationSpec.custom(89)` gives 1051 × 673 and
+`raster_width_px=1051` gives 1051 × 674. Sampling is subject to the same
+limits as `pixels` and shares the report's `cancel` token.
+
+`report.sample_width_px` and `report.sample_height_px` give the actual grid.
+`report.non_opaque_pixel_count` counts all pixels still needing a backdrop.
+If this count is zero, `report.max_pixel_contrast` is the luminance contrast
+ratio between the darkest and lightest pixels. A value below 3:1 gives a
+`mark_contrast` advisory. A higher value gives no assurance of local contrast.
+If any pixel needs a backdrop, the ratio is `None` and the report gives a
+limitation. When sampling is disabled, all four properties are `None`.
+
+Use `report.local_coverage(check)` with `"text_contrast"`, `"mark_contrast"`,
+`"mark_visibility"`, `"color_scale"`, `"color_separation"` or `"guide_match"`
+for occurrence/scope counts (`measured`, `unknown`, `disabled`, `invisible`),
+the `partial` subset of measured entries, and `attempted_sites`,
+`measured_sites` and `weak_sites`; only `"source_values"` returns `None`.
+For pixel checks (`"text_contrast"`, `"mark_contrast"`, `"mark_visibility"`),
+these are local observations of finished pixels, including outlines or
+interiors where supported; unsampled or unattributed regions remain
+unchecked. Turning off sampling still allows static clipping, overpaint and
+color-scale findings. The 4.5:1 text and 3:1 mark screens are review
+thresholds, not certification.
+
+For a local finding, `finding.site` is a `PublicationSite` with `item`,
+`position_css_px`, and the optional accessibility `owner`, `panel`
+(a `PanelPath`), `role`, `layer` and `placement`. `reason` identifies the
+condition; `affected` and `checked` count occurrences in that owner group.
+
+`report.local_coverage("color_scale")`, `report.local_coverage("color_separation")`
+and `report.local_coverage("guide_match")` count static color mapping scopes
+with measured evidence (and `partial` when bounded sampling applies) or unknown
+coverage, even if sampling is off. `color_scale` checks periodic seams and exact
+adjacent bin colors. `color_separation` evaluates normal, CVD and grayscale OKLab
+separation for categorical, binned, diverging and component scopes over the
+effective viewing backdrop, honoring bound auxiliary cues and reporting
+`unknown_backdrop` when `transparent=True` has no `matte`. `guide_match`
+compares composited mark and bound guide key colors in OKLab, reporting
+`mark_guide_appearance_mismatch` for visible shifts and
+`independent_alpha_ambiguity` when an independent data-mapped opacity channel is
+bound. Static color findings use `finding.scale_scope` for the panel, layer,
+channel, nearest placement and figure owner where known, and have no pixel sites.
+The representative position may describe clipped or unresolved geometry
+rather than a sampled pixel. Whole-page bounds and unrelated findings have
+no local site.
+
+The report evaluates the frozen page scaled proportionally to the target width
+without changing it. It exposes `spec`, `source_width_mm`, `source_height_mm`,
+`final_height_mm`, `scale`, text bounds (`min_text_pt`, `max_text_pt`,
+`ordinary_text_min_pt`, `ordinary_text_max_pt`, `panel_tag_min_pt`,
+`panel_tag_max_pt`) with counts (`text_run_count`, `panel_tag_count`,
+`math_run_count`), stroke bounds (`min_stroke_pt`, `max_stroke_pt`) and
+`stroke_count`, marker bounds (`min_marker_pt`, `max_marker_pt`) and
+`marker_count`, `min_raster_dpi`, `max_raster_dpi`, `raster_image_count`,
+`external_svg_count`, and font counts (`font_count`, `embeddable_font_count`,
+`subsettable_font_count`). Marker size is the larger of the width and height
+of the marker shape before adding an outline. A shadow or a separate outline
+does not add to the marker count. Each fixed image contributes the lower of its
+horizontal and vertical DPI to the reported range. An advisory gives the number of
+images whose resolution depends on the export DPI. The report accounts for
+nested transforms and clipping. It flags measurements that may be incomplete
+because of non-uniform scaling, partial clipping, math, unclassified paths,
+pattern tiles, unknown text roles or external SVGs. Findings have
+`severity` (`"warning"`, `"advisory"` or `"limitation"`), `check` (covering
+height, text size, panel tags, math, strokes, markers, raster resolution, font
+embedding, transforms, clipping, path classification, unknown roles, whole-page
+and local contrast, visibility, color scale, color separation, guide match and external SVGs), optional `measured` and `unit` (mm, pt, ppi,
+ratio or oklab), and `message`;
+`has_warnings` and `has_limitations` summarize them. Nature and
+Science apply preset heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
+8 pt bold lowercase tags, 0.25–1 pt strokes; Science: 5 pt minimum text, 10 pt
+bold uppercase tags, 0.5 pt minimum stroke, 6 pt markers and 300 PPI rasters);
+Nature advises checking photographs below 300 PPI where applicable and
+the main-figure export checklist from 300 to under 450 PPI.
+
+CHI asks for vector diagrams and sets a 300 PPI minimum for bitmap diagrams
+when vectors are impractical. The report cannot classify bitmap content.
+Below 300 PPI, one advisory explains this conditional minimum and the
+ACM TAPS recommendation of more than 300 PPI. At 300 PPI, only the TAPS
+advice remains. Above 300 PPI there is no resolution finding. The library
+chooses 450 DPI for CHI sampling.
+
+`min_raster_dpi` depends only on fixed images at final placement and remains
+available without sampling. Fixed raster findings use `unit="ppi"`.
+Threshold comparisons allow for floating-point roundoff in placement;
+`measured`, `min_raster_dpi` and `max_raster_dpi` retain the original values.
+Custom widths impose no publisher thresholds. Absent measurements
+and zero measured mark counts indicate missing evidence. Findings assist
+human review and do not certify publisher, typographic or font-licence compliance.
 
 To carry that description into a publication, use the same frozen output:
 
@@ -1054,7 +2369,7 @@ A frozen page can be published again but has no editable layout.
 
 ### Include PiCTeX pictures in LaTeX
 
-Use a native drawing with black ink on white paper. Load `pictexwd` in
+Use a `Drawing` with black ink on white paper. Load `pictexwd` in
 the LaTeX preamble and include the result with `\input{plates.tex}`.
 Each occurrence keeps its own size. The first picture below is one inch
 wide and the second is two inches wide.
@@ -1139,7 +2454,8 @@ Pages([out, evening]).tiff("readings.tif", dpi=300, compression="lzw")
 
 JPEG needs an opaque canvas. If your image has transparent edges, pass
 `matte=Color(255, 255, 255)` with `Color` from `lichtung_plot` to print
-them on white. WebP and TIFF preserve transparency. A lossless WebP takes
+them on white. WebP and TIFF preserve transparency by default. Pass
+`matte` to apply a background to every frame or page. A lossless WebP takes
 no quality setting. TIFF compression changes the file size without changing
 the samples.
 
@@ -1164,12 +2480,39 @@ assert (first.duration_ns, second.duration_ns) == (200_000_000, 350_000_000)
 frames = Frames([first, second])
 ```
 
+For physical axes, set a common target such as `y_target_unit("cm")` or
+`y_target_unit(UnitTarget.automatic())` on the plots. With shared domains,
+automatic selection uses observations from all configured frames. Each
+axis that needs an equivalency must explicitly select it on its own plot.
+`series.domains("per_frame")` allows each figure to select its own unit.
+Inspect the effective units on the rendered layout nodes. A `TimedOutput`
+keeps the units and projection of that particular render.
+
 Each pair gives a figure and a positive display time. You can also append
 an existing `ConfiguredFrame` or `TimedOutput` without passing another duration.
-For example, `Frames([first]).push(second)` builds a new two-frame sequence.
-Integers and floats denote seconds; floats round to nanoseconds. Use `Duration` for an exact
-integer number of nanoseconds. A time that rounds to zero fails. Here the
+For example, `Frames([first]).push(second)` adds the second frame in place
+and returns the same sequence. Integers and floats denote seconds; floats
+round to nanoseconds. Use `Duration` for an exact integer number of
+nanoseconds. A time that rounds to zero fails. Here the
 picture cuts directly to February at 0.2 s and stays there for 0.35 s.
+
+For exact rational seconds, pass `fractions.Fraction` to either `Frames`
+or `TimedOutput`. Configured and frozen frames both expose the exact
+`duration_fraction` and a floating-point `duration`. Reading `duration_ns`
+raises `DataError` if the hold includes a fractional nanosecond.
+
+```python
+from fractions import Fraction
+
+clip = Frames([(jan, Fraction(1, 30)), (feb, Fraction(1, 30))])
+assert clip.render()[0].duration_fraction == Fraction(1, 30)
+clip.apng("clip.apng")
+clip.mp4("clip.mp4", fps=Fraction(30000, 1001))
+```
+
+Use `Fraction(1, 30)` directly. The float `1 / 30` rounds to a hold that
+APNG cannot represent. In TOML the corresponding settings are
+`duration = "1/30s"` and `fps = "30000/1001"` for video.
 
 `Frames` captures each configuration at insertion. The defaults,
 `.domains("shared")` and `.layout("fixed")`, pool corresponding automatic
@@ -1241,7 +2584,9 @@ opaque format encounters transparency, supply an opaque `matte` such as
 
 Without `fps`, WebM and MKV require whole milliseconds; MP4 and MOV choose
 a time scale for the supplied durations. Setting `fps` samples the timeline
-at a fixed rate. At 20 fps the example yields four January frames and seven
+at an integer or `Fraction` rate. MP4 and MOV keep the exact cadence;
+WebM and MKV round absolute sample boundaries to milliseconds. At 20 fps
+the example yields four January frames and seven
 February frames. A shorter hold can fall between sample times. Set repeat
 behavior in the video player; a video file export rejects `loop_count`.
 
@@ -1307,7 +2652,10 @@ Both formats start at source size and keep transparency. Use
 opaque pixels; the example fills any transparent areas with white.
 JP2 saves one image losslessly by default. A finite `ratio` above 1
 requests lossy compression, which can affect opacity too. JP2 rejects
-`quality` and `dpi`. If you pass `lossless=False`, supply `ratio` too.
+`quality`. If you pass `lossless=False`, supply `ratio` too. Use
+`out.encode("jp2", dpi=300)` to sample at 300 DPI and record the capture
+and display resolution. A density that cannot round-trip through the JP2
+fields raises `DataError`. Width, height and scale omit physical density.
 
 AVIF defaults to `quality=75` (0–100), `speed=6` (0–10), `full_range=True` and
 `chroma="420"`. Choose `"444"` for fine colored lines, `"422"` for half
@@ -1412,7 +2760,7 @@ no script or interactive controls. Use `out.encode("html")` for bytes or
 ### Hand a figure to a designer
 
 To let someone hide an annotation in a layer editor, keep the original
-drawing and ask for native PSD layers. Here the blue background and the
+drawing and export PSD layers. Here the blue background and the
 red highlight can be switched on and off separately.
 
 ```python
@@ -1511,6 +2859,13 @@ and text that can be mapped back to Unicode. If a label cannot be
 embedded faithfully, the error identifies the page and text. The default
 `text="outline"` draws the labels as paths and keeps the bookmarks usable.
 
+Embedded labels retain the original characters of ligatures, combining
+marks and assembled mathematical delimiters. For a variable TrueType or
+CFF2 font, the selected weight is frozen in a static subset. A variable
+font must provide usable instance data and permit subsetting. A reader's
+selection of mixed right-to-left and left-to-right text can vary; check
+the order of signs, digits and units when copying a technical label.
+
 ### Position content on a finished figure
 
 When adding a `composition.Placement`, distinguish **where it goes** from
@@ -1519,7 +2874,10 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - `layout.PlacePoint.axes(rect.x(0.5), 20)` combines a rectangle coordinate
   with a fixed CSS-pixel coordinate. Apply `.offset(dx, dy)` after positioning.
 - `PlacePoint.project((x, y), panel=path)` places the target on the frozen
-  base's scientific axes. Choose a secondary axis with, for example,
+  base's scientific axes. Either coordinate may be a `Quantity`. For example,
+  `PlacePoint.project((Quantity(10, "mm"), 5.))` places x at 1 on a cm axis.
+  `projected_units` returns the two source units alongside the raw coordinates
+  in `projected_target`. Choose a secondary axis with, for example,
   `x_axis=AxisRef.secondary("top", 0)`. Use typed dates, aware instants or
   durations. For Boolean, numeric or tuple category keys use
   `DataCoordinate.key(...)`; for positioned series use `key_series` or
@@ -1527,5 +2885,8 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - For content that needs a scientific projection, use
   `Placement(..., projection_from=path)` to borrow from the first base or
   `projection_from=(output, path)` to borrow from another frozen figure.
+  New measurements convert to the supplier's frozen units. Bare columns
+  require explicit source defaults on physical axes. Each projected quantity
+  or new layer can use the equivalency selected on its own frozen axis.
   The placement's `x_axis` and `y_axis` select the content axes independently
   of the projected target. Fixed images and text do not take a projection.

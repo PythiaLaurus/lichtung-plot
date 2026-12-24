@@ -2,7 +2,8 @@
 use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use super::{
-    parts::Parts, Axis, AxisInput, AxisOptions, AxisRef, AxisSide, AxisSource, PanelPath, Ticks,
+    parts::Parts, Axis, AxisInput, AxisOptions, AxisOrigin, AxisRef, AxisSide, AxisSource,
+    PanelPath, Ticks,
 };
 use crate::{
     builder::recipe::{encode_labels, non_grid_labels_schema, overrides, read_labels},
@@ -139,6 +140,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::custom("values_type", false, |_| {
         grammar::choices(&["numeric", "category", "keys", "date", "instant", "duration"])
     }),
+    grammar::optional::<crate::data::CfTimeReference>("values_cf_time"),
     grammar::custom("values_duration_unit", false, |_| {
         grammar::choices(plot_input::DURATION_UNITS)
     }),
@@ -153,9 +155,10 @@ pub(crate) fn axis_schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::with(shape, serde_json::json!({
             "dependentRequired":{
                 "values":["side"], "values_type":["values"], "binding":["values"],
-                "values_duration_unit":["values_type"], "categories":["values_type"]
+                "values_cf_time":["values_type"], "values_duration_unit":["values_type"], "categories":["values_type"]
             },
             "dependentSchemas":{
+                "values_cf_time":{"properties":{"values_type":{"const":"instant"}}},
                 "values_duration_unit":{"properties":{"values_type":{"const":"duration"}}},
                 "categories":{"properties":{"values_type":{"enum":["keys","category"]}}},
                 "source":{"properties":{"options":{"propertyNames":{"enum":["visible","label"]}}}}
@@ -355,7 +358,7 @@ impl CategorySettings {
 
 enum Origin {
     Window(AxisSide),
-    Data(AxisSide, BindingRequirement, String, DurationUnit),
+    Data(AxisSide, Box<BindingRequirement>, String, DurationUnit),
     Panel(PanelPath, AxisRef),
 }
 
@@ -401,12 +404,17 @@ impl Blueprint {
         let parts = Parts::read(fields)?;
         let kind = field::<String>(fields, "values_type", Some("numeric".into()))?;
         if !fields.contains_key("values")
-            && ["binding", "values_type", "values_duration_unit"]
-                .iter()
-                .any(|key| fields.contains_key(key))
+            && [
+                "binding",
+                "values_type",
+                "values_duration_unit",
+                "values_cf_time",
+            ]
+            .iter()
+            .any(|key| fields.contains_key(key))
         {
             return Err(invalid(
-                "axis binding, type and duration unit require values",
+                "axis binding, type and temporal metadata require values",
             ));
         }
         let origin = if let Some(source) = fields.get("source") {
@@ -427,7 +435,12 @@ impl Blueprint {
                     plot_input::axis_binding_type(&kind, true)?
                 };
                 let unit = plot_input::read_duration_unit(fields, "values_duration_unit", &kind)?;
-                Origin::Data(side, group.required("values", ty)?, kind.clone(), unit)
+                Origin::Data(
+                    side,
+                    Box::new(group.required("values", ty)?),
+                    kind.clone(),
+                    unit,
+                )
             } else {
                 if options.get_axis_limits().is_none() {
                     return Err(invalid(
@@ -477,11 +490,13 @@ impl Blueprint {
         self.formulas.resolve(resolver)?;
         let mut axis = match self.origin {
             Origin::Panel(path, axis) => Axis::from_panel(path, axis),
-            Origin::Window(side) => self
-                .options
-                .get_axis_limits()
-                .expect("window declaration")
-                .into_axis(side)?,
+            Origin::Window(side) => Axis {
+                side,
+                parts: self.parts,
+                options: crate::data::source::source_arc(AxisOptions::new())?,
+                origin: AxisOrigin::Window,
+                identity: crate::data::InstanceId::new(),
+            },
             Origin::Data(side, role, kind, unit) => {
                 let values = if kind == "keys" {
                     match role.key_category(resolver)?.key_values() {

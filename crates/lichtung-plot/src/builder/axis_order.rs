@@ -23,6 +23,24 @@ pub(crate) enum AxisOrder {
 }
 
 impl AxisOrder {
+    fn transpose(&mut self) {
+        *self = match self {
+            Self::Direct => Self::Transposed,
+            Self::Transposed => Self::Direct,
+        };
+    }
+
+    /// Strip factories can exchange the axes of an XY or univariate
+    /// producer. A continuous grouping axis still owns a family-specific
+    /// orientation and is not an XY producer.
+    pub(crate) fn supports_transposition(kind: PlotKind) -> bool {
+        use crate::kind::Capability;
+        kind != PlotKind::Marginal
+            && !Capability::NativeScale.admits(kind)
+            && Capability::NumericX.admits(kind)
+            && Capability::NumericY.admits(kind)
+    }
+
     /// The permutation is its own inverse (also maps physical windows back to a reducer).
     pub(crate) fn pair<T>(self, [a, b]: [T; 2]) -> [T; 2] {
         match self {
@@ -115,9 +133,10 @@ impl PlotDescription {
         } else {
             plot_axis_domain_kinds(self)
         };
-        if !kinds
-            .iter()
-            .all(|kind| matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any))
+        if !AxisOrder::supports_transposition(self.kind())
+            || !kinds
+                .iter()
+                .all(|kind| matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any))
             || !self.coordinates_spec().is_cartesian()
             || !self.secondary_axes_spec().is_empty()
             || !self.floating_axes_spec().is_empty()
@@ -133,10 +152,7 @@ impl PlotDescription {
     fn transpose_primary(&mut self) -> Result<()> {
         self.validate_transposition()?;
         let p = self.payload_mut();
-        p.axis_order = match p.axis_order {
-            AxisOrder::Direct => AxisOrder::Transposed,
-            AxisOrder::Transposed => AxisOrder::Direct,
-        };
+        p.axis_order.transpose();
         if let Aspect::Ratio(ratio) = p.aspect {
             p.aspect = Aspect::ratio(ratio.recip())?;
         }
@@ -176,6 +192,10 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
     };
     use std::mem::swap;
     check_clip(Some(&layer.clip))?;
+    layer.axis_order.transpose();
+    layer.coordinate_refs.clip.swap(0, 1);
+    layer.coordinate_refs.clip_relations.swap(0, 1);
+    layer.coordinate_refs.relations.swap(0, 1);
     check_transform(layer.transform.as_ref())?;
     for (x, y) in [(R::X, R::Y), (R::X0, R::Y0), (R::X1, R::Y1)] {
         let revisions = &mut layer.binding_revisions;
@@ -193,6 +213,9 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
     swap(&mut layer.x1, &mut layer.y1);
     for element in &mut layer.elements {
         check_clip(element.clip.as_ref())?;
+        if let Some(units) = &mut element.references {
+            units.transpose();
+        }
         if let Some(((x, y), transform)) = &mut element.at {
             check_transform(Some(transform))?;
             swap(x, y);
@@ -201,14 +224,14 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
         // Rebuild that blend from the exchanged geometry, never a custom one.
         if let ElementKind::Guide { guide } = &mut element.kind {
             if element.transform.as_ref() == Some(&guide.default_transform()) {
-                guide.transpose_axes();
+                guide.transpose_axes()?;
                 element.transform = Some(guide.default_transform());
                 continue;
             }
         }
         check_transform(element.transform.as_ref())?;
         match &mut element.kind {
-            ElementKind::Point { x, y } | ElementKind::Line { x, y } => swap(x, y),
+            ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => swap(x, y),
             ElementKind::Bracket { spec } => {
                 if let Some(pair) = &mut spec.endpoints {
                     for position in pair {
@@ -229,7 +252,7 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
                 swap(x, y);
                 swap(width, height);
             }
-            ElementKind::Guide { guide } => guide.transpose_axes(),
+            ElementKind::Guide { guide } => guide.transpose_axes()?,
             ElementKind::Text { position, .. } => {
                 if let Some(Position::Coordinates(x, y)) = position.as_deref_mut().map(|p| &mut p.0)
                 {

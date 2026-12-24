@@ -8,6 +8,7 @@ from . import data as data
 from . import elements as elements
 from . import errors as errors
 from . import formatting as formatting
+from . import units as units
 from . import guides as guides
 from . import layout as layout
 from . import operation as operation
@@ -42,7 +43,9 @@ from ._owners import (
     boxplot,
     coefficient,
     density,
+    density_curve,
     dumbbell,
+    ecdf,
     facet_map,
     facet_series,
     forest,
@@ -51,6 +54,7 @@ from ._owners import (
     horizontal_bar,
     interaction,
     line,
+    stackplot,
     line_path,
     marginal,
     matrix,
@@ -61,6 +65,10 @@ from ._owners import (
     scatter,
     stacked_bar,
     stacked_horizontal_bar,
+    step,
+    stairs,
+    stem,
+    summary_line,
     table,
     trajectory,
     violin,
@@ -93,13 +101,16 @@ __all__ = [
     "compose",
     "data",
     "density",
+    "density_curve",
     "dumbbell",
+    "ecdf",
     "elements",
     "errors",
     "facet_map",
     "facet_series",
     "forest",
     "formatting",
+    "units",
     "guides",
     "heatmap",
     "histogram",
@@ -107,6 +118,7 @@ __all__ = [
     "interaction",
     "layout",
     "line",
+    "stackplot",
     "line_path",
     "marginal",
     "matrix",
@@ -122,7 +134,11 @@ __all__ = [
     "scatter",
     "stacked_bar",
     "stacked_horizontal_bar",
+    "stairs",
+    "stem",
+    "summary_line",
     "stats",
+    "step",
     "table",
     "style",
     "text",

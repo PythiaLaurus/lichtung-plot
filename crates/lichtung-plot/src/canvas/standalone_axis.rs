@@ -272,13 +272,15 @@ fn finish_measured_axis(
     })?;
     let bands = plan.requirements(round)?;
     let automatic_height = assigned.automatic_height();
-    let _ = round.request_axis_gutters(
-        &prepared.address,
-        &prepared.address,
-        bands,
-        automatic_height,
+    let _ = round.request_axis_panel_gutters(&prepared.address, bands, automatic_height, &plan)?;
+    let size = cell_size(
+        vertical,
+        assigned,
+        bounds,
+        prepared,
+        round.next_axis_gutters(&prepared.address),
+        scope,
     )?;
-    let size = cell_size(vertical, assigned, bounds, prepared, bands, scope)?;
     Ok(MeasuredLayout::new(size, plan))
 }
 
@@ -307,7 +309,7 @@ fn measure_axis(
         plot_id: None,
     };
     let owner_path = PanelPath::root();
-    let measured = axis.measure_standalone(
+    let measured = axis.measure(
         panel,
         prepared.intrinsic.range,
         &prepared.categories,

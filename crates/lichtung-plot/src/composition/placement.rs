@@ -1537,10 +1537,14 @@ impl Placement {
 
     /// Select the actual horizontal scientific axis of the frozen content provider.
     ///
+    /// Accepts [`crate::coordinates::AxisRef`] (e.g. `AxisRef::X`, `AxisRef::secondary(...)`)
+    /// or [`crate::coordinates::AxisSide`] (shorthand for `AxisRef::secondary(side, 0)`).
+    ///
     /// This is independent of [`PlacePoint::project`] axis selection. Accepts
     /// the primary `x` axis or a horizontal secondary axis; floating and
     /// vertical axes, non-scientific content, and responsive groups are rejected.
-    pub fn x_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
+    pub fn x_axis(mut self, axis: impl Into<crate::coordinates::AxisRef>) -> Result<Self> {
+        let axis = axis.into();
         Self::validate_content_axis(&self.source, &axis, true)?;
         self.content_axes.x = Some(axis);
         Ok(self)
@@ -1548,9 +1552,13 @@ impl Placement {
 
     /// Select the actual vertical scientific axis of the frozen content provider.
     ///
+    /// Accepts [`crate::coordinates::AxisRef`] (e.g. `AxisRef::Y`, `AxisRef::secondary(...)`)
+    /// or [`crate::coordinates::AxisSide`] (shorthand for `AxisRef::secondary(side, 0)`).
+    ///
     /// Accepts the primary `y` axis or a vertical secondary axis; floating and
     /// horizontal axes, non-scientific content, and responsive groups are rejected.
-    pub fn y_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
+    pub fn y_axis(mut self, axis: impl Into<crate::coordinates::AxisRef>) -> Result<Self> {
+        let axis = axis.into();
         Self::validate_content_axis(&self.source, &axis, false)?;
         self.content_axes.y = Some(axis);
         Ok(self)

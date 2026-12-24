@@ -8,6 +8,11 @@ including through development dependencies. Neither adapter depends on the other
 They own lookup, conversion, origin metadata and configuration forwarding, not
 another renderer, statistical model, runtime, network or asset provisioner.
 
+A measured binding delegates to the [scientific measurement contract](10_SCIENTIFIC_UNITS.md).
+Keep the original unit on its field when projecting or gathering rows. Rebinding
+checks actual unit metadata and keeps the physical references of authored
+settings. The target is independent of the replacement source.
+
 Both adapters re-export native roots and functional modules at their canonical
 relative paths, including descendants of `kind` and `stats`. Every native value
 retains its original definition, methods, bounds, errors and usage after only a
@@ -32,7 +37,8 @@ publication.
 
 ## Family Frontends And Ownership
 
-Each adapter adds 25 root family aliases of its actual
+Each adapter exports root aliases for all scientific families, `Table`,
+`MappedMarginal` and `MappedMatrix`. Each alias names its actual
 `PlotAdapter<'source, kind::Family>`. `Family::new(...)` and
 `Family::from_data(source, ...)` return the same exact-family frontend as standard
 `Result<Self, AdapterError>`. `new` snapshots direct inputs without installing an
@@ -116,24 +122,29 @@ from lengths or a similar upstream plotting signature.
 | Family | Arguments | Additional meaning/modes |
 | --- | --- | --- |
 | Scatter | x, y-or-ys | Actual numeric coordinates; explicit indexed modes. |
-| Histogram | samples | Native samples; geometry binds supplied bins and optional KDE/rug columns. |
-| Density | value | Native sample density. |
+| Histogram | samples | Native samples with optional numeric mass weights; geometry binds supplied bins and optional KDE/rug columns. |
+| Density | value (samples) or x, density (curve) | Native sample density with built-in kernel, bandwidth and adjustment readback, or supplied `(x, density)` curves without re-estimation. |
+| Ecdf | samples | Native empirical CDF with optional mass weights; `normalization`, `complementary`, `tail` and `stat` configure the denominator, endpoint convention and vertical statistic, with `get_tail`, `get_complementary`, `get_stat` and `get_normalization` readback. |
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
-| Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper) and independent PointLayer. |
+| Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper), independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
+| Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
+| SummaryLine | x, value | Native grouped repeated-observation summary series reusing `Stat::summary` with `statistic`, single- or multi-level `interval`, case or exact frequency `weights`, `sampling_units`, `omit_null`, `output_unit`, and `stat_result`/`stat_result_group` readback. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |
-| LinePath | x, y, group | Numeric x and original source-order paths. |
+| LinePath | x, y, group | Numeric x and original source-order paths; optional shared connection template between adjacent retained endpoints. |
+| Stairs | edges, values (or `indexed(values)`) | `n + 1` strictly monotonic numeric or exact temporal edges paired with `n` supplied heights, optional shared `Baseline`, `fill`, `close_chord`, and `Orientation`. |
+| Stem | position, value | Two-dimensional stem/lollipop plot accepting categorical, key, numeric, or temporal positions; `baseline` (`constant` or bound `values`, default true zero), `head` (`circle` or `none`), and `orientation` (`vertical` or `horizontal`) with readback. |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |
 | Coefficient | term, estimate | Point-only; with_intervals chooses supplied bounds. |
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |
 | Dumbbell | category, left, right, endpoints | Native DumbbellEndpoints policy. |
 | Heatmap | grid / selected columns | Rectangle; records(x, y, fill) explicitly binds categorical cell records. |
-| Bar | category, samples | Native raw-sample mean/default error-bar policy; explicit modes below. |
-| HorizontalBar | category, samples | Same sample/estimate distinctions and native sign/reference capabilities. |
+| Bar | category, samples | Native raw-sample summary statistic/default error-bar policy; explicit modes below, including `heights`, `spans`, matrix and extent controls. |
+| HorizontalBar | category, samples | Same sample/estimate distinctions, sample statistics and native sign/reference capabilities. |
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
 | StackedHorizontalBar | category, value, series | Same stack semantics and exact native family. |
 | Boxplot | category, value-or-values | Native samples and positioned-series expansion; explicit columns modes. |
-| Violin | category, value-or-values | Native sample/density policies and columns modes. |
+| Violin | category, value-or-values, or supplied `DensityProfiles` | Sampled KDE or supplied curves; sides (`both`/`left`/`right`/`split`), inner marks, `width`/`area`/`count` normalization, orientation, `Positioned` slots, and independent auxiliary domains. |
 | Raincloud | category, value-or-values | Samples/columns; geometry binds complete flat summary/density/point columns. |
 | Regression | x, y | Existing native OLS and RegressionBand policy. |
 | Marginal | x, y | Native composed views and restrictions. |
@@ -141,18 +152,268 @@ from lengths or a similar upstream plotting signature.
 | Beeswarm | category, value, color | Constructor-owned numeric color. |
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
 
+Both Rust adapters generate `heights`, `spans` and matching `_with_error_bars`/
+`_with_offsets` constructors (with `_from_data`), plus `heights_matrix`/
+`estimates_matrix` on `Bar` (`*_from_data` on Polars). Adapters forward
+`.bar_width(BarWidthInput)`, `.baseline(BaselineInput)`, `.bar_align(BarAlign)`,
+`.spacing_gap(GapInput)` and the `clear_*`/`get_*` readers on ordinary and
+stacked bar families. Binding forms take native `MarkWidth`/`Baseline`/
+`BarSpacing` values or an explicit `(WidthUnit, binding)`/`(GapUnit, binding)`
+pair resolved against the retained source; logical indices remain indices and do
+not masquerade as scalar widths. Matrix constructors retain `[category, series]`
+orientation and bind ordered series keys/columns. Both matrix axes preserve
+exact original keys and types (including exact integers, temporal values and
+explicit raw keys) through source capture, rebinding, recipes, results, legend,
+positioning and picking; series keys remain grouping keys rather than being
+unconditionally numericized. Each matrix axis rejects duplicate keys by exact
+raw-key equality with the axis and key in the diagnostic. Python `spacing`
+accepts comfort/compact, a native `BarSpacing`, or exactly one of `gap` (ratio),
+`data`, `duration` or `px`; it has no overlapping fraction/unit aliases.
+
+Ordinary Bar and HorizontalBar forward `position` and `get_position` through
+both adapters. Their dodge dimension is the actual Series role or its bound
+field name. A numeric dodge span is a source difference, a slot span is a
+relative width, and an elapsed span preserves the original temporal precision.
+Positioning does not change the original series key or observation membership.
+
 Bar/HorizontalBar `with_error_bar(category, samples, policy)` takes native
-`impl Into<ErrorBar>`. `estimates(category, estimate)` uses supplied values without
-generating intervals; `estimates_with_error_bars(category, estimate, lower, upper)`
-uses supplied endpoints. There is no post-construction input/error-bar replay
-setter. Histogram/Raincloud geometry constructors preserve native geometry order
-and preflight restrictions, including unsupported faceting and supplied Raincloud
+`impl Into<ErrorBar>`. Native samples and both vertical/horizontal `Plot`
+families accept `.statistic(Summary::{Mean,Median,Quantile(q),Sum})`
+(default Mean) and `.error_bar(ErrorBar)`; the `Plot` setters replace only
+their respective policy independently after construction.
+`get_statistic() -> Option<&Summary>` and
+`get_error_bar() -> Option<&ErrorBar>` read the configured policies without
+computing or invoking callbacks. ndarray/Polars adapters forward all four
+methods; Python `bar`/`horizontal_bar` samples mode accepts
+`statistic="mean"`, `"median"`, `"sum"`, or `("quantile", q)` with
+`0<=q<=1`, plus a built-in `ErrorBar` or callable, and exposes the same
+post-construction replacements and readback. Supplied estimates and intervals
+reject `statistic` and `error_bar` as sample-only and read both back as `None`.
+Recipe `input.samples` stores optional built-in `statistic`
+(`"mean"|"median"|"sum"` or `{quantile=...}`; omission defaults to mean) and
+built-in `error_bar` (omission defaults to the default confidence interval),
+including bootstrap units, resamples and seed. Process-local
+`Summary::function` and `ErrorBar::function` callbacks can be used and read
+back in-process but cannot be saved to a portable recipe; export fails at
+`input.samples.statistic` or `input.samples.error_bar`.
+`estimates(category, estimate)` uses supplied values without generating
+intervals; `estimates_with_error_bars(category, estimate, lower, upper)`
+requires endpoints that enclose the estimate. For independent supplied positions
+use `estimates_with_intervals(category, estimate, lower, upper)` or
+`estimates_with_intervals_from_data(source, category, estimate, lower, upper)`.
+The endpoints must be ordered and can both lie on the same side of the estimate.
+Python selects this mode with `estimate=..., interval=(lower, upper)`. The
+`lower=..., upper=...` pair selects enclosing error bars and cannot be mixed with
+`interval`. Custom sample summary and interval callbacks read original facet
+keys through `SampleView::dimension`, including during bootstrap. Row facets use
+`FacetRow`; column and wrapped facets use `FacetColumn` (Python
+`GroupDimension.FACET_ROW` / `GroupDimension.FACET_COLUMN`).
+Histogram/Raincloud geometry constructors preserve native geometry order and
+preflight restrictions, including unsupported faceting and supplied Raincloud
 series/significance combinations.
+
+Histogram also forwards `kde_overlay`: Python `histogram(...,
+kde_overlay="match_area")` or `"expected_bin_mass"`, `.kde_overlay(mode)`
+and `.get_kde_overlay()`; both Rust adapters expose
+`.kde_overlay(KdeOverlay)`, `.clear_kde_overlay()` and `.get_kde_overlay()`.
+Sample histograms fit their internal KDE for an implicit overlay; supplied
+geometry supplies its KDE and is never re-estimated. Read the scientific
+result's `kde_overlay`, `kde_scale` and `kde_raw` (Python properties; Rust
+methods). With an overlay, result geometry contains the displayed curve and is
+rejected as a direct supplied geometry; rebuild a raw supplied geometry from its
+bins and `kde_raw` columns before applying a rule again. Full recipes retain
+`histogram_kde_overlay`.
+
+`Histogram` also forwards `element`: Python `histogram(..., element="bars")`
+(or `"step"`, `"frequency_polygon"`), `.element(value)` and `.get_element()`;
+both Rust adapters expose `.element(HistogramElement)` and `.get_element()`.
+Both full and style recipes retain `histogram_element` without changing
+statistical bindings or bin membership.
+
+`interval_selection` and `get_interval_selection` retain the native rule.
+Both Rust adapters expose `interval_selection_mask` on eligible families. It
+binds one Boolean column from the retained source or a direct vector, including
+the original validity. Python uses `interval_selection(mask=...)` and reads the
+same binding through `get_interval_selection().mask`. Full recipes capture
+`plot.interval_selection` with one of `every` (optional `start`), `slice`
+(start, exclusive stop, stride), `indices`, `source_rows`, `cells`, `mask`,
+`center` or `intersects`. `mask` uses a Boolean data reference in the original
+row domain and follows replacement data. Cell keys are ordered component
+arrays. For `center` and `intersects`, `reference_unit` preserves the original
+physical range across a change of the measured source unit. Convert that range
+into the current input unit before applying the estimate transformation.
+`by="series"` is positional only. `domain` is `full` or `drawn`.
+Style application leaves the selection and data binding in place.
 
 Native closed inputs remain directly available through root Plot. Adapter Line
 binds `.band(lower, upper)?`; native Line still takes `.band(Bounds)`. There is no
 `band_bounds` compatibility method. Regression's same-name setter remains its
 different native RegressionBand policy.
+
+### Grouping at measured positions
+
+`Bar`, `HorizontalBar`, both stacked bars, `Boxplot`, `Violin`, `Raincloud`,
+`Beeswarm`, `PointInterval` and `Dumbbell` accept `impl Into<AxisValues>` for
+`category`. The adapters use `AxisInput`. The data role retains the bound
+type and source. A wide selector repeats its positions by source row,
+while a captured record vector is already aligned to the expanded records.
+Column-name grouping generates categories.
+
+`native_scale(bool)` controls placement. The default is false. Python's
+constructor keyword and setter change the same declaration; `get_native_scale()`
+reads it even for string data. With the flag off, the ordinary category order
+applies. With it on, numeric values, dates, instants and durations train a
+continuous axis. String and raw category keys keep their categorical semantics.
+Use axis reversal for a continuous axis; reject explicit category reordering.
+Groups compare original positions before display conversion, with signed zeros
+equal and instants compared in UTC. Retain the first representative and the
+original observation values. Group and series keys remain discrete for paint,
+comparisons and supplemental points.
+
+Relative widths use the smallest positive spacing of distinct anchors across
+the declaration's facets, independent of the visible window. On a log axis
+take spacing and relative offsets in transformed coordinates. A singleton
+uses one scale unit, one calendar day, 24 hours for an instant, or one declared
+duration unit (one second when unspecified). Subtract integer timestamps
+before projecting. A fractional day or nanosecond at the edge of a mark is
+geometry; only in-window integer temporal coordinates are eligible as ticks.
+The mark offset applies only to the owning family. Independent coordinates,
+axis ticks and inverse projection use the actual axis. Each mark's two
+edges refer to its own group even at or beyond a full slot width.
+Picking an individual point, endpoint or supplied bar retains its typed
+position before any dodge or jitter. Use the point columns of supplied
+raincloud geometry for strip points. An aggregate does not stand in for
+an individual observation.
+
+Recipes persist `native_scale`. A position column uses `category_type`
+(`category` when omitted, `numeric`, `date`, `instant` or `duration`), with
+`category_cf_time` and `category_duration_unit` following the corresponding
+axis binding rules. This also applies to each supplied raincloud domain and
+the category of a supplemental bar point layer. An entire raincloud result
+binding records the summary position type for measured and temporal axes;
+the replacement result must match that type.
+
+### Scatter positions
+
+Core, ndarray and Polars scatter declarations accept `position(Position)`
+or an ordered `Positions` sequence. Python uses `plots.Position`. An
+absent declaration leaves observations at their measured coordinates.
+`position(None)` restores that default; `get_position()` reads the
+declaration. `identity()` is an explicit step with no displacement.
+
+`jitter()` uses the original source ID, falling back to the original
+aligned input slot. The two logical axes use separate deterministic
+streams. For a zero seed on x, take the high 53 bits of SplitMix64 of
+the identity and divide by 2^53, as for jittered raw observations. A
+half-amplitude `a` produces `(2u - 1) * a` with `0 <= u < 1`. The default
+seed is zero. With neither axis specified the x half-amplitude is 0.2
+slots; specifying an axis leaves an omitted axis unchanged. `width`
+sets a slot fraction along x. `nudge()` adds signed offsets and requires
+at least one axis. All magnitudes are finite; jitter widths are nonnegative.
+
+A numeric offset is a difference in the observation's source unit.
+`PositionOffset` distinguishes data, elapsed duration, relative slot
+and CSS px offsets. A temporal axis accepts elapsed differences, slots
+or CSS px. Use the closest distinct spacing among complete coordinate
+pairs across the declaration, before clipping, with the same scale and
+singleton rules as measured groups. Apply scientific steps in `then`
+order, in scale space for slots and in physical space for differences.
+Adjust the projected point in CSS px (right and down positive). Point
+and attached label share the displayed anchor. When screen offsets can
+move labels across a window edge, determine label eligibility and admit
+the visible text at projection. The unadjusted typed
+position and original members remain available to picking. Axis ticks,
+independent layers and public forward and inverse projections retain
+the axis coordinate frame.
+
+`dodge()` partitions one full span by observed `(group, hue)` keys.
+Scatter accepts `group` independently of color; `group` and `hue`
+bound to the same original variable must agree and count once.
+Use `by` to select an ordered nonempty subset of actual grouping roles
+or original variable names. Reject unavailable, ambiguous or repeated
+dimensions. `PickedElement::group_key()` (Python `group_key`) and edits
+retain the full group key regardless of `by`. An observation's reference
+keeps its original row selection. A group does not turn an individual
+observation into a statistical aggregate.
+Assign slots in order of first occurrence among retained, complete
+input pairs across the declaration. Preserve missing slots by default.
+With `compact=true`, retain only keys present at the original coordinate
+on that axis in the actual panel, preserving relative order. Repeated
+observations share their group center. Data and time equality use the
+original values before conversion, any displacement, or projection.
+
+The default dodge span is 0.8 of an x slot. Supply `width` for the
+relative span on x, or give one positive `x` or `y` span using the offset
+spaces above. With `n` groups and full span `s`, group `i` (zero-based)
+moves by `s * ((i + 0.5) / n - 0.5)`. `jitter_dodge` adds
+`(2u - 1) * jitter_fraction * s / n` in that space using the same draw
+as `jitter`; `jitter_fraction` defaults to 0.2 and must lie in [0, 0.5].
+Neither grouping nor the axis chosen for placement changes drawing order.
+
+`swarm()` displaces colliding observations after projection in each
+panel. `axis` selects the logical x or y displacement (default `"x"`);
+the other measured coordinate is preserved exactly and nearby continuous
+anchors are not merged. Actual per-observation glyph ink, radius, stroke,
+manual size, shape or outline overrides and visible path effects determine
+each collision extent. Automatic sizing evaluates every swarm stop through
+the configured panel window and projection, including logarithmic, reversed
+and transposed axes, using the same effective radii and mapped size channel;
+observations whose current stop anchor lies outside the panel do not
+participate. Two coincident centers with collision radius 3 CSS px finish at
+least 6 CSS px apart. Placement uses deterministic stable-identity ordered
+tangent offsets in spatial quanta, sharing the Beeswarm tangent packer.
+Initially isolated observations stay fixed at their projected centers;
+colliding groups translate as a whole when needed, arrange around fixed
+observations and pack inward at a panel edge when their full glyph span fits.
+Each swarm stop decides window participation from its actual projected
+anchor, including earlier displacements, so observations outside that stop's
+panel stay untouched at that step. Original measurements, stable IDs,
+sources and group keys remain unchanged; labels, manual placement offsets and
+picking use the same final placement. If a fixed panel cannot contain the
+required packed span, report that panel and the required and available CSS
+pixels instead of dropping or clamping observations.
+
+Scatter `Position::function(PositionSpace, callback)` and Python
+`Position.function(callback, space=...)` operate on a nonempty panel at a
+single step. `PositionContext` supplies the panel, original units, current
+anchor ranges, and items in original input order even when painting by hue.
+Each `PositionItem` supplies its original input slot, explicit source rows
+(empty for a slot-only observation), full group key, exact original logical
+coordinates and current anchor. Changes to a position never rewrite these
+identities or the measurements returned by a hit.
+
+* `Data` (`"data"`) runs during scientific preparation. A numeric anchor is
+  in its original unit. On temporal axes the anchor is elapsed nanoseconds
+  relative to its exact original value. A nonzero displacement along such
+  an axis requires a typed duration. Final data anchors train the axes.
+* `CssPx` (`"css_px"`) runs on the current projection. Anchors and offsets
+  use CSS pixels, positive right and down, with anchors relative to the
+  panel's upper left corner. Items include a conservative ink radius.
+  `panel_size` and `project(x, y)` use that same frame on Python’s context
+  and Rust’s `PositionProjection`. Projection takes physical axis
+  coordinates in display units. Each screen
+  step observes preceding adjustments at that step's data coordinates.
+  A screen displacement follows the mark through subsequent data moves.
+
+Return one finite displacement pair per item in input order or one typed
+`item.shift(x, y)` per retained slot in any order. Reject mixed forms,
+missing, duplicate or foreign keys, incompatible spaces, nonfinite offsets
+and invalid resulting coordinates. A callback cannot add or delete marks.
+The context and item views expire on return. Another layout trial may
+invoke a projected callback again. Reissuing a frozen output does not
+invoke a callback. Full Recipe export rejects executable position steps.
+
+A Full Recipe stores `position` as an ordered array of steps with `kind`
+(`identity`, `jitter`, `nudge`, `dodge`, `jitter_dodge`, `swarm`, `stack` or `fill`).
+Histograms accept `identity`, one optional `stack` or `fill` and one optional
+subsequent `dodge`. Standalone Density accepts `identity` and at most one
+`stack` or `fill`. Scatter requires point positions. Dodged steps
+can include `by` and `compact`, and `jitter_dodge` can also set
+`jitter_fraction`. A `swarm` can set `axis` to `"x"` or `"y"`.
+Each optional `x` or `y` has one of
+`data`, `slot`, `duration_ns` or `px`. Durations and jitter seeds use
+decimal strings to preserve the full integer range. Recompute placements
+after rebinding. Style application preserves the receiver's positions.
 
 ### Supplied Columnar Distribution Geometry
 
@@ -174,8 +435,11 @@ point_category/point_y/normalized_strip, followed by category_dimension/value_di
 domains and a final hue_dimension. The Raincloud `geometry_from_data` /
 `geometry_with_hue_from_data` signatures prefix the summary source and two
 optional independent auxiliary sources. None means direct columns in that domain.
-Every data role uses the ordinary NumericInput/CategoryInput protocol, including
-native per-column values.
+Each domain binds its own position through `AxisInput`, hue through
+`CategoryInput` and remaining columns through `NumericInput`. The native
+`category()`, `density_category()` and `point_category()` accessors return
+`&AxisValues`. Match dependent positions to the summary in its source
+representation, converting compatible units for the join only.
 
 Polars retains `&'source DataFrame` for the main source; ndarray retains
 `impl ArraySource + 'source`. Histogram auxiliary sources are call-local
@@ -185,7 +449,7 @@ No selector falls back to another domain's source. Direct values and selectors
 may be mixed. Each domain is equal-length independently; domains may have
 different lengths. Binding snapshots only used columns and performs structural
 length checks. The core owns scientific completeness, finite/null/support
-validation, raw-string membership and group order. It never joins indexes,
+validation, original-key membership and group order. It never joins indexes,
 fills missing components, sorts child records or compares independently encoded
 dictionary codes. Scientific dimension strings stay distinct from authored
 display titles and raw field identities.
@@ -218,7 +482,13 @@ categories, never replaces those keys with projected field names. Captured
 native values can enter the existing adapter alignment checks without reading
 or repeating the foreign source again. Independent alpha selector tables have
 their own capture, while row/cell expansion and generated-key resolution use
-the original adapter's alignment and identity rules.
+the original adapter's alignment and identity rules. For direct channel inputs,
+`point_color(categories=..., name="K")` and direct numeric color vectors use
+the supplied name only for unnamed sequences or arrays; named `CategoryValues`,
+`NumericValues`, Series and selected table fields retain their original names.
+Unnamed Python color channels and `NumericValues.measured` default to an empty
+name. No placeholder like `Color` or `component_0` is synthesized from the role.
+A supplied name, including `Color` or `Value`, remains meaningful.
 The selector's target key remains separate from its actual supplying field name
 and capture. Captured numeric and categorical alpha sources retain their real
 field names, including empty or untrimmed names; explicit authoring of an
@@ -251,7 +521,8 @@ Table `source_rows` aligns unique IDs to body rows, excluding headers.
 zero-based integer keys. Replacing headers does not affect either axis.
 
 Python `table(data, columns=...)` selects logical columns from a NumPy
-matrix, pandas DataFrame or eager Polars DataFrame. Omitting `columns`
+matrix, pandas or eager Polars DataFrame, Astropy Table or QTable, or
+PyArrow Table or RecordBatch. Omitting `columns`
 selects all original fields. The separate `table(rows=...)` accepts a
 rectangular sequence of rows. `TableField` and `Cell.source_field` expose
 the actual input metadata. Python recipe bindings use the same exact
@@ -263,6 +534,27 @@ rectangle binding when the shape and selected fields are compatible.
 Compare overlapping ID observations as exact integers. A conflicting
 capture needs its own binding; a replaced cell cannot establish agreement
 with the original source. An explicitly supplied ID vector stays independent.
+
+Heatmap masks and independent cell annotations accept a single vector
+in original input order or a rectangle matching the selected grid shape.
+Check both dimensions before flattening in logical row-major order.
+Each rectangle uses its own column order; field names do not join the
+rectangles. A false validity bit represents a missing measurement. A true
+display mask hides a cell without changing its validity. Reject numeric
+surrogates for Booleans and null mask entries. Capture text as text,
+including leading zeros; numeric annotations keep their own nullable values.
+The two channels have independent `DataRole` identities and recipe bindings.
+Readback includes hidden entries. Clearing either channel preserves the other.
+
+An independent `CellValues` table matches the ordered pair of original
+(row, column) keys before category ordering or display aliases. Require one
+complete, unique pair per actual record, including records with null fill.
+Reject surplus keys and missing fields within the auxiliary source. Matrix
+coordinates are zero-based integer keys. The data role and table getter retain
+the auxiliary domain, order, source components and validity; the channel
+getter projects values into original heatmap order. Full recipes retain the
+key and value selectors in the independent domain and match them again on
+replacement. Style recipes leave all data bindings on the destination.
 
 Both adapters expose their exact `Table<'source> = PlotAdapter<'source, kind::Table>`
 with `new` and `from_data` constructors and forward native table reads,
@@ -320,6 +612,67 @@ Unix nanoseconds and timezone metadata, or signed nanoseconds and the
 declared elapsed unit. These owning values do not depend on a borrowed host
 array or a machine-local timezone.
 
+`data::Duration::from_unit` and `from_ratio` accept fixed rational time
+units. `Quantity::to_duration` uses the exact represented binary64 input.
+Rounding to nanoseconds happens once, to nearest with ties to even. A
+nonzero interval rounding to zero, overflow, calendar units and incompatible
+quantity kinds fail. `whole_units` requires an integral result; `to_quantity`
+rounds only the final value. All directions require a linear time unit
+with a rational scale and zero origin. Convert logarithmic levels explicitly
+to linear units first, even when their reference is a duration. An elapsed
+day is 86,400 seconds. The fixed Julian year (`yr`, `julian_year`) is
+31,557,600 seconds. Calendar `month` and ambiguous `year` fail.
+
+`data::CfTimeReference` admits a fixed-day subset of CF 1.12 §4.4.
+`TimeValues::from_cf` decodes nullable integer or binary64 offsets with
+their original row numbers. The reference retains `units`, `calendar` and
+`time_scale` and validates them on deserialization. `cf_reference()` reads
+it on the column, its source component or a single-column role. The epoch
+and decoded instants retain the fixed offset. A display timezone change
+does not affect these instants.
+
+- Accept `since` with nanoseconds, microseconds, milliseconds, seconds,
+  minutes, hours or days. Reference dates use `year-month-day`, optionally
+  followed by a space or `T`, `hour:minute[:second[.fraction]]` and an
+  optional fixed offset (`Z`, `UTC`, `±h`, `±hh`, `±hmm`, `±hhmm` or
+  `±h:mm`/`±hh:mm`). At most nine fractional digits are accepted.
+  An omitted clock or zone means midnight or zero offset respectively.
+  Whitespace between fields may include runs of Unicode whitespace. Preserve
+  `units` verbatim through replay; storage depends on the actual input size.
+- `standard` (default) and `gregorian` admit epochs and results from
+  1582-10-15 in both the reference zone and UTC. `proleptic_gregorian`
+  admits earlier Gregorian dates. Other calendars fail at the instant boundary.
+  A producer can retain raw offsets, units, calendar and scale as source
+  metadata for `360_day`, `365_day`/`noleap`, `366_day`/`all_leap`, `julian`
+  or `none`. Custom calendars also need their month lengths and leap rules.
+  These remain calendar coordinates outside `CfTimeReference` and `TimeValues`;
+  no Unix epoch or Gregorian `Date` is inferred for them.
+- Absent time-scale metadata uses Unix civil coordinates. This convention
+  makes no assertion about leap seconds in the producer's observations.
+  Explicit `unix`, `posix` and `leap_seconds: none` use fixed seconds.
+  `Z` and `UTC` in the zone position denote a zero offset only.
+  Explicit UTC/TAI scales, other leap-second policies and second 60 fail.
+  Conversion requires a known source scale and epoch, an authoritative
+  UTC–TAI offset history covering the epoch and observations (including
+  leap transitions), and a policy for instants unrepresentable on the Unix
+  timeline. Never extrapolate a current offset or guess future leap seconds.
+- `decode_integer` and `encode_integer` keep integral offsets exact.
+  `decode` and `decode_ratio` round the final instant once to the nearest
+  Unix nanosecond, ties to even. A nonzero offset rounding back to the epoch
+  fails. `encode` subtracts exact instants before rounding to binary64.
+  Use integer encoding to retain large exact counts.
+
+Full recipes record the observed reference under `<role>_cf_time` for
+an instant input (including `values_cf_time` for a standalone axis) or
+`cf_time` on an instant panel field.
+The declaration contains the three strings `units`, `calendar` and
+`time_scale`. `BindingRequirement::cf_reference()` exposes this requirement.
+`BindingRequirement::temporal_type()` identifies a date, instant or
+duration role from the declaration, including for empty key vectors.
+Rebinding supplies a decoded CF instant column. Its own validated reference
+follows the new data, including a changed epoch. Missing CF metadata fails;
+the saved reference never reinterprets raw numbers or shifts decoded instants.
+
 Explicit estimate availability retains the actual statuses and, when mapped,
 the original Boolean or category values and the complete ordered mapping.
 `get_estimate_status` reads this native declaration without looking up the
@@ -354,11 +707,113 @@ relations. Wide expansion preserves the original column identities and
 row slots; supplied histogram and raincloud components retain independent
 domains rather than acquiring a common domain from equal lengths.
 
+Sample Histogram `.weights(values)` binds `DataRole::Weights` in the sample
+domain, including source slots and optional IDs. The ndarray and Polars
+adapters accept the same numeric sources as the sample. Full recipes bind
+`samples.weights` separately from `samples.values`. A supplied geometry
+already owns bin heights and rejects sample weights.
+
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source
 without retaining it. Neither changes samples, bins, stat or main lookup context.
 The caller still selects Density explicitly. Ordinary `.composite(...)` retains
 native Internal/HistogramOnly policies, with only one native precomputed x/y form.
+
+Both Rust adapters and Python forward `.kernel(Kernel)`,
+`.bandwidth(Bandwidth)` and `.adjust(f64)`, with `get_kernel()`,
+`get_bandwidth()` and `get_adjust()` configuration readback. Python also accepts
+`kernel`, `bandwidth` and `adjust` on the `density` constructor; `bandwidth`
+accepts `"scott"`, `"silverman"`, a positive absolute width, or `Bandwidth`.
+
+The same methods and Python keywords configure sample Violin and Raincloud,
+the internal Histogram KDE, and the native Matrix and Marginal densities.
+A replacement region uses its own plot's policies. In a categorical
+profile the sample view exposes `category` and optional `series`; a
+regional view carries the source unit of the particular variable and
+the group's original keys.
+
+Rust and both adapters accept `.kernel(Kernel::function(k).support((a,b)))`.
+The optional `integral`, `cdf`, `tolerance(atol, rtol)` and `max_evals`
+methods describe the law and quadrature. Python accepts
+`Kernel.function(k, support=(a,b), integral=..., cdf=..., atol=..., rtol=..., max_evals=...)`.
+Only the shape is required. Python `get_kernel()` returns the configured
+enum or a `KernelFunction` with the original `shape` and `cdf` callables.
+`DensityResult.kernel` identifies a custom law as `Kernel.FUNCTION` without
+keeping its Python functions alive, and returns `None` for supplied curves.
+Rust `get_kernel()` borrows the declaration and `DensityResult::kernel()`
+returns `Option<&Kernel>`. Full recipes reject callable kernels at
+`density_kernel`; style recipes leave kernel selection alone.
+
+Both Rust adapters forward `support(lower,upper)`, `clear_support()`,
+`boundary(DensityBoundary)`, `support_norm(SupportNorm)` and `cumulative(bool)`.
+Python accepts the corresponding `support=(lower,upper)`, `boundary`,
+`support_norm` and `cumulative` keywords and chainable methods. `support(None)`
+restores the automatic interval. All four interfaces provide `get_support`,
+`get_boundary`, `get_support_norm` and `get_cumulative`. Configured limits and
+the evaluated `DensityResult.support` are distinct when the grid is automatic
+or the output measurement changes.
+
+Density `samples.weights` is an optional numeric binding in the original
+observation domain. Rust `weights(values)?`, Python `weights=values` and
+`.weights(values)` bind `DataRole::Weights`. Rust `clear_weights()` and Python
+`.weights(None)` restore equal mass; `get_weights()` returns the original
+column. Full recipes rebind it along with the samples. A style carries no
+weights. Density results expose the actual denominator as
+`DistributionMass::Count(ExactInteger)` for unweighted observations or
+`DistributionMass::Weight(f64)` for explicit masses (Python `int` or `float`).
+Each evaluation node retains the member relations of both bound columns.
+
+`Density.grid(points)` binds a single numeric `EvaluationGrid` in a separate
+domain, exposed as `DataRole::EvaluationGrid` and `DataPayload::EvaluationGrid`.
+The input grid retains its original points and measurement. `get_grid()` is
+empty for automatic placement. `clear_grid()` in Rust or `.grid(None)` in
+Python restores that policy. Full recipes bind `samples.grid.points` in a
+separate group. Neither row projections nor sample IDs apply to those nodes.
+Rust adapters accept a direct vector, native grid or `grid_from_data` with
+a separate source. Python accepts direct coordinates or `EvaluationGrid.points`
+via a keyword or the chained method. Rectangular and paired coordinates are
+distinct two-axis inputs and are invalid for a one-dimensional density.
+
+`DistributionScope::{Group,Panel,Plot}` chooses which curves share a grid.
+`DistributionNormalization::{WithinGroup,WithinPanel,Pooled}` independently
+chooses the denominator. Plot and pooled refer to one input declaration
+across its row facets. Both policies also accept `by` with a nonempty
+sequence of distinct variable names or `GroupDimension` roles. Matching
+uses the tuple of original keys on those dimensions. Wrap uses the column
+role. A name must identify exactly one active variable. An aligned group
+and hue referring to the same field count once, including when selected by
+either role. Full recipes distinguish literal names from role selectors:
+`density_grid_scope = { by = ["site"] }` and
+`density_normalization = { by = ["site", { role = "hue" }] }`. Style recipes
+leave these scientific choices alone.
+
+Supplied density curves use Rust `Plot::density_curve(x, density)`, adapter
+constructors `Density::curve(x, density)` and `Density::curve_from_data(source, x, density)`,
+and Python `density_curve(data=None, *, x, density, hue=None, group=None, position=None)`.
+Full recipes encode supplied curves under `input.curve = { x = ..., density = ... }`
+and reject sample-only estimation fields on `input.curve`.
+
+A density bandwidth function sees aligned input values, optional case
+masses, original slots and explicit row IDs, the source measurement unit
+and original grouping keys via `SampleView::dimension`. Categorical cells
+expose a category; density groups have no category or center estimate.
+`get_bandwidth()` borrows the rule in Rust. Python returns a reusable
+configuration with `kind`, `h` and `callback`. Reading a rule never calls
+it. Full recipe capture rejects `density_bandwidth` with a live function.
+A style recipe leaves the target bandwidth intact.
+
+Both Rust adapters forward `HistogramBins::width_function` and
+`HistogramBins::edges_function` through `.bins(...)` and `get_bins()`.
+Their callbacks receive the same aligned `SampleView` with source values,
+optional masses, original slots and row IDs, source unit and selected
+`bin_scope` partition keys. Python accepts callables for `.bins(width=...)`
+and `.bins(edges=...)`; `get_bins()` returns the original callable for a
+function rule without evaluating it, and replacing the rule replaces or
+clears that callback root. Callback exceptions retain their original Python
+identity and traceback behavior. Full recipe capture rejects live bin
+functions at `histogram_bins`; a style recipe leaves the rule alone. Static
+rules, supplied geometry, readback and repeated frozen publication never
+invoke a bin callback.
 
 ## Foreign Input Grammar
 
@@ -385,6 +840,28 @@ roles without re-expansion. Foreign status/result/selector metadata is resolved
 from foreign variables; native typed statuses/annotations/encodings have their
 unchanged direct attachment operations. No composite compatibility-only method
 replaces the native closed-input API.
+
+### Python quantities and measured fields
+
+Recognize supported producer classes before NumPy storage coercion. Pint
+and Astropy quantities bind as one-dimensional variables. Check Astropy
+unit identity, or Pint converter, scale, offset and the actual definition
+dependencies. Custom positive scale definitions may share a parent; reject
+cycles and redefinitions of verified units. A name or a formatted unit
+string cannot establish equivalence. Use Pint-Pandas logical validity with
+the underlying numeric storage. Preserve a masked slot independently from
+a present NaN when the producer distinguishes them.
+
+Snapshot selected PyArrow fields through C Data or C Stream. The imported
+schema must agree with the projection including metadata. The producer
+library owns release callbacks. Retain no borrowed data after capture.
+Selected quantities participate in row expansion before their values become
+native output slots. Arrow and Astropy integer columns retain exact keys and
+table cells. For a numeric plot role, direct capture, inferred axes and recipe
+rebinding all reject integer magnitudes that binary64 cannot represent exactly.
+A field used on both Matrix axes keeps one payload and
+a separate selection rule for each axis. Rebinding uses the same unit
+and CF declarations as the native Parquet reader.
 
 ### Bound-Only Column Projections
 
@@ -455,6 +932,16 @@ validity, including after expansion or selection. Interleaved fields do not
 share a combined null flag. A fully captured named field axis retains its
 original ordered keys. Distinct gathered source rows can carry known explicit
 IDs; repeated cell-to-row relations do not acquire per-cell IDs at the source.
+A single-column projection of a selected rectangle follows that rectangle's
+actual column width back to its original row. A one-to-one projection over the
+complete original row order retains the bound `SourceRows` on its row domain;
+reordered or subset projections keep each selected member's actual bound
+`row_id` without inventing unselected original rows. Keyed rectangles keep
+their real field keys and row slots, while anonymous two-dimensional arrays
+keep their full-rank index addresses; an anonymous single-column projection may
+still carry its explicitly bound row ID on each member. Repeated rows, expanded
+wide cells, generated or grid sources, and unbound inputs retain no row ID, and
+member lookup uses the projection metadata rather than rescanning the source.
 
 `ColumnProjection::numeric_names(&DataFrame)` shares existing discovery through
 `DataType::is_primitive_numeric()`, preserving source order and typed empty/all-null
@@ -484,7 +971,39 @@ adapter before splitting again so its policy caches stay synchronized.
 - Binding does not compact, sort, impute, aggregate, infer tests, parse strings or
   invent temporal units. Native families retain their own statistics, validation
   and applicability. In particular, Line, Trajectory and LinePath keep their
-  different native ordering meanings; ordinary sample bars still use native means.
+  different native ordering meanings; sample bars apply the selected native summary.
+- For explicit `WeightKind::Frequency`, bind the integer column before any
+  numeric conversion. Keep nullable source information and original field keys;
+  sample bars reject null, negative or noninteger counts. Use `FitWeights::Frequency`
+  and an integer `DataRole::Weights` throughout selection, readback, capture and
+  replacement. Duplicate counts are valid. Case weights use `FitWeights::Numeric`
+  and require finite nonnegative relative masses. A full sample recipe keeps
+  `weights` and `weight_kind` together. Omission of the kind means case weights.
+  Style application leaves weights on the destination.
+- Explicit authored-layer frequency weights use the same protocol. The core
+  `Layer::weights` accepts numeric masses or native `IntegerValues`
+  (`FitWeights::Frequency`); the ndarray and Polars `LayerAdapter` keep numeric
+  `.weights(...)` selectors and add `.frequency_weights(WeightInput)` which
+  chooses and reads exact integer columns before any f64 conversion, plus
+  `.sampling_units(CategoryInput)`. Python `Layer` and `Drawing.add` accept
+  `weights=`, `weight_kind="case"|"frequency"` and `sampling_units=`; the
+  default `case` never guesses frequency from integer appearance. Native
+  `DataRole::Weights` readback is `DataPayload::Integer`/`IntegerValues` for
+  frequency and `DataPayload::Numeric`/`NumericValues` for case mass;
+  `DataRole::SamplingUnits` retains category/raw keys. `Layer::values`,
+  `Layer::integer`, `DataRoleInfo.source` and statistics callbacks all see the
+  same original source, slots, row IDs and validity. The layer checks alignment;
+  invalid frequency rows and missing or unavailable sampling keys identify the
+  role and original row. Full recipes retain the `weight_kind`
+  choice, exact integer `weights` request and `sampling_units` keys with their
+  original selectors; built-in `Stat::summary` recipes round-trip and rebind
+  replacement sources with exact frequencies, original sampling keys, slots,
+  IDs and membership. Missing `weight_kind` still reads as case weights, old
+  numeric recipes remain compatible, and style application leaves receiver
+  data bindings untouched. Process-local function recipes still fail export,
+  while explicitly unsupported point reductions report their role and do not
+  advertise frequency outputs. Reading layer roles exposes all actual bound
+  values, including frequency weights and sampling units.
 - String keys remain exact. Native categories use first-observed non-null levels;
   explicit Labels/CategoryOrder remain native presentation policies. No implicit
   numeric-to-category formatting or continuous hue is introduced.
@@ -645,6 +1164,22 @@ the defaults. Subsequent adapter calls do not resurrect replaced authored
 aliases. Native collision behavior remains.
 
 ## Facets, Status And Independent Layers
+
+Both adapter `LayerAdapter` values forward `stat_result()` and
+`stat_result_with_operation(...)`, returning one `StatResult` for the layer's
+unique observed group, plus `stat_result_group(&GroupKey)` and
+`stat_result_group_with_operation(...)` for an explicitly selected original
+group. `Stat::compute(layer)` remains the batch query returning every
+observed group. Python `Layer.stat_result(group=..., cancel=...)` returns one
+`StatResult` and reuses the shared GroupKey parser: `GroupKey.single(...)`
+selects one complete original key (including a tuple-valued key), a non-tuple
+raw key selects that single key, and a tuple or `GroupKey.tuple(...)` selects
+the ordered group-then-hue combination. Ambiguous, unknown and empty selections
+fail before any custom callback runs; an explicitly selected group invokes only
+that group. A group result can own multiple actual scientific domains;
+selection uses the original group key, never the domain count, and never mixes
+domains or defaults to a group. `count_points` and `unique_rows` remain one
+whole scientific table and reject explicit group selection.
 
 `facet_row`, `facet_column`, `facet_grid`, `facet_wrap` and the Rust adapters' explicit scope variants
 snapshot categorical bindings and construct native FacetSpec. `facet(native)`
@@ -1299,8 +1834,11 @@ precedence over inherited IDs. Sampling units are actual categorical inputs
 on that same observation domain.
 
 The selection grammar distinguishes original keys, signed logical indices,
-ordered collections, slices, all columns, and numeric-only discovery. Named
-members of a structured object have no implied table axis. Dynamic discovery
+ordered collections, slices, all columns, and numeric-only discovery. Resolve
+authored slice bounds against the current width without clipping. For a
+reverse slice the exclusive stop may resolve to the boundary before column
+zero; an explicit negative stop remains relative to the new width on replay.
+Named members of a structured object have no implied table axis. Dynamic discovery
 requires a real logical column axis and actual logical numeric types. Direct
 vectors preserve their declared semantic names separately from binding names.
 Automatic binding groups use actual logical-source and capture evidence.
@@ -1314,6 +1852,10 @@ positional selection, a tuple is one complete key, and an unresolved key
 cannot silently become another field. Portable keys preserve exact integer
 and temporal values and finite binary64 keys. A missing portable key is an
 explicit unresolved declaration rather than a guessed column.
+When a Python recipe vector supplies a NumPy floating scalar wider than
+binary64, numeric roles may use its binary64 projection. A finite scalar
+of that type retains an unavailable key identity, even when the projection
+equals an existing key.
 
 Wide and indexed Line/Scatter inputs, wide and column-category distribution
 inputs, rectangular Heatmap grids and ordered Matrix variables retain their
@@ -1400,16 +1942,87 @@ The six local readers are ordinary internal core dependencies. CSV and TSV
 retain original text tokens, with the declared delimiter, encoding, header,
 schema and missing-token policy. Each actual consuming role interprets the
 tokens independently, respecting declared binary32 precision for numeric
-interpretation. JSON uses explicit members and logical vector/rectangle
-shape; repeated object members are rejected. Integer tokens retain exact
-record identities, including integer zero written with a negative sign,
+interpretation. Boolean schema checks, typed keys and Boolean roles accept
+trimmed `true` and `false` in any ASCII letter case. Empty tokens remain
+missing for Boolean consumption. JSON uses explicit members and logical
+vector/rectangle shape; repeated object members are rejected. Integer tokens
+retain exact record identities, including integer zero written with a negative sign,
 while numeric consumption retains that sign. NPY and NPZ preserve the admitted
 array rank, dtype, logical coordinate order and declared byte order; NPZ
 members remain independently shaped and are selected by their real member
-keys. Parquet supplies actual schema, nullable primitive values, dictionary
-identities and exact supported temporal values; only adopted fields are
-decoded. Local sources are resolved when used, with explicit format taking
+keys. NumPy day and week datetime arrays represent whole calendar dates
+relative to 1970-01-01, with `NaT` missing. No timezone is inferred from
+sub-day datetime arrays. Parquet supplies actual schema, nullable primitive
+values, dictionary identities and exact supported temporal values; only
+adopted fields are decoded. For a zoned timestamp, derive the offset and
+fold from the exact instant in its declared zone, as for Polars. A timestamp
+without a zone retains its local wall-clock fields. Local sources are resolved when used, with explicit format taking
 precedence over suffix selection. The renderer has no network reader.
+
+A selected numeric Arrow field can declare `org.lichtung.plot.unit` as
+UTF-8 `v1:` followed by a standard scientific expression, e.g. `v1:mm`.
+`Unit::to_arrow_metadata` writes the complete JSON declaration after the
+same prefix. `Unit::from_arrow_metadata` validates either form. Use the
+complete declaration for custom definitions, explicit kinds, alternative
+syntaxes and logarithmic references. An unsupported version, conflicting
+declarations or an unsupported Arrow extension on an adopted field fails.
+Plain third-party `units` metadata has no implied grammar. A standalone
+array has no parent field. Parquet must retain the Arrow schema for field
+metadata to survive. Preserve original integer keys and table cells. When
+projecting an Arrow or Parquet column into numeric plot values, reject an
+integer that binary64 cannot represent exactly, including on fields without
+unit metadata.
+
+For schema `Conventions` naming CF-1.10, CF-1.11 or CF-1.12, read the
+field's `units` in a reviewed subset of the CF grammar. Multiple conventions
+follow CF §2.6.1: split on commas if any are present, otherwise on blanks.
+Conflicting CF versions fail. Accepted physical spellings are `m`, `km`,
+`mm`, `cm`, `s`, `ms`, `h`, `kg`, `g`, `Pa`, `hPa`, `K`, `mol`, `1`,
+`Hz`, `W`, `J`, `A`, `V`, `N`, `%`, `rad`, `degree_Celsius`,
+`degrees_Celsius`, `degC`, `m s-1`, `m/s`, `kg m-2`, `kg m-2 s-1` and
+`W m-2`. For `units` with `since`, use the CF time contract above,
+including `calendar` and `time_scale`. Explicit `units_metadata` for time
+must be `leap_seconds: none`. A physical declaration cannot override an
+epoch. The reader does not infer a leap policy from the dates.
+
+Selected table fields preserve the resolved source declaration independently
+of header edits. `TableField::unit()` exposes its text, `measurement_unit()`
+preserves the resolved definition closure, and `cf_reference()` preserves
+the reference of decoded instant cells. Raw source labels carry no implied
+scientific meaning. A `column_units` declaration must agree with a measured
+field even for table materialization, which retains exact integers and decimals.
+
+Temperature `units_metadata` distinguishes `temperature: on_scale` from
+`temperature: difference`. A missing attribute or `temperature: unknown`
+retains `temperature_unspecified` (CF §3.1.2). Preserve the original scale
+until the producer or caller specifies the role. For example, a Celsius
+column can be declared as `°C` or `Δ°C` before conversion. A Kelvin point
+would reinterpret the stored numbers using another origin and is rejected.
+Neither declaration can change an already known role.
+
+Recipe `date` keys and the date part of `local_timestamp` keys use the
+proleptic Gregorian calendar, including year zero and the full signed 32-bit
+year range. Write year, month and day in that order, with at least four year
+digits and a leading minus for negative years. A date has no timezone.
+Python reads years 1 through 9999 as `datetime.date` and other years as
+immutable `data.Date`. Both representations round-trip as the same Gregorian
+date type in keys, table cells, columns and axis coordinates. In the shared
+year range they compare and hash equally.
+
+CSV/TSV `schema` and per-field `null_values` use one ordered list of
+single-column selectors and payloads per option. Header dictionaries are
+shorthand for records with a string `source`; records can also specify
+`source = { key = "0" }` or `source = { index = -1 }`. The payload is
+`dtype` (string) or `values` (string list), respectively. `null_values`
+also accepts a global string list, including `[]`; `{}` is an empty field
+map. Mixed strings and records in one array are invalid. Reject repeated
+selectors at declaration time. On adoption, resolve signed positions at
+the physical width and string keys against unique original headers. A
+numeric spelling is always a name. Headerless fields have no original key.
+Reject aliases of the same physical column within an option, including
+empty token lists. A column can carry a type, null tokens and a unit at
+once. Apply missing tokens before validating selected values. Resolve
+file options before `key_map` and bypass them for memory replacements.
 
 `key_map` is an optional property of an adopted file source. It resolves
 logical keys against actual file keys or positions simultaneously, preserving
@@ -1445,6 +2058,14 @@ text. Generated ticks preserve their actual locator branch, coordinate
 space, singleton and cap; exact ticks and category-label selection remain
 separate instructions. Nonportable position and numeric formatting
 callbacks fail extraction at their actual field, before replacing a file.
+
+Full and Style use the same [theme grammar](03_THEME_SYSTEM.md#portable-theme-declarations)
+for every theme slot, including nested panels. Rebinding data retains the
+preset, reading context, component bases and supplied fields. The native
+reader treats supplied leaves as explicit even if an earlier writer happened
+to emit preset values. Python `copy_with` forwards the supplied edits to
+the native component together; an omitted keyword retains the previous
+source and an optional `None` clears the component.
 
 #### Full Text Declarations
 
@@ -2049,7 +2670,7 @@ entry. Omit `guide_role` for a complete Legend or a standalone symbol.
 Shared, routed and native reference guides cannot occupy these rails.
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [plot]
 kind = "drawing"
 input.blank = {}
@@ -2190,7 +2811,9 @@ carry their own order. Reading the snapshot or mounting it as an independent
 Moving a strip drawing between Right and either Top or a univariate Matrix
 cell exchanges them once, in either direction. Transposition requires
 one Cartesian pair of numeric primary axes, without secondary or floating
-axes, coordinate grids or a projected window.
+axes, coordinate grids or a projected window. Grouped producers have
+their own orientation even with a continuous grouping axis; a strip
+factory cannot exchange their axes.
 
 For a detached projected `xy` or `samples` Plot, `row_slots = [0, 2, 3]`, for
 example, gathers those distinct zero-based observations in order from the
@@ -2940,10 +3563,10 @@ added_layers = [
 ```
 
 Use structured text appearance for `color_label`, `raincloud_hue_label`,
-`point_size_label` and `line_width_label`. Require the corresponding numeric
-color, supplied Raincloud hue, mapped Scatter size or mapped Line width on
-the receiver. A block request can style its automatic title. Only an authored
-tree can satisfy a fragment request.
+`point_size_label` and `line_width_label`. Require the corresponding mapped
+color channel (including Heatmap and Beeswarm color), supplied Raincloud hue,
+mapped Scatter size or mapped Line width on the receiver. A block request can
+style its automatic title. Only an authored tree can satisfy a fragment request.
 
 Scatter and ordinary Line `series_key`, attachment `layer_key` and ordinary
 Line `point_layers[].legend_label` use the same appearance grammar. Require
@@ -3103,6 +3726,18 @@ appending the receiving total. Block appearance covers the complete total,
 but a name's inline appearance and description never extend to the formatted
 number. `total_format` remains a separate numeric request.
 
+Staged waterfalls bind through `nd::Waterfall::stages` / `stages_from_data`
+and `pl::Waterfall::stages` / `stages_from_data`, reusing `PlotAdapter::series`
+(`kind::Series`), `.base(...)`, `.base_values(...)`, `.connectors(...)`,
+`.terminal_total(...)`, and `.direction_cues(...)`. Full recipes encode staged
+inputs under `plot.input.stages` (`category`, `value`, `measure`, and either scalar
+`base` or per-row `baseline`) alongside `plot.series` and the optional display
+flags `waterfall_connectors`, `waterfall_terminal_total`, and
+`waterfall_direction_cues` (also supported in Style recipes). Rebinding validates
+`measure` strictly against `"relative"`, `"absolute"`, and `"total"`, converts
+`value` in difference units and `baseline` in position units, and preserves
+original keys and per-series accumulation.
+
 For a Heatmap style:
 
 ```toml
@@ -3237,6 +3872,20 @@ direct image tile for a bitmap or local vector paths for an element tile.
 Visible mixed image and path children, child clips, effects and unconverted
 text in an element tile fail during preparation.
 
+`Recipe::publication_reports(spec, bindings, options)` selects the same
+complete product as an image, pages or animation run, without executing
+`[output]`, expanding its destinations or requiring a full `check`. It returns
+ordered pairs of `PublicationOccurrence` and `PublicationReport`. An image
+uses the declared composition base and steps when present, otherwise the
+native root. Themes, styles and placement lists without a base cannot supply
+an image. Pages and frames retain zero-based occurrence indices, optional
+names and exact frame durations before encoding. Validate names as a set
+during declaration decoding; batch reconstruction need not scan earlier names.
+Prepare shared domains and fixed layout before freezing configured frames.
+Inspect and release each newly frozen output before freezing the next, under
+one cancellation scope. Already bound scenes, source dependencies, shared
+preparation and retained report records have their own lifetimes.
+
 Named scenes in `[sources.<name>]` contain one content declaration or
 a base with placements. A `drawn` selector or a `text_outline` path refers
 to one such scene or to the explicitly declared `"base"` before the
@@ -3277,7 +3926,7 @@ once within one operation.
 
 The `.avif` and `.jp2` suffixes select `avif` and `jp2`. Both devices
 default to source size and accept at most one of `sizing="source"`,
-`width`, `height` or `scale`. AVIF also accepts `dpi` as an alternative.
+`width`, `height`, `scale` or `dpi`.
 Both keep alpha by default. With `alpha=false`, supply an opaque `matte`
 if any transparency remains. `icc` is a complete RGB profile describing
 the sRGB samples. Encode `icc` and AVIF `exif` as standard base64 strings
@@ -3297,7 +3946,9 @@ in the document. AVIF `xmp` is UTF-8 XML text.
   page sizes and order without durations. Remove bookmarks before export.
 * JP2 accepts one image. Omitting `ratio` selects lossless coding.
   A finite `ratio` greater than one selects lossy coding. An explicit
-  `lossless` must agree with that choice. JP2 rejects `quality` and `dpi`.
+  `lossless` must agree with that choice. JP2 rejects `quality`. Explicit
+  `dpi` must round-trip through the JP2 resolution fields (see the
+  rendering contract). This also applies to independent images in ZIPs.
 
 For example, this output declaration keeps full chroma resolution in a
 resized AVIF preview:
@@ -3309,8 +3960,8 @@ image = "preview.avif"
 image_options = { width = 960, quality = 85, chroma = "444" }
 ```
 
-For `composite`, `.avif` and `.jp2` accept `--lossless`, `--no-alpha`
-and `--icc FILE`. AVIF also accepts `--quality`, `--dpi`, `--avif-speed`,
+For `composite`, `.avif` and `.jp2` accept `--lossless`, `--no-alpha`,
+`--dpi` and `--icc FILE`. AVIF also accepts `--quality`, `--avif-speed`,
 `--avif-chroma`, `--avif-limited-range`, `--avif-pasp H V`,
 `--avif-exif FILE` and `--avif-xmp FILE`. Supply binary ICC and Exif
 files and UTF-8 XMP. Use `--jp2-ratio N` for lossy JP2.
@@ -3383,7 +4034,7 @@ binding. They keep the supplied scene and cannot be laid out again.
 A book must contain at least one page.
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 
 [bindings]
 east = {path = "east.csv"}
@@ -3429,13 +4080,20 @@ does not accept a page target.
 
 `frames` is a document root. Its ordered `items` use the same native figures,
 frozen bindings, definitions and local names as `pages`. Every item also
-requires `duration`, a positive decimal number of seconds followed by `s`.
-Parse decimal digits directly: `0.20s` and `0.2000000000s` are both
-200000000 ns. Reject a fractional nanosecond, zero, or an overflow of
-`std::time::Duration`. Capture writes an exact decimal string.
+requires `duration`, positive seconds written as a decimal (`"0.20s"`) or
+an explicit ratio (`"1/30s"`). Parse unsigned ASCII digits directly. Decimal
+seconds must still give whole nanoseconds; trailing zeros are immaterial.
+Ratio components must be positive and fit `u128` / `u64`. Capture writes
+decimal seconds for whole nanoseconds and a reduced ratio otherwise. The
+limits on holds and sums are defined in the [rendering contract](02_RENDERING_CONTRACT.md#finite-timed-frames).
+
+Python accepts `fractions.Fraction` seconds alongside integer seconds,
+float seconds rounded to nanoseconds and `data.Duration` nanoseconds.
+`duration_fraction` returns the exact `Fraction`, `duration` a float, and
+`duration_ns` raises `DataError` if a whole-nanosecond conversion would round.
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 
 [bindings]
 jan = {path = "jan.csv"}
@@ -3484,7 +4142,11 @@ in Rust or `None` in Python. `output.animation_options` selects the device:
 
 - `apng` (including the `.png` suffix), `gif`, `webp` and `avif` take their
   still-image options plus `loop_count`. Omit `primary` on timed AVIF.
-- `mp4`, `webm`, `mkv` and `mov` accept an optional integer `fps`.
+- `mp4`, `webm`, `mkv` and `mov` accept an optional positive integer `fps`
+  or a ratio string such as `"30000/1001"` (positive `u32` components).
+  Capture reduces the ratio and uses an integer for a whole rate. Python
+  accepts `int` or `fractions.Fraction` for this option. Native validation
+  checks component ranges and device limits after structural schema checks.
   `webm` accepts VP9 `crf` and `alpha="preserve"`. `mkv` uses FFV1
   with `pixel_format="bgra8"`. `mov` accepts `profile="prores_422_hq"`
   or `"prores_4444"`; explicit alpha preservation requires the latter.
@@ -3547,8 +4209,8 @@ and `threshold` from 0 through 1. A threshold and a matte are mutually
 exclusive.
 SGI takes `compression` (`none` or `rle`). JPEG and WebP accept integer
 `quality` from 0 through 100. WebP `lossless=true` conflicts with `quality`.
-TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF do
-not take `matte`. Device names are `jpeg`, `webp` and `tiff`; paths with
+TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF keep
+alpha unless an opaque `matte` is supplied. Device names are `jpeg`, `webp` and `tiff`; paths with
 `.jpg` or `.tif` infer the same devices as `.jpeg` or `.tiff`.
 
 For an image or a collection of pages, `device="pictex"` selects a
@@ -3597,12 +4259,24 @@ for `save_with`, `encode` or `write_to`.
 
 ### Machine-Readable Declarations
 
-`recipe_version = "0.6.0"` identifies the current native declaration grammar.
-`specs/recipe-0.6.0.schema.json` is its JSON Schema Draft 2020-12 projection,
+`recipe_version = "0.7.0"` identifies the current native declaration grammar.
+`specs/recipe-0.7.0.schema.json` is its JSON Schema Draft 2020-12 projection,
 generated by `Recipe::schema()` (Python `Recipe.schema()`). The generator
 uses the renderer's actual field tables, type codecs, family capabilities
 and input modes. `just recipe-schema` regenerates the versioned file;
 `just recipe-schema-check` checks that it matches the native grammar.
+Density, Histogram, Violin, Raincloud, Matrix and Marginal admit optional
+`density_kernel`, `density_bandwidth` and `density_adjust`. Violin also admits
+`violin_side`, `violin_inner`, `violin_normalization`, `violin_profile_scope`,
+`violin_grid_scope`, `violin_gap`, `violin_orientation`, `violin_series_order`,
+`violin_show_means`, `violin_show_extrema`, `violin_show_medians`,
+`violin_quantiles`, `position` (via `kind::Positioned`), and the `"curves"`
+input mode carrying independent curve and auxiliary domain bindings. Standalone
+Density also admits `density_support` (two increasing source coordinates),
+`density_boundary` (`truncate` or `reflect`), `density_support_norm`
+(`whole_density` or `within_support`), `density_grid_scope`,
+`density_normalization` and `density_cumulative` (Boolean)
+fields; defaults are omitted and `recipe_version` remains `0.7.0`.
 
 Editors can use the local JSON Schema to validate the structure projected
 from TOML. Named bindings remain an arbitrary-name map of source tables;
@@ -3643,6 +4317,51 @@ adapter.
 | `run FILE [--action image\|pages\|animation\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
 | `template TASK [--input-mode MODE] [-o FILE]` | Generate the native commented template; output defaults to stdout. |
 | `check FILE` | Validate the declaration and adopted inputs, freezing sources needed for scene extraction. Publish no image or layout report. |
+| `publication-report RECIPE` | Inspect complete recipe products at a specified physical width; print findings and measurements without executing output actions. |
+
+```text
+lichtung-plot publication-report RECIPE (--preset PRESET --columns N | --width-mm MM)
+    [--dpi DPI | --raster-width-px PX | --no-sampling] [--transparent] [--matte '#RRGGBB'] [--json]
+```
+
+Read a TOML recipe once. `nature`, `science` and `chi` use the native column
+constructors, `--width-mm` uses `custom`. Inherit the `PublicationSpec` sampling
+choice unless explicitly replaced. Background flags may be combined.
+See `02_RENDERING_CONTRACT.md` for the preset defaults, exact dimensions and
+fixed raster rules. The CLI uses `Recipe::publication_reports` for the whole
+operation. Exit 0 indicates report generation even when warnings are present.
+Parameter and execution failures write diagnostics to stderr and exit 1.
+
+Text lists the preset and dimensions, sampling request and actual grid, the
+whole-page contrast upper bound or its absence, effective bitmap PPI, local
+coverage and findings. Human-readable page and frame numbers start at one.
+`--json` emits one object with `spec` (including `preset`, nullable `columns`
+and `dpi`), the report's snake_case measurements, `findings` and `coverage`.
+A collection always wraps these objects in `reports` in occurrence order.
+Each has `occurrence.kind` (`page` or `frame`), zero-based `index`, nullable
+`name` and, for a frame, exact rational `duration` in seconds such as `"1/30s"`.
+
+`coverage.whole_page_sampling` is `performed` or `disabled`.
+`coverage.max_pixel_contrast` is `whole_page_upper_bound`, `unknown_background`
+or `not_sampled`. Findings based on that bound use `scope="whole_page"`.
+Findings with a local site use `scope="local"` and include `reason`,
+`affected` and `checked` occurrence counts, and a `site` with an item index,
+CSS-pixel position, optional owner, panel display string, role, layer
+(`"primary"` or a zero-based added slot), and placement index. A local site
+may represent static geometry rather than a pixel sample.
+
+Under `coverage.local_checks`, the `text_contrast`, `mark_contrast` and
+`mark_visibility` objects expose the native `measured`, `partial`, `unknown`,
+`disabled`, `invisible`, `attempted_sites`, `measured_sites` and `weak_sites`
+counts. `--no-sampling` retains static visibility findings and marks
+unmeasured appearance candidates as `disabled`. The `color_scale`,
+`color_separation` and `guide_match` objects use the same coverage fields for
+static scope checks even without sampling; their pixel site counts stay zero.
+These findings use `scope="static"`, optional `measured`/`unit` (such as
+`"oklab"`), `reason`, `affected`, `checked`, and optionally `scale_scope`
+(panel, actual layer, channel, nearest placement, and page-local figure
+owner). Per-row `source_values` remain `not_performed`. No
+local pass can be inferred from the page bound or the absence of findings.
 
 Composition accepts exactly one `--at X Y` or
 `--box LEFT TOP WIDTH HEIGHT` per overlay. Point placement admits its own
@@ -3664,7 +4383,7 @@ SVGZ also accepts `--compression-level`. Vector devices other than PiCTeX accept
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,
 for example when expanding a canvas for PPM. For raster output, a flat composite uses source dimensions
 unless given one of `--scale`, `--output-width`, `--output-height` or
-(PNG, BMP, JPEG, WebP and TIFF only) `--dpi`. Use `--quality` for JPEG or
+(PNG, BMP, JPEG, WebP, TIFF, AVIF, JP2 and PSD) `--dpi`. Use `--quality` for JPEG or
 lossy WebP, `--lossless` for WebP and `--tiff-compression` for TIFF.
 Other device-specific options are `--png-compression`,
 `--bmp-bit-depth`, `--ppm-encoding`, `--ppm-transfer`, `--ppm-maxval` and

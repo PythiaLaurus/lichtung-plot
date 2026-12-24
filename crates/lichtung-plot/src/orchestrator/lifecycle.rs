@@ -95,6 +95,8 @@ fn plan_scene_captured(
 ) -> Result<PlannedSceneCapture, Error> {
     // Preflight and layout readback enter here too, including callback reentry.
     RenderStack::NativeRoot.check()?;
+    let measurements = super::root::MeasurementRoot::prepare(source)?;
+    let source = measurements.source();
     let mut results = std::sync::Arc::from([]);
     let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_shared_builds(
         source.request(),
@@ -256,6 +258,10 @@ fn replay_scene(
     Ok((scene, results, collector))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "captures winning scopes alongside existing frozen projections and paint"
+)]
 pub(crate) fn capture_selected(
     root: &Root<'_>,
     mut plan: MeasuredOwnedPlan,
@@ -282,8 +288,15 @@ pub(crate) fn capture_selected(
         let placements = plot.source.floating_components_spec();
         has_placements |= !placements.is_empty();
     }
-    let (winning_panels, projection_index) =
-        capture_winning_panel_projections(root, &plan, has_placements)?;
+    let legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
+    let mut color_scales = Vec::new();
+    let (winning_panels, projection_index) = capture_winning_panel_projections(
+        root,
+        &plan,
+        has_placements,
+        legends.as_deref(),
+        &mut color_scales,
+    )?;
     {
         let mut guard = root
             .operation
@@ -291,6 +304,7 @@ pub(crate) fn capture_selected(
             .lock()
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
         guard.set_panels(std::sync::Arc::clone(&winning_panels));
+        guard.color_scales = color_scales;
     }
     let provisional_report = if has_placements {
         Some(crate::layout::LayoutReport::capture(root, &plan, &[])?)
@@ -303,7 +317,6 @@ pub(crate) fn capture_selected(
     } else {
         None
     };
-    let legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
     let placement_context = crate::canvas::CanvasPlacementContext::new(
         provisional_report.as_ref(),
         &winning_panels,
@@ -311,13 +324,12 @@ pub(crate) fn capture_selected(
         retained_fonts.as_ref(),
         &root.floating_guides,
     );
-    let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     let mut replay = capture_calls(
         plan.size,
         verifier,
         stage,
         retained_fonts.clone(),
-        texts,
+        crate::text::target::LayoutTexts::new(root.legend_destinations()?),
         legends,
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
@@ -360,6 +372,15 @@ pub(crate) fn capture_selected(
         },
     )?;
     replay.semantics.declarations(root)?;
+    let color_scales = std::mem::take(
+        &mut root
+            .operation
+            .drawn_collector
+            .lock()
+            .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+            .color_scales,
+    );
+    replay.color_scales = (!color_scales.is_empty()).then(|| color_scales.into());
     Ok(replay)
 }
 
@@ -371,6 +392,8 @@ fn capture_winning_panel_projections(
     root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
     build_projection_index: bool,
+    legends: Option<&crate::decorations::legend::CapturedLegends>,
+    color_scales: &mut Vec<crate::output::audit::FrozenColorScale>,
 ) -> Result<
     (
         std::sync::Arc<[crate::elements::drawn::CapturedPanelProjection]>,
@@ -407,6 +430,7 @@ fn capture_winning_panel_projections(
     let mut panel_levels = build_projection_index.then(Vec::new);
     let mut push_plot = |level_id: usize, plot: &MeasuredPlotPlan| -> Result<(), Error> {
         let registered = root.plot(&plot.plot_id)?;
+        registered.capture_color_scales(&plot.panel_path, legends, color_scales)?;
         let root_id = || panel_root_id(registered, &plot.result);
         match plot.result.marks.as_deref().map(|marks| &marks.payload) {
             Some(MarkPayload::Matrix(mp)) => {
@@ -790,12 +814,6 @@ fn register_plot<'src>(
     source.validate_configuration(source.kind())?;
     let (registry, composition) =
         crate::plots::shared_x::prepare_plot(source, &prepared_stage.operation(), &theme)?;
-    crate::layout::interior::guide::validate_categorical_scale(
-        source,
-        &registry.panels,
-        &theme,
-        None,
-    )?;
     let mut science =
         register_families(source, theme, text, registry, composition, prepared_stage)?;
     science.claims = Some(claims);
@@ -1104,12 +1122,6 @@ pub(crate) fn with_prepared_plot_for_test<T>(
                 source.description(),
                 &stage.operation(),
                 &theme,
-            )?;
-            crate::layout::interior::guide::validate_categorical_scale(
-                source.description(),
-                &registry.panels,
-                &theme,
-                None,
             )?;
             configure(&mut registry)?;
             register_families(
@@ -1525,6 +1537,11 @@ pub(crate) fn complete_single(
         );
         canvas_layout = resized.into_shared();
     }
+    if panel_plan.result.axes.is_some() && !matches!(kind, PlotKind::Matrix | PlotKind::Marginal) {
+        std::sync::Arc::make_mut(&mut canvas_layout)
+            .root_text
+            .center_on_axes(panel_plan.result.layout.projection.panel_box())?;
+    }
     round.observe_canvas(&canvas_layout)?;
     let legend = panel_plan
         .legend
@@ -1534,21 +1551,12 @@ pub(crate) fn complete_single(
             let mut geometry = crate::render::geometry::GeometrySnapshot::new();
             draw.geometry(&mut geometry)?;
             geometry.observe_feedback(round)?;
-            let scope = crate::layout::fit::FitScope::root()
-                .child(crate::layout::AddressRole::PlotBody, 0)?
-                .child(
-                    crate::decorations::legend::address_role(source.legend_position_spec()),
-                    0,
-                )?;
-            let (width, height) = size.layout_dimensions()?;
-            if geometry.bounds().iter().any(|ink| {
-                ink.left < 0.0 || ink.right > width || ink.bottom < 0.0 || ink.top > height
-            }) {
-                round.record_failure(scope.failure(
-                    crate::layout::fit::FitKind::LegendOrGuide,
-                    "selected standalone legend ink exceeds the exact root",
-                ))?;
-            }
+            check_guide_bounds(
+                &geometry,
+                size,
+                crate::decorations::legend::address_role(source.legend_position_spec()),
+                round,
+            )?;
             let mut layer = String::new();
             let length = super::registration::render_name(Some(registered))
                 .map_or(Some(6), |scope| scope.len().checked_add(7))
@@ -1562,6 +1570,23 @@ pub(crate) fn complete_single(
             Ok::<_, Error>((layer, draw))
         })
         .transpose()?;
+    // These guides are already measured as part of the marks. Validate their
+    // ink against the completed page without reporting geometry a second time.
+    if let Some(draw) = panel_plan
+        .result
+        .marks
+        .as_ref()
+        .and_then(|m| m.payload.legend_draw())
+    {
+        let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+        draw.geometry(&mut geometry)?;
+        check_guide_bounds(
+            &geometry,
+            size,
+            crate::layout::AddressRole::OutsideGuideRight,
+            round,
+        )?;
+    }
     Ok(MeasuredOwnedPlan {
         measurement,
         size,
@@ -1574,6 +1599,29 @@ pub(crate) fn complete_single(
         inset_levels: Vec::new(),
         inset_roots: crate::orchestrator::insets::InsetRootIndex::default(),
     })
+}
+
+fn check_guide_bounds(
+    geometry: &crate::render::geometry::GeometrySnapshot,
+    size: crate::layout::RootSize,
+    role: crate::layout::AddressRole,
+    round: &mut crate::layout::kernel::FeedbackRound,
+) -> Result<(), Error> {
+    let (width, height) = size.layout_dimensions()?;
+    if geometry
+        .bounds()
+        .iter()
+        .any(|ink| ink.left < 0.0 || ink.right > width || ink.bottom < 0.0 || ink.top > height)
+    {
+        let scope = crate::layout::fit::FitScope::root()
+            .child(crate::layout::AddressRole::PlotBody, 0)?
+            .child(role, 0)?;
+        round.record_failure(scope.failure(
+            crate::layout::fit::FitKind::LegendOrGuide,
+            "selected guide ink exceeds the exact root",
+        ))?;
+    }
+    Ok(())
 }
 
 #[expect(
@@ -1752,11 +1800,21 @@ pub(super) fn place_trained_panel(
                 None,
                 &root.floating_guides,
             );
-            root.operation
-                .drawn_collector
-                .lock()
-                .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
-                .placement_size = Some((width, height));
+            {
+                let mut drawn = root
+                    .operation
+                    .drawn_collector
+                    .lock()
+                    .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
+                drawn.placement_size = Some((width, height));
+                if let MeasuredRootContent::Single { plot, .. } = &plan.content {
+                    root.plot(&plot.plot_id)?.capture_color_scales(
+                        &plot.panel_path,
+                        None,
+                        &mut drawn.color_scales,
+                    )?;
+                }
+            }
             capture.complete(
                 &root.operation,
                 Some(&verifier),

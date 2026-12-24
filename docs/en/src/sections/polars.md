@@ -1,176 +1,322 @@
 <a id="polars"></a>
-## Polars: direct fields and column variables
+## Polars: plot columns and Series
 
 [简体中文](../zh-CN/index.html#polars)
 
 ![Grouped synthetic observations converted from a nullable Polars frame](gallery/polars/grouped_observations.svg)
 
-`lichtung-plot-polars` accepts a DataFrame with literal field names, or borrowed
-Series/Column variables directly. `Scatter::from_data(frame, "x", "y")` retains
-that frame for later `.hue("condition")` lookup; `Scatter::new(&x, &y)` binds
-variables without an implicit table. Both return an exact-family `PlotAdapter`.
-All native renderer items are re-exported unchanged through the adapter. It depends
-on polars-core 0.55.2; a matching facade reexports the same Polars types. The core
-renderer does not depend on either framework.
+`lichtung-plot-polars` plots columns from an eager Polars `DataFrame`, or
+borrowed `Series`/`Column` values directly. `Scatter::from_data(frame, "x", "y")`
+retains the frame for later lookups such as `.hue("condition")`, while
+`Scatter::new(&x, &y)` binds variables without an implicit table. Both return
+an exact-family `PlotAdapter` and re-export the native renderer items. The
+adapter uses `polars-core` 0.55.2; a matching `polars` facade shares the same
+types. The core renderer does not depend on Polars.
 
-This synthetic example appends two response chunks and leaves one response null.
-Sample IDs identify original observations independently of their current slots:
+For print, set `Theme::nature().for_reading(theme::ReadingContext::Paper)?`
+and choose dimensions with `size_with_unit`. On the `Output` returned by
+`render()?`, call `publication_report(output::PublicationSpec::nature(1)?)?`
+to [check the figure](#output) at a single-column width of 89 mm.
+
+### Plot nullable observations
+
+This synthetic example appends two response chunks into a 12-row frame: six
+Baseline samples and six Stimulated samples at concentrations from 0.2 to
+3.2 µM. One Baseline response is missing. Sample IDs identify the original
+observations independently of their current positions:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot-polars/examples/grouped_observations.rs:chunked-values}}
 ```
 
-Bindings preserve all input slots. Native scatter preparation decides which
-observations are scientifically usable; the adapter does not filter or renumber
-the source. Selected values are owned, but source-bound chaining keeps a frame
-borrow. The example explicitly converts into native Plot to release that context,
-drops the frame before publication and reuses the frozen Output for the second SVG:
+The scatter plot compares response by condition, with color showing the
+condition. At every concentration the Stimulated response is higher than the
+Baseline response; the missing Baseline reading leaves a gap rather than moving
+the later points. Binding keeps every input row, and the native scatter
+preparation decides which observations are drawable. The adapter does not filter
+or renumber the source.
+
+Binding copies the selected column values, while source-bound chaining keeps
+borrowing the frame. The example converts to a `Plot<kind::Scatter>` with
+`.into()` so it no longer borrows the frame, drops the frame before publication,
+and writes both SVG files from the same frozen `Output`:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot-polars/examples/grouped_observations.rs:observation-plot}}
 ```
 
-| Input role / dtype | Meaning |
-| --- | --- |
-| Numeric coordinates, samples, estimates or bounds | Signed/unsigned 8/16/32/64/128-bit integers and Float16/32/64; normal f64 rounding without an exactness gate. |
-| Categorical roles such as `.hue("condition")` | String/Categorical/Enum; decode exact string identities, not dictionary codes. Native order is first-observed, not Enum schema order. |
-| Boolean heatmap highlights | Boolean true/false/null; no numeric/string coercion. |
-| Untyped Null | The selected numeric/category/Boolean role produces an all-null snapshot of the same length; ambiguous trajectory x needs an explicit axis constructor. |
-| `.source_rows("sample_id")` | Integer IDs checked exactly against usize, then native uniqueness; null, negative, out-of-range and noninteger IDs fail. |
-| Heatmap/Matrix column selection | Ordered literal fields; `..` means all fields, not automatic numeric filtering. `Matrix::numeric_from_data` explicitly discovers supported numeric fields. |
-| Temporal, Decimal, binary, nested, object and unknown dtypes | Unsupported implicit interpretation, including empty columns. Choose units or project explicitly upstream. |
+### Supported columns and values
 
-All chunks and sliced validity offsets are honored. Repeated ScalarColumns use
-their logical length, not the one-element backing Series; full materialization
-may allocate and populate a Polars cache. Typed empty and all-null supported
-columns remain empty/all-null. Present NaN, infinity and signed zero are not null.
-Later source edits/rechunking cannot edit the returned snapshot.
+| Channel or dtype | Behavior |
+| --- | --- |
+| Numeric coordinates, samples, estimates or bounds | Signed and unsigned 8/16/32/64/128-bit integers and Float16/32/64 convert to `f64` with ordinary rounding; no exactness gate is imposed. |
+| Categorical roles such as `.hue("condition")` | String, Categorical or Enum columns use their exact string labels, not dictionary codes. Native order is first observed, not Enum schema order. |
+| Boolean heatmap highlights | Boolean true, false or null; no numeric or string coercion. |
+| Untyped Null | Selecting it as numeric, category or Boolean gives an all-null snapshot of the frame's length; an ambiguous trajectory x needs an explicit axis constructor. |
+| `.source_rows("sample_id")` | Integer IDs are checked exactly against `usize`, then checked for uniqueness; null, negative, out-of-range or non-integer IDs fail. |
+| Heatmap/Matrix column selection | Ordered literal fields; `..` means all fields, not automatic numeric filtering. `Matrix::numeric_from_data` explicitly discovers supported numeric fields. |
+| Temporal, Decimal, binary, nested, object and unknown dtypes | Not interpreted implicitly, including empty columns. Convert them explicitly or supply units upstream. |
+
+Conversion reads every chunk and honors validity offsets from sliced columns. A
+repeated scalar column uses the logical row count, not the length of its
+single-element backing Series; materializing a column may allocate memory and
+fill Polars' cache. Supported empty and all-null columns remain empty or
+all-null. Present NaN, infinity and signed zero are values, not null. Later
+edits to or rechunking of the source cannot change a returned snapshot.
 
 Names and raw keys are not trimmed or humanized. Unobserved dictionary levels do
-not become extra rows; use native `CategoryOrder::explicit` when you want an exact
-order of rendered categories. Conversion never sorts, drops, fills, aggregates,
-parses strings or executes LazyFrame/IO. Error sources retain Polars/native errors;
-invalid ID diagnostics name logical slots, not guessed original IDs.
+not become extra rows; use `CategoryOrder::explicit` when you need an exact
+order of rendered categories. Conversion never sorts, drops rows, fills,
+aggregates, parses strings or runs a lazy query or input/output operation.
+Errors keep their Polars or native source; invalid sample-ID diagnostics name
+current row positions rather than guessing original IDs.
 
-All 25 families support direct/source bindings, supplied intervals, distinct bar
-sample/estimate modes and flat supplied geometry. Independent `PointLayerAdapter`
-and `BarPointLayerAdapter` use their own sources and counts: a fitted line/band
-never inherits observation-layer labels, hue or facets. They add `.facet(cell)` /
-`.target(target)` whole-layer routing, `.split(field)` or `.split_grid(row, column)`
-per-observation original keys from the point layer's own source or direct values,
-and `get_target()` / `get_split()` readback, checking their own lengths and
-preserving field and source identity.
-
-Histogram `geometry(lower, upper, height, stat)` accepts supplied bins alone.
-Use `geometry_from_data(source, lower, upper, height, stat)` for source columns.
-Add optional `kde(x, density)` and `rug(x, baseline, top)` with direct variables,
-or `kde_from_data` and `rug_from_data` with their own source as the first argument.
-Auxiliary sources never fall back to the bins source. `value_dimension` and
-`height_dimension` override inferred scientific names independently.
-
-Raincloud `geometry` binds summary (category/q1/median/q3), density
-(category/y/width) and points (category/y/strip), then category/value dimensions;
-`geometry_with_hue` adds hue after each category and a final hue dimension.
-The corresponding Raincloud source forms prefix the summary source and two
-optional auxiliary sources. Each domain aligns independently, and only the
-main source remains for later lookup. Scientific dimensions and display titles
-are distinct. Raw keys match across independent domains; summary order controls
-groups while point alpha follows original point rows.
-
-Sample Histogram `composite_precomputed_kde(x, y)` binds direct KDE columns;
-`composite_precomputed_kde_from_data(frame, x, y)` uses an independent frame and
-releases it after snapshotting. Samples, bins, stat and main lookup are unchanged;
-select Density explicitly.
+### Select columns and variables
 
 | Explicit operation | Meaning |
 | --- | --- |
-| `Line::from_data(&frame, "time", ["b", "a"])`; equivalent Scatter/sample-distribution forms | Preserve actual x/category and selected variable order; column identity supplies native group/hue or positioned series. Direct many-y accepts ordered borrowed Series/Column collections. |
-| `Line::indexed_from_data(&frame, ["a", "b"])`; equivalent Scatter methods | Explicit row-position x. `indexed_numeric_from_data` discovers supported numeric columns in schema order. |
-| `Boxplot::columns_from_data(&frame, ["a", "b"])`; equivalent Violin/Raincloud methods | Column identity is category, cells are samples. `numeric_columns_from_data` explicitly discovers numeric columns. |
-| `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | Rectangle with separate row display metadata; `records_from_data` instead binds categorical cell records. |
+| `Line::from_data(&frame, "time", ["b", "a"])`, with equivalent Scatter and sample-distribution forms | Keep the real x or category and the selected variable order; column labels supply the native group, hue or positioned series. Direct many-y calls accept ordered borrowed Series/Column collections. |
+| `Line::indexed_from_data(&frame, ["a", "b"])`, with equivalent Scatter methods | Use row positions as x. `indexed_numeric_from_data` discovers supported numeric columns in schema order. |
+| `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | Bind `n + 1` monotonic edges (or explicit `0..=n` indexed edges) and `n` DataFrame heights with optional shared `.baseline(...)`. |
+| `Boxplot::columns_from_data(&frame, ["a", "b"])`, with equivalent Violin/Raincloud methods | Column label is the category and cells are samples. `numeric_columns_from_data` explicitly discovers numeric columns. |
+| `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | Bind signed heights/spans, baselines and width/gap controls by DataFrame field; `heights_matrix_from_data(&frame, "cat", ["u", "v"])` and `estimates_matrix_from_data` bind ordered matrix columns. |
+| `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | Rectangle with separate row display labels; `records_from_data` binds categorical cell records instead. |
 | `Matrix::from_data(&frame, ["b", "a"])?.column_labels(["B", "A"])?` | Ordered scatter-matrix variables with independent display labels, not heatmap inference. |
 
-Empty/duplicate/missing selections fail; selecting all does not silently exclude
-metadata. Numeric discovery excludes untyped Null columns, while an explicit
-numeric selection resolves Null as numeric. Actual source names remain identities.
-Direct collection entries use local ordinals with supplied names as display
-metadata; duplicate display names retain native collision validation, not silent
-merging or renaming.
+`Line::connection` and `LinePath::connection` forward the shared
+`plots::ConnectionTemplate`; for example
+`Line::from_data(&frame, "year", "rank")?.group("team")?.hue("team")?.connection(ConnectionTemplate::smoothstep())?`
+keeps each team's path and uses explicit smooth geometry between adjacent
+source rows. Explicit two-column templates use `ConnectionTemplate::new`.
+`Step::new` and `Step::from_data` bind ordered observation step series with
+`.step_where(...)` and `.get_step_where()` (`Pre`, `Post`, or `Mid`, default
+`Post`). The adapter never reorders, drops or adds rows; sorting and source-order
+rules remain native.
 
-Wide/grid expansion follows logical row-major order. Ordinary hue/group/series,
-facets and observation-alpha bindings repeat source-row values. `_cells` methods
-explicitly bind expanded slots, even when lengths coincide. Generated-column role
-and facet methods select the column dimension without magic reserved field names.
-Unique per-cell IDs are never made by repeating row IDs. Grid highlights/ID
-rectangles must match both dimensions; `highlight_cells` and
-`source_rows_cells` also accept explicit flattened vectors. True highlights add
-borders independently of null validity. Many-y Line bounds require matching column
-collections. Display label calls preserve one another; `.labels(...)` replaces the
-complete native policy without resurrecting old aliases later.
+Empty, duplicate and missing selections fail at binding; selecting every column
+with `..` does not silently exclude metadata. Numeric discovery skips untyped
+Null columns, while an explicit numeric selection resolves them as all-null
+values. Source field names stay the keys used to match data. Direct collection
+entries are distinguished by local position, with supplied names as display labels;
+duplicate display names still follow native collision validation rather than
+being merged or renamed silently.
 
-Status methods explicitly map Boolean or categorical availability; missing estimates
-never infer it. Alpha uses finite non-null numeric coefficients in [0,1], explicit Single values,
-native numeric/category mappings and actual keyed/bin units, not arbitrary
-observation reduction. `_map` callbacks receive native values prepared by the
-adapter, materialize once and preserve their declaration when row-expanded.
-Generated-column alpha uses raw source names as keys, or zero-based local ordinals
-for direct column collections. Independent keyed/bin `_from_data` tables resolve
-at the call, do not replace the main source and are not retained.
+Wide and grid expansion follows logical row-major order. Ordinary hue, group,
+series, facet and observation-alpha bindings repeat source-row values. Methods
+ending in `_cells` explicitly bind the expanded cells even when lengths happen
+to match. Generated-column role and facet methods select the column dimension
+without a magic reserved field name. Unique per-cell IDs are never produced by
+repeating row IDs. Grid highlight and ID inputs must match both dimensions;
+for an already flattened grid, pass native `BooleanValues` or `SourceRows`
+directly. A true highlight adds a border independently of null validity. Many-y
+Line bounds require matching column collections. Setting x, y and row labels
+independently keeps earlier settings, while `.labels(...)` replaces the full
+native label policy without reviving old aliases.
 
-`significance_pairwise_from_data` / `significance_attached_from_data` bind an
-independent result table. Targets are category bindings, category/series pairs or
-typed native targets; marks are supplied p-values, native marks or explicitly
-mapped categories. Native scalars explicitly broadcast; non-scalars agree on result
-count, not observation count. Single/grid-facet variants preserve exact ownership.
-Root preparation functions return reusable native annotations; ordinary
-`.significance(...)` appends them unchanged. No hypothesis tests or p-value
-adjustments are performed. Authored layers and multi-component pixel grids use
-`elements::LayerAdapter` and `elements::pixel_data_components` (`[height, width]`
-row-major grids); `PlotAdapter` binds DataFrame columns across `point_size`,
-`line_width`, `point_color_numeric`, `point_color_categorical`, and
-`point_color_components`.
+### Unevenly spaced groups
 
-`Plot::facet_series([("A", &a), ("B", &b)], layout)` snapshots two
-same-family plots. Use `&dyn layout::FacetPlotSource` to mix families.
-The resulting `Faceted` keeps the selected fields of each plot independently;
+Use the measured dose to position each box. The dose and response columns
+share the same observation rows.
+
+```rust
+use lichtung_plot_polars::Boxplot;
+
+let boxes = Boxplot::from_data(&df, "dose", "response")?
+    .native_scale(true)
+    .x_unit("mg")?;
+```
+
+### Units and supplied distributions
+
+Use `binding::with_unit` to declare a unit on a selected column, for example
+`Histogram::from_data(&frame, with_unit("period", "s")?)?`. Supplied bin edges,
+heights and independent curve columns can be wrapped individually as well. See
+[distributions after unit conversion](#distribution-units) for target units,
+bin widths, densities and converted geometry.
+
+Sample `Density` forwards `.kernel(Kernel)`, `.bandwidth(Bandwidth)` and
+`.adjust(f64)`, with `get_kernel()`, `get_bandwidth()` and `get_adjust()`
+readback. Built-in kernels are Gaussian, Epanechnikov, Triangular and Uniform;
+bandwidth policies are Scott, Silverman and `Absolute(h)` in source units.
+
+The same `.kernel(...)`, `.bandwidth(...)` and `.adjust(...)` methods
+configure sample Violin and Raincloud, internal Histogram KDE and native
+Matrix and Marginal densities. The bandwidth function sees each variable
+in its original unit. Automatic grids keep nominal nodes when they leave at
+least four intervals per fitted bandwidth; otherwise they add nodes near the
+samples for each bandwidth, preserve exact endpoints, and skip a gap only when
+the kernel has fallen to zero at both ends. If the grid cannot provide that
+resolution within 2,048 nodes, or the support cannot be represented,
+preparation fails.
+
+Use `.kernel(Kernel::function(|u| Ok(1. - u.abs())).support((-1., 1.)))`
+to supply a triangular shape. `get_kernel()` borrows the declaration.
+
+Pass `.bandwidth(Bandwidth::function(|_| Ok(2.0)))` to supply a rule
+in input units. The callback receives the same `SampleView` as in the core.
+
+Set `.support(lo, hi)`, `.boundary(DensityBoundary::Reflect)`,
+`.support_norm(SupportNorm::WithinSupport)` and `.cumulative(true)` on
+the adapter. Use `get_support()`, `get_boundary()`, `get_support_norm()`
+and `get_cumulative()` to inspect the configuration before fitting.
+
+Use `.grid(&nodes)?` for direct evaluation points, or `.grid_from_data(&g, "position")?`
+for a column in a separate table. The points stay fixed across sample panels.
+
+For a row facet by site, `.grid_scope(DistributionScope::by(["site"])?)`
+shares coordinates within sites. `.normalization(DistributionNormalization::WithinPanel)`
+keeps the denominator local to each panel.
+
+Use `.weights("mass")?` to bind nonnegative probability masses aligned
+with the samples, `.get_weights()` to inspect them, and `.clear_weights()`
+to restore equal mass.
+
+For a sample histogram, pass `HistogramBins::width_function` or
+`HistogramBins::edges_function` to `.bins(...)`. The `SampleView` preserves
+the original slots and any row IDs and weights for each `bin_scope`.
+`get_bins()` borrows the rule without running it.
+
+Histogram `geometry(lower, upper, height, stat)` accepts supplied bins;
+`geometry_from_data(source, lower, upper, height, stat)` selects source
+columns. Add optional `kde(x, density)` and `rug(x, baseline, top)` from direct
+variables, or `kde_from_data` and `rug_from_data` with their own source as the
+first argument. Auxiliary sources never fall back to the bins source.
+`value_dimension` and `height_dimension` override inferred scientific dimension
+names independently.
+
+Raincloud `geometry` reads summary (`category`, `q1`, `median`, `q3`),
+density (`category`, `y`, `width`) and points (`category`, `y`, `strip`)
+columns, followed by category and value dimension names. `geometry_with_hue`
+adds a hue column after each category role and a final hue dimension. In the
+`_from_data` forms, pass the summary source first, then up to two optional
+sources for density and points. Each component aligns on its own; raw keys match
+across components, summary order controls drawn group order, and point alpha
+follows the original point rows. Only the summary source remains available for
+later lookups. Scientific dimension names and display titles are separate.
+
+Sample Histogram `composite_precomputed_kde(x, y)` binds direct kernel-density
+columns, while `composite_precomputed_kde_from_data(frame, x, y)` snapshots an
+independent frame and releases it. Samples, bins, statistic and the main lookup
+stay unchanged; select `Density` explicitly.
+`Histogram::kde_overlay(KdeOverlay::MatchArea)` and
+`Histogram::kde_overlay(KdeOverlay::ExpectedBinMass)` scale sample or supplied
+KDE overlays to the displayed histogram units without re-estimating supplied
+curves. `get_kde_overlay()` and `clear_kde_overlay()` inspect or restore the
+legacy density composite behavior. Sample overlays without a composite fit the
+internal KDE without a rug; supplied geometry keeps its own optional rug. A
+result geometry carrying an overlay is display readback and is rejected as raw
+density input; rebuild supplied geometry from its bins and `kde_raw` columns.
+`Histogram::element(HistogramElement)` and `get_element()` switch between
+`Bars` (default), `Step`, and `FrequencyPolygon` without changing statistics,
+bin membership, or overlays.
+
+### Alpha, significance and layered content
+
+Status methods explicitly map Boolean or categorical availability; missing
+estimates never infer it. Alpha accepts finite, non-null numeric coefficients in
+[0, 1], explicit `Single` values, native numeric or category mappings and actual
+keyed or bin units. `_map` callbacks receive native values prepared by the
+adapter, run once, and keep their declaration when row-expanded. Generated-column
+alpha uses raw source names as keys, or zero-based local ordinals for direct
+column collections. Independent keyed or bin `_from_data` tables resolve at the
+call, do not replace the main source, and nothing keeps borrowing the result
+table.
+
+`elements::significance_pairwise_from_data` and
+`elements::significance_attached_from_data` bind an independent result table.
+Targets are category bindings, category/series pairs or typed native targets;
+marks are supplied p-values, native marks or explicitly mapped categories.
+Native scalars broadcast explicitly; non-scalars agree on result count, not
+observation count. Facet and grid-facet variants keep each result attached to
+the corresponding panel or cell. Top-level helper functions return reusable
+native annotations; `.significance(...)` appends them unchanged. No hypothesis tests
+or p-value adjustments are performed. Authored layers and multi-component pixel
+grids use `elements::LayerAdapter` and `elements::pixel_data_components`
+(`[height, width]` row-major grids); `PlotAdapter` binds DataFrame columns
+across `point_size`, `line_width`, `point_color_numeric`,
+`point_color_categorical` and `point_color_components`.
+
+Independent `PointLayerAdapter` and `BarPointLayerAdapter` use their own
+sources and counts, so supplemental point layers never inherit the main
+observation layer's labels, hue or facets. They provide `.facet(cell)` or
+`.target(target)` for whole-layer routing, `.split(field)` or
+`.split_grid(row, column)` for per-observation original keys from that layer's
+own source or direct values, and `get_target()` / `get_split()` readback. The
+adapter checks lengths against its own records and keeps the original field and
+source binding.
+
+For a custom statistic, select the input columns with
+`LayerAdapter::from_data(&df, layer)?.x("day")?.y("reading")?.stat(stat)?`.
+The elements of `layer` select the output fields with `after_stat`. Use
+`get_stat()` to inspect the declaration, `stat_result()` for a standalone
+calculation, or `drawing.add(bound)?.render_with_results()` to read the
+values used for the marks.
+
+For coincident points, bind `.weights("mass")?.stat(Stat::count_points())?`.
+To keep the first record for each distinct combination of coordinates and
+quality flag, use `.compare_key("qc")?.stat(Stat::unique_rows())?`.
+The representative slots follow the logical row order. Numeric `.weights(...)`
+remains case mass; for exact frequency counts use
+`.frequency_weights("w")?`, which selects the integer column before any
+floating-point conversion. Bind independent resampling keys with
+`.sampling_units("unit")?`; `get_weights()`, `get_weight_kind()` and
+`get_sampling_units()` inspect the original binding. A custom `Stat::function`
+receives exact frequencies through `group.integer(DataRole::Weights)` and keys
+through `group.axis(DataRole::SamplingUnits)`.
+
+`Stat::percentiles([0., 50., 100.])?` and `Stat::percentiles_count(5)?` use the same
+binding: bind the observation column with `.y("v")`, optional numeric mass
+with `.weights("mass")` or exact counts with `.frequency_weights("n")`, and
+optional `.hue("g")` / `.group(...)`; no `x` binding is required.
+Select `PercentileField::Percentile` / `PercentileField::Y` with `after_stat`.
+Percentiles reject `sampling_units` and `compare_key`.
+
+### Facets, marginals and matrices
+
+`Plot::facet_series([("A", &a), ("B", &b)], layout)` snapshots two same-family
+plots. To mix families, use `&dyn layout::FacetPlotSource`. The resulting
+`Faceted` keeps the selected fields of each plot independently;
 `replace_panel` accepts another bound adapter at the same key.
 
-Polars `Marginal` values accept `.joint(draw)?`, `.top(draw)?` and
-`.right(draw)?` with an adapter or core `PanelDraw`, a bare function, or a
-native `Plot` by value or reference. Joint receives X and Y; Top and Right
-receive paired x and y as `Value`, and Right is mounted on physical
-`(statistic, value)` axes. Projected draws rerun on `source_rows`/`hue`/`group`
-edits while an existing `Plot` keeps its own rows. `panel_draw(region)` reads
-the declaration and `get_panel` snapshots the mounted child.
+Polars `Marginal` plots accept `.joint(draw)?`, `.top(draw)?` and
+`.right(draw)?` with an adapter or core `PanelDraw`, a plain function, or a
+native `Plot` by value or reference. Joint receives X and Y; Top receives paired
+x as `Value`; Right receives paired y as `Value` and is drawn with the statistic
+on physical X and the measurement on physical Y. Changing `source_rows`, `hue`
+or `group` regenerates projected drawings, while an existing `Plot` keeps its
+own rows. `panel_draw(region)` reads the declaration and `get_panel` snapshots
+the mounted child.
 
-Polars `Matrix` and `MappedMatrix` adapters likewise support scientific regional
-dispatch: `diagonal(mark)?`, `off_diagonal(mark)?`, `lower(mark)?`, `upper(mark)?`
-and `pair_mark(x, y, mark)?` address original typed keys, and `MappedMatrix` adds
+Polars `Matrix` and `MappedMatrix` adapters support regional dispatch too:
+`diagonal(mark)?`, `off_diagonal(mark)?`, `lower(mark)?`, `upper(mark)?` and
+`pair_mark(x, y, mark)?` address original typed keys, and `MappedMatrix` adds
 fallible `corner(bool)?`, `clear_pair_mark(x, y)?`, `panel_draw(&path)` and
-`get_panel(&path)`. A mark accepts this adapter's `MatrixMark` (`Blank`, `Pair` or
-`Draw`), a `PanelDraw`, bare function, native or adapter plot, or core `MatrixMark`.
-Adapter `PanelDraw` fields such as `.numeric(alias, "field")` bind once on the Matrix
-observation domain; only the parent supplies observation IDs. `source_rows`/`hue`/`group`
-regenerate projected children while independent plots keep their rows; Full capture
-retains rules, attached fields and selectors, and a function mark fails at its rule
-path.
+`get_panel(&path)`. A mark accepts this adapter's `MatrixMark` (`Blank`,
+`Pair` or `Draw`), a `PanelDraw`, a plain function, a native or adapter plot,
+or a core `MatrixMark`. Adapter `PanelDraw` fields such as
+`.numeric(alias, "field")` bind once on the Matrix observation domain; only the
+parent supplies observation IDs. `source_rows`, `hue` and `group` edits
+regenerate projected children while independent plots keep their separate
+rows; Full capture records rules, attached fields and selectors, and a function
+mark fails at its rule path.
 
-Native Canvas composition uses explicit standard conversion into an exact native
-Plot. With one compatible resolved core, native types from this adapter and the
-ndarray adapter are identical; neither adapter depends on the other. Binding
-failures use `AdapterError`; output keeps native `Error`/`Result`, with lossless
-conversion for a combined `?` workflow. No public conversion-function catalog or
-adapter result alias is required. `PlotAdapter::inset` and
-`PlotAdapter::inset_with(child, rect, InsetOptions)` snapshot owned or borrowed
-exact-family children while retaining the parent's family, DataFrame lookup and
-binding metadata; core `InsetOptions` is re-exported at the adapter root and
-`coordinates::AxisWindow2D` supplies typed source windows.
+To compose with a native Canvas or other native plots, call `.into()` to obtain
+the `Plot<kind::Family>` that no longer borrows the DataFrame. If this
+adapter and the ndarray adapter resolve to the same compatible `lichtung-plot`
+core, their re-exported native types are identical; neither adapter depends on
+the other. Binding failures use `AdapterError`, while output keeps native
+`Error` and `Result`, with conversion so one `?` workflow can handle both.
+`PlotAdapter::inset` and `PlotAdapter::inset_with(child, rect, InsetOptions)`
+snapshot exact-family children passed by value or reference while keeping the
+parent's family, DataFrame lookup and binding metadata. Core `InsetOptions` is re-exported
+at the adapter root, and `coordinates::AxisWindow2D` supplies typed source
+windows.
 
 Run `cargo run --locked --offline -p lichtung-plot-polars --example grouped_observations`.
-No output argument is required; one optional directory redirects the SVGs and is
-created if needed. The adapter requests no facade IO/lazy features, but upstream
-polars-core still includes Tokio/async dependencies; it is not a runtime-free graph.
+No output argument is required; one optional directory redirects both SVGs and is
+created if needed.
+
 [Selectable-text SVG](gallery/polars/grouped_observations_text.svg) ·
 [Complete source](examples/lichtung-plot-polars/grouped_observations.rs) ·
 [Plotting API](https://docs.rs/lichtung-plot-polars/latest/lichtung_plot_polars/index.html) ·
-[Back to native data](#data)
+[Back to data and tables](#data)

@@ -213,7 +213,7 @@ fn regional_insets_share_a_sparse_slot_without_duplicating_drawings() -> Result<
         panic!()
     };
     // A matching index alone cannot redirect the guide edit to a segment.
-    let other = host(scatter().add(Element::segment(1., 1., 2., 2.)?)?)?;
+    let other = host(scatter().add(Element::segment_xy(1., 1., 2., 2.)?)?)?;
     let style = recipe.style()?;
     assert!(other.apply_style(&style).is_err());
     for actual in [

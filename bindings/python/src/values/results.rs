@@ -1,12 +1,13 @@
 //! Typed owning scientific results; all field values are the actual native payloads.
 
 use lichtung_plot::{
-    plots::{DensityResult, HistogramResult, ProbabilityPlotResult},
+    plots::{DensityResult, EcdfResult, HistogramResult, ProbabilityPlotResult},
     stats::{
-        BinField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField, FitGroupResult,
-        FitObservationRows, FitParameters, FitPredictionRows, FitResponse, FitResult,
-        RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
-        StatResult, SummaryField, WaterfallField,
+        BinField, CountPointsField, DensityField, EcdfField, Fit, FitCoefficients, FitDiagnostics,
+        FitField, FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows,
+        FitResponse, FitResult, IntervalField, PercentileField, RankField, RenderWithResults,
+        ScientificResult, ScientificResultEntry, StatField, StatFieldInfo, StatResult,
+        SummaryField, WaterfallField,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -22,9 +23,13 @@ use super::{
         },
         enum_member, enum_value, integer_object,
     },
+    units::PyUnit,
     PyHistogramGeometry, PyRaincloudGeometry,
 };
 use crate::{native_error, output::PyOutput};
+
+pub(crate) mod function;
+pub(crate) mod interval;
 
 const STATS: &str = "lichtung_plot.stats";
 
@@ -64,12 +69,34 @@ record!(
     "lichtung_plot.stats",
     StatResult
 );
-record!(
-    PyStatFieldInfo,
-    "StatFieldInfo",
-    "lichtung_plot.stats",
-    StatFieldInfo
-);
+#[pyclass(name = "StatFieldInfo", module = "lichtung_plot.stats", frozen)]
+struct PyStatFieldInfo {
+    key_fields: Vec<StatField>,
+    nullable: Option<bool>,
+    field: StatField,
+    unit: Option<lichtung_plot::units::Unit>,
+    value_type: lichtung_plot::data::DataValueType,
+    domain: Option<lichtung_plot::data::DataDomainRef>,
+}
+
+impl PyStatFieldInfo {
+    fn declared<D>(native: &StatFieldInfo<D>) -> Self {
+        Self {
+            key_fields: native.key_fields().to_vec(),
+            nullable: native.nullable(),
+            field: native.field(),
+            unit: native.get_unit().cloned(),
+            value_type: native.value_type(),
+            domain: None,
+        }
+    }
+    fn actual(native: &StatFieldInfo) -> Self {
+        Self {
+            domain: Some(native.domain().clone()),
+            ..Self::declared(native)
+        }
+    }
+}
 record!(
     PyHistogramResult,
     "HistogramResult",
@@ -94,6 +121,24 @@ record!(
     "ProfileCounts",
     "lichtung_plot.plots",
     lichtung_plot::plots::ProfileCounts
+);
+record!(
+    PyProfileMeans,
+    "ProfileMeans",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::ProfileMeans
+);
+record!(
+    PyProfileExtrema,
+    "ProfileExtrema",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::ProfileExtrema
+);
+record!(
+    PyProfileQuantiles,
+    "ProfileQuantiles",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::ProfileQuantiles
 );
 record!(
     PyGroupedObservations,
@@ -135,10 +180,106 @@ macro_rules! grouped_result {
     };
 }
 
+fn py_profile_group_keys(
+    category: &Bound<'_, PyAny>,
+    series: Option<&Bound<'_, PyAny>>,
+) -> PyResult<lichtung_plot::data::GroupKeys> {
+    if let Ok(keys) = category.cast::<super::data::access::PyGroupKeys>() {
+        if series.is_some() {
+            return Err(PyTypeError::new_err(
+                "pass either GroupKeys or (category, series), not both",
+            ));
+        }
+        return Ok(keys.get().native.clone());
+    }
+    let cat = crate::input::direct_profile_axis(category, "category")?;
+    let cat_dim = lichtung_plot::data::GroupDimensionRef::Named(lichtung_plot::data::RawKey::from(
+        cat.name(),
+    ));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![cat];
+    if let Some(s) = series.filter(|s| !s.is_none()) {
+        let ser = crate::input::direct_profile_axis(s, "series")?;
+        dims.push(lichtung_plot::data::GroupDimension::Series.into());
+        cols.push(ser);
+    }
+    lichtung_plot::data::GroupKeys::new(dims, cols).map_err(native_error)
+}
+
+fn py_profile_numeric(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<lichtung_plot::NumericValues> {
+    crate::input::direct_profile_numeric(value, role)
+}
+
+fn py_extract_integers(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<lichtung_plot::data::IntegerValues> {
+    if let Ok(iv) = value.cast::<PyIntegerValues>() {
+        return Ok(iv.get().native.clone());
+    }
+    let mut items = Vec::new();
+    for entry in value.try_iter()? {
+        let entry = entry?;
+        if entry.is_none() {
+            items.push(None);
+        } else {
+            let n: i64 = entry.extract()?;
+            items.push(Some(lichtung_plot::data::ExactInteger::from(n)));
+        }
+    }
+    lichtung_plot::data::IntegerValues::nullable(role, items).map_err(native_error)
+}
+
 grouped_result!(PyBoxSummary,
     category => PyAxisValues,
     q1 => PyNumericValues, median => PyNumericValues, q3 => PyNumericValues,
     low => PyNumericValues, high => PyNumericValues;
+    #[new]
+    #[pyo3(signature = (category, q1, median, q3, low, high, *, series=None))]
+    fn py_new(
+        category: &Bound<'_, PyAny>,
+        q1: &Bound<'_, PyAny>,
+        median: &Bound<'_, PyAny>,
+        q3: &Bound<'_, PyAny>,
+        low: &Bound<'_, PyAny>,
+        high: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let groups = py_profile_group_keys(category, series)?;
+        let q1 = py_profile_numeric(q1, "q1")?;
+        let median = py_profile_numeric(median, "median")?;
+        let q3 = py_profile_numeric(q3, "q3")?;
+        let low = py_profile_numeric(low, "low")?;
+        let high = py_profile_numeric(high, "high")?;
+        let native =
+            lichtung_plot::plots::BoxSummary::from_groups(groups, q1, median, q3, low, high)
+                .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn fences(&self, lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let lo = py_profile_numeric(lower, "lower")?;
+        let hi = py_profile_numeric(upper, "upper")?;
+        let native = self.native.fences(lo, hi).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, values, *, series=None))]
+    fn outliers(
+        &self,
+        category: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let vals = py_profile_numeric(values, "values")?;
+        let native = self.native.outliers(keys, vals).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
     fn get_fences(&self) -> Option<PyBounds> {
         self.native
             .get_fences()
@@ -157,6 +298,107 @@ grouped_result!(PyBoxSummary,
 grouped_result!(PyDensityProfiles,
     coordinate => PyNumericValues, density => PyNumericValues,
     normalized_width => PyNumericValues, bandwidth => PyNumericValues, display_maximum => PyNumericValues;
+    #[new]
+    #[pyo3(signature = (category, coordinate, density, *, series=None))]
+    fn py_new(
+        category: &Bound<'_, PyAny>,
+        coordinate: &Bound<'_, PyAny>,
+        density: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let groups = py_profile_group_keys(category, series)?;
+        let coord = py_profile_numeric(coordinate, "coordinate")?;
+        let dens = py_profile_numeric(density, "density")?;
+        let native = lichtung_plot::plots::DensityProfiles::new(groups, coord, dens)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn summaries(&self, summary: &PyBoxSummary) -> PyResult<Self> {
+        let native = self
+            .native
+            .summaries(summary.native.clone())
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, values, *, series=None))]
+    fn observations(
+        &self,
+        category: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let vals = py_profile_numeric(values, "values")?;
+        let native = self.native.observations(keys, vals).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, counts, *, series=None))]
+    fn counts(
+        &self,
+        category: &Bound<'_, PyAny>,
+        counts: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let cnts = py_extract_integers(counts, "counts")?;
+        let native = self.native.counts(keys, cnts).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, means, *, series=None))]
+    fn means(
+        &self,
+        category: &Bound<'_, PyAny>,
+        means: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let vals = py_profile_numeric(means, "means")?;
+        let native = self.native.means(keys, vals).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, low, high, *, series=None))]
+    fn extrema(
+        &self,
+        category: &Bound<'_, PyAny>,
+        low: &Bound<'_, PyAny>,
+        high: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let lo = py_profile_numeric(low, "low")?;
+        let hi = py_profile_numeric(high, "high")?;
+        let native = self.native.extrema(keys, lo, hi).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, probabilities, values, *, series=None))]
+    fn quantiles(
+        &self,
+        category: &Bound<'_, PyAny>,
+        probabilities: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = py_profile_group_keys(category, series)?;
+        let probs = py_profile_numeric(probabilities, "probabilities")?;
+        let vals = py_profile_numeric(values, "values")?;
+        let native = self
+            .native
+            .quantiles(keys, probs, vals)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[getter]
+    fn has_bandwidth(&self) -> bool {
+        self.native.get_bandwidth().is_some()
+    }
+
     fn get_summaries(&self) -> Option<PyBoxSummary> {
         self.native
             .get_summaries()
@@ -177,9 +419,39 @@ grouped_result!(PyDensityProfiles,
             .cloned()
             .map(|native| PyProfileCounts { native })
     }
+
+    fn get_means(&self) -> Option<PyProfileMeans> {
+        self.native
+            .get_means()
+            .cloned()
+            .map(|native| PyProfileMeans { native })
+    }
+
+    fn get_extrema(&self) -> Option<PyProfileExtrema> {
+        self.native
+            .get_extrema()
+            .cloned()
+            .map(|native| PyProfileExtrema { native })
+    }
+
+    fn get_quantiles(&self) -> Option<PyProfileQuantiles> {
+        self.native
+            .get_quantiles()
+            .cloned()
+            .map(|native| PyProfileQuantiles { native })
+    }
 );
 
 grouped_result!(PyProfileCounts, counts => PyIntegerValues;
+);
+
+grouped_result!(PyProfileMeans, means => PyNumericValues;
+);
+
+grouped_result!(PyProfileExtrema, low => PyNumericValues, high => PyNumericValues;
+);
+
+grouped_result!(PyProfileQuantiles, probabilities => PyNumericValues, values => PyNumericValues;
 );
 
 grouped_result!(PyGroupedObservations, values => PyNumericValues;
@@ -192,15 +464,33 @@ grouped_result!(PyGroupedObservations, values => PyNumericValues;
     }
 );
 
-fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
+pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
     type FieldParser = fn(&str) -> Option<StatField>;
+    if let Ok(field) = value.cast::<function::PyStatField>() {
+        return Ok(field.get().native.clone());
+    }
     let module = PyModule::import(value.py(), STATS)?;
-    let parsers: [(&str, FieldParser); 5] = [
+    let parsers: [(&str, FieldParser); 10] = [
+        ("CountPointsField", |name| {
+            CountPointsField::from_name(name).map(Into::into)
+        }),
         ("BinField", |name| BinField::from_name(name).map(Into::into)),
         ("DensityField", |name| {
             DensityField::from_name(name).map(Into::into)
         }),
+        ("EcdfField", |name| {
+            EcdfField::from_name(name).map(Into::into)
+        }),
+        ("RankField", |name| {
+            RankField::from_name(name).map(Into::into)
+        }),
         ("FitField", |name| FitField::from_name(name).map(Into::into)),
+        ("IntervalField", |name| {
+            IntervalField::from_name(name).map(Into::into)
+        }),
+        ("PercentileField", |name| {
+            PercentileField::from_name(name).map(Into::into)
+        }),
         ("SummaryField", |name| {
             SummaryField::from_name(name).map(Into::into)
         }),
@@ -228,11 +518,23 @@ fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
     Err(PyTypeError::new_err("expected a typed scientific field"))
 }
 
-fn field_object(py: Python<'_>, field: StatField) -> PyResult<Py<PyAny>> {
+pub(crate) fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyAny>> {
     match field {
+        StatField::Custom(_) => Ok(Py::new(
+            py,
+            function::PyStatField {
+                native: field.clone(),
+            },
+        )?
+        .into_any()),
+        StatField::CountPoints(field) => enum_member(py, STATS, "CountPointsField", field.name()),
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
+        StatField::Ecdf(field) => enum_member(py, STATS, "EcdfField", field.name()),
+        StatField::Rank(field) => enum_member(py, STATS, "RankField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
+        StatField::Interval(field) => enum_member(py, STATS, "IntervalField", field.name()),
+        StatField::Percentile(field) => enum_member(py, STATS, "PercentileField", field.name()),
         StatField::Summary(field) => enum_member(py, STATS, "SummaryField", field.name()),
         StatField::Waterfall(field) => enum_member(py, STATS, "WaterfallField", field.name()),
         StatField::Original(role) => {
@@ -254,6 +556,20 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Density(native) => Ok(Py::new(
             py,
             PyDensityResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Ecdf(native) => Ok(Py::new(
+            py,
+            PyEcdfResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Stackplot(native) => Ok(Py::new(
+            py,
+            PyStackplotResult {
                 native: native.clone(),
             },
         )?
@@ -396,20 +712,37 @@ impl PyScientificResultEntry {
 #[pymethods]
 impl PyStatFieldInfo {
     #[getter]
+    fn key_fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.key_fields
+                .iter()
+                .map(|f| field_object(py, f))
+                .collect::<PyResult<Vec<_>>>()?,
+        )
+    }
+    #[getter]
+    fn nullable(&self) -> Option<bool> {
+        self.nullable
+    }
+    /// Physical unit of the actual result field, including exact counts when measured.
+    fn get_unit(&self) -> Option<PyUnit> {
+        self.unit.as_ref().map(Into::into)
+    }
+
+    #[getter]
     fn field(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        field_object(py, self.native.field())
+        field_object(py, &self.field)
     }
 
     #[getter]
-    fn name(&self) -> &'static str {
-        self.native.name()
+    fn name(&self) -> &str {
+        self.field.name()
     }
 
     #[getter]
-    fn domain(&self) -> PyDataDomainRef {
-        PyDataDomainRef {
-            native: self.native.domain().clone(),
-        }
+    fn domain(&self) -> Option<PyDataDomainRef> {
+        self.domain.clone().map(|native| PyDataDomainRef { native })
     }
 
     #[getter]
@@ -418,22 +751,30 @@ impl PyStatFieldInfo {
             py,
             "lichtung_plot.data",
             "DataValueType",
-            self.native.value_type().as_str(),
+            self.value_type.as_str(),
         )
     }
 }
 
 #[pymethods]
 impl PyStatResult {
+    #[getter]
+    fn interval_method(&self) -> Option<&'static str> {
+        self.native.interval_method().map(interval::method_name)
+    }
+    #[getter]
+    fn intervals_nested(&self) -> Option<bool> {
+        self.native.intervals_nested()
+    }
+    #[getter]
+    fn representative_slots<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .representative_slots()
+            .map(|slots| PyTuple::new(py, slots.iter().copied()))
+            .transpose()
+    }
     fn fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.native
-                .fields()
-                .iter()
-                .cloned()
-                .map(|native| PyStatFieldInfo { native }),
-        )
+        PyTuple::new(py, self.native.fields().iter().map(PyStatFieldInfo::actual))
     }
 
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
@@ -464,6 +805,19 @@ impl PyStatResult {
     }
 }
 
+fn distribution_mass(
+    value: Option<&lichtung_plot::stats::DistributionMass>,
+    py: Python<'_>,
+) -> PyResult<Option<Py<PyAny>>> {
+    use lichtung_plot::stats::DistributionMass;
+    match value {
+        None => Ok(None),
+        Some(DistributionMass::Count(n)) => integer_object(py, n).map(Some),
+        Some(DistributionMass::Weight(w)) => Ok(Some(w.into_pyobject(py)?.into_any().unbind())),
+        _ => Err(PyTypeError::new_err("unsupported distribution mass")),
+    }
+}
+
 #[pymethods]
 impl PyHistogramResult {
     #[getter]
@@ -481,21 +835,75 @@ impl PyHistogramResult {
     }
 
     #[getter]
+    fn bin_space(&self) -> (&'static str, Option<f64>) {
+        use lichtung_plot::stats::BinSpace;
+        match self.native.bin_space() {
+            BinSpace::Data => ("data", None),
+            BinSpace::Log10 { reference } => ("log10", Some(reference)),
+        }
+    }
+
+    #[getter]
+    fn bin_measure(&self) -> &'static str {
+        use lichtung_plot::stats::BinMeasure;
+        match self.native.bin_measure() {
+            BinMeasure::Data => "data",
+            BinMeasure::Transformed => "transformed",
+        }
+    }
+
+    #[getter]
+    fn bin_closure(&self) -> Option<&'static str> {
+        self.native.bin_closure().map(|closure| match closure {
+            lichtung_plot::stats::BinClosure::Left => "left",
+            lichtung_plot::stats::BinClosure::Right => "right",
+        })
+    }
+    #[getter]
+    fn cumulative(&self) -> &'static str {
+        self.native.cumulative().name()
+    }
+    #[getter]
     fn bin_stat(&self) -> &'static str {
         self.native.bin_stat().name()
     }
 
     #[getter]
     fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.native
-            .denominator()
-            .map(|value| integer_object(py, value))
-            .transpose()
+        distribution_mass(self.native.denominator(), py)
     }
 
     #[getter]
     fn kde_bandwidth(&self) -> Option<f64> {
         self.native.kde_bandwidth()
+    }
+
+    /// Difference unit of the fitted kernel. Nonlinear targets retain the analysis unit.
+    #[getter]
+    fn kde_bandwidth_unit(&self) -> Option<PyUnit> {
+        self.native.kde_bandwidth_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn kde_overlay(&self) -> Option<&'static str> {
+        self.native
+            .kde_overlay()
+            .map(lichtung_plot::plots::KdeOverlay::name)
+    }
+
+    #[getter]
+    fn kde_scale(&self) -> Option<f64> {
+        self.native.kde_scale()
+    }
+
+    #[getter]
+    fn kde_raw(&self) -> Option<(PyNumericValues, PyNumericValues)> {
+        self.native.kde_raw().map(|(x, y)| {
+            (
+                PyNumericValues { native: x.clone() },
+                PyNumericValues { native: y.clone() },
+            )
+        })
     }
 
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
@@ -524,6 +932,12 @@ record!(
     "DensityResult",
     "lichtung_plot.plots",
     DensityResult
+);
+record!(
+    PyEcdfResult,
+    "EcdfResult",
+    "lichtung_plot.plots",
+    EcdfResult
 );
 record!(
     PyProbabilityPlotResult,
@@ -622,20 +1036,33 @@ impl PyDensityResult {
         self.native.bandwidth()
     }
 
+    /// Difference unit of the fitted kernel. Nonlinear targets retain the analysis unit.
     #[getter]
-    fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.native
-            .denominator()
-            .map(|value| integer_object(py, value))
-            .transpose()
+    fn bandwidth_unit(&self) -> Option<PyUnit> {
+        self.native.bandwidth_unit().map(Into::into)
     }
 
     #[getter]
-    fn kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        match self.native.kernel() {
-            lichtung_plot::stats::Kernel::Gaussian => enum_member(py, STATS, "Kernel", "gaussian"),
-            _ => Err(PyTypeError::new_err("unsupported native density kernel")),
-        }
+    fn bandwidth_reference(&self) -> Option<PyUnit> {
+        self.native.bandwidth_reference().map(Into::into)
+    }
+
+    #[getter]
+    fn display_bandwidth(&self) -> Option<f64> {
+        self.native.display_bandwidth()
+    }
+
+    #[getter]
+    fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        distribution_mass(self.native.denominator(), py)
+    }
+
+    #[getter]
+    fn kernel(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .kernel()
+            .map(|kernel| super::kernel_object(py, kernel))
+            .transpose()
     }
 
     #[getter]
@@ -944,7 +1371,7 @@ impl PyFitDiagnostics {
             .transpose()
     }
     #[getter]
-    fn r_squared(&self) -> f64 {
+    fn r_squared(&self) -> Option<f64> {
         self.native.r_squared()
     }
     #[getter]
@@ -959,17 +1386,88 @@ impl PyFitDiagnostics {
     }
 }
 
+#[pymethods]
+impl PyEcdfResult {
+    #[getter]
+    fn fields(&self) -> PyStatResult {
+        PyStatResult {
+            native: self.native.fields().clone(),
+        }
+    }
+
+    #[getter]
+    fn x(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.x().clone(),
+        }
+    }
+
+    #[getter]
+    fn mass(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        payload_object(py, self.native.mass())
+    }
+
+    #[getter]
+    fn values(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        payload_object(py, self.native.values())
+    }
+
+    #[getter]
+    fn tail(&self) -> &'static str {
+        self.native.tail().name()
+    }
+
+    #[getter]
+    fn stat(&self) -> &'static str {
+        self.native.stat().name()
+    }
+
+    #[getter]
+    fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        distribution_mass(self.native.denominator(), py)
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRenderWithResults>()?;
     module.add_class::<PyScientificResultEntry>()?;
+    function::register(module)?;
     module.add_class::<PyStatResult>()?;
     module.add_class::<PyBoxSummary>()?;
     module.add_class::<PyDensityProfiles>()?;
     module.add_class::<PyProfileCounts>()?;
+    module.add_class::<PyProfileMeans>()?;
+    module.add_class::<PyProfileExtrema>()?;
+    module.add_class::<PyProfileQuantiles>()?;
     module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
     module.add_class::<PyHistogramResult>()?;
     module.add_class::<PyDensityResult>()?;
+    module.add_class::<PyEcdfResult>()?;
+    module.add_class::<PyStackplotResult>()?;
+    module.add_class::<PyStackObservation>()?;
+    module.add_class::<PyStackNode>()?;
+    module.add_class::<PyStackSpan>()?;
     module.add_class::<PyProbabilityPlotResult>()?;
     module.add_class::<PyFit>()?;
     module.add_class::<PyFitResult>()?;
@@ -979,4 +1477,195 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyFitParameters>()?;
     module.add_class::<PyFitCoefficients>()?;
     module.add_class::<PyFitDiagnostics>()
+}
+
+record!(
+    PyStackplotResult,
+    "StackplotResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackplotResult
+);
+#[pymethods]
+impl PyStackplotResult {
+    #[getter]
+    fn observations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .observations()
+                .iter()
+                .cloned()
+                .map(|native| PyStackObservation { native }),
+        )
+    }
+
+    #[getter]
+    fn spans<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .spans()
+                .iter()
+                .cloned()
+                .map(|native| PyStackSpan { native }),
+        )
+    }
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+record!(
+    PyStackObservation,
+    "StackObservation",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackObservation
+);
+#[pymethods]
+impl PyStackObservation {
+    #[getter]
+    fn group(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .group
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_object(py, &self.native.series)
+    }
+
+    #[getter]
+    fn x(&self) -> f64 {
+        self.native.x
+    }
+
+    #[getter]
+    fn temporal(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .temporal
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+
+    #[getter]
+    fn value(&self) -> Option<f64> {
+        self.native.value
+    }
+
+    #[getter]
+    fn slot(&self) -> usize {
+        self.native.slot
+    }
+
+    #[getter]
+    fn id(&self) -> Option<usize> {
+        self.native.id
+    }
+}
+
+record!(
+    PyStackNode,
+    "StackNode",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackNode
+);
+#[pymethods]
+impl PyStackNode {
+    #[getter]
+    fn x(&self) -> f64 {
+        self.native.x
+    }
+
+    #[getter]
+    fn value(&self) -> f64 {
+        self.native.value
+    }
+
+    #[getter]
+    fn thickness(&self) -> f64 {
+        self.native.thickness
+    }
+
+    #[getter]
+    fn baseline(&self) -> f64 {
+        self.native.baseline
+    }
+
+    #[getter]
+    fn start(&self) -> f64 {
+        self.native.start
+    }
+
+    #[getter]
+    fn end(&self) -> f64 {
+        self.native.end
+    }
+
+    #[getter]
+    fn fraction(&self) -> f64 {
+        self.native.fraction
+    }
+
+    #[getter]
+    fn observation(&self) -> Option<usize> {
+        self.native.observation
+    }
+
+    #[getter]
+    fn crossing(&self) -> bool {
+        self.native.crossing
+    }
+}
+
+record!(
+    PyStackSpan,
+    "StackSpan",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackSpan
+);
+#[pymethods]
+impl PyStackSpan {
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_object(py, &self.native.series)
+    }
+
+    #[getter]
+    fn members(&self) -> (usize, usize) {
+        self.native.members.into()
+    }
+
+    #[getter]
+    fn left(&self) -> PyStackNode {
+        PyStackNode {
+            native: self.native.left.clone(),
+        }
+    }
+
+    #[getter]
+    fn right(&self) -> PyStackNode {
+        PyStackNode {
+            native: self.native.right.clone(),
+        }
+    }
 }

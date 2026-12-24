@@ -3,6 +3,7 @@
 use crate::font::canonical::FontStack;
 use crate::Result;
 
+use super::origin::Preset;
 use super::{
     AnnotationTheme, AxisTheme, ColorScales, CompositionTheme, LegendTheme, MarkTheme,
     ResolvedTheme, SurfaceTheme, TypographyTheme,
@@ -36,6 +37,8 @@ use super::{
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    pub(crate) preset: Preset,
+    pub(crate) reading: Option<super::ReadingContext>,
     pub(crate) surfaces: SurfaceTheme,
     pub(crate) typography: TypographyTheme,
     pub(crate) axes: AxisTheme,
@@ -130,6 +133,8 @@ impl Theme {
         color_scales: ColorScales,
     ) -> Result<Self> {
         let value = Self {
+            preset: Preset::Publication,
+            reading: None,
             surfaces,
             typography,
             axes,
@@ -151,24 +156,42 @@ impl Theme {
         self.annotations().validate()
     }
 
+    fn builtin(mut self, preset: Preset) -> Self {
+        self.preset = preset;
+        self.marks.inherit_roles(preset);
+        self.color_scales.inherit(super::origin::Source::Preset(
+            preset,
+            super::mark::Role::ColorScales,
+        ));
+        self
+    }
+
     /// Clean high-contrast publication appearance with generous whitespace.
     pub fn publication() -> Self {
-        super::resolved::publication_theme().expect("validated publication constructor")
+        super::resolved::publication_theme()
+            .expect("validated publication constructor")
+            .builtin(Preset::Publication)
     }
 
-    /// Muted blues and greens with bottom/left coordinate frame sides.
+    /// Compact labels and bottom/left axes without a background grid.
     pub fn nature() -> Self {
-        super::resolved::nature_theme().expect("validated nature constructor")
+        super::resolved::nature_theme()
+            .expect("validated nature constructor")
+            .builtin(Preset::Nature)
     }
 
-    /// High-saturation scientific palette and emphasized axes.
+    /// Solid primary symbols and open axes without a background grid.
     pub fn science() -> Self {
-        super::resolved::science_theme().expect("validated science constructor")
+        super::resolved::science_theme()
+            .expect("validated science constructor")
+            .builtin(Preset::Science)
     }
 
-    /// Accessible pastel appearance for HCI publications.
+    /// Dark category colors, bold headings and light solid grid lines.
     pub fn chi() -> Self {
-        super::resolved::chi_theme().expect("validated CHI constructor")
+        super::resolved::chi_theme()
+            .expect("validated CHI constructor")
+            .builtin(Preset::Chi)
     }
 
     pub(crate) fn resolve(&self) -> Result<ResolvedTheme> {
@@ -187,7 +210,7 @@ impl ThemeBuilder {
         Self { value }
     }
 
-    /// Replace the stack in all eighteen roles once; later role edits take precedence normally.
+    /// Replace the stack in all text roles once; later role edits take precedence normally.
     pub fn font_stack(mut self, stack: FontStack) -> Result<Self> {
         self.value.typography = self.value.typography.with_font_stack(stack)?;
         Ok(self)

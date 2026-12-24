@@ -129,11 +129,11 @@ fn raincloud_geometry_decodes_independent_keys_and_keeps_original_point_alpha_sc
     let density = geometry.density_category();
     let points = geometry.point_category();
     assert_eq!(
-        density.get_strings().unwrap().iter().collect::<Vec<_>>(),
+        density.get_category().unwrap().iter().collect::<Vec<_>>(),
         [Some("b"), Some("a"), Some("b"), Some("a")]
     );
     assert_eq!(
-        points.get_strings().unwrap().iter().collect::<Vec<_>>(),
+        points.get_category().unwrap().iter().collect::<Vec<_>>(),
         [Some("b"), Some("a"), Some("b")]
     );
     let adapted = adapted

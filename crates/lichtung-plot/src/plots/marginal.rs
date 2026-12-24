@@ -40,18 +40,19 @@ use crate::orchestrator::registration::{
 };
 use crate::render::backend::{with_clip, Backend, FillStyle, Point2D};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
-use crate::stats::distribution::{gaussian_kde, representable_grid, strict_scott_bandwidth};
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 #[cfg(test)]
 use crate::Plot;
 
+mod measurements;
 mod mount;
 pub(crate) use mount::{MarginalStrip, StripPanel};
 pub(crate) mod result;
 
 const MARGINAL_KDE_CUT: f64 = 3.0;
 const MARGINAL_KDE_GRID_POINTS: usize = 256;
+const MARGINAL_KDE_REGION_GRID_POINTS: usize = 80;
 const MARGINAL_KDE_VISIBLE_FRACTION: f64 = 0.02;
 const MARGINAL_DATA_MARGIN_FRACTION: f64 = 0.06;
 
@@ -89,6 +90,7 @@ impl HueGroup {
 
 #[derive(Debug)]
 pub(crate) struct PreparedMarginal {
+    measures: [measurements::StripMeasure; 2],
     groups: Vec<HueGroup>,
     curves: MarginalCurves,
     pub(crate) reversed: [bool; 2],
@@ -103,7 +105,7 @@ impl PreparedMarginal {
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
-        let point = chart.point_style(
+        let point = chart.legend_point_style(
             theme,
             (0, 0, 0),
             theme.marks.get_points().get_radii().get_marginal(),
@@ -148,7 +150,7 @@ impl PreparedMarginal {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
-    ) -> Result<(CategoryColors, AccentColors), Error> {
+    ) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
         let colors = binding.resolve(binding.values(), theme, resources)?;
         let accents = AccentColors::resolve(
             theme.marks.get_accents(),
@@ -208,7 +210,7 @@ impl PreparedMarginal {
             )?;
             if !group.alphas.is_empty() {
                 entry = entry.with_point(
-                    chart.point_style(
+                    chart.legend_point_style(
                         theme,
                         color,
                         theme.marks.get_points().get_radii().get_marginal(),
@@ -1077,24 +1079,24 @@ pub(crate) fn measure(
                     .into());
             }
             let (grid, densities) = curves.region(side);
-            let point = |coordinate, height| {
+            // The measurement coordinate already uses the panel's spatial
+            // quantum. Project the independent strip amplitude at the same
+            // precision before deciding whether it adds a vertex.
+            let mut polygon = Vec::new();
+            crate::data::source::reserve_source(&mut polygon, grid.len())?;
+            let display = crate::stats::distribution::closed_density(&densities[gi]);
+            for (&coordinate, height) in grid.iter().zip(display) {
                 let amplitude = baseline + height / maximum * fraction * span;
-                if side == 0 {
+                let amplitude = layout::kernel::nearest_spatial_quanta(amplitude)? as f64 / 1024.;
+                let point = if side == 0 {
                     Point2D::new(panel.projection.project(coordinate, 0.).0, amplitude)
                 } else {
                     Point2D::new(amplitude, panel.projection.project(0., coordinate).1)
+                };
+                if polygon.last() != Some(&point) {
+                    polygon.push(point);
                 }
-            };
-            let mut polygon = Vec::new();
-            crate::data::source::reserve_source(&mut polygon, grid.len() + 2)?;
-            polygon.push(point(grid[0], 0.));
-            let display = crate::stats::distribution::closed_density(&densities[gi]);
-            polygon.extend(
-                grid.iter()
-                    .zip(display)
-                    .map(|(&value, density)| point(value, density)),
-            );
-            polygon.push(point(*grid.last().expect("evaluated grid"), 0.));
+            }
             Ok(polygon)
         };
         let mut polygons = [Vec::new(), Vec::new()];
@@ -1271,7 +1273,7 @@ pub(crate) fn prepare(
     let (mut groups, hues) = if !native_joint && !native.contains(&true) {
         (Vec::new(), Vec::new())
     } else {
-        build_groups(chart, data, native)?
+        build_groups(chart, data, paired_rows(chart, data)?, native)?
     };
     if native.contains(&true) {
         let fill_alpha = chart.prepare_collective_alpha(
@@ -1298,14 +1300,20 @@ pub(crate) fn prepare(
                     .reversed
             })
     });
-    let range = |side: usize| -> Result<_, Error> {
-        if !native_joint && !native[side] {
-            return Ok(None);
-        }
-        let (lower, upper) = range_from_groups(&groups, side, windows[side])?;
-        Ok(Some(DisplayExtent { lower, upper }))
+    let measure = |side: usize| {
+        measurements::StripMeasure::prepare(
+            chart,
+            &groups,
+            side,
+            windows[side],
+            native_joint || native[side],
+        )
     };
-    let ranges = [range(0)?, range(1)?];
+    let measures = [measure(0)?, measure(1)?];
+    let ranges = measures.each_ref().map(|m| {
+        m.display_range
+            .map(|(lower, upper)| DisplayExtent { lower, upper })
+    });
     let axis_source = |slot, range, range_policy, base_provenance, label| PreparedAxisSource {
         canvas: None,
         witness: AxisSourceWitness {
@@ -1317,6 +1325,7 @@ pub(crate) fn prepare(
         base_seed: range,
         base_provenance,
         categories: None,
+        positions: None,
         temporal: None,
         label,
     };
@@ -1353,6 +1362,7 @@ pub(crate) fn prepare(
     });
     Ok((
         PreparedMarginal {
+            measures,
             groups,
             curves: MarginalCurves::default(),
             reversed,
@@ -1370,45 +1380,44 @@ pub(crate) fn finish(
     prepared: &mut PreparedMarginal,
     axes: &PreparedAxesOwner,
 ) -> Result<(), Error> {
-    prepared.curves = render_curves(&prepared.groups, axes.ranges())?;
-    Ok(())
-}
-
-fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<MarginalCurves, Error> {
-    let (x_grid, x_densities) = if groups.iter().any(|group| group.bandwidths[0].is_some()) {
-        region_curves(groups, ranges[0], 0)?
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let (y_grid, y_densities) = if groups.iter().any(|group| group.bandwidths[1].is_some()) {
-        region_curves(groups, ranges[1], 1)?
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    Ok(MarginalCurves {
+    let ranges = axes.ranges();
+    let (x_grid, x_densities) = prepared.measures[0].finish(&mut prepared.groups, 0, ranges[0])?;
+    let (y_grid, y_densities) = prepared.measures[1].finish(&mut prepared.groups, 1, ranges[1])?;
+    prepared.curves = MarginalCurves {
         x_grid,
         y_grid,
         x_densities,
         y_densities,
-    })
+    };
+    Ok(())
 }
 
 fn region_curves(
+    kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     range: (f64, f64),
     side: usize,
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
-    let grid = representable_grid(range, 80)?;
     let channel = if side == 0 { "x" } else { "y" };
-    let densities = crate::data::source::collect_source(groups.iter().map(|group| {
-        let (samples, bandwidth) = group.distribution(side);
-        gaussian_kde(samples, &grid, bandwidth).map_err(|error| {
-            error.with_prefix(&format!(
-                "marginal: {channel} distribution for {}",
-                group.identity.description(group.collapsed)
-            ))
-        })
-    }))?;
+    let grid = super::kde::grid::resolved_grid(
+        groups.iter().map(|group| group.distribution(side)),
+        range.0,
+        range.1,
+        kernel,
+        MARGINAL_KDE_REGION_GRID_POINTS,
+    )
+    .map_err(|error| error.with_prefix(&format!("marginal: {channel} distribution")))?;
+    let densities =
+        crate::data::source::collect_source(groups.iter().zip(kernels).map(|(group, kernel)| {
+            let (samples, bandwidth) = group.distribution(side);
+            super::kde::evaluate_fitted(kernel, samples, &grid, bandwidth).map_err(|error| {
+                error.with_prefix(&format!(
+                    "marginal: {channel} distribution for {}",
+                    group.identity.description(group.collapsed)
+                ))
+            })
+        }))?;
     if display_maximum(&densities) <= 0.0 {
         return Err(Error::Data(
             format!("marginal: {channel} strip has no positive representable density").into(),
@@ -1418,9 +1427,10 @@ fn region_curves(
 }
 
 fn range_from_groups(
+    kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     side: usize,
-    window: Option<crate::layout::RawWindow>,
 ) -> Result<(f64, f64), Error> {
     let range = crate::data::min_max(
         groups
@@ -1428,13 +1438,7 @@ fn range_from_groups(
             .flat_map(|group| group.samples(side).iter().copied()),
         "marginal",
     )?;
-    let range = match window {
-        Some(win) => win.pair(),
-        None if groups.iter().any(|g| g.bandwidths[side].is_some()) => {
-            marginal_display_range(groups, side, range)?
-        }
-        None => marginal_data_display_range(range),
-    };
+    let range = marginal_display_range(kernels, kernel, groups, side, range)?;
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
         return Err(Error::Data(
@@ -1484,6 +1488,7 @@ fn paired_rows(
 fn build_groups(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
+    paired: PairedRows,
     kde: [bool; 2],
 ) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
     let alpha = chart
@@ -1497,16 +1502,11 @@ fn build_groups(
         observations: rows,
         slots,
         channels,
-    } = paired_rows(chart, data)?;
+    } = paired;
     if slots.is_empty() {
         return Err(Error::Data("marginal: no paired observations".into()));
     }
-    let hue_levels = crate::data::source::collect_source(
-        channels
-            .hue_levels
-            .iter()
-            .map(|level| crate::data::source::copy_source_string(level)),
-    )?;
+    let hue_levels = channels.hue_levels;
     let mut groups = Vec::new();
 
     crate::data::source::reserve_source(&mut groups, channels.identities.len())?;
@@ -1554,12 +1554,16 @@ fn build_groups(
         let mut bandwidths = [None; 2];
         for (side, (samples, channel)) in [(&x, "x"), (&y, "y")].into_iter().enumerate() {
             if kde[side] {
-                bandwidths[side] = Some(strict_scott_bandwidth(samples).map_err(|error| {
-                    error.with_prefix(&format!(
-                        "marginal: {channel} distribution for {}",
-                        identity.description(channels.collapsed)
-                    ))
-                })?);
+                bandwidths[side] = Some(
+                    super::kde::WidthFit::new(chart, chart.source_unit(side))
+                        .unweighted(samples, density_slots.iter().copied())
+                        .map_err(|error| {
+                            error.with_prefix(&format!(
+                                "marginal: {channel} distribution for {}",
+                                identity.description(channels.collapsed)
+                            ))
+                        })?,
+                );
             }
         }
         if let Some(hue) = &identity.hue {
@@ -1589,12 +1593,14 @@ fn build_groups(
 }
 
 fn marginal_display_range(
+    kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     side: usize,
     data_range: (f64, f64),
 ) -> Result<(f64, f64), Error> {
     let data_display_range = marginal_data_display_range(data_range);
-    let Some(visible_kde_range) = kde_visible_support_range(groups, side)? else {
+    let Some(visible_kde_range) = kde_visible_support_range(kernels, kernel, groups, side)? else {
         return Ok(data_display_range);
     };
 
@@ -1623,6 +1629,8 @@ fn marginal_data_display_range(data_range: (f64, f64)) -> (f64, f64) {
 }
 
 fn kde_visible_support_range(
+    kernels: &[crate::stats::distribution::Evaluator],
+    kernel: &crate::stats::Kernel,
     groups: &[HueGroup],
     side: usize,
 ) -> Result<Option<(f64, f64)>, Error> {
@@ -1643,13 +1651,28 @@ fn kde_visible_support_range(
         support_low = support_low.min(lower);
         support_high = support_high.max(upper);
     }
-    let grid = representable_grid((support_low, support_high), MARGINAL_KDE_GRID_POINTS)?;
+    let channel = if side == 0 { "x" } else { "y" };
+    let grid = super::kde::grid::resolved_grid(
+        groups.iter().map(|group| group.distribution(side)),
+        support_low,
+        support_high,
+        kernel,
+        MARGINAL_KDE_GRID_POINTS,
+    )
+    .map_err(|error| error.with_prefix(&format!("marginal: {channel} distribution")))?;
 
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
-    for group in groups {
+    for (group, kernel) in groups.iter().zip(kernels) {
         let (samples, bandwidth) = group.distribution(side);
-        let densities = gaussian_kde(samples, &grid, bandwidth)?;
+        let densities =
+            super::kde::evaluate_fitted(kernel, samples, &grid, bandwidth).map_err(|e| {
+                e.with_prefix(&format!(
+                    "marginal: {} distribution for {}",
+                    if side == 0 { "x" } else { "y" },
+                    group.identity.description(group.collapsed)
+                ))
+            })?;
 
         let max_density = densities.iter().fold(0.0_f64, |acc, value| acc.max(*value));
         if max_density <= 0.0 {

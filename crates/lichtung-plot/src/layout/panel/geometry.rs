@@ -163,11 +163,7 @@ impl Axis {
                         minor_numeric = Some(crate::data::source::source_arc(set)?);
                         labels
                     } else {
-                        crate::data::source::collect_source(
-                            positions
-                                .iter()
-                                .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
-                        )?
+                        crate::numeric::profiles::format_automatic_values(&positions)?
                     }
                 } else {
                     crate::data::source::collect_source(
@@ -244,7 +240,7 @@ impl crate::coordinates::time::PreparedTemporalAxis {
                 projection.panel_box().height(),
             ),
         };
-        let bounds = self.effective_bounds(range);
+        let bounds = self.tick_bounds(range);
         if let Some(exact) = authored.temporal_exact_ticks.as_deref() {
             let ticks = self.validate_exact_ticks(exact, bounds, axis_name)?;
             let values = if capture_values {

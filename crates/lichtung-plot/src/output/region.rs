@@ -104,8 +104,11 @@ impl ExportRegion {
         }
     }
     /// Add four absolute CSS-pixel padding lengths.
-    pub fn pad(mut self, insets: Insets) -> Self {
-        self.padding = Some(Padding::Fixed(insets));
+    ///
+    /// Accepts [`Insets`] (explicit four-edge padding) or [`Length`] (uniform
+    /// padding on all four edges, equivalent to `Insets::all(length)`).
+    pub fn pad(mut self, insets: impl Into<Insets>) -> Self {
+        self.padding = Some(Padding::Fixed(insets.into()));
         self
     }
     /// Use the four actually resolved root-layout padding lengths.

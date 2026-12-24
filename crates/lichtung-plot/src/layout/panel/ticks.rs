@@ -64,7 +64,16 @@ impl DisplayTick {
             AxisSide::Left => "y-axis tick label",
         };
         let text = &self.label;
-        let appearance = text.appearance(tick_text);
+        let mut appearance = text.appearance(tick_text);
+        let quantity_layout;
+        if self.quantity && appearance.layout.is_none_or(|l| l.get_wrapping().is_none()) {
+            quantity_layout = appearance
+                .layout
+                .cloned()
+                .unwrap_or_default()
+                .wrapping(crate::text::TextWrapping::NoSoftWrap);
+            appearance = appearance.layout(Some(&quantity_layout));
+        }
         let owner = format!("{tick_role} {index}");
         let authored = theme
             .authored(text, appearance)
@@ -139,6 +148,53 @@ impl crate::Text {
 }
 
 impl Axis {
+    /// A hard lower bound must allow any requested orientation. The actual
+    /// group tries those angles in order once its cells are known.
+    pub(crate) fn terminal_parallel_minimum(
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        label: &str,
+        side: AxisSide,
+        owner: &str,
+    ) -> Result<f64, Error> {
+        let appearance = theme.tick_text_appearance(side);
+        let measure = |appearance: crate::text::TextAppearance<'_>| {
+            let plan = theme.measure_appearance_text(
+                label,
+                appearance,
+                PhysicalTextAlignment::Center,
+                owner,
+            )?;
+            let placement = cells::LabelCell::local(&plan, side)?;
+            let b = crate::layout::text::placement::footprint(placement, &plan)?;
+            let parallel = if side == AxisSide::Bottom {
+                let width = if placement.rotation == 0. {
+                    plan.fit_width()
+                } else {
+                    0.
+                };
+                (2. * b.x1.max(-b.x0)).max(width)
+            } else {
+                2. * b.y1.max(-b.y0)
+            };
+            crate::layout::kernel::required_length(parallel + 2.0 * cells::LABEL_CLEARANCE)
+        };
+        if let Some(layout) = appearance.layout {
+            if let Some(angles) = layout
+                .get_orientation()
+                .and_then(crate::text::TextOrientation::get_automatic_angles)
+            {
+                let mut minimum = f64::INFINITY;
+                for &angle in angles {
+                    crate::operation::check()?;
+                    let fixed = layout.clone().rotation(angle);
+                    minimum = minimum.min(measure(appearance.layout(Some(&fixed)))?);
+                }
+                return Ok(if angles.is_empty() { 0. } else { minimum });
+            }
+        }
+        measure(appearance)
+    }
+
     pub(crate) fn exact_minimum<'a>(
         theme: &crate::text::TextRequestContext<'_, '_>,
         labels: impl Iterator<Item = &'a crate::Text> + Clone,

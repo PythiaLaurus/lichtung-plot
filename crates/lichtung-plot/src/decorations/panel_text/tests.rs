@@ -25,7 +25,7 @@ fn raw_category_references_use_native_assigned_track_centers_not_aliases_or_unif
         &source,
         &theme,
         |_| Ok(()),
-        |_, inputs, theme, _operation, _round| {
+        |_, inputs, _theme, _operation, _round| {
             let panel = PixelRect::new(20.0, 420.0, 30.0, 230.0);
             let mut layout = Layout::envelope(panel);
             layout.x_axis.assigned_cells = Some(vec![(20.0, 120.0), (120.0, 420.0)]);
@@ -41,7 +41,7 @@ fn raw_category_references_use_native_assigned_track_centers_not_aliases_or_unif
                     output_override: None,
                 },
             };
-            let resolved = resolve::resolve(&position, &reference, theme).unwrap();
+            let resolved = resolve::resolve(&position, &reference).unwrap();
             let point = resolve::point(resolved, panel);
             near(point.x, 270.0);
             near(point.y, 180.0);
@@ -49,7 +49,7 @@ fn raw_category_references_use_native_assigned_track_centers_not_aliases_or_unif
                 TextCoordinate::data(DataCoordinate::category("Second raw")),
                 TextCoordinate::data_area_fraction(0.5).unwrap(),
             );
-            assert!(resolve::resolve(&bad, &reference, theme).is_err());
+            assert!(resolve::resolve(&bad, &reference).is_err());
         },
     )
     .unwrap();

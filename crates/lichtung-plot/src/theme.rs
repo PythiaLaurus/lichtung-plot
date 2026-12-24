@@ -2,18 +2,21 @@
 
 pub(crate) mod annotation;
 pub(crate) mod axis;
-mod color;
+pub(crate) mod color;
 pub(crate) mod color_spaces;
 mod component;
 pub(crate) mod composition;
-mod contrast;
+pub(crate) mod contrast;
 pub(crate) mod cvd;
 pub(crate) mod guide;
 pub(crate) mod mark;
 mod mark_paint;
 pub(crate) mod named_colors;
 pub(crate) mod normalization;
+pub(crate) mod ordered_color;
+pub(crate) mod origin;
 pub(crate) mod paint;
+mod reading;
 mod resolved;
 mod scale;
 pub(crate) mod scale_values;
@@ -26,7 +29,7 @@ pub use annotation::{
     TextFrameTheme, ValueShelfSpacing,
 };
 pub(crate) use axis::AxisLengths;
-pub use axis::{AxisSpacing, AxisTheme, FrameSides, FrameTheme, TickTheme};
+pub use axis::{AxisSpacing, AxisTheme, FrameSides, FrameTheme, TickDirection, TickTheme};
 pub use composition::{
     CompositionTheme, FacetStripSpacing, HeaderSpacing, RootTitleSpacing, TextPanelSpacing,
 };
@@ -47,19 +50,23 @@ pub use color_spaces::{
 };
 pub use normalization::{ColorExtremes, CustomNormalization, Normalization};
 pub(crate) use scale::{
-    AccentColors, CategoryColors, ColorbarPaint, ContinuousColors, PaletteCache,
+    select_automatic_categorical_scale, AccentColors, CategoryColors, ColorbarPaint,
+    ContinuousColors, PaletteCache,
 };
 pub use scale_values::ColorScales;
 pub(crate) use scale_values::{
     AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,
     DivergingGradient, PaletteCapacity, QualitativePalette, SequentialGradient,
 };
-pub(crate) use scale_values::{HEATMAP_DIVERGING_STOPS, HEATMAP_SEQUENTIAL_STOPS};
+pub(crate) use scale_values::{
+    ContinuousColorRole, HEATMAP_DIVERGING_STOPS, HEATMAP_SEQUENTIAL_STOPS,
+};
 
 pub use mark_paint::{
     DataFillTheme, DataLineTheme, DataOutlineTheme, FixedFillTheme, OutlineTheme,
     PointOutlineTheme, PointTheme, SolidStrokeTheme, StrokeTheme,
 };
+pub use reading::ReadingContext;
 pub(crate) use resolved::{AuthoredSource, ResolvedTheme, TextService};
 pub use resolved::{SurfaceTheme, TextTheme};
 
@@ -74,3 +81,7 @@ pub use value::ThemeBuilder;
 pub(crate) fn color_from_rgb((red, green, blue): (u8, u8, u8)) -> Color {
     OpaqueColor::rgb(red, green, blue).into()
 }
+
+pub(crate) use color::categorical::{
+    CategoricalBackgrounds, CategoricalConditions, CategoricalUse,
+};

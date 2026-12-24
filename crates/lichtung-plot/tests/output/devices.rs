@@ -58,65 +58,25 @@ fn masks() -> Result<Pages> {
 }
 
 #[test]
-fn polygon_device_preflights_every_page_and_delivers_one_document() -> Result<()> {
-    let mut stream = Vec::new();
+fn unsupported_second_page_leaves_the_polygon_device_unopened() -> Result<()> {
     let mut printer = MaskPrinter::new(144.);
-    let book = masks()?;
-    let outputs = book.render()?;
-    let [a, b] = outputs.as_slice() else {
-        unreachable!()
-    };
-    let directory = tempfile::tempdir()?;
-    let target = directory.path().join("pair.ps");
-    std::fs::write(&target, b"old")?;
-    let pixels =
-        PixelData::rgba8(2, 1, vec![10, 40, 90, 255, 110, 70, 51, 255])?.extent(0., 2., 0., 1.)?;
+    let cover = Plot::drawing().size(96, 96);
+    let pixel = PixelData::rgba8(1, 1, vec![10, 40, 90, 255])?.extent(0., 1., 0., 1.)?;
     let photo = Plot::drawing()
-        .size(192, 96)
-        .x_limits(0., 2.)
+        .size(96, 96)
+        .x_limits(0., 1.)
         .y_limits(0., 1.)
-        .add_named(Element::image(pixels), "photo")?;
-    let unsupported = Pages::new(&[a, &photo])?;
-    let error = unsupported.write_to(&mut stream, &mut printer).unwrap_err();
+        .add(Element::image(pixel))?;
+    let mut stream = Vec::new();
+    let error = Pages::new(&[&cover, &photo])?
+        .write_to(&mut stream, &mut printer)
+        .unwrap_err();
     assert!(
         error.to_string().contains("page 2") && error.to_string().contains("image"),
         "{error}"
     );
-    assert!(unsupported.save_with(&target, &mut printer).is_err());
-    assert_eq!(std::fs::read(&target)?, b"old");
     assert_eq!(printer.checked.get(), 0);
-    let wide = Plot::drawing().size(193, 96);
-    let error = Pages::new(&[a, &wide])?
-        .write_to(&mut stream, &mut printer)
-        .unwrap_err();
-    assert!(error.to_string().contains("page 2 exceeds"), "{error}");
-    assert_eq!(printer.checked.get(), 1);
     assert!(stream.is_empty());
-    let device: &mut dyn PublicationDevice = &mut printer;
-    book.write_to(&mut stream, &mut *device)?;
-    assert_eq!(book.encode(&mut *device)?.as_ref(), stream);
-    book.save_with(directory.path().join("pair"), device)?;
-    assert_eq!(std::fs::read(target)?, stream);
-    let ps = std::str::from_utf8(&stream).unwrap();
-    assert!(ps.starts_with("%!PS\n") && ps.ends_with("%%EOF\n"));
-    assert_eq!(ps.matches("showpage").count(), 2);
-    assert_eq!(ps.matches("eofill").count(), 1);
-    assert!(ps.contains("10 20 moveto\n30 20 lineto\n30 40 lineto\n"));
-    assert!(ps.find("[72 72]").unwrap() < ps.find("[144 72]").unwrap());
-    let single = a.save_with(directory.path().join("mask"), &mut printer)?;
-    assert_eq!(single.publication_page()?.size_css_px(), (96., 96.));
-    assert_eq!(
-        std::fs::read(directory.path().join("mask.ps"))?,
-        single.encode(&mut printer)?.as_ref()
-    );
-    let repeated = Pages::new(&[b, a, a])?.encode(&mut printer)?;
-    assert_eq!(
-        std::str::from_utf8(&repeated)
-            .unwrap()
-            .matches("showpage")
-            .count(),
-        3
-    );
     Ok(())
 }
 

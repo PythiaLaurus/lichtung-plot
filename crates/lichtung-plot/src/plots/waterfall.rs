@@ -1,4 +1,4 @@
-//! Cumulative signed-delta waterfall plot.
+//! Cumulative signed-delta and multi-series staged waterfall plots.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -7,27 +7,45 @@
     clippy::too_many_lines
 )]
 
+use std::collections::{HashMap, HashSet};
+
+use num_bigint::{BigInt, BigUint};
+
 use crate::alpha::{
     marks::{fill_style, ObservationAlpha},
     AlphaTarget, AlphaUnitKind,
 };
 use crate::builder::PlotDescription;
+use crate::data::RawKey;
+use crate::decorations::legend::source::{FillRole, GuideSourceKey};
+use crate::input::{WaterfallBase, WaterfallInput};
 use crate::layout::{PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
+use crate::numeric::binary::{signed_ratio, units};
+use crate::orchestrator::registration::CategoricalBinding;
 use crate::render::backend::{
     with_clip, Backend, FillStyle, LineStyle, PlacedText, PlannedTextPlacement, Point2D, TextAnchor,
 };
-use crate::spec::{PlotMeasureContext, PlotRenderResult};
+use crate::spec::{PlotMeasureContext, PlotRenderResult, WaterfallMeasure};
 use crate::Error;
 
 mod result;
+mod totals;
 
 #[derive(Debug)]
 pub(crate) struct PreparedWaterfall {
     pub(crate) range: (f64, f64),
-    // Keep the source delta: subtracting rounded cumulative endpoints can lose its sign.
+    pub(crate) stage_count: usize,
+    pub(crate) is_stages: bool,
+    pub(crate) series: Vec<String>,
+    pub(crate) series_keys: Vec<RawKey>,
+    observed_series: Vec<bool>,
+    pub(crate) series_value_slots: Vec<Vec<usize>>,
+    pub(crate) series_segment_starts: Vec<Vec<usize>>,
     spans: Vec<WaterfallSpan>,
-    total_candidates: [(f64, crate::Text); 2],
-    total_variants: Vec<Option<totals::TotalVariant>>,
+    show_connectors: bool,
+    show_direction_cues: bool,
+    total_candidates: Vec<(f64, crate::Text)>,
+    total_variants: Vec<(Vec<bool>, totals::TotalVariant)>,
 }
 
 pub(crate) struct WaterfallTotalsPrepare<'v> {
@@ -37,9 +55,92 @@ pub(crate) struct WaterfallTotalsPrepare<'v> {
 }
 
 impl PreparedWaterfall {
+    pub(crate) fn positioned_groups(&self) -> Option<&[String]> {
+        (!self.series.is_empty()).then_some(&self.series)
+    }
+
+    pub(crate) fn observed_hue_levels<'a>(
+        &'a self,
+        local: impl Iterator<Item = &'a str>,
+    ) -> Vec<&'a str> {
+        if self.series.is_empty() {
+            return Vec::new();
+        }
+        let observed: HashSet<&str> = self
+            .series
+            .iter()
+            .zip(&self.observed_series)
+            .filter_map(|(token, &present)| present.then_some(token.as_str()))
+            .collect();
+        let mut out = Vec::new();
+        for token in local {
+            if observed.contains(token) {
+                out.push(token);
+            }
+        }
+        if out.is_empty() {
+            for (token, &present) in self.series.iter().zip(&self.observed_series) {
+                if present {
+                    out.push(token.as_str());
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn guide_entries(
+        &self,
+        chart: &PlotDescription,
+        binding: &CategoricalBinding,
+        theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> crate::Result<Vec<GuideSourceKey>> {
+        if self.series.is_empty() {
+            return Ok(Vec::new());
+        }
+        let field = chart
+            .legend_hue_values()
+            .map(crate::CategoryValues::raw_field)
+            .ok_or_else(|| Error::Render("categorical guide entry has no prepared field".into()))?;
+        let levels = self.observed_hue_levels(binding.local_values());
+        let colors = binding.resolve(levels.iter().copied(), theme, operation)?;
+        let body = theme.marks.get_fills().get_bodies().get_waterfall_bar();
+        let mapped_outline = body
+            .get_outline()
+            .is_some_and(|outline| outline.mapped_width().is_some());
+        let observed_count = self.observed_series.iter().filter(|&&p| p).count();
+        let mut entries = Vec::new();
+        crate::data::source::reserve_source(&mut entries, observed_count)?;
+        for ((token, key), &present) in self
+            .series
+            .iter()
+            .zip(&self.series_keys)
+            .zip(&self.observed_series)
+        {
+            if !present {
+                continue;
+            }
+            let rgb = colors.color_key(key)?;
+            let fill = body.backend_style(rgb);
+            let identity = crate::decorations::legend::GuideEntryIdentity::category(
+                field.clone(),
+                crate::data::category::RawCategory::from_key(
+                    crate::data::category::shared_text(token)?,
+                    key.clone(),
+                ),
+            );
+            entries.push(GuideSourceKey::hue_only(identity)?.with_fill_style(
+                fill,
+                mapped_outline,
+                FillRole::BarBody,
+            ));
+        }
+        Ok(entries)
+    }
+
     pub(crate) fn alpha_guide(
         &self,
-        _chart: &crate::builder::PlotDescription,
+        _chart: &PlotDescription,
         theme: &crate::theme::ResolvedTheme,
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
@@ -60,14 +161,38 @@ impl PreparedWaterfall {
     }
 }
 
-mod totals;
+#[derive(Debug, Clone)]
+pub(crate) struct WaterfallSpan {
+    pub(crate) alpha: ObservationAlpha,
+    pub(crate) stage_index: usize,
+    pub(crate) series_index: usize,
+    pub(crate) stage_key: RawKey,
+    pub(crate) series_key: Option<RawKey>,
+    pub(crate) measure: WaterfallMeasure,
+    pub(crate) value: Option<f64>,
+    pub(crate) base: f64,
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    pub(crate) balance: f64,
+    pub(crate) start_member_range: (usize, usize),
+    pub(crate) end_member_range: (usize, usize),
+}
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct WaterfallSpan {
-    alpha: ObservationAlpha,
-    start: f64,
-    end: f64,
-    delta: f64,
+fn exact_to_f64(numerator: BigInt, context: &str) -> Result<f64, Error> {
+    let denominator = BigUint::from(1_u8) << 1074_usize;
+    signed_ratio(numerator, denominator).map_err(|_| Error::Data(context.into()))
+}
+
+fn format_stage_context(
+    stage_key: &RawKey,
+    series_key: Option<&RawKey>,
+    source_row: usize,
+) -> String {
+    if let Some(series) = series_key {
+        format!("stage {stage_key:?} in series {series:?} (source row {source_row})")
+    } else {
+        format!("stage {stage_key:?} (source row {source_row})")
+    }
 }
 
 fn retained<'v>(
@@ -144,6 +269,21 @@ impl BodyGeometry {
         self.high = 1.0 - self.low;
         Ok(())
     }
+
+    /// Sub-band `(bottom, top)` inside a stage track for `(series_index, series_count)`.
+    fn sub_band(&self, band: (f64, f64), series_index: usize, series_count: usize) -> (f64, f64) {
+        let h = band.1 - band.0;
+        let active_low = band.0 + self.low * h;
+        let active_high = band.0 + self.high * h;
+        if series_count <= 1 {
+            return (active_low, active_high);
+        }
+        let sub_h = (active_high - active_low) / series_count as f64;
+        let inset = sub_h * 0.06;
+        let b0 = active_low + series_index as f64 * sub_h + inset;
+        let b1 = active_low + (series_index + 1) as f64 * sub_h - inset;
+        (b0, b1)
+    }
 }
 
 fn mark_intrinsic_body_minimum(
@@ -157,7 +297,7 @@ fn mark_intrinsic_body_minimum(
         .categories(1)
         .expect("prepared Waterfall categories")
         .raw;
-    if labels.is_empty() || labels.len() < prepared.spans.len() {
+    if labels.is_empty() || labels.len() != prepared.stage_count {
         return Err(Error::Render(
             "Waterfall categories and scientific spans differ".into(),
         ));
@@ -175,6 +315,7 @@ fn mark_intrinsic_body_minimum(
     {
         geometry.apply_bar_width_override(bw)?;
     }
+    let series_count = prepared.series.len().max(1) as f64;
     let mut pitch = 1.0_f64 / 1024.0;
     let mut numeric = 0.0_f64;
     for span in &prepared.spans {
@@ -183,7 +324,7 @@ fn mark_intrinsic_body_minimum(
             body.clone(),
         ))?;
         pitch = pitch.max(crate::layout::interior::ink_pitch(
-            1.0 / 1024.0,
+            series_count / 1024.0,
             geometry.breadth,
         )?);
         if let Some(ink) = ink {
@@ -198,7 +339,7 @@ fn mark_intrinsic_body_minimum(
             numeric = numeric.max(ink.right - ink.left);
         }
     }
-    if prepared.spans.len() > 1 {
+    if prepared.show_connectors && prepared.spans.len() > 1 {
         let connector = crate::render::geometry::line_ink_width(
             &theme
                 .marks
@@ -213,20 +354,21 @@ fn mark_intrinsic_body_minimum(
         )?);
         numeric = numeric.max(connector);
     }
-    numeric = numeric.max(crate::render::geometry::line_ink_width(
-        &theme
-            .marks
-            .get_strokes()
-            .get_references()
-            .get_waterfall_reference()
-            .backend_style(),
-    )?);
+    if !prepared.total_candidates.is_empty() {
+        numeric = numeric.max(crate::render::geometry::line_ink_width(
+            &theme
+                .marks
+                .get_strokes()
+                .get_references()
+                .get_waterfall_reference()
+                .backend_style(),
+        )?);
+    }
     let categories = f64::from(
         u32::try_from(labels.len())
             .map_err(|_| Error::Render("Waterfall category count exceeds spatial range".into()))?,
     );
-    let mark_height = pitch * categories;
-    let height = mark_height;
+    let height = pitch * categories;
     if !height.is_finite() {
         return Err(Error::Render(
             "Waterfall mark/annotation hard span overflowed".into(),
@@ -259,6 +401,9 @@ pub(crate) fn intrinsic_body_minimum(
         registered, 1,
     ));
     let prepared = retained(registered)?;
+    if prepared.total_candidates.is_empty() {
+        return Ok((marks.0.max(axes.0), marks.1.max(axes.1)));
+    }
 
     let input = registered
         .and_then(|registered| registered.axes.coordinate())
@@ -362,15 +507,20 @@ pub(crate) fn natural_body_height(
         panel,
     )?;
     registered_owner.data(&resources)?;
-    let plan = plan_annotations(
-        &projection,
-        panel,
-        labels.len() as f64,
-        &marks.selected_totals(&projection)?.totals,
-        theme,
-        &crate::layout::fit::ROOT_SCOPE,
-    )
-    .map_err(crate::layout::fit::PlanError::into_error)?;
+    let shelf_height = if marks.total_candidates.is_empty() {
+        0.0
+    } else {
+        plan_annotations(
+            &projection,
+            panel,
+            labels.len() as f64,
+            &marks.selected_totals(&projection)?.totals,
+            theme,
+            &crate::layout::fit::ROOT_SCOPE,
+        )
+        .map_err(crate::layout::fit::PlanError::into_error)?
+        .height
+    };
     let hard = mark_intrinsic_body_minimum(registered, theme)?.1.max(
         crate::orchestrator::root::coordinate_intrinsic(
             intrinsic,
@@ -384,22 +534,311 @@ pub(crate) fn natural_body_height(
     Ok(hard
         .max(2.0 * theme.typography.axes.tick_label.font_size * labels.len() as f64)
         .max(3.0 * width / 4.0)
-        + plan.height)
+        + shelf_height)
 }
 
 pub(crate) fn prepare(
-    chart: &crate::builder::PlotDescription,
+    chart: &PlotDescription,
     data: crate::data::PlotData<'_, '_>,
-) -> Result<(PreparedWaterfall, Vec<String>), Error> {
+) -> Result<(PreparedWaterfall, Vec<String>, Vec<RawKey>), Error> {
+    prepare_scoped(chart, data, None)
+}
+
+pub(crate) fn prepare_scoped(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    facet: Option<crate::data::FacetAxisSources<'_>>,
+) -> Result<(PreparedWaterfall, Vec<String>, Vec<RawKey>), Error> {
+    let input = chart
+        .waterfall_input()
+        .ok_or_else(|| Error::Data("waterfall: input missing".into()))?;
+    match input {
+        WaterfallInput::Deltas { base, .. } => prepare_deltas(chart, data, *base),
+        WaterfallInput::Stages {
+            category,
+            value,
+            measure,
+            base,
+            ..
+        } => prepare_stages(chart, data, category, value, measure, base, facet),
+    }
+}
+
+/// Shared exact scientific scan for automatic unit extent training (no duplicate f64 pass).
+pub(crate) fn exact_extent(
+    chart: &PlotDescription,
+    source: &crate::units::Unit,
+    rows: Option<&[usize]>,
+) -> Result<(f64, f64), Error> {
+    let input = chart
+        .waterfall_input()
+        .ok_or_else(|| Error::Data("waterfall: input missing".into()))?;
+    let difference = source.difference()?;
+    match input {
+        WaterfallInput::Deltas { base, deltas, .. } => {
+            if !base.is_finite() {
+                return Err(Error::Data("waterfall: base value must be finite".into()));
+            }
+            let convert = deltas
+                .get_unit()
+                .unwrap_or(&difference)
+                .converter_to(&difference)?;
+            let mut acc = ExactSeriesAcc::new();
+            let mut extent = (*base, *base);
+            for row in rows
+                .map(<[usize]>::iter)
+                .into_iter()
+                .flatten()
+                .copied()
+                .chain(
+                    rows.is_none()
+                        .then_some(0..deltas.len())
+                        .into_iter()
+                        .flatten(),
+                )
+            {
+                crate::operation::check()?;
+                let raw = deltas
+                    .get(row)
+                    .flatten()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| {
+                        Error::Data(
+                            format!("waterfall: expected a finite contribution at row {row}")
+                                .into(),
+                        )
+                    })?;
+                let dv = convert.convert(raw)?;
+                let step = acc.step(
+                    WaterfallMeasure::Relative,
+                    *base,
+                    Some(dv),
+                    &format!("row {row}"),
+                )?;
+                extent.0 = extent.0.min(step.start).min(step.end);
+                extent.1 = extent.1.max(step.start).max(step.end);
+            }
+            Ok(extent)
+        }
+        WaterfallInput::Stages {
+            category,
+            value,
+            measure,
+            base,
+            ..
+        } => {
+            let val_convert = value
+                .get_unit()
+                .unwrap_or(&difference)
+                .converter_to(&difference)?;
+            let base_convert = match base {
+                WaterfallBase::Column(col) => {
+                    Some(col.get_unit().unwrap_or(source).converter_to(source)?)
+                }
+                WaterfallBase::Scalar(_) => None,
+            };
+            let series_col = chart.series_values();
+            let mut series_index: HashMap<Option<RawKey>, usize> = HashMap::new();
+            let mut accs: Vec<ExactSeriesAcc> = Vec::new();
+            let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
+            for row in rows
+                .map(<[usize]>::iter)
+                .into_iter()
+                .flatten()
+                .copied()
+                .chain(
+                    rows.is_none()
+                        .then_some(0..value.len())
+                        .into_iter()
+                        .flatten(),
+                )
+            {
+                crate::operation::check()?;
+                let Some(&m) = measure.get(row) else {
+                    continue;
+                };
+                let stage_key = category
+                    .key_at(row)
+                    .unwrap_or_else(|| RawKey::from(row.to_string()));
+                let series_key = series_col.and_then(|s| s.key_at(row));
+                let idx = if let Some(&existing) = series_index.get(&series_key) {
+                    existing
+                } else {
+                    let next = accs.len();
+                    series_index.insert(series_key.clone(), next);
+                    accs.push(ExactSeriesAcc::new());
+                    next
+                };
+                let ctx = format_stage_context(&stage_key, series_key.as_ref(), row);
+                let row_base = match base {
+                    WaterfallBase::Scalar(b) => {
+                        if !b.is_finite() {
+                            return Err(Error::Data("waterfall: base value must be finite".into()));
+                        }
+                        *b
+                    }
+                    WaterfallBase::Column(col) => {
+                        let b = col
+                            .get(row)
+                            .flatten()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| {
+                                Error::Data(
+                                    format!("waterfall_stages: missing baseline at {ctx}").into(),
+                                )
+                            })?;
+                        base_convert.as_ref().expect("base converter").convert(b)?
+                    }
+                };
+                let converted_val = match value.get(row).flatten() {
+                    Some(v) if v.is_finite() => Some(val_convert.convert(v)?),
+                    other => other,
+                };
+                let step = accs[idx].step(m, row_base, converted_val, &ctx)?;
+                extent.0 = extent.0.min(step.start).min(step.end);
+                extent.1 = extent.1.max(step.start).max(step.end);
+            }
+            Ok(extent)
+        }
+    }
+}
+
+struct ExactStep {
+    base: f64,
+    start: f64,
+    end: f64,
+    balance: f64,
+    value: Option<f64>,
+}
+
+struct ExactSeriesAcc {
+    base: Option<f64>,
+    base_units: BigInt,
+    balance_units: BigInt,
+    reset_start: usize,
+    last_end: f64,
+}
+
+impl ExactSeriesAcc {
+    const fn new() -> Self {
+        Self {
+            base: None,
+            base_units: BigInt::ZERO,
+            balance_units: BigInt::ZERO,
+            reset_start: 0,
+            last_end: 0.0,
+        }
+    }
+
+    fn step(
+        &mut self,
+        measure: WaterfallMeasure,
+        row_base: f64,
+        raw_val: Option<f64>,
+        ctx: &str,
+    ) -> Result<ExactStep, Error> {
+        let row_base_units = units(row_base)?;
+        if let Some(prev_base) = self.base {
+            if self.base_units != row_base_units {
+                return Err(Error::Data(
+                    format!(
+                        "waterfall_stages: conflicting baseline {row_base} (expected {prev_base}) at {ctx}"
+                    )
+                    .into(),
+                ));
+            }
+        } else {
+            self.base = Some(row_base);
+            self.base_units = row_base_units;
+        }
+        let group_base = self.base.expect("group base set");
+        let (start, end, balance, value) = match measure {
+            WaterfallMeasure::Relative => {
+                let v = raw_val.filter(|v| v.is_finite()).ok_or_else(|| {
+                    Error::Data(
+                        format!(
+                            "waterfall_stages: relative measure requires a finite value at {ctx}"
+                        )
+                        .into(),
+                    )
+                })?;
+                let start_val = exact_to_f64(
+                    &self.base_units + &self.balance_units,
+                    &format!("waterfall_stages: cumulative start overflows at {ctx}"),
+                )?;
+                self.balance_units += units(v)?;
+                let end_val = exact_to_f64(
+                    &self.base_units + &self.balance_units,
+                    &format!("waterfall_stages: cumulative end overflows at {ctx}"),
+                )?;
+                let bal_val = exact_to_f64(
+                    self.balance_units.clone(),
+                    &format!("waterfall_stages: running balance overflows at {ctx}"),
+                )?;
+                (start_val, end_val, bal_val, Some(v))
+            }
+            WaterfallMeasure::Absolute => {
+                let v = raw_val.filter(|v| v.is_finite()).ok_or_else(|| {
+                    Error::Data(
+                        format!(
+                            "waterfall_stages: absolute measure requires a finite value at {ctx}"
+                        )
+                        .into(),
+                    )
+                })?;
+                self.balance_units = units(v)?;
+                let end_val = exact_to_f64(
+                    &self.base_units + &self.balance_units,
+                    &format!("waterfall_stages: absolute endpoint overflows at {ctx}"),
+                )?;
+                (group_base, end_val, v, Some(v))
+            }
+            WaterfallMeasure::Total => {
+                if let Some(v) = raw_val {
+                    if v.is_infinite() {
+                        return Err(Error::Data(
+                            format!("waterfall_stages: non-finite value {v} at {ctx}").into(),
+                        ));
+                    }
+                }
+                let end_val = exact_to_f64(
+                    &self.base_units + &self.balance_units,
+                    &format!("waterfall_stages: total endpoint overflows at {ctx}"),
+                )?;
+                let bal_val = exact_to_f64(
+                    self.balance_units.clone(),
+                    &format!("waterfall_stages: total balance overflows at {ctx}"),
+                )?;
+                (
+                    group_base,
+                    end_val,
+                    bal_val,
+                    raw_val.filter(|v| v.is_finite()),
+                )
+            }
+        };
+        self.last_end = end;
+        Ok(ExactStep {
+            base: group_base,
+            start,
+            end,
+            balance,
+            value,
+        })
+    }
+}
+
+fn prepare_deltas(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    base: f64,
+) -> Result<(PreparedWaterfall, Vec<String>, Vec<RawKey>), Error> {
     let label_col = chart
         .x_col()
         .ok_or_else(|| Error::Data("waterfall: label column not set".into()))?;
     let delta_col = chart
         .y_col()
         .ok_or_else(|| Error::Data("waterfall: delta column not set".into()))?;
-    let base = chart
-        .waterfall_base()
-        .ok_or_else(|| Error::Data("waterfall: base value not set".into()))?;
     let labels = crate::data::strict_strings(data, label_col, "waterfall")?;
     let deltas = crate::data::strict_finite_f64(data, delta_col, "waterfall")?;
     if labels.is_empty() || labels.len() != deltas.len() {
@@ -411,13 +850,416 @@ pub(crate) fn prepare(
         return Err(Error::Data("waterfall: base value must be finite".into()));
     }
     data.validate_row_source()?;
-    // Category slots, connectors, and the two named total targets survive
-    // caller-window clipping. Bar records are the original row slots above.
+
+    let cat_col = chart
+        .automatic_axis_category_values(crate::plots::PlotKind::Waterfall, false)
+        .ok_or_else(|| Error::Data("waterfall: stage column missing".into()))?;
+    let alpha = chart.prepare_alpha(AlphaTarget::Fill, AlphaUnitKind::Observation, &[])?;
+
+    let mut acc = ExactSeriesAcc::new();
+    let mut spans = Vec::new();
+    let mut stage_keys = Vec::new();
+    crate::data::source::reserve_source(&mut spans, deltas.len())?;
+    crate::data::source::reserve_source(&mut stage_keys, deltas.len())?;
+    let mut range = (base, base);
+
+    for (index, &delta) in deltas.iter().enumerate() {
+        crate::operation::check()?;
+        let raw_row = data.row_index(index);
+        let stage_key = cat_col
+            .key_at(raw_row)
+            .ok_or_else(|| Error::Data("waterfall: stage key missing".into()))?;
+        let step = acc.step(
+            WaterfallMeasure::Relative,
+            base,
+            Some(delta),
+            &format!("source row {}", data.source_row(index)),
+        )?;
+        range.0 = range.0.min(step.end);
+        range.1 = range.1.max(step.end);
+        spans.push(WaterfallSpan {
+            alpha: ObservationAlpha::resolve(data, &alpha, index)?,
+            stage_index: index,
+            series_index: 0,
+            stage_key: stage_key.clone(),
+            series_key: None,
+            measure: WaterfallMeasure::Relative,
+            value: step.value,
+            base: step.base,
+            start: step.start,
+            end: step.end,
+            balance: step.balance,
+            start_member_range: (0, 0),
+            end_member_range: (0, 0),
+        });
+        stage_keys.push(stage_key);
+    }
+
+    if let Some(points) = chart.estimate_converter(0)? {
+        let mut start = points.convert(base)?;
+        let converted_base = start;
+        for span in &mut spans {
+            crate::operation::check()?;
+            span.base = converted_base;
+            span.start = start;
+            span.end = points.convert(span.end)?;
+            span.balance = points.signed_difference(span.balance)?;
+            if let Some(v) = &mut span.value {
+                *v = points.signed_difference(*v)?;
+            }
+            start = span.end;
+        }
+        range = points.convert_interval(range)?;
+    }
+
+    let final_base = spans[0].start;
+    let final_end = spans.last().expect("nonempty contributions").end;
+    let total_candidates = if chart.waterfall_terminal_total() {
+        let [base_label, terminal_label] = waterfall_total_labels(chart)?;
+        vec![(final_base, base_label), (final_end, terminal_label)]
+    } else {
+        Vec::new()
+    };
+
+    let stage_count = labels.len();
+    Ok((
+        PreparedWaterfall {
+            range,
+            stage_count,
+            is_stages: false,
+            series: Vec::new(),
+            series_keys: Vec::new(),
+            observed_series: Vec::new(),
+            series_value_slots: Vec::new(),
+            series_segment_starts: Vec::new(),
+            spans,
+            show_connectors: chart.waterfall_connectors(),
+            show_direction_cues: chart.waterfall_direction_cues(),
+            total_candidates,
+            total_variants: Vec::new(),
+        },
+        labels,
+        stage_keys,
+    ))
+}
+
+type LastSeriesBar = Option<(usize, f64, (f64, f64))>;
+
+fn prepare_stages(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    category: &crate::CategoryValues,
+    value: &crate::NumericValues,
+    measure: &[WaterfallMeasure],
+    base: &WaterfallBase,
+    facet: Option<crate::data::FacetAxisSources<'_>>,
+) -> Result<(PreparedWaterfall, Vec<String>, Vec<RawKey>), Error> {
+    let total_len = category.len();
+    if total_len == 0 || value.len() != total_len || measure.len() != total_len {
+        return Err(Error::Data(
+            "waterfall_stages: category, value, and measure must have equal non-zero lengths"
+                .into(),
+        ));
+    }
+    if let WaterfallBase::Column(base_col) = base {
+        if base_col.len() != total_len {
+            return Err(Error::Data(
+                "waterfall_stages: baseline column length must match category length".into(),
+            ));
+        }
+    }
+    let series_col = chart.series_values();
+    if let Some(series) = series_col {
+        if series.len() != total_len {
+            return Err(Error::Data(
+                "waterfall_stages: series length must match category length".into(),
+            ));
+        }
+    }
+    if let WaterfallBase::Scalar(b) = base {
+        if !b.is_finite() {
+            return Err(Error::Data("waterfall: base value must be finite".into()));
+        }
+    }
+    let row_count = data.height();
+    if row_count == 0 {
+        return Err(Error::Data(
+            "waterfall_stages: panel has no rows to display".into(),
+        ));
+    }
+    data.validate_row_source()?;
 
     let alpha = chart.prepare_alpha(AlphaTarget::Fill, AlphaUnitKind::Observation, &[])?;
-    let (spans, range) = prepare_spans(base, &deltas, data, &alpha)?;
-    let running = spans.last().map_or(base, |span| span.end);
-    let [base_label, terminal_label] = chart.waterfall_labels_spec().map_or_else(
+
+    let mut stage_labels: Vec<String> = Vec::new();
+    let mut stage_keys: Vec<RawKey> = Vec::new();
+    let mut stage_index_by_key: HashMap<RawKey, usize> = HashMap::new();
+
+    let mut series_labels: Vec<String> = Vec::new();
+    let mut series_keys: Vec<RawKey> = Vec::new();
+    let mut series_index_by_key: HashMap<RawKey, usize> = HashMap::new();
+    let mut observed_series: Vec<bool> = Vec::new();
+    let mut accs: Vec<ExactSeriesAcc> = Vec::new();
+    let mut series_value_slots: Vec<Vec<usize>> = Vec::new();
+    let mut series_segment_starts: Vec<Vec<usize>> = Vec::new();
+
+    if let Some(series) = series_col {
+        if facet.is_some() {
+            for r in 0..series.len() {
+                crate::operation::check()?;
+                let (Some(s_str), Some(s_key)) = (series.get(r).flatten(), series.key_at(r)) else {
+                    continue;
+                };
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    series_index_by_key.entry(s_key.clone())
+                {
+                    let pos = series_keys.len();
+                    crate::data::source::reserve_source(&mut series_labels, 1)?;
+                    crate::data::source::reserve_source(&mut series_keys, 1)?;
+                    crate::data::source::reserve_source(&mut observed_series, 1)?;
+                    crate::data::source::reserve_source(&mut accs, 1)?;
+                    crate::data::source::reserve_source(&mut series_value_slots, 1)?;
+                    crate::data::source::reserve_source(&mut series_segment_starts, 1)?;
+                    series_labels.push(crate::data::source::copy_source_string(s_str)?);
+                    series_keys.push(s_key);
+                    entry.insert(pos);
+                    observed_series.push(false);
+                    accs.push(ExactSeriesAcc::new());
+                    series_value_slots.push(Vec::new());
+                    series_segment_starts.push(vec![0]);
+                }
+            }
+        }
+    } else {
+        accs.push(ExactSeriesAcc::new());
+        series_value_slots.push(Vec::new());
+        series_segment_starts.push(vec![0]);
+    }
+
+    let mut seen_pairs: HashSet<(usize, usize)> = HashSet::new();
+    let mut spans: Vec<WaterfallSpan> = Vec::new();
+    crate::data::source::reserve_source(&mut spans, row_count)?;
+    let mut range = (f64::INFINITY, f64::NEG_INFINITY);
+
+    for index in 0..row_count {
+        crate::operation::check()?;
+        let raw_row = data.row_index(index);
+        let source_row = data.source_row(index);
+
+        let stage_str = category.get(raw_row).flatten().ok_or_else(|| {
+            Error::Data(
+                format!("waterfall_stages: missing stage category at source row {source_row}")
+                    .into(),
+            )
+        })?;
+        let stage_key = category.key_at(raw_row).ok_or_else(|| {
+            Error::Data(
+                format!("waterfall_stages: missing stage key at source row {source_row}").into(),
+            )
+        })?;
+        let stage_index = if let Some(&pos) = stage_index_by_key.get(&stage_key) {
+            pos
+        } else {
+            let pos = stage_keys.len();
+            stage_labels.push(crate::data::source::copy_source_string(stage_str)?);
+            stage_keys.push(stage_key.clone());
+            stage_index_by_key.insert(stage_key.clone(), pos);
+            pos
+        };
+
+        let (series_index, series_key) = if let Some(series) = series_col {
+            let s_str = series.get(raw_row).flatten().ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "waterfall_stages: missing series at stage {stage_key:?} (source row {source_row})"
+                    )
+                    .into(),
+                )
+            })?;
+            let s_key = series.key_at(raw_row).ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "waterfall_stages: missing series key at stage {stage_key:?} (source row {source_row})"
+                    )
+                    .into(),
+                )
+            })?;
+            let pos = if let Some(&pos) = series_index_by_key.get(&s_key) {
+                pos
+            } else {
+                let pos = series_keys.len();
+                let owned = crate::data::source::copy_source_string(s_str)?;
+                series_index_by_key.insert(s_key.clone(), pos);
+                series_labels.push(owned);
+                series_keys.push(s_key.clone());
+                observed_series.push(false);
+                accs.push(ExactSeriesAcc::new());
+                series_value_slots.push(Vec::new());
+                series_segment_starts.push(vec![0]);
+                pos
+            };
+            observed_series[pos] = true;
+            (pos, Some(s_key))
+        } else {
+            (0, None)
+        };
+
+        let ctx = format_stage_context(&stage_key, series_key.as_ref(), source_row);
+        if !seen_pairs.insert((series_index, stage_index)) {
+            return Err(Error::Data(
+                format!("waterfall_stages: duplicate {ctx}").into(),
+            ));
+        }
+
+        let row_base = match base {
+            WaterfallBase::Scalar(b) => *b,
+            WaterfallBase::Column(col) => {
+                let b = col.get(raw_row).flatten().ok_or_else(|| {
+                    Error::Data(format!("waterfall_stages: missing baseline at {ctx}").into())
+                })?;
+                if !b.is_finite() {
+                    return Err(Error::Data(
+                        format!("waterfall_stages: non-finite baseline {b} at {ctx}").into(),
+                    ));
+                }
+                b
+            }
+        };
+
+        let m = measure[raw_row];
+        let raw_val = value.get(raw_row).flatten();
+        let acc = &mut accs[series_index];
+        let step = acc.step(m, row_base, raw_val, &ctx)?;
+
+        let slots = &mut series_value_slots[series_index];
+        let (start_member_range, end_member_range) = match m {
+            WaterfallMeasure::Relative => {
+                let before = (acc.reset_start, slots.len());
+                crate::data::source::reserve_source(slots, 1)?;
+                slots.push(raw_row);
+                (before, (acc.reset_start, slots.len()))
+            }
+            WaterfallMeasure::Absolute => {
+                acc.reset_start = slots.len();
+                let segs = &mut series_segment_starts[series_index];
+                if segs.last().copied() != Some(acc.reset_start) {
+                    crate::data::source::reserve_source(segs, 1)?;
+                    segs.push(acc.reset_start);
+                }
+                crate::data::source::reserve_source(slots, 1)?;
+                slots.push(raw_row);
+                ((0, 0), (acc.reset_start, slots.len()))
+            }
+            WaterfallMeasure::Total => ((0, 0), (acc.reset_start, slots.len())),
+        };
+
+        range.0 = range.0.min(step.start).min(step.end);
+        range.1 = range.1.max(step.start).max(step.end);
+
+        spans.push(WaterfallSpan {
+            alpha: ObservationAlpha::resolve(data, &alpha, index)?,
+            stage_index,
+            series_index,
+            stage_key,
+            series_key,
+            measure: m,
+            value: step.value,
+            base: step.base,
+            start: step.start,
+            end: step.end,
+            balance: step.balance,
+            start_member_range,
+            end_member_range,
+        });
+    }
+
+    if let Some(points) = chart.estimate_converter(0)? {
+        for span in &mut spans {
+            crate::operation::check()?;
+            span.base = points.convert(span.base)?;
+            span.start = points.convert(span.start)?;
+            span.end = points.convert(span.end)?;
+            span.balance = points.signed_difference(span.balance)?;
+            if let Some(v) = &mut span.value {
+                *v = points.signed_difference(*v)?;
+            }
+        }
+        for acc in &mut accs {
+            if let Some(b) = &mut acc.base {
+                *b = points.convert(*b)?;
+                acc.last_end = points.convert(acc.last_end)?;
+            }
+        }
+        range = points.convert_interval(range)?;
+    }
+
+    let series_display = if series_keys.is_empty() {
+        Vec::new()
+    } else {
+        let labels = chart.get_labels();
+        let explicit: Vec<Option<String>> = series_labels
+            .iter()
+            .zip(&series_keys)
+            .map(|(tok, key)| labels.source_explicit_display(tok, key).map(str::to_owned))
+            .collect();
+        let refs: Vec<(&str, &RawKey, Option<&str>, bool)> = series_labels
+            .iter()
+            .zip(&series_keys)
+            .zip(&explicit)
+            .map(|((tok, key), disp)| (tok.as_str(), key, disp.as_deref(), true))
+            .collect();
+        labels.resolve_key_domain("waterfall series", &refs)?
+    };
+
+    let total_candidates = if chart.waterfall_terminal_total() {
+        let [base_label, terminal_label] = waterfall_total_labels(chart)?;
+        if series_labels.is_empty() {
+            let group_base = accs[0].base.unwrap_or(0.0);
+            let final_end = accs[0].last_end;
+            vec![(group_base, base_label), (final_end, terminal_label)]
+        } else {
+            let mut out = Vec::new();
+            for ((s_label, acc), &present) in series_display.iter().zip(&accs).zip(&observed_series)
+            {
+                if !present {
+                    continue;
+                }
+                let text = crate::Text::from(crate::data::source::copy_source_string(&format!(
+                    "{s_label} {}",
+                    terminal_label.as_str()
+                ))?);
+                out.push((acc.last_end, text));
+            }
+            out
+        }
+    } else {
+        Vec::new()
+    };
+
+    let stage_count = stage_labels.len();
+    Ok((
+        PreparedWaterfall {
+            range,
+            stage_count,
+            is_stages: true,
+            series: series_labels,
+            series_keys,
+            observed_series,
+            series_value_slots,
+            series_segment_starts,
+            spans,
+            show_connectors: chart.waterfall_connectors(),
+            show_direction_cues: chart.waterfall_direction_cues(),
+            total_candidates,
+            total_variants: Vec::new(),
+        },
+        stage_labels,
+        stage_keys,
+    ))
+}
+
+fn waterfall_total_labels(chart: &PlotDescription) -> Result<[crate::Text; 2], Error> {
+    chart.waterfall_labels_spec().map_or_else(
         || {
             Ok::<_, Error>([
                 crate::Text::from(crate::data::source::copy_source_string("base")?),
@@ -428,52 +1270,51 @@ pub(crate) fn prepare(
             let [base, terminal] = labels.contents();
             Ok([base.try_copy()?, terminal.try_copy()?])
         },
-    )?;
-    let total_candidates = [(base, base_label), (running, terminal_label)];
-    Ok((
-        PreparedWaterfall {
-            range,
-            spans,
-            total_candidates,
-            total_variants: crate::data::source::collect_source((0..4).map(|_| Ok(None)))?,
-        },
-        labels,
-    ))
+    )
 }
 
-fn prepare_spans(
-    base: f64,
-    deltas: &[f64],
-    data: crate::data::PlotData<'_, '_>,
-    alpha: &crate::alpha::PreparedAlpha,
-) -> Result<(Vec<WaterfallSpan>, (f64, f64)), Error> {
-    let mut running = base;
-    let mut spans = Vec::new();
-    crate::data::source::reserve_source(&mut spans, deltas.len())?;
-
-    let mut range = (base, base);
-    for (index, delta) in deltas.iter().enumerate() {
-        let next = running + delta;
-        if !next.is_finite() {
-            return Err(Error::Data(
-                format!(
-                    "waterfall: cumulative endpoint is non-finite at source row {}",
-                    data.source_row(index)
-                )
-                .into(),
-            ));
+fn bar_color_for_span(
+    span: &WaterfallSpan,
+    prepared: &PreparedWaterfall,
+    series_colors: Option<&crate::theme::CategoryColors>,
+    accents: &crate::theme::AccentColors,
+) -> Result<(u8, u8, u8), Error> {
+    if let Some(colors) = series_colors {
+        if let Some(key) = prepared.series_keys.get(span.series_index) {
+            return colors.color_key(key);
         }
-        range.0 = range.0.min(next);
-        range.1 = range.1.max(next);
-        spans.push(WaterfallSpan {
-            alpha: ObservationAlpha::resolve(data, alpha, index)?,
-            start: running,
-            end: next,
-            delta: *delta,
-        });
-        running = next;
+        if let Some(label) = prepared.series.get(span.series_index) {
+            return colors.color(label);
+        }
     }
-    Ok((spans, range))
+    if !prepared.show_direction_cues {
+        return accents.color(0);
+    }
+    match span.measure {
+        WaterfallMeasure::Relative => {
+            let negative = if prepared.is_stages {
+                span.end < span.start
+            } else {
+                span.value.unwrap_or(0.0) < 0.0
+            };
+            accents.color(usize::from(negative))
+        }
+        WaterfallMeasure::Absolute | WaterfallMeasure::Total => accents.color(2),
+    }
+}
+
+fn direction_cue_segment(left: f64, right: f64, bottom: f64, top: f64) -> Option<[Point2D; 2]> {
+    let dx = right - left;
+    let h = (top - bottom).abs();
+    if dx.abs() < 1e-6 || h < 1e-6 {
+        return None;
+    }
+    let mid_y = 0.5 * (bottom + top);
+    let cue_len = (dx.abs() * 0.35).min(h * 0.45).max(1.5);
+    let sign = dx.signum();
+    let tip_x = right;
+    let tail_x = tip_x - sign * cue_len.min(dx.abs());
+    Some([Point2D::new(tail_x, mid_y), Point2D::new(tip_x, mid_y)])
 }
 
 pub(crate) fn measure(
@@ -490,8 +1331,6 @@ pub(crate) fn measure(
         .expect("prepared Waterfall categories")
         .raw;
     let spans = &prepared.spans;
-    let base = prepared.total_candidates[0].0;
-    let terminal = prepared.total_candidates[1].0;
     let x_range = context.axis_range(crate::layout::AxisSide::Bottom)?;
     let panel = context.assignment.local.body;
     let y_range = context.axis_range(crate::layout::AxisSide::Left)?;
@@ -499,14 +1338,22 @@ pub(crate) fn measure(
         crate::layout::interior::tracks::projection(context.registered, x_range, y_range, panel)?
             .with_categories([None, Some(labels.len())]);
     let selected_totals = prepared.selected_totals(&annotation_projection)?;
-    let annotations = plan_annotations(
-        &annotation_projection,
-        panel,
-        labels.len() as f64,
-        &selected_totals.totals,
-        request,
-        context.fit_scope,
-    )?;
+    let annotations = if selected_totals.totals.is_empty() {
+        AnnotationPlan {
+            items: Vec::new(),
+            height: 0.0,
+            baselines: Vec::new(),
+        }
+    } else {
+        plan_annotations(
+            &annotation_projection,
+            panel,
+            labels.len() as f64,
+            &selected_totals.totals,
+            request,
+            context.fit_scope,
+        )?
+    };
     let mark_minimum = mark_intrinsic_body_minimum(Some(context.registered), theme)?;
     let axes_minimum = crate::orchestrator::root::coordinate_intrinsic(
         context.intrinsic(),
@@ -616,33 +1463,53 @@ pub(crate) fn measure(
         Some((&bands, width)),
     )?;
     let layout = &result.layout;
+
+    let series_colors = if prepared.series.is_empty() {
+        None
+    } else {
+        let binding = context
+            .registered
+            .categorical
+            .as_ref()
+            .ok_or_else(|| Error::Render("Waterfall series color binding missing".into()))?;
+        let levels = prepared.observed_hue_levels(binding.local_values());
+        Some(binding.resolve(levels.into_iter(), theme, context.operation)?)
+    };
+    let accent_count = if prepared.is_stages { 3 } else { 2 };
+    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), accent_count)?;
+    let series_count = prepared.series.len().max(1);
+
     let mut bars = Vec::new();
+    let mut bar_meta = Vec::new();
     let mut source_rows = Vec::new();
     let mut connectors = Vec::new();
-    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), 2)?;
+    let mut connector_meta = Vec::new();
+    let mut cues = Vec::new();
     crate::data::source::reserve_source(&mut bars, spans.len())?;
+    crate::data::source::reserve_source(&mut bar_meta, spans.len())?;
     crate::data::source::reserve_source(&mut source_rows, spans.len())?;
-    crate::data::source::reserve_source(&mut connectors, spans.len().saturating_sub(1))?;
-    let mut geometry = BodyGeometry::new(theme);
+
+    let mut body_geom = BodyGeometry::new(theme);
     if let Some(bw) =
         crate::elements::primary_emit::resolve_bar_width_override(context.registered.source)
     {
-        geometry.apply_bar_width_override(bw)?;
+        body_geom.apply_bar_width_override(bw)?;
     }
+
+    let mut last_by_series: Vec<LastSeriesBar> = vec![None; series_count];
+
     for (index, span) in spans.iter().enumerate() {
-        let (start, end, delta) = (&span.start, &span.end, &span.delta);
-        let y0 = index as f64 + geometry.low;
-        let y1 = index as f64 + geometry.high;
-        let left = layout.projection.project(*start, y0).0;
-        let right = layout.projection.project(*end, y1).0;
-        let band = bands[index];
-        let bottom = band.0 + geometry.low * (band.1 - band.0);
-        let top = band.0 + geometry.high * (band.1 - band.0);
+        let y0 = span.stage_index as f64 + body_geom.low;
+        let y1 = span.stage_index as f64 + body_geom.high;
+        let left = layout.projection.project(span.start, y0).0;
+        let right = layout.projection.project(span.end, y1).0;
+        let band = bands[span.stage_index];
+        let (bottom, top) = body_geom.sub_band(band, span.series_index, series_count);
         layout.projection.validate_span(
             crate::layout::AxisSide::Bottom,
-            (*start, *end),
+            (span.start, span.end),
             (left, right),
-            *delta != 0.0,
+            (span.end - span.start).abs() > 0.0,
             "waterfall polygon width",
         )?;
         layout.projection.validate_span(
@@ -652,7 +1519,7 @@ pub(crate) fn measure(
             true,
             "waterfall polygon height",
         )?;
-        let color = accents.color(usize::from(*delta < 0.0))?;
+        let color = bar_color_for_span(span, prepared, series_colors.as_deref(), &accents)?;
         bars.push((
             [
                 Point2D::new(left, bottom),
@@ -670,40 +1537,82 @@ pub(crate) fn measure(
                     .backend_style(color),
             ),
         ));
+        bar_meta.push(BarMeta {
+            stage_key: span.stage_key.clone(),
+            series_key: span.series_key.clone(),
+            source_row: span.alpha.source_row,
+        });
         source_rows.push(span.alpha.source_row);
-        if index + 1 < spans.len() {
-            let x = right;
-            let next = bands[index + 1];
-            let (from_y, to_y) = if next.0 < band.0 {
-                (bottom, next.0 + geometry.high * (next.1 - next.0))
-            } else {
-                (top, next.0 + geometry.low * (next.1 - next.0))
-            };
-            connectors.push((
-                [Point2D::new(x, from_y), Point2D::new(x, to_y)],
+
+        if prepared.show_direction_cues
+            && !prepared.series.is_empty()
+            && span.measure == WaterfallMeasure::Relative
+        {
+            if let Some(seg) = direction_cue_segment(left, right, bottom, top) {
+                cues.push((
+                    seg,
+                    theme
+                        .marks
+                        .get_strokes()
+                        .get_connectors()
+                        .get_waterfall_connector()
+                        .backend_style(),
+                ));
+            }
+        }
+
+        if prepared.show_connectors {
+            if let Some((prev_idx, prev_end_x, (prev_bottom, prev_top))) =
+                last_by_series[span.series_index]
+            {
+                if span.measure != WaterfallMeasure::Absolute {
+                    let (from_y, to_y) = if bottom < prev_bottom {
+                        (prev_bottom, top)
+                    } else {
+                        (prev_top, bottom)
+                    };
+                    connectors.push((
+                        [
+                            Point2D::new(prev_end_x, from_y),
+                            Point2D::new(prev_end_x, to_y),
+                        ],
+                        theme
+                            .marks
+                            .get_strokes()
+                            .get_connectors()
+                            .get_waterfall_connector()
+                            .backend_style(),
+                    ));
+                    connector_meta.push(ConnectorMeta {
+                        row_index: prev_idx,
+                        stage_key: spans[prev_idx].stage_key.clone(),
+                        series_key: spans[prev_idx].series_key.clone(),
+                        source_row: spans[prev_idx].alpha.source_row,
+                    });
+                }
+            }
+        }
+        last_by_series[span.series_index] = Some((index, right, (bottom, top)));
+    }
+
+    let references: Vec<([Point2D; 2], LineStyle)> = prepared
+        .total_candidates
+        .iter()
+        .map(|(value, _)| {
+            let (x, y0) = layout.projection.project(*value, 0.0);
+            let (_, y1) = layout.projection.project(*value, labels.len() as f64);
+            (
+                [Point2D::new(x, y0), Point2D::new(x, y1)],
                 theme
                     .marks
                     .get_strokes()
-                    .get_connectors()
-                    .get_waterfall_connector()
+                    .get_references()
+                    .get_waterfall_reference()
                     .backend_style(),
-            ));
-        }
-    }
+            )
+        })
+        .collect();
 
-    let references = [base, terminal].map(|value| {
-        let (x, y0) = layout.projection.project(value, 0.0);
-        let (_, y1) = layout.projection.project(value, labels.len() as f64);
-        (
-            [Point2D::new(x, y0), Point2D::new(x, y1)],
-            theme
-                .marks
-                .get_strokes()
-                .get_references()
-                .get_waterfall_reference()
-                .backend_style(),
-        )
-    });
     let AnnotationPlan {
         items, baselines, ..
     } = annotations;
@@ -729,8 +1638,11 @@ pub(crate) fn measure(
     let mut payload = WaterfallPayload {
         clip: layout.projection.panel_box(),
         bars,
+        bar_meta,
         source_rows,
         connectors,
+        connector_meta,
+        cues,
         references,
         text,
         text_targets,
@@ -738,11 +1650,14 @@ pub(crate) fn measure(
     };
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
-    for (index, (points, style)) in payload.bars.iter().enumerate() {
+    for (points, style) in &payload.bars {
         geometry.polygon(points, style, Some(clip))?;
-        if let Some((points, style)) = payload.connectors.get(index) {
-            geometry.line(points, style, Some(clip))?;
-        }
+    }
+    for (points, style) in &payload.connectors {
+        geometry.line(points, style, Some(clip))?;
+    }
+    for (points, style) in &payload.cues {
+        geometry.line(points, style, Some(clip))?;
     }
     for (points, style) in &payload.references {
         geometry.line(points, style, Some(clip))?;
@@ -780,11 +1695,13 @@ pub(crate) fn measure(
         geometry.text(text.placement, &text.plan, None)?;
     }
     let mut full = crate::render::geometry::GeometrySnapshot::new();
-
     for (points, style) in &payload.bars {
         full.polygon(points, style, None)?;
     }
     for (points, style) in &payload.connectors {
+        full.line(points, style, None)?;
+    }
+    for (points, style) in &payload.cues {
         full.line(points, style, None)?;
     }
     if let Some(bounds) = full
@@ -803,38 +1720,35 @@ pub(crate) fn measure(
                 .into());
         }
     }
-    // Base/terminal reference strokes belong to the numeric axis but their
-    // vertical ends intentionally meet the category frame.
-
     for (points, style) in &payload.references {
         full.line(points, style, None)?;
     }
     if pair[0].can_expand() {
-        if let Some(bounds) = label_ink
-            .bounds()
-            .iter()
-            .copied()
-            .reduce(crate::render::geometry::GeometryBox::union)
-        {
-            let totals = (
-                prepared.total_candidates[0]
-                    .0
-                    .min(prepared.total_candidates[1].0),
-                prepared.total_candidates[0]
-                    .0
-                    .max(prepared.total_candidates[1].0),
-            );
-            let requests = crate::layout::interior::automatic_absolute_ink_expansions(
-                [totals, (0.0, labels.len() as f64)],
-                &layout.projection,
-                bounds,
-                [true, false],
-                context.fit_scope(),
-            )?;
-            payload.domain_expansions = crate::layout::interior::merge_mark_domain_expansions(
-                payload.domain_expansions,
-                requests,
-            );
+        if !prepared.total_candidates.is_empty() {
+            if let Some(bounds) = label_ink
+                .bounds()
+                .iter()
+                .copied()
+                .reduce(crate::render::geometry::GeometryBox::union)
+            {
+                let totals = prepared
+                    .total_candidates
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (v, _)| {
+                        (lo.min(*v), hi.max(*v))
+                    });
+                let requests = crate::layout::interior::automatic_absolute_ink_expansions(
+                    [totals, (0.0, labels.len() as f64)],
+                    &layout.projection,
+                    bounds,
+                    [true, false],
+                    context.fit_scope(),
+                )?;
+                payload.domain_expansions = crate::layout::interior::merge_mark_domain_expansions(
+                    payload.domain_expansions,
+                    requests,
+                );
+            }
         }
         if let Some(bounds) = full
             .bounds()
@@ -858,7 +1772,9 @@ pub(crate) fn measure(
             );
         }
     }
-    result.numeric_presentation = Some(selected_totals.numeric.clone());
+    result
+        .numeric_presentation
+        .clone_from(&selected_totals.numeric);
     result.producer_text =
         crate::data::source::collect_source(payload.text.iter().map(|text| Ok(text.clone())))?;
     result.marks = Some(crate::data::source::source_arc(
@@ -883,34 +1799,36 @@ pub(crate) fn measure_overlay_marks(
     let theme = request;
     let panel = projection.panel_box();
     let spans = &prepared.spans;
-    let base = prepared.total_candidates[0].0;
-    let terminal = prepared.total_candidates[1].0;
+    let series_count = prepared.series.len().max(1);
+    let accent_count = if prepared.is_stages { 3 } else { 2 };
+    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), accent_count)?;
     let mut bars = Vec::new();
+    let mut bar_meta = Vec::new();
     let mut source_rows = Vec::new();
     let mut connectors = Vec::new();
-    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), 2)?;
+    let mut connector_meta = Vec::new();
+    let mut cues = Vec::new();
     crate::data::source::reserve_source(&mut bars, spans.len())?;
+    crate::data::source::reserve_source(&mut bar_meta, spans.len())?;
     crate::data::source::reserve_source(&mut source_rows, spans.len())?;
-    crate::data::source::reserve_source(&mut connectors, spans.len().saturating_sub(1))?;
     let mut body = BodyGeometry::new(theme);
     if let Some(bw) = crate::elements::primary_emit::resolve_bar_width_override(chart) {
         body.apply_bar_width_override(bw)?;
     }
-    let y_span = |index: usize| -> (f64, f64) {
-        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-        let base_y = index as f64;
-        let py0 = projection.project(base, base_y + body.low).1;
-        let py1 = projection.project(base, base_y + body.high).1;
-        (py0.min(py1), py0.max(py1))
+    let ref_x = spans.first().map_or(0.0, |s| s.base);
+    let y_span = |stage_index: usize, series_index: usize| -> (f64, f64) {
+        let base_y = stage_index as f64;
+        let py0 = projection.project(ref_x, base_y).1;
+        let py1 = projection.project(ref_x, base_y + 1.0).1;
+        body.sub_band((py0.min(py1), py0.max(py1)), series_index, series_count)
     };
+    let mut last_by_series: Vec<LastSeriesBar> = vec![None; series_count];
     for (index, span) in spans.iter().enumerate() {
-        let (start, end, delta) = (&span.start, &span.end, &span.delta);
-        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-        let mid_y = index as f64 + 0.5;
-        let left = projection.project(*start, mid_y).0;
-        let right = projection.project(*end, mid_y).0;
-        let (bottom, top) = y_span(index);
-        let color = accents.color(usize::from(*delta < 0.0))?;
+        let mid_y = span.stage_index as f64 + 0.5;
+        let left = projection.project(span.start, mid_y).0;
+        let right = projection.project(span.end, mid_y).0;
+        let (bottom, top) = y_span(span.stage_index, span.series_index);
+        let color = bar_color_for_span(span, prepared, None, &accents)?;
         bars.push((
             [
                 Point2D::new(left, bottom),
@@ -928,37 +1846,85 @@ pub(crate) fn measure_overlay_marks(
                     .backend_style(color),
             ),
         ));
+        bar_meta.push(BarMeta {
+            stage_key: span.stage_key.clone(),
+            series_key: span.series_key.clone(),
+            source_row: span.alpha.source_row,
+        });
         source_rows.push(span.alpha.source_row);
-        if index + 1 < spans.len() {
-            let (next_bottom, _) = y_span(index + 1);
-            connectors.push((
-                [Point2D::new(right, top), Point2D::new(right, next_bottom)],
+        if prepared.show_direction_cues
+            && !prepared.series.is_empty()
+            && span.measure == WaterfallMeasure::Relative
+        {
+            if let Some(seg) = direction_cue_segment(left, right, bottom, top) {
+                cues.push((
+                    seg,
+                    theme
+                        .marks
+                        .get_strokes()
+                        .get_connectors()
+                        .get_waterfall_connector()
+                        .backend_style(),
+                ));
+            }
+        }
+        if prepared.show_connectors {
+            if let Some((prev_idx, prev_end_x, (prev_bottom, prev_top))) =
+                last_by_series[span.series_index]
+            {
+                if span.measure != WaterfallMeasure::Absolute {
+                    let (from_y, to_y) = if bottom < prev_bottom {
+                        (prev_bottom, top)
+                    } else {
+                        (prev_top, bottom)
+                    };
+                    connectors.push((
+                        [
+                            Point2D::new(prev_end_x, from_y),
+                            Point2D::new(prev_end_x, to_y),
+                        ],
+                        theme
+                            .marks
+                            .get_strokes()
+                            .get_connectors()
+                            .get_waterfall_connector()
+                            .backend_style(),
+                    ));
+                    connector_meta.push(ConnectorMeta {
+                        row_index: prev_idx,
+                        stage_key: spans[prev_idx].stage_key.clone(),
+                        series_key: spans[prev_idx].series_key.clone(),
+                        source_row: spans[prev_idx].alpha.source_row,
+                    });
+                }
+            }
+        }
+        last_by_series[span.series_index] = Some((index, right, (bottom, top)));
+    }
+    let references: Vec<([Point2D; 2], LineStyle)> = prepared
+        .total_candidates
+        .iter()
+        .map(|(value, _)| {
+            let (x, _) = projection.project(*value, 0.5);
+            (
+                [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)],
                 theme
                     .marks
                     .get_strokes()
-                    .get_connectors()
-                    .get_waterfall_connector()
+                    .get_references()
+                    .get_waterfall_reference()
                     .backend_style(),
-            ));
-        }
-    }
-    let references = [base, terminal].map(|value| {
-        let (x, _) = projection.project(value, 0.5);
-        (
-            [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)],
-            theme
-                .marks
-                .get_strokes()
-                .get_references()
-                .get_waterfall_reference()
-                .backend_style(),
-        )
-    });
+            )
+        })
+        .collect();
     let payload = WaterfallPayload {
         clip: panel,
         bars,
+        bar_meta,
         source_rows,
         connectors,
+        connector_meta,
+        cues,
         references,
         text: Vec::new(),
         text_targets: Vec::new(),
@@ -966,11 +1932,14 @@ pub(crate) fn measure_overlay_marks(
     };
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
-    for (index, (points, style)) in payload.bars.iter().enumerate() {
+    for (points, style) in &payload.bars {
         geometry.polygon(points, style, Some(clip))?;
-        if let Some((points, style)) = payload.connectors.get(index) {
-            geometry.line(points, style, Some(clip))?;
-        }
+    }
+    for (points, style) in &payload.connectors {
+        geometry.line(points, style, Some(clip))?;
+    }
+    for (points, style) in &payload.cues {
+        geometry.line(points, style, Some(clip))?;
     }
     for (points, style) in &payload.references {
         geometry.line(points, style, Some(clip))?;
@@ -983,13 +1952,31 @@ pub(crate) fn measure_overlay_marks(
     )?)
 }
 
+#[derive(Debug, Clone)]
+struct BarMeta {
+    stage_key: RawKey,
+    series_key: Option<RawKey>,
+    source_row: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ConnectorMeta {
+    row_index: usize,
+    stage_key: RawKey,
+    series_key: Option<RawKey>,
+    source_row: usize,
+}
+
 #[derive(Debug)]
 pub(crate) struct WaterfallPayload {
     clip: PixelRect,
     bars: Vec<([Point2D; 4], FillStyle)>,
+    bar_meta: Vec<BarMeta>,
     source_rows: Vec<usize>,
     connectors: Vec<([Point2D; 2], LineStyle)>,
-    references: [([Point2D; 2], LineStyle); 2],
+    connector_meta: Vec<ConnectorMeta>,
+    cues: Vec<([Point2D; 2], LineStyle)>,
+    references: Vec<([Point2D; 2], LineStyle)>,
     text: Vec<PlacedText>,
     text_targets: Vec<crate::layout::AddressRole>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
@@ -1006,34 +1993,41 @@ impl WaterfallPayload {
         }
         Ok(())
     }
+
     pub(crate) fn draw(
         &self,
-        source: &PlotDescription,
+        _source: &PlotDescription,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
+        use crate::data::GroupKey;
         use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
         use crate::elements::{ElementRole, MemberKey};
-        let stage_labels = match source.payload.input.as_ref() {
-            crate::input::PlotInput::Waterfall { labels, .. } => Some(labels),
-            _ => None,
-        };
-        let sr = source.source_row_map();
         with_clip(backend, self.clip, |backend| {
-            for (index, (points, style)) in self.bars.iter().enumerate() {
+            for (index, ((points, style), meta)) in self.bars.iter().zip(&self.bar_meta).enumerate()
+            {
                 let mut bar_tag = PrimaryMarkTag::role(ElementRole::Bar)
-                    .with_row(index, sr.and_then(|r| r.get(index)));
-                if let Some(sk) = stage_labels.and_then(|l| l.key_at(index)) {
-                    bar_tag = bar_tag.with_member(MemberKey::stage(sk)?);
+                    .with_row(index, Some(meta.source_row))
+                    .with_member(MemberKey::stage(meta.stage_key.clone())?);
+                if let Some(sk) = meta.series_key.as_ref() {
+                    bar_tag = bar_tag.with_group(Some(GroupKey::single(sk.clone())));
                 }
                 with_mark_tag(backend, &bar_tag, |b| b.draw_polygon(points, style))?;
-                if let Some((points, style)) = self.connectors.get(index) {
-                    let mut conn_tag = PrimaryMarkTag::role(ElementRole::Connector)
-                        .with_row(index, sr.and_then(|r| r.get(index)));
-                    if let Some(sk) = stage_labels.and_then(|l| l.key_at(index)) {
-                        conn_tag = conn_tag.with_member(MemberKey::stage(sk)?);
-                    }
-                    with_mark_tag(backend, &conn_tag, |b| b.draw_line(points, style))?;
+            }
+            for ((points, style), meta) in self.connectors.iter().zip(&self.connector_meta) {
+                let mut conn_tag = PrimaryMarkTag::role(ElementRole::Connector)
+                    .with_row(meta.row_index, Some(meta.source_row))
+                    .with_member(MemberKey::stage(meta.stage_key.clone())?);
+                if let Some(sk) = meta.series_key.as_ref() {
+                    conn_tag = conn_tag.with_group(Some(GroupKey::single(sk.clone())));
                 }
+                with_mark_tag(backend, &conn_tag, |b| b.draw_line(points, style))?;
+            }
+            for (index, (points, style)) in self.cues.iter().enumerate() {
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::Connector).with_row(index, None),
+                    |b| b.draw_line(points, style),
+                )?;
             }
             for (index, (points, style)) in self.references.iter().enumerate() {
                 with_mark_tag(
@@ -1044,10 +2038,10 @@ impl WaterfallPayload {
             }
             Ok(())
         })?;
-        for (target, text) in self.text_targets.iter().zip(&self.text) {
+        for (index, (target, text)) in self.text_targets.iter().zip(&self.text).enumerate() {
             let (slot, level) = match target {
                 crate::layout::AddressRole::WaterfallBaseLabel => (0, "base"),
-                crate::layout::AddressRole::WaterfallTerminalLabel => (1, "terminal"),
+                crate::layout::AddressRole::WaterfallTerminalLabel => (index, "terminal"),
                 _ => unreachable!("waterfall total target"),
             };
             PrimaryMarkTag::role(ElementRole::DataLabel)
@@ -1079,20 +2073,20 @@ struct ShelfRow {
     below: i64,
 }
 
-const TOTAL_TARGETS: [crate::layout::AddressRole; 2] = [
-    crate::layout::AddressRole::WaterfallBaseLabel,
-    crate::layout::AddressRole::WaterfallTerminalLabel,
-];
+fn total_target(index: usize, count: usize) -> crate::layout::AddressRole {
+    if index == 0 && count == 2 {
+        crate::layout::AddressRole::WaterfallBaseLabel
+    } else {
+        crate::layout::AddressRole::WaterfallTerminalLabel
+    }
+}
 
-// Selected variants already contain exactly the projection's eligible
-// numeric occurrences. Finish group fitting before choosing shelf rows,
-// offsets, spacing or baselines; none can be reused at a different size.
 fn measure_totals(
-    candidates: &[(f64, Option<crate::Text>); 2],
+    candidates: &[(f64, Option<crate::Text>)],
     theme: &crate::text::TextRequestContext<'_, '_>,
     width: Option<f64>,
     scope: &crate::layout::fit::FitScope,
-) -> Result<[Option<ResolvedTextPlan>; 2], crate::layout::fit::PlanError> {
+) -> Result<Vec<Option<ResolvedTextPlan>>, crate::layout::fit::PlanError> {
     let eligible = crate::data::source::collect_source(
         candidates
             .iter()
@@ -1100,14 +2094,15 @@ fn measure_totals(
             .filter(|(_, (_, text))| text.is_some())
             .map(|(index, _)| Ok(index)),
     )?;
-    let mut plans = [None, None];
+    let mut plans = vec![None; candidates.len()];
+    let count = candidates.len();
     for &index in &eligible {
         let text = candidates[index].1.as_ref().expect("eligible total");
         let appearance = text.appearance(
             crate::text::TextAppearance::from(&theme.typography.annotations.waterfall_total)
                 .layout(theme.text_layouts.total.as_ref()),
         );
-        let owner = if index == 0 {
+        let owner = if index == 0 && count == 2 {
             "waterfall base annotation"
         } else {
             "waterfall terminal annotation"
@@ -1132,7 +2127,7 @@ fn measure_totals(
                 text.resolved_alignment(crate::text::TextAlignment::Center)
                     .into(),
                 owner,
-                &scope.child(TOTAL_TARGETS[index], 0)?,
+                &scope.child(total_target(index, count), index)?,
                 (index, &eligible),
             ),
         )?);
@@ -1142,7 +2137,7 @@ fn measure_totals(
 }
 
 fn total_shelf_size(
-    plans: &[Option<ResolvedTextPlan>; 2],
+    plans: &[Option<ResolvedTextPlan>],
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> f64 {
     plans
@@ -1158,7 +2153,7 @@ fn plan_annotations(
     projection: &crate::layout::Projection,
     panel: PixelRect,
     source_y: f64,
-    candidates: &[(f64, Option<crate::Text>); 2],
+    candidates: &[(f64, Option<crate::Text>)],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<AnnotationPlan, crate::layout::fit::PlanError> {
@@ -1171,8 +2166,9 @@ fn plan_annotations(
     let mut rows: Vec<ShelfRow> = Vec::new();
     let mut items = Vec::new();
     let mut miss = None;
-    crate::data::source::reserve_source(&mut items, 2)?;
-    crate::data::source::reserve_source(&mut rows, 2)?;
+    let count = candidates.len();
+    crate::data::source::reserve_source(&mut items, count)?;
+    crate::data::source::reserve_source(&mut rows, count)?;
     let plans = measure_totals(candidates, theme, Some(panel.width()), scope)?;
     let metrics = theme
         .annotations
@@ -1184,7 +2180,7 @@ fn plan_annotations(
         .quanta();
     for (index, plan) in plans.into_iter().enumerate() {
         let Some(text_plan) = plan else { continue };
-        let target = TOTAL_TARGETS[index];
+        let target = total_target(index, count);
         let value = candidates[index].0;
         let width = text_plan.occupied_size().0;
         let required_width = metrics
@@ -1199,10 +2195,7 @@ fn plan_annotations(
                 .and_then(|request| request.instructions().overflow.as_ref())
                 .is_none_or(|overflow| overflow.failure == crate::text::TextFailure::Error)
         {
-            // Debug escaping can expand each source byte; admit both the text
-            // diagnostic before allocation; child paths have their own admission.
-
-            crate::layout::fit::FitFailure::retain_least(&mut miss, scope.child(target, 0)?.failure(crate::layout::fit::FitKind::Text, format!(
+            crate::layout::fit::FitFailure::retain_least(&mut miss, scope.child(target, index)?.failure(crate::layout::fit::FitKind::Text, format!(
                 "waterfall: total annotation {:?} requires {:.0}px but only {:.0}px is available; increase chart width or shorten the configured label",
                 text_plan.original_source(),
                 required_width,
@@ -1327,11 +2320,8 @@ fn plan_annotations(
             plan: item.text_plan.clone(),
         })
     }))?;
-    let indices = crate::data::source::collect_source(items.iter().map(|item| {
-        Ok(usize::from(
-            item.target == crate::layout::AddressRole::WaterfallTerminalLabel,
-        ))
-    }))?;
+    let indices =
+        crate::data::source::collect_source(items.iter().enumerate().map(|(i, _)| Ok(i)))?;
     crate::layout::text::visibility::apply(
         &mut text,
         &indices,

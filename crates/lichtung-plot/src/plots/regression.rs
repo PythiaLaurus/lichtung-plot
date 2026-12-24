@@ -23,6 +23,7 @@ use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D, 
 use crate::spec::{PlotMeasureContext, RegressionBand};
 use crate::stats::regression::OlsFit;
 
+mod measurements;
 pub(crate) mod result;
 
 const BAND_POINTS: usize = 40;
@@ -42,7 +43,9 @@ pub(crate) struct PreparedRegression {
 #[derive(Debug)]
 struct FitCapture {
     fit: OlsFit,
+    coefficients: (f64, f64),
     predicted: Vec<f64>,
+    units: measurements::FitUnits,
 }
 
 pub(crate) fn intrinsic_body_minimum(
@@ -121,7 +124,7 @@ impl PreparedRegression {
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
-        let point = chart.point_style(
+        let point = chart.legend_point_style(
             theme,
             (0, 0, 0),
             theme.marks.get_points().get_radii().get_regression(),
@@ -201,7 +204,7 @@ impl PreparedRegression {
                 LiteralDomain::RegressionReference,
             )
             .with_point(
-                chart.point_style(
+                chart.legend_point_style(
                     theme,
                     color,
                     theme.marks.get_points().get_radii().get_regression(),
@@ -230,7 +233,8 @@ impl PreparedRegression {
             .y_col()
             .ok_or_else(|| Error::Data("regression: y column not set".into()))?;
         let rows = crate::data::aligned_finite_rows(data, x_col, y_col, "regression")?;
-        let points = crate::data::source::collect_source(rows.iter().map(|&(_, x, y)| Ok((x, y))))?;
+        let mut points =
+            crate::data::source::collect_source(rows.iter().map(|&(_, x, y)| Ok((x, y))))?;
         let alphas = crate::data::source::collect_source(
             rows.iter()
                 .map(|&(row, _, _)| ObservationAlpha::resolve(data, &alpha, row)),
@@ -253,7 +257,8 @@ impl PreparedRegression {
         }
 
         let capture = data.source_resources().captures_results();
-        let fit = OlsFit::with_observations(&x, &y, capture)?;
+        let units = measurements::FitUnits::new(chart)?;
+        let (fit, coefficients) = units.fit(&x, &y, capture)?;
         let mut predicted = Vec::new();
 
         let (x_min, x_max) = crate::data::min_max(x.iter().copied(), "regression")?;
@@ -261,40 +266,33 @@ impl PreparedRegression {
         let y_fit_lo = fit.predict(x_min)?;
         let y_fit_hi = fit.predict(x_max)?;
 
-        let band_values = if band == RegressionBand::PointwiseMean95 {
-            let mut values = Vec::new();
-            crate::data::source::reserve_source(&mut values, BAND_POINTS)?;
-            if capture {
-                crate::data::source::reserve_source(&mut predicted, BAND_POINTS)?;
-            }
-
-            for index in 0..BAND_POINTS {
-                let fraction = index as f64 / (BAND_POINTS - 1) as f64;
-                let x_value = x_min * (1.0 - fraction) + x_max * fraction;
-                let interval = fit.pointwise_mean_response_95(x_value)?;
-                values.push((x_value, interval.lower, interval.upper));
-                if capture {
-                    predicted.push(interval.estimate);
-                }
-            }
-            Some(values)
+        let mut band_values = if band == RegressionBand::PointwiseMean95 {
+            Some(mean_band(&fit, x_min, x_max, capture, &mut predicted)?)
         } else {
             None
         };
 
-        let (mut y_min, mut y_max) = crate::data::min_max(y.iter().copied(), "regression")?;
-        y_min = y_min.min(y_fit_lo).min(y_fit_hi);
-        y_max = y_max.max(y_fit_lo).max(y_fit_hi);
+        let mut fit_line = [(x_min, y_fit_lo), (x_max, y_fit_hi)];
+        let mut ranges = [
+            (x_min, x_max),
+            crate::data::min_max(y.iter().copied(), "regression")?,
+        ];
+        units.convert_geometry(
+            &mut points,
+            &mut fit_line,
+            band_values.as_deref_mut(),
+            &mut ranges,
+        )?;
+        let (y_min, y_max) = &mut ranges[1];
+        *y_min = y_min.min(y_fit_lo).min(y_fit_hi);
+        *y_max = y_max.max(y_fit_lo).max(y_fit_hi);
         if let Some(values) = &band_values {
             for (_, lower, upper) in values {
-                y_min = y_min.min(*lower);
-                y_max = y_max.max(*upper);
+                *y_min = y_min.min(*lower);
+                *y_max = y_max.max(*upper);
             }
         }
-        let mark_ranges = chart
-            .payload
-            .axis_order
-            .pair([(x_min, x_max), (y_min, y_max)]);
+        let mark_ranges = chart.payload.axis_order.pair(ranges);
 
         let display = |side: usize| {
             crate::layout::continuous_auto_range(
@@ -316,13 +314,43 @@ impl PreparedRegression {
                 } else {
                     None
                 },
-                fit_line: [(x_min, y_fit_lo), (x_max, y_fit_hi)],
+                fit_line,
                 band_values,
-                capture: capture.then_some(FitCapture { fit, predicted }),
+                capture: capture.then_some(FitCapture {
+                    fit,
+                    coefficients,
+                    predicted,
+                    units,
+                }),
             },
             ranges,
         ))
     }
+}
+
+fn mean_band(
+    fit: &OlsFit,
+    x_min: f64,
+    x_max: f64,
+    capture: bool,
+    predicted: &mut Vec<f64>,
+) -> crate::Result<Vec<(f64, f64, f64)>> {
+    let mut values = Vec::new();
+    crate::data::source::reserve_source(&mut values, BAND_POINTS)?;
+    if capture {
+        crate::data::source::reserve_source(predicted, BAND_POINTS)?;
+    }
+
+    for index in 0..BAND_POINTS {
+        let fraction = index as f64 / (BAND_POINTS - 1) as f64;
+        let x_value = x_min * (1.0 - fraction) + x_max * fraction;
+        let interval = fit.pointwise_mean_response_95(x_value)?;
+        values.push((x_value, interval.lower, interval.upper));
+        if capture {
+            predicted.push(interval.estimate);
+        }
+    }
+    Ok(values)
 }
 
 #[derive(Debug)]

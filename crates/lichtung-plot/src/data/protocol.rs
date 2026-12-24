@@ -59,12 +59,15 @@ impl From<String> for DataSelector {
 pub(crate) enum DomainSlot {
     Observations,
     HistogramBins,
+    EvaluationGrid,
     HistogramKde,
     HistogramRug,
     RaincloudSummary,
     RaincloudDensity,
     RaincloudPoints,
+    Cells(DataRole),
     Alpha(DataRole),
+    Variable(DataRole, usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -158,16 +161,106 @@ impl DataDomainRef {
     }
 }
 
+// A standalone vector has no enclosing layer that can retain its data.
+// Its identity, like a role binding's, is the revision, never the samples.
+#[derive(Debug, Clone)]
+struct RoleBinding {
+    revision: InstanceId,
+    direct: Option<Arc<AxisValues>>,
+}
+
+impl PartialEq for RoleBinding {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision
+    }
+}
+impl Eq for RoleBinding {}
+impl std::hash::Hash for RoleBinding {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.revision.hash(state);
+    }
+}
+
 /// A reference to the actual bound instance of an input role.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DataRoleRef {
     role: Option<DataRole>,
     owner: Option<ElementRef>,
-    binding: InstanceId,
+    binding: RoleBinding,
     domain: Option<DataDomainRef>,
 }
 
 impl DataRoleRef {
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        self.binding == other.binding
+            && self.role == other.role
+            && self.owner().map(ElementRef::instance) == other.owner().map(ElementRef::instance)
+    }
+
+    pub(crate) fn direct(values: AxisValues) -> Self {
+        let revision = InstanceId::new();
+        let component = DataComponentInfo::position(Vec::new(), &values);
+        let domain = component.sources().first().map(|source| {
+            DataDomainRef(DomainIdentity::Source {
+                capture: source.reference().clone(),
+                coordinate: SourceCoordinate::Rows,
+                row_identity: Some(revision.clone()),
+            })
+        });
+        Self {
+            role: None,
+            owner: None,
+            binding: RoleBinding {
+                revision,
+                direct: Some(Arc::new(values)),
+            },
+            domain,
+        }
+    }
+
+    pub(crate) fn direct_axis(&self) -> Option<&AxisValues> {
+        self.binding.direct.as_deref()
+    }
+
+    pub(crate) fn direct_value(&self) -> Option<DataValue> {
+        let values = self.direct_axis()?;
+        let payload = match values {
+            AxisValues::Category(v) => match v.key_values() {
+                KeyValues::Strings(v) => DataPayload::Category(v),
+                KeyValues::Raw(v) => DataPayload::RawKeys(v),
+            },
+            AxisValues::Numeric(v) => DataPayload::Numeric(v.clone()),
+            AxisValues::Keys(v) => DataPayload::RawKeys(v.clone()),
+            AxisValues::Date(v) => DataPayload::Date(v.clone()),
+            AxisValues::Instant(v) => DataPayload::Instant(v.clone()),
+            AxisValues::Duration(v) => DataPayload::Duration(v.clone()),
+        };
+        let domains = self
+            .domain
+            .iter()
+            .map(|domain| {
+                DataDomainInfo::bound(
+                    domain.clone(),
+                    values.len(),
+                    None,
+                    vec![DataComponentInfo::position(vec![], values)],
+                )
+            })
+            .collect();
+        let mut value = DataValue::bound(
+            None,
+            None,
+            &self.binding.revision,
+            None,
+            payload,
+            Some(vec![values.len()]),
+            Some(values.name()),
+            domains,
+        );
+        value.info.reference = self.clone();
+        Some(value)
+    }
+
     /// The fixed role of this declaration.
     pub fn role(&self) -> Option<DataRole> {
         self.role
@@ -216,6 +309,21 @@ pub enum AxisValueType {
     Duration,
 }
 
+impl DataPayload {
+    pub(crate) fn as_axis(&self) -> Option<AxisValues> {
+        match self {
+            DataPayload::Axis(values) => Some(values.clone()),
+            DataPayload::Numeric(values) => Some(AxisValues::Numeric(values.clone())),
+            DataPayload::Category(values) => Some(AxisValues::Category(values.clone())),
+            DataPayload::RawKeys(values) => Some(AxisValues::Keys(values.clone())),
+            DataPayload::Date(values) => Some(AxisValues::Date(values.clone())),
+            DataPayload::Instant(values) => Some(AxisValues::Instant(values.clone())),
+            DataPayload::Duration(values) => Some(AxisValues::Duration(values.clone())),
+            _ => None,
+        }
+    }
+}
+
 fn payload_axis_type(value: &DataPayload) -> Option<AxisValueType> {
     match value {
         DataPayload::Axis(AxisValues::Numeric(_)) => Some(AxisValueType::Numeric),
@@ -262,11 +370,14 @@ pub struct DataComponentInfo {
     path: Arc<[ComponentPathPart]>,
     name: Option<String>,
     value_type: DataValueType,
+    array_type: Option<ArrayValueType>,
     axis_type: Option<AxisValueType>,
+    cf_reference: Option<super::CfTimeReference>,
     shape: Arc<[usize]>,
     nullable: bool,
     has_nulls: bool,
     relation: Option<SourceRelation>,
+    unit: Option<Arc<crate::units::Unit>>,
 }
 
 impl DataComponentInfo {
@@ -288,10 +399,13 @@ impl DataComponentInfo {
             path: path.into(),
             name: name.map(str::to_owned),
             value_type,
+            array_type: None,
             axis_type: None,
+            cf_reference: None,
             shape: Arc::from([length]),
             nullable,
             has_nulls,
+            unit: None,
             relation: Some(SourceRelation {
                 source: source.clone(),
                 field: field.cloned(),
@@ -300,8 +414,27 @@ impl DataComponentInfo {
         }
     }
 
+    /// Original scientific unit of this field, if supplied.
+    pub fn unit(&self) -> Option<&crate::units::Unit> {
+        self.unit.as_deref()
+    }
+
+    pub(crate) fn position(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
+        match values {
+            AxisValues::Numeric(values) => Self::numeric(path, values),
+            AxisValues::Category(values) => match values.key_values() {
+                KeyValues::Strings(_) => Self::category(path, values),
+                KeyValues::Raw(keys) => Self::raw_keys(path, &keys, values.field_key()),
+            },
+            AxisValues::Keys(values) => Self::raw_keys(path, values, None),
+            AxisValues::Date(values) => Self::date(path, values),
+            AxisValues::Instant(values) => Self::instant(path, values),
+            AxisValues::Duration(values) => Self::duration(path, values),
+        }
+    }
+
     pub(crate) fn numeric(path: Vec<ComponentPathPart>, values: &NumericValues) -> Self {
-        Self::vector(
+        let mut info = Self::vector(
             path,
             Some(values.name()),
             DataValueType::Numeric,
@@ -310,7 +443,9 @@ impl DataComponentInfo {
             values.len(),
             true,
             values.has_nulls(),
-        )
+        );
+        info.unit = values.get_unit().cloned().map(Arc::new);
+        info
     }
 
     pub(crate) fn text_values(values: &super::TextValues) -> Self {
@@ -387,6 +522,7 @@ impl DataComponentInfo {
             values.has_nulls(),
         );
         info.axis_type = Some(AxisValueType::Instant);
+        info.cf_reference = values.cf_reference().cloned();
         info
     }
 
@@ -405,6 +541,18 @@ impl DataComponentInfo {
         info
     }
 
+    pub(crate) fn integer(path: Vec<ComponentPathPart>, values: &super::IntegerValues) -> Self {
+        Self::vector(
+            path,
+            Some(values.name()),
+            DataValueType::Integer,
+            values.vector_source(),
+            values.field_key(),
+            values.len(),
+            true,
+            values.iter().any(|value| value.is_none()),
+        )
+    }
     pub(crate) fn boolean(path: Vec<ComponentPathPart>, values: &BooleanValues) -> Self {
         Self::vector(
             path,
@@ -438,6 +586,12 @@ impl DataComponentInfo {
             false,
             false,
         )
+    }
+
+    pub(crate) fn with_source_from(mut self, other: Self) -> Self {
+        self.name = other.name;
+        self.relation = other.relation;
+        self
     }
 
     pub(crate) fn scientific(name: &str, value: &DataPayload) -> Result<Self> {
@@ -475,16 +629,7 @@ impl DataComponentInfo {
             DataPayload::Category(values) => Self::category(path, values),
             DataPayload::RawKeys(values) => Self::raw_keys(path, values, None),
             DataPayload::Boolean(values) => Self::boolean(path, values),
-            DataPayload::Integer(values) => Self::vector(
-                path,
-                Some(values.name()),
-                DataValueType::Integer,
-                values.vector_source(),
-                None,
-                values.len(),
-                true,
-                values.iter().any(|value| value.is_none()),
-            ),
+            DataPayload::Integer(values) => Self::integer(path, values),
             DataPayload::Axis(values) => match values {
                 AxisValues::Numeric(values) => Self::numeric(path, values),
                 AxisValues::Category(values) => Self::category(path, values),
@@ -493,15 +638,49 @@ impl DataComponentInfo {
                 AxisValues::Instant(values) => Self::instant(path, values),
                 AxisValues::Duration(values) => Self::duration(path, values),
             },
+            DataPayload::Array(array) => {
+                let mut component = Self {
+                    path: path.into(),
+                    name: None,
+                    value_type: DataValueType::Array,
+                    array_type: Some(array.array_type()),
+                    axis_type: None,
+                    cf_reference: None,
+                    shape: array.shape().into(),
+                    nullable: true,
+                    has_nulls: false,
+                    relation: None,
+                    unit: None,
+                };
+                component.value_type = value.value_type();
+                component.axis_type = payload_axis_type(value);
+                return Ok(component);
+            }
             DataPayload::EstimateStatuses(statuses) => Self {
                 path: path.into(),
                 name: None,
                 value_type: DataValueType::EstimateStatuses,
+                array_type: None,
                 axis_type: None,
+                cf_reference: None,
                 shape: Arc::from([statuses.len()]),
                 nullable: false,
                 has_nulls: false,
                 relation: None,
+                unit: None,
+            },
+            DataPayload::Measures(measures) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::Measures,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: Arc::from([measures.len()]),
+                nullable: false,
+                has_nulls: false,
+                relation: None,
+                unit: None,
             },
             _ => return Err(Error::Render("unsupported scientific field payload".into())),
         };
@@ -556,11 +735,15 @@ impl DataComponentInfo {
     }
     /// Array type, when the component itself is an array.
     pub fn array_type(&self) -> Option<ArrayValueType> {
-        None
+        self.array_type
     }
     /// Axis type, when the component itself is an axis.
     pub fn axis_type(&self) -> Option<AxisValueType> {
         self.axis_type
+    }
+    /// Validated CF reference of this instant column, if present.
+    pub fn cf_reference(&self) -> Option<&super::CfTimeReference> {
+        self.cf_reference.as_ref()
     }
     /// Actual value shape.
     pub fn shape(&self) -> Option<&[usize]> {
@@ -606,6 +789,13 @@ impl DataDomainInfo {
             source_rows: rows.filter(|rows| rows.len() == length).cloned(),
             components: components.into(),
         }
+    }
+
+    /// Preserve a captured rectangular role's logical address space.
+    pub(crate) fn rectangular(mut self, shape: [usize; 2]) -> Self {
+        debug_assert_eq!(self.shape[0], shape[0] * shape[1]);
+        self.shape = shape.into();
+        self
     }
 
     pub(crate) fn with_source_rows(mut self, rows: Option<&SourceRows>) -> Self {
@@ -790,6 +980,7 @@ impl DataDomainInfo {
             .filter_map(|component| component.origin(self, slot))
             .collect();
         (!entries.is_empty()).then(|| SourceMembers {
+            stat_call: None,
             entries: entries.into(),
         })
     }
@@ -811,6 +1002,17 @@ pub struct DataRoleInfo {
 }
 
 impl DataRoleInfo {
+    /// Original unit of a single numeric vector. A composite role exposes
+    /// its individual units through its domains and variables.
+    pub fn unit(&self) -> Option<&crate::units::Unit> {
+        if let [domain] = self.domains.as_ref() {
+            if let [field] = domain.components() {
+                return field.unit();
+            }
+        }
+        None
+    }
+
     /// Actual role and binding identity.
     pub fn reference(&self) -> &DataRoleRef {
         &self.reference
@@ -834,6 +1036,16 @@ impl DataRoleInfo {
     /// Actual native axis type, if an axis.
     pub fn axis_type(&self) -> Option<AxisValueType> {
         self.axis_type
+    }
+    /// Validated CF reference of a single instant column.
+    pub fn cf_reference(&self) -> Option<&super::CfTimeReference> {
+        let [domain] = self.domains() else {
+            return None;
+        };
+        let [component] = domain.components.as_ref() else {
+            return None;
+        };
+        component.cf_reference()
     }
     /// Actual payload shape, if it has one shape.
     pub fn shape(&self) -> Option<&[usize]> {
@@ -910,7 +1122,10 @@ impl DataValue {
                 reference: DataRoleRef {
                     role,
                     owner: owner.cloned(),
-                    binding: revision.clone(),
+                    binding: RoleBinding {
+                        revision: revision.clone(),
+                        direct: None,
+                    },
                     domain,
                 },
                 plot_kind,
@@ -955,6 +1170,14 @@ impl DataValue {
         }
     }
 
+    /// Read an exact integer vector, preserving arbitrary precision.
+    pub fn integer(&self) -> Result<super::IntegerValues> {
+        match self.value() {
+            DataPayload::Integer(values) => Ok(values.clone()),
+            _ => Err(self.incompatible(DataValueType::Integer)),
+        }
+    }
+
     /// Read an actual unique string category vector.
     pub fn category(&self) -> Result<CategoryValues> {
         match self.value() {
@@ -983,18 +1206,19 @@ impl DataValue {
         }
     }
 
+    /// Read the actual waterfall stage measures.
+    pub fn measures(&self) -> Result<&[super::WaterfallMeasure]> {
+        match self.value() {
+            DataPayload::Measures(values) => Ok(values),
+            _ => Err(self.incompatible(DataValueType::Measures)),
+        }
+    }
+
     /// Read a unique actual native axis.
     pub fn axis(&self) -> Result<AxisValues> {
-        match self.value() {
-            DataPayload::Axis(values) => Ok(values.clone()),
-            DataPayload::Numeric(values) => Ok(AxisValues::Numeric(values.clone())),
-            DataPayload::Category(values) => Ok(AxisValues::Category(values.clone())),
-            DataPayload::RawKeys(values) => Ok(AxisValues::Keys(values.clone())),
-            DataPayload::Date(values) => Ok(AxisValues::Date(values.clone())),
-            DataPayload::Instant(values) => Ok(AxisValues::Instant(values.clone())),
-            DataPayload::Duration(values) => Ok(AxisValues::Duration(values.clone())),
-            _ => Err(self.incompatible(DataValueType::Axis)),
-        }
+        self.value()
+            .as_axis()
+            .ok_or_else(|| self.incompatible(DataValueType::Axis))
     }
 
     fn context(&self) -> ErrorContext {
@@ -1124,14 +1348,99 @@ impl SourceMember {
     }
 }
 
+#[derive(Debug, Clone)]
+enum MemberStorage {
+    Slice {
+        members: Arc<[SourceMember]>,
+        limit: Option<usize>,
+    },
+    Appended {
+        prefix: Arc<[SourceMember]>,
+        prefix_limit: usize,
+        suffix: Arc<[SourceMember]>,
+        suffix_limit: usize,
+        materialized: Arc<std::sync::OnceLock<Arc<[SourceMember]>>>,
+    },
+}
+
+impl MemberStorage {
+    fn as_slice(&self) -> &[SourceMember] {
+        match self {
+            Self::Slice { members, limit } => &members[..limit.unwrap_or(members.len())],
+            Self::Appended {
+                prefix,
+                prefix_limit,
+                suffix,
+                suffix_limit,
+                materialized,
+            } => materialized
+                .get_or_init(|| {
+                    let mut out = Vec::with_capacity(prefix_limit + suffix_limit);
+                    out.extend_from_slice(&prefix[..*prefix_limit]);
+                    out.extend_from_slice(&suffix[..*suffix_limit]);
+                    Arc::from(out)
+                })
+                .as_ref(),
+        }
+    }
+
+    fn last_member(&self) -> Option<&SourceMember> {
+        match self {
+            Self::Slice { members, limit } => {
+                let len = limit.unwrap_or(members.len());
+                members[..len].last()
+            }
+            Self::Appended {
+                prefix,
+                prefix_limit,
+                suffix,
+                suffix_limit,
+                ..
+            } => suffix[..*suffix_limit]
+                .last()
+                .or_else(|| prefix[..*prefix_limit].last()),
+        }
+    }
+
+    fn single_member(&self) -> Option<&SourceMember> {
+        match self {
+            Self::Slice { members, limit } => {
+                let len = limit.unwrap_or(members.len());
+                if len == 1 {
+                    Some(&members[0])
+                } else {
+                    None
+                }
+            }
+            Self::Appended {
+                prefix,
+                prefix_limit,
+                suffix,
+                suffix_limit,
+                ..
+            } => match (*prefix_limit, *suffix_limit) {
+                (1, 0) => Some(&prefix[0]),
+                (0, 1) => Some(&suffix[0]),
+                _ => None,
+            },
+        }
+    }
+
+    fn slice_parts(&self) -> Option<(&Arc<[SourceMember]>, usize)> {
+        match self {
+            Self::Slice { members, limit } => Some((members, limit.unwrap_or(members.len()))),
+            Self::Appended { .. } => None,
+        }
+    }
+}
+
 /// One actual source/domain relation in an owning member set.
 #[derive(Debug, Clone)]
 pub struct SourceMembersEntry {
     source: DataSourceInfo,
     domain: DataDomainInfo,
     field_key: Option<RawKey>,
-    members: Option<Arc<[SourceMember]>>,
-    member_limit: Option<usize>,
+    storage: Option<MemberStorage>,
 }
 
 impl SourceMembersEntry {
@@ -1149,24 +1458,48 @@ impl SourceMembersEntry {
     }
     /// Original related members, distinct from unavailable relation.
     pub fn members(&self) -> Option<&[SourceMember]> {
-        self.members
-            .as_deref()
-            .map(|members| &members[..self.member_limit.unwrap_or(members.len())])
+        self.storage.as_ref().map(MemberStorage::as_slice)
+    }
+
+    fn has_members(&self) -> bool {
+        self.storage.is_some()
+    }
+
+    fn same_origin(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.domain.reference == other.domain.reference
+            && self.field_key == other.field_key
     }
 }
 
 /// An owned relation to original members across actual sources and domains.
 #[derive(Debug, Clone)]
 pub struct SourceMembers {
+    // A pending callback selection may be submitted only to its own invocation.
+    pub(crate) stat_call: Option<InstanceId>,
     entries: Arc<[SourceMembersEntry]>,
+}
+
+struct PendingMembers {
+    entry: SourceMembersEntry,
+    members: Vec<SourceMember>,
+    observation_start: usize,
 }
 
 #[derive(Default)]
 struct MemberAccumulator {
-    entries: Vec<(SourceMembersEntry, Vec<SourceMember>)>,
+    entries: Vec<PendingMembers>,
 }
 
 impl MemberAccumulator {
+    // Two roles can read the same field of the same record. Collapse only
+    // within this occurrence: a subsequent take of the same slot is genuine.
+    fn begin_observation(&mut self) {
+        for pending in &mut self.entries {
+            pending.observation_start = pending.members.len();
+        }
+    }
+
     fn append(&mut self, domain: &DataDomainInfo, slot: usize) -> Result<()> {
         self.append_components(domain, slot, domain.components().iter())
     }
@@ -1183,43 +1516,235 @@ impl MemberAccumulator {
             let Some(entry) = component.origin(domain, slot) else {
                 continue;
             };
-            let index = self.entries.iter().position(|(current, _)| {
-                current.source == entry.source
-                    && current.domain.reference == entry.domain.reference
-                    && current.field_key == entry.field_key
+            self.append_entry(&entry)?;
+        }
+        Ok(())
+    }
+
+    fn append_entry(&mut self, entry: &SourceMembersEntry) -> Result<()> {
+        let index = self.entries.iter().position(|pending| {
+            let current = &pending.entry;
+            current.source == entry.source
+                && current.domain.reference == entry.domain.reference
+                && current.field_key == entry.field_key
+        });
+        let index = if let Some(index) = index {
+            index
+        } else {
+            super::source::reserve_source(&mut self.entries, 1)?;
+            let index = self.entries.len();
+            self.entries.push(PendingMembers {
+                entry: entry.clone(),
+                members: Vec::new(),
+                observation_start: 0,
             });
-            let index = if let Some(index) = index {
-                index
-            } else {
-                super::source::reserve_source(&mut self.entries, 1)?;
-                let index = self.entries.len();
-                self.entries.push((entry.clone(), Vec::new()));
-                index
-            };
-            if let Some(members) = entry.members() {
-                let retained = &mut self.entries[index].1;
-                if retained.capacity() - retained.len() < members.len() {
-                    super::source::reserve_source(retained, retained.len().max(members.len()))?;
+            index
+        };
+        if let Some(members) = entry.members() {
+            let pending = &mut self.entries[index];
+            let retained = &mut pending.members;
+            if let [member] = members {
+                if retained[pending.observation_start..].iter().any(|prior| {
+                    prior.address == member.address
+                        && prior.key == member.key
+                        && prior.row_id == member.row_id
+                }) {
+                    return Ok(());
                 }
-                retained.extend_from_slice(members);
             }
+            if retained.capacity() - retained.len() < members.len() {
+                super::source::reserve_source(retained, retained.len().max(members.len()))?;
+            }
+            retained.extend_from_slice(members);
         }
         Ok(())
     }
 
     fn finish(self) -> Result<SourceMembers> {
         let entries =
-            super::source::collect_source(self.entries.into_iter().map(|(mut entry, members)| {
-                entry.members = Some(members.into());
-                Ok(entry)
+            super::source::collect_source(self.entries.into_iter().map(|mut pending| {
+                pending.entry.storage = Some(MemberStorage::Slice {
+                    members: pending.members.into(),
+                    limit: None,
+                });
+                Ok(pending.entry)
             }))?;
         Ok(SourceMembers {
+            stat_call: None,
             entries: entries.into(),
         })
     }
 }
 
 impl SourceMembers {
+    pub(crate) fn empty() -> Self {
+        Self {
+            stat_call: None,
+            entries: Arc::from([]),
+        }
+    }
+
+    /// True when `other` is non-empty, has the exact same `(source, domain, field_key)`
+    /// entry set as `self`, and each entry in `other` is a single member equal to the
+    /// trailing member of the matching entry in `self`.
+    pub(crate) fn matches_trailing_observation(&self, other: &Self) -> bool {
+        if other.entries.is_empty() || self.entries.len() != other.entries.len() {
+            return false;
+        }
+        other.entries().iter().all(|obs| {
+            let Some(obs_member) = obs.storage.as_ref().and_then(MemberStorage::single_member)
+            else {
+                return false;
+            };
+            self.entries().iter().any(|prior| {
+                prior.same_origin(obs)
+                    && prior
+                        .storage
+                        .as_ref()
+                        .and_then(MemberStorage::last_member)
+                        .is_some_and(|last| {
+                            last.address == obs_member.address
+                                && last.key == obs_member.key
+                                && last.row_id == obs_member.row_id
+                        })
+            })
+        })
+    }
+
+    /// Generic 2-cell lazy append when overlapping entries are both contiguous slices:
+    /// avoids copying shared prefix slices at freeze time, materializing only on read.
+    fn try_lazy_append_pair(left: &Self, right: &Self) -> Result<Option<Self>> {
+        let can_lazy_append = right.entries().iter().all(|r| {
+            let Some(l) = left.entries().iter().find(|l| l.same_origin(r)) else {
+                return true;
+            };
+            l.storage
+                .as_ref()
+                .and_then(MemberStorage::slice_parts)
+                .is_some()
+                && r.storage
+                    .as_ref()
+                    .and_then(MemberStorage::slice_parts)
+                    .is_some()
+        });
+        if !can_lazy_append {
+            return Ok(None);
+        }
+        let mut entries = Vec::new();
+        super::source::reserve_source(&mut entries, left.entries.len() + right.entries.len())?;
+        for l in left.entries() {
+            crate::operation::check()?;
+            if let Some(r) = right.entries().iter().find(|r| l.same_origin(r)) {
+                let (prefix, prefix_limit) = l
+                    .storage
+                    .as_ref()
+                    .and_then(MemberStorage::slice_parts)
+                    .expect("checked slice");
+                let (suffix, suffix_limit) = r
+                    .storage
+                    .as_ref()
+                    .and_then(MemberStorage::slice_parts)
+                    .expect("checked slice");
+                let materialized = super::source::source_arc(std::sync::OnceLock::new())?;
+                entries.push(SourceMembersEntry {
+                    source: l.source.clone(),
+                    domain: l.domain.clone(),
+                    field_key: l.field_key.clone(),
+                    storage: Some(MemberStorage::Appended {
+                        prefix: Arc::clone(prefix),
+                        prefix_limit,
+                        suffix: Arc::clone(suffix),
+                        suffix_limit,
+                        materialized,
+                    }),
+                });
+            } else {
+                entries.push(l.clone());
+            }
+        }
+        for r in right.entries() {
+            crate::operation::check()?;
+            if !left.entries().iter().any(|l| l.same_origin(r)) {
+                entries.push(r.clone());
+            }
+        }
+        Ok(Some(Self {
+            stat_call: None,
+            entries: entries.into(),
+        }))
+    }
+
+    /// Concatenate the relations of disjoint cells in their scientific order.
+    /// A missing relation makes the combined membership unknown.
+    pub(crate) fn concatenate(cells: &[Option<Self>]) -> Result<Option<Self>> {
+        let mut total_entries = 0usize;
+        let mut disjoint = true;
+        for (cell_index, cell) in cells.iter().enumerate() {
+            crate::operation::check()?;
+            let Some(cell) = cell else {
+                return Ok(None);
+            };
+            for entry in cell.entries() {
+                if !entry.has_members() {
+                    return Ok(None);
+                }
+                if disjoint {
+                    for prior_cell in &cells[..cell_index] {
+                        let Some(prior_cell) = prior_cell else {
+                            continue;
+                        };
+                        if prior_cell
+                            .entries()
+                            .iter()
+                            .any(|prior| prior.same_origin(entry))
+                        {
+                            disjoint = false;
+                            break;
+                        }
+                    }
+                }
+                total_entries += 1;
+            }
+        }
+        if disjoint {
+            let mut entries = Vec::new();
+            super::source::reserve_source(&mut entries, total_entries)?;
+            for cell in cells {
+                crate::operation::check()?;
+                let Some(cell) = cell else {
+                    return Ok(None);
+                };
+                for entry in cell.entries() {
+                    entries.push(entry.clone());
+                }
+            }
+            return Ok(Some(Self {
+                stat_call: None,
+                entries: entries.into(),
+            }));
+        }
+        if let [Some(left), Some(right)] = cells {
+            if let Some(combined) = Self::try_lazy_append_pair(left, right)? {
+                return Ok(Some(combined));
+            }
+        }
+        let mut accumulator = MemberAccumulator::default();
+        for cell in cells {
+            crate::operation::check()?;
+            let Some(cell) = cell else {
+                return Ok(None);
+            };
+            accumulator.begin_observation();
+            for entry in cell.entries() {
+                if !entry.has_members() {
+                    return Ok(None);
+                }
+                accumulator.append_entry(entry)?;
+            }
+        }
+        accumulator.finish().map(Some)
+    }
+
     pub(crate) fn from_slots(
         values: &[&DataValue],
         slots: impl IntoIterator<Item = usize>,
@@ -1244,6 +1769,7 @@ impl SourceMembers {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
+            accumulator.begin_observation();
             for domain in domains {
                 accumulator.append(domain, slot)?;
             }
@@ -1261,6 +1787,7 @@ impl SourceMembers {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
+            accumulator.begin_observation();
             accumulator.append_components(domain, slot, std::iter::once(component))?;
         }
         accumulator.finish()
@@ -1286,12 +1813,13 @@ impl SourceMembers {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
+            accumulator.begin_observation();
             accumulator.append(domain, slot)?;
             counts.push(super::source::collect_source(
                 accumulator
                     .entries
                     .iter()
-                    .map(|(_, members)| Ok(members.len())),
+                    .map(|pending| Ok(pending.members.len())),
             )?);
         }
         let all = accumulator.finish()?;
@@ -1303,14 +1831,67 @@ impl SourceMembers {
                     .filter(|(_, count)| *count != 0)
                     .map(|(entry, count)| {
                         let mut entry = entry.clone();
-                        entry.member_limit = Some(count);
+                        if let Some(MemberStorage::Slice { limit, .. }) = &mut entry.storage {
+                            *limit = Some(count);
+                        }
                         Ok(entry)
                     }),
             )?;
             Ok(Self {
+                stat_call: None,
                 entries: entries.into(),
             })
         }))
+    }
+
+    /// A pick can expose a unique ID list only for a shared observation
+    /// domain. Repeated selections retain their full relation instead.
+    pub(crate) fn aligned_row_ids(&self) -> Result<Option<SourceRows>> {
+        use crate::values::RowIndex;
+
+        let mut aligned: Option<(&InstanceId, &[SourceMember])> = None;
+        for entry in self.entries() {
+            crate::operation::check()?;
+            let DomainIdentity::Source {
+                row_identity: Some(identity),
+                ..
+            } = &entry.domain.reference.0
+            else {
+                return Ok(None);
+            };
+            let Some(members) = entry.members().filter(|members| !members.is_empty()) else {
+                return Ok(None);
+            };
+            if let Some((previous, rows)) = aligned {
+                if previous != identity || members.len() != rows.len() {
+                    return Ok(None);
+                }
+                for (member, row) in members.iter().zip(rows) {
+                    crate::operation::check()?;
+                    if member.row_id() != row.row_id() {
+                        return Ok(None);
+                    }
+                }
+            } else {
+                aligned = Some((identity, members));
+            }
+        }
+        let Some((_, members)) = aligned else {
+            return Ok(None);
+        };
+        let mut ids = Vec::new();
+        super::source::reserve_source(&mut ids, members.len())?;
+        for member in members {
+            crate::operation::check()?;
+            let Some(id) = member.row_id() else {
+                return Ok(None);
+            };
+            ids.push(id);
+        }
+        match SourceRows::index(ids)? {
+            RowIndex::Unique(rows) => Ok(Some(rows)),
+            RowIndex::Duplicate(_) => Ok(None),
+        }
     }
 
     /// Ordered actual source and domain relations.
@@ -1445,15 +2026,18 @@ impl DataComponentInfo {
         let mut row_id = None;
         let mut rows = None;
         let mut row_identity = None;
-        if coordinate == SourceCoordinate::Rows
+        let row_member = matches!(coordinate, SourceCoordinate::Rows | SourceCoordinate::Array);
+        if row_member
             && relation.source.has_distinct_rows()
             && info.generation().is_none()
-            && info.member_shape().len() == 1
+            && info.grid_axis().is_none()
         {
             row_id = bound.source_rows().and_then(|rows| rows.get(member));
-            if relation.source.is_identity()
-                && relation.length == info.member_shape()[0]
-                && bound.shape() == info.member_shape()
+            if coordinate == SourceCoordinate::Rows
+                && relation.source.preserves_original_row_order()
+                && info.member_shape().first() == Some(&relation.length)
+                && shape.as_slice() == [relation.length]
+                && bound.shape() == shape.as_slice()
             {
                 rows = bound.source_rows().cloned();
             }
@@ -1499,12 +2083,14 @@ impl DataComponentInfo {
                 },
                 components: Arc::from([component]),
             },
-            member_limit: None,
-            members: Some(Arc::from([SourceMember {
-                address,
-                key,
-                row_id,
-            }])),
+            storage: Some(MemberStorage::Slice {
+                members: Arc::from([SourceMember {
+                    address,
+                    key,
+                    row_id,
+                }]),
+                limit: None,
+            }),
         })
     }
 }
@@ -1598,5 +2184,58 @@ pub(crate) fn select_value(values: &[DataValue], selector: DataSelector) -> Resu
                 ),
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NumericValues;
+
+    fn bound_domain(
+        length: usize,
+        rows: Option<&SourceRows>,
+        component: &DataComponentInfo,
+    ) -> DataDomainInfo {
+        DataDomainInfo::bound(
+            DataDomainRef::panel(&crate::layout::PanelPath::root()),
+            length,
+            rows,
+            vec![component.clone()],
+        )
+    }
+
+    fn keyed_info() -> DataSourceInfo {
+        DataSourceInfo::selected(
+            DataSourceRef::capture(),
+            BindingSelector::Indices(vec![2, 1]),
+            Some(vec![RawKey::from("z"), RawKey::from("x")]),
+            vec![2, 1],
+            vec![3, 4],
+            vec![3, 2],
+        )
+    }
+
+    #[test]
+    fn rectangle_column_origin_preserves_bound_row_ids_and_scope() -> Result<()> {
+        let info = keyed_info();
+        let values = NumericValues::new("x", [10., 20., 30.])
+            .with_source_slots(info, vec![1, 3, 5])?
+            .with_field_key(RawKey::from("x"), "x");
+        let reordered = values.select(&[2, 0])?;
+        let component = DataComponentInfo::numeric(vec![], &reordered);
+        let rows = SourceRows::new([102, 100])?;
+        let bound = bound_domain(2, Some(&rows), &component);
+        for (member, address, row_id) in [
+            (0, MemberAddress::Slot(2), 102),
+            (1, MemberAddress::Slot(0), 100),
+        ] {
+            let entry = component.origin(&bound, member).expect("reordered origin");
+            assert_eq!(entry.members().unwrap()[0].address(), &address);
+            assert_eq!(entry.members().unwrap()[0].row_id(), Some(row_id));
+            assert!(entry.domain().source_rows().is_none());
+        }
+
+        Ok(())
     }
 }

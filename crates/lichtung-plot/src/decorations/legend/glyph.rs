@@ -281,15 +281,17 @@ impl Glyph {
                 let shape = shape.clone().unwrap_or_else(|| primary.get_shape());
                 check_shape(&shape)?;
                 let outline = match outline {
-                    StyleOverride::Inherited => primary.get_outline(),
+                    StyleOverride::Inherited => {
+                        primary.resolved_outline(true, theme.known_legend_background(false))
+                    }
                     StyleOverride::Disabled => None,
-                    StyleOverride::Set(paint) => Some(paint),
+                    StyleOverride::Set(paint) => Some(paint.backend_style()),
                 };
                 Self::Point(PointStyle {
-                    color: paint(*color, primary.get_fill_alpha()),
+                    color: color.unwrap_or_else(|| Color::from(marks.get_accents().seeds()[0])),
                     radius: radius.unwrap_or_else(|| points.get_radii().get_scatter()),
                     shape,
-                    outline: outline.map(crate::theme::PointOutlineTheme::backend_style),
+                    outline,
                 })
             }
             SymbolPart::Line {
@@ -346,6 +348,12 @@ impl Glyph {
             Self::Fill(style) => {
                 style.color = style.color.with_alpha(1.);
                 style.stroke = style.stroke.with_alpha(1.);
+                if let Some(hatch) = &mut style.hatch {
+                    hatch.color = hatch.color.with_alpha(1.);
+                    if let Some(bg) = &mut hatch.background {
+                        *bg = bg.with_alpha(1.);
+                    }
+                }
             }
             Self::Line(style) => style.color = style.color.with_alpha(1.),
             Self::Point(style) => {
@@ -380,11 +388,17 @@ impl Glyph {
                 ];
                 LegendCall::Fill(points, style, address)
             }
-            Self::Line(style) => LegendCall::Line(
-                [Point2D::new(left, center.y), Point2D::new(right, center.y)],
-                style,
-                address,
-            ),
+            Self::Line(style) => {
+                let half_width = metrics.line_handle_w / 2.;
+                LegendCall::Line(
+                    [
+                        Point2D::new(center.x - half_width, center.y),
+                        Point2D::new(center.x + half_width, center.y),
+                    ],
+                    style,
+                    address,
+                )
+            }
             Self::Point(style) => LegendCall::Point([center], style, address),
             Self::Image(image) => LegendCall::Image(image.content(metrics, center)?, address),
             Self::Build(build) => LegendCall::Build(build.call(metrics, center)?, address),
@@ -526,6 +540,42 @@ impl ResolvedGuideKey {
         Ok(bounds)
     }
 
+    pub(super) fn transparent_sample(&self, target: crate::alpha::AlphaTarget) -> Option<Color> {
+        use crate::alpha::AlphaTarget;
+        let paint = match target {
+            AlphaTarget::Point => self.point.as_ref().map(|s| s.color),
+            AlphaTarget::Line => self.line.as_ref().map(|s| s.color),
+            AlphaTarget::Fill => self
+                .fill
+                .as_ref()
+                .map(|s| s.color)
+                .or_else(|| self.line.as_ref().map(|s| s.color)),
+        };
+        paint.filter(|color| color.get_alpha() == 0.)
+    }
+
+    /// This frame has no data address and stays inside the nominal key box.
+    pub(super) fn sample_frame(
+        color: Color,
+        metrics: &LegendMetrics,
+        center: Point2D,
+    ) -> LegendCall {
+        let side = metrics.handle_w.min(0.64 * metrics.font_size);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "bounded by the measured key size"
+        )]
+        let width = (side * 0.1) as f32;
+        let h = (side - f64::from(width)) / 2.;
+        let points = [(-h, -h), (h, -h), (h, h), (-h, h)]
+            .map(|(dx, dy)| Point2D::new(center.x + dx, center.y + dy));
+        LegendCall::Fill(
+            points,
+            FillStyle::new(Color::TRANSPARENT, color.with_alpha(0.65), width),
+            None,
+        )
+    }
+
     pub(super) fn visit_calls(
         &self,
         metrics: &LegendMetrics,
@@ -544,7 +594,9 @@ impl ResolvedGuideKey {
             // A lone, outline-free swatch retains the literal color-sample contract.
             match call {
                 LegendCall::Fill(points, style, Some(KeyAddress { section, index, .. }))
-                    if self.ordered.len() == 1 && style.stroke_width == 0. =>
+                    if self.ordered.len() == 1
+                        && style.stroke_width == 0.
+                        && style.hatch.is_none() =>
                 {
                     emit(LegendCall::Sample {
                         section,

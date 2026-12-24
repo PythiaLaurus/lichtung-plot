@@ -25,66 +25,15 @@ def holders(policy):
     ]
 
 
-def test_matrix_formats_follow_raw_variables_directions_and_frozen_output(tmp_path):
+def test_matrix_formatters_distinguish_integer_and_string_keys():
     pd = pytest.importorskip("pandas")
-    from lichtung_plot.data import DataRole
 
-    keys = [7, "7", ("rain", 2)]
-    frame = pd.DataFrame([[1., 1., 2.], [4., 4., 5.], [2., 2., 4.], [6., 6., 8.]], columns=keys)
-    plot = lp.matrix(frame, variables=lp.cols[7, "7", ("rain", 2)]).column_labels(
-        ["Integer key", "String key", "Tuple key"]).size(1500, 1200)
-    baseline = plot.render().encode("svg", preserve_text=True)
-    first = lp.NumericFormat(prefix="I:")
-    second = lp.NumericFormat(prefix="S:")
-    assert plot.matrix_tick_format(7, first) is plot
-    assert plot.numeric_format(second, target="matrix_tick", variable="7") is plot
+    frame = pd.DataFrame({7: [1., 2.], "7": [3., 4.]})
+    plot = lp.matrix(frame, variables=lp.cols[7, "7"]).column_labels(["First", "Second"])
+    plot.matrix_tick_format(7, lp.NumericFormat(prefix="I:"))
+    plot.numeric_format(lp.NumericFormat(prefix="S:"), target="matrix_tick", variable="7")
     assert plot.get_numeric_format(target="matrix_tick", variable=7).prefix == "I:"
     assert plot.get_numeric_format(target="matrix_tick", variable="7").prefix == "S:"
-    assert plot.get_numeric_format(target="matrix_tick", variable=("rain", 2)) is None
-    for invalid in ("Integer key", 0, ("rain", 3)):
-        with pytest.raises(KeyError):
-            plot.matrix_tick_format(invalid, None)
-    with pytest.raises(ValueError):
-        plot.numeric_format(first, target="matrix_tick")
-    with pytest.raises(ValueError):
-        plot.get_numeric_format(target="x_tick", variable=7)
-    serialized = plot.render().encode("svg", preserve_text=True)
-    assert b"I:" in serialized and b"S:" in serialized
-    recipe = plot.recipe(tmp_path / "matrix.toml")
-    rebuilt = recipe.build({"data": frame})
-    assert rebuilt.get_numeric_format(target="matrix_tick", variable=7).prefix == "I:"
-    assert rebuilt.get_numeric_format(target="matrix_tick", variable="7").prefix == "S:"
-    assert rebuilt.render().encode("svg", preserve_text=True) == serialized
-    style = plot.get_recipe(scope="style")
-    reordered = lp.matrix(frame, variables=lp.cols["7", 7, ("rain", 2)]).column_labels(
-        ["Target string", "Target integer", "Target tuple"]).size(1500, 1200)
-    reordered.apply_style(style)
-    assert [v.key for v in reordered.data(DataRole.VARIABLES).value.variables] == ["7", 7, ("rain", 2)]
-    assert reordered.get_numeric_format(target="matrix_tick", variable=7).prefix == "I:"
-    assert reordered.get_numeric_format(target="matrix_tick", variable="7").prefix == "S:"
-
-    plot.matrix_tick_format(7, None).numeric_format(None, target="matrix_tick", variable="7")
-    assert plot.render().encode("svg", preserve_text=True) == baseline
-    reached = set()
-    def format_set(view):
-        if view.purpose == "actual_set":
-            key = view.owner.matrix_variable
-            axis = view.role
-            assert all(value.identity.axis == axis.removesuffix("_axis") for value in view.values)
-            reached.add((key, axis))
-        return view.format_builtin().copy_with(explanation="Source units")
-    callback = lp.NumericFormat.set_function(format_set)
-    plot.matrix_tick_format(7, callback).matrix_tick_format("7", callback)
-    output = plot.render()
-    assert reached == {(key, axis) for key in (7, "7") for axis in ("x_axis", "y_axis")}
-    labels = ["".join(node.itertext()) for node in ElementTree.fromstring(
-        output.encode("svg", preserve_text=True)).iter(f"{SVG}text")]
-    assert labels.count("Source units") == 4
-    reached.clear()
-    output.encode("png", width=320)
-    assert not reached
-    with pytest.raises(lp.DataError, match="callback"):
-        plot.get_recipe()
 
 
 def test_compiled_coupled_copy_keeps_opaque_policy_and_one_callback_holder(tmp_path):

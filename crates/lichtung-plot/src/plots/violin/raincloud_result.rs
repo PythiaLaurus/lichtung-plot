@@ -22,9 +22,11 @@ impl super::PreparedViolin {
             .get_observations()
             .expect("actual sampled observations");
         let input = sample_value(chart, owner)?;
-        let category = chart
-            .automatic_axis_category_values(chart.kind(), true)
-            .expect("actual category");
+        let (positions, _) = chart
+            .input_ref()
+            .positions()
+            .expect("sampled raincloud positions");
+        let category = positions.values();
         let slots = group_slots(&self.sample)?;
         let n = self.grid.len();
         let density_slots = crate::data::source::collect_source(
@@ -41,8 +43,17 @@ impl super::PreparedViolin {
         let point_slots = crate::data::source::collect_source(
             observations().map(|observation| Ok(observation.alpha.slot)),
         )?;
-        let category_dimension = category.original_name();
+        let category_dimension = category.name();
         let value_name = input.info().name().unwrap_or("value");
+        let mut strip = numeric_column(
+            "normalized_strip",
+            observations().map(|observation| {
+                crate::plots::distribution_sample::source_row_unit(observation.alpha.source_row)
+            }),
+        )?;
+        if self.measure.is_some() {
+            strip = strip.unit("1")?;
+        }
         let geometry = RaincloudGeometry::new(
             if category_dimension.trim().is_empty() {
                 "category"
@@ -54,21 +65,16 @@ impl super::PreparedViolin {
             } else {
                 value_name
             },
-            category.select(&slots)?,
+            category.select_positions(&slots)?,
             summaries.q1().clone(),
             summaries.median().clone(),
             summaries.q3().clone(),
-            category.select(&density_slots)?,
+            category.select_positions(&density_slots)?,
             profiles.coordinate().clone(),
             profiles.normalized_width().clone(),
-            category.select(&point_slots)?,
+            category.select_positions(&point_slots)?,
             points.values().clone(),
-            numeric_column(
-                "normalized_strip",
-                observations().map(|observation| {
-                    crate::plots::distribution_sample::source_row_unit(observation.alpha.source_row)
-                }),
-            )?,
+            strip,
         );
         let geometry = if let Some(series) = chart.legend_group_values() {
             geometry.with_hue(
@@ -105,28 +111,31 @@ impl super::PreparedViolin {
 }
 
 pub(crate) fn supplied_result(
+    prepared: &super::precomputed::PreparedRaincloud,
     chart: &PlotDescription,
     owner: &ElementRef,
 ) -> Result<RaincloudGeometry> {
     let originals = chart.primary_layer_data(&owner.declaration());
     let supplied = crate::data::select_value(&originals, DataRole::Geometry.into())?;
-    let geometry = chart
-        .raincloud_geometry_input()
-        .expect("actual supplied geometry");
+    let geometry = prepared.geometry.as_ref();
     let [summary, density, points] = supplied.info().domains() else {
         return Err(crate::Error::Render(
             "raincloud geometry has no three independent input domains".into(),
         ));
     };
-    let relation = |domain: &crate::data::DataDomainInfo| {
-        crate::data::source::collect_source(
-            (0..domain.shape()[0])
-                .map(|slot| Ok(Some(SourceMembers::from_domains(&[domain], [slot])?))),
-        )
+    let relation = |domain: &crate::data::DataDomainInfo, slots: Option<&[usize]>| {
+        crate::data::source::collect_source((0..domain.shape()[0]).map(|slot| {
+            let source = slots.map_or(slot, |order| order[slot]);
+            Ok(Some(SourceMembers::from_domains(&[domain], [source])?))
+        }))
     };
     geometry.clone().with_result_domains(
         owner,
-        [relation(summary)?, relation(density)?, relation(points)?],
+        [
+            relation(summary, None)?,
+            relation(density, prepared.density_slots.as_deref())?,
+            relation(points, None)?,
+        ],
         points.source_rows(),
         geometry.get_profiles().cloned(),
     )
@@ -138,8 +147,8 @@ fn prepare_result(
     owner: &ElementRef,
 ) -> Result<RaincloudGeometry> {
     if chart.raincloud_geometry_input().is_some() {
-        super::precomputed::prepare(chart)?;
-        supplied_result(chart, owner)
+        let (marks, _, _) = super::precomputed::prepare(chart)?;
+        supplied_result(&marks, chart, owner)
     } else {
         super::prepare(chart, data, None)?
             .0

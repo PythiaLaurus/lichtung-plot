@@ -3,54 +3,148 @@
 
 [简体中文](../zh-CN/index.html#families)
 
-Constructors return exact `Plot<kind::Family>` values. Sealed capabilities expose
-only applicable edits; an unavailable setter is not a runtime option to ignore.
+Every plot belongs to one exact family with its own constructors and options.
 The [Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
-provides signatures and family-specific options.
+lists the available signatures, and options that do not apply to a family are
+rejected rather than silently ignored. Choose a family from the data you have
+and the comparison you want to show, not just from the shape of a mark.
 
-Every row links to a same-page walkthrough with an actual figure and its owned
-source. A multi-panel example demonstrates each named family's distinct input
-grammar; sharing an executable does not make its panels one scientific scenario.
+The table below lists all 31 families and links each one to a worked figure and
+source walkthrough in this guide:
 
-| Constructor | Use and input distinction | Figure and source walkthrough |
+| Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
-| `scatter` | Paired numeric observations | [Enzyme response](#first-plot) |
-| `histogram` | Samples or caller-supplied geometry | [Calibration residuals](#calibration) |
+| `scatter` | Paired numeric observations at x and y | [Enzyme response](#first-plot) |
+| `histogram` | Raw samples or caller-supplied bin heights | [Calibration residuals](#calibration) |
 | `density` | Smoothed sample distribution | [Distribution diagnostics](#distribution-diagnostics) |
-| `qq` | Sample versus normal quantiles | [Distribution diagnostics](#distribution-diagnostics) |
-| `point_interval` | Positioned estimates and intervals | [Estimate comparisons](#estimate-comparisons) |
-| `line` | Ordinary numeric line series | [Response over time](#time-response) |
-| `trajectory` | Repeated trajectories with constructor-owned group identity | [Ordered processes](#ordered-processes) |
-| `line_path` | Numeric paths preserving source order | [Ordered processes](#ordered-processes) |
-| `interaction` | Categorical condition profiles, grouped estimates and bounds | [Ordered processes](#ordered-processes) |
-| `coefficient` | Named estimates, optional status/detail/value labels | [Estimate comparisons](#estimate-comparisons) |
-| `forest` | Estimates and bounds around a reference, including Log10 display | [Effects and intervals](#effect-intervals) |
-| `dumbbell` | Paired positions and connectors | [Estimate comparisons](#estimate-comparisons) |
-| `heatmap` | Categorical cell coordinates and constructor-owned continuous color | [Response heatmap](#expression-heatmap) |
+| `ecdf` | Empirical cumulative distribution with optional weights and tails | [Distribution diagnostics](#distribution-diagnostics) |
+| `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
+| `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
+| `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
+| `step` | Ordered observation step series (`pre`, `post`, or `mid`) | [Response over time](#time-response) |
+| `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Response over time](#time-response) |
+| `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#python) |
+| `trajectory` | Repeated trajectories kept separate by an explicit group | [Ordered processes](#ordered-processes) |
+| `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
+| `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
+| `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Ordered processes](#ordered-processes) |
+| `interaction` | Profiles across categorical conditions, with grouped estimates and bounds | [Ordered processes](#ordered-processes) |
+| `coefficient` | Named additive contrasts or estimates, with optional availability status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
+| `forest` | Estimates and intervals around a reference, optionally on a Log10 display | [Effects and intervals](#effect-intervals) |
+| `dumbbell` | Paired positions joined by connectors | [Estimate comparisons](#estimate-comparisons) |
+| `heatmap` | Categorical rows and columns filled by a continuous value | [Response heatmap](#expression-heatmap) |
 | `bar` | Vertical samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |
 | `horizontal_bar` | Horizontal samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |
-| `stacked_bar` | Vertical stacks with required series identity | [Composition profiles](#composition-profiles) |
-| `stacked_horizontal_bar` | Horizontal stacks with required series identity | [Composition profiles](#composition-profiles) |
-| `boxplot` | Grouped sample distribution summaries | [Distribution diagnostics](#distribution-diagnostics) |
-| `violin` | Grouped mirrored sample densities | [Distribution diagnostics](#distribution-diagnostics) |
-| `raincloud` | Samples or complete supplied distribution geometry | [Beyond the average](#distributions) |
-| `regression` | Numeric relationship with display regression | [Calibration](#calibration) |
-| `marginal` | Numeric relationship with native marginal displays | [Joint measurements](#joint-measurements) |
+| `stacked_bar` | Vertical stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
+| `stacked_horizontal_bar` | Horizontal stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
+| `boxplot` | Grouped sample quartile summaries | [Distribution diagnostics](#distribution-diagnostics) |
+| `violin` | Grouped mirrored, single-sided, or split sample-density or supplied-curve violins with real inner marks | [Distribution diagnostics](#distribution-diagnostics) |
+| `raincloud` | Grouped samples with density, summary and points, or complete supplied geometry | [Beyond the average](#distributions) |
+| `regression` | Numeric relationship with a fitted display regression line | [Calibration](#calibration) |
+| `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
-| `beeswarm` | Packed points with categorical rows and optional color mapping | [Composition profiles](#composition-profiles) |
-| `waterfall` | Ordered deltas and explicit starting total | [Ordered processes](#ordered-processes) |
+| `beeswarm` | Packed points on categorical rows, optionally colored by a fixed color or numeric variable | [Composition profiles](#composition-profiles) |
+| `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
 
-Required constructor channels cannot be replaced by optional hue/group/color
-setters. Supplied geometry is not permission to rerun analysis. Choose the family
-whose scientific grammar matches the intended figure, not merely its mark shape.
+Each family defines which data channels are required; optional hue, group or
+color settings cannot stand in for them. A stacked bar, for example, needs both
+a category and a component/series label, whereas a beeswarm needs a categorical
+row and a numeric position. When you supply geometry such as bin heights or
+raincloud summaries, the renderer draws those values directly; it does not
+rerun an analysis to compute them.
 
-`Plot::erase()` explicitly produces `Plot<kind::Any>` for heterogeneous storage.
-It preserves common configuration, preflight and publication but does not regain
-family-specific setters. Configure exact plots before inserting them into Canvas.
-Matrix and Marginal retain their internal regions in a nested Canvas or
-as whole plots in `facet_series`. Use `facet_map` to build a composite for
-each group of rows. See [composition](#composition).
+#### Staged and multi-series waterfalls
 
-The [Python interface](#python) exposes the same 25 families as exact classes,
-not one universal owner with every possible method. The [gallery](#gallery)
-organizes their figures by scientific question rather than by setter inventory.
+Use `Plot::waterfall_stages(category, value, measures)` (or Python
+`waterfall(category=..., value=..., measure=..., series=..., base=...)`,
+`nd::Waterfall::stages(c, v, m)`, `pl::Waterfall::stages_from_data(&df, "stage", "v", "measure")`)
+when stages combine `relative` deltas, `absolute` balance resets, and `total`
+subtotals, optionally across independent `.series(...)` groups with scalar
+`.base(...)` or per-row `.base_values(...)` baselines:
+
+```rust
+use lichtung_plot::{plots::WaterfallMeasure as M, CategoryValues, NumericValues, Plot};
+
+let plot = Plot::waterfall_stages(
+    CategoryValues::new("stage", ["Start", "Sub", "Reset", "Adjust", "Final"])?,
+    NumericValues::nullable("v", [Some(3.0), None, Some(10.0), Some(-2.0), None]),
+    vec![M::Relative, M::Total, M::Absolute, M::Relative, M::Total],
+)
+.base(5.0)
+.connectors(true)
+.terminal_total(false);
+```
+
+```python
+import lichtung_plot as lp
+
+plot = lp.waterfall(
+    category=["Start", "Sub", "Reset", "Adjust", "Final"],
+    value=[3.0, None, 10.0, -2.0, None],
+    measure=["relative", "total", "absolute", "relative", "total"],
+    base=5.0,
+).connectors(True).terminal_total(False)
+```
+
+### Mixing families and arranging plots
+
+`Plot::erase()` converts an exact plot into `Plot<kind::Any>` so it can be
+stored beside plots from other families. It keeps common configuration,
+preflight and publication, but family-specific setters are no longer available
+afterward. Configure the exact plot before erasing it or placing it in a Canvas.
+`Matrix` and `Marginal` keep their internal regions when nested in a Canvas or
+used as whole plots in `facet_series`; `facet_map` builds a composite from a
+table grouped by rows. See [facets and Canvas](#composition).
+
+The [Python interface](#python) provides the same 31 families as exact classes
+with their own options. Browse the [gallery](#gallery) by scientific question
+to find complete figures and source.
+
+<a id="stackplot"></a>
+### Stacked areas on different sampling grids
+
+Two instruments report rates on alternate days. To retain the full time span of
+both records, supply each series separately and request `union_support`:
+
+```python
+import lichtung_plot as lp
+
+p = lp.stackplot(
+    series=[("A", [1, 3, 5], [2, 5, 1]), ("B", [2, 4, 6], [3, 6, 7])],
+    alignment="union_support",
+)
+run = p.render_with_results()
+result = run.results[0].value
+```
+
+At day 5, B's thickness is 6.5. The bottom of B drops from 1 to 0 as A
+ends. The last two spans show both limits. A missing value breaks support;
+a repeated x records a jump in input order. `interpolate` restricts the plot
+to continuous shared support. The default `exact` connects adjacent sampled
+columns without filling missing cells.
+
+For a single table use `lp.stackplot(d, x="day", value="rate", series="arm")`.
+Use `.group(segment_ids)` to separate runs within a series. Supply one
+segment key per observation. Each run is sorted independently by x, and
+two runs of the same series cannot cover the same open interval.
+For a shared grid pass `x`, `series_keys` and `thickness` with one row per
+series. Rust provides `Plot::stackplot`, `Plot::stackplot_series` and
+`Plot::stackplot_matrix`. The ndarray and Polars adapters expose `Stackplot::new`,
+`from_data`, `series`, `series_from_data` and `matrix`.
+
+The default zero baseline stacks positive and negative contributions separately.
+`normalization="sign"` scales each populated side to unit magnitude.
+`"total"` requires nonnegative values and a positive sum. For nonnegative
+data try `baseline="sym"`, `"wiggle"` or `"weighted_wiggle"`.
+
+Use additive contributions even for percentages. For instance, supply
+temperature changes in `Δ°C` or `Δ°F`. A reading of 20 °C is a temperature
+point. If the role is unknown, explicitly declare a difference on the same
+scale. Convert independent power levels in dBm to mW before stacking and
+keep the raw thickness axis in linear power units.
+
+With either normalization, `.y_unit("kg").y_target_unit("%")` declares
+kilograms for the input and displays shares as percentages. Contributions
+of 1 kg and 3 kg give thicknesses of 25 and 75. The result keeps `value`
+in kilograms. Interpolation and zero crossings use the original x coordinate,
+so converting wavelength to frequency preserves the source endpoint order.

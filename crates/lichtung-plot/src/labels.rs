@@ -360,6 +360,34 @@ impl Labels {
         if let Some(display) = self.aliases.as_ref().and_then(|aliases| aliases.get(raw)) {
             return Some(display);
         }
+        self.captured_alias_display(raw)
+    }
+
+    // An authored source label can disambiguate a typed key. A generated
+    // numeric spelling must not inherit the alias of an equal-looking string.
+    fn raw_source_alias(&self, raw: &str, key: &crate::data::RawKey) -> Option<&str> {
+        let alias = self.aliases.as_ref()?.get(raw)?;
+        (!Self::is_internal_token(raw)
+            && (matches!(key, crate::data::RawKey::String(_))
+                || raw != format_raw_key_display(key)))
+        .then_some(alias.as_str())
+    }
+
+    // A typed column can have a distinct local spelling for the same
+    // string (for example, after an integer with identical display text).
+    fn original_string_alias(&self, key: &crate::data::RawKey) -> Option<&str> {
+        let crate::data::RawKey::String(original) = key else {
+            return None;
+        };
+        self.aliases.as_ref()?.get(original).map(String::as_str)
+    }
+
+    fn host_alias_display(&self, raw: &str, key: &crate::data::RawKey) -> Option<&str> {
+        self.raw_source_alias(raw, key)
+            .or_else(|| self.captured_alias_display(raw))
+    }
+
+    fn captured_alias_display(&self, raw: &str) -> Option<&str> {
         let capture = self.captured.as_ref()?.get(raw)?;
         if let Some((axis, index)) = capture.position {
             if let Some(label) = self
@@ -433,12 +461,23 @@ impl Labels {
         Ok(display)
     }
 
+    /// Resolve an authored color-title source: explicit and captured aliases
+    /// apply, while the raw name keeps its authored spelling.
+    pub(crate) fn resolve_color_source(&self, raw: &str) -> Result<String, Error> {
+        let display = match self.alias_display(raw) {
+            Some(alias) => copy_label(alias),
+            None => copy_label(raw),
+        }?;
+        crate::text::validate_for(&display, "label")?;
+        Ok(display)
+    }
+
     pub(crate) fn source_explicit_display(
         &self,
         raw: &str,
         key: &crate::data::RawKey,
     ) -> Option<&str> {
-        if let Some(display) = self.alias_display(raw) {
+        if let Some(display) = self.host_alias_display(raw, key) {
             return Some(display);
         }
         if let Some(aliases) = self.key_aliases.as_ref().and_then(|map| map.get(key)) {
@@ -446,12 +485,7 @@ impl Labels {
                 return aliases.values().next().map(String::as_str);
             }
         }
-        if let crate::data::RawKey::String(original) = key {
-            if let Some(alias) = self.aliases.as_ref().and_then(|map| map.get(original)) {
-                return Some(alias.as_str());
-            }
-        }
-        None
+        self.original_string_alias(key)
     }
 
     pub(crate) fn with_fallback_from(&self, child: &Self) -> Self {
@@ -680,7 +714,10 @@ impl Labels {
             let (display, used_humanize_only) = if let Some(label) = overrides.get(key) {
                 (label.label_content()?, false)
             } else if from_host {
-                if let Some(alias) = self.alias_display(raw) {
+                if let Some(alias) = self
+                    .host_alias_display(raw, key)
+                    .or_else(|| self.original_string_alias(key))
+                {
                     (copy_label(alias)?, false)
                 } else if self.mode == LabelMode::Humanized {
                     match key {
@@ -706,19 +743,9 @@ impl Labels {
                     .or_else(|| (inner.len() == 1).then(|| inner.values().next()).flatten())
             }) {
                 (copy_label(host_key_alias)?, false)
-            } else if let Some(host_str_alias) = match key {
-                crate::data::RawKey::String(orig) => {
-                    self.aliases.as_ref().and_then(|a| a.get(orig))
-                }
-                _ => None,
-            } {
+            } else if let Some(host_str_alias) = self.original_string_alias(key) {
                 (copy_label(host_str_alias)?, false)
-            } else if let Some(host_raw_alias) = (!Self::is_internal_token(raw)
-                && (matches!(key, crate::data::RawKey::String(_))
-                    || raw != format_raw_key_display(key)))
-            .then(|| self.aliases.as_ref().and_then(|a| a.get(raw)))
-            .flatten()
-            {
+            } else if let Some(host_raw_alias) = self.raw_source_alias(raw, key) {
                 (copy_label(host_raw_alias)?, false)
             } else if let Some(disp) = source_display {
                 (copy_label(disp)?, false)

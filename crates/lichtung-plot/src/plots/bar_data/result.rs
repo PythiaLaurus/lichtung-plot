@@ -1,6 +1,6 @@
 //! The actual category/series reductions, independent of bar placement.
 
-use super::{BarMode, PreparedBars};
+use super::PreparedBars;
 use crate::{
     builder::PlotDescription,
     data::{DataPayload, DataRole, ExactInteger, IntegerValues, PlotData, SourceMembers},
@@ -12,7 +12,173 @@ use crate::{
     Result,
 };
 
+fn source_roles(originals: &[crate::data::DataValue]) -> Vec<&crate::data::DataValue> {
+    originals
+        .iter()
+        .filter(|value| {
+            matches!(
+                value.info().role(),
+                Some(
+                    DataRole::Category
+                        | DataRole::Series
+                        | DataRole::Samples
+                        | DataRole::Estimate
+                        | DataRole::Value
+                        | DataRole::Height
+                        | DataRole::Start
+                        | DataRole::End
+                        | DataRole::Baseline
+                        | DataRole::BarWidth
+                        | DataRole::Gap
+                        | DataRole::Lower
+                        | DataRole::Upper
+                        | DataRole::Weights
+                        | DataRole::SamplingUnits
+                )
+            )
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+pub(crate) struct BarMembers {
+    pub(super) rows: Option<std::sync::Arc<crate::data::SourceRows>>,
+    pub(super) members: std::sync::Arc<SourceMembers>,
+}
+
 impl PreparedBars {
+    pub(crate) fn pick_members(
+        &self,
+        context: &crate::spec::PlotMeasureContext<'_, '_>,
+    ) -> Result<Vec<BarMembers>> {
+        let registered = context.registered;
+        let chart = registered.source;
+        if context.operation.pick_collector.is_none()
+            || !chart.primary_present_spec()
+            || !super::reduces_rows(chart)
+        {
+            return Ok(Vec::new());
+        }
+        let owner =
+            crate::orchestrator::science::primary(registered, &registered.scope.panel_path())?;
+        let originals = chart.primary_layer_data(&owner.declaration());
+        let roles = source_roles(&originals);
+        let data = context.data()?;
+        crate::data::source::collect_source(self.bars.iter().map(|bar| {
+            let capture = bar
+                .scientific
+                .as_ref()
+                .expect("aggregate pick captures the reduction");
+            let slots = crate::data::source::collect_source(
+                capture.slots.iter().map(|&i| Ok(data.row_index(i))),
+            )?;
+            let rows = chart
+                .source_row_map()
+                .map(|ids| crate::data::source::source_arc(ids.select(&slots)?))
+                .transpose()?;
+            let members =
+                crate::data::source::source_arc(SourceMembers::from_slots(&roles, slots)?)?;
+            Ok(BarMembers { rows, members })
+        }))
+    }
+}
+
+impl PreparedBars {
+    fn estimate_column(&self) -> Result<DataPayload> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Kind {
+            Date,
+            Instant,
+            Duration(crate::data::DurationUnit),
+        }
+        let mut kind = None;
+        for bar in &self.bars {
+            let endpoint = bar
+                .scientific
+                .as_ref()
+                .and_then(|scientific| scientific.endpoint.as_ref());
+            let next = match endpoint {
+                Some(super::BarEndpoint::Date(_)) => Some(Kind::Date),
+                Some(super::BarEndpoint::Instant(_)) => Some(Kind::Instant),
+                Some(super::BarEndpoint::Duration(_, unit)) => Some(Kind::Duration(*unit)),
+                None => None,
+            };
+            match (kind, next) {
+                (None, Some(next)) => kind = Some(next),
+                (Some(existing), Some(next)) if existing == next => {}
+                _ => return self.numeric_estimate_column(),
+            }
+        }
+        let Some(kind) = kind else {
+            return self.numeric_estimate_column();
+        };
+        let estimate_name = "estimate";
+        match kind {
+            Kind::Date => {
+                let values = self.bars.iter().map(|bar| {
+                    let Some(super::BarEndpoint::Date(value)) = bar
+                        .scientific
+                        .as_ref()
+                        .and_then(|scientific| scientific.endpoint.as_ref())
+                    else {
+                        unreachable!("validated date endpoint")
+                    };
+                    *value
+                });
+                Ok(DataPayload::Date(crate::data::DateValues::new(
+                    estimate_name,
+                    values,
+                )?))
+            }
+            Kind::Instant => {
+                let values = self.bars.iter().map(|bar| {
+                    let Some(super::BarEndpoint::Instant(value)) = bar
+                        .scientific
+                        .as_ref()
+                        .and_then(|scientific| scientific.endpoint.as_ref())
+                    else {
+                        unreachable!("validated instant endpoint")
+                    };
+                    value.clone()
+                });
+                Ok(DataPayload::Instant(crate::data::TimeValues::new(
+                    estimate_name,
+                    values,
+                )?))
+            }
+            Kind::Duration(unit) => {
+                let mut values = Vec::with_capacity(self.bars.len());
+                for bar in &self.bars {
+                    let Some(super::BarEndpoint::Duration(value, _)) = bar
+                        .scientific
+                        .as_ref()
+                        .and_then(|scientific| scientific.endpoint.as_ref())
+                    else {
+                        unreachable!("validated duration endpoint")
+                    };
+                    values.push(*value);
+                }
+                Ok(DataPayload::Duration(crate::data::DurationValues::new(
+                    estimate_name,
+                    unit,
+                    values,
+                )?))
+            }
+        }
+    }
+
+    fn numeric_estimate_column(&self) -> Result<DataPayload> {
+        Ok(DataPayload::Numeric(numeric_column(
+            "estimate",
+            self.bars.iter().map(|bar| {
+                bar.scientific
+                    .as_ref()
+                    .expect("actual captured reduction")
+                    .value
+            }),
+        )?))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one actual bar result retains the selected fields and original cell relations"
@@ -26,27 +192,26 @@ impl PreparedBars {
         series: &[String],
     ) -> Result<StatResult> {
         let originals = chart.primary_layer_data(&owner.declaration());
-        let category = crate::data::select_value(&originals, DataRole::Category.into())?;
-        let category_keys = crate::significance::category_keys(
-            chart,
-            !matches!(
-                chart.kind(),
-                crate::plots::PlotKind::HorizontalBar
-                    | crate::plots::PlotKind::StackedHorizontalBar
-            ),
-            categories,
-        )?;
+        let (positions, side) = chart.input_ref().positions().expect("bar positions");
         let mut columns = Vec::new();
-        crate::data::source::reserve_source(&mut columns, 6)?;
-        columns.push((
-            SummaryField::X.into(),
+        crate::data::source::reserve_source(&mut columns, 7)?;
+        let position_column = if matches!(
+            positions.values(),
+            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
+        ) {
+            let keys = crate::significance::category_keys(chart, side == 0, categories)?;
             crate::data::group_key::key_column(
-                category.info().name().unwrap_or("category"),
-                self.bars
-                    .iter()
-                    .map(|bar| category_keys[bar.category_index].clone()),
-            )?,
-        ));
+                positions.values().name(),
+                self.bars.iter().map(|bar| keys[bar.category_index].clone()),
+            )?
+        } else {
+            let slots = crate::data::source::collect_source(self.bars.iter().map(|bar| {
+                let cell = bar.scientific.as_ref().expect("observed bar reduction");
+                Ok(data.row_index(cell.slots[0]))
+            }))?;
+            crate::stats::select_axis(positions.values(), &slots)?
+        };
+        columns.push((SummaryField::X.into(), position_column));
         if !series.is_empty() {
             let keys = crate::significance::series_keys(chart, series)?;
             let name = chart
@@ -62,37 +227,13 @@ impl PreparedBars {
                 )?,
             ));
         }
-        let source_roles = originals
-            .iter()
-            .filter(|value| {
-                matches!(
-                    value.info().role(),
-                    Some(
-                        DataRole::Category
-                            | DataRole::Series
-                            | DataRole::Samples
-                            | DataRole::Estimate
-                            | DataRole::Value
-                            | DataRole::Lower
-                            | DataRole::Upper
-                            | DataRole::SamplingUnits
-                    )
-                )
-            })
-            .collect::<Vec<_>>();
-        columns.push((
-            SummaryField::Estimate.into(),
-            DataPayload::Numeric(numeric_column(
-                "estimate",
-                self.bars.iter().map(|bar| {
-                    bar.scientific
-                        .as_ref()
-                        .expect("actual captured reduction")
-                        .value
-                }),
-            )?),
-        ));
+        let source_roles = source_roles(&originals);
+        columns.push((SummaryField::Estimate.into(), self.estimate_column()?));
         let has_bounds = chart.bar_bound_cols().is_some()
+            || chart
+                .bar_input()
+                .and_then(crate::plots::BarInput::error_spec)
+                .is_some()
             || chart
                 .bar_input()
                 .and_then(crate::plots::BarInput::error_bar)
@@ -117,11 +258,7 @@ impl PreparedBars {
                 )?),
             ));
         }
-        if super::mode(chart) == BarMode::Stacked
-            || chart
-                .bar_input()
-                .is_some_and(crate::plots::BarInput::is_samples)
-        {
+        if super::reduces_rows(chart) {
             let counts = IntegerValues::new(
                 "n",
                 self.bars.iter().map(|bar| {
@@ -136,6 +273,27 @@ impl PreparedBars {
             )?;
             columns.push((SummaryField::N.into(), DataPayload::Integer(counts)));
         }
+        if let Some(weights) = chart.bar_input().and_then(crate::plots::BarInput::weights) {
+            let cells = self.bars.iter().map(|bar| {
+                let capture = bar.scientific.as_ref().expect("actual captured reduction");
+                let rows = crate::data::source::collect_source(
+                    capture.slots.iter().map(|&i| Ok(data.row_index(i))),
+                )?;
+                weights.select(&rows)
+            });
+            let sums = match weights {
+                crate::stats::FitWeights::Frequency(_) => DataPayload::Integer(IntegerValues::new(
+                    "weight_sum",
+                    crate::data::source::collect_source(cells.map(|cell| cell?.frequency_sum()))?,
+                )?),
+                crate::stats::FitWeights::Numeric(_) => DataPayload::Numeric(numeric_column(
+                    "weight_sum",
+                    crate::data::source::collect_source(cells.map(|cell| cell?.numeric_sum()))?
+                        .into_iter(),
+                )?),
+            };
+            columns.push((SummaryField::WeightSum.into(), sums));
+        }
         let members = crate::data::source::collect_source(self.bars.iter().map(|bar| {
             let capture = bar.scientific.as_ref().expect("actual captured reduction");
             Ok(Some(SourceMembers::from_slots(
@@ -147,6 +305,7 @@ impl PreparedBars {
         if !series.is_empty() {
             key_fields.push(SummaryField::Group.into());
         }
+        chart.measure_summary(super::measurements::value_axis(chart), &mut columns);
         let keys = result_keys(&columns, &key_fields)?;
         StatResult::from_domains(
             owner,

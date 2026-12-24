@@ -23,7 +23,7 @@ impl FinalizedSvgOutput {
         }
         Ok(Self {
             size,
-            bytes: output.text.into_bytes(),
+            bytes: output.text.into_bytes().into(),
             outline_plan: SvgOutlinePlan::Composed(plan),
         })
     }
@@ -39,14 +39,15 @@ impl SvgOutlineSource {
         // Pick coordinates are already CSS pixels. Physical publication units
         // must not introduce another root conversion in each alpha fragment.
         let (width, height) = size.dimensions()?;
+        let doc = self.document_str()?;
         let mut output = WriteBuffer::default();
         emit_svg_header(&mut output, RootSize::new(width, height))
             .map_err(|_| Error::Render("closed range SVG header emission failed".into()))?;
         let _ = output.write_str("<defs>\n");
-        let _ = output.write_str(&self.gradient_defs);
-        let _ = output.write_str(&self.clip_defs);
+        let _ = output.write_str(self.gradient_defs(doc));
+        let _ = output.write_str(self.clip_defs(doc));
         let _ = output.write_str("</defs>\n");
-        for (buffer, part) in self.buffers().into_iter().enumerate() {
+        for (buffer, part) in self.buffers(doc).into_iter().enumerate() {
             if buffer < range.start.0 || buffer > range.end.0 {
                 continue;
             }
@@ -62,6 +63,7 @@ impl SvgOutlineSource {
             };
             self.emit_original_range(
                 &mut output,
+                doc,
                 buffer,
                 start..end,
                 None,
@@ -73,18 +75,10 @@ impl SvgOutlineSource {
         Ok(output.text)
     }
 
-    pub(super) fn buffers(&self) -> [&str; 4] {
-        [
-            &self.root_surfaces,
-            &self.panel_surfaces,
-            &self.grid,
-            &self.body,
-        ]
-    }
-
     pub(super) fn emit_original_range<S: SvgSink>(
         &self,
         output: &mut S,
+        doc: &str,
         buffer: usize,
         range: Range<usize>,
         viewport: Option<Rect>,
@@ -93,7 +87,7 @@ impl SvgOutlineSource {
         if range.is_empty() || (!policy.paper && buffer < 2) {
             return Ok(());
         }
-        let source = self.buffers()[buffer];
+        let source = self.buffers(doc)[buffer];
         if source.get(range.clone()).is_none() {
             return Err(Error::Render(
                 "closed native paint range does not match its frozen buffer".into(),
@@ -113,10 +107,10 @@ impl SvgOutlineSource {
                     "excluded paint batch is not a closed range of this replay".into(),
                 ));
             }
-            self.emit_part(output, buffer, cursor..batch.range.start, policy)?;
+            self.emit_part(output, source, buffer, cursor..batch.range.start, policy)?;
             cursor = batch.range.end;
         }
-        self.emit_part(output, buffer, cursor..range.end, policy)?;
+        self.emit_part(output, source, buffer, cursor..range.end, policy)?;
         if viewport.is_some() {
             let _ = output.write_str("</svg>\n");
         }
@@ -126,11 +120,11 @@ impl SvgOutlineSource {
     fn emit_part<S: SvgSink>(
         &self,
         output: &mut S,
+        source: &str,
         buffer: usize,
         range: Range<usize>,
         policy: ReplayPolicy<'_>,
     ) -> Result<(), Error> {
-        let source = self.buffers()[buffer];
         if buffer >= 2
             && (policy.outline
                 || !policy.paper
@@ -202,34 +196,51 @@ pub(super) fn emit_composition<S: SvgSink>(
     let native = match &plan.base {
         FrozenBase::Native(base) => {
             let source = base.scene().native_outline_source()?;
-            if !source.gradient_defs.is_empty() || !source.clip_defs.is_empty() {
+            let doc = source.document_str()?;
+            let gradient_defs = source.gradient_defs(doc);
+            let clip_defs = source.clip_defs(doc);
+            if !gradient_defs.is_empty() || !clip_defs.is_empty() {
                 let _ = output.write_str("<defs>\n");
-                let _ = output.write_str(&source.gradient_defs);
-                let _ = output.write_str(&source.clip_defs);
+                let _ = output.write_str(gradient_defs);
+                let _ = output.write_str(clip_defs);
                 let _ = output.write_str("</defs>\n");
             }
-            Some(source)
+            Some((source, doc))
         }
         FrozenBase::Image(_) => None,
     };
     let (x, y) = plan.origin();
     let _ = writeln!(output, "<g transform=\"translate({x} {y})\">");
     let mut items = items.into_iter().peekable();
-    if let Some(source) = native {
+    if let Some((source, doc)) = native {
         let viewport = (plan.original != plan.extent).then_some(plan.original);
-        for (buffer, part) in source.buffers().into_iter().enumerate() {
+        for (buffer, part) in source.buffers(doc).into_iter().enumerate() {
             let mut cursor = 0;
             while let Some((index, item)) = items
                 .peek()
                 .filter(|(_, item)| item.cut.is_some_and(|cut| cut.buffer == buffer))
             {
                 let cut = item.cut.expect("filtered closed position");
-                source.emit_original_range(output, buffer, cursor..cut.offset, viewport, policy)?;
+                source.emit_original_range(
+                    output,
+                    doc,
+                    buffer,
+                    cursor..cut.offset,
+                    viewport,
+                    policy,
+                )?;
                 emit_item(output, item, *index, plan.extent, policy)?;
                 cursor = cut.offset;
                 items.next();
             }
-            source.emit_original_range(output, buffer, cursor..part.len(), viewport, policy)?;
+            source.emit_original_range(
+                output,
+                doc,
+                buffer,
+                cursor..part.len(),
+                viewport,
+                policy,
+            )?;
         }
     } else if let FrozenBase::Image(base) = &plan.base {
         emit_fixed_scoped(

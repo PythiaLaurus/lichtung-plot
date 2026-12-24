@@ -7,7 +7,10 @@ use super::TextTheme;
 // Each input is retained once. Constructors and consuming edits validate the
 // entire group, including nested siblings, without copying font payloads.
 macro_rules! text_group {
-    (
+    ($(#[$attribute:meta])* $name:ident $($rest:tt)*) => {
+        text_group!(@impl pub fn new; $(#[$attribute])* $name $($rest)*);
+    };
+    (@impl $vis:vis fn $constructor:ident;
         $(#[$attribute:meta])* $name:ident {
             $($field:ident: $type:ty => $get:ident),+ $(,)?
         }
@@ -21,7 +24,7 @@ macro_rules! text_group {
 
         impl $name {
             /// Construct all complete text roles and validate their invariants.
-            pub fn new($($field: $type),+) -> Result<Self, Error> {
+            $vis fn $constructor($($field: $type),+) -> Result<Self, Error> {
                 let value = Self { $($field),+ };
                 value.validate()?;
                 Ok(value)
@@ -99,6 +102,7 @@ text_group! {
 }
 
 text_group! {
+    @impl pub(crate) fn from_parts;
     /// Complete annotation text, independent of mark and axis chrome.
     AnnotationTextRoles {
         significance_label: TextTheme => get_significance_label,
@@ -106,12 +110,35 @@ text_group! {
         waterfall_total: TextTheme => get_waterfall_total,
         point_layer_label: TextTheme => get_point_layer_label,
         panel_text: TextTheme => get_panel_text,
+        panel_tag: TextTheme => get_panel_tag,
         contrast: ContrastTextRoles => get_contrast,
     }
 }
 
+impl AnnotationTextRoles {
+    /// Initialize panel tags from `panel_text`. Subsequent edits to either role are independent.
+    pub fn new(
+        significance_label: TextTheme,
+        estimate_detail: TextTheme,
+        waterfall_total: TextTheme,
+        point_layer_label: TextTheme,
+        panel_text: TextTheme,
+        contrast: ContrastTextRoles,
+    ) -> Result<Self, Error> {
+        Self::from_parts(
+            significance_label,
+            estimate_detail,
+            waterfall_total,
+            point_layer_label,
+            panel_text.clone(),
+            panel_text,
+            contrast,
+        )
+    }
+}
+
 text_group! {
-    /// One complete retained typography value with all eighteen semantic roles.
+    /// One complete retained typography value with all nineteen semantic roles.
     TypographyTheme {
         root: RootTextRoles => get_root,
         axes: AxisTextRoles => get_axes,
@@ -143,6 +170,7 @@ impl TypographyTheme {
             &mut self.annotations.waterfall_total,
             &mut self.annotations.point_layer_label,
             &mut self.annotations.panel_text,
+            &mut self.annotations.panel_tag,
             &mut self.annotations.contrast.light,
             &mut self.annotations.contrast.dark,
         ];
@@ -156,7 +184,7 @@ impl TypographyTheme {
     }
 
     /// Stable traversal of each retained font handle, exactly once.
-    pub(crate) fn roles(&self) -> [&TextTheme; 18] {
+    pub(crate) fn roles(&self) -> [&TextTheme; 19] {
         [
             self.get_root().get_title(),
             self.get_root().get_subtitle(),
@@ -168,6 +196,7 @@ impl TypographyTheme {
             self.get_annotations().get_waterfall_total(),
             self.get_annotations().get_point_layer_label(),
             self.get_annotations().get_panel_text(),
+            self.get_annotations().get_panel_tag(),
             self.get_annotations().get_contrast().get_light(),
             self.get_annotations().get_contrast().get_dark(),
             self.get_guides().get_legend_title(),

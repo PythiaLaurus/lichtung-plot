@@ -2,9 +2,13 @@
 
 from enum import Enum as _Enum
 
+from .data import WaterfallMeasure
 from ._native import (
+    BarSpacing,
+    Baseline,
     Cell,
     CellStyle,
+    MarkWidth,
     TableField,
     HeatmapNullRowAnnotation,
     WaterfallLabels,
@@ -12,14 +16,27 @@ from ._native import (
     BoxSummary,
     DensityProfiles,
     ProfileCounts,
+    ProfileMeans,
+    ProfileExtrema,
+    ProfileQuantiles,
     HistogramBinsData,
     HistogramResult,
     DensityResult,
+    EcdfResult,
+    StackplotResult,
+    StackObservation,
+    StackNode,
+    StackSpan,
     ProbabilityPlotResult,
     HistogramGeometry,
     HistogramKde,
     HistogramRugData,
     InteractionStyle,
+    Position,
+    PositionContext,
+    PositionItem,
+    PositionPlacement,
+    PositionOffset,
 )
 from ._owners import (
     Bar,
@@ -28,12 +45,14 @@ from ._owners import (
     Coefficient,
     Density,
     Dumbbell,
+    Ecdf,
     Forest,
     Heatmap,
     Histogram,
     HorizontalBar,
     Interaction,
     Line,
+    Stackplot,
     LinePath,
     Marginal,
     Matrix,
@@ -44,11 +63,33 @@ from ._owners import (
     Scatter,
     StackedBar,
     StackedHorizontalBar,
+    Step,
+    Stairs,
+    Stem,
+    SummaryLine,
     Table,
     Trajectory,
     Violin,
     Waterfall,
 )
+
+class WidthUnit(_Enum):
+    """Unit of one declared full bar/body entity width."""
+
+    SLOT = "slot"
+    DATA = "data"
+    DURATION = "duration"
+    PX = "px"
+
+
+class GapUnit(_Enum):
+    """Unit of one declared net intra-group gap."""
+
+    FRACTION = "fraction"
+    DATA = "data"
+    DURATION = "duration"
+    PX = "px"
+
 
 class CellSide(_Enum):
     """Physical edge of a table cell."""
@@ -63,11 +104,17 @@ class PlotKind(_Enum):
     SCATTER = "scatter"
     HISTOGRAM = "histogram"
     DENSITY = "density"
+    ECDF = "ecdf"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
     LINE = "line"
+    STEP = "step"
+    STAIRS = "stairs"
+    SUMMARY_LINE = "summary_line"
     TRAJECTORY = "trajectory"
+    STACKPLOT = "stackplot"
     LINE_PATH = "line_path"
+    STEM = "stem"
     INTERACTION = "interaction"
     COEFFICIENT = "coefficient"
     FOREST = "forest"
@@ -90,29 +137,45 @@ class PlotKind(_Enum):
 
 
 __all__ = [
+    "BarSpacing",
+    "Baseline",
+    "GapUnit",
+    "MarkWidth",
+    "WidthUnit",
     "Cell",
     "CellSide",
     "CellStyle",
     "TableField",
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
+    "WaterfallMeasure",
     "PlotKind",
     "RaincloudGeometry",
     "BoxSummary",
     "DensityProfiles",
     "ProfileCounts",
+    "ProfileMeans",
+    "ProfileExtrema",
+    "ProfileQuantiles",
     "Bar",
     "Beeswarm",
     "Boxplot",
     "Coefficient",
     "Density",
     "Dumbbell",
+    "Ecdf",
     "Forest",
     "Heatmap",
     "Histogram",
     "HistogramBinsData",
     "HistogramResult",
     "DensityResult",
+    "EcdfResult",
+    "StackplotResult",
+    "StackObservation",
+    "StackNode",
+    "StackSpan",
+    "Stackplot",
     "ProbabilityPlotResult",
     "HistogramGeometry",
     "HistogramKde",
@@ -120,6 +183,11 @@ __all__ = [
     "HorizontalBar",
     "Interaction",
     "InteractionStyle",
+    "Position",
+    "PositionContext",
+    "PositionItem",
+    "PositionPlacement",
+    "PositionOffset",
     "Line",
     "LinePath",
     "Marginal",
@@ -131,6 +199,10 @@ __all__ = [
     "Scatter",
     "StackedBar",
     "StackedHorizontalBar",
+    "Step",
+    "Stairs",
+    "Stem",
+    "SummaryLine",
     "Table",
     "Trajectory",
     "Violin",

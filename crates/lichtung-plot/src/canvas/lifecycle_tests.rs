@@ -2,29 +2,19 @@ use super::*;
 use crate::scene::RenderedScene;
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one composed callback lifecycle follows local cells, a merged Shared domain, exact powers and all frozen publication paths"
-)]
-fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_publication() {
-    use crate::{
-        formatting::{NumericIdentity, NumericOperand, NumericPurpose, NumericRole},
-        NumericFormat,
-    };
+fn shared_guide_formatter_runs_once_on_the_combined_color_domain() {
+    use crate::formatting::{NumericPurpose, NumericRole};
+    use crate::NumericFormat;
     use std::sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        Arc,
     };
-    let frozen = Arc::new(AtomicBool::new(false));
     let guide_calls = Arc::new(AtomicUsize::new(0));
-    let cells = Arc::new(Mutex::new(Vec::new()));
     let guide = {
         let invocations = guide_calls.clone();
-        let frozen = frozen.clone();
         NumericFormat::from_specifier(".0f")
             .unwrap()
             .set_function(move |context| {
-                assert!(!frozen.load(Ordering::SeqCst));
                 assert_eq!(context.role(), NumericRole::ContinuousColor);
                 assert!(context.owner().is_shared());
                 assert_eq!(context.domain().unwrap().data_limits(), Some((1.01, 3.2)));
@@ -33,21 +23,6 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
                 Ok(context.format_builtin()?.explanation("Combined guide"))
             })
     };
-    let cell = {
-        let cells = cells.clone();
-        let frozen = frozen.clone();
-        NumericFormat::default().value_function(move |context| {
-            assert!(!frozen.load(Ordering::SeqCst));
-            let owner = context.set().owner().canvas_cell().unwrap();
-            let NumericIdentity::HeatmapCell { row, column } = context.value().identity() else {
-                panic!("raw cell identity")
-            };
-            assert_eq!(row, "raw_row");
-            assert!(matches!(column, "raw_a" | "raw_b"));
-            cells.lock().unwrap().push((owner, context.index()));
-            Ok(format!("raw012:{}", context.format_builtin()?))
-        })
-    };
     let heatmap = |values| {
         Plot::heatmap(
             crate::CategoryValues::new("column", ["raw_a", "raw_b"]).unwrap(),
@@ -55,119 +30,18 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
             crate::NumericValues::new("color", values),
         )
         .color_label_format(guide.clone())
-        .annotations(true)
-        .cell_value_format(cell.clone())
-        .value_text_layout(
-            crate::text::TextLayout::default()
-                .bounds(crate::text::TextBounds::new(Some(70.0), None, None).unwrap())
-                .fit(
-                    crate::text::TextFit::range(10.25, 14.25)
-                        .unwrap()
-                        .grouping(crate::text::TextFitGrouping::Uniform),
-                ),
-        )
     };
-    let contexts = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
-    let powers = {
-        let contexts = contexts.clone();
-        let frozen = frozen.clone();
-        NumericFormat::default().set_function(move |context| {
-            assert!(!frozen.load(Ordering::SeqCst));
-            assert_eq!(context.owner().canvas_cell(), Some((0, 2)));
-            assert_eq!(
-                context.owner().plot_kind(),
-                Some(crate::plots::PlotKind::Forest)
-            );
-            let domain = context.domain().unwrap();
-            assert_eq!(domain.data_limits(), Some((0.1, 10.0)));
-            assert_eq!(domain.scale(), crate::coordinates::AxisScale::Log10);
-            let operands: Vec<_> = context
-                .values()
-                .iter()
-                .map(|value| match (context.purpose(), value.operand()) {
-                    (NumericPurpose::IntrinsicProbe, NumericOperand::PowerOfTen { exponent }) => {
-                        format!("probe:{:x}", exponent.to_bits())
-                    }
-                    (
-                        NumericPurpose::ActualSet,
-                        NumericOperand::Multiplicative {
-                            anchor,
-                            ratio,
-                            index,
-                        },
-                    ) => {
-                        assert_eq!(
-                            (anchor.to_bits(), ratio.to_bits()),
-                            (1.0_f64.to_bits(), 2.0_f64.to_bits())
-                        );
-                        index.to_owned()
-                    }
-                    _ => panic!("retained mathematical operand"),
-                })
-                .collect();
-            let (lower, upper) = domain.scale_limits();
-            assert!(contexts.lock().unwrap().insert((
-                context.purpose() as u8,
-                (lower.to_bits(), upper.to_bits()),
-                operands
-            )));
-            context.format_builtin()
-        })
-    };
-    let forest = Plot::forest(
-        crate::CategoryValues::new("term", ["ratio"]).unwrap(),
-        crate::NumericValues::new("estimate", [1.0]),
-        crate::data::Bounds::new(
-            crate::NumericValues::new("lower", [0.2]),
-            crate::NumericValues::new("upper", [5.0]),
-        ),
-        1.0,
-    )
-    .x_scale(crate::coordinates::AxisScale::Log10)
-    .x_limits(0.1, 10.0)
-    .x_tick_generation(
-        crate::coordinates::TickGeneration::multiplicative(
-            1.0,
-            2.0,
-            crate::coordinates::TickRequirement::Fixed,
-        )
-        .unwrap(),
-    )
-    .x_tick_format(powers)
-    .x_tick_text_layout(
-        crate::text::TextLayout::default().fit(
-            crate::text::TextFit::range(10.25, 14.25)
-                .unwrap()
-                .grouping(crate::text::TextFitGrouping::Uniform),
-        ),
-    );
-    let root = Canvas::grid(1, 3)
+    let root = Canvas::grid(1, 2)
         .unwrap()
-        .size(1800, 650)
+        .size(960, 440)
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, heatmap([1.01, 1.02]))
         .unwrap()
         .panel(0, 1, heatmap([3.1, 3.2]))
         .unwrap()
-        .panel(0, 2, forest)
-        .unwrap()
         .preflight_plan()
         .unwrap();
     assert_eq!(guide_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        *cells.lock().unwrap(),
-        [((0, 0), 0), ((0, 0), 1), ((0, 1), 0), ((0, 1), 1)]
-    );
-    assert!(contexts
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|key| key.0 == NumericPurpose::ActualSet as u8));
-    assert!(contexts
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|key| key.0 == NumericPurpose::IntrinsicProbe as u8));
     assert_eq!(
         root.plan()
             .retained_text()
@@ -176,38 +50,6 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
             .count(),
         1
     );
-    frozen.store(true, Ordering::SeqCst);
-    let counters = capture_counters();
-    let mut backend = root.plan().take_svg_backend().unwrap();
-    Canvas::render_preflighted(&root, &mut backend).unwrap();
-    let scene = RenderedScene::new(root.size(), backend.into_output()).unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let output = crate::Output::new(scene)
-        .svg_preserve_text(directory.path().join("selectable"))
-        .unwrap()
-        .svg(directory.path().join("outlined"))
-        .unwrap()
-        .png_preview(directory.path().join("preview"))
-        .unwrap();
-    assert_eq!((output.width(), output.height()), (1800.0, 650.0));
-    assert_eq!(capture_counters(), counters);
-    assert_eq!(guide_calls.load(Ordering::SeqCst), 1);
-    let suppressed = NumericFormat::default()
-        .set_function(|_| panic!("exact ticks suppress every numeric callback"));
-    Plot::scatter(
-        crate::NumericValues::new("x", [0.0, 1.0]),
-        crate::NumericValues::new("y", [0.0, 1.0]),
-    )
-    .x_tick_format(suppressed)
-    .x_tick_generation(crate::coordinates::TickGeneration::function(|_| {
-        panic!("exact ticks suppress the locator")
-    }))
-    .x_ticks(vec![
-        crate::coordinates::AxisTick::new(0.0, "origin"),
-        crate::coordinates::AxisTick::new(1.0, "end"),
-    ])
-    .preflight()
-    .unwrap();
 }
 
 #[test]

@@ -47,6 +47,12 @@ impl PyHistogramBinsData {
     }
 
     #[getter]
+    fn decade_widths(&self) -> Option<PyNumericValues> {
+        self.native.decade_widths().map(|native| PyNumericValues {
+            native: native.clone(),
+        })
+    }
+    #[getter]
     fn bin_stat(&self) -> &'static str {
         self.native.bin_stat().name()
     }
@@ -188,17 +194,26 @@ impl PyRaincloudGeometry {
 
     #[getter]
     fn category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        key_values_object(py, &self.native.category())
+        match self.native.category() {
+            lichtung_plot::data::AxisValues::Category(c) => key_values_object(py, &c.key_values()),
+            values => crate::values::data::access::axis_object(py, values),
+        }
     }
 
     #[getter]
     fn density_category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        key_values_object(py, &self.native.density_category())
+        match self.native.density_category() {
+            lichtung_plot::data::AxisValues::Category(c) => key_values_object(py, &c.key_values()),
+            values => crate::values::data::access::axis_object(py, values),
+        }
     }
 
     #[getter]
     fn point_category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        key_values_object(py, &self.native.point_category())
+        match self.native.point_category() {
+            lichtung_plot::data::AxisValues::Category(c) => key_values_object(py, &c.key_values()),
+            values => crate::values::data::access::axis_object(py, values),
+        }
     }
 
     #[getter]

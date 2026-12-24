@@ -920,7 +920,8 @@ impl CapturedPanelProjection {
             ));
         }
         self.metadata
-            .resolve_side(side, coordinate, axis_name)?
+            .resolve_side(side, coordinate, axis_name)
+            .map_err(|e| e.at_panel(["projected x", "projected y"][side], &self.panel))?
             .ok_or_else(|| {
                 Error::Data(
                     format!("project {axis_name}: coordinate is absent from the frozen panel axis")
@@ -1010,7 +1011,9 @@ impl CapturedPanelProjection {
                             .0
                             .precheck_primary_axis(axis_side, axis_name)?;
                         let secondary = match &coordinate.0 {
-                            DataValue::Numeric(value) => value.get(),
+                            DataValue::Numeric(value) => {
+                                self.metadata.resolve_number(axis, value, axis_name)?
+                            }
                             _ => {
                                 return Err(Error::Data(
                                     format!(
@@ -1075,7 +1078,9 @@ impl CapturedPanelProjection {
                             temporal.to_display(raw)?
                         } else {
                             match &coordinate.0 {
-                                DataValue::Numeric(value) => value.get(),
+                                DataValue::Numeric(value) => {
+                                    self.metadata.resolve_number(axis, value, axis_name)?
+                                }
                                 _ => {
                                     return Err(Error::Data(
                                         format!(
@@ -1700,6 +1705,7 @@ impl LocalCaptures {
 #[derive(Debug)]
 pub(crate) struct DrawnCollector {
     pub(crate) label_repels: Vec<crate::layout::LabelRepelReport>,
+    pub(crate) color_scales: Vec<crate::output::audit::FrozenColorScale>,
     local: LocalCaptures,
     /// Accepted viewport of an independently trained floating source. Its
     /// content-driven height may differ from the measurement allocation.
@@ -1713,6 +1719,7 @@ impl Default for DrawnCollector {
         Self {
             placement_size: None,
             label_repels: Vec::new(),
+            color_scales: Vec::new(),
             panels: Arc::from([]),
             entries: Vec::new(),
             local: LocalCaptures::default(),
@@ -1777,6 +1784,12 @@ impl DrawnCollector {
             }
             self.label_repels.push(label);
         }
+        crate::layout::fit::reserve_growth(
+            &mut self.color_scales,
+            local.color_scales.len(),
+            "placed color scale summaries",
+        )?;
+        self.color_scales.append(&mut local.color_scales);
         let placed = viewport.map(Arc::new);
         crate::layout::fit::reserve_growth(
             &mut self.entries,

@@ -7,11 +7,13 @@ mod gallery;
 mod output;
 
 use lichtung_plot::{
-    coordinates::TickGeneration,
+    coordinates::{CategoryOrder, TickGeneration},
     data::Bounds,
     formatting::Labels,
     guides::{LegendPolicy, LegendPosition},
     plots::{BarInput, CoefficientInput, DumbbellEndpoints},
+    scales::{CategoricalColorMap, CategoricalColorScale},
+    style::OpaqueColor,
     Canvas, CategoryValues, Color, NumericValues, Plot, Text,
 };
 
@@ -47,7 +49,6 @@ fn main() -> lichtung_plot::Result<()> {
 
     // ANCHOR: estimate-panels
     let intervals = Plot::point_interval(media.clone(), titers.clone(), titer_bounds.clone())
-        .zero_line()
         .labels(Labels::raw())
         .x_limits(-4.25, 89.25)
         .x_tick_generation(TickGeneration::target(5)?)
@@ -92,15 +93,23 @@ fn main() -> lichtung_plot::Result<()> {
     .x_tick_generation(TickGeneration::target(5)?)
     .x_label("Product titer (mg/L)")
     .y_label("Medium")
-    .legend(LegendPolicy::Visible(LegendPosition::OutsideBottomLeft))
+    .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
     .title(Text::new("C - Before and after").style(panel_title.clone()))
     .subtitle("Two supplied endpoints per medium");
 
     // Explicit estimate inputs avoid sample-derived means/bootstrap intervals.
+    // Panels D and E share an explicit medium color map so reversed horizontal
+    // bars in panel E match panel D.
+    let medium_colors = CategoricalColorMap::new([
+        ("Low carbon".into(), OpaqueColor::hex("#207F83")?),
+        ("Reference".into(), OpaqueColor::hex("#C06546")?),
+        ("Enriched".into(), OpaqueColor::hex("#7772A5")?),
+    ])?;
     let absolute = Plot::bar(
         media.clone(),
         BarInput::estimates_with_error_bars(titers, titer_bounds),
     )
+    .categorical_color_scale(CategoricalColorScale::from_map(medium_colors.clone()))
     .labels(Labels::raw())
     .y_limits(0.0, 85.0)
     .y_tick_generation(TickGeneration::target(5)?)
@@ -109,10 +118,18 @@ fn main() -> lichtung_plot::Result<()> {
     .title(Text::new("D - Absolute titer").style(panel_title.clone()))
     .subtitle("Bar heights compare supplied amounts from a zero baseline");
 
+    // Horizontal bars place the first category at the bottom. Reverse their
+    // display order while sharing the explicit medium colors with panel D.
     let change = Plot::horizontal_bar(
         media,
         BarInput::estimates_with_error_bars(changes, change_bounds),
     )
+    .category_order(CategoryOrder::explicit([
+        "Enriched",
+        "Reference",
+        "Low carbon",
+    ]))
+    .categorical_color_scale(CategoricalColorScale::from_map(medium_colors))
     .zero_line()
     .labels(Labels::raw())
     .x_limits(-3.0, 12.0)

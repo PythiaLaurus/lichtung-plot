@@ -42,8 +42,8 @@ macro_rules! all_families {
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
-            [Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory,
-             LinePath, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
+            [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
+             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
              Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
             $($args)*
@@ -204,6 +204,12 @@ enum CallbackSlot {
     Coordinates,
     ColorScale,
     PointColor,
+    SampleSummary,
+    SampleInterval,
+    Bandwidth,
+    Kernel,
+    HistogramBins,
+    Position,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     LayerPointColor(usize),
@@ -236,6 +242,12 @@ impl CallbackSlot {
             Self::Coordinates => 17,
             Self::ColorScale => 18,
             Self::PointColor => 19,
+            Self::SampleSummary => 20,
+            Self::SampleInterval => 21,
+            Self::Bandwidth => 22,
+            Self::Kernel => 23,
+            Self::HistogramBins => 24,
+            Self::Position => 25,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
             | Self::LayerPointColor(_)
@@ -606,7 +618,7 @@ struct PlotRoots {
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 20],
+    slots: [CallbackRoots; 26],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,

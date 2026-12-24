@@ -6,7 +6,7 @@ use lichtung_plot::{
 };
 
 const REPEL_RECIPE: &str = r##"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 path = "data.csv"
 schema = { id = "u64" }

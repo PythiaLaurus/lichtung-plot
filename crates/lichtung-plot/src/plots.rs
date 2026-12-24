@@ -2,14 +2,21 @@
 
 pub(crate) mod bar;
 pub(crate) mod bar_data;
+pub(crate) mod connection;
+pub use connection::ConnectionTemplate;
 pub(crate) mod beeswarm;
 pub(crate) mod boxplot;
 pub(crate) mod categorical_distribution;
 pub use categorical_distribution::result::BoxSummary;
-pub use violin::result::{DensityProfiles, ProfileCounts};
+pub use violin::result::{
+    DensityProfiles, ProfileCounts, ProfileExtrema, ProfileMeans, ProfileQuantiles,
+};
 pub(crate) mod density;
 pub use density::DensityResult;
+pub(crate) mod ecdf;
+pub use ecdf::result::EcdfResult;
 pub(crate) mod distribution_sample;
+mod distribution_units;
 pub(crate) mod drawing;
 pub(crate) mod dumbbell;
 pub(crate) mod heatmap;
@@ -18,19 +25,35 @@ pub use histogram::HistogramResult;
 pub(crate) mod horizontal_bar;
 pub(crate) mod interaction;
 pub(crate) mod interval_estimate;
+mod kde;
+mod kde_units;
 pub(crate) mod line;
 pub(crate) mod marginal;
 pub(crate) mod matrix;
+pub(crate) mod summary_line;
 pub use matrix::regions::MatrixMark;
 #[doc(hidden)]
 pub use matrix::regions::MatrixRegion;
 pub(crate) mod point_interval;
 pub(crate) mod point_labels;
+pub(crate) mod position;
+pub use position::{
+    Position, PositionAxis, PositionContext, PositionDeltas, PositionItem, PositionKind,
+    PositionOffset, PositionPlacement, PositionProjection, PositionSpace, Positions,
+};
 pub(crate) mod qq;
 pub use qq::ProbabilityPlotResult;
 pub(crate) mod regression;
 pub(crate) mod scatter;
 pub(crate) mod shared_x;
+pub(crate) mod stack;
+pub(crate) mod stackplot;
+pub use stack::StackNorm;
+pub use stackplot::{
+    StackAlignment, StackBaseline, StackNode, StackObservation, StackSpan, StackplotResult,
+};
+pub(crate) mod stairs;
+pub(crate) mod stem;
 pub(crate) mod table;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,
@@ -43,7 +66,9 @@ pub use crate::geometry::{
 };
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
-    BarInput, BarSamples, BarSpacing, CoefficientInput, DumbbellEndpoints, HeatmapLayout,
-    HeatmapNullRowAnnotation, HistogramComposite, HistogramKde, InteractionStyle, LabelEndpoints,
-    LinePathStyle, PlotKind, QqLine, RawOverlay, WaterfallLabels,
+    BarAlign, BarInput, BarSamples, BarSpacing, Baseline, CoefficientInput, DumbbellEndpoints,
+    EcdfStat, EcdfTail, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
+    HistogramElement, HistogramKde, InteractionStyle, KdeOverlay, LabelEndpoints, LinePathStyle,
+    MarkWidth, PlotKind, QqLine, RawOverlay, Side, StemHead, StepWhere, ViolinInner,
+    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

@@ -56,6 +56,7 @@ struct BoxStats {
 pub(crate) struct PreparedBoxplot {
     pub(crate) sample: crate::plots::distribution_sample::DistributionSample,
     stats: Vec<BoxStats>,
+    unit: Option<crate::units::Unit>,
     pub(crate) range: (f64, f64),
 }
 
@@ -76,7 +77,7 @@ pub(crate) fn intrinsic_body_minimum(
     let x_levels = &registered
         .expect("prepared Boxplot occurrence")
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared distribution categories")
         .raw;
     if x_levels.is_empty() || prepared.stats.len() != sample.groups.len() {
@@ -98,7 +99,7 @@ pub(crate) fn intrinsic_body_minimum(
         .backend_style((0, 0, 0));
     let overlay = chart.raw_overlay_spec();
     let point_style = if overlay.is_visible() {
-        chart.distribution_point_style(theme.marks.get_points().get_raw_overlay(), (0, 0, 0))
+        chart.distribution_point_style(theme, theme.marks.get_points().get_raw_overlay(), (0, 0, 0))
     } else {
         chart.point_style(
             theme,
@@ -198,11 +199,12 @@ pub(crate) fn prepare(
     data: PlotData<'_, '_>,
     facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedBoxplot, Vec<String>, Vec<String>), Error> {
-    let (sample, categories, hue_levels) =
+    let position = chart.distribution_position(1)?;
+    let (mut sample, categories, hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, "boxplot", facet)?;
 
     // Display stats per group: Q1, median, Q3, lower whisker, upper whisker.
-    let stats = crate::data::source::collect_source(sample.groups.iter().map(
+    let mut stats = crate::data::source::collect_source(sample.groups.iter().map(
         |group| -> Result<BoxStats, Error> {
             let mut ys = crate::data::source::collect_source(
                 group.observations.iter().map(|o| Ok(o.value)),
@@ -235,6 +237,24 @@ pub(crate) fn prepare(
         },
     ))?;
 
+    if let Some(convert) = &position {
+        for stat in &mut stats {
+            super::distribution_units::summary(
+                convert,
+                &mut stat.median,
+                [
+                    (&mut stat.q1, &mut stat.q3),
+                    (&mut stat.lo_whisker, &mut stat.hi_whisker),
+                    (&mut stat.lo_fence, &mut stat.hi_fence),
+                ],
+            )?;
+            for flier in &mut stat.fliers {
+                flier.value = convert.convert(flier.value)?;
+            }
+        }
+        sample.convert_observations(convert)?;
+    }
+
     let y_min = stats.iter().fold(f64::INFINITY, |min, stat| {
         stat.fliers
             .iter()
@@ -252,6 +272,7 @@ pub(crate) fn prepare(
         PreparedBoxplot {
             sample,
             stats,
+            unit: position.map(|convert| convert.target().clone()),
             range: (y_min, y_max),
         },
         categories,
@@ -295,7 +316,7 @@ impl PreparedBoxplot {
                 false,
             )?;
             if overlay == RawOverlay::Hidden {
-                let point = chart.point_style(
+                let point = chart.legend_point_style(
                     theme,
                     (0, 0, 0),
                     theme.marks.get_points().get_radii().get_box_flier(),
@@ -309,7 +330,8 @@ impl PreparedBoxplot {
                     )?;
                 }
             } else {
-                let point = chart.distribution_point_style(
+                let point = chart.legend_distribution_point_style(
+                    theme,
                     theme.marks.get_points().get_raw_overlay(),
                     (0, 0, 0),
                 );
@@ -346,7 +368,7 @@ pub(crate) fn measure_marks(
     let x_levels = &context
         .registered
         .axes
-        .categories(0)
+        .groups(0)
         .expect("prepared distribution categories")
         .raw;
     let group_levels = &sample.group_levels;
@@ -402,7 +424,7 @@ pub(crate) fn measure_marks(
             x_levels,
             group_levels,
             &grouped_maxima,
-            0.72,
+            crate::significance::GroupAnchors::Uniform(0.72),
             base_y_range,
             &layout.projection,
             false,
@@ -458,8 +480,13 @@ pub(crate) fn measure_marks(
 
         let x_center_data =
             crate::plots::distribution_sample::center(&sample.groups[i], group_levels.len());
-        let (xc, _) = proj.project(x_center_data, 0.0);
-        let box_w_px = (proj.project(box_w_data, 0.0).0 - proj.project(0.0, 0.0).0).abs();
+        let proj = proj.for_mark_slot(group.x_index);
+        let (xc, _) = proj.try_project(x_center_data, stat.median)?;
+        let x_edge = |sign: f64| {
+            proj.try_project(x_center_data + sign * box_w_data / 2., stat.median)
+                .map(|p| p.0)
+        };
+        let box_w_px = (x_edge(1.)? - x_edge(-1.)?).abs();
         let (_, y_lo) = proj.project(x_center_data, stat.lo_whisker);
         let (_, y_q1) = proj.project(x_center_data, stat.q1);
         let (_, y_med) = proj.project(x_center_data, stat.median);
@@ -595,6 +622,7 @@ pub(crate) fn measure_marks(
     }
     if overlay.is_visible() {
         for group in &sample.groups {
+            let proj = proj.for_mark_slot(group.x_index);
             let center = crate::plots::distribution_sample::center(group, group_levels.len());
             let points = crate::data::source::collect_source(group.observations.iter().map(
                 |observation| {
@@ -613,6 +641,7 @@ pub(crate) fn measure_marks(
             payload.scatter_tagged(
                 points,
                 &chart.distribution_point_style(
+                    theme,
                     theme.marks.get_points().get_raw_overlay(),
                     colors.color(group.hue_label.as_deref().unwrap_or(&group.label))?,
                 ),

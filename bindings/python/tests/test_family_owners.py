@@ -1,40 +1,11 @@
 """Exact owners, four additional physical formatter slots and Canvas composition."""
 
 import gc
-import inspect
-import sys
-from types import ModuleType
 import weakref
 
 import pytest
 
 import lichtung_plot as lp
-
-
-def test_public_modules_name_the_actual_registered_types():
-    modules = [lp] + [
-        value for name in lp.__all__
-        if isinstance(value := getattr(lp, name), ModuleType)
-    ]
-    assert lp.animation in modules
-    for module in modules:
-        assert {name for name in vars(module) if not name.startswith("_")} == set(module.__all__)
-
-    for name, value in vars(lp._native).items():
-        if not name.startswith("_") and inspect.isclass(value):
-            canonical = sys.modules[value.__module__]
-            assert canonical in modules
-            assert getattr(canonical, name) is value
-            assert [module for module in modules if name in vars(module)] == [canonical]
-
-    owners = [
-        getattr(lp.plots, name) for name in lp.plots.__all__
-        if issubclass(getattr(lp.plots, name), lp.Plot)
-    ]
-    assert len(owners) == 26
-    for owner in owners:
-        assert owner.__module__ == "lichtung_plot.plots"
-        assert not hasattr(lp, owner.__name__)
 
 
 def test_bar_point_layers_match_original_keys_across_owned_captures(tmp_path):

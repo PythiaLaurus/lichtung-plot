@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use super::{
     ArrayValues, AxisValues, DateValues, DurationValues, EstimateStatus, IntegerValues, KeyColumns,
-    RawKeyValues, TimeValues, VariableValues,
+    RawKeyValues, TimeValues, VariableValues, WaterfallMeasure,
 };
 use crate::{
-    plots::{HistogramGeometry, HistogramKde, RaincloudGeometry},
+    plots::{BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry},
     scales::AlphaEncoding,
     BooleanValues, CategoryValues, NumericValues,
 };
@@ -63,10 +63,15 @@ payloads!(
     Axis(AxisValues) => "axis",
     Array(ArrayValues) => "array",
     EstimateStatuses(Arc<[EstimateStatus]>) => "estimate_statuses",
+    Measures(Arc<[WaterfallMeasure]>) => "measures",
+    EvaluationGrid(super::EvaluationGrid) => "evaluation_grid",
     HistogramKde(HistogramKde) => "histogram_kde",
     HistogramGeometry(HistogramGeometry) => "histogram_geometry",
     RaincloudGeometry(RaincloudGeometry) => "raincloud_geometry",
     Variables(VariableValues) => "variables",
     KeyColumns(KeyColumns) => "key_columns",
     AlphaEncoding(AlphaEncoding) => "alpha_encoding",
+    MarkWidth(MarkWidth) => "mark_width",
+    Baseline(Baseline) => "baseline",
+    BarSpacing(BarSpacing) => "bar_spacing",
 );

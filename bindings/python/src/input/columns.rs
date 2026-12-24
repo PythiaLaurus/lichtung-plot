@@ -183,6 +183,9 @@ impl Scalar {
             )));
         }
         let values = source.numpy_column(selected.indices[0], role)?;
+        if role == Role::Numeric && matches!(source, Source::External(_)) {
+            values.ensure_precision()?;
+        }
         Self::selected_values(source, selected, values, roots, aliases)
     }
 
@@ -239,10 +242,23 @@ impl Scalar {
         Ok(values.columns(std::slice::from_ref(&self.name)).remove(0))
     }
 
+    // An inferred axis first accepts categories. Preserve integer identities
+    // in key roles, but enforce numeric precision once an axis is requested.
+    fn check_axis_precision(&self) -> PyResult<()> {
+        if let ScalarValues::Imported(data) = &self.values {
+            data.ensure_precision()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn admit_numeric(&mut self) -> PyResult<()> {
         match &self.values {
             ScalarValues::Imported(values) => {
-                self.values = ScalarValues::Imported(Scratch::F64(values.numeric()?));
+                if values.unit().is_some() {
+                    values.ensure_precision()?;
+                } else {
+                    self.values = ScalarValues::Imported(Scratch::F64(values.numeric()?));
+                }
             }
             ScalarValues::Numeric(_) => {}
             ScalarValues::Category(_) => {
@@ -302,7 +318,7 @@ impl Scalar {
     }
 
     pub(super) fn dimension(&self, fallback: &str) -> String {
-        if self.named {
+        if self.named && !self.name.trim().is_empty() {
             self.name.clone()
         } else {
             fallback.to_owned()
@@ -325,8 +341,18 @@ impl Scalar {
         &self,
         values: NumericValues,
         copies: usize,
-    ) -> lichtung_plot::Result<NumericValues> {
-        let values = values.with_repeated_source(self.source.clone(), copies)?;
+    ) -> PyResult<NumericValues> {
+        // External columns are row-scoped inputs. Preserve that distinction
+        // from an owned vector of already expanded slots until after binding.
+        let mut values = values
+            .with_repeated_source(self.source.clone(), copies)
+            .map_err(crate::native_error)?;
+        if let ScalarValues::Imported(raw) = &self.values {
+            if let Some(unit) = raw.unit() {
+                raw.ensure_precision()?;
+                values = values.unit(unit.clone()).map_err(crate::native_error)?;
+            }
+        }
         Ok(if let Some((key, name)) = self.field.as_deref() {
             values.with_field_key(key.clone(), name.clone())
         } else {
@@ -373,7 +399,6 @@ impl Scalar {
             )
             .map_err(super::pl_error)?;
             self.retain_numeric(values, copies)
-                .map_err(crate::native_error)
         } else {
             self.numeric_repeated(role, copies)
         }
@@ -470,7 +495,6 @@ impl Scalar {
             .map_err(super::nd_error)
         })?;
         self.retain_numeric(values, copies)
-            .map_err(crate::native_error)
     }
 }
 
@@ -624,6 +648,29 @@ pub(super) fn literal(value: &Bound<'_, PyAny>, role: &str) -> PyResult<f64> {
 
 /// Axis classification uses dtype/elements before the one selected native
 /// protocol. In particular a Null import must not turn into numeric F64 scratch.
+fn owned_temporal(value: &Bound<'_, PyAny>) -> Option<AxisValues> {
+    use crate::values::data::{access::PyAxisValues, PyDateValues, PyDurationValues, PyTimeValues};
+    if let Ok(values) = value.extract::<PyRef<'_, PyDateValues>>() {
+        return Some(AxisValues::Date(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyTimeValues>>() {
+        return Some(AxisValues::Instant(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyDurationValues>>() {
+        return Some(AxisValues::Duration(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
+        if values.native.get_date().is_some()
+            || values.native.get_instant().is_some()
+            || values.native.get_duration().is_some()
+        {
+            return Some(values.native.clone());
+        }
+    }
+
+    None
+}
+
 pub(super) fn try_temporal_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -649,10 +696,7 @@ pub(super) fn try_temporal_axis_scoped(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<Option<AxisValues>> {
-    use crate::values::data::{
-        access::PyAxisValues, capture_key, temporal_date, temporal_duration, temporal_instant,
-        PyDateValues, PyDurationValues, PyTimeValues,
-    };
+    use crate::values::data::{capture_key, temporal_date, temporal_duration, temporal_instant};
     use lichtung_plot::data::{
         CapturedValue, DataSourceInfo, Date, DateValues, Duration, DurationUnit, DurationValues,
         TimeValues, TimeZone, Timestamp,
@@ -674,28 +718,16 @@ pub(super) fn try_temporal_axis_scoped(
         Ok(Some(repeated))
     };
 
-    if let Ok(values) = value.extract::<PyRef<'_, PyDateValues>>() {
-        return finish(AxisValues::Date(values.native.clone()));
-    }
-    if let Ok(values) = value.extract::<PyRef<'_, PyTimeValues>>() {
-        return finish(AxisValues::Instant(values.native.clone()));
-    }
-    if let Ok(values) = value.extract::<PyRef<'_, PyDurationValues>>() {
-        return finish(AxisValues::Duration(values.native.clone()));
-    }
-    if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
-        if values.native.get_date().is_some()
-            || values.native.get_instant().is_some()
-            || values.native.get_duration().is_some()
-        {
-            return finish(values.native.clone());
-        }
-        return Ok(None);
+    if let Some(axis) = owned_temporal(value) {
+        return finish(axis);
     }
 
-    // 2D NumPy tables never carry timezone-aware temporal columns; avoid calling
-    // `Source::resolve` (and user `__index__` hooks) before numeric preparation.
-    if let Some(source @ (Source::Polars { .. } | Source::Pandas(_))) = source {
+    // Avoid running user __index__ hooks twice on ordinary numeric arrays.
+    let temporal_source = match source {
+        Some(Source::Numpy { object, .. }) => object.getattr("dtype")?.getattr("kind")?.eq("M")?,
+        _ => true,
+    };
+    if let Some(source) = source.filter(|_| temporal_source) {
         if let Some(selected) = source.resolve(value)? {
             if selected.collection {
                 return Ok(None);
@@ -713,6 +745,12 @@ pub(super) fn try_temporal_axis_scoped(
         }
     }
 
+    if super::arrow::is_vector(value)? {
+        return match super::arrow::temporal_vector(value, role)? {
+            Some(axis) => finish(axis),
+            None => Ok(None),
+        };
+    }
     if super::instance(value, "polars", "Series")? {
         if let Some(axis) = try_polars_temporal_series(value, role)? {
             return finish(axis);
@@ -729,9 +767,7 @@ pub(super) fn try_temporal_axis_scoped(
         let dtype = value.getattr("dtype")?;
         let kind = dtype.getattr("kind")?.extract::<String>()?;
         if kind == "M" {
-            return Err(PyTypeError::new_err(format!(
-                "{role}: NumPy datetime64 lacks timezone information; use DateValues or TimeValues with an explicit timezone"
-            )));
+            return finish(numpy_dates(value, role)?);
         }
         if kind == "m" {
             let py = value.py();
@@ -864,6 +900,59 @@ pub(super) fn try_temporal_axis_scoped(
     Ok(None)
 }
 
+/// A NumPy calendar day or week has no wall clock or timezone. Interpret
+/// the physical integer only in its declared unit, preserving strides and masks.
+fn numpy_dates(value: &Bound<'_, PyAny>, role: &str) -> PyResult<AxisValues> {
+    use lichtung_plot::data::{Date, DateValues};
+    let dtype = value.getattr("dtype")?;
+    let np = PyModule::import(value.py(), "numpy")?;
+    let (unit, step): (String, i128) = np.call_method1("datetime_data", (&dtype,))?.extract()?;
+    let days = match unit.as_str() {
+        "D" => 1,
+        "W" => 7,
+        _ => return Err(PyTypeError::new_err(format!(
+            "{role}: NumPy datetime64[{unit}] is not a day or week date; convert to dates or supply instants with an explicit timezone"
+        ))),
+    };
+    let order: String = dtype.getattr("byteorder")?.extract()?;
+    let view = value.call_method1("view", (format!("{order}i8"),))?;
+    let (Scratch::I64(ints), 1) = array::numpy(&view)? else {
+        return Err(PyTypeError::new_err(format!(
+            "{role}: datetime64 array must be 1D"
+        )));
+    };
+    let values = ints
+        .into_iter()
+        .map(|raw| {
+            raw.filter(|&v| v != i64::MIN)
+                .map(|count| {
+                    let days = i128::from(count)
+                        .checked_mul(step)
+                        .and_then(|n| n.checked_mul(days))
+                        .and_then(|n| i64::try_from(n).ok())
+                        .ok_or_else(|| crate::data_error("NumPy datetime64 day overflow"))?;
+                    Date::from_days_since_epoch(days).map_err(crate::native_error)
+                })
+                .transpose()
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(AxisValues::Date(
+        DateValues::nullable(role, values).map_err(crate::native_error)?,
+    ))
+}
+
+pub(super) fn numpy_date_column(
+    object: &Bound<'_, PyAny>,
+    index: usize,
+    role: &str,
+) -> PyResult<Option<AxisValues>> {
+    if !object.getattr("dtype")?.getattr("kind")?.eq("M")? {
+        return Ok(None);
+    }
+    let column = object.get_item((pyo3::types::PySlice::full(object.py()), index))?;
+    numpy_dates(&column, role).map(Some)
+}
+
 /// Snapshot one selected table column as its exact temporal axis, retaining
 /// its original selector, field identity and row-slot relation.
 #[allow(
@@ -904,7 +993,8 @@ pub(super) fn temporal_selected_scoped(
                 None
             }
         }
-        Source::Numpy { .. } => None,
+        Source::External(table) => table.temporal(selected.indices[0])?,
+        Source::Numpy { object, .. } => numpy_date_column(object, selected.indices[0], role)?,
     };
     let Some(axis) = extracted else {
         return Ok(None);
@@ -1156,9 +1246,258 @@ pub(crate) fn direct_axis(value: &Bound<'_, PyAny>) -> PyResult<AxisValues> {
         value,
         "values",
         Some(Role::Numeric),
+        None,
         &mut InputRoots::default(),
         &mut Vec::new(),
     )
+}
+
+/// Bind a standalone grouping/key column for `DensityProfiles` / `BoxSummary`.
+pub(crate) fn direct_profile_axis(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<AxisValues> {
+    profile_axis_scoped(
+        None,
+        value,
+        role,
+        &mut InputRoots::default(),
+        &mut Vec::new(),
+    )
+}
+
+/// Bind a formal grouping/key column for `DensityProfiles` or `Plot::violin_curves`,
+/// preserving exact `RawKey` identities across `RawKeyValues`, Python sequences
+/// (including mixed int/str keys), pandas (`object` and typed), Polars, and NumPy.
+pub(super) fn profile_axis_scoped(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<AxisValues> {
+    use crate::values::data::{
+        access::PyAxisValues, capture_key, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+    };
+    if source.is_none() {
+        if let Ok(keys) = value.cast::<PyRawKeyValues>() {
+            return Ok(AxisValues::Keys(keys.get().native.clone()));
+        }
+        if let Ok(axis) = value.cast::<PyAxisValues>() {
+            return Ok(axis.get().native.clone());
+        }
+        if let Ok(cat) = value.cast::<PyCategoryValues>() {
+            return Ok(AxisValues::Category(cat.get().native.clone()));
+        }
+        if let Ok(num) = value.cast::<PyNumericValues>() {
+            return Ok(AxisValues::Numeric(num.get().native.clone()));
+        }
+        super::channels::reject_dataframe(value, role)?;
+        if super::native_sequence(value) {
+            let entries = super::entries(value, role)?;
+            let has_non_string = entries
+                .iter()
+                .any(|entry| !entry.is_none() && !entry.is_instance_of::<PyString>());
+            if has_non_string {
+                let keys = entries
+                    .iter()
+                    .map(|entry| {
+                        if entry.is_none() {
+                            Ok(None)
+                        } else {
+                            capture_key(entry).map(Some)
+                        }
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                let raw = lichtung_plot::data::RawKeyValues::nullable(role, keys)
+                    .map_err(crate::native_error)?;
+                return Ok(AxisValues::Keys(raw));
+            }
+            let scalar = Scalar::prepare(None, value, Role::Category, role, roots, aliases)?;
+            return Ok(AxisValues::Category(
+                scalar.adopt_rows(scalar.category(role)?, false),
+            ));
+        }
+    }
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    if pandas_object_axis(source, selected.as_ref(), value, roots)? {
+        return pandas_object_raw_keys(source, selected.as_ref(), value, role, roots);
+    }
+    let scalar = Scalar::prepare(source, value, Role::Category, role, roots, aliases)?;
+    if let ScalarValues::Imported(scratch) = &scalar.values {
+        if !matches!(scratch, Scratch::String(_)) {
+            let col_name = if scalar.name.is_empty() {
+                role
+            } else {
+                scalar.name.as_str()
+            };
+            let raw = scratch.raw_keys(col_name)?;
+            return Ok(AxisValues::Keys(raw));
+        }
+    }
+    let polars = matches!(source, Some(Source::Polars { .. }));
+    let cat = scalar.adopt_rows(scalar.category_on_route(role, 1, polars)?, false);
+    Ok(AxisValues::Category(cat))
+}
+
+fn pandas_object_raw_keys(
+    source: Option<&Source<'_>>,
+    selected: Option<&Selected>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &InputRoots,
+) -> PyResult<AxisValues> {
+    let series_obj = if let (Some(Source::Pandas(_)), Some(selected)) = (source, selected) {
+        if selected.collection {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires one variable, not a collection"
+            )));
+        }
+        let frame = roots
+            .source
+            .as_ref()
+            .expect("constructor source is retained")
+            .bind(value.py());
+        frame
+            .getattr("iloc")?
+            .get_item((pyo3::types::PySlice::full(value.py()), selected.indices[0]))?
+    } else {
+        value.clone()
+    };
+    let col_name = series_obj
+        .getattr("name")
+        .ok()
+        .and_then(|n| n.extract::<String>().ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| role.to_owned());
+    let mut keys = Vec::new();
+    for item in series_obj.try_iter()? {
+        let item = item?;
+        if item.is_none() {
+            keys.push(None);
+        } else if let Ok(f) = item.extract::<f64>() {
+            if f.is_nan() && !item.is_instance_of::<pyo3::types::PyBool>() {
+                keys.push(None);
+            } else {
+                keys.push(Some(crate::values::data::capture_key(&item)?));
+            }
+        } else {
+            keys.push(Some(crate::values::data::capture_key(&item)?));
+        }
+    }
+    let raw =
+        lichtung_plot::data::RawKeyValues::nullable(col_name, keys).map_err(crate::native_error)?;
+    Ok(AxisValues::Keys(raw))
+}
+
+/// Bind a standalone numeric column for `DensityProfiles` / `BoxSummary`.
+pub(crate) fn direct_profile_numeric(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<NumericValues> {
+    profile_numeric_scoped(
+        None,
+        value,
+        role,
+        &mut InputRoots::default(),
+        &mut Vec::new(),
+    )
+}
+
+/// Bind a formal numeric column for `DensityProfiles` / `BoxSummary` / `Plot::violin_curves`,
+/// accepting `NumericValues`, pandas, Polars, NumPy (including non-contiguous slices),
+/// Arrow, and Python lists/tuples.
+pub(super) fn profile_numeric_scoped(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<NumericValues> {
+    if source.is_none() {
+        if let Ok(num) = value.cast::<crate::values::data::PyNumericValues>() {
+            return Ok(num.get().native.clone());
+        }
+        super::channels::reject_dataframe(value, role)?;
+    }
+    let scalar = Scalar::prepare(source, value, Role::Numeric, role, roots, aliases)?;
+    Ok(scalar.adopt_rows(scalar.numeric(role)?, false))
+}
+
+fn numeric_from_float_keys(keys: &RawKeyValues) -> PyResult<AxisValues> {
+    let name = keys.name().to_owned();
+    let source = keys.get_source().clone();
+    let field = source.field(0);
+    let values = keys
+        .iter()
+        .map(|key| match key {
+            None => Ok(None),
+            Some(RawKey::Float(value)) => Ok(Some(*value)),
+            Some(_) => unreachable!("all keys are floats"),
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let mut numeric = NumericValues::nullable(name, values)
+        .with_source(source)
+        .map_err(crate::native_error)?;
+    if let Some((key, name)) = field {
+        numeric = numeric.with_field_key(key, name);
+    }
+    Ok(AxisValues::Numeric(numeric))
+}
+
+/// Bind one bar-matrix axis while preserving original keys and exact types.
+pub(super) fn matrix_axis(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    categories: bool,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<AxisValues> {
+    use crate::values::data::{
+        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+    };
+    if let Ok(keys) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return Ok(AxisValues::Keys(keys.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(AxisValues::Category(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(AxisValues::Numeric(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
+        return Ok(values.native.clone());
+    }
+    if let Some(temporal) = try_temporal_axis_scoped(source, value, role, 1, false, roots, aliases)?
+    {
+        return Ok(temporal);
+    }
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    let keys = key_values_with_source(value, role, selected, source, roots, aliases)?;
+    match keys {
+        KeyValues::Strings(values) => Ok(AxisValues::Category(values)),
+        KeyValues::Raw(values) => {
+            let all_floats = values.iter().flatten().next().is_some()
+                && values
+                    .iter()
+                    .all(|key| matches!(key, None | Some(RawKey::Float(_))));
+            if categories && all_floats {
+                numeric_from_float_keys(&values)
+            } else {
+                Ok(AxisValues::Keys(values))
+            }
+        }
+        _ => Err(PyTypeError::new_err(format!(
+            "{role}: unsupported matrix key representation"
+        ))),
+    }
 }
 
 pub(super) fn axis(
@@ -1168,18 +1507,34 @@ pub(super) fn axis(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
-    bind_axis(source, value, role, None, roots, aliases)
+    bind_axis(source, value, role, None, None, roots, aliases)
 }
 
-fn bind_axis(
+pub(super) fn bind_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     role: &str,
     untyped: Option<Role>,
+    copies: Option<usize>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
-    if let Some(temporal) = try_temporal_axis(source, value, role, 1, roots, aliases)? {
+    // Owned vectors already address expanded slots. Selections and
+    // ordinary array values address original rows.
+    if copies.is_some() {
+        if let Some(axis) = owned_temporal(value) {
+            return Ok(axis);
+        }
+    }
+    if let Some(temporal) = try_temporal_axis_scoped(
+        source,
+        value,
+        role,
+        copies.unwrap_or(1),
+        copies.is_some(),
+        roots,
+        aliases,
+    )? {
         return Ok(temporal);
     }
     let selected = source
@@ -1207,7 +1562,7 @@ fn bind_axis(
                 roots,
                 aliases,
             )?;
-            return axis_values(&values, false);
+            return axis_values(&values, false, copies);
         }
         let values = Scalar::selected(
             source.expect("selection has a source"),
@@ -1222,7 +1577,10 @@ fn bind_axis(
                 "pandas x dtype changed during axis admission",
             ));
         }
-        return axis_values(&values, object);
+        if matches!(source, Some(Source::External(_))) {
+            values.check_axis_precision()?;
+        }
+        return axis_values(&values, object, copies);
     } else if super::native_sequence(value) {
         let entries = super::entries(value, role)?;
         let kind = match entries.iter().find(|entry| !entry.is_none()) {
@@ -1237,32 +1595,10 @@ fn bind_axis(
         return axis_values(
             &Scalar::prepare(None, value, kind, role, roots, aliases)?,
             false,
+            copies,
         );
     } else if super::instance(value, "polars", "Series")? {
-        let column = super::polars::import_series(value, role)?;
-        let kind = if column.dtype() == &DataType::Null {
-            untyped.ok_or_else(|| {
-                PyTypeError::new_err(format!(
-                    "untyped Null {role} is ambiguous; provide a typed variable"
-                ))
-            })?
-        } else {
-            Role::Category
-        };
-        let values = Scalar {
-            name: column.name().to_string(),
-            values: ScalarValues::Imported(array::from_polars(&column, kind)?),
-            named: true,
-            field: Some(Arc::new((
-                RawKey::from(column.name().as_str()),
-                column.name().to_string(),
-            ))),
-            source: DataSourceInfo::direct_fields(
-                vec![column.len()],
-                Some(vec![RawKey::from(column.name().as_str())]),
-            ),
-        };
-        return axis_values(&values, false);
+        return polars_axis(value, role, untyped, copies);
     }
     // Category permits admitted pandas object-string carriers without coercing
     // numeric dtypes. The native ArraySource axis method distinguishes both.
@@ -1272,7 +1608,42 @@ fn bind_axis(
             "pandas x dtype changed during axis admission",
         ));
     }
-    axis_values(&values, object)
+    if super::arrow::is_vector(value)? || super::quantity::is_vector(value)? {
+        values.check_axis_precision()?;
+    }
+    axis_values(&values, object, copies)
+}
+
+fn polars_axis(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+    untyped: Option<Role>,
+    copies: Option<usize>,
+) -> PyResult<AxisValues> {
+    let column = super::polars::import_series(value, role)?;
+    let kind = if column.dtype() == &DataType::Null {
+        untyped.ok_or_else(|| {
+            PyTypeError::new_err(format!(
+                "untyped Null {role} is ambiguous; provide a typed variable"
+            ))
+        })?
+    } else {
+        Role::Category
+    };
+    let values = Scalar {
+        name: column.name().to_string(),
+        values: ScalarValues::Imported(array::from_polars(&column, kind)?),
+        named: true,
+        field: Some(Arc::new((
+            RawKey::from(column.name().as_str()),
+            column.name().to_string(),
+        ))),
+        source: DataSourceInfo::direct_fields(
+            vec![column.len()],
+            Some(vec![RawKey::from(column.name().as_str())]),
+        ),
+    };
+    axis_values(&values, false, copies)
 }
 
 fn pandas_object_axis(
@@ -1300,7 +1671,11 @@ fn pandas_object_axis(
         && dtype.getattr("kind")?.extract::<String>()? == "O")
 }
 
-fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
+fn axis_values(
+    values: &Scalar,
+    untyped_object: bool,
+    copies: Option<usize>,
+) -> PyResult<AxisValues> {
     match &values.values {
         ScalarValues::Numeric(values) => return Ok(AxisValues::Numeric(values.clone())),
         ScalarValues::Category(values) => return Ok(AxisValues::Category(values.clone())),
@@ -1313,22 +1688,26 @@ fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
             "empty or all-missing object x is ambiguous; provide a typed variable",
         ));
     }
+    let repeat = copies.unwrap_or(1);
     let axis = values.with_nd(|projection| {
-        nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x").map_err(super::nd_error)
+        match copies {
+            Some(copies) => {
+                nd::binding::AxisInput::bind_axis_repeated(0usize, Some(&projection), "x", copies)
+            }
+            None => nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x"),
+        }
+        .map_err(super::nd_error)
     })?;
-    Ok(match axis {
-        AxisValues::Numeric(column) => AxisValues::Numeric(
-            values
-                .retain_numeric(column, 1)
-                .map_err(crate::native_error)?,
-        ),
+    let axis = match axis {
+        AxisValues::Numeric(column) => AxisValues::Numeric(values.retain_numeric(column, repeat)?),
         AxisValues::Category(column) => AxisValues::Category(
             values
-                .retain_category(column, 1)
+                .retain_category(column, repeat)
                 .map_err(crate::native_error)?,
         ),
         _ => return Err(PyTypeError::new_err("unsupported coordinate input type")),
-    })
+    };
+    Ok(values.adopt_rows(axis, copies.is_some()))
 }
 
 pub(crate) fn bootstrap_units(

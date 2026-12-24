@@ -180,6 +180,40 @@ pub(crate) fn dpi_to_pixels_per_meter(dpi: f64) -> Result<u32> {
     Ok(pixels)
 }
 
+/// Authored page sizing before layout. CSS requests retain recipe precision.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SizeRequest {
+    /// Exact CSS width with measured height.
+    Width(f64),
+    /// Exact CSS height at natural width.
+    Height(f64),
+    /// Upper bound on natural CSS width.
+    MaxWidth(u32),
+    /// Exact CSS width and height.
+    Size(f64, f64),
+    /// Exact physical page, in the original publication unit.
+    Physical(PhysicalSize),
+}
+
+impl super::RootRequest {
+    pub(crate) fn authored(self) -> Option<SizeRequest> {
+        Some(match self {
+            Self::Natural => return None,
+            Self::ExactWidth(w) => SizeRequest::Width(f64::from_bits(w)),
+            Self::ExactHeight(h) => SizeRequest::Height(f64::from_bits(h)),
+            Self::MaxWidth(w) => SizeRequest::MaxWidth(w),
+            Self::ExactSize(size) => {
+                if let Some(page) = size.physical_size() {
+                    SizeRequest::Physical(page)
+                } else {
+                    let [w, h] = size.viewport.map(f64::from_bits);
+                    SizeRequest::Size(w, h)
+                }
+            }
+        })
+    }
+}
+
 /// One immutable root geometry. The viewport is the actual CSS page size;
 /// the layout budget is the largest inward quantum-aligned rectangle. The
 /// residual belongs to the root, never to a raster target or child allocation.
@@ -335,6 +369,30 @@ impl RootSize {
         };
         let [width, height] = self.exact_lengths()?;
         Ok((convert(width)?, convert(height)?))
+    }
+
+    /// Sample this exact aspect ratio at a new physical width. Keep both the
+    /// device width and the proportional height unrounded until the last step.
+    pub(crate) fn raster_dimensions_at_width(
+        self,
+        width: f64,
+        unit: SizeUnit,
+        dpi: f64,
+    ) -> Result<(u32, u32)> {
+        let [x, y] = self.exact_lengths()?;
+        let (num, den) = unit.css_ratio();
+        let mut target = ExactLength::binary64(width)?;
+        target.numerator *= num;
+        target.denominator *= den;
+        let height = ExactLength {
+            numerator: &target.numerator * y.numerator * x.denominator,
+            denominator: &target.denominator * y.denominator * x.numerator,
+        };
+        let density = ExactLength::binary64(dpi)?;
+        Ok((
+            target.raster_dimension(&density, true)?,
+            height.raster_dimension(&density, true)?,
+        ))
     }
 
     pub(crate) fn raster_dimensions(self, sizing: PngSizing) -> Result<(u32, u32)> {

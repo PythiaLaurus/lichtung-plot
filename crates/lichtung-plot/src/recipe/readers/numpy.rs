@@ -5,10 +5,10 @@ use std::{
     rc::Rc,
 };
 
-use npyz::{DType, NpyFile, Order, TypeChar};
+use npyz::{DType, NpyFile, Order, TimeUnits, TypeChar};
 
 use crate::{
-    data::{RawKey, RawKeyValues},
+    data::{Date, RawKey, RawKeyValues},
     Result,
 };
 
@@ -51,7 +51,10 @@ pub(super) fn npy<'a>(reader: impl Read) -> Result<BindingObject<'a>> {
         TypeChar::Float | TypeChar::Int | TypeChar::Uint
     );
     macro_rules! read {
-        ($type:ty, $convert:expr) => {{
+        ($type:ty, $convert:expr) => {
+            read!($type, |v| Ok(Some(($convert)(v))), nullable)
+        };
+        ($type:ty, $convert:expr, nullable) => {{
             let reader = npy
                 .data::<$type>()
                 .map_err(|error| invalid(format!("NumPy dtype: {error}")))?;
@@ -59,12 +62,35 @@ pub(super) fn npy<'a>(reader: impl Read) -> Result<BindingObject<'a>> {
             crate::data::source::reserve_source(&mut values, count)?;
             for value in reader {
                 crate::operation::check()?;
-                values.push(Some(($convert)(value?)));
+                let key: Result<Option<RawKey>> = ($convert)(value?);
+                values.push(key?);
             }
             values
         }};
     }
     let values = match (kind.type_char(), kind.size_field()) {
+        (TypeChar::DateTime, 8)
+            if matches!(kind.time_units(), Some(TimeUnits::Day | TimeUnits::Week)) =>
+        {
+            let days = if kind.time_units() == Some(TimeUnits::Week) {
+                7
+            } else {
+                1
+            };
+            read!(
+                i64,
+                |raw: i64| {
+                    if raw == i64::MIN {
+                        return Ok(None);
+                    }
+                    let days = raw
+                        .checked_mul(days)
+                        .ok_or_else(|| invalid("NumPy date overflow"))?;
+                    Ok(Some(RawKey::Date(Date::from_days_since_epoch(days)?)))
+                },
+                nullable
+            )
+        }
         (TypeChar::Float, 2) => read!(half::f16, |value| RawKey::Float(f64::from(value))),
         (TypeChar::Float, 4) => read!(f32, |value| RawKey::Float(f64::from(value))),
         (TypeChar::Float, 8) => read!(f64, RawKey::Float),

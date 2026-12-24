@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use super::{MatrixMark, PlotAdapter};
+use crate::error::BindingResult;
+use crate::input::CategoryInput;
 use crate::{
     coordinates::{
         Aspect, AxisInterval, AxisScale, CategoryLabelSelection, CategoryOrder, MinorTicks,
@@ -16,14 +18,108 @@ use crate::{
     kind,
     output::PngOptions,
     plots::{
-        BarSpacing, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, InteractionStyle,
-        LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
+        BarAlign, BarSpacing, Baseline, ConnectionTemplate, HeatmapLayout,
+        HeatmapNullRowAnnotation, HistogramComposite, InteractionStyle, LinePathStyle, MarkWidth,
+        QqLine, RawOverlay, WaterfallLabels,
     },
     scales::{CategoricalColorScale, ContinuousColorScale},
-    stats::{HistogramBins, HistogramStat, RegressionBand},
+    stats::{Bandwidth, ErrorBar, HistogramBins, HistogramStat, Kernel, RegressionBand, Summary},
     text::{TextAlignment, TextLayout},
     NumericFormat, Output, Plot, Text, Theme,
 };
+
+macro_rules! axis_units {
+    ($source:ident, $target:ident, $with:ident, $relation:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
+        impl<K: kind::Marker> PlotAdapter<'_, K> {
+            /// Declare the source unit of bare values. This preserves the original magnitudes.
+            pub fn $source(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+                self.plot = self.plot.$source(unit)?;
+                Ok(self)
+            }
+
+            /// Set the display target. With a fixed target, subsequent bare limits use that unit.
+            pub fn $target(
+                mut self,
+                unit: impl crate::units::IntoUnitTarget,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$target(unit)?;
+                Ok(self)
+            }
+
+            /// Convert to a fixed target through an explicit physical relation.
+            /// Setting or clearing the ordinary target removes the relation.
+            pub fn $with(
+                mut self,
+                target: impl crate::units::IntoUnit,
+                relation: crate::units::Equivalency,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$with(target, relation)?;
+                Ok(self)
+            }
+
+            /// Physical relation explicitly selected for this axis.
+            pub fn $relation(&self) -> Option<crate::units::Equivalency> {
+                self.plot.$relation()
+            }
+
+            /// Clear the axis declaration while retaining any source column unit.
+            pub fn $clear(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear()?;
+                Ok(self)
+            }
+
+            /// Clear the authored target and infer it from participating sources.
+            pub fn $clear_target(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear_target()?;
+                Ok(self)
+            }
+
+            /// Read the limits and the references captured when they were set.
+            pub fn $limits(&self) -> Option<[(f64, Option<&crate::units::Unit>); 2]> {
+                self.plot.$limits()
+            }
+
+            /// Read the source unit, including any column declaration.
+            pub fn $get(&self) -> Option<&crate::units::Unit> {
+                self.plot.$get()
+            }
+
+            /// Read the original source declaration without preparing the plot.
+            pub fn $declaration(&self) -> Option<&str> {
+                self.plot.$declaration()
+            }
+
+            /// Read the configured target, including an automatic selection policy.
+            pub fn $get_target(&self) -> Option<&crate::units::UnitTarget> {
+                self.plot.$get_target()
+            }
+        }
+    };
+}
+axis_units!(
+    x_unit,
+    x_target_unit,
+    x_target_unit_with,
+    get_x_equivalency,
+    get_x_unit,
+    get_x_unit_declaration,
+    get_x_target_unit,
+    clear_x_unit,
+    clear_x_target_unit,
+    get_x_physical_limits
+);
+axis_units!(
+    y_unit,
+    y_target_unit,
+    y_target_unit_with,
+    get_y_equivalency,
+    get_y_unit,
+    get_y_unit_declaration,
+    get_y_target_unit,
+    clear_y_unit,
+    clear_y_target_unit,
+    get_y_physical_limits
+);
 
 macro_rules! forward {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?) $(=> $bound:ident)?) => {
@@ -60,6 +156,8 @@ forward!(subtitle_alignment(alignment: TextAlignment));
 forward!(theme(theme: impl Into<Option<Theme>>));
 forward!(default_theme(theme: impl Into<Option<Theme>>));
 forward!(width(width: u32));
+forward!(height(height: u32));
+forward!(clear_size());
 forward!(max_width(maximum: u32));
 forward!(size(width: u32, height: u32));
 forward!(color_label(label: impl Into<Text>) => ContinuousColor);
@@ -90,6 +188,7 @@ impl<K: kind::TextAnnotation> PlotAdapter<'_, K> {
 forward!(text_annotation(annotation: PlotTextAnnotation) => TextAnnotation);
 forward!(x_category_labels(selection: CategoryLabelSelection) => CategoricalX);
 forward!(y_category_labels(selection: CategoryLabelSelection) => CategoricalY);
+forward!(native_scale(enabled:bool)=>NativeScale);
 forward!(category_order(order: impl Into<CategoryOrder>) => CategoryOrder);
 forward!(x_category_order(order: impl Into<CategoryOrder>) => HeatmapOptions);
 forward!(y_category_order(order: impl Into<CategoryOrder>) => HeatmapOptions);
@@ -98,6 +197,25 @@ forward!(y_window(window: lichtung_plot::coordinates::AxisWindow) => NumericY);
 forward!(x_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>) => NumericX);
 forward!(y_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>) => NumericY);
 impl<K: kind::NumericX> PlotAdapter<'_, K> {
+    /// Add an x difference in the current fixed target or unique source unit.
+    pub fn scale_bar(
+        mut self,
+        length: impl Into<lichtung_plot::coordinates::AxisBound>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_bar(length)?;
+        Ok(self)
+    }
+
+    /// Add a measured x difference with a corner, explicit unit or facet target.
+    pub fn scale_bar_with(
+        mut self,
+        length: impl Into<lichtung_plot::coordinates::AxisBound>,
+        options: crate::elements::ScaleBarOptions,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_bar_with(length, options)?;
+        Ok(self)
+    }
+
     /// Read the authored primary x-axis generation policy.
     #[must_use]
     pub fn get_x_tick_generation(&self) -> lichtung_plot::coordinates::AxisTickPolicy {
@@ -105,6 +223,9 @@ impl<K: kind::NumericX> PlotAdapter<'_, K> {
     }
 
     /// Forward native `x_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn x_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -132,6 +253,9 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     }
 
     /// Forward native `y_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn y_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -174,11 +298,10 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 
     /// Forward native `get_secondary_axis` lookup.
-    #[must_use]
     pub fn get_secondary_axis(
         &self,
         reference: &lichtung_plot::coordinates::AxisRef,
-    ) -> Option<&lichtung_plot::coordinates::SecondaryAxis> {
+    ) -> lichtung_plot::Result<&lichtung_plot::coordinates::SecondaryAxis> {
         self.plot.get_secondary_axis(reference)
     }
 
@@ -301,6 +424,77 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Train and label a numeric channel in the selected unit. The selector
+    /// and its original column metadata stay attached to the adapter.
+    pub fn scale_target_unit(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+        target: impl crate::units::IntoUnitTarget,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_target_unit(scale, target)?;
+        Ok(self)
+    }
+
+    /// Apply one physical relation to this channel only.
+    pub fn scale_target_unit_with(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_target_unit_with(scale, target, relation)?;
+        Ok(self)
+    }
+
+    /// Restore the channel's original representation.
+    pub fn clear_scale_target_unit(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_scale_target_unit(scale)?;
+        Ok(self)
+    }
+
+    /// Original column measurement.
+    pub fn get_scale_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<&crate::units::Unit>> {
+        self.plot.get_scale_unit(scale)
+    }
+
+    /// Unresolved display policy, including automatic selection.
+    pub fn get_scale_target_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<&crate::units::UnitTarget>> {
+        self.plot.get_scale_target_unit(scale)
+    }
+
+    /// Explicit relation used for a fixed scale target.
+    pub fn get_scale_equivalency(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<crate::units::Equivalency>> {
+        self.plot.get_scale_equivalency(scale)
+    }
+
+    /// Effective unit after automatic selection and sharing.
+    pub fn get_effective_scale_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<crate::units::Unit>> {
+        self.plot.get_effective_scale_unit(scale)
+    }
+
+    /// Exact physical bounds with the unit captured at configuration time.
+    pub fn get_scale_physical_domain(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<crate::scales::PhysicalDomain<'_>>> {
+        self.plot.get_scale_physical_domain(scale)
+    }
+
     /// Forward native `scale_group_with` configuration.
     pub fn scale_group_with(
         mut self,
@@ -371,6 +565,15 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     #[must_use]
     pub fn get_floating_axes(&self) -> &[lichtung_plot::coordinates::FloatingAxis] {
         self.plot.get_floating_axes()
+    }
+
+    /// Whether groups use the declared numeric or temporal positions.
+    #[must_use]
+    pub fn get_native_scale(&self) -> bool
+    where
+        K: kind::NativeScale,
+    {
+        self.plot.get_native_scale()
     }
 
     /// Forward native `get_x_scale` inspection.
@@ -544,6 +747,22 @@ impl PlotAdapter<'static, kind::Scatter> {
         Ok(Self::bound(plot, None, Some(count), None))
     }
 }
+impl<K: kind::Positioned> PlotAdapter<'_, K> {
+    /// Adjust displayed marks without changing the observations. Pass
+    /// `None` to restore the default placement.
+    #[must_use]
+    pub fn position(mut self, position: impl Into<crate::plots::Positions>) -> Self {
+        self.plot = self.plot.position(position);
+        self
+    }
+
+    /// Borrow the declared steps, or `None` for default placement.
+    #[must_use]
+    pub fn get_position(&self) -> Option<&crate::plots::Positions> {
+        self.plot.get_position()
+    }
+}
+
 impl PlotAdapter<'_, kind::Scatter> {
     /// Bind original strings or typed text in observation order, before filtering.
     pub fn labels_at(
@@ -598,8 +817,11 @@ impl PlotAdapter<'_, kind::Scatter> {
     }
 
     /// Forward native `point_color` configuration.
+    ///
+    /// Accepts [`lichtung_plot::scales::ColorChannel`], [`lichtung_plot::Color`],
+    /// `Vec<Color>`, [`lichtung_plot::NumericValues`], or [`lichtung_plot::CategoryValues`].
     #[must_use]
-    pub fn point_color(mut self, channel: lichtung_plot::scales::ColorChannel) -> Self {
+    pub fn point_color(mut self, channel: impl Into<lichtung_plot::scales::ColorChannel>) -> Self {
         self.plot = self.plot.point_color(channel);
         self
     }
@@ -729,10 +951,18 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     }
 }
 impl<K: kind::Guides> PlotAdapter<'_, K> {
+    /// Inspect single-element guides, including captured scale bar units.
+    pub fn get_guides(&self) -> impl Iterator<Item = &GuideSpec> {
+        self.plot.get_guides()
+    }
+
     /// Forward native `guide_line` configuration.
     pub fn guide_line(
         mut self,
-        anchor: (f64, f64),
+        anchor: (
+            impl Into<crate::coordinates::NumericCoordinate>,
+            impl Into<crate::coordinates::NumericCoordinate>,
+        ),
         definition: impl Into<crate::elements::InfiniteLineSpec>,
     ) -> crate::Result<Self> {
         self.plot = self.plot.guide_line(anchor, definition)?;
@@ -740,25 +970,46 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
     }
 
     /// Forward native `guide_x_band` configuration.
-    pub fn guide_x_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_x_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_x_band(lower, upper)?;
         Ok(self)
     }
 
     /// Forward native `guide_y_band` configuration.
-    pub fn guide_y_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_y_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_y_band(lower, upper)?;
         Ok(self)
     }
 }
 forward!(guide(guide: GuideSpec) => Guides);
-forward!(categorical_color_scale(scale: CategoricalColorScale) => CategoricalScale);
-forward!(continuous_color_scale(scale: ContinuousColorScale) => ContinuousColor);
+forward!(categorical_color_scale(scale: impl Into<CategoricalColorScale>) => CategoricalScale);
+impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
+    /// Select the domain policy while keeping the continuous mapping.
+    pub fn color_range(mut self, range: crate::scales::ColorRange) -> crate::Result<Self> {
+        self.plot = self.plot.color_range(range)?;
+        Ok(self)
+    }
+
+    /// Read the declared range policy without training a scale.
+    pub fn get_color_range(&self) -> crate::scales::ColorRange {
+        self.plot.get_color_range()
+    }
+}
+
+forward!(continuous_color_scale(scale: impl Into<ContinuousColorScale>) => ContinuousColor);
 forward!(color_by_sign() => SignedBars);
 forward!(zero_line() => ZeroLine);
 forward!(hide_point_outline() => PointOutline);
 forward!(show_markers(visible: bool) => Markers);
-forward!(series_key(key: LayerKey) => SeriesKey);
+forward!(series_key(key: impl Into<LayerKey>) => SeriesKey);
 
 impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
     /// Borrow the whole-series request before guide composition.
@@ -767,7 +1018,7 @@ impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
     }
 }
 
-forward!(legend(policy: LegendPolicy) => Legend);
+forward!(legend(policy: impl Into<LegendPolicy>) => Legend);
 forward!(legend_composition(composition: LegendComposition) => Legend);
 forward!(legend_content(content: LegendContent) => Legend);
 
@@ -808,21 +1059,630 @@ family_forward!(Heatmap, value_text_layout(layout: TextLayout));
 family_forward!(Heatmap, null_row_text_layout(layout: TextLayout));
 family_forward!(Bar, spacing(spacing: BarSpacing));
 family_forward!(HorizontalBar, spacing(spacing: BarSpacing));
-family_forward!(Histogram, bins(bins: HistogramBins));
+
+macro_rules! bar_extent_forwarding {
+    ($($kind:ident),+ $(,)?) => {$(
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Bind or declare the full entity width in its explicit unit.
+            pub fn bar_width(
+                mut self,
+                width: impl crate::binding::BarWidthInput,
+            ) -> std::result::Result<Self, crate::AdapterError> {
+                let width = crate::binding::BarWidthInput::bind_bar_width(
+                    width,
+                    self.source,
+                    self.bindings.source_ref.as_ref(),
+                    self.bindings.len,
+                    "bar_width",
+                )?;
+                self.plot = self.plot.bar_width(width);
+                Ok(self)
+            }
+
+            /// Restore the family/theme width rule.
+            #[must_use]
+            pub fn clear_bar_width(mut self) -> Self {
+                self.plot = self.plot.clear_bar_width();
+                self
+            }
+
+            /// Read the authored width declaration.
+            #[must_use]
+            pub fn get_bar_width(&self) -> Option<&MarkWidth> {
+                self.plot.get_bar_width()
+            }
+
+            /// Bind or declare the signed value-axis baseline.
+            pub fn baseline(
+                mut self,
+                baseline: impl crate::binding::BaselineInput,
+            ) -> std::result::Result<Self, crate::AdapterError> {
+                let baseline = crate::binding::BaselineInput::bind_baseline(
+                    baseline,
+                    self.source,
+                    self.bindings.source_ref.as_ref(),
+                    self.bindings.len,
+                    "baseline",
+                )?;
+                self.plot = self.plot.baseline(baseline);
+                Ok(self)
+            }
+
+            /// Restore the family default zero baseline where applicable.
+            #[must_use]
+            pub fn clear_baseline(mut self) -> Self {
+                self.plot = self.plot.clear_baseline();
+                self
+            }
+
+            /// Read the authored baseline declaration.
+            #[must_use]
+            pub fn get_baseline(&self) -> Option<&Baseline> {
+                self.plot.get_baseline()
+            }
+
+            /// Align the body around its category/series anchor.
+            #[must_use]
+            pub fn bar_align(mut self, align: BarAlign) -> Self {
+                self.plot = self.plot.bar_align(align);
+                self
+            }
+
+            /// Read the authored body alignment.
+            #[must_use]
+            pub fn get_bar_align(&self) -> BarAlign {
+                self.plot.get_bar_align()
+            }
+
+            /// Read the authored spacing policy.
+            #[must_use]
+            pub fn get_spacing(&self) -> &BarSpacing {
+                self.plot.get_spacing()
+            }
+        }
+    )+};
+}
+bar_extent_forwarding!(Bar, HorizontalBar, StackedBar, StackedHorizontalBar);
+impl PlotAdapter<'_, kind::Bar> {
+    /// Bind a net intra-group gap with its explicit unit.
+    pub fn spacing_gap(
+        mut self,
+        gap: impl crate::binding::GapInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let spacing = crate::binding::GapInput::bind_gap(
+            gap,
+            self.source,
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "bar_spacing",
+        )?;
+        self.plot = self.plot.spacing(spacing);
+        Ok(self)
+    }
+}
+impl PlotAdapter<'_, kind::HorizontalBar> {
+    /// Bind a net intra-group gap with its explicit unit.
+    pub fn spacing_gap(
+        mut self,
+        gap: impl crate::binding::GapInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let spacing = crate::binding::GapInput::bind_gap(
+            gap,
+            self.source,
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "bar_spacing",
+        )?;
+        self.plot = self.plot.spacing(spacing);
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::Bar> {
+    /// Select the summary statistic for raw-sample cells.
+    pub fn statistic(mut self, statistic: Summary) -> crate::Result<Self> {
+        self.plot = self.plot.statistic(statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured sample statistic without preparing the plot.
+    pub fn get_statistic(&self) -> Option<&Summary> {
+        self.plot.get_statistic()
+    }
+
+    /// Replace only the sample error policy.
+    pub fn error_bar(mut self, policy: impl Into<ErrorBar>) -> crate::Result<Self> {
+        self.plot = self.plot.error_bar(policy)?;
+        Ok(self)
+    }
+
+    /// Borrow the sample error policy without computing intervals.
+    pub fn get_error_bar(&self) -> Option<&ErrorBar> {
+        self.plot.get_error_bar()
+    }
+}
+
+impl PlotAdapter<'_, kind::HorizontalBar> {
+    /// Select the summary statistic for raw-sample cells.
+    pub fn statistic(mut self, statistic: Summary) -> crate::Result<Self> {
+        self.plot = self.plot.statistic(statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured sample statistic without preparing the plot.
+    pub fn get_statistic(&self) -> Option<&Summary> {
+        self.plot.get_statistic()
+    }
+
+    /// Replace only the sample error policy.
+    pub fn error_bar(mut self, policy: impl Into<ErrorBar>) -> crate::Result<Self> {
+        self.plot = self.plot.error_bar(policy)?;
+        Ok(self)
+    }
+
+    /// Borrow the sample error policy without computing intervals.
+    pub fn get_error_bar(&self) -> Option<&ErrorBar> {
+        self.plot.get_error_bar()
+    }
+}
+family_forward!(Histogram, bin_closure(closure: lichtung_plot::stats::BinClosure));
+family_forward!(Histogram, bin_space(space: lichtung_plot::stats::BinSpace));
+family_forward!(Histogram, bin_measure(measure: lichtung_plot::stats::BinMeasure));
+impl PlotAdapter<'_, kind::Histogram> {
+    /// Requested scientific coordinate for binning.
+    #[must_use]
+    pub fn get_bin_space(&self) -> lichtung_plot::stats::BinSpace {
+        self.plot.get_bin_space()
+    }
+
+    /// Width measure of rates, including widths supplied with geometry.
+    #[must_use]
+    pub fn get_bin_measure(&self) -> lichtung_plot::stats::BinMeasure {
+        self.plot.get_bin_measure()
+    }
+
+    /// Read the tie rule for interior boundaries.
+    #[must_use]
+    pub fn get_bin_closure(&self) -> lichtung_plot::stats::BinClosure {
+        self.plot.get_bin_closure()
+    }
+
+    /// Read the bin sharing policy.
+    #[must_use]
+    pub fn get_bin_scope(&self) -> &lichtung_plot::stats::DistributionScope {
+        self.plot.get_bin_scope()
+    }
+    /// Read the normalization policy.
+    #[must_use]
+    pub fn get_normalization(&self) -> &lichtung_plot::stats::DistributionNormalization {
+        self.plot.get_normalization()
+    }
+
+    /// Original height statistic, before accumulation.
+    #[must_use]
+    pub fn get_stat(&self) -> HistogramStat {
+        self.plot.get_stat()
+    }
+    /// Inclusive accumulation direction.
+    #[must_use]
+    pub fn get_cumulative(&self) -> lichtung_plot::stats::Cumulative {
+        self.plot.get_cumulative()
+    }
+    /// Borrow the declared bin-selection rule or explicit edges.
+    #[must_use]
+    pub fn get_bins(&self) -> &HistogramBins {
+        self.plot.get_bins()
+    }
+
+    /// Read the configured KDE overlay scaling rule.
+    #[must_use]
+    pub fn get_kde_overlay(&self) -> Option<lichtung_plot::plots::KdeOverlay> {
+        self.plot.get_kde_overlay()
+    }
+
+    /// Read the configured histogram bin rendering element.
+    #[must_use]
+    pub fn get_element(&self) -> lichtung_plot::plots::HistogramElement {
+        self.plot.get_element()
+    }
+}
+family_forward!(Histogram, bins(bins: impl Into<HistogramBins>));
 family_forward!(Histogram, stat(stat: HistogramStat));
 family_forward!(Histogram, composite(composite: HistogramComposite));
+family_forward!(Histogram, kde_overlay(overlay: lichtung_plot::plots::KdeOverlay));
+family_forward!(Histogram, clear_kde_overlay());
+family_forward!(Histogram, element(element: lichtung_plot::plots::HistogramElement));
+family_forward!(Histogram, cumulative(direction: lichtung_plot::stats::Cumulative));
+family_forward!(Density, support(lower: f64, upper: f64));
+family_forward!(Density, clear_support());
+family_forward!(Density, boundary(boundary: lichtung_plot::stats::DensityBoundary));
+family_forward!(Density, support_norm(norm: lichtung_plot::stats::SupportNorm));
+family_forward!(Density, cumulative(enabled: bool));
+family_forward!(Histogram, bin_scope(scope: lichtung_plot::stats::DistributionScope));
+family_forward!(Histogram, normalization(policy: lichtung_plot::stats::DistributionNormalization));
+family_forward!(Density, grid_scope(scope: lichtung_plot::stats::DistributionScope));
+family_forward!(Density, normalization(policy: lichtung_plot::stats::DistributionNormalization));
+family_forward!(Ecdf, normalization(policy: lichtung_plot::stats::DistributionNormalization));
+family_forward!(Ecdf, complementary(enabled: bool));
+family_forward!(Ecdf, tail(tail: lichtung_plot::stats::EcdfTail));
+family_forward!(Ecdf, stat(stat: lichtung_plot::stats::EcdfStat));
 family_forward!(Qq, reference_line(line: QqLine));
+impl PlotAdapter<'_, kind::Stairs> {
+    /// Bind or declare the signed value-axis baseline (scalar or `n`-length vector).
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source,
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Remove the baseline, returning to an open contour.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Enable or disable filling the stepped interval region.
+    #[must_use]
+    pub fn fill(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.fill(enabled);
+        self
+    }
+
+    /// Read whether filling is enabled.
+    #[must_use]
+    pub fn get_fill(&self) -> bool {
+        self.plot.get_fill()
+    }
+
+    /// Explicitly close an open-baseline filled stairs polygon with the endpoint chord.
+    #[must_use]
+    pub fn close_chord(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.close_chord(enabled);
+        self
+    }
+
+    /// Read whether explicit endpoint chord closure is enabled.
+    #[must_use]
+    pub fn get_close_chord(&self) -> bool {
+        self.plot.get_close_chord()
+    }
+
+    /// Swap display orientation between vertical (default) and horizontal.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
 family_forward!(Regression, band(band: RegressionBand));
+impl PlotAdapter<'_, kind::Line> {
+    /// Set the shared dual-axis geometry template between adjacent sorted observations.
+    pub fn connection(mut self, template: ConnectionTemplate) -> crate::Result<Self> {
+        self.plot = self.plot.connection(template)?;
+        Ok(self)
+    }
+
+    /// Borrow the declared line connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&ConnectionTemplate> {
+        self.plot.get_connection()
+    }
+}
+
+impl PlotAdapter<'_, kind::LinePath> {
+    /// Set the shared dual-axis geometry template between adjacent source-order points.
+    pub fn connection(mut self, template: ConnectionTemplate) -> crate::Result<Self> {
+        self.plot = self.plot.connection(template)?;
+        Ok(self)
+    }
+
+    /// Borrow the declared line path connection template.
+    #[must_use]
+    pub fn get_connection(&self) -> Option<&ConnectionTemplate> {
+        self.plot.get_connection()
+    }
+}
 family_forward!(LinePath, style(style: LinePathStyle));
+family_forward!(Step, step_where(where_: lichtung_plot::plots::StepWhere));
+impl PlotAdapter<'_, kind::Step> {
+    /// Read the configured step transition rule.
+    #[must_use]
+    pub fn get_step_where(&self) -> lichtung_plot::plots::StepWhere {
+        self.plot.get_step_where()
+    }
+}
 family_forward!(Raincloud, hue_label(label: impl Into<Text>));
 family_forward!(Raincloud, clear_hue_label_style());
 family_forward!(Raincloud, clear_hue_label_layout());
 family_forward!(Coefficient, reference_line(value: f64));
 family_forward!(Interaction, connectors(visible: bool));
 family_forward!(Interaction, styles(styles: impl IntoIterator<Item = InteractionStyle>));
+family_forward!(Waterfall, base(value: f64));
+family_forward!(Waterfall, connectors(visible: bool));
+family_forward!(Waterfall, terminal_total(visible: bool));
+family_forward!(Waterfall, direction_cues(visible: bool));
 family_forward!(Waterfall, total_format(format: impl Into<Option<NumericFormat>>));
 family_forward!(Waterfall, total_labels(labels: WaterfallLabels));
 family_forward!(Waterfall, total_text_layout(layout: TextLayout));
+impl PlotAdapter<'_, kind::Waterfall> {
+    /// Whether connector lines are shown.
+    #[must_use]
+    pub fn get_connectors(&self) -> bool {
+        self.plot.get_connectors()
+    }
+    /// Whether extra terminal total annotations and reference lines are shown.
+    #[must_use]
+    pub fn get_terminal_total(&self) -> bool {
+        self.plot.get_terminal_total()
+    }
+    /// Whether explicit direction cues are shown.
+    #[must_use]
+    pub fn get_direction_cues(&self) -> bool {
+        self.plot.get_direction_cues()
+    }
+}
+impl PlotAdapter<'_, kind::Density> {
+    /// Read the grid sharing policy.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> &lichtung_plot::stats::DistributionScope {
+        self.plot.get_grid_scope()
+    }
+    /// Read the population used to normalize each group.
+    #[must_use]
+    pub fn get_normalization(&self) -> &lichtung_plot::stats::DistributionNormalization {
+        self.plot.get_normalization()
+    }
+    /// Read the explicit evaluation interval, if any.
+    #[must_use]
+    pub fn get_support(&self) -> Option<(f64, f64)> {
+        self.plot.get_support()
+    }
+
+    /// Read the boundary policy.
+    #[must_use]
+    pub fn get_boundary(&self) -> lichtung_plot::stats::DensityBoundary {
+        self.plot.get_boundary()
+    }
+
+    /// Read the probability mass convention.
+    #[must_use]
+    pub fn get_support_norm(&self) -> lichtung_plot::stats::SupportNorm {
+        self.plot.get_support_norm()
+    }
+
+    /// Whether to draw the cumulative probability.
+    #[must_use]
+    pub fn get_cumulative(&self) -> bool {
+        self.plot.get_cumulative()
+    }
+}
+
+impl PlotAdapter<'_, kind::Ecdf> {
+    /// Read the configured empirical tail direction.
+    #[must_use]
+    pub fn get_tail(&self) -> lichtung_plot::stats::EcdfTail {
+        self.plot.get_tail()
+    }
+    /// Whether the tail is the strict complementary `X > x`.
+    #[must_use]
+    pub fn get_complementary(&self) -> bool {
+        self.plot.get_complementary()
+    }
+    /// Read the configured vertical statistic.
+    #[must_use]
+    pub fn get_stat(&self) -> lichtung_plot::stats::EcdfStat {
+        self.plot.get_stat()
+    }
+    /// Read the population used to normalize the statistic.
+    #[must_use]
+    pub fn get_normalization(&self) -> &lichtung_plot::stats::DistributionNormalization {
+        self.plot.get_normalization()
+    }
+}
+
+impl PlotAdapter<'_, kind::Stem> {
+    /// Bind or declare the signed value-axis baseline.
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source,
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Restore the default zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Select the stem endpoint head marker.
+    #[must_use]
+    pub fn head(mut self, head: lichtung_plot::plots::StemHead) -> Self {
+        self.plot = self.plot.head(head);
+        self
+    }
+
+    /// Read the authored stem head policy.
+    #[must_use]
+    pub fn get_head(&self) -> lichtung_plot::plots::StemHead {
+        self.plot.get_head()
+    }
+
+    /// Select the stem orientation (`Vertical` or `Horizontal`).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored stem orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
+impl PlotAdapter<'_, kind::SummaryLine> {
+    /// Select the per-position summary statistic.
+    pub fn statistic(mut self, statistic: lichtung_plot::stats::Summary) -> BindingResult<Self> {
+        self.plot = self.plot.statistic(statistic)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured summary statistic.
+    #[must_use]
+    pub fn get_statistic(&self) -> &lichtung_plot::stats::Summary {
+        self.plot.get_statistic()
+    }
+
+    /// Select the single- or multi-level interval policy.
+    pub fn interval(
+        mut self,
+        interval: lichtung_plot::stats::DisplayInterval,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.interval(interval)?;
+        Ok(self)
+    }
+
+    /// Borrow the configured interval policy.
+    #[must_use]
+    pub fn get_interval(&self) -> &lichtung_plot::stats::DisplayInterval {
+        self.plot.get_interval()
+    }
+
+    /// Omit rows with null numeric inputs.
+    #[must_use]
+    pub fn omit_null(mut self, omit: bool) -> Self {
+        self.plot = self.plot.omit_null(omit);
+        self
+    }
+
+    /// Whether rows with null numeric inputs are omitted.
+    #[must_use]
+    pub fn get_omit_null(&self) -> bool {
+        self.plot.get_omit_null()
+    }
+
+    /// Declare a custom estimator's output unit.
+    pub fn output_unit(mut self, unit: impl lichtung_plot::units::IntoUnit) -> BindingResult<Self> {
+        self.plot = self.plot.output_unit(unit)?;
+        Ok(self)
+    }
+
+    /// Clear a previously declared custom estimator output unit.
+    #[must_use]
+    pub fn clear_output_unit(mut self) -> Self {
+        self.plot = self.plot.clear_output_unit();
+        self
+    }
+
+    /// Borrow the declared custom estimator output unit, if any.
+    #[must_use]
+    pub fn get_output_unit(&self) -> Option<&lichtung_plot::units::Unit> {
+        self.plot.get_output_unit()
+    }
+
+    /// Bind independent sampling-unit keys for clustered bootstrap resampling.
+    pub fn sampling_units(mut self, units: impl CategoryInput) -> BindingResult<Self> {
+        let units = self
+            .capture()
+            .bind(units, 1, |u, s| u.bind_category(s, "sampling_units"))?;
+        self.plot = self.plot.sampling_units(units)?;
+        Ok(self)
+    }
+
+    /// Remove independent sampling-unit keys.
+    #[must_use]
+    pub fn clear_sampling_units(mut self) -> Self {
+        self.plot = self.plot.clear_sampling_units();
+        self
+    }
+
+    /// Borrow the bound independent sampling-unit keys, if any.
+    #[must_use]
+    pub fn get_sampling_units(&self) -> Option<&lichtung_plot::CategoryValues> {
+        self.plot.get_sampling_units()
+    }
+}
+
+impl<K: kind::KernelDensity> PlotAdapter<'_, K> {
+    /// Select a width rule or an absolute bandwidth in the sample unit.
+    #[must_use]
+    pub fn bandwidth(mut self, bandwidth: Bandwidth) -> Self {
+        self.plot = self.plot.bandwidth(bandwidth);
+        self
+    }
+
+    /// Scale the selected bandwidth.
+    #[must_use]
+    pub fn adjust(mut self, adjust: f64) -> Self {
+        self.plot = self.plot.adjust(adjust);
+        self
+    }
+
+    /// Select the kernel for each native sample density.
+    #[must_use]
+    pub fn kernel(mut self, kernel: impl Into<Kernel>) -> Self {
+        self.plot = self.plot.kernel(kernel);
+        self
+    }
+
+    /// Read the configured density kernel.
+    #[must_use]
+    pub fn get_kernel(&self) -> &Kernel {
+        self.plot.get_kernel()
+    }
+
+    /// Read the configured density bandwidth policy.
+    #[must_use]
+    pub fn get_bandwidth(&self) -> &Bandwidth {
+        self.plot.get_bandwidth()
+    }
+
+    /// Read the configured density bandwidth adjustment factor.
+    #[must_use]
+    pub fn get_adjust(&self) -> f64 {
+        self.plot.get_adjust()
+    }
+}
+
 macro_rules! matrix_family_forward {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?)) => {
         impl<K: kind::MatrixFamily> PlotAdapter<'_, K> {
@@ -925,6 +1785,12 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     #[must_use]
     pub fn get_labels(&self) -> &crate::formatting::Labels {
         self.plot.get_labels()
+    }
+
+    /// Inspect the authored standalone page request.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.plot.get_size()
     }
 
     /// Request an exact physical size, retaining the native source lookup.
@@ -1475,8 +2341,11 @@ macro_rules! stat_result {
         }
     };
 }
+stat_result!(Drawing, crate::stats::StatResult);
 stat_result!(Histogram, crate::plots::HistogramResult);
 stat_result!(Density, crate::plots::DensityResult);
+stat_result!(Ecdf, crate::plots::EcdfResult);
+stat_result!(SummaryLine, lichtung_plot::stats::StatResult);
 stat_result!(Qq, crate::plots::ProbabilityPlotResult);
 stat_result!(Regression, crate::stats::FitResult);
 stat_result!(Bar, crate::stats::StatResult);
@@ -1487,39 +2356,213 @@ stat_result!(Interaction, crate::stats::StatResult);
 stat_result!(Waterfall, crate::stats::StatResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Violin, crate::plots::DensityProfiles);
+
+impl PlotAdapter<'_, kind::Violin> {
+    /// Select whether violins are painted mirrored, on one center-spined half, or split across series.
+    #[must_use]
+    pub fn side(mut self, side: crate::plots::ViolinSide) -> Self {
+        self.plot = self.plot.side(side);
+        self
+    }
+    /// Inspect the declared violin side mode.
+    #[must_use]
+    pub fn get_side(&self) -> &crate::plots::ViolinSide {
+        self.plot.get_side()
+    }
+    /// Select the inner summary or observation representation drawn inside each violin.
+    #[must_use]
+    pub fn inner(mut self, inner: crate::plots::ViolinInner) -> Self {
+        self.plot = self.plot.inner(inner);
+        self
+    }
+    /// Inspect the declared inner representation.
+    #[must_use]
+    pub fn get_inner(&self) -> crate::plots::ViolinInner {
+        self.plot.get_inner()
+    }
+    /// Select how profile widths are scaled (`width`, `area`, or `count`).
+    #[must_use]
+    pub fn normalization(mut self, normalization: crate::plots::ViolinNormalization) -> Self {
+        self.plot = self.plot.normalization(normalization);
+        self
+    }
+    /// Inspect the declared profile width normalization rule.
+    #[must_use]
+    pub fn get_normalization(&self) -> crate::plots::ViolinNormalization {
+        self.plot.get_normalization()
+    }
+    /// Select the comparison scope for `area` and `count` normalization.
+    #[must_use]
+    pub fn profile_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.plot = self.plot.profile_scope(scope);
+        self
+    }
+    /// Inspect the declared profile comparison scope.
+    #[must_use]
+    pub fn get_profile_scope(&self) -> &crate::stats::DistributionScope {
+        self.plot.get_profile_scope()
+    }
+    /// Select the KDE evaluation grid scope for sampled violins.
+    #[must_use]
+    pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.plot = self.plot.grid_scope(scope);
+        self
+    }
+    /// Inspect the declared KDE evaluation grid scope.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> &crate::stats::DistributionScope {
+        self.plot.get_grid_scope()
+    }
+    /// Set the fractional gap inside each allocated subslot in `[0, 1)`.
+    pub fn gap(mut self, gap: f64) -> crate::Result<Self> {
+        self.plot = self.plot.gap(gap)?;
+        Ok(self)
+    }
+    /// Inspect the declared fractional subslot gap.
+    #[must_use]
+    pub fn get_gap(&self) -> f64 {
+        self.plot.get_gap()
+    }
+    /// Select vertical or horizontal violin orientation.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+    /// Inspect the declared violin orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+    /// Set an explicit full series order used for slot allocation and split alternation.
+    pub fn series_order(
+        mut self,
+        order: impl IntoIterator<Item = impl Into<String>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.series_order(order)?;
+        Ok(self)
+    }
+    /// Clear an explicit series order.
+    #[must_use]
+    pub fn clear_series_order(mut self) -> Self {
+        self.plot = self.plot.clear_series_order();
+        self
+    }
+    /// Inspect the explicit series order, if any.
+    #[must_use]
+    pub fn get_series_order(&self) -> Option<&[String]> {
+        self.plot.get_series_order()
+    }
+    /// Toggle independent mean cues per violin.
+    #[must_use]
+    pub fn show_means(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_means(enabled);
+        self
+    }
+    /// Inspect whether independent mean cues are enabled.
+    #[must_use]
+    pub fn get_show_means(&self) -> bool {
+        self.plot.get_show_means()
+    }
+    /// Toggle independent extrema cues per violin.
+    #[must_use]
+    pub fn show_extrema(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_extrema(enabled);
+        self
+    }
+    /// Inspect whether independent extrema cues are enabled.
+    #[must_use]
+    pub fn get_show_extrema(&self) -> bool {
+        self.plot.get_show_extrema()
+    }
+    /// Toggle independent median cues per violin.
+    #[must_use]
+    pub fn show_medians(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_medians(enabled);
+        self
+    }
+    /// Inspect whether independent median cues are enabled.
+    #[must_use]
+    pub fn get_show_medians(&self) -> bool {
+        self.plot.get_show_medians()
+    }
+    /// Set arbitrary quantile probabilities in `[0, 1]` to draw across each violin profile.
+    pub fn quantiles(
+        mut self,
+        probabilities: impl IntoIterator<Item = f64>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.quantiles(probabilities)?;
+        Ok(self)
+    }
+    /// Inspect the declared quantile probabilities.
+    #[must_use]
+    pub fn get_quantiles(&self) -> &[f64] {
+        self.plot.get_quantiles()
+    }
+    /// Borrow the caller-supplied density profiles when constructed via curves.
+    #[must_use]
+    pub fn get_profiles(&self) -> Option<&crate::plots::DensityProfiles> {
+        self.plot.get_profiles()
+    }
+}
 stat_result!(Raincloud, crate::plots::RaincloudGeometry);
 stat_result!(PointInterval, crate::stats::StatResult);
 stat_result!(Forest, crate::stats::StatResult);
 stat_result!(Coefficient, crate::stats::StatResult);
 
-macro_rules! density_group_result {
-    ($kind:ident) => {
+macro_rules! distribution_group_result {
+    ($kind:ident, $result:ident) => {
         impl PlotAdapter<'_, kind::$kind> {
-            /// Prepare the actual selected original group of a density panel.
+            /// Prepare the actual selected original group of a distribution panel.
             pub fn stat_result_group(
                 &self,
                 panel: &crate::layout::PanelPath,
                 group: &crate::data::GroupKey,
-            ) -> crate::Result<crate::plots::DensityResult> {
+            ) -> crate::Result<crate::plots::$result> {
                 self.plot.stat_result_group(panel, group)
             }
 
-            /// Prepare an original density group with per-call resource options.
+            /// Prepare an original group with per-call resource options.
             pub fn stat_result_group_with_operation(
                 &self,
                 panel: &crate::layout::PanelPath,
                 group: &crate::data::GroupKey,
                 options: &crate::operation::OperationOptions,
-            ) -> crate::Result<crate::plots::DensityResult> {
+            ) -> crate::Result<crate::plots::$result> {
                 self.plot
                     .stat_result_group_with_operation(panel, group, options)
             }
         }
     };
 }
-density_group_result!(Density);
-density_group_result!(Marginal);
-density_group_result!(Matrix);
+distribution_group_result!(Density, DensityResult);
+distribution_group_result!(Marginal, DensityResult);
+distribution_group_result!(Matrix, DensityResult);
+distribution_group_result!(MappedMatrix, DensityResult);
+distribution_group_result!(MappedMarginal, DensityResult);
+distribution_group_result!(Histogram, HistogramResult);
+distribution_group_result!(Ecdf, EcdfResult);
+impl PlotAdapter<'_, kind::SummaryLine> {
+    /// Compute the summary result for one actual group in the selected panel.
+    pub fn stat_result_group(
+        &self,
+        panel: &lichtung_plot::layout::PanelPath,
+        group: &lichtung_plot::data::GroupKey,
+    ) -> lichtung_plot::Result<lichtung_plot::stats::StatResult> {
+        self.plot.stat_result_group(panel, group)
+    }
+
+    /// Compute one group's summary result with explicit operation options.
+    pub fn stat_result_group_with_operation(
+        &self,
+        panel: &lichtung_plot::layout::PanelPath,
+        group: &lichtung_plot::data::GroupKey,
+        options: &lichtung_plot::operation::OperationOptions,
+    ) -> lichtung_plot::Result<lichtung_plot::stats::StatResult> {
+        self.plot
+            .stat_result_group_with_operation(panel, group, options)
+    }
+}
 
 macro_rules! regional_density_result {
     ($kind:ident) => {
@@ -1545,6 +2588,8 @@ macro_rules! regional_density_result {
 }
 regional_density_result!(Marginal);
 regional_density_result!(Matrix);
+regional_density_result!(MappedMatrix);
+regional_density_result!(MappedMarginal);
 
 impl PlotAdapter<'_, kind::Matrix> {
     /// Remove cells whose zero-based column exceeds their row, or restore them.
@@ -1556,6 +2601,89 @@ impl PlotAdapter<'_, kind::Matrix> {
 }
 
 impl<K: kind::MatrixFamily> PlotAdapter<'_, K> {
+    /// Declare the original measurement of a variable on both Matrix axes.
+    pub fn matrix_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        unit: impl crate::units::IntoUnit,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.matrix_unit(variable, unit)?;
+        Ok(self)
+    }
+
+    /// Set the display policy on both axes of this original variable.
+    pub fn matrix_target_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        target: impl crate::units::IntoUnitTarget,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.matrix_target_unit(variable, target)?;
+        Ok(self)
+    }
+
+    /// Use an explicit physical relation for a fixed display target.
+    pub fn matrix_target_unit_with(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.plot = self
+            .plot
+            .matrix_target_unit_with(variable, target, relation)?;
+        Ok(self)
+    }
+
+    /// Read the resolved source, including the column's original metadata.
+    pub fn get_matrix_unit(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&crate::units::Unit>> {
+        self.plot.get_matrix_unit(variable)
+    }
+
+    /// Original spelling of the resolved source.
+    pub fn get_matrix_unit_declaration(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&str>> {
+        self.plot.get_matrix_unit_declaration(variable)
+    }
+
+    /// Display policy before training.
+    pub fn get_matrix_target_unit(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&crate::units::UnitTarget>> {
+        self.plot.get_matrix_target_unit(variable)
+    }
+
+    /// Physical relation selected for this original variable.
+    pub fn get_matrix_equivalency(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<crate::units::Equivalency>> {
+        self.plot.get_matrix_equivalency(variable)
+    }
+
+    /// Remove the variable declaration, preserving any column metadata.
+    pub fn clear_matrix_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_matrix_unit(variable)?;
+        Ok(self)
+    }
+
+    /// Clear this variable's target and explicit physical relation.
+    pub fn clear_matrix_target_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_matrix_target_unit(variable)?;
+        Ok(self)
+    }
+
     /// Forward the original variable's numeric tick format to both Matrix axes.
     pub fn matrix_tick_format(
         mut self,
@@ -1956,5 +3084,28 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         options: &crate::operation::OperationOptions,
     ) -> crate::Result<crate::elements::PickFrame> {
         self.plot.render_for_picking_with_operation(options)
+    }
+}
+
+stat_result!(Stackplot, crate::plots::StackplotResult);
+family_forward!(Stackplot,alignment(mode:crate::plots::StackAlignment));
+impl PlotAdapter<'_, kind::Stackplot> {
+    /// Read the declared stack alignment.
+    pub fn get_alignment(&self) -> crate::plots::StackAlignment {
+        self.plot.get_alignment()
+    }
+}
+family_forward!(Stackplot,normalization(mode:crate::plots::StackNorm));
+impl PlotAdapter<'_, kind::Stackplot> {
+    /// Read the declared stack normalization.
+    pub fn get_normalization(&self) -> crate::plots::StackNorm {
+        self.plot.get_normalization()
+    }
+}
+family_forward!(Stackplot,baseline(mode:crate::plots::StackBaseline));
+impl PlotAdapter<'_, kind::Stackplot> {
+    /// Read the declared stack baseline.
+    pub fn get_baseline(&self) -> crate::plots::StackBaseline {
+        self.plot.get_baseline()
     }
 }

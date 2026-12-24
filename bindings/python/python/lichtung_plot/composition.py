@@ -17,9 +17,29 @@ from .layout import (
 )
 from .operation import CancelToken as _CancelToken
 
+AnchorName: _TypeAlias = _Literal[
+    "top_left",
+    "top",
+    "top_center",
+    "top_right",
+    "left",
+    "center_left",
+    "center",
+    "right",
+    "center_right",
+    "bottom_left",
+    "bottom",
+    "bottom_center",
+    "bottom_right",
+]
 ObjectFit: _TypeAlias = _Literal["contain", "cover", "fill", "none", "scale-down"]
 ImageRendering: _TypeAlias = _Literal["auto", "crisp-edges"]
-PositionInput: _TypeAlias = str | ObjectPosition | tuple[_PositionComponent | float, _PositionComponent | float]
+PositionInput: _TypeAlias = (
+    AnchorName
+    | str
+    | ObjectPosition
+    | tuple[_PositionComponent | float, _PositionComponent | float]
+)
 
 if _TYPE_CHECKING:
     from ._native import Cell as _Cell, Element as _Element, Layer as _Layer, Text as _Text, TextPanel as _TextPanel
@@ -52,7 +72,7 @@ if _TYPE_CHECKING:
 _Slot: _TypeAlias = tuple[int, int] | _RectRef
 _Box: _TypeAlias = _Rect | _RectRef | _BoxTarget | tuple[float, float, float, float]
 _Point: _TypeAlias = _PlacePoint | tuple[float, float]
-_AnchorInput: _TypeAlias = _Anchor | str
+_AnchorInput: _TypeAlias = _Anchor | AnchorName
 _ProjectionFrom: _TypeAlias = _PanelPath | tuple[_Output, _PanelPath]
 
 
@@ -76,7 +96,17 @@ def compose(
     expand_canvas: bool = False,
     cancel: _CancelToken | None = None,
 ) -> Composite:
-    """Freeze ordered placements in the first base's CSS-pixel coordinate frame."""
+    """Freeze ordered placements in the first base's CSS-pixel coordinate frame.
+
+    ``anchor`` accepts an ``Anchor`` or one of the 13 anchor names:
+    ``"top_left"``, ``"top"``, ``"top_center"``, ``"top_right"``, ``"left"``,
+    ``"center_left"``, ``"center"``, ``"right"``, ``"center_right"``,
+    ``"bottom_left"``, ``"bottom"``, ``"bottom_center"``, ``"bottom_right"``.
+    ``position`` accepts an ``ObjectPosition``, a ``(x, y)`` pair of
+    ``PositionComponent | float`` (bare numbers are CSS pixels), an anchor
+    keyword string (e.g. ``"center"``, ``"top_left"``, ``"top left"``), or CSS
+    percentage/px coordinates (e.g. ``"25% 75%"``, ``"10px 20px"``).
+    """
     single_options = (slot, box, at, fit, position, anchor, width, height,
                       boundary, projection_from, x_axis, y_axis, image_rendering)
     items: _Sequence[Placement]
@@ -102,6 +132,7 @@ def compose(
 
 
 __all__ = [
+    "AnchorName",
     "ImageAsset",
     "ImageFontSubstitution",
     "ObjectPosition",

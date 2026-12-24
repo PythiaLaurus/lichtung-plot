@@ -9,7 +9,7 @@ use crate::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FeedbackKind {
     AxisGutter,
-    AxisHorizontalEnvelope,
+    AxisEnvelope,
     SharedAlignment,
     LinkedFrame,
     SharedTickSpan(usize),
@@ -98,8 +98,10 @@ struct PointGlyphState {
 #[derive(Debug, PartialEq, Eq)]
 struct FillGlyphState {
     color: crate::theme::Color,
+    hatch: Option<crate::style::HatchPaint>,
     stroke: crate::theme::Color,
     stroke_width: u64,
+    stroke_inside: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -557,8 +559,10 @@ impl FeedbackRound {
                 crate::render::backend::validate_fill_style(style)?;
                 Ok::<_, Error>(FillGlyphState {
                     color: style.color,
+                    hatch: style.hatch.clone(),
                     stroke: style.stroke,
                     stroke_width: number(f64::from(style.stroke_width))?,
+                    stroke_inside: style.stroke_inside,
                 })
             })
             .transpose()?;
@@ -778,7 +782,7 @@ impl FeedbackRound {
 
     fn axis_allocation(entries: &[FeedbackEntry], target: &ComponentAddress) -> [i64; 4] {
         let measured = Self::read_insets(entries, target, FeedbackKind::AxisGutter);
-        let envelope = Self::read_insets(entries, target, FeedbackKind::AxisHorizontalEnvelope);
+        let envelope = Self::read_insets(entries, target, FeedbackKind::AxisEnvelope);
         std::array::from_fn(|side| measured[side].max(envelope[side]))
     }
 
@@ -807,8 +811,40 @@ impl FeedbackRound {
         Self::axis_allocation(&self.state.next, target).map(|value| value as f64 / 1024.0)
     }
 
-    /// A generated time axis may change its endpoint ink when a smaller
-    /// span selects a coarser lattice (including fewer fractional digits).
+    fn request_axis_gutters_with_envelope(
+        &mut self,
+        source: &ComponentAddress,
+        target: &ComponentAddress,
+        values: [f64; 4],
+        automatic_height: bool,
+        mut envelope: [f64; 4],
+    ) -> Result<Option<FeedbackRequestId>, Error> {
+        let had_gutter = self
+            .consumed_value(target, FeedbackKind::AxisGutter)
+            .is_some();
+        let measured = self.request_insets(source, target, FeedbackKind::AxisGutter, values)?;
+        if automatic_height {
+            envelope[0] = envelope[0].max(values[0]);
+            envelope[1] = envelope[1].max(values[1]);
+        }
+        // Round 1 measures against an un-guttered frame and may contract once
+        // on Round 2. Once an owner has consumed a real measured gutter and its
+        // gutter changes again, retain all four measured bands in `AxisEnvelope`
+        // so cross-axis wrapping/tick-density coupling and outside-guide edge
+        // transitions converge monotonically without contracting into a cycle.
+        if had_gutter && measured.is_some() {
+            for (bound, value) in envelope.iter_mut().zip(values) {
+                *bound = bound.max(value);
+            }
+        }
+        if envelope.iter().all(|&extent| extent == 0.0) {
+            return Ok(measured);
+        }
+        let envelope = self.request_insets(source, target, FeedbackKind::AxisEnvelope, envelope)?;
+        Ok(measured.or(envelope))
+    }
+
+    /// A different span can select a different numeric or time lattice.
     /// Retain only the exposed sides of that measured band. The actual axis
     /// gutter is still replaced, and the next locator gets the allocated span.
     pub(crate) fn request_panel_gutters(
@@ -818,17 +854,26 @@ impl FeedbackRound {
         automatic_height: bool,
         axes: Option<&crate::layout::AxisSystemPlan>,
     ) -> Result<Option<FeedbackRequestId>, Error> {
-        let measured = self.request_axis_gutters(target, target, values, automatic_height)?;
-        if automatic_height {
-            return Ok(measured);
-        }
-        let band = axes.map_or([0.0; 4], |axes| axes.temporal_endpoint_band(values));
-        if band.iter().all(|&extent| extent == 0.0) {
-            return Ok(measured);
-        }
-        let envelope =
-            self.request_insets(target, target, FeedbackKind::AxisHorizontalEnvelope, band)?;
-        Ok(measured.or(envelope))
+        let band = axes.map_or([0.0; 4], |axes| axes.endpoint_band(values));
+        self.request_axis_gutters_with_envelope(target, target, values, automatic_height, band)
+    }
+
+    /// Independent axis panels own their parallel endpoint overhangs just like
+    /// coordinate plot frames; retain those exposed sides in `AxisEnvelope`.
+    pub(crate) fn request_axis_panel_gutters(
+        &mut self,
+        target: &ComponentAddress,
+        values: [f64; 4],
+        automatic_height: bool,
+        axis: &crate::layout::panel::AxisPanelPlan,
+    ) -> Result<Option<FeedbackRequestId>, Error> {
+        self.request_axis_gutters_with_envelope(
+            target,
+            target,
+            values,
+            automatic_height,
+            axis.endpoint_band(values),
+        )
     }
 
     /// Publish the current measured gutter separately from the horizontal band
@@ -843,18 +888,7 @@ impl FeedbackRound {
         values: [f64; 4],
         automatic_height: bool,
     ) -> Result<Option<FeedbackRequestId>, Error> {
-        let measured = self.request_insets(source, target, FeedbackKind::AxisGutter, values)?;
-        if automatic_height {
-            let envelope = self.request_insets(
-                source,
-                target,
-                FeedbackKind::AxisHorizontalEnvelope,
-                [values[0], values[1], 0.0, 0.0],
-            )?;
-            Ok(measured.or(envelope))
-        } else {
-            Ok(measured)
-        }
+        self.request_axis_gutters_with_envelope(source, target, values, automatic_height, [0.0; 4])
     }
 
     pub(crate) fn request_insets(
@@ -867,7 +901,7 @@ impl FeedbackRound {
         if !matches!(
             kind,
             FeedbackKind::AxisGutter
-                | FeedbackKind::AxisHorizontalEnvelope
+                | FeedbackKind::AxisEnvelope
                 | FeedbackKind::SharedAlignment
                 | FeedbackKind::OwnedInk
                 | FeedbackKind::LinkedFrame
@@ -889,9 +923,7 @@ impl FeedbackRound {
         }
         if matches!(
             kind,
-            FeedbackKind::SharedAlignment
-                | FeedbackKind::OwnedInk
-                | FeedbackKind::AxisHorizontalEnvelope
+            FeedbackKind::SharedAlignment | FeedbackKind::OwnedInk | FeedbackKind::AxisEnvelope
         ) {
             if let Some(index) = find_index(&self.state.next, |entry| {
                 entry.target == *target && entry.kind == kind

@@ -259,6 +259,7 @@ fn finish_continuous(
         values,
         AlphaMembers::Numeric(source.clone()),
         AlphaDeclaration {
+            reference: None,
             mapping: rule(table)?,
             examples: samples,
             labels: examples.labels,
@@ -430,6 +431,7 @@ impl AlphaValues {
             values,
             AlphaMembers::Categorical(original, members),
             AlphaDeclaration {
+                reference: None,
                 mapping: AlphaMapping::Categorical(entries),
                 examples: Vec::new(),
                 labels: Vec::new(),
@@ -492,6 +494,7 @@ pub(super) fn threshold(
         values,
         AlphaMembers::Threshold(source.clone(), members),
         AlphaDeclaration {
+            reference: None,
             mapping: AlphaMapping::Threshold { boundaries, alphas },
             examples: Vec::new(),
             labels,

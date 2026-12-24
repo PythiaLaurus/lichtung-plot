@@ -98,8 +98,6 @@ pub(super) struct LabelCell {
     pub(super) center: f64,
     pub(super) start: f64,
     pub(super) end: f64,
-    /// Preferred bounds for endpoints. Neighbor limits remain hard.
-    pub(super) inward: Option<(f64, f64)>,
 }
 
 pub(super) fn allows_overlap(appearance: crate::text::TextAppearance<'_>) -> bool {
@@ -117,7 +115,6 @@ pub(crate) struct TickConstraint {
     side: AxisSide,
     start: i64,
     end: i64,
-    inward: Option<(i64, i64)>,
 }
 
 impl TickConstraint {
@@ -126,9 +123,6 @@ impl TickConstraint {
             center: 0.,
             start: self.start as f64 / 1024.,
             end: self.end as f64 / 1024.,
-            inward: self
-                .inward
-                .map(|(start, end)| (start as f64 / 1024., end as f64 / 1024.)),
         };
         Ok(cell.placement(plan, self.side, 0.)?.is_some())
     }
@@ -146,10 +140,6 @@ impl LabelCell {
             side,
             start: relative(self.start)?,
             end: relative(self.end)?,
-            inward: match self.inward {
-                Some((start, end)) => Some((relative(start)?, relative(end)?)),
-                None => None,
-            },
         })
     }
 
@@ -171,14 +161,21 @@ impl LabelCell {
                 AxisSide::Bottom => crate::text::TextAnchor::center(),
                 AxisSide::Left => crate::text::TextAnchor::center_right(),
             });
-        crate::layout::text::placement::at(
+        let mut placement = crate::layout::text::placement::at(
             plan,
             Point2D::new(0.0, 0.0),
             anchor,
             0.0,
             false,
             requested.and_then(|request| request.offset),
-        )
+        )?;
+        crate::layout::text::placement::center_tick_ink(
+            &mut placement,
+            plan,
+            side == AxisSide::Bottom,
+            0.,
+        );
+        Ok(placement)
     }
 
     /// Source selection and frozen labels use the same canonical anchor and ink.
@@ -218,30 +215,11 @@ impl LabelCell {
         if !allow && minimum > maximum {
             return Ok(None);
         }
-        let mut center = i128::from(nearest_spatial_quanta(self.center)?);
-        if let Some((start, end)) = self.inward.filter(|_| !allow) {
-            // Prefer inward placement. If the panel and the hard neighbor
-            // cannot both contain a temporal endpoint, keep it on its tick.
-            // Pinning to the moving midpoint would grow the overhang on
-            // every feedback round as the assigned spine shrinks.
-            let left =
-                i128::from(nearest_spatial_quanta(start + LABEL_CLEARANCE)?) - i128::from(lower);
-            let right =
-                i128::from(nearest_spatial_quanta(end - LABEL_CLEARANCE)?) - i128::from(upper);
-            let inward = (left.max(minimum), right.min(maximum));
-            center = if inward.0 <= inward.1 {
-                center.clamp(inward.0, inward.1)
-            } else {
-                center.clamp(minimum, maximum)
-            };
-        }
-        if !allow && (center < minimum || center > maximum) {
+        let center = nearest_spatial_quanta(self.center)?;
+        if !allow && (i128::from(center) < minimum || i128::from(center) > maximum) {
             return Ok(None);
         }
-        let center = i64::try_from(center)
-            .map_err(|_| Error::Render("axis label anchor overflow".into()))?
-            as f64
-            / 1024.0;
+        let center = center as f64 / 1024.0;
         placement.position = match side {
             AxisSide::Bottom => Point2D::new(
                 placement.position.x + center,
@@ -267,10 +245,6 @@ impl LabelCell {
     clippy::too_many_arguments,
     reason = "label eligibility is independent of full tick geometry and assigned tracks"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "axis cell assignment keeps exact projection, neighbor bounds and clearance in one pass"
-)]
 pub(super) fn assign(
     ticks: &[DisplayTick],
     source: TickSource,
@@ -281,7 +255,6 @@ pub(super) fn assign(
     projection: &Projection,
     side: AxisSide,
     scope: &FitScope,
-    endpoint_overhang: bool,
     mut record_scaled: Option<&mut Vec<f64>>,
 ) -> Result<Vec<LabelCell>, PlanError> {
     let categorical = source == TickSource::SUPPLIED;
@@ -308,7 +281,6 @@ pub(super) fn assign(
                 center,
                 start: origin as f64 / 1024.,
                 end: (i128::from(origin) + i128::from(span)) as f64 / 1024.,
-                inward: None,
             });
             continue;
         }
@@ -350,12 +322,7 @@ pub(super) fn assign(
                 (i128::from(origin) + i128::from(span)) as f64 / 1024.0,
             )
         };
-        cells.push(LabelCell {
-            center,
-            start,
-            end,
-            inward: None,
-        });
+        cells.push(LabelCell { center, start, end });
     }
     if assigned.is_some_and(|bounds| bounds.len() != ticks.len()) {
         return Err(
@@ -377,7 +344,6 @@ pub(super) fn assign(
             selection,
             labels_visible,
             selected,
-            endpoint_overhang,
             scope,
         )?;
     }
@@ -492,10 +458,6 @@ pub(super) fn project_major_center(
     Ok(center as f64 / 1024.0)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "neighbor bounds carry the tick source, selection, visibility and endpoint overhang policy"
-)]
 fn neighbor_boundaries(
     cells: &mut [LabelCell],
     ticks: &[DisplayTick],
@@ -503,7 +465,6 @@ fn neighbor_boundaries(
     selection: &crate::coordinates::CategoryLabelSelection,
     labels_visible: bool,
     selected: Option<&[usize]>,
-    endpoint_overhang: bool,
     scope: &FitScope,
 ) -> Result<(), PlanError> {
     let categorical = source == TickSource::SUPPLIED;
@@ -558,30 +519,21 @@ fn neighbor_boundaries(
                     .into());
             }
             let cell = &mut cells[index];
-            let panel = (cell.start, cell.end);
             cell.start = start_bound;
             cell.end = end_bound;
-            // A generated temporal endpoint can use the other half of
-            // its neighbor interval outside the panel. The frozen axis
-            // reports the actual overhang to the parent, not this allowance.
-            if source.is_temporal() || endpoint_overhang {
-                if ordinal == 0 && end < order.len() {
+            // Only a neighbor constrains the outer half of an endpoint cell.
+            // A lone tick may use one panel span, centered at the tick.
+            // Report actual overhang from the frozen text, never the allowance.
+            if !categorical {
+                if ordinal == 0 && end == order.len() {
+                    let half = (end_bound - start_bound) / 2.;
+                    cell.start = center - half;
+                    cell.end = center + half;
+                } else if ordinal == 0 {
                     cell.start = cell.start.min(center - (end_bound - center));
-                } else if ordinal > 0 && end == order.len() {
+                } else if end == order.len() {
                     cell.end = cell.end.max(center + (center - start_bound));
                 }
-            }
-            if !categorical && (ordinal == 0 || end == order.len()) {
-                // An automatic endpoint stays on its tick whenever its cell
-                // permits. Clamping to the panel would couple its overhang
-                // to the next midpoint and hence to the selected density.
-                cell.inward = Some(
-                    if source == TickSource::temporal(true) || endpoint_overhang {
-                        (cell.start, cell.end)
-                    } else {
-                        panel
-                    },
-                );
             }
         }
         previous = Some(center);

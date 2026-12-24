@@ -3,8 +3,10 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
+    coordinates::Orientation,
     elements::LayerKey,
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
+    plots::ConnectionTemplate,
     recipe::{
         capture::Capture,
         codec::{
@@ -19,10 +21,11 @@ use crate::{
         RecipeFigure,
     },
     spec::{
-        AxisScale, BarSpacing, CategoryOrder, HeatmapLayout, HistogramBins, HistogramStat,
-        LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind, QqLine,
-        RawOverlay, RegressionBand, ValueSort,
+        AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
+        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
+        QqLine, RawOverlay, RegressionBand, StemHead, ValueSort,
     },
+    stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
 };
 
@@ -32,13 +35,21 @@ use self::overrides::connector;
 use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
+mod population;
+mod position;
+use crate::stats::{DistributionNormalization, DistributionScope};
+mod anchor_units;
+mod cells;
 mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
 mod insets;
+mod intervals;
 mod marginal;
 mod matrix;
 mod matrix_numbers;
+mod matrix_units;
+mod measurements;
 pub(crate) mod mounted;
 mod opacity;
 pub(crate) mod overrides;
@@ -48,12 +59,156 @@ mod paths;
 mod point_labels;
 mod significance;
 pub(crate) mod style;
+mod violin;
 
+choice!(crate::units::Equivalency {
+    Spectral=>"spectral", PeriodFrequency=>"period_frequency",
+    FrequencyAngularFrequency=>"frequency_angular_frequency", MassEnergy=>"mass_energy"
+});
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
-choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
+impl Encode for BarSpacing {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Comfort => Value::from("comfort"),
+            Self::Compact => Value::from("compact"),
+            Self::Gap { unit, value } => {
+                let mut fields = InlineTable::new();
+                fields.insert("unit", Value::from(unit.name()));
+                if let Some(value) = value.get_scalar() {
+                    fields.insert(
+                        "value",
+                        crate::builder::recipe::encode_axis_value(value)
+                            .unwrap_or_else(|_| Value::from("0")),
+                    );
+                    fields.insert("kind", Value::from("scalar"));
+                }
+                fields.into()
+            }
+        }
+    }
+}
+impl Codec for BarSpacing {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        crate::recipe::bar_controls::spacing_schema(ctx)
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        crate::recipe::bar_controls::decode_static_spacing(item)
+    }
+}
+choice!(DensityBoundary {Truncate=>"truncate",Reflect=>"reflect"});
+choice!(SupportNorm {WholeDensity=>"whole_density",WithinSupport=>"within_support"});
+impl TryEncode for Kernel {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
+        if matches!(self, Self::Function(_)) {
+            return Err(invalid("a kernel function cannot be exported to a recipe"));
+        }
+        Ok(Value::from(self.name()))
+    }
+}
+impl Codec for Kernel {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        grammar::choices(&["gaussian", "epanechnikov", "triangular", "uniform"])
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        match item.as_str() {
+            Some("gaussian") => Ok(Self::Gaussian),
+            Some("epanechnikov") => Ok(Self::Epanechnikov),
+            Some("triangular") => Ok(Self::Triangular),
+            Some("uniform") => Ok(Self::Uniform),
+            _ => Err(invalid(
+                "expected one of: gaussian, epanechnikov, triangular, uniform",
+            )),
+        }
+    }
+}
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
+choice!(crate::plots::StackAlignment {Exact=>"exact",Interpolate=>"interpolate",UnionSupport=>"union_support"});
+choice!(crate::plots::StackBaseline {Zero=>"zero",Sym=>"sym",Wiggle=>"wiggle",WeightedWiggle=>"weighted_wiggle"});
+choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
+choice!(StemHead {Circle=>"circle",None=>"none"});
+impl Encode for ConnectionTemplate {
+    fn encode(&self) -> Value {
+        if let Some(name) = self.name() {
+            return Value::from(name);
+        }
+        let mut rows = toml_edit::Array::new();
+        for row in self.columns().expect("explicit template columns") {
+            let mut pair = toml_edit::Array::new();
+            pair.push(row[0]);
+            pair.push(row[1]);
+            rows.push(Value::from(pair));
+        }
+        Value::from(rows)
+    }
+}
+impl Codec for ConnectionTemplate {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::choices(&["linear", "hv", "vh", "mid", "smoothstep"]),
+            serde_json::json!({
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"type": "number"}
+                }
+            }),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(name) = item.as_str() {
+            return name.parse();
+        }
+        let array = item.as_array().ok_or_else(|| {
+            invalid(
+                "connection must be a named template or an explicit array of [u, v] coefficient rows",
+            )
+        })?;
+        let mut columns = Vec::new();
+        columns
+            .try_reserve(array.len())
+            .map_err(|error| invalid(format!("connection template allocation failed: {error}")))?;
+        for (row, entry) in array.iter().enumerate() {
+            let cells = entry.as_array().ok_or_else(|| {
+                invalid(format!(
+                    "connection template row {row}, x-axis and y-axis: expected a two-column [u, v] coefficient row"
+                ))
+            })?;
+            if cells.len() != 2 {
+                let axis = match cells.len() {
+                    0 => "x-axis and y-axis columns are missing",
+                    1 => "y-axis column is missing",
+                    _ => "extra column beyond the x-axis and y-axis columns",
+                };
+                return Err(invalid(format!(
+                    "connection template row {row}: {axis}; expected exactly two finite coefficients"
+                )));
+            }
+            let mut pair = [0.0_f64; 2];
+            for (index, (axis, value)) in ["x", "y"].into_iter().zip(pair.iter_mut()).enumerate() {
+                let cell = cells.get(index).expect("checked two columns");
+                let parsed = f64::decode(&Item::Value(cell.clone()), None).map_err(|error| {
+                    invalid(format!(
+                        "connection template row {row}, {axis}-axis: {error}"
+                    ))
+                })?;
+                if !parsed.is_finite() {
+                    return Err(invalid(format!(
+                        "connection template row {row}, {axis}-axis: expected a finite coefficient"
+                    )));
+                }
+                *value = parsed;
+            }
+            columns.push(pair);
+        }
+        ConnectionTemplate::new(columns)
+    }
+}
 choice!(RawOverlay {Hidden=>"hidden",Points=>"points",Jittered=>"jittered"});
 choice!(LegendComposition {Combined=>"combined",Separate=>"separate"});
 choice!(ValueSort {Ascending=>"ascending",Descending=>"descending"});
@@ -126,22 +281,91 @@ impl Codec for CategoryOrder {
     }
 }
 
+choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
+choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
+choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
+choice!(crate::plots::StepWhere {Pre=>"pre", Post=>"post", Mid=>"mid"});
+
+impl Encode for crate::stats::BinSpace {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Data => Value::from("data"),
+            Self::Log10 { reference } => {
+                let mut fields = InlineTable::new();
+                fields.insert("log10_reference", reference.encode());
+                fields.into()
+            }
+        }
+    }
+}
+impl Codec for crate::stats::BinSpace {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("data"),
+            grammar::object(
+                [("log10_reference", ctx.reference::<f64>())],
+                &["log10_reference"],
+            ),
+        ])
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if item.as_str() == Some("data") {
+            return Ok(Self::Data);
+        }
+        let fields = grammar::record_fields(item, &[grammar::optional::<f64>("log10_reference")])?;
+        Ok(Self::Log10 {
+            reference: field(fields, "log10_reference", None)?,
+        })
+    }
+}
+
 const BINS_FIELDS: &[grammar::Field] = &[
     grammar::optional::<usize>("count"),
     grammar::optional::<f64>("width"),
+    grammar::optional::<f64>("center"),
+    grammar::optional::<f64>("boundary"),
+    grammar::custom("edges", false, |ctx| {
+        let mut shape = grammar::array(ctx.reference::<f64>());
+        shape["minItems"] = 2.into();
+        shape["maxItems"] = (HistogramBins::MAX_BINS + 1).into();
+        shape
+    }),
 ];
 
-impl Encode for HistogramBins {
-    fn encode(&self) -> Value {
+impl TryEncode for HistogramBins {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         match self {
-            Self::Auto => return Value::from("auto"),
+            Self::Auto => return Ok(Value::from("auto")),
             Self::Count(value) => {
                 fields.insert("count", crate::data::ExactInteger::from(*value).encode())
             }
             Self::Width(value) => fields.insert("width", value.encode()),
+            Self::WidthFunction(_) => {
+                return Err(invalid(
+                    "a histogram bin width function cannot be exported to a recipe",
+                ))
+            }
+            Self::Integers => return Ok(Value::from("integers")),
+            Self::Anchored { width, anchor } => {
+                fields.insert("width", width.encode());
+                let key = match anchor {
+                    crate::stats::HistogramAnchor::Center(_) => "center",
+                    crate::stats::HistogramAnchor::Boundary(_) => "boundary",
+                };
+                fields.insert(key, anchor.value().encode())
+            }
+            Self::Edges(edges) => fields.insert(
+                "edges",
+                Value::Array(edges.as_slice().iter().map(Encode::encode).collect()),
+            ),
+            Self::EdgesFunction(_) => {
+                return Err(invalid(
+                    "a histogram bin edges function cannot be exported to a recipe",
+                ))
+            }
         };
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -149,9 +373,19 @@ impl Codec for HistogramBins {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
             grammar::literal("auto"),
+            grammar::literal("integers"),
             grammar::with(
-                grammar::record(ctx, BINS_FIELDS),
-                grammar::exclusive(&["count", "width"]),
+                grammar::with(
+                    grammar::record(ctx, BINS_FIELDS),
+                    grammar::exclusive(&["count", "width", "edges"]),
+                ),
+                grammar::one_of([
+                    grammar::forbidden(&["center", "boundary"]),
+                    grammar::with(
+                        grammar::required(&["width"]),
+                        grammar::exclusive(&["center", "boundary"]),
+                    ),
+                ]),
             ),
         ])
     }
@@ -160,9 +394,21 @@ impl Codec for HistogramBins {
         if item.as_str() == Some("auto") {
             return Ok(Self::Auto);
         }
+        if item.as_str() == Some("integers") {
+            return Ok(Self::Integers);
+        }
         let fields = grammar::record_fields(item, BINS_FIELDS)?;
+        if fields.len() == 2 && fields.contains_key("width") {
+            let width = Self::width(field(fields, "width", None)?);
+            if let Some(v) = fields.get("center") {
+                return Ok(width.center(f64::decode(v, None)?));
+            }
+            if let Some(v) = fields.get("boundary") {
+                return Ok(width.boundary(f64::decode(v, None)?));
+            }
+        }
         if fields.len() != 1 {
-            return Err(invalid("bins require one count or width"));
+            return Err(invalid("bins require exactly one of count, width or edges"));
         }
         if let Some(count) = fields.get("count") {
             Ok(Self::Count(
@@ -170,8 +416,45 @@ impl Codec for HistogramBins {
                     .to_usize()
                     .ok_or_else(|| invalid("invalid bin count"))?,
             ))
+        } else if let Some(edges) = fields.get("edges") {
+            Self::edges(Vec::<f64>::decode(edges, None)?).map_err(|e| invalid(e.to_string()))
         } else {
             field(fields, "width", None).map(Self::Width)
+        }
+    }
+}
+
+impl TryEncode for Bandwidth {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
+        Ok(match self {
+            Self::Scott => Value::from("scott"),
+            Self::Silverman => Value::from("silverman"),
+            Self::Absolute(h) => Value::from(*h),
+            Self::Function(_) | Self::FactorFunction(_) => {
+                return Err(invalid(
+                    "a bandwidth function cannot be exported to a recipe",
+                ))
+            }
+        })
+    }
+}
+
+impl Codec for Bandwidth {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&["scott", "silverman"]),
+            grammar::primitive("number"),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        match item.as_str() {
+            Some("scott") => Ok(Self::Scott),
+            Some("silverman") => Ok(Self::Silverman),
+            Some(other) => Err(invalid(format!(
+                "expected one of: scott, silverman, or an absolute bandwidth number, got {other:?}"
+            ))),
+            None => f64::decode(item, None).map(Self::Absolute),
         }
     }
 }
@@ -308,6 +591,40 @@ impl Codec for RootRequest {
     }
 }
 
+impl crate::spec::WaterfallDisplayOptions {
+    fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
+        let read = |name: &str| {
+            fields
+                .get(name)
+                .map(|value| bool::decode(value, None))
+                .transpose()
+        };
+        Ok(Self {
+            connectors: read("waterfall_connectors")?,
+            terminal_total: read("waterfall_terminal_total")?,
+            direction_cues: read("waterfall_direction_cues")?,
+        })
+    }
+
+    fn capture(self, fields: &mut InlineTable) {
+        for (key, flag) in [
+            ("waterfall_connectors", self.connectors),
+            ("waterfall_terminal_total", self.terminal_total),
+            ("waterfall_direction_cues", self.direction_cues),
+        ] {
+            if let Some(value) = flag {
+                fields.insert(key, value.encode());
+            }
+        }
+    }
+
+    fn apply(self, target: &mut Self) {
+        target.connectors = self.connectors.or(target.connectors);
+        target.terminal_total = self.terminal_total.or(target.terminal_total);
+        target.direction_cues = self.direction_cues.or(target.direction_cues);
+    }
+}
+
 fn authored<T: Encode + PartialEq>(fields: &mut InlineTable, name: &str, value: &T, default: &T) {
     if value != default {
         fields.insert(name, value.encode());
@@ -359,19 +676,94 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("labels_at", false, point_labels::schema),
     grammar::custom("group", false, CategoryRequest::schema),
     grammar::role("highlight_cells", false),
-    grammar::optional::<BarSpacing>("bar_spacing"),
+    grammar::custom("keyed_display_mask", false, cells::schema),
+    grammar::custom("keyed_annotation_values", false, cells::schema),
+    grammar::role("display_mask", false),
+    grammar::role("annotation_values", false),
+    grammar::custom("annotation_kind", false, |_| {
+        grammar::choices(&["numeric", "text"])
+    }),
+    grammar::custom(
+        "bar_spacing",
+        false,
+        crate::recipe::bar_controls::spacing_schema,
+    ),
+    grammar::custom(
+        "bar_width",
+        false,
+        crate::recipe::bar_controls::width_schema,
+    ),
+    grammar::custom(
+        "baseline",
+        false,
+        crate::recipe::bar_controls::baseline_schema,
+    ),
+    grammar::custom(
+        "bar_align",
+        false,
+        crate::recipe::bar_controls::align_schema,
+    ),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
+    grammar::optional::<crate::stats::BinSpace>("histogram_bin_space"),
+    grammar::optional::<crate::stats::BinMeasure>("histogram_bin_measure"),
+    grammar::optional::<crate::stats::BinClosure>("histogram_bin_closure"),
+    grammar::optional::<crate::stats::Cumulative>("histogram_cumulative"),
+    grammar::optional::<Kernel>("density_kernel"),
+    grammar::optional::<Bandwidth>("density_bandwidth"),
+    grammar::optional::<f64>("density_adjust"),
+    grammar::custom("density_support", false, |ctx| {
+        grammar::pair(ctx.reference::<f64>())
+    }),
+    grammar::optional::<DensityBoundary>("density_boundary"),
+    grammar::optional::<SupportNorm>("density_support_norm"),
+    grammar::optional::<DistributionScope>("density_grid_scope"),
+    grammar::optional::<DistributionScope>("histogram_bin_scope"),
+    grammar::optional::<DistributionNormalization>("histogram_normalization"),
+    grammar::optional::<DistributionNormalization>("density_normalization"),
+    grammar::optional::<DistributionNormalization>("ecdf_normalization"),
+    grammar::optional::<bool>("ecdf_complementary"),
+    grammar::optional::<EcdfTail>("ecdf_tail"),
+    grammar::optional::<EcdfStat>("ecdf_stat"),
+    grammar::optional::<crate::stats::Summary>("summary_statistic"),
+    grammar::optional::<crate::stats::DisplayInterval>("summary_interval"),
+    grammar::optional::<bool>("summary_omit_null"),
+    grammar::optional::<String>("summary_output_unit"),
+    grammar::optional::<bool>("density_cumulative"),
+    grammar::optional::<crate::plots::ViolinSide>("violin_side"),
+    grammar::optional::<crate::plots::ViolinInner>("violin_inner"),
+    grammar::optional::<crate::plots::ViolinNormalization>("violin_normalization"),
+    grammar::optional::<DistributionScope>("violin_profile_scope"),
+    grammar::optional::<DistributionScope>("violin_grid_scope"),
+    grammar::optional::<f64>("violin_gap"),
+    grammar::optional::<crate::coordinates::Orientation>("violin_orientation"),
+    grammar::optional::<Vec<String>>("violin_series_order"),
+    grammar::optional::<bool>("violin_show_means"),
+    grammar::optional::<bool>("violin_show_extrema"),
+    grammar::optional::<bool>("violin_show_medians"),
+    grammar::optional::<Vec<f64>>("violin_quantiles"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
+    grammar::optional::<crate::plots::StackAlignment>("alignment"),
+    grammar::optional::<crate::plots::StackNorm>("normalization"),
+    grammar::optional::<crate::plots::StackBaseline>("stack_baseline"),
     grammar::optional::<LinePathStyle>("line_path_style"),
+    grammar::optional::<StemHead>("stem_head"),
+    grammar::optional::<crate::coordinates::Orientation>("orientation"),
+    grammar::optional::<ConnectionTemplate>("connection"),
+    grammar::optional::<crate::plots::StepWhere>("step_where"),
+    grammar::optional::<crate::plots::Positions>("position"),
+    grammar::optional::<Orientation>("stairs_orientation"),
+    grammar::optional::<bool>("stairs_fill"),
+    grammar::optional::<bool>("stairs_close_chord"),
     grammar::optional::<bool>("interaction_connectors"),
     grammar::optional::<bool>("point_outline_visible"),
     grammar::optional::<LegendPolicy>("legend"),
     grammar::optional::<crate::guides::LegendContent>("legend_content"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<HeatmapLayout>("heatmap_layout"),
+    grammar::optional::<bool>("native_scale"),
     grammar::optional::<CategoryOrder>("category_order"),
     grammar::optional::<CategoryOrder>("x_order"),
     grammar::optional::<CategoryOrder>("y_order"),
@@ -396,6 +788,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
     grammar::optional::<Vec<crate::spec::HeatmapNullRowAnnotation>>("heatmap_null_row_annotations"),
     grammar::optional::<Option<crate::spec::WaterfallLabels>>("waterfall_labels"),
+    grammar::optional::<bool>("waterfall_connectors"),
+    grammar::optional::<bool>("waterfall_terminal_total"),
+    grammar::optional::<bool>("waterfall_direction_cues"),
     grammar::custom("color_label_format", false, NumericFormat::schema),
     grammar::optional::<bool>("estimate_labels"),
     grammar::custom("estimate_label_format", false, NumericFormat::schema),
@@ -406,6 +801,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("line_alpha_label_format", false, NumericFormat::schema),
     grammar::custom("fill_alpha_label_format", false, NumericFormat::schema),
     grammar::custom(matrix_numbers::FIELD, false, matrix_numbers::schema),
+    grammar::custom(matrix_units::FIELD, false, matrix_units::schema),
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
     grammar::optional::<crate::elements::SignificanceLayout>("significance_layout"),
@@ -415,9 +811,12 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("facet", false, extras::facet_schema),
     grammar::optional::<bool>("facet_shrink"),
     grammar::custom("histogram_composite", false, extras::histogram_schema),
+    grammar::optional::<Option<crate::spec::KdeOverlay>>("histogram_kde_overlay"),
+    grammar::optional::<crate::spec::HistogramElement>("histogram_element"),
     grammar::custom("point_layers", false, extras::point_layers_schema),
     grammar::custom("bar_point_layers", false, extras::bar_points_schema),
     grammar::custom("estimate_status", false, extras::status_schema),
+    grammar::custom("interval_selection", false, intervals::schema),
     grammar::custom("point_alpha", false, opacity::schema),
     grammar::custom("line_alpha", false, opacity::schema),
     grammar::custom("fill_alpha", false, opacity::schema),
@@ -426,6 +825,16 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         overrides::element_overrides_schema(ctx, false)
     }),
     grammar::custom("scale_groups", false, overrides::scale_groups_schema),
+    grammar::custom("scale_targets", false, |ctx| {
+        grammar::array(grammar::object(
+            [
+                ("scale", ctx.reference::<crate::scales::ScaleRef>()),
+                ("target", crate::recipe::units::target_schema(ctx)),
+                ("equivalency", ctx.reference::<crate::units::Equivalency>()),
+            ],
+            &["scale", "target"],
+        ))
+    }),
     grammar::custom("added_layers", false, overrides::added_layers_schema),
     grammar::optional::<Vec<crate::elements::LayerSlot>>("layer_draw_order"),
     grammar::optional::<bool>("primary_present"),
@@ -520,8 +929,78 @@ impl Blueprint {
         let mode = plot_input::collection_mode(root, kind);
         let rectangular = mode.is_some();
         let domain = format!("{path}.{}", if rectangular { "cells" } else { "rows" });
-        let input = plot_input::read(root, kind, path, binding.as_deref(), requirements)?;
+        let coordinates = fields
+            .get("coordinates")
+            .map(crate::coordinates::Coordinates::from_recipe_item)
+            .transpose()?
+            .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
+        let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
+        let stack = crate::plots::stackplot::StackOptions {
+            alignment: field(
+                fields,
+                "alignment",
+                Some(crate::plots::StackAlignment::default()),
+            )?,
+            baseline: field(
+                fields,
+                "stack_baseline",
+                Some(crate::plots::StackBaseline::default()),
+            )?,
+            normalization: field(
+                fields,
+                "normalization",
+                Some(crate::plots::StackNorm::default()),
+            )?,
+        };
+        let share_axis = (kind == PlotKind::Stackplot
+            && stack.normalization != crate::plots::StackNorm::None)
+            .then(|| axis_order.pair([0, 1])[1]);
+        let axes = fields
+            .get("axes")
+            .map(read_axes)
+            .transpose()?
+            .unwrap_or_default();
+        // A percentage belongs only to the derived axis. The recipe binding
+        // retains the input declaration and checks the observed quantity.
+        let mut input_axes = axis_order.pair(axes.each_ref());
+        let mut contribution;
+        if share_axis.is_some() {
+            contribution = input_axes[1].clone();
+            if let Some(units) = &mut contribution.units {
+                units.target = None;
+                units.equivalency = None;
+            }
+            input_axes[1] = &contribution;
+        }
+        let input = plot_input::read(
+            root,
+            kind,
+            path,
+            binding.as_deref(),
+            requirements,
+            input_axes,
+        )?;
         let panel_rows = admission::read_row_slots(fields, kind, path)?;
+        let annotation_type =
+            match field::<String>(fields, "annotation_kind", Some("numeric".into()))?.as_str() {
+                "numeric" => BindingValueType::Numeric,
+                "text" => BindingValueType::TextValues,
+                _ => return Err(invalid("annotation_kind must be numeric or text")),
+            };
+        let keyed_mask = cells::Request::read(
+            fields.get("keyed_display_mask"),
+            path,
+            "keyed_display_mask",
+            BindingValueType::Boolean,
+            requirements,
+        )?;
+        let keyed_annotation = cells::Request::read(
+            fields.get("keyed_annotation_values"),
+            path,
+            "keyed_annotation_values",
+            annotation_type,
+            requirements,
+        )?;
         let group = Group::new(
             item,
             &grammar::names(CONFIG_FIELDS),
@@ -542,7 +1021,23 @@ impl Blueprint {
         let mut series = CategoryRequest::optional(&mut group, "series")?;
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
         let mut groups = CategoryRequest::optional(&mut group, "group")?;
+        let intervals = intervals::Request::read(&mut group)?;
         let highlight = group.optional("highlight_cells", BindingValueType::Boolean)?;
+        let display_mask = group.optional("display_mask", BindingValueType::Boolean)?;
+        let annotation = group.optional("annotation_values", annotation_type)?;
+        if display_mask.is_some() && keyed_mask.is_some()
+            || annotation.is_some() && keyed_annotation.is_some()
+        {
+            return Err(invalid(
+                "heatmap cell inputs cannot be both positional and keyed",
+            ));
+        }
+        if annotation.is_none()
+            && keyed_annotation.is_none()
+            && fields.contains_key("annotation_kind")
+        {
+            return Err(invalid("annotation_kind requires annotation_values"));
+        }
         if matches!(
             mode,
             Some(plot_input::CollectionMode::Wide | plot_input::CollectionMode::Indexed)
@@ -597,6 +1092,22 @@ impl Blueprint {
         let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
         let regression_band = field(fields, "regression_band", Some(RegressionBand::default()))?;
         let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+        let stem_head = field(fields, "stem_head", Some(StemHead::default()))?;
+        let stem_orientation = field(
+            fields,
+            "orientation",
+            Some(crate::coordinates::Orientation::Vertical),
+        )?;
+        let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
+        let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
+        let step_where = field(
+            fields,
+            "step_where",
+            Some(crate::plots::StepWhere::default()),
+        )?;
+        let stairs_orientation = field(fields, "stairs_orientation", Some(Orientation::Vertical))?;
+        let stairs_fill = field(fields, "stairs_fill", Some(false))?;
+        let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
         let interaction_connectors = fields
             .get("interaction_connectors")
             .map(|value| bool::decode(value, None))
@@ -606,9 +1117,226 @@ impl Blueprint {
             "legend_composition",
             Some(LegendComposition::default()),
         )?;
-        let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
+        let bar_controls = crate::recipe::bar_controls::read(
+            fields,
+            path,
+            binding.as_deref().or(fallback),
+            requirements,
+        )?;
         let histogram_bins = field(fields, "histogram_bins", Some(HistogramBins::default()))?;
+        let histogram_space = field(
+            fields,
+            "histogram_bin_space",
+            Some(crate::stats::BinSpace::Data),
+        )?;
+        let histogram_measure = field(
+            fields,
+            "histogram_bin_measure",
+            Some(crate::stats::BinMeasure::Data),
+        )?;
+        let histogram_bin_closure = field(
+            fields,
+            "histogram_bin_closure",
+            Some(crate::stats::BinClosure::Left),
+        )?;
+        let histogram_cumulative = field(
+            fields,
+            "histogram_cumulative",
+            Some(crate::stats::Cumulative::Off),
+        )?;
         let histogram_stat = field(fields, "histogram_stat", Some(None::<HistogramStat>))?;
+        let histogram_kde_overlay = field(
+            fields,
+            "histogram_kde_overlay",
+            Some(None::<crate::spec::KdeOverlay>),
+        )?;
+        let histogram_element = field(
+            fields,
+            "histogram_element",
+            Some(crate::spec::HistogramElement::default()),
+        )?;
+        let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
+        let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
+        let density_adjust = field(fields, "density_adjust", Some(1.0))?;
+        let mut density_sample_options = super::description::SampleDensityOptions::empty();
+        if kind == PlotKind::Density {
+            for (key, flag) in [
+                (
+                    "density_kernel",
+                    super::description::SampleDensityOptions::KERNEL,
+                ),
+                (
+                    "density_bandwidth",
+                    super::description::SampleDensityOptions::BANDWIDTH,
+                ),
+                (
+                    "density_adjust",
+                    super::description::SampleDensityOptions::ADJUST,
+                ),
+                (
+                    "density_support",
+                    super::description::SampleDensityOptions::SUPPORT,
+                ),
+                (
+                    "density_boundary",
+                    super::description::SampleDensityOptions::BOUNDARY,
+                ),
+                (
+                    "density_support_norm",
+                    super::description::SampleDensityOptions::SUPPORT_NORM,
+                ),
+                (
+                    "density_cumulative",
+                    super::description::SampleDensityOptions::CUMULATIVE,
+                ),
+                (
+                    "density_grid_scope",
+                    super::description::SampleDensityOptions::GRID_SCOPE,
+                ),
+                (
+                    "density_normalization",
+                    super::description::SampleDensityOptions::NORMALIZATION,
+                ),
+            ] {
+                if fields.contains_key(key) {
+                    density_sample_options |= flag;
+                }
+            }
+            if root
+                .as_table_like()
+                .is_some_and(|t| t.contains_key("curve"))
+                && !density_sample_options.is_empty()
+            {
+                return Err(invalid(format!(
+                    "{path}: supplied density curves do not accept sample option(s): {}",
+                    density_sample_options.names()
+                )));
+            }
+        }
+        let histogram_bin_scope = field(
+            fields,
+            "histogram_bin_scope",
+            Some(DistributionScope::Panel),
+        )?;
+        let density_grid_scope =
+            field(fields, "density_grid_scope", Some(DistributionScope::Group))?;
+        let distribution_normalization = field(
+            fields,
+            match kind {
+                PlotKind::Histogram => "histogram_normalization",
+                PlotKind::Ecdf => "ecdf_normalization",
+                _ => "density_normalization",
+            },
+            Some(DistributionNormalization::WithinGroup),
+        )?;
+        let ecdf_complementary = fields
+            .get("ecdf_complementary")
+            .map(|item| bool::decode(item, None))
+            .transpose()?;
+        let ecdf_tail = fields
+            .get("ecdf_tail")
+            .map(|item| EcdfTail::decode(item, None))
+            .transpose()?;
+        if ecdf_complementary.is_some() && ecdf_tail.is_some() {
+            return Err(invalid(
+                "ecdf_complementary and ecdf_tail are mutually exclusive tail declarations",
+            ));
+        }
+        let ecdf_stat = field(fields, "ecdf_stat", Some(EcdfStat::Proportion))?;
+        let summary_line_spec = crate::stats::grouped::SummarySpec {
+            statistic: field(
+                fields,
+                "summary_statistic",
+                Some(crate::stats::Summary::Mean),
+            )?,
+            interval: field(
+                fields,
+                "summary_interval",
+                Some(crate::stats::DisplayInterval::None),
+            )?,
+            omit_null: field(fields, "summary_omit_null", Some(false))?,
+            output_unit: fields
+                .get("summary_output_unit")
+                .map(|item| {
+                    let text = String::decode(item, None)?;
+                    crate::units::Unit::parse(&text)
+                })
+                .transpose()?,
+        };
+        let density_domain = DensityDomain {
+            support: fields
+                .get("density_support")
+                .map(|item| {
+                    let [lo, hi]: [f64; 2] = Vec::<f64>::decode(item, None)?
+                        .try_into()
+                        .map_err(|_| invalid("density_support requires two coordinates"))?;
+                    Ok::<_, crate::Error>((lo, hi))
+                })
+                .transpose()?,
+            boundary: field(fields, "density_boundary", Some(DensityBoundary::default()))?,
+            norm: field(fields, "density_support_norm", Some(SupportNorm::default()))?,
+            cumulative: field(fields, "density_cumulative", Some(false))?,
+        };
+        measurements::validate_axes(
+            &axes,
+            measurements::AxisUnitContext {
+                kind,
+                axis_order,
+                fills: position.fills(),
+                share_axis,
+                density_cumulative: density_domain.cumulative,
+            },
+        )?;
+        let violin_gap = field(fields, "violin_gap", Some(0.0_f64))?;
+        if !violin_gap.is_finite() || !(0.0..1.0).contains(&violin_gap) {
+            return Err(invalid("violin_gap must be finite and in [0, 1)"));
+        }
+        let violin_series_order: Option<Vec<String>> = fields
+            .get("violin_series_order")
+            .map(|item| Vec::<String>::decode(item, None))
+            .transpose()?;
+        let violin_quantiles: Vec<f64> =
+            field(fields, "violin_quantiles", Some(Vec::<f64>::new()))?;
+        for &p in &violin_quantiles {
+            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                return Err(invalid(
+                    "violin_quantiles probabilities must be finite and in [0, 1]",
+                ));
+            }
+        }
+        let violin_spec = crate::spec::ViolinSpec {
+            side: field(fields, "violin_side", Some(crate::plots::ViolinSide::Both))?,
+            inner: field(
+                fields,
+                "violin_inner",
+                Some(crate::plots::ViolinInner::Auto),
+            )?,
+            normalization: field(
+                fields,
+                "violin_normalization",
+                Some(crate::plots::ViolinNormalization::Width),
+            )?,
+            profile_scope: field(
+                fields,
+                "violin_profile_scope",
+                Some(DistributionScope::Panel),
+            )?,
+            grid_scope: fields
+                .contains_key("violin_grid_scope")
+                .then(|| field(fields, "violin_grid_scope", None))
+                .transpose()?,
+            gap: violin_gap,
+            orientation: field(
+                fields,
+                "violin_orientation",
+                Some(crate::coordinates::Orientation::Vertical),
+            )?,
+            series_order: violin_series_order,
+            show_means: field(fields, "violin_show_means", Some(false))?,
+            show_extrema: field(fields, "violin_show_extrema", Some(false))?,
+            show_medians: field(fields, "violin_show_medians", Some(false))?,
+            quantiles: violin_quantiles,
+        };
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
         let legend_content = field(
@@ -618,12 +1346,13 @@ impl Blueprint {
         )?;
         let legend_policy = field(fields, "legend", Some(LegendPolicy::Automatic))?;
         let heatmap_layout = field(fields, "heatmap_layout", Some(HeatmapLayout::default()))?;
+        let native_scale = field(fields, "native_scale", Some(false))?;
         let category_order = field(fields, "category_order", Some(CategoryOrder::default()))?;
         let x_order = field(fields, "x_order", Some(CategoryOrder::default()))?;
         let y_order = field(fields, "y_order", Some(CategoryOrder::default()))?;
         let color_by_sign = field(fields, "color_by_sign", Some(false))?;
         let zero_line = field(fields, "zero_line", Some(false))?;
-        let markers_visible = field(fields, "markers_visible", Some(true))?;
+        let markers_visible = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
         let coefficient_reference_line = field(fields, "coefficient_reference_line", Some(None))?;
         let aspect = fields
             .get("aspect")
@@ -636,12 +1365,6 @@ impl Blueprint {
             .transpose()?
             .unwrap_or_default();
         let secondary_axes = read_secondary_axes(fields.get("secondary_axes"))?;
-        let coordinates = fields
-            .get("coordinates")
-            .map(crate::coordinates::Coordinates::from_recipe_item)
-            .transpose()?
-            .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
-        let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
         let (labels, grid_rows) = if let Some(item) = fields.get("labels") {
             read_labels(
                 item,
@@ -653,11 +1376,6 @@ impl Blueprint {
         } else {
             Default::default()
         };
-        let axes = fields
-            .get("axes")
-            .map(read_axes)
-            .transpose()?
-            .unwrap_or_default();
         let band = if let Some(band) = fields.get("band") {
             let group = Group::new(
                 band,
@@ -688,6 +1406,7 @@ impl Blueprint {
         let heatmap_null_row_annotations =
             field(fields, "heatmap_null_row_annotations", Some(Vec::new()))?;
         let waterfall_labels = field(fields, "waterfall_labels", Some(None))?;
+        let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
         let color_label_format =
             read_format(fields, "color_label_format")?.map(std::sync::Arc::new);
         let estimate_labels = field(fields, "estimate_labels", Some(false))?;
@@ -701,6 +1420,7 @@ impl Blueprint {
             read_format(fields, "line_alpha_label_format")?.map(std::sync::Arc::new),
             read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
         ];
+        let matrix_units = matrix_units::read(fields.get(matrix_units::FIELD))?;
         let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD))?;
         let table = (kind == PlotKind::Table)
             .then(|| crate::recipe::table::read(fields, path, binding.as_deref(), requirements))
@@ -748,11 +1468,31 @@ impl Blueprint {
                 description.facet_shrink = facet_shrink;
                 description.raw_overlay = raw_overlay;
                 description.regression_band = regression_band;
+                description.stack = stack;
                 description.line_path_style = line_path_style;
+                description.line_connection = connection.map(Box::new);
+                description.step_where = step_where;
+                description.payload_mut().stairs_orientation = stairs_orientation;
+                description.payload_mut().stairs_fill = stairs_fill;
+                description.payload_mut().stairs_close_chord = stairs_close_chord;
                 description.interaction_connectors = interaction_connectors;
                 description.legend_composition = legend_composition;
                 matrix_numbers::install(description, matrix_tick_formats)?;
+                for (key, units) in matrix_units {
+                    description.edit_matrix_units(key, |u| *u = units)?;
+                }
+                bar_controls.install(description, resolver)?;
                 let payload = description.payload_mut();
+                payload.stem_head = stem_head;
+                if kind == PlotKind::Stem {
+                    let crate::input::PlotInput::Stem { orientation, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a stem input"));
+                    };
+                    *orientation = stem_orientation;
+                }
+                payload.position = position;
                 payload.caption = caption;
                 payload.series_key = series_key;
                 payload.x_label = x_label;
@@ -765,16 +1505,63 @@ impl Blueprint {
                 payload.hue = hue.map(|value| value.category(resolver)).transpose()?;
                 payload.series = series.map(|value| value.category(resolver)).transpose()?;
                 payload.group = groups.map(|value| value.category(resolver)).transpose()?;
+                payload.interval_selection =
+                    intervals.map(|rule| rule.build(resolver)).transpose()?;
                 payload.highlight_cells =
                     highlight.map(|value| value.boolean(resolver)).transpose()?;
-                payload.bar_spacing = bar_spacing;
+                let mask = if let Some(table) = keyed_mask {
+                    crate::data::CellInput::Keyed(table.build(resolver)?)
+                } else {
+                    crate::data::CellInput::Aligned(
+                        display_mask.map(|v| v.boolean(resolver)).transpose()?,
+                    )
+                };
+                payload.display_mask = payload.input.bind_mask(mask)?;
+                let cell_labels = if let Some(table) = keyed_annotation {
+                    crate::data::CellInput::Keyed(table.build(resolver)?)
+                } else {
+                    crate::data::CellInput::Aligned(
+                        annotation
+                            .map(|value| match annotation_type {
+                                BindingValueType::TextValues => resolver
+                                    .literal_text(&value.reference)
+                                    .map(crate::AnnotationValues::Text)
+                                    .map_err(|e| value.context(e)),
+                                _ => value
+                                    .numeric(resolver)
+                                    .map(crate::AnnotationValues::Numeric),
+                            })
+                            .transpose()?,
+                    )
+                };
+                payload.annotation_values = payload.input.bind_annotations(cell_labels)?;
                 payload.histogram_bins = histogram_bins;
                 payload.histogram_stat = histogram_stat;
+                payload.histogram_kde_overlay = histogram_kde_overlay;
+                payload.histogram_element = histogram_element;
+                payload.histogram_cumulative = histogram_cumulative;
+                payload.histogram_bin_closure = histogram_bin_closure;
+                payload.histogram_space = histogram_space;
+                payload.histogram_measure = histogram_measure;
+                payload.density_kernel = density_kernel;
+                payload.density_bandwidth = density_bandwidth;
+                payload.density_adjust = density_adjust;
+                payload.density_grid_scope = density_grid_scope;
+                payload.distribution_normalization = distribution_normalization;
+                payload.histogram_bin_scope = histogram_bin_scope;
+                payload.density_domain = density_domain;
+                payload.density_sample_options = density_sample_options;
+                payload.ecdf_tail = ecdf_tail;
+                payload.ecdf_complementary = ecdf_complementary;
+                payload.ecdf_stat = ecdf_stat;
+                payload.violin = violin_spec;
+                payload.summary_line_spec = summary_line_spec;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
                 payload.legend_policy = legend_policy;
                 payload.legend_content = legend_content;
                 payload.heatmap_layout = heatmap_layout;
+                payload.native_scale = native_scale;
                 payload.category_orders = super::CategoryOrders {
                     primary: category_order,
                     x: x_order,
@@ -805,6 +1592,7 @@ impl Blueprint {
                 payload.text_layouts = text_layouts;
                 payload.heatmap_null_row_annotations = heatmap_null_row_annotations;
                 payload.waterfall_labels = waterfall_labels;
+                payload.waterfall_display = waterfall_display;
                 payload.color_label_format = color_label_format;
                 payload.estimate_labels = estimate_labels;
                 payload.estimate_label_format = estimate_label_format;
@@ -831,6 +1619,16 @@ impl Blueprint {
                         ))
                     })
                     .transpose()?;
+                for (side, key) in ["x", "y"].into_iter().enumerate() {
+                    if description.payload.axes[side].units.is_some() {
+                        description.reduction_unit(side)?;
+                        description
+                            .edit_units(side, |_| {})
+                            .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                    } else {
+                        description.capture_axis_config(side);
+                    }
+                }
                 if let Some(labels) = labels_at {
                     labels.apply(resolver, |values, options| {
                         description.bind_point_labels(values, options)
@@ -840,6 +1638,7 @@ impl Blueprint {
                     plan.install(description, Some(resolver))?;
                 }
                 additional(description, resolver)?;
+                description.capture_scale_bars()?;
                 description.payload_mut().panel_themes =
                     super::panel_themes::PanelThemes::restore(description, panel_themes)
                         .map_err(|e| e.with_prefix("panel_themes"))?;
@@ -1037,6 +1836,11 @@ const EXACT_TICK_FIELDS: &[grammar::Field] = &[
 ];
 
 const AXIS_FIELDS: &[grammar::Field] = &[
+    grammar::custom("source_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("analysis_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("target_unit", false, crate::recipe::units::target_schema),
+    grammar::optional::<crate::units::Equivalency>("equivalency"),
+    grammar::custom("references", false, measurements::schema),
     grammar::custom("window", false, |ctx| grammar::pair(axis_bound_schema(ctx))),
     grammar::custom("ticks", false, |ctx| {
         grammar::array(grammar::record(ctx, EXACT_TICK_FIELDS))
@@ -1156,6 +1960,8 @@ fn family_schema(ctx: &mut Schema, kind: PlotKind, name: &str) -> serde_json::Va
         shape = grammar::with(
             shape,
             serde_json::json!({
+                "dependentSchemas":{"annotation_kind":grammar::exclusive(&["annotation_values","keyed_annotation_values"])},
+                "allOf":[grammar::at_most_one(&["annotation_values","keyed_annotation_values"]),grammar::at_most_one(&["display_mask","keyed_display_mask"])],
                 "if":{"properties":{"input":{"not":{"required":["grid"]}}}},
                 "then":{"properties":{"labels":non_grid_labels_schema(ctx)}}
             }),
@@ -1475,6 +2281,7 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
             "category_labels",
             Some(crate::coordinates::CategoryLabelSelection::all()),
         )?;
+        measurements::read(fields, axis).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
         axis.validate(key)?;
     }
     Ok(axes)
@@ -1484,10 +2291,14 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
     clippy::too_many_lines,
     reason = "serializes numeric and temporal axis windows, ticks, scale, reversal, breaks, and minor ticks"
 )]
-fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<Value> {
+fn encode_axes(plot: &PlotDescription, mut writer: Writer<'_>) -> Result<Value> {
     let mut fields = InlineTable::new();
-    for (axis, key) in axes.iter().zip(["x", "y"]) {
+    for (side, (axis, key)) in plot.payload.axes.iter().zip(["x", "y"]).enumerate() {
         let mut value = InlineTable::new();
+        measurements::write(axis, &mut value)?;
+        if let Some(unit) = plot.reduction_unit(side)? {
+            value.insert("analysis_unit", crate::recipe::units::encode_unit(&unit)?);
+        }
         if let Some(window) = axis.window {
             value.insert("window", vec![window.lower, window.upper].encode());
         } else if let Some(window) = &axis.temporal_window {
@@ -1736,6 +2547,51 @@ impl PlotDescription {
                 context.boolean(value, "highlight_cells", &format!("{path}.highlight_cells"))?,
             );
         }
+        if let Some(selection) = &payload.interval_selection {
+            fields.insert(
+                "interval_selection",
+                intervals::capture(selection, context, path, self.interval_source_unit())?,
+            );
+        }
+        if let Some(value) = &payload.display_mask {
+            if let Some(table) = &value.source {
+                fields.insert(
+                    "keyed_display_mask",
+                    cells::capture(table, context, path, "keyed_display_mask")?,
+                );
+            } else {
+                fields.insert(
+                    "display_mask",
+                    context.boolean(
+                        &value.aligned,
+                        "display_mask",
+                        &format!("{path}.display_mask"),
+                    )?,
+                );
+            }
+        }
+        if let Some(value) = &payload.annotation_values {
+            if matches!(value.aligned, crate::AnnotationValues::Text(_)) {
+                fields.insert("annotation_kind", "text".into());
+            }
+            if let Some(table) = &value.source {
+                fields.insert(
+                    "keyed_annotation_values",
+                    cells::capture(table, context, path, "keyed_annotation_values")?,
+                );
+            } else {
+                let field = format!("{path}.annotation_values");
+                let encoded = match &value.aligned {
+                    crate::AnnotationValues::Numeric(values) => {
+                        context.numeric(values, "annotation_values", &field)?
+                    }
+                    crate::AnnotationValues::Text(values) => {
+                        context.text_values(values, "annotation_values", &field)?
+                    }
+                };
+                fields.insert("annotation_values", encoded);
+            }
+        }
         if let Some(bounds) = &payload.line_band {
             let mut band = InlineTable::new();
             band.insert(
@@ -1766,6 +2622,35 @@ impl PlotDescription {
             &self.line_path_style,
             &LinePathStyle::default(),
         );
+        if self.kind() == PlotKind::Stem {
+            authored(
+                &mut fields,
+                "stem_head",
+                &self.payload.stem_head,
+                &StemHead::default(),
+            );
+            authored(
+                &mut fields,
+                "orientation",
+                &self.stem_orientation_spec(),
+                &crate::coordinates::Orientation::Vertical,
+            );
+        }
+        if !self.payload.position.steps().is_empty() {
+            fields.insert(
+                "position",
+                self.payload.position.encode_field(None, "position")?,
+            );
+        }
+        if let Some(connection) = &self.line_connection {
+            fields.insert("connection", connection.encode());
+        }
+        authored(
+            &mut fields,
+            "step_where",
+            &self.step_where,
+            &crate::plots::StepWhere::default(),
+        );
         authored(
             &mut fields,
             "legend_composition",
@@ -1778,22 +2663,233 @@ impl PlotDescription {
         if let Some(value) = self.interaction_connectors {
             fields.insert("interaction_connectors", value.encode());
         }
+        crate::recipe::bar_controls::capture(self, &mut fields, context, path)?;
+        if payload.histogram_bins != HistogramBins::default() {
+            fields.insert(
+                "histogram_bins",
+                payload
+                    .histogram_bins
+                    .encode_field(None, "histogram_bins")?,
+            );
+        }
         authored(
             &mut fields,
-            "bar_spacing",
-            &payload.bar_spacing,
-            &BarSpacing::default(),
+            "histogram_cumulative",
+            &payload.histogram_cumulative,
+            &crate::stats::Cumulative::Off,
         );
         authored(
             &mut fields,
-            "histogram_bins",
-            &payload.histogram_bins,
-            &HistogramBins::default(),
+            "histogram_bin_scope",
+            &payload.histogram_bin_scope,
+            &DistributionScope::Panel,
+        );
+        authored(
+            &mut fields,
+            "histogram_bin_closure",
+            &payload.histogram_bin_closure,
+            &crate::stats::BinClosure::Left,
+        );
+        authored(
+            &mut fields,
+            "histogram_bin_space",
+            &payload.histogram_space,
+            &crate::stats::BinSpace::Data,
+        );
+        authored(
+            &mut fields,
+            "histogram_bin_measure",
+            &payload.histogram_measure,
+            &crate::stats::BinMeasure::Data,
         );
         if let Some(value) = payload.histogram_stat {
             fields.insert("histogram_stat", value.encode());
         }
+        if let Some(value) = payload.histogram_kde_overlay {
+            fields.insert("histogram_kde_overlay", value.encode());
+        }
+        authored(
+            &mut fields,
+            "histogram_element",
+            &payload.histogram_element,
+            &crate::spec::HistogramElement::default(),
+        );
+        if self.is_supplied_density() {
+            self.validate_supplied_density_options()?;
+        }
+        if payload.density_kernel != Kernel::Gaussian {
+            fields.insert(
+                "density_kernel",
+                payload
+                    .density_kernel
+                    .encode_field(None, "density_kernel")?,
+            );
+        }
+        if payload.density_bandwidth != Bandwidth::default() {
+            fields.insert(
+                "density_bandwidth",
+                payload
+                    .density_bandwidth
+                    .encode_field(None, "density_bandwidth")?,
+            );
+        }
+        authored(&mut fields, "density_adjust", &payload.density_adjust, &1.0);
+        authored(
+            &mut fields,
+            "density_grid_scope",
+            &payload.density_grid_scope,
+            &DistributionScope::Group,
+        );
+        authored(
+            &mut fields,
+            match self.kind() {
+                PlotKind::Histogram => "histogram_normalization",
+                PlotKind::Ecdf => "ecdf_normalization",
+                _ => "density_normalization",
+            },
+            &payload.distribution_normalization,
+            &DistributionNormalization::WithinGroup,
+        );
+        if self.kind() == PlotKind::Ecdf {
+            self.ecdf_tail_spec()?;
+            if let Some(enabled) = payload.ecdf_complementary {
+                fields.insert("ecdf_complementary", enabled.encode());
+            } else if let Some(tail) = payload.ecdf_tail {
+                fields.insert("ecdf_tail", tail.encode());
+            }
+            authored(
+                &mut fields,
+                "ecdf_stat",
+                &payload.ecdf_stat,
+                &EcdfStat::Proportion,
+            );
+        }
+        if self.kind() == PlotKind::SummaryLine {
+            let spec = &payload.summary_line_spec;
+            if spec.statistic != crate::stats::Summary::Mean {
+                fields.insert("summary_statistic", spec.statistic.try_encode(None)?);
+            }
+            if !matches!(spec.interval, crate::stats::DisplayInterval::None) {
+                fields.insert("summary_interval", spec.interval.try_encode(None)?);
+            }
+            if spec.omit_null {
+                fields.insert("summary_omit_null", true.encode());
+            }
+            if let Some(unit) = &spec.output_unit {
+                fields.insert("summary_output_unit", unit.expression().to_owned().encode());
+            }
+        }
+        let domain = payload.density_domain;
+        if let Some((lo, hi)) = domain.support {
+            fields.insert("density_support", array(&[lo, hi]));
+        }
+        authored(
+            &mut fields,
+            "density_boundary",
+            &domain.boundary,
+            &DensityBoundary::default(),
+        );
+        authored(
+            &mut fields,
+            "density_support_norm",
+            &domain.norm,
+            &SupportNorm::default(),
+        );
+        authored(
+            &mut fields,
+            "density_cumulative",
+            &domain.cumulative,
+            &false,
+        );
+        authored(
+            &mut fields,
+            "alignment",
+            &self.stack.alignment,
+            &crate::plots::StackAlignment::default(),
+        );
+        authored(
+            &mut fields,
+            "normalization",
+            &self.stack.normalization,
+            &crate::plots::StackNorm::default(),
+        );
+        authored(
+            &mut fields,
+            "stack_baseline",
+            &self.stack.baseline,
+            &crate::plots::StackBaseline::default(),
+        );
+        let violin = &payload.violin;
+        authored(
+            &mut fields,
+            "violin_side",
+            &violin.side,
+            &crate::plots::ViolinSide::Both,
+        );
+        authored(
+            &mut fields,
+            "violin_inner",
+            &violin.inner,
+            &crate::plots::ViolinInner::Auto,
+        );
+        authored(
+            &mut fields,
+            "violin_normalization",
+            &violin.normalization,
+            &crate::plots::ViolinNormalization::Width,
+        );
+        authored(
+            &mut fields,
+            "violin_profile_scope",
+            &violin.profile_scope,
+            &DistributionScope::Panel,
+        );
+        authored(
+            &mut fields,
+            "violin_grid_scope",
+            violin.effective_grid_scope(),
+            &DistributionScope::Panel,
+        );
+        authored(&mut fields, "violin_gap", &violin.gap, &0.0);
+        authored(
+            &mut fields,
+            "violin_orientation",
+            &violin.orientation,
+            &crate::coordinates::Orientation::Vertical,
+        );
+        if let Some(order) = &violin.series_order {
+            fields.insert("violin_series_order", order.encode());
+        }
+        authored(&mut fields, "violin_show_means", &violin.show_means, &false);
+        authored(
+            &mut fields,
+            "violin_show_extrema",
+            &violin.show_extrema,
+            &false,
+        );
+        authored(
+            &mut fields,
+            "violin_show_medians",
+            &violin.show_medians,
+            &false,
+        );
+        if !violin.quantiles.is_empty() {
+            fields.insert("violin_quantiles", violin.quantiles.encode());
+        }
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
+        authored(
+            &mut fields,
+            "stairs_orientation",
+            &payload.stairs_orientation,
+            &Orientation::Vertical,
+        );
+        authored(&mut fields, "stairs_fill", &payload.stairs_fill, &false);
+        authored(
+            &mut fields,
+            "stairs_close_chord",
+            &payload.stairs_close_chord,
+            &false,
+        );
         authored(
             &mut fields,
             "point_outline_visible",
@@ -1812,6 +2908,7 @@ impl PlotDescription {
             &payload.heatmap_layout,
             &HeatmapLayout::default(),
         );
+        authored(&mut fields, "native_scale", &payload.native_scale, &false);
         authored(
             &mut fields,
             "category_order",
@@ -1836,7 +2933,7 @@ impl PlotDescription {
             &mut fields,
             "markers_visible",
             &payload.markers_visible,
-            &true,
+            &(self.kind != PlotKind::Step),
         );
         if let Some(value) = payload.coefficient_reference_line {
             fields.insert("coefficient_reference_line", value.encode());
@@ -1849,12 +2946,36 @@ impl PlotDescription {
         }
         for entry in &payload.added_layers {
             if let Some(layer) = entry.as_authored() {
+                // Verify references before reducing them to portable role names.
+                if layer
+                    .elements
+                    .iter()
+                    .any(crate::elements::Element::has_paint_mapping)
+                {
+                    layer.validate_mappings(true)?;
+                }
                 if layer.has_custom_callback() {
                     let has_pixel_norm = layer
                         .elements
                         .iter()
                         .any(crate::elements::Element::has_non_portable_pixel_scale);
                     let label = layer.name.as_deref().unwrap_or("unnamed");
+                    if layer
+                        .stat
+                        .as_ref()
+                        .is_some_and(crate::stats::Stat::is_function)
+                    {
+                        return Err(Error::Data(format!("added_layers[{}] ({label}).stat: process-local statistical functions cannot be exported in a portable recipe",entry.slot).into()));
+                    }
+                    for (i, element) in layer.elements.iter().enumerate() {
+                        if let Some(mapping) = element
+                            .mappings
+                            .iter()
+                            .find(|mapping| mapping.expression().has_function())
+                        {
+                            return Err(Error::Data(format!("added_layers[{}] ({label}).elements[{i}].mappings.{}: a process-local mapping function cannot be exported",entry.slot,mapping.target().as_str()).into()));
+                        }
+                    }
                     if has_pixel_norm {
                         return Err(Error::Data(
                             format!(
@@ -1911,6 +3032,7 @@ impl PlotDescription {
                 value.encode_field(writer.as_deref_mut(), "waterfall_labels")?,
             );
         }
+        payload.waterfall_display.capture(&mut fields);
         for (name, value) in [
             ("color_label_format", payload.color_label_format.as_deref()),
             (
@@ -1941,6 +3063,7 @@ impl PlotDescription {
                 );
             }
         }
+        matrix_units::capture(self, &mut fields)?;
         matrix_numbers::capture(self, &mut fields, false, writer.as_deref_mut())?;
         authored(
             &mut fields,
@@ -1966,7 +3089,7 @@ impl PlotDescription {
         matrix::capture(self, context, path, &mut fields)?;
         components::capture(self, &mut fields, path, Some(context))?;
         insets::capture(self, &mut fields, Some(context), path)?;
-        let axes = encode_axes(&payload.axes, writer)?;
+        let axes = encode_axes(self, writer)?;
         if axes
             .as_inline_table()
             .is_some_and(|fields| !fields.is_empty())

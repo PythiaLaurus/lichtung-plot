@@ -58,7 +58,7 @@ fn file_and_reference_defaults_are_lazy_and_editing_cycles_is_atomic() {
     std::fs::write(
         &file,
         r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 path = "${UNDEFINED_LICHTUNG_RECIPE_DATA_DIR}/rain.unknown"
 format = "unsupported"
@@ -113,7 +113,7 @@ fn file_recipe(path: &std::path::Path, source: &str, plot: &str) -> Recipe {
     std::fs::write(
         path,
         format!(
-            "recipe_version = \"0.6.0\"\n[bindings]\n{source}\n[plot]\nkind = \"line\"\n{plot}\n"
+            "recipe_version = \"0.7.0\"\n[bindings]\n{source}\n[plot]\nkind = \"line\"\n{plot}\n"
         ),
     )
     .unwrap();
@@ -121,10 +121,8 @@ fn file_recipe(path: &std::path::Path, source: &str, plot: &str) -> Recipe {
 }
 
 #[test]
-fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
-    use arrow_array::{Float64Array, RecordBatch, UInt64Array};
+fn fortran_storage_is_decoded_by_column() {
     use npyz::WriterBuilder;
-    use std::{fs::File, sync::Arc};
 
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -150,25 +148,28 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
         line_values(recipe.build().unwrap()),
         (vec![0., 2.], vec![20., 23.])
     );
+}
 
+#[test]
+fn parquet_source_ids_keep_adjacent_integers_above_binary64_precision() -> lichtung_plot::Result<()>
+{
+    use arrow_array::{ArrayRef, Float64Array, RecordBatch, UInt64Array};
+    use std::{fs::File, sync::Arc};
+
+    let root = tempfile::tempdir()?;
     let batch = RecordBatch::try_from_iter([
         (
-            "day",
-            Arc::new(Float64Array::from(vec![0., 2.])) as arrow_array::ArrayRef,
-        ),
-        (
             "reading",
-            Arc::new(Float64Array::from(vec![20., 23.])) as arrow_array::ArrayRef,
+            Arc::new(Float64Array::from(vec![1., 2.])) as ArrayRef,
         ),
         (
             "id",
-            Arc::new(UInt64Array::from(vec![1_u64 << 53, (1_u64 << 53) + 1]))
-                as arrow_array::ArrayRef,
+            Arc::new(UInt64Array::from(vec![1_u64 << 53, (1_u64 << 53) + 1])) as ArrayRef,
         ),
     ])
     .unwrap();
     let mut writer = parquet::arrow::ArrowWriter::try_new(
-        File::create(root.join("rain.parquet")).unwrap(),
+        File::create(root.path().join("rain.parquet"))?,
         batch.schema(),
         None,
     )
@@ -176,18 +177,18 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
     writer.write(&batch).unwrap();
     writer.close().unwrap();
     let recipe = file_recipe(
-        &recipe_path,
-        "path=\"rain.parquet\"",
-        "input.xy={x=\"day\",y=\"reading\"}\nsource_rows=\"id\"",
+        &root.path().join("trend.toml"),
+        r#"path="rain.parquet""#,
+        "input.xy={x=\"reading\",y=\"reading\"}\nsource_rows=\"id\"",
     );
-    let RecipeFigure::Line(plot) = recipe.build().unwrap() else {
-        panic!("Line")
+    let RecipeFigure::Line(plot) = recipe.build()? else {
+        panic!("line")
     };
-    let x = plot.data(DataRole::X).unwrap();
     assert_eq!(
-        x.source_rows().unwrap().as_slice(),
+        plot.data(DataRole::X)?.source_rows().unwrap().as_slice(),
         &[1_usize << 53, (1_usize << 53) + 1]
     );
+    Ok(())
 }
 
 #[test]
@@ -200,7 +201,7 @@ fn file_labels_keep_string_selection_and_report_errors_at_original_ids() -> lich
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.data]
 path="data.csv"
 schema={eq="string"}
@@ -250,6 +251,118 @@ labels_at={values="eq",syntax="math",alpha=0.0,color='#123456',layout={}}
 }
 
 #[test]
+fn text_fields_follow_physical_positions_before_units_and_logical_keys() -> lichtung_plot::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("line.toml");
+    let data = dir.path().join("raw.tsv");
+    let mut recipe = file_recipe(&path, r#"path="raw.tsv""#, r#"input.xy={x="t",y="d"}"#);
+    let source = BindingSource::file(&data)
+        .has_header(false)
+        .schema([
+            (BindingSelector::index(0), "u8"),
+            (BindingSelector::index(-1), "f32"),
+        ])
+        .field_null_values([(BindingSelector::index(-1), ["NA"])])
+        .column_units([(BindingSelector::index(-1), "cm")])?
+        .key_map([
+            ("t", BindingSelector::index(0)),
+            ("d", BindingSelector::index(-1)),
+        ]);
+    recipe.set_binding_source("data", source)?;
+    recipe.write(&path)?;
+    let mut recipe = Recipe::read(&path)?;
+    for text in ["0\t16777217\n1\tNA\n", "0\tignore\t16777217\n1\tNA\tNA\n"] {
+        std::fs::write(&data, text)?;
+        let RecipeFigure::Line(plot) = recipe.build()? else {
+            panic!("line")
+        };
+        let y = plot.data(DataRole::Y)?.numeric()?;
+        assert_eq!(y.iter().collect::<Vec<_>>(), [Some(16_777_216.), None]);
+        assert_eq!(y.get_unit().unwrap().expression(), "cm");
+    }
+    std::fs::write(&data, "256\t3\n1\t4\n")?;
+    assert!(recipe
+        .check()
+        .unwrap_err()
+        .to_string()
+        .contains("declared type"));
+    let memory = vec![
+        NumericValues::new("t", [256., 1.]),
+        NumericValues::new("d", [16_777_217., 4.]),
+    ];
+    let RecipeFigure::Line(plot) = recipe.build_with([("data", &memory)])? else {
+        panic!("line")
+    };
+    let y = plot.data(DataRole::Y)?.numeric()?;
+    assert_eq!(y.get(0), Some(Some(16_777_217.)));
+    assert!(y.get_unit().is_none());
+
+    // A replacement supplies the entire source, with no inherited options.
+    std::fs::write(&data, "d\tt\n16777217\t256\n4\t1\n")?;
+    recipe.set_binding_source(
+        "data",
+        BindingSource::file(&data)
+            .schema([
+                (BindingSelector::key("t"), "u16"),
+                (BindingSelector::index(0), "f64"),
+            ])
+            .field_null_values([("d", ["missing"])]),
+    )?;
+    assert_eq!(line_values(recipe.build()?).1, [16_777_217., 4.]);
+    Ok(())
+}
+
+#[test]
+fn text_fields_normalize_maps_and_records_without_losing_empty_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("line.toml");
+    let source = |options: &str| {
+        let recipe = file_recipe(
+            &file,
+            &format!("path=\"data.csv\"\n{options}"),
+            r#"input.xy={x="x",y="0"}"#,
+        );
+        recipe.bindings()[0].source().unwrap().clone()
+    };
+    let named = source("schema={\"0\"=\"f32\"}\nnull_values={x=[]}");
+    let records = source(
+        "schema=[{source={key=\"0\"},dtype=\"f32\"}]\nnull_values=[{source=\"x\",values=[]}]",
+    );
+    assert_eq!(named, records);
+    assert_eq!(source("schema=[]"), source("schema={}"));
+    assert_ne!(source("null_values=[]"), source("null_values={}"));
+}
+
+#[test]
+fn text_fields_reject_aliases_at_the_first_available_boundary() -> lichtung_plot::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("data.csv");
+    let mut recipe = file_recipe(
+        &dir.path().join("line.toml"),
+        r#"path="data.csv""#,
+        r#"input.xy={x="time",y="value"}"#,
+    );
+    let file = || BindingSource::file(&data);
+    let same = BindingSelector::key("value");
+    assert!(recipe
+        .set_binding_source(
+            "data",
+            file().schema([(same.clone(), "f64"), (same.clone(), "f32"),])
+        )
+        .is_err());
+    // This alias is visible only after resolving the last physical column.
+    std::fs::write(&data, "time,value\n0,2\n")?;
+    recipe.set_binding_source(
+        "data",
+        file().schema([(same, "f64"), (BindingSelector::index(-1), "f32")]),
+    )?;
+    let error = recipe.check().unwrap_err().to_string();
+    assert!(error.contains("twice"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn text_precision_and_json_integer_zero_preserve_role_semantics() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -283,7 +396,7 @@ fn fixed_paths_share_one_indexed_source_then_belong_to_the_native_drawing(
     let file = dir.path().join("forms.toml");
     std::fs::write(
         &file,
-        r#"recipe_version="0.6.0"
+        r#"recipe_version="0.7.0"
 [bindings.forms]
 [plot]
 kind="drawing"
@@ -396,7 +509,7 @@ fn matrix_repeats_only_the_discovery_axis_after_recapture() -> lichtung_plot::Re
     let directory = tempfile::tempdir()?;
     let file = directory.path().join("axes.toml");
     let declaration = r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 [plot]
 kind = "matrix"
@@ -449,5 +562,36 @@ y_vars = {numeric_only = true}
         message.contains("plot.input.pairs") && message.contains("conflicting"),
         "{message}"
     );
+    Ok(())
+}
+
+#[test]
+fn calendar_keys_rebuild_across_the_full_native_year_range() -> lichtung_plot::Result<()> {
+    use lichtung_plot::data::{Date, LocalTimestamp, RawKey};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("dates.toml");
+    let mut recipe = Plot::line(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    )
+    .get_recipe()?;
+    for year in [0, -1, 10_000, i32::MIN, i32::MAX] {
+        let day = Date::new(year, 1, 2)?;
+        let key = RawKey::Tuple(vec![
+            RawKey::Date(day),
+            RawKey::LocalTimestamp(LocalTimestamp::new(day, 3, 4, 5, 1)?),
+        ]);
+        recipe.set_selector("plot.input.xy.x", BindingSelector::Key(key.clone()))?;
+        recipe.write(&path)?;
+        let values = Bindings::new().bind(key, NumericValues::new("x", [5., 6.]))?;
+        let inputs = Bindings::new()
+            .bind("x", &values)?
+            .bind("y", NumericValues::new("y", [3., 4.]))?;
+        assert_eq!(
+            line_values(Recipe::read(&path)?.build_with(&inputs)?).0,
+            [5., 6.]
+        );
+    }
     Ok(())
 }

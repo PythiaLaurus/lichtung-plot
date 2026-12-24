@@ -469,6 +469,206 @@ fn capture_fields(
     Ok(inputs)
 }
 
+pub(crate) fn interval_selection<K: lichtung_plot::kind::IntervalArms>(
+    config: &super::Config<K>,
+    roots: &InputRoots,
+    rule: &str,
+    value: &Bound<'_, PyAny>,
+    by_series: bool,
+    drawn: bool,
+) -> PyResult<super::Prepared<K>> {
+    use lichtung_plot::elements::{IntervalDomain, IntervalSelection};
+    let mut staged = roots.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    let domain = if drawn {
+        IntervalDomain::Drawn
+    } else {
+        IntervalDomain::Full
+    };
+    let mut selection = match rule {
+        "clear" => {
+            next.native = next.native.clear_interval_selection();
+            return Ok(super::families::finish(next, staged, aliases));
+        }
+        "selection" => {
+            let selected =
+                value.extract::<PyRef<'_, crate::values::intervals::PyIntervalSelection>>()?;
+            if let lichtung_plot::elements::IntervalRule::Mask(mask) = selected.native.get_rule() {
+                next.native = next
+                    .native
+                    .interval_selection_mask(mask.clone())
+                    .map_err(crate::native_error)?;
+            }
+            next.native = next.native.interval_selection(selected.native.clone());
+            return Ok(super::families::finish(next, staged, aliases));
+        }
+        "mask" => {
+            let source = retained_source(&staged, value.py())?;
+            let mask = capture_boolean(
+                source.as_ref(),
+                value,
+                "interval_mask",
+                "interval_selection mask",
+                &mut staged,
+                &mut aliases,
+            )?;
+            next.native = next
+                .native
+                .interval_selection_mask(mask)
+                .map_err(crate::native_error)?;
+            next.native
+                .get_interval_selection()
+                .expect("assigned mask")
+                .clone()
+        }
+        "every" => {
+            let (step, start) = value.extract::<(usize, usize)>()?;
+            IntervalSelection::every(step)
+                .map_err(crate::native_error)?
+                .start(start)
+        }
+        "slice" => {
+            let (start, end, step) = value.extract::<(usize, usize, usize)>()?;
+            IntervalSelection::slice(start, end, step).map_err(crate::native_error)?
+        }
+        "indices" => IntervalSelection::indices(value.extract::<Vec<usize>>()?),
+        "source_rows" => IntervalSelection::source_rows(value.extract::<Vec<usize>>()?),
+        "cells" => {
+            let keys = super::entries(value, "interval_selection cells")?
+                .iter()
+                .map(crate::values::object_model::extract_group_key)
+                .collect::<PyResult<Vec<_>>>()?;
+            IntervalSelection::cells(keys)
+        }
+        "center" | "intersects" => {
+            let (lower, upper) = value.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+            let lo = super::numeric_argument(&lower)?;
+            let hi = super::numeric_argument(&upper)?;
+            if rule == "center" {
+                IntervalSelection::center(lo, hi)
+            } else {
+                IntervalSelection::intersects(lo, hi)
+            }
+            .map_err(crate::native_error)?
+        }
+        _ => return Err(PyTypeError::new_err("unknown interval_selection rule")),
+    };
+    if by_series {
+        selection = selection.by_series().map_err(crate::native_error)?;
+    }
+    next.native = next.native.interval_selection(selection.domain(domain));
+    Ok(super::families::finish(next, staged, aliases))
+}
+
+pub(crate) fn distribution_weights<K: lichtung_plot::kind::DistributionSamples>(
+    config: &super::Config<K>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<super::Prepared<K>> {
+    let mut staged = roots.stage(values.py())?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    next.native = if values.is_none() {
+        next.native.clear_weights()
+    } else {
+        let source = retained_source(&staged, values.py())?;
+        let column = capture_numeric(
+            source.as_ref(),
+            values,
+            "weights",
+            "weights",
+            &mut staged,
+            &mut aliases,
+        )?;
+        next.native.weights(column).map_err(crate::native_error)?
+    };
+    Ok(super::families::finish(next, staged, aliases))
+}
+
+pub(crate) fn sample_weights<K: lichtung_plot::kind::Marker>(
+    config: &super::Config<K>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+    kind: &str,
+    assign: impl FnOnce(
+        lichtung_plot::Plot<K>,
+        Option<(
+            lichtung_plot::stats::FitWeights,
+            lichtung_plot::stats::WeightKind,
+        )>,
+    ) -> lichtung_plot::Result<lichtung_plot::Plot<K>>,
+) -> PyResult<super::Prepared<K>> {
+    use lichtung_plot::stats::{FitWeights, WeightKind};
+    let mut staged = roots.stage(values.py())?;
+    let mut aliases = Vec::new();
+    let source = retained_source(&staged, values.py())?;
+    let weights = match (kind, values.is_none()) {
+        ("case", true) => None,
+        ("case", false) => Some((
+            FitWeights::Numeric(capture_numeric(
+                source.as_ref(),
+                values,
+                "weights",
+                "weights",
+                &mut staged,
+                &mut aliases,
+            )?),
+            WeightKind::Case,
+        )),
+        ("frequency", false) => Some((
+            FitWeights::Frequency(capture_id(
+                source.as_ref(),
+                values,
+                "weights",
+                "weights",
+                &mut staged,
+                &mut aliases,
+            )?),
+            WeightKind::Frequency,
+        )),
+        ("frequency", true) => {
+            return Err(PyTypeError::new_err(
+                "frequency weights require an integer column",
+            ))
+        }
+        _ => {
+            return Err(PyTypeError::new_err(
+                "bar weight kind must be case or frequency",
+            ))
+        }
+    };
+    let mut next = config.clone();
+    next.native = assign(next.native, weights).map_err(crate::native_error)?;
+    Ok(super::families::finish(next, staged, aliases))
+}
+
+pub(crate) fn summary_sampling_units(
+    config: &super::Config<lichtung_plot::kind::SummaryLine>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<super::Prepared<lichtung_plot::kind::SummaryLine>> {
+    let mut staged = roots.stage(values.py())?;
+    let mut aliases = Vec::new();
+    let source = retained_source(&staged, values.py())?;
+    let mut next = config.clone();
+    if values.is_none() {
+        next.native = next.native.clear_sampling_units();
+    } else {
+        let units = super::channels::capture_sampling_units(
+            source.as_ref(),
+            values,
+            &mut staged,
+            &mut aliases,
+        )?;
+        next.native = next
+            .native
+            .sampling_units(units)
+            .map_err(crate::native_error)?;
+    }
+    Ok(super::families::finish(next, staged, aliases))
+}
+
 fn capture_numeric(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -761,7 +961,7 @@ fn selected_field<'a, 'py>(
     }
 }
 
-fn capture_id(
+pub(in crate::input) fn capture_id(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     alias: &str,
@@ -787,22 +987,7 @@ fn capture_id(
     }
     if super::native_sequence(value) {
         let cells = super::entries(value, role)?;
-        let mut values = Vec::with_capacity(cells.len());
-        for cell in cells {
-            if cell.is_none() {
-                values.push(None);
-            } else {
-                match crate::values::data::capture_key(&cell)? {
-                    RawKey::Integer(value) => values.push(Some(value)),
-                    _ => {
-                        return Err(PyTypeError::new_err(format!(
-                            "{role} requires exact integer values"
-                        )));
-                    }
-                }
-            }
-        }
-        return IntegerValues::nullable(alias, values).map_err(crate::native_error);
+        return super::integer_cells(cells, alias, role);
     }
     let mut direct = Direct::new(value, Role::Ids, alias, roots, aliases)?;
     if direct.rank != 1 {

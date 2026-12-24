@@ -41,8 +41,10 @@ pub(crate) enum FillRole {
     BarBody,
     BoxBody,
     ViolinBody,
+    StackArea,
     LineBand,
     RegressionBand,
+    HistogramBin,
     DensityArea,
     MarginalDensity,
     MatrixDensity,
@@ -53,6 +55,7 @@ pub(crate) enum LineRole {
     SeriesLine,
     PathLine,
     DensityLine,
+    HistogramBin,
     InteractionConnector,
     SummaryStroke,
     RegressionFit,
@@ -71,6 +74,7 @@ pub(crate) enum MarkPaintRole {
 pub(crate) enum MarkStyleRole {
     PointShape(PointRole),
     LinePattern(LineRole),
+    AreaHatch(FillRole),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +145,7 @@ impl AlphaBindings {
 pub(crate) enum StyleBinding {
     Role(MarkStyleRole),
     InteractionGroup { field: RawField, value: RawCategory },
+    HueAuxiliary { field: RawField, value: RawCategory },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -156,6 +161,7 @@ pub(crate) struct PaintBindings {
 pub(crate) struct StyleBindings {
     pub(super) point_shape: Option<StyleBinding>,
     pub(super) line_pattern: Option<StyleBinding>,
+    pub(super) area_hatch: Option<StyleBinding>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +183,8 @@ pub(crate) enum StyleExplanation {
     Constant,
     ExplainedGroup,
     NeutralizedGroup,
+    ExplainedHueAuxiliary,
+    NeutralizedHueAuxiliary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,6 +197,7 @@ pub(crate) struct GuideExplanationMask {
     pub(super) fill_outline: Option<RgbExplanation>,
     pub(super) point_shape: Option<StyleExplanation>,
     pub(super) line_pattern: Option<StyleExplanation>,
+    pub(super) area_hatch: Option<StyleExplanation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -419,25 +428,39 @@ impl GuideSourceKey {
     }
 
     pub(crate) fn with_fill(
-        mut self,
+        self,
         fill: &crate::theme::DataFillTheme,
         color: (u8, u8, u8),
         role: FillRole,
     ) -> Self {
+        let mapped_outline = fill
+            .get_outline()
+            .is_some_and(|outline| outline.mapped_width().is_some());
+        self.with_fill_style(fill.backend_style(color), mapped_outline, role)
+    }
+
+    pub(crate) fn with_fill_style(
+        mut self,
+        style: crate::render::backend::FillStyle,
+        mapped_outline: bool,
+        role: FillRole,
+    ) -> Self {
+        let has_outline = style.stroke_width > 0.0;
         self.mapping.paint_bindings.fill_paint = Some(self.rgb(MarkPaintRole::FillPaint(role)));
-        self.mapping.paint_bindings.fill_outline = fill.get_outline().map(|outline| {
-            if outline.mapped_width().is_some() {
+        self.mapping.paint_bindings.fill_outline = has_outline.then(|| {
+            if mapped_outline {
                 self.rgb(MarkPaintRole::FillOutline(role))
             } else {
                 RgbBinding::Role(MarkPaintRole::FillOutline(role))
             }
         });
-        self.key.fill = Some(fill.backend_style(color));
+        self.mapping.style_bindings.area_hatch =
+            Some(StyleBinding::Role(MarkStyleRole::AreaHatch(role)));
+        self.key.fill = Some(style);
         self.mapping.alpha_bindings.fill_paint =
             Some(AlphaBinding::Role(MarkPaintRole::FillPaint(role)));
-        self.mapping.alpha_bindings.fill_outline = fill
-            .get_outline()
-            .map(|_| AlphaBinding::Role(MarkPaintRole::FillOutline(role)));
+        self.mapping.alpha_bindings.fill_outline =
+            has_outline.then_some(AlphaBinding::Role(MarkPaintRole::FillOutline(role)));
         self.key.explanation =
             GuideExplanation::Complete(self.mapping.alpha_bindings.explanation());
         self
@@ -466,6 +489,68 @@ impl GuideSourceKey {
         Ok(self)
     }
 
+    fn hue_identity(&self) -> Result<(&RawField, &RawCategory)> {
+        match &self.identity {
+            GuideEntryIdentity::Category { field, value } => Ok((field, value)),
+            GuideEntryIdentity::Pair {
+                hue_field,
+                hue_value,
+                ..
+            } => Ok((hue_field, hue_value)),
+            _ => Err(invalid(
+                "hue auxiliary style requires a raw categorical hue identity",
+            )),
+        }
+    }
+
+    pub(crate) fn with_hue_auxiliary_point_shape(mut self) -> Result<Self> {
+        let (field, value) = self.hue_identity()?;
+        if self.key.point.is_some()
+            && !matches!(
+                self.mapping.style_bindings.point_shape,
+                Some(StyleBinding::InteractionGroup { .. })
+            )
+        {
+            self.mapping.style_bindings.point_shape = Some(StyleBinding::HueAuxiliary {
+                field: field.clone(),
+                value: value.clone(),
+            });
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn with_hue_auxiliary_line_pattern(mut self) -> Result<Self> {
+        let (field, value) = self.hue_identity()?;
+        if self.key.line.is_some()
+            && !matches!(
+                self.mapping.style_bindings.line_pattern,
+                Some(StyleBinding::InteractionGroup { .. })
+            )
+        {
+            self.mapping.style_bindings.line_pattern = Some(StyleBinding::HueAuxiliary {
+                field: field.clone(),
+                value: value.clone(),
+            });
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn with_hue_auxiliary_area_hatch(mut self) -> Result<Self> {
+        let (field, value) = self.hue_identity()?;
+        if self.key.fill.is_some()
+            && !matches!(
+                self.mapping.style_bindings.area_hatch,
+                Some(StyleBinding::InteractionGroup { .. })
+            )
+        {
+            self.mapping.style_bindings.area_hatch = Some(StyleBinding::HueAuxiliary {
+                field: field.clone(),
+                value: value.clone(),
+            });
+        }
+        Ok(self)
+    }
+
     pub(super) fn validate(&self, plot: &PlotDescription) -> Result<()> {
         let paints = &self.mapping.paint_bindings;
         let styles = &self.mapping.style_bindings;
@@ -483,6 +568,7 @@ impl GuideSourceKey {
             || self.key.line.is_some() != paints.line_stroke.is_some()
             || self.key.line.is_some() != styles.line_pattern.is_some()
             || self.key.fill.is_some() != paints.fill_paint.is_some()
+            || self.key.fill.is_some() != styles.area_hatch.is_some()
             || self
                 .key
                 .fill
@@ -541,6 +627,15 @@ impl GuideSourceKey {
             self.key.fill.as_mut().map(|fill| &mut fill.color),
             plot,
         )?;
+        if let Some(fill) = self.key.fill.as_mut() {
+            let alpha = fill.color.get_alpha();
+            if let Some(hatch) = fill.hatch.as_mut() {
+                hatch.color = hatch.color.with_alpha(alpha);
+                if let Some(bg) = hatch.background.as_mut() {
+                    *bg = bg.with_alpha(alpha);
+                }
+            }
+        }
         self.key.explanation = GuideExplanation::Complete(bindings.explanation());
         Ok(())
     }
@@ -625,25 +720,48 @@ impl GuideSourceKey {
         for (slot, binding) in [
             ("point shape", &styles.point_shape),
             ("line pattern", &styles.line_pattern),
+            ("area hatch", &styles.area_hatch),
         ] {
-            if let Some(StyleBinding::InteractionGroup { field, value }) = binding {
-                let valid = match (&self.mapping.encoding, &self.identity) {
-                    (
-                        GuideEncoding::Joint { field: expected },
-                        GuideEntryIdentity::Category { value: raw, .. },
-                    ) => field == expected && value == raw,
-                    (
-                        GuideEncoding::IndependentPair { group, .. },
-                        GuideEntryIdentity::Pair { group_value, .. },
-                    ) => field == group && value == group_value,
-                    _ => false,
-                };
-                if !valid {
-                    return Err(invalid(&format!(
-                        "{slot} maps a different raw group identity"
-                    )));
+            match binding {
+                Some(StyleBinding::InteractionGroup { field, value }) => {
+                    let valid = match (&self.mapping.encoding, &self.identity) {
+                        (
+                            GuideEncoding::Joint { field: expected },
+                            GuideEntryIdentity::Category { value: raw, .. },
+                        ) => field == expected && value == raw,
+                        (
+                            GuideEncoding::IndependentPair { group, .. },
+                            GuideEntryIdentity::Pair { group_value, .. },
+                        ) => field == group && value == group_value,
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(invalid(&format!(
+                            "{slot} maps a different raw group identity"
+                        )));
+                    }
+                    group_style = true;
                 }
-                group_style = true;
+                Some(StyleBinding::HueAuxiliary { field, value }) => {
+                    let valid = match &self.identity {
+                        GuideEntryIdentity::Category {
+                            field: expected,
+                            value: raw,
+                        } => field == expected && value == raw,
+                        GuideEntryIdentity::Pair {
+                            hue_field,
+                            hue_value,
+                            ..
+                        } => field == hue_field && value == hue_value,
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(invalid(&format!(
+                            "{slot} maps a different raw hue identity"
+                        )));
+                    }
+                }
+                _ => {}
             }
         }
         if matches!(self.mapping.encoding, GuideEncoding::IndependentPair { .. }) && !group_style {
@@ -670,24 +788,24 @@ fn bind_alpha(
         MarkPaintRole::PointFill(PointRole::Primary | PointRole::MandatoryStrip) => {
             Some((AlphaTarget::Point, AlphaUnitKind::Observation))
         }
-        MarkPaintRole::LineStroke(role) => Some((
-            AlphaTarget::Line,
-            match role {
-                LineRole::SeriesLine
-                | LineRole::PathLine
-                | LineRole::DensityLine
-                | LineRole::InteractionConnector => AlphaUnitKind::Series,
-                LineRole::SummaryStroke => AlphaUnitKind::Aggregate,
-                LineRole::RegressionFit => AlphaUnitKind::Single,
-            },
-        )),
+        MarkPaintRole::LineStroke(role) => Some(match role {
+            LineRole::HistogramBin => (AlphaTarget::Fill, AlphaUnitKind::Bin),
+            LineRole::SeriesLine
+            | LineRole::PathLine
+            | LineRole::DensityLine
+            | LineRole::InteractionConnector => (AlphaTarget::Line, AlphaUnitKind::Series),
+            LineRole::SummaryStroke => (AlphaTarget::Line, AlphaUnitKind::Aggregate),
+            LineRole::RegressionFit => (AlphaTarget::Line, AlphaUnitKind::Single),
+        }),
         MarkPaintRole::FillPaint(role) => Some((
             AlphaTarget::Fill,
             match role {
                 FillRole::BarBody | FillRole::BoxBody | FillRole::ViolinBody => {
                     AlphaUnitKind::Aggregate
                 }
-                FillRole::LineBand
+                FillRole::HistogramBin => AlphaUnitKind::Bin,
+                FillRole::StackArea
+                | FillRole::LineBand
                 | FillRole::DensityArea
                 | FillRole::MarginalDensity
                 | FillRole::MatrixDensity => AlphaUnitKind::Series,
@@ -700,12 +818,11 @@ fn bind_alpha(
     };
     if let Some((target, unit)) = selected {
         let input = plot.alpha_inputs().get(target);
-        if let Some(alpha) = input.get_fixed() {
-            let paint = paint.ok_or_else(|| invalid("fixed alpha has no actual paint"))?;
-            *paint = paint.with_alpha(alpha);
-        } else if input.values().is_some() {
-            let paint = paint.ok_or_else(|| invalid("data-alpha binding has no actual paint"))?;
-            *paint = paint.with_alpha(1.0);
+        if !input.is_theme() {
+            let paint = paint.ok_or_else(|| invalid("alpha binding has no actual paint"))?;
+            *paint = paint.with_alpha(input.discrete_key_alpha(paint.get_alpha()));
+        }
+        if input.values().is_some() {
             *binding = AlphaBinding::Data {
                 target,
                 unit,

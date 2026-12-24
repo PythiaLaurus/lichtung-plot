@@ -9,6 +9,7 @@ use crate::{
         schema::{self as grammar, Example, Field, Schema},
     },
     spec::{ErrorBar, HistogramStat, PlotKind},
+    stats::Summary,
     Color, Result,
 };
 
@@ -83,15 +84,49 @@ const SCATTER_XY: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const STEM_RECORDS: &[Field] = &[
+    scoped_role("position", true).example(Example::Column("one position per observation")),
+    numeric("value", true),
+    custom("position_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("position_cf_time"),
+    custom("position_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const SAMPLES: &[Field] = &[numeric("values", true)];
-const DISTRIBUTION: &[Field] = &[category("category", true), numeric("value", true)];
+const HISTOGRAM_SAMPLES: &[Field] = &[numeric("values", true), numeric("weights", false)];
+pub(super) const EVALUATION_GRID: &[Field] = &[numeric("points", true)];
+const DENSITY: &[Field] = &[
+    numeric("values", true),
+    numeric("weights", false),
+    custom("grid", false, |ctx| grammar::group(ctx, EVALUATION_GRID))
+        .example(Example::Group(EVALUATION_GRID)),
+];
+pub(crate) const POSITION_TYPE: Field = custom("category_type", false, |_| {
+    grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+});
+pub(crate) const POSITION_CF: Field = optional::<crate::data::CfTimeReference>("category_cf_time");
+pub(crate) const POSITION_DURATION: Field = custom("category_duration_unit", false, |_| {
+    grammar::choices(DURATION_UNITS)
+});
+const DISTRIBUTION: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("value", true),
+];
 const CELLS: &[Field] = &[
     category("x", true),
     category("y", true),
@@ -99,6 +134,9 @@ const CELLS: &[Field] = &[
 ];
 const STACKED: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     category("series", true),
 ];
@@ -112,9 +150,11 @@ const LINE: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -129,14 +169,63 @@ const TRAJECTORY: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
     category("group", true),
 ];
+const STACK_LONG: &[Field] = &[
+    SCATTER_XY[0],
+    SCATTER_XY[2],
+    SCATTER_XY[4],
+    SCATTER_XY[5],
+    numeric("value", true),
+    category("series", true),
+];
+const STACK_SERIES: &[Field] = &[
+    STACK_LONG[0],
+    STACK_LONG[1],
+    STACK_LONG[2],
+    STACK_LONG[3],
+    STACK_LONG[4],
+    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#)),
+];
+const STACK_MATRIX: &[Field] = &[
+    STACK_LONG[0],
+    STACK_LONG[1],
+    STACK_LONG[2],
+    STACK_LONG[3],
+    mandatory::<Vec<crate::data::RawKey>>("series_keys").example(Example::Literal(r#"["A","B"]"#)),
+    collection("thickness"),
+];
+const STEP: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const STAIRS_EDGES: &[Field] = &[
+    numeric("edges", true),
+    numeric("values", true),
+    custom("edges_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("edges_cf_time"),
+    custom("edges_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const STAIRS_INDEXED: &[Field] = &[numeric("values", true)];
 const LINE_PATH: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -146,9 +235,11 @@ const LINE_PATH: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -156,6 +247,9 @@ const LINE_PATH: &[Field] = &[
 ];
 const POINT_INTERVAL: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("estimate", true),
     numeric("lower", true),
     numeric("upper", true),
@@ -183,6 +277,9 @@ const INTERACTION: &[Field] = &[
 ];
 const DUMBBELL: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("left", true),
     numeric("right", true),
     mandatory::<String>("left_label").example(Example::Literal(r#""Before""#)),
@@ -190,26 +287,147 @@ const DUMBBELL: &[Field] = &[
     mandatory::<String>("right_label").example(Example::Literal(r#""After""#)),
     mandatory::<Color>("right_color").example(Example::Literal(r##""#A14D35""##)),
 ];
+const SUMMARY_LINE: &[Field] = &[
+    numeric("x", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("value", true),
+    numeric("weights", false),
+    custom("weight_kind", false, |_| {
+        grammar::choices(&["case", "frequency"])
+    })
+    .example(Example::Literal(r#""case""#)),
+    category("sampling_units", false),
+];
 const BAR_SAMPLES: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
+    numeric("weights", false),
+    custom("weight_kind", false, |_| {
+        grammar::choices(&["case", "frequency"])
+    })
+    .example(Example::Literal(r#""case""#)),
+    optional::<Summary>("statistic").example(Example::Literal(r#""median""#)),
     optional::<ErrorBar>("error_bar").example(Example::Literal(
         r#"{kind="confidence_interval",algorithm="bootstrap",resamples=1000,seed=0}"#,
     )),
     category("units", false),
 ];
+const BAR_HEIGHTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("height", true),
+    custom("height_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("height_cf_time"),
+    custom("height_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("lower", false),
+    numeric("upper", false),
+    numeric("error_minus", false),
+    numeric("error_plus", false),
+];
+const BAR_SPANS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("start", true),
+    custom("start_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("start_cf_time"),
+    custom("start_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("end", true),
+    custom("end_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("end_cf_time"),
+    custom("end_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("lower", false),
+    numeric("upper", false),
+    numeric("error_minus", false),
+    numeric("error_plus", false),
+];
+const BAR_MATRIX_HEIGHTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series_keys", true),
+    custom("series_keys_type", false, |_| {
+        grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("series_keys_cf_time"),
+    custom("series_keys_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    collection("heights"),
+];
+const BAR_MATRIX_ESTIMATES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series_keys", true),
+    custom("series_keys_type", false, |_| {
+        grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("series_keys_cf_time"),
+    custom("series_keys_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    collection("estimates"),
+];
+const BAR_INTERVALS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("value", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
 const BAR_ESTIMATES: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     numeric("lower", false),
     numeric("upper", false),
 ];
-const RAINCLOUD_SAMPLES: &[Field] = &[category("category", true), numeric("values", true)];
+const RAINCLOUD_SAMPLES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("values", true),
+];
 const CORNER: Field = optional::<bool>("corner").example(Example::Literal("true"));
 const MATRIX: &[Field] = &[collection("variables"), CORNER];
 const MATRIX_PAIRS: &[Field] = &[collection("x_vars"), collection("y_vars"), CORNER];
 const BEESWARM: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     numeric("color", false),
     optional::<Option<Color>>("fixed_color").example(Example::Literal(r##""#426B9E""##)),
@@ -218,6 +436,13 @@ const WATERFALL: &[Field] = &[
     category("labels", true),
     numeric("deltas", true),
     optional::<f64>("base").example(Example::Literal("0.0")),
+];
+const WATERFALL_STAGES: &[Field] = &[
+    category("category", true),
+    numeric("value", true),
+    category("measure", true),
+    optional::<f64>("base").example(Example::Literal("0.0")),
+    numeric("baseline", false),
 ];
 pub(in crate::recipe) const GRID: &[Field] = &[custom(
     "fill",
@@ -232,6 +457,7 @@ const WIDE_XY: &[Field] = &[
     custom("x_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -241,7 +467,10 @@ const INDEXED: &[Field] = &[
     optional::<GeneratedColumns>("column_identity"),
 ];
 const WIDE_DISTRIBUTION: &[Field] = &[
-    scoped_role("category", true).example(Example::Column("one category per source row")),
+    scoped_role("category", true).example(Example::Column("one position per source row")),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     collection("value"),
     optional::<GeneratedColumns>("column_identity"),
 ];
@@ -250,7 +479,10 @@ const COLUMNS: &[Field] = &[
     optional::<GeneratedColumns>("column_identity"),
 ];
 const WIDE_RAINCLOUD: &[Field] = &[
-    scoped_role("category", true).example(Example::Column("one category per source row")),
+    scoped_role("category", true).example(Example::Column("one position per source row")),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     collection("values"),
     optional::<GeneratedColumns>("column_identity"),
 ];
@@ -263,6 +495,7 @@ pub(super) const HISTOGRAM_BINS: &[Field] = &[
     numeric("lower", true),
     numeric("upper", true),
     numeric("height", true),
+    numeric("decade_widths", false),
     optional::<HistogramStat>("stat").example(Example::Literal(r#""count""#)),
 ];
 pub(super) const HISTOGRAM_KDE: &[Field] = &[numeric("x", true), numeric("density", true)];
@@ -282,8 +515,125 @@ pub(super) const HISTOGRAM_GEOMETRY: &[Field] = &[
     optional::<Option<String>>("height_dimension").example(Example::Literal(r#""height""#)),
 ];
 
+pub(super) const VIOLIN_CURVE_NODES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("coordinate", true),
+    numeric("density", true),
+];
+pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("q1", true),
+    numeric("median", true),
+    numeric("q3", true),
+    numeric("low", true),
+    numeric("high", true),
+    numeric("lower_fence", false),
+    numeric("upper_fence", false),
+];
+pub(super) const VIOLIN_CURVE_OBSERVATIONS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("value", true),
+];
+pub(super) const VIOLIN_CURVE_COUNTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("count", true),
+];
+pub(super) const VIOLIN_CURVE_MEANS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("mean", true),
+];
+pub(super) const VIOLIN_CURVE_EXTREMA: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("low", true),
+    numeric("high", true),
+];
+pub(super) const VIOLIN_CURVE_QUANTILES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("probability", true),
+    numeric("value", true),
+];
+pub(super) const VIOLIN_CURVES: &[Field] = &[
+    custom("curves", true, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_NODES))
+    })
+    .example(Example::Group(VIOLIN_CURVE_NODES)),
+    custom("summaries", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_SUMMARIES))
+    })
+    .example(Example::Group(VIOLIN_CURVE_SUMMARIES)),
+    custom("observations", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    custom("outliers", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    custom("counts", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_COUNTS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_COUNTS)),
+    custom("means", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_MEANS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_MEANS)),
+    custom("extrema", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_EXTREMA))
+    })
+    .example(Example::Group(VIOLIN_CURVE_EXTREMA)),
+    custom("quantiles", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_QUANTILES))
+    })
+    .example(Example::Group(VIOLIN_CURVE_QUANTILES)),
+];
+
 pub(super) const RAINCLOUD_SUMMARY: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     category("hue", false),
     numeric("q1", true),
     numeric("median", true),
@@ -291,36 +641,45 @@ pub(super) const RAINCLOUD_SUMMARY: &[Field] = &[
 ];
 pub(super) const RAINCLOUD_DENSITY: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     category("hue", false),
     numeric("y", true),
     numeric("normalized_width", true),
 ];
 pub(super) const RAINCLOUD_POINTS: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     category("hue", false),
     numeric("y", true),
     numeric("normalized_strip", true),
 ];
-pub(super) const RAINCLOUD_RESULT: &[Field] = &[custom(
-    "result",
-    true,
-    crate::recipe::keys::object_reference_schema,
-)];
+pub(super) const RAINCLOUD_RESULT: &[Field] = &[
+    custom("result", true, crate::recipe::keys::object_reference_schema),
+    POSITION_TYPE,
+];
 pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
     custom("summary", true, |ctx| {
-        grammar::group(ctx, RAINCLOUD_SUMMARY)
+        super::position::schema(grammar::group(ctx, RAINCLOUD_SUMMARY))
     })
     .example(Example::Group(RAINCLOUD_SUMMARY)),
     custom("density", true, |ctx| {
-        grammar::group(ctx, RAINCLOUD_DENSITY)
+        super::position::schema(grammar::group(ctx, RAINCLOUD_DENSITY))
     })
     .example(Example::Group(RAINCLOUD_DENSITY)),
-    custom("points", true, |ctx| grammar::group(ctx, RAINCLOUD_POINTS))
-        .example(Example::Group(RAINCLOUD_POINTS)),
+    custom("points", true, |ctx| {
+        super::position::schema(grammar::group(ctx, RAINCLOUD_POINTS))
+    })
+    .example(Example::Group(RAINCLOUD_POINTS)),
     mandatory::<String>("category_dimension").example(Example::Literal(r#""category""#)),
     mandatory::<String>("value_dimension").example(Example::Literal(r#""value""#)),
     optional::<Option<String>>("hue_dimension").example(Example::Literal(r#""group""#)),
 ];
+
+pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
 
 pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
@@ -331,10 +690,25 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("indexed", INDEXED),
         ],
         K::Regression | K::Marginal => vec![group("xy", XY)],
-        K::Density | K::Qq => vec![group("samples", SAMPLES)],
-        K::Histogram => vec![group("samples", SAMPLES), geometry(HISTOGRAM_GEOMETRY)],
-        K::Boxplot | K::Violin => vec![
+        K::Density => vec![group("samples", DENSITY), group("curve", DENSITY_CURVE)],
+        K::Ecdf => vec![group("samples", HISTOGRAM_SAMPLES)],
+        K::Qq => vec![group("samples", SAMPLES)],
+        K::Histogram => vec![
+            group("samples", HISTOGRAM_SAMPLES),
+            geometry(HISTOGRAM_GEOMETRY),
+        ],
+        K::Boxplot => vec![
             group("samples", DISTRIBUTION),
+            group("wide", WIDE_DISTRIBUTION),
+            group("columns", COLUMNS),
+        ],
+        K::Violin => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "curves",
+                fields: VIOLIN_CURVES,
+                grouped: false,
+            },
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
         ],
@@ -345,8 +719,20 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
         ],
+        K::Step => vec![group("xy", STEP)],
+        K::Stairs => vec![
+            group("edges", STAIRS_EDGES),
+            group("indexed", STAIRS_INDEXED),
+        ],
+        K::SummaryLine => vec![group("samples", SUMMARY_LINE)],
         K::Trajectory => vec![group("xy", TRAJECTORY)],
+        K::Stackplot => vec![
+            group("long", STACK_LONG),
+            group("series", STACK_SERIES),
+            group("matrix", STACK_MATRIX),
+        ],
         K::LinePath => vec![group("xy", LINE_PATH)],
+        K::Stem => vec![group("records", STEM_RECORDS)],
         K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
         K::Coefficient => vec![
             group("estimates", COEFFICIENT_ESTIMATES),
@@ -358,6 +744,11 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Bar | K::HorizontalBar => vec![
             group("samples", BAR_SAMPLES),
             group("estimates", BAR_ESTIMATES),
+            group("estimates_with_intervals", BAR_INTERVALS),
+            group("heights", BAR_HEIGHTS),
+            group("spans", BAR_SPANS),
+            group("heights_matrix", BAR_MATRIX_HEIGHTS),
+            group("estimates_matrix", BAR_MATRIX_ESTIMATES),
         ],
         K::Raincloud => vec![
             group("samples", RAINCLOUD_SAMPLES),
@@ -367,7 +758,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Matrix => vec![group("columns", MATRIX), group("pairs", MATRIX_PAIRS)],
         K::Beeswarm => vec![group("samples", BEESWARM)],
-        K::Waterfall => vec![group("deltas", WATERFALL)],
+        K::Waterfall => vec![
+            group("deltas", WATERFALL),
+            group("stages", WATERFALL_STAGES),
+        ],
         K::Drawing => vec![empty("blank")],
         K::Table => vec![group("columns", &[]), group("rows", &[]), empty("empty")],
     }
@@ -392,8 +786,28 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         if shape["properties"].get("lower").is_some() && shape["properties"].get("upper").is_some(){
             shape=grammar::dependent_pair(shape,"lower","upper");
         }
+        if shape["properties"].get("error_minus").is_some() && shape["properties"].get("error_plus").is_some(){
+            shape=grammar::dependent_pair(shape,"error_minus","error_plus");
+        }
+        for (name, kind) in [("x_cf_time","x_type"), ("y_cf_time","y_type")] {
+            if shape["properties"].get(name).is_some() {
+                shape = grammar::with(shape,json!({
+                    "if":{"required":[name]},
+                    "then":{"required":[kind],"properties":{(kind):{"const":"instant"}}}
+                }));
+            }
+        }
+        if shape["properties"].get("category_type").is_some(){
+            shape=super::position::schema(shape);
+        }
+        if shape["properties"].get("weight_kind").is_some(){
+            shape=grammar::with(shape,json!({"dependentRequired":{"weight_kind":["weights"]}}));
+        }
         if kind==PlotKind::Beeswarm {
             shape=grammar::with(shape,json!({"not":{"required":["color","fixed_color"],"properties":{"fixed_color":{"not":{"const":false}}}}}));
+        }
+        if kind == PlotKind::Stackplot && mode.name == "series" {
+            shape = grammar::with(grammar::array(shape), json!({"minItems":1}));
         }
         grammar::object([(mode.name,shape)],&[mode.name])
     }))

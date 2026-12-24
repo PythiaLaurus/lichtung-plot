@@ -1,6 +1,8 @@
 //! Typed ordinary-bar inputs and generated error-bar specifications.
 
 use super::estimate::Bounds;
+use crate::data::{AxisValues, NdArray};
+use crate::stats::{IntervalFunction, SampleView, Summary};
 use crate::{CategoryValues, Error, NumericValues};
 
 const DEFAULT_LEVEL: f64 = 0.95;
@@ -11,30 +13,70 @@ const MAX_RESAMPLES: usize = 1_000_000;
 #[derive(Debug, Clone)]
 pub struct BarInput {
     pub(crate) source: BarSource,
+    pub(crate) matrix: Option<BarMatrix>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum BarSource {
     Samples {
+        weights: Option<std::sync::Arc<crate::stats::FitWeights>>,
         values: NumericValues,
         error_bar: ErrorBar,
+        statistic: Summary,
     },
     Estimates {
         values: NumericValues,
         bounds: Option<Bounds>,
     },
+    Intervals {
+        values: NumericValues,
+        bounds: Bounds,
+    },
+    Heights {
+        values: AxisValues,
+        error: Option<BarErrorSpec>,
+    },
+    Spans {
+        start: AxisValues,
+        end: AxisValues,
+        error: Option<BarErrorSpec>,
+    },
+}
+
+/// Supplied error endpoints or signed relative offsets for a bar entity.
+#[derive(Debug, Clone)]
+pub(crate) enum BarErrorSpec {
+    /// Absolute bounds on the value axis.
+    Bounds(Bounds),
+    /// Relative negative and positive sizes from the actual entity endpoint.
+    Offsets {
+        minus: NumericValues,
+        plus: NumericValues,
+    },
+}
+
+/// Actual ordered axes and original matrix retained for readback and recipes.
+#[derive(Debug, Clone)]
+pub(crate) struct BarMatrix {
+    pub(crate) categories: AxisValues,
+    pub(crate) series: AxisValues,
+    pub(crate) values: NdArray<f64, 2>,
+    pub(crate) heights: bool,
+    pub(crate) expanded_series: CategoryValues,
 }
 
 impl BarInput {
-    /// Use raw observations, rendering each cell's arithmetic mean.
+    /// Use raw observations, rendering each cell's selected summary statistic.
     ///
-    /// The default error bar is a deterministic two-sided 95% percentile
-    /// bootstrap confidence interval with 1,000 resamples and seed zero.
+    /// The default statistic is the arithmetic mean. The default error bar is a
+    /// deterministic two-sided 95% percentile bootstrap confidence interval with
+    /// 1,000 resamples and seed zero.
     #[must_use]
     pub fn samples(values: NumericValues) -> BarSamples {
         BarSamples {
             values,
             error_bar: ErrorBar::confidence_interval().into(),
+            statistic: Summary::Mean,
         }
     }
 
@@ -46,10 +88,12 @@ impl BarInput {
                 values,
                 bounds: None,
             },
+            matrix: None,
         }
     }
 
-    /// Use one precomputed estimate and explicit drawable bounds per cell.
+    /// Use one precomputed estimate and error bars per cell.
+    /// The finite endpoints must bracket the estimate, inclusively.
     #[must_use]
     pub fn estimates_with_error_bars(values: NumericValues, bounds: Bounds) -> Self {
         Self {
@@ -57,34 +101,286 @@ impl BarInput {
                 values,
                 bounds: Some(bounds),
             },
+            matrix: None,
         }
     }
 
-    pub(crate) const fn values(&self) -> &NumericValues {
+    /// Supply an estimate and an independently located interval per cell.
+    ///
+    /// All three positions must be finite, with `lower <= upper`. For example,
+    /// the central 50% of observations can exclude their arithmetic mean.
+    /// Endpoints inherit the estimate's unit unless they declare their own.
+    /// No interval, confidence level or sample count is inferred.
+    #[must_use]
+    pub fn estimates_with_intervals(
+        values: NumericValues,
+        lower: NumericValues,
+        upper: NumericValues,
+    ) -> Self {
+        Self {
+            source: BarSource::Intervals {
+                values,
+                bounds: Bounds::new(lower, upper),
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use one signed relative height per supplied entity record.
+    ///
+    /// Each record draws from the resolved baseline to `baseline + height`.
+    /// A time value axis requires exact duration heights and an explicit time
+    /// baseline; an instant is never converted to Unix epoch.
+    #[must_use]
+    pub fn heights(values: impl Into<AxisValues>) -> Self {
+        Self {
+            source: BarSource::Heights {
+                values: values.into(),
+                error: None,
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use signed relative heights with supplied absolute error bounds.
+    #[must_use]
+    pub fn heights_with_error_bars(values: impl Into<AxisValues>, bounds: Bounds) -> Self {
+        Self {
+            source: BarSource::Heights {
+                values: values.into(),
+                error: Some(BarErrorSpec::Bounds(bounds)),
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use signed relative heights with minus/plus errors measured from the
+    /// actual entity endpoint `baseline + height`.
+    #[must_use]
+    pub fn heights_with_offsets(
+        values: impl Into<AxisValues>,
+        minus: NumericValues,
+        plus: NumericValues,
+    ) -> Self {
+        Self {
+            source: BarSource::Heights {
+                values: values.into(),
+                error: Some(BarErrorSpec::Offsets { minus, plus }),
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use directly supplied directed start/end entities.
+    #[must_use]
+    pub fn spans(start: impl Into<AxisValues>, end: impl Into<AxisValues>) -> Self {
+        Self {
+            source: BarSource::Spans {
+                start: start.into(),
+                end: end.into(),
+                error: None,
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use directed start/end entities with supplied absolute error bounds.
+    #[must_use]
+    pub fn spans_with_error_bars(
+        start: impl Into<AxisValues>,
+        end: impl Into<AxisValues>,
+        bounds: Bounds,
+    ) -> Self {
+        Self {
+            source: BarSource::Spans {
+                start: start.into(),
+                end: end.into(),
+                error: Some(BarErrorSpec::Bounds(bounds)),
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use directed start/end entities with minus/plus errors measured from
+    /// their actual end.
+    #[must_use]
+    pub fn spans_with_offsets(
+        start: impl Into<AxisValues>,
+        end: impl Into<AxisValues>,
+        minus: NumericValues,
+        plus: NumericValues,
+    ) -> Self {
+        Self {
+            source: BarSource::Spans {
+                start: start.into(),
+                end: end.into(),
+                error: Some(BarErrorSpec::Offsets { minus, plus }),
+            },
+            matrix: None,
+        }
+    }
+
+    pub(crate) const fn has_independent_intervals(&self) -> bool {
+        matches!(self.source, BarSource::Intervals { .. })
+    }
+
+    pub(crate) const fn custom_summary(&self) -> bool {
+        matches!(self.statistic(), Some(Summary::Function(_)))
+    }
+
+    /// A callback can change the physical quantity (e.g. length to variance).
+    pub(crate) fn position_column(&self) -> Option<&NumericValues> {
+        if self.custom_summary() {
+            return None;
+        }
         match &self.source {
-            BarSource::Samples { values, .. } | BarSource::Estimates { values, .. } => values,
+            BarSource::Spans { start, .. } => match start {
+                AxisValues::Numeric(values) => Some(values),
+                _ => None,
+            },
+            _ => self.numeric_values(),
+        }
+    }
+
+    pub(crate) fn temporal_axis_values(&self) -> Option<&AxisValues> {
+        match &self.source {
+            BarSource::Spans { start, end, .. } => start
+                .temporal_kind()
+                .map(|_| start)
+                .or_else(|| end.temporal_kind().map(|_| end)),
+            BarSource::Heights { values, .. } => values.temporal_kind().map(|_| values),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn numeric_values(&self) -> Option<&NumericValues> {
+        match &self.source {
+            BarSource::Samples { values, .. }
+            | BarSource::Estimates { values, .. }
+            | BarSource::Intervals { values, .. }
+            | BarSource::Heights {
+                values: AxisValues::Numeric(values),
+                ..
+            } => Some(values),
+            BarSource::Heights { .. } | BarSource::Spans { .. } => None,
+        }
+    }
+
+    pub(crate) const fn heights_values(&self) -> Option<&AxisValues> {
+        match &self.source {
+            BarSource::Heights { values, .. } => Some(values),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn spans_values(&self) -> Option<(&AxisValues, &AxisValues)> {
+        match &self.source {
+            BarSource::Spans { start, end, .. } => Some((start, end)),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn error_spec(&self) -> Option<&BarErrorSpec> {
+        match &self.source {
+            BarSource::Heights { error, .. } | BarSource::Spans { error, .. } => error.as_ref(),
+            _ => None,
         }
     }
 
     pub(crate) const fn bounds(&self) -> Option<&Bounds> {
         match &self.source {
-            BarSource::Samples { .. } | BarSource::Estimates { bounds: None, .. } => None,
             BarSource::Estimates {
                 bounds: Some(bounds),
                 ..
+            }
+            | BarSource::Intervals { bounds, .. }
+            | BarSource::Heights {
+                error: Some(BarErrorSpec::Bounds(bounds)),
+                ..
+            }
+            | BarSource::Spans {
+                error: Some(BarErrorSpec::Bounds(bounds)),
+                ..
             } => Some(bounds),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn matrix(&self) -> Option<&BarMatrix> {
+        self.matrix.as_ref()
+    }
+
+    pub(crate) fn value_name(&self) -> &str {
+        match &self.source {
+            BarSource::Heights { values, .. } => values.raw_name(),
+            BarSource::Spans { end, .. } => end.raw_name(),
+            _ => self
+                .numeric_values()
+                .map_or("value", crate::NumericValues::raw_name),
         }
     }
 
     pub(crate) const fn error_bar(&self) -> Option<&ErrorBar> {
         match &self.source {
             BarSource::Samples { error_bar, .. } => Some(error_bar),
-            BarSource::Estimates { .. } => None,
+            _ => None,
         }
+    }
+
+    pub(crate) const fn statistic(&self) -> Option<&Summary> {
+        match &self.source {
+            BarSource::Samples { statistic, .. } => Some(statistic),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn weights(&self) -> Option<&crate::stats::FitWeights> {
+        match &self.source {
+            BarSource::Samples { weights, .. } => weights.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_weights(
+        &mut self,
+        binding: Option<(crate::stats::FitWeights, crate::stats::WeightKind)>,
+        rows: Option<&crate::data::SourceRows>,
+    ) -> crate::Result<()> {
+        let BarSource::Samples {
+            weights, values, ..
+        } = &mut self.source
+        else {
+            return Err(Error::Data("weights require raw bar samples".into()));
+        };
+        *weights = if let Some((column, kind)) = binding {
+            if kind == crate::stats::WeightKind::Precision {
+                return Err(Error::Data("bar samples accept case or frequency weights; precision requires a fitted model".into()));
+            }
+            column.validate(kind, values.len(), rows)?;
+            Some(crate::data::source::source_arc(column)?)
+        } else {
+            None
+        };
+        Ok(())
     }
 
     pub(crate) const fn is_samples(&self) -> bool {
         matches!(&self.source, BarSource::Samples { .. })
+    }
+
+    pub(crate) const fn is_heights(&self) -> bool {
+        matches!(&self.source, BarSource::Heights { .. })
+    }
+
+    pub(crate) const fn is_spans(&self) -> bool {
+        matches!(&self.source, BarSource::Spans { .. })
+    }
+
+    pub(crate) const fn is_direct_records(&self) -> bool {
+        matches!(
+            &self.source,
+            BarSource::Heights { .. } | BarSource::Spans { .. }
+        )
     }
 }
 
@@ -93,6 +389,7 @@ impl BarInput {
 pub struct BarSamples {
     values: NumericValues,
     error_bar: ErrorBar,
+    statistic: Summary,
 }
 
 impl BarSamples {
@@ -102,15 +399,25 @@ impl BarSamples {
         self.error_bar = error_bar.into();
         self
     }
+
+    /// Select the summary statistic computed from each sample cell.
+    #[must_use]
+    pub fn statistic(mut self, statistic: Summary) -> Self {
+        self.statistic = statistic;
+        self
+    }
 }
 
 impl From<BarSamples> for BarInput {
     fn from(samples: BarSamples) -> Self {
         Self {
             source: BarSource::Samples {
+                weights: None,
                 values: samples.values,
                 error_bar: samples.error_bar,
+                statistic: samples.statistic,
             },
+            matrix: None,
         }
     }
 }
@@ -119,13 +426,22 @@ impl From<BarSamples> for BarInput {
 #[derive(Debug, Clone)]
 pub struct ErrorBar(pub(crate) ErrorBarKind);
 
+/// The selected sample error policy, available without running the statistic.
 #[derive(Debug, Clone)]
-pub(crate) enum ErrorBarKind {
+#[non_exhaustive]
+pub enum ErrorBarKind {
+    /// No interval is requested.
     Hidden,
+    /// Observed sample spread around the selected estimate.
     StandardDeviation(StandardDeviation),
+    /// Central percentiles of the original observations.
     PercentileInterval(PercentileInterval),
+    /// Standard error of the mean.
     StandardError(StandardError),
+    /// Confidence interval for the selected estimate.
     ConfidenceInterval(ConfidenceInterval),
+    /// Absolute endpoints supplied by an observation-cell callback.
+    Function(IntervalFunction),
 }
 
 impl ErrorBar {
@@ -133,6 +449,25 @@ impl ErrorBar {
     #[must_use]
     pub const fn hidden() -> Self {
         Self(ErrorBarKind::Hidden)
+    }
+
+    /// Generate intervals with a process-internal callback over each cell.
+    ///
+    /// The callback receives the cell's observations and its already-computed
+    /// center estimate, and returns finite ordered absolute endpoints or `None`
+    /// to draw no interval for that cell. It is recomputed for every cell.
+    #[must_use]
+    pub fn function<F>(function: F) -> Self
+    where
+        F: Fn(&SampleView<'_>) -> Result<Option<(f64, f64)>, Error>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self(ErrorBarKind::Function(IntervalFunction(
+            std::sync::Arc::new(function),
+        )))
     }
 
     /// Configure sample standard-deviation error bars with scale one.
@@ -164,7 +499,9 @@ impl ErrorBar {
         }
     }
 
-    pub(crate) const fn kind(&self) -> &ErrorBarKind {
+    /// Inspect the selected policy without evaluating any callbacks.
+    #[must_use]
+    pub const fn kind(&self) -> &ErrorBarKind {
         &self.0
     }
 }

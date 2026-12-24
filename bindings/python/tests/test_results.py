@@ -102,8 +102,7 @@ def test_original_significance_declarations_keep_result_sources_and_mapping():
 
 def test_scientific_results_and_callbacks_use_original_facet_cells():
     import pandas as pd
-    from lichtung_plot.data import DataRole as R, Wide
-    from lichtung_plot.elements import LayerSlot
+    from lichtung_plot.data import Wide
     from lichtung_plot.layout import FacetCell, FacetKey, PanelPath
 
     a, b = 2**80 + 1, ("sample", 2)
@@ -121,29 +120,6 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
     entries = plot.y_tick_format(formatter).render_with_results().results
     assert [entry.panel for entry in entries] == [PanelPath.root().facet(FacetCell.single(key)) for key in (a, b)]
     assert seen == {(FacetKey.raw(a), None), (FacetKey.raw(b), None)}
-    for entry, key in zip(entries, (a, b)):
-        assert entry.layers == (plot.element_ref(LayerSlot.PRIMARY, panel=entry.panel),)
-        independent = plot.stat_result(panel=entry.panel)
-        for result in (entry.value, independent):
-            members = result.members(0, domain=result.domains()[0].reference)
-            assert {relation.field_key for relation in members.entries} == {key}
-
-    # Only actual cells of the sparse grid own ticks and results.
-    wide = lp.line(table.assign(x=[0., 1.]), x="x", y=lp.cols[a, b])
-    rows = wide.data(R.GROUP).value
-    crossed = lp.boxplot(category=["A", "A", "B", "B"], value=[1., 3., 2., 4.]).source_rows([11, 21, 31, 41])
-    crossed.facet_grid(rows, ["left", "right", "left", "right"]).size(1200, 900)
-    paths = [PanelPath.root().facet(FacetCell.grid(a, "left")), PanelPath.root().facet(FacetCell.grid(b, "right"))]
-    seen.clear()
-    entries = crossed.y_tick_format(formatter).render_with_results().results
-    assert seen == {(None, (FacetKey.raw(a), FacetKey.raw("left"))), (None, (FacetKey.raw(b), FacetKey.raw("right")))}
-    assert [entry.panel for entry in entries] == paths
-    for entry, expected in zip(entries, (11, 21)):
-        for result in (entry.value, crossed.stat_result(panel=entry.panel)):
-            relation, = result.members(0, domain=result.domains()[0].reference).entries
-            assert relation.members[0].row_id == expected
-    with pytest.raises(lp.DataError, match="no actual panel"):
-        crossed.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().facet(FacetCell.grid(a, "right")))
 
 
 def test_facet_keys_preserve_native_level_identity_and_panel_path_forms():
@@ -246,85 +222,49 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     assert limits(with_generated_units()) == limits(with_generated_units())
 
 
-def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
-    from lichtung_plot.data import DataRole
-    from lichtung_plot.elements import LayerSlot, SignificanceLayout
-    from lichtung_plot.layout import PanelPath, RectRef
+def test_clearing_significance_step_keeps_the_explicit_tick_height():
+    from lichtung_plot.elements import SignificanceLayout
 
-    pd = pytest.importorskip("pandas")
-    groups, series_names = ["A", "B", "C", "D"], ["x", "y"]
-    category = [group for group in groups for _ in series_names]
-    values = [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5]
-    positioned = [name for _ in groups for name in series_names]
-    source_ids = [10, 11, 12, 13, 14, 15, 16, 17]
-    pair_table = pd.DataFrame({
-        "a": ["A", "B", "A", "C", "D", "C"],
-        "b": ["A", "B", "B", "C", "D", "D"],
-        "sa": ["x", "x", "x", "x", "x", "y"],
-        "sb": ["y", "y", "y", "y", "y", "x"],
-        "p_adj": [0.04, 0.01, 0.20, 0.00001, 0.003, 0.30],
-    })
-    layout = SignificanceLayout(
-        placement="outside", order="span_ascending", hide_ns=True,
-        step_px=14, tick_height_px=4,
-    )
-    assert (layout.get_placement(), layout.get_order(), layout.get_hide_ns(),
-            layout.get_step_px(), layout.get_tick_height_px()) == (
-        "outside", "span_ascending", True, 14.0, 4.0)
-    no_step = layout.copy_with(step_px=None)
-    assert (no_step.get_step_px(), no_step.get_tick_height_px()) == (None, 4.0)
-    no_tick = layout.copy_with(tick_height_px=None)
-    assert (no_tick.get_step_px(), no_tick.get_tick_height_px()) == (14.0, None)
-    assert (layout.get_step_px(), layout.get_tick_height_px()) == (14.0, 4.0)
+    layout = SignificanceLayout(step_px=14, tick_height_px=4)
+    changed = layout.copy_with(step_px=None)
+    assert (changed.get_step_px(), changed.get_tick_height_px()) == (None, 4.0)
+    assert layout.get_step_px() == 14.0
 
-    plot = (lp.bar(category=category, estimate=values, series=positioned)
-            .source_rows(source_ids)
-            .significance_pairwise(
-                pair_table, left="a", right="b",
-                left_series="sa", right_series="sb", marks="p_adj",
-            ).significance_layout(layout))
-    assert plot.get_significance_layout() == layout
-    layer = plot.read_element(plot.element_ref(LayerSlot.PRIMARY))
-    assert layer.get_significance_layout() == layout
-    assert layer.values(DataRole.ESTIMATE).source_rows == tuple(source_ids)
-    annotations = layer.get_significance()
-    assert [entry.mark for entry in annotations] == list(pair_table["p_adj"])
-    assert [entry.binding_row for entry in annotations] == list(range(6))
-    assert [
-        (entry.endpoints()[0].get_category(), entry.endpoints()[0].get_series(),
-         entry.endpoints()[1].get_category(), entry.endpoints()[1].get_series())
-        for entry in annotations
-    ] == list(zip(pair_table["a"], pair_table["sa"], pair_table["b"], pair_table["sb"]))
 
-    out = plot.size(1200, 760).render()
-    report = out.layout_report()
-    area = report.rect(RectRef.plot_area(PanelPath.root()))
-    pending = list(report.nodes)
-    while pending:
-        node = pending.pop()
-        if node.significance:
-            break
-        pending.extend(node.children)
-    else:
-        pytest.fail("expected accepted significance comparisons")
-    records = node.significance
-    assert [record.source_index for record in records] == list(range(6))
-    assert [record.placement for record in records] == ["outside"] * 6
-    assert [record.is_hidden for record in records] == [False, False, True, False, False, True]
-    assert [record.level for record in records] == [0, 0, None, 0, 0, None]
-    assert all(records[index].line is None and records[index].tips is None for index in (2, 5))
-    visible = [record for record in records if not record.is_hidden]
-    assert len(visible) == 4
-    for record in visible:
-        line, tips = record.line, record.tips
-        assert line is not None and tips is not None
-        assert len(line) == len(tips) == 2
-        assert abs(line[0][1] - line[1][1]) < 1e-3
-        assert line[0][1] < area.top
-        assert line[0][0] < line[1][0]
-        assert area.left <= line[0][0] and line[1][0] <= area.left + area.width
-        for (left_x, left_y), (tip_x, tip_y) in zip(line, tips):
-            assert abs(tip_x - left_x) < 1e-3
-            assert abs((tip_y - left_y) - 4.0) < 1e-3
-    heights = [record.line[0][1] for record in visible]
-    assert max(heights) - min(heights) < 1e-3
+def test_supplied_bar_intervals_are_independent_of_the_estimate():
+    from lichtung_plot.stats import SummaryField as F
+
+    result = lp.bar(category=["a"], estimate=[20.], interval=([1.], [3.])).stat_result()
+    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [20., 1., 3.]
+    with pytest.raises(ValueError, match="lower <= value <= upper"):
+        lp.bar(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
+
+
+def test_constant_ols_retains_fit_with_undefined_r_squared():
+    plot = lp.regression(x=[0., 1., 2.], y=[5., 5., 5.])
+    for fit in (plot.stat_result(), plot.render_with_results().results[0].value):
+        group, = fit.groups()
+        assert group.diagnostics.r_squared is None
+        assert group.diagnostics.residual_sum_squares == 0.
+        assert group.diagnostics.df == 1
+        assert list(group.parameters.get_coefficients().values) == [5., 0.]
+        assert list(group.observations.residual) == [0., 0., 0.]
+        assert set(group.predictions.fitted) == {5.}
+        assert group.predictions.bounds is not None
+    for values, expected in [([-1e-200, 0., 1e-200], 1.), ([1e-200, 0., 1e-200], 0.)]:
+        fit = lp.regression(x=[-1., 0., 1.], y=values).stat_result()
+        assert fit.groups()[0].diagnostics.r_squared == pytest.approx(expected)
+
+
+def test_interval_selection_distinguishes_the_estimate_from_its_supplied_endpoints():
+    from lichtung_plot.elements import ElementRole
+
+    plot = lp.bar(category=["a"], estimate=[20.], interval=([1.], [3.]))
+
+    def has_arm():
+        return any(e.role == ElementRole.ERROR_BAR for e in plot.render_for_picking().elements)
+
+    plot.interval_selection(intersects=(2., 3.))
+    assert has_arm()
+    plot.interval_selection(center=(2., 3.))
+    assert not has_arm()

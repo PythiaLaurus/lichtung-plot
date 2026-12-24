@@ -176,7 +176,7 @@ pub(crate) fn measure(
     let coordinates = position
         .as_corner()
         .is_none()
-        .then(|| resolve::resolve(position, reference, theme))
+        .then(|| resolve::resolve(position, reference))
         .transpose()?;
     measure_block(
         element,
@@ -204,7 +204,7 @@ pub(crate) fn measure_block(
 ) -> Result<PlotTextAnnotationPlan, PlanError> {
     let position = element.get_at().expect("panel annotation");
     let mut directional = *theme;
-    let appearance = text.appearance(&theme.typography.annotations.panel_text);
+    let appearance = text.appearance(element.text_role(theme));
     let corner = position.as_corner();
     if corner.is_some() {
         directional.trial.padding = Some(theme.annotations.get_panel_text_padding());
@@ -362,9 +362,12 @@ pub(crate) fn measure_block(
                 .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?,
         )
     };
+    let is_panel_tag = element.role() == crate::elements::ElementRole::PanelTag;
+    if is_panel_tag {
+        text_plan.mark_panel_tag();
+    }
     Ok(PlotTextAnnotationPlan {
-        tag: (element.role() == crate::elements::ElementRole::PanelTag)
-            .then(|| std::sync::Arc::new(text.clone())),
+        tag: is_panel_tag.then(|| std::sync::Arc::new(text.clone())),
         text_plan,
         placement,
         bounds,

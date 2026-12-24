@@ -21,7 +21,7 @@ use crate::{
 
 /// Active `0.4.0` semantic roles of declared layers, groups, and scientific mark elements (`02`).
 ///
-/// Only roles actually produced by the 25 published families and `0.4.0` native
+/// Only roles actually produced by scientific families and `0.4.0` native
 /// `Drawing`/`Element` declarations are included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -54,7 +54,9 @@ pub enum ElementRole {
     Image,
     /// Preparation-time custom builder declaration (`Element::custom`).
     Custom,
-    /// Continuous confidence/interval ribbon or band.
+    /// Filled area of an interval or a supported series.
+    Area,
+    /// A supplied or estimated band.
     Band,
     /// Histogram bin rectangle/bar.
     Bin,
@@ -90,10 +92,16 @@ pub enum ElementRole {
     ReferenceLine,
     /// Shaded reference band guide.
     ReferenceBand,
+    /// A measured local x difference and its label.
+    ScaleBar,
     /// Series/stage connector line (dumbbell, interaction, waterfall).
     Connector,
     /// Dumbbell endpoint marker.
     Endpoint,
+    /// Stem segment from baseline to value.
+    Stem,
+    /// Stem endpoint head marker.
+    StemHead,
     /// Regression fitted line.
     FitLine,
     /// Value / estimate / terminal data label.
@@ -132,6 +140,7 @@ impl ElementRole {
             Self::Image => "image",
             Self::Custom => "custom",
             Self::Band => "band",
+            Self::Area => "area",
             Self::Bin => "bin",
             Self::DensityCurve => "density_curve",
             Self::DensityFill => "density_fill",
@@ -149,8 +158,11 @@ impl ElementRole {
             Self::ErrorCap => "error_cap",
             Self::ReferenceLine => "reference_line",
             Self::ReferenceBand => "reference_band",
+            Self::ScaleBar => "scale_bar",
             Self::Connector => "connector",
             Self::Endpoint => "endpoint",
+            Self::Stem => "stem",
+            Self::StemHead => "stem_head",
             Self::FitLine => "fit_line",
             Self::DataLabel => "data_label",
             Self::StatusLabel => "status_label",
@@ -162,7 +174,9 @@ impl ElementRole {
         }
     }
 
-    /// Parse canonical snake_case name.
+    /// Parse canonical lowercase `snake_case` name for any of the 44 [`ElementRole`] variants
+    /// (see [`Self::as_str`] for the exact spelling of every variant, e.g. `"layer"`, `"point"`,
+    /// `"line"`, `"bar"`, `"box_body"`, `"cell"`, `"frozen"`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -181,6 +195,7 @@ impl ElementRole {
             "image" => Self::Image,
             "custom" => Self::Custom,
             "band" => Self::Band,
+            "area" => Self::Area,
             "bin" => Self::Bin,
             "density_curve" => Self::DensityCurve,
             "density_fill" => Self::DensityFill,
@@ -198,8 +213,11 @@ impl ElementRole {
             "error_cap" => Self::ErrorCap,
             "reference_line" => Self::ReferenceLine,
             "reference_band" => Self::ReferenceBand,
+            "scale_bar" => Self::ScaleBar,
             "connector" => Self::Connector,
             "endpoint" => Self::Endpoint,
+            "stem" => Self::Stem,
+            "stem_head" => Self::StemHead,
             "fit_line" => Self::FitLine,
             "data_label" => Self::DataLabel,
             "status_label" => Self::StatusLabel,
@@ -238,7 +256,7 @@ impl ElementSide {
         }
     }
 
-    /// Parse canonical lowercase spelling.
+    /// Parse canonical lowercase spelling: `"lower"`, `"upper"`, `"left"`, or `"right"`.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -404,10 +422,15 @@ impl MemberKey {
         })
     }
 
-    /// One-dimensional bin key `(lower, upper)`.
+    /// One-dimensional bin key `(lower, upper)`. The two floating-point zeros
+    /// identify the same numerical edge, independent of raw grouping keys.
     pub fn bin(lower: impl Into<RawKey>, upper: impl Into<RawKey>) -> Result<Self> {
+        let edge = |key| match key {
+            RawKey::Float(0.0) => RawKey::Float(0.0),
+            other => other,
+        };
         Ok(Self {
-            value: MemberKeyValue::Bin(lower.into(), upper.into()),
+            value: MemberKeyValue::Bin(edge(lower.into()), edge(upper.into())),
             group: None,
         })
     }
@@ -580,7 +603,9 @@ pub enum ElementEditField {
     PointColor,
     /// Point size (radius in px or mapped size channel).
     PointSize,
-    /// Point marker shape (`circle`, `triangle_up`, or custom `Path2D`).
+    /// Point marker shape (`circle`, `square`, `diamond`, `triangle_up`,
+    /// `triangle_down`, `plus`, `cross`, `asterisk`, `hollow_circle`,
+    /// `hollow_square`, `hollow_triangle_up`, `hollow_diamond`, or custom `Path2D`).
     PointShape,
     /// Independent point opacity encoding (`AlphaEncoding`).
     PointAlpha,
@@ -947,7 +972,9 @@ impl ElementEdit {
         }
     }
 
-    /// Set or clear `point_color` using a [`ColorChannel`] (`None` clears).
+    /// Set or clear `point_color` using a [`ColorChannel`].
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
     pub fn point_color(value: impl Into<Option<ColorChannel>>) -> Self {
         match value.into() {
@@ -983,9 +1010,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `point_shape`.
+    ///
+    /// Accepts [`PointShape`], `Some(PointShape)`, or `None` (clears the local override).
     #[must_use]
-    pub fn point_shape(shape: Option<PointShape>) -> Self {
-        match shape {
+    pub fn point_shape(shape: impl Into<Option<PointShape>>) -> Self {
+        match shape.into() {
             Some(s) => Self {
                 field: ElementEditField::PointShape,
                 value: ElementEditValue::PointShape(s),
@@ -995,9 +1024,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `point_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn point_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn point_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::PointAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1007,6 +1038,8 @@ impl ElementEdit {
     }
 
     /// Set, disable (`StyleOverride::Disabled`), or clear (`StyleOverride::Inherited`) `point_outline`.
+    ///
+    /// Accepts [`Stroke`] or [`StyleOverride<Stroke>`].
     #[must_use]
     pub fn point_outline(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
         Self {
@@ -1016,6 +1049,8 @@ impl ElementEdit {
     }
 
     /// Set, disable, or clear complete `stroke`.
+    ///
+    /// Accepts [`Stroke`] or [`StyleOverride<Stroke>`].
     #[must_use]
     pub fn stroke(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
         Self {
@@ -1025,9 +1060,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `line_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn line_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn line_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::LineColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1054,9 +1091,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `line_pattern`.
+    ///
+    /// Accepts [`LinePattern`], `Some(LinePattern)`, or `None` (clears the local override).
     #[must_use]
-    pub fn line_pattern(pattern: Option<LinePattern>) -> Self {
-        match pattern {
+    pub fn line_pattern(pattern: impl Into<Option<LinePattern>>) -> Self {
+        match pattern.into() {
             Some(p) => Self {
                 field: ElementEditField::LinePattern,
                 value: ElementEditValue::LinePattern(p),
@@ -1066,9 +1105,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `line_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn line_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn line_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::LineAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1078,6 +1119,8 @@ impl ElementEdit {
     }
 
     /// Set, disable, or clear complete `fill`.
+    ///
+    /// Accepts [`Paint`] or [`StyleOverride<Paint>`].
     #[must_use]
     pub fn fill(paint: impl Into<StyleOverride<Paint>>) -> Self {
         Self {
@@ -1087,9 +1130,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `fill_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn fill_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn fill_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::FillColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1099,9 +1144,11 @@ impl ElementEdit {
     }
 
     /// Set or clear hatch/tile `fill_pattern`.
+    ///
+    /// Accepts [`Paint`], `Some(Paint)`, or `None` (clears the local override).
     #[must_use]
-    pub fn fill_pattern(pattern: Option<Paint>) -> Self {
-        match pattern {
+    pub fn fill_pattern(pattern: impl Into<Option<Paint>>) -> Self {
+        match pattern.into() {
             Some(p) => Self {
                 field: ElementEditField::FillPattern,
                 value: ElementEditValue::Paint(p),
@@ -1111,9 +1158,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `fill_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn fill_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn fill_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::FillAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1123,6 +1172,8 @@ impl ElementEdit {
     }
 
     /// Set, disable, or clear complete `outline`.
+    ///
+    /// Accepts [`Stroke`] or [`StyleOverride<Stroke>`].
     #[must_use]
     pub fn outline(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
         Self {
@@ -1132,9 +1183,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `edge_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn edge_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn edge_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::EdgeColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1152,9 +1205,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `edge_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn edge_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn edge_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::EdgeAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -1164,9 +1219,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `text_color`.
+    ///
+    /// Accepts [`ColorChannel`], `Some(ColorChannel)`, or `None` (clears the local override).
     #[must_use]
-    pub fn text_color(color: Option<ColorChannel>) -> Self {
-        match color {
+    pub fn text_color(color: impl Into<Option<ColorChannel>>) -> Self {
+        match color.into() {
             Some(c) => Self {
                 field: ElementEditField::TextColor,
                 value: ElementEditValue::ColorChannel(c),
@@ -1176,9 +1233,11 @@ impl ElementEdit {
     }
 
     /// Set or clear `text_alpha`.
+    ///
+    /// Accepts [`AlphaEncoding`], `Some(AlphaEncoding)`, or `None` (clears the local override).
     #[must_use]
-    pub fn text_alpha(alpha: Option<AlphaEncoding>) -> Self {
-        match alpha {
+    pub fn text_alpha(alpha: impl Into<Option<AlphaEncoding>>) -> Self {
+        match alpha.into() {
             Some(a) => Self {
                 field: ElementEditField::TextAlpha,
                 value: ElementEditValue::Alpha(a),
@@ -2165,6 +2224,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Rug, None, 0),
         ],
         K::Density => &[(R::DensityCurve, None, 0), (R::DensityFill, None, 0)],
+        K::Ecdf => &[(R::Line, None, 0)],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),
@@ -2172,8 +2232,15 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::StatusLabel, None, 0),
         ],
-        K::Line => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
-        K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
+        K::Stackplot => &[(R::Area, None, 0)],
+        K::Line | K::SummaryLine => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
+        K::Step | K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
+        K::Stairs => &[(R::Line, None, 0), (R::Area, None, 0)],
+        K::Stem => &[
+            (R::Stem, None, 0),
+            (R::StemHead, None, 0),
+            (R::ReferenceLine, None, 0),
+        ],
         K::Interaction => &[
             (R::Line, None, 0),
             (R::Point, None, 0),

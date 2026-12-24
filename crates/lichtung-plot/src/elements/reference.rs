@@ -804,6 +804,21 @@ impl std::fmt::Debug for Layer {
     }
 }
 
+impl super::AuthoredLayer {
+    pub(crate) fn local_owner(&self) -> ElementRef {
+        let panel = PanelPath::root();
+        ElementRef::layer(
+            &self.id,
+            &AncestorChain::EMPTY,
+            &self.id,
+            &self.id,
+            LayerSlot::Added(0),
+            &panel,
+            &panel,
+        )
+    }
+}
+
 impl Layer {
     #[allow(
         dead_code,
@@ -848,13 +863,117 @@ impl Layer {
         mut self,
         elements: impl IntoIterator<Item = super::Element>,
     ) -> Result<Self> {
-        self.authored_mut()?.elements = elements.into_iter().collect();
+        let layer = self.authored_mut()?;
+        layer.elements = elements.into_iter().collect();
+        if layer.stat.is_some() {
+            layer.validate_mappings(false)?;
+        }
         Ok(self)
     }
 
-    /// Inspect ordered element declarations when this is an authored layer.
+    /// Attach a statistical producer. The element mappings must select its own fields.
+    pub fn stat(mut self, stat: impl Into<crate::stats::Stat>) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        let stat = stat.into();
+        if stat.density_spec().is_some_and(|s| s.grid.is_some()) {
+            layer.bump_role(crate::data::DataRole::EvaluationGrid);
+        }
+        layer.stat = Some(stat.bound_to(layer));
+        layer.validate_mappings(false)?;
+        Ok(self)
+    }
+
+    /// Inspect the attached producer without invoking it.
+    pub fn get_stat(&self) -> Option<&crate::stats::Stat> {
+        if let LayerDeclaration::Authored(layer) = &self.declaration {
+            layer.stat.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Compute the attached producer for this standalone layer's unique group.
+    ///
+    /// `Stat::count_points`, `Stat::unique_rows` and `Stat::rank` return
+    /// the whole table. For per-group producers, several observed groups require
+    /// [`Self::stat_result_group`] with an original key.
+    pub fn stat_result(&self) -> Result<crate::stats::StatResult> {
+        self.stat_result_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Compute the unique group with the supplied interruption policy,
+    /// independently of rendering.
+    pub fn stat_result_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        self.selected_stat_result(None, options)
+    }
+
+    /// Compute one explicitly selected original group of this standalone layer.
+    ///
+    /// The key matches the complete observed group key, including the ordered
+    /// group-then-hue tuple when both roles are bound.
+    pub fn stat_result_group(
+        &self,
+        group: &crate::data::GroupKey,
+    ) -> Result<crate::stats::StatResult> {
+        self.stat_result_group_with_operation(group, &crate::operation::OperationOptions::default())
+    }
+
+    /// Compute one explicitly selected original group with supplied operation options.
+    pub fn stat_result_group_with_operation(
+        &self,
+        group: &crate::data::GroupKey,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        self.selected_stat_result(Some(group), options)
+    }
+
+    fn selected_stat_result(
+        &self,
+        group: Option<&crate::data::GroupKey>,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        self.get_stat()
+            .ok_or_else(|| crate::Error::Data("layer has no statistical producer".into()))?
+            .result_for_layer(self, group, options)
+    }
+
+    /// Read each authored mark with its original layer bindings and statistical defaults.
     #[must_use]
-    pub fn get_elements(&self) -> Option<&[super::Element]> {
+    pub fn get_elements(&self) -> Option<Vec<super::Element>> {
+        let LayerDeclaration::Authored(layer) = &self.declaration else {
+            return None;
+        };
+        let bindings = std::sync::Arc::new(layer.closed_bindings());
+        let values = self.data_values();
+        Some(
+            layer
+                .elements
+                .iter()
+                .cloned()
+                .map(|mut element| {
+                    let properties = element.properties();
+                    element.closed_env =
+                        Some(std::sync::Arc::new(super::scene::ClosedElementEnv {
+                            data_values: values.clone(),
+                            properties,
+                            label_collection: None,
+                            authored_layer: Some(bindings.clone()),
+                            role_override: None,
+                            dependency_error: None,
+                        }));
+                    element
+                })
+                .collect(),
+        )
+    }
+
+    /// Visit only locally held templates when tracing binding callback ownership.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn local_templates(&self) -> Option<&[super::Element]> {
         match &self.declaration {
             LayerDeclaration::Authored(a) => Some(&a.elements),
             _ => None,
@@ -940,6 +1059,62 @@ impl Layer {
         check_layer_len(layer.row_count(), vals.len(), "y")?;
         layer.y = Some(vals);
         layer.bump_role(crate::data::DataRole::Y);
+        Ok(self)
+    }
+
+    /// Per-row numeric mass or exact nonnegative frequency.
+    /// Use [`crate::data::IntegerValues`] for multiplicities in summaries and
+    /// custom statistics. Bin, density and point reductions accept numeric mass only.
+    pub fn weights(mut self, values: impl Into<crate::stats::FitWeights>) -> Result<Self> {
+        let values = values.into();
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), values.len(), "weights")?;
+        layer.weights = Some(values);
+        layer.bump_role(crate::data::DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Bind aligned independent sampling-unit keys for multilevel resampling.
+    pub fn sampling_units(mut self, values: crate::CategoryValues) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), values.len(), "sampling_units")?;
+        layer.sampling_units = Some(values);
+        layer.bump_role(crate::data::DataRole::SamplingUnits);
+        Ok(self)
+    }
+
+    /// Borrow the bound weight column without evaluating any statistic.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+        match &self.declaration {
+            LayerDeclaration::Authored(layer) => layer.weights.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Interpret the bound weights, if any.
+    #[must_use]
+    pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+        self.get_weights()
+            .map(crate::stats::FitWeights::sample_kind)
+    }
+
+    /// Borrow the aligned sampling-unit key column, if any.
+    #[must_use]
+    pub fn get_sampling_units(&self) -> Option<&crate::CategoryValues> {
+        match &self.declaration {
+            LayerDeclaration::Authored(layer) => layer.sampling_units.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Additional comparison column for unique rows, independent of display style.
+    pub fn compare_key(mut self, values: impl Into<crate::data::AxisValues>) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        let values = values.into();
+        check_layer_len(layer.row_count(), values.len(), "compare_key")?;
+        layer.compare_key = Some(values);
+        layer.bump_role(crate::data::DataRole::CompareKey);
         Ok(self)
     }
 
@@ -1090,7 +1265,10 @@ impl Layer {
 
     /// Set the visual clipping region for this layer.
     pub fn clip(mut self, clip: crate::coordinates::DataClip) -> Result<Self> {
-        self.authored_mut()?.clip = clip;
+        let layer = self.authored_mut()?;
+        layer.clip = clip;
+        layer.coordinate_refs.clip = [None, None];
+        layer.coordinate_refs.clip_relations = [None; 2];
         Ok(self)
     }
 
@@ -1100,20 +1278,31 @@ impl Layer {
         Ok(self)
     }
 
-    /// Target a specific horizontal axis (`AxisRef::X` or secondary).
-    pub fn x_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
-        self.authored_mut()?.x_axis = Some(axis);
+    /// Target a specific horizontal axis.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] (e.g. `AxisRef::X`, `AxisRef::secondary(...)`)
+    /// or [`crate::coordinates::AxisSide`] (shorthand for `AxisRef::secondary(side, 0)`).
+    pub fn x_axis(mut self, axis: impl Into<crate::coordinates::AxisRef>) -> Result<Self> {
+        self.authored_mut()?.x_axis = Some(axis.into());
         Ok(self)
     }
 
-    /// Target a specific vertical axis (`AxisRef::Y` or secondary).
-    pub fn y_axis(mut self, axis: crate::coordinates::AxisRef) -> Result<Self> {
-        self.authored_mut()?.y_axis = Some(axis);
+    /// Target a specific vertical axis.
+    ///
+    /// Accepts [`crate::coordinates::AxisRef`] (e.g. `AxisRef::Y`, `AxisRef::secondary(...)`)
+    /// or [`crate::coordinates::AxisSide`] (shorthand for `AxisRef::secondary(side, 0)`).
+    pub fn y_axis(mut self, axis: impl Into<crate::coordinates::AxisRef>) -> Result<Self> {
+        self.authored_mut()?.y_axis = Some(axis.into());
         Ok(self)
     }
 
     /// Set layer-level point color channel.
-    pub fn point_color(mut self, channel: crate::scales::ColorChannel) -> Result<Self> {
+    ///
+    /// Accepts [`crate::scales::ColorChannel`], [`crate::Color`] (fixed paint),
+    /// `Vec<Color>` (per-row literal paints), [`crate::NumericValues`] (continuous numeric mapping),
+    /// or [`crate::CategoryValues`] (categorical mapping).
+    pub fn point_color(mut self, channel: impl Into<crate::scales::ColorChannel>) -> Result<Self> {
+        let channel = channel.into();
         let layer = self.authored_mut()?;
         match &channel {
             crate::scales::ColorChannel::Fixed(_) => {}
@@ -1151,10 +1340,13 @@ impl Layer {
     pub fn point_size(
         mut self,
         values: crate::NumericValues,
-        scale: crate::scales::SizeScale,
+        mut scale: crate::scales::SizeScale,
     ) -> Result<Self> {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "point_size")?;
+        if scale.get_domain().is_some() && scale.get_domain_unit().is_none() {
+            scale.domain_unit = values.get_unit().cloned();
+        }
         layer.point_size = Some((values, scale));
         layer.bump_role(crate::data::DataRole::PointSize);
         Ok(self)
@@ -1164,10 +1356,13 @@ impl Layer {
     pub fn line_width(
         mut self,
         values: crate::NumericValues,
-        scale: crate::scales::WidthScale,
+        mut scale: crate::scales::WidthScale,
     ) -> Result<Self> {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "line_width")?;
+        if scale.get_domain().is_some() && scale.get_domain_unit().is_none() {
+            scale.domain_unit = values.get_unit().cloned();
+        }
         layer.line_width = Some((values, scale));
         layer.bump_role(crate::data::DataRole::LineWidth);
         Ok(self)
@@ -1175,19 +1370,9 @@ impl Layer {
 
     /// Construct an owned [`Layer`] directly from an internal [`super::AuthoredLayer`].
     pub(crate) fn from_authored(layer: super::AuthoredLayer) -> Self {
-        let id = layer.id.clone();
-        let root_panel = PanelPath::root();
         Self {
+            reference: layer.local_owner(),
             declaration: LayerDeclaration::Authored(Box::new(layer)),
-            reference: ElementRef::layer(
-                &id,
-                &AncestorChain::EMPTY,
-                &id,
-                &id,
-                LayerSlot::Added(0),
-                &root_panel,
-                &root_panel,
-            ),
         }
     }
 
@@ -1242,6 +1427,7 @@ impl Layer {
                     }
                     a.split = None;
                     a.split_col = None;
+                    a.refresh_stat();
                 }
                 Ok(*a)
             }
@@ -1363,7 +1549,9 @@ impl Layer {
             LayerDeclaration::BarPoints(snapshot) => {
                 crate::builder::data_access::bar_point_layer_data(&snapshot.layer, &owner)
             }
-            LayerDeclaration::Authored(layer) => super::ops::authored_layer_data(layer, &owner),
+            LayerDeclaration::Authored(layer) => {
+                super::ops::authored_layer_data(layer, &owner, None)
+            }
         }
     }
 
@@ -1383,6 +1571,11 @@ impl Layer {
     /// Read an actual unique numeric vector.
     pub fn numeric(&self, selector: impl Into<DataSelector>) -> Result<crate::NumericValues> {
         self.values(selector)?.numeric()
+    }
+
+    /// Read an exact integer vector.
+    pub fn integer(&self, selector: impl Into<DataSelector>) -> Result<crate::data::IntegerValues> {
+        self.values(selector)?.integer()
     }
 
     /// Read an actual unique string-category vector.
@@ -1484,7 +1677,7 @@ impl ElementSnapshot {
         color_offset: usize,
     ) -> Result<crate::builder::AddedLayerContent> {
         let hosts_layout = match &self {
-            Self::Layer(layer) => layer.get_elements().is_some_and(|elements| {
+            Self::Layer(layer) => layer.local_templates().is_some_and(|elements| {
                 elements
                     .iter()
                     .any(super::Element::has_component_layout_in_tree)
@@ -1537,6 +1730,7 @@ impl ElementSnapshot {
                         }
                         base.split = None;
                         base.split_col = None;
+                        base.refresh_stat();
                         base.from_read_element = true;
                         base
                     } else {
@@ -1584,6 +1778,11 @@ impl ElementSnapshot {
     /// Read an actual unique numeric vector.
     pub fn numeric(&self, selector: impl Into<DataSelector>) -> Result<crate::NumericValues> {
         self.values(selector)?.numeric()
+    }
+
+    /// Read an exact integer vector.
+    pub fn integer(&self, selector: impl Into<DataSelector>) -> Result<crate::data::IntegerValues> {
+        self.values(selector)?.integer()
     }
 
     /// Read an actual unique string-category vector.

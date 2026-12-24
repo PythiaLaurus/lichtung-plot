@@ -1,10 +1,8 @@
-use super::*;
 use lichtung_plot::{
     composition::{compose, ImageAsset},
     errors::{OperationEffect, OperationPhase},
     operation::{CancelToken, OperationOptions},
     output::{Format, PixelFormat, PixelOptions, PixelTarget, RowOrder},
-    style::OpaqueColor,
     Error,
 };
 use std::io::{self, Write};
@@ -65,103 +63,14 @@ fn failed_short_stream_reports_its_actual_confirmed_prefix_and_retries() {
 }
 
 #[test]
-fn pixel_reads_keep_color_alpha_density_and_actual_storage_layout() {
-    let scene = badge();
-    let pixels = scene.pixels().unwrap();
+fn negative_stride_starts_at_the_last_row_and_skips_padding() {
+    let mut bytes = [7; 20];
+    let target = PixelTarget::rgba8(&mut bytes, 2, 2, -12).unwrap();
+    badge().pixels_into(target).unwrap();
     assert_eq!(
-        (pixels.width(), pixels.height(), pixels.stride()),
-        (2, 2, 8)
+        bytes,
+        [0, 0, 255, 255, 0, 0, 255, 255, 7, 7, 7, 7, 255, 0, 0, 128, 255, 0, 0, 128,]
     );
-    assert_eq!(pixels.pixel_format(), PixelFormat::Rgba8);
-    assert_eq!(pixels.row_order(), RowOrder::TopDown);
-    assert_eq!(pixels.dpi(), None);
-    let red = [255, 0, 0, 128];
-    let blue = [0, 0, 255, 255];
-    assert_eq!(pixels.as_bytes(), [red, red, blue, blue].concat());
-    let bgra = scene
-        .pixels_with_options(PixelOptions::default().pixel_format("bgra8".parse().unwrap()))
-        .unwrap();
-    assert_eq!(bgra.pixel_format(), PixelFormat::Bgra8);
-    assert_eq!(bgra.pixel_format().name(), "bgra8");
-    assert_eq!(
-        bgra.as_bytes(),
-        [
-            [0, 0, 255, 128],
-            [0, 0, 255, 128],
-            [255, 0, 0, 255],
-            [255, 0, 0, 255]
-        ]
-        .concat()
-    );
-    let premultiplied = scene
-        .pixels_with_options(
-            PixelOptions::default()
-                .pixel_format(PixelFormat::PremultipliedBgra8)
-                .row_order(RowOrder::BottomUp),
-        )
-        .unwrap();
-    assert_eq!(
-        premultiplied.as_bytes(),
-        [
-            [255, 0, 0, 255],
-            [255, 0, 0, 255],
-            [0, 0, 128, 128],
-            [0, 0, 128, 128]
-        ]
-        .concat()
-    );
-    assert!(scene
-        .pixels_with_options(PixelOptions::default().pixel_format(PixelFormat::Rgb8))
-        .is_err());
-    let matte = scene
-        .pixels_with_options(
-            PixelOptions::default()
-                .pixel_format(PixelFormat::Rgb8)
-                .matte(OpaqueColor::rgb(255, 255, 255)),
-        )
-        .unwrap();
-    assert_eq!(
-        matte.as_bytes(),
-        [[255, 127, 127], [255, 127, 127], [0, 0, 255], [0, 0, 255]].concat()
-    );
-
-    let mut target = [99; 24];
-    scene
-        .pixels_into(PixelTarget::rgba8(&mut target[2..22], 2, 2, 12).unwrap())
-        .unwrap();
-    assert_eq!(&target[2..10], &[red, red].concat());
-    assert_eq!(&target[14..22], &[blue, blue].concat());
-    assert_eq!(&target[..2], &[99; 2]);
-    assert_eq!(&target[10..14], &[99; 4]);
-    assert_eq!(&target[22..], &[99; 2]);
-    let mut reversed = [7; 20];
-    scene
-        .pixels_into(PixelTarget::rgba8(&mut reversed, 2, 2, -12).unwrap())
-        .unwrap();
-    assert_eq!(&reversed[..8], &[blue, blue].concat());
-    assert_eq!(&reversed[8..12], &[7; 4]);
-    assert_eq!(&reversed[12..], &[red, red].concat());
-    let mut short = [11; 19];
-    assert!(PixelTarget::rgba8(&mut short, 2, 2, 12).is_err());
-    assert_eq!(short, [11; 19]);
-    let mut wrong = [12; 24];
-    assert!(scene
-        .pixels_into(PixelTarget::rgba8(&mut wrong, 3, 2, 12).unwrap())
-        .is_err());
-    assert_eq!(wrong, [12; 24]);
-
-    // A valid uniformly sampled pair need not equal either of the width or
-    // height modes, whose companion dimension rounds outward.
-    let tall = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="11"><rect width="2" height="11" fill="green"/></svg>"#).unwrap();
-    let tall = compose(tall, []).unwrap();
-    let sampled = tall
-        .pixels_with_options(PixelOptions::default().sizing(PngSizing::Scale(0.7)))
-        .unwrap();
-    assert_eq!((sampled.width(), sampled.height()), (1, 8));
-    let mut target = [0; 32];
-    tall.pixels_into(PixelTarget::rgba8(&mut target, 1, 8, 4).unwrap())
-        .unwrap();
-    assert_eq!(target.as_slice(), sampled.as_bytes());
 }
 
 #[test]

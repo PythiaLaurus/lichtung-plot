@@ -12,8 +12,8 @@ use lichtung_plot::{
 fn main() -> lichtung_plot::Result<()> {
     let directory = output::directory()?;
     let observations = Plot::scatter(
-        NumericValues::new("fraction", [0.0, 0.25, 0.5, 0.75, 1.0]),
-        NumericValues::new("response", [0.0, 0.2, 0.1, 0.8, 0.5]),
+        NumericValues::new("fraction", [0.05, 0.25, 0.5, 0.75, 0.95]),
+        NumericValues::new("response", [0.1, 0.3, 0.2, 0.8, 0.5]),
     )
     .x_limits(0.0, 1.0)
     .y_limits(0.0, 1.0)
@@ -29,8 +29,8 @@ fn main() -> lichtung_plot::Result<()> {
         .y_tick_generation(TickGeneration::target(5)?)
         .title("Maximum three x positions; target five y positions");
     let exact = Plot::scatter(
-        NumericValues::new("x", [0.0, 10.0]),
-        NumericValues::new("y", [0.0, 1.0]),
+        NumericValues::new("x", [1.0, 9.0]),
+        NumericValues::new("y", [0.1, 0.9]),
     )
     .x_limits(0.0, 10.0)
     .y_limits(0.0, 1.0)
@@ -41,8 +41,8 @@ fn main() -> lichtung_plot::Result<()> {
     .x_tick_format(NumericFormat::from_specifier(".2~f")?)
     .title("Exactly four positions; one upper-endpoint y tick");
     let interval = Plot::scatter(
-        NumericValues::new("x", [5.0, 95.0]),
-        NumericValues::new("y", [0.0, 1.0]),
+        NumericValues::new("x", [12.0, 88.0]),
+        NumericValues::new("y", [0.1, 0.9]),
     )
     .x_limits(5.0, 95.0)
     .y_limits(0.0, 1.0)

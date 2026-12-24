@@ -100,6 +100,9 @@ fn authored_groups<'a>(
     layer: &'a AuthoredLayer,
     path: &[usize],
 ) -> Option<[Option<&'a CategoryValues>; 3]> {
+    if layer.stat.is_some() {
+        return Some([layer.hue.as_ref(), layer.group.as_ref(), None]);
+    }
     let leaf = element_at_path(layer, path);
     let label = if path.is_empty() {
         path_text::label(layer)

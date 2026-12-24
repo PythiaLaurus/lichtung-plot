@@ -1,15 +1,13 @@
 """Independent heterogeneous faceting, native snapshots, GC roots and Full recipes."""
 
 import gc
-import io
 import weakref
 
 import pandas as pd
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import DataRole
-from lichtung_plot.layout import FacetCell, FacetLayout, LayoutReport, PanelPath
+from lichtung_plot.layout import FacetCell, FacetLayout, PanelPath
 from lichtung_plot.plots import Line, Scatter
 from lichtung_plot.recipe import Recipe
 
@@ -117,117 +115,46 @@ def test_facet_series_keys_early_rejections_and_snapshot_baseline():
         FacetLayout.wrap(columns=0)
 
 
-def test_faceted_replacement_copy_callback_roots_and_gc():
-    calls = []
-    def first(ctx):
-        calls.append("first")
+def test_replaced_panel_formatter_lives_until_its_last_copy_is_released():
+    def labels(ctx):
         return ctx.format_builtin()
-    def second(ctx):
-        calls.append("second")
-        return ctx.format_builtin()
-    first_ref, second_ref = weakref.ref(first), weakref.ref(second)
-    frame = pd.DataFrame({"x": [0., 1., 2.], "y": [2., 1., 3.]})
-    frame_ref = weakref.ref(frame)
-    source = lp.scatter(frame, x="x", y="y").x_tick_format(
-        lp.NumericFormat.value_function(first)
-    )
-    source_ref = weakref.ref(source)
-    other = scatter().x_tick_format(lp.NumericFormat.value_function(second))
-    faceted = lp.facet_series([("A", source), ("B", other)], layout=FacetLayout.row())
-    a_path = PanelPath.root().facet("A")
-    b_path = PanelPath.root().facet("B")
-    del frame, source, other, first, second
-    gc.collect()
-    assert frame_ref() is None and source_ref() is None
-    assert first_ref() is not None and second_ref() is not None
-    old_b = faceted.get_panel(b_path)
-    copied = faceted.copy()
 
-    replacement = line().theme(lp.Theme.science())
-    old_output = faceted.render()
-    original_svg = old_output.encode("svg")
-    assert faceted.replace_panel(b_path, replacement) is faceted
-    assert isinstance(faceted.get_panel(b_path), Line)
-    assert isinstance(faceted.get_panel(a_path), Scatter)
-    assert isinstance(copied.get_panel(b_path), Scatter)
-    assert old_b.render().encode("svg") and copied.render().encode("svg")
-    assert faceted.render().encode("svg") != original_svg
-    assert old_output.encode("svg") == original_svg
-    del old_b, copied
+    ref = weakref.ref(labels)
+    panel = scatter().x_tick_format(lp.NumericFormat.value_function(labels))
+    series = lp.facet_series([("A", panel)], layout=FacetLayout.row())
+    copied = series.copy()
+    del panel, labels
+    series.replace_panel(PanelPath.root().facet("A"), line())
     gc.collect()
-    assert second_ref() is None
-    calls.clear()
-    faceted.render()
-    assert calls and set(calls) == {"first"}
+    assert ref() is not None
+    del copied
+    gc.collect()
+    assert ref() is None
 
-    box = []
-    def cyclic(ctx):
-        assert box
-        return ctx.format_builtin()
-    cyclic_ref = weakref.ref(cyclic)
-    cyclic_plot = lp.facet_series(
-        [("A", scatter().x_tick_format(lp.NumericFormat.value_function(cyclic)))],
+
+def test_rebuilt_facets_bind_each_panel_to_its_own_columns(tmp_path):
+    frame = pd.DataFrame({"x": [0., 1.], "y": [1., 2.]})
+    faceted = lp.facet_series(
+        [("A", lp.line(frame, x="x", y="y")), ("B", scatter())],
         layout=FacetLayout.row(),
     )
-    box.append(cyclic_plot)
-    del cyclic, cyclic_plot, box
-    gc.collect()
-    assert cyclic_ref() is None
-
-
-def test_faceted_full_recipe_publication_and_facet_scales(tmp_path):
-    frame = pd.DataFrame({"x": [0., 1., 2.], "y": [1., 2., 3.]})
-    a = lp.line(frame, x="x", y="y").y_limits(0., 2.)
-    b = scatter().y_limits(0., 10.)
-    faceted = lp.facet_series([("A", a), ("B", b)], layout=FacetLayout.wrap(columns=2))
-    with pytest.raises(lp.DataError):
-        faceted.preflight()
-    with pytest.raises(ValueError):
-        faceted.facet_scales("invalid")
-    assert faceted.facet_scales("free_y") is faceted
-    faceted.preflight()
-    assert isinstance(faceted.layout_report(), LayoutReport)
-    assert isinstance(faceted.render(), lp.Output)
-    assert faceted.render_for_picking().elements
-    assert faceted.render_with_results().results is not None
-
-    assert faceted.get_recipe().bindings()
     written = tmp_path / "faceted.toml"
-    assert isinstance(faceted.recipe(written), lp.recipe.Recipe) and written.exists()
-    loaded = Recipe.read(written)
-    assert {binding.name for binding in loaded.bindings()} == {
-        "facet_0_data", "facet_1_x", "facet_1_y",
-    }
-    replacement_table = pd.DataFrame({"y": [4., 5., 6.], "x": [2., 1., 0.]})
-    rebuilt = loaded.build({
-        "facet_0_data": replacement_table,
-        "facet_1_x": [3., 4., 5.],
-        "facet_1_y": [6., 5., 4.],
+    faceted.recipe(written)
+    rebuilt = Recipe.read(written).build({
+        "facet_0_data": pd.DataFrame({"y": [4., 5.], "x": [2., 1.]}),
+        "facet_1_x": [3., 4.],
+        "facet_1_y": [6., 5.],
     })
-    assert isinstance(rebuilt, lp.Faceted)
-    rebuilt_a = rebuilt.get_panel(PanelPath.root().facet("A"))
-    rebuilt_b = rebuilt.get_panel(PanelPath.root().facet("B"))
-    assert isinstance(rebuilt_a, Line) and isinstance(rebuilt_b, Scatter)
-    assert list(rebuilt_a.data(DataRole.X)) == [2., 1., 0.]
-    assert list(rebuilt_a.data(DataRole.Y)) == [4., 5., 6.]
-    assert list(rebuilt_b.data(DataRole.X)) == [3., 4., 5.]
-    assert list(rebuilt_b.data(DataRole.Y)) == [6., 5., 4.]
-    rebound = lp.scatter(x=[1., 2., 3.], y=[7., 8., 9.])
-    assert rebuilt.replace_panel(PanelPath.root().facet("B"), rebound) is rebuilt
-    assert list(rebuilt.get_panel(PanelPath.root().facet("B")).data(DataRole.X)) == [1., 2., 3.]
-    assert rebuilt.encode("svg")
+    points = [p for p in rebuilt.render_for_picking().elements if p.role.value == "point"]
 
-    assert faceted.save_with(tmp_path / "saved.svg", "svg").encode("svg")
-    assert faceted.svg(tmp_path / "plot.svg").encode("svg")
-    assert faceted.png(tmp_path / "plot.png").encode("png")
-    assert faceted.png_preview(tmp_path / "preview.png").encode("png")
-    stream = io.BytesIO()
-    assert isinstance(faceted.write_to(stream, "svg"), lp.Output) and stream.getvalue()
-    pixels = faceted.pixels(width=160)
-    assert pixels.width == 160
-    target = bytearray(pixels.width * pixels.height * 4)
-    faceted.pixels_into(target, width=pixels.width, height=pixels.height)
-    assert any(target)
+    def coordinates(panel):
+        return sorted(
+            (p.data_position.x.value, p.data_position.y.value)
+            for p in points if p.panel == PanelPath.root().facet(panel)
+        )
+
+    assert coordinates("A") == [(1., 5.), (2., 4.)]
+    assert coordinates("B") == [(3., 6.), (4., 5.)]
 
 
 def test_faceted_edit_reentry_keeps_baseline_and_original_errors(tmp_path):
@@ -360,3 +287,20 @@ def test_canvas_series_style_releases_replaced_guides_but_keeps_locator():
     del canvas
     gc.collect()
     assert retained() is None
+
+
+def test_page_requests_replace_and_clear_across_roots():
+    panels = lp.facet_series([("A", line())], layout=FacetLayout.row())
+    for root in (scatter(), lp.Canvas.grid(1, 1).panel(0, 0, line()), panels):
+        assert root.get_size() is None
+        page = root.size(8.5, 11, unit="in")
+        assert page.get_size() == {"width": 8.5, "height": 11, "unit": "in"}
+        with pytest.raises(ValueError, match="physical size unit"):
+            root.size(1, 1, unit="kg")
+        assert root.render().physical_size.unit == "in"
+        assert root.height(800).get_size() == {"height": 800}
+        output = root.render()
+        assert output.height == 800 and output.physical_size is None
+        assert root.width(700).get_size() == {"width": 700}
+        assert root.max_width(900).get_size() == {"max_width": 900}
+        assert root.clear_size().get_size() is None

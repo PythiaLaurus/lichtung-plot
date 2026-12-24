@@ -56,10 +56,6 @@ impl TickSource {
         }
     }
 
-    pub(super) fn is_temporal(self) -> bool {
-        matches!(self.kind, SourceKind::Temporal { .. })
-    }
-
     pub(crate) const EXACT: Self = Self {
         kind: SourceKind::Exact,
         ordinal: 0,
@@ -146,7 +142,7 @@ impl NumericTickPlan {
 
 /// Decimal literals are parsed by Rust's correctly rounded decimal conversion,
 /// rather than libm pow/log at a decimal boundary.
-pub(super) fn decimal_power(exponent: i32) -> f64 {
+pub(crate) fn decimal_power(exponent: i32) -> f64 {
     // A bounded stack formatter avoids allocating a source string.
     let mut bytes = [0_u8; 16];
     let mut cursor = std::io::Cursor::new(bytes.as_mut_slice());
@@ -216,7 +212,7 @@ fn endpoints(range: (f64, f64), maximum: usize) -> Result<Option<Vec<f64>>, Erro
     Ok(Some(positions))
 }
 
-pub(super) fn adaptive_positions(
+pub(crate) fn adaptive_positions(
     range: (f64, f64),
     seed: usize,
     maximum: usize,
@@ -537,8 +533,15 @@ impl<'a> Sources<'a> {
             locator_seed(view.positions_only, projection, side, theme)?
         };
 
-        let corners = if generation.is_automatic() {
-            corners::CornerSpan::new(projection, side, corner_frame, theme.axes.get_ticks())?
+        let corners = if generation.uses_corner_clearance() {
+            corners::CornerSpan::new(
+                projection,
+                side,
+                view.range,
+                view.projected_log(),
+                corner_frame,
+                theme.axes.get_ticks(),
+            )?
         } else {
             None
         };
@@ -887,31 +890,26 @@ impl NumericTickPlan {
         integral: bool,
         mut source: TickSource,
     ) -> Result<Option<Self>, Error> {
-        let mut formatter = crate::numeric::power::certified::PowerFormatter::default();
-        for precision in std::iter::once(0).chain(2..=17) {
-            let labels = crate::data::source::collect_source(operands.iter().map(|value| {
-                crate::numeric::profiles::format_operand(value, integral, precision, &mut formatter)
-            }))?;
-            let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
-            if crate::numeric::set::labels_distinguish(operands, &labels, &mut order)? {
-                source.precision = Some(u8::try_from(precision).expect("bounded precision"));
-                let ticks = Self::generated_ticks(positions, &labels)?;
-                let set = crate::numeric::set::FormattedSet {
-                    members: crate::data::source::collect_source(operands.iter().cloned().map(Ok))?,
-                    labels,
-                    precision: source.precision.expect("selected precision"),
-                    ..crate::numeric::set::FormattedSet::default()
-                };
-                return Ok(Some(Self {
-                    ticks,
-                    source,
-                    numeric: Some(crate::data::source::source_arc(set)?),
-                    unlabelled: None,
-                    temporal_context: None,
-                }));
-            }
-        }
-        Ok(None)
+        let Some((labels, precision)) =
+            crate::numeric::profiles::format_automatic_operands(operands, integral)?
+        else {
+            return Ok(None);
+        };
+        source.precision = Some(precision);
+        let ticks = Self::generated_ticks(positions, &labels)?;
+        let set = crate::numeric::set::FormattedSet {
+            members: crate::data::source::collect_source(operands.iter().cloned().map(Ok))?,
+            labels,
+            precision,
+            ..crate::numeric::set::FormattedSet::default()
+        };
+        Ok(Some(Self {
+            ticks,
+            source,
+            numeric: Some(crate::data::source::source_arc(set)?),
+            unlabelled: None,
+            temporal_context: None,
+        }))
     }
     fn formatted(
         positions: &[f64],
@@ -933,7 +931,19 @@ impl NumericTickPlan {
             return Ok(None);
         };
         source.precision = Some(set.precision);
-        let ticks = Self::generated_ticks(positions, &set.labels)?;
+        let mut ticks = Self::generated_ticks(positions, &set.labels)?;
+        // Treat a generated value and its unit as one quantity before the
+        // locator chooses density. Authored text and hard breaks stay literal.
+        if policy.is_declarative()
+            && set.unit.as_ref().is_some_and(|unit| {
+                unit.placement() == crate::formatting::NumericUnitPlacement::PerLabel
+                    && !unit.text().is_empty()
+            })
+        {
+            for tick in &mut ticks {
+                tick.quantity = true;
+            }
+        }
         set.admit_explanation(
             theme,
             format
@@ -1183,7 +1193,6 @@ pub(crate) fn labels_fit_for_source(
         projection,
         side,
         &crate::layout::fit::FitScope::root(),
-        false,
         None,
     ) {
         Ok(cells) => cells,

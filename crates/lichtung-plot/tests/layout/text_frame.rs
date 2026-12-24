@@ -363,7 +363,7 @@ fn theme_frame_overrides_and_local_layout_entries_round_trip_and_validate() -> R
     std::fs::write(
         &theme_path,
         r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 
 [theme]
 preset = "nature"

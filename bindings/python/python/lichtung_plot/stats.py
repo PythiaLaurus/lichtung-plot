@@ -1,11 +1,15 @@
 """Native statistical policies and owning scientific results."""
 
+from collections.abc import Callable as _Callable
 from enum import Enum as _Enum
 from typing import TypeAlias as _TypeAlias
 from .data import DataRole as _DataRole
 
 
 from ._native import (
+    Bandwidth,
+    DisplayInterval,
+    KernelFunction,
     Bootstrap,
     ConfidenceInterval,
     PercentileInterval,
@@ -13,6 +17,10 @@ from ._native import (
     StandardError,
     RenderWithResults,
     ScientificResultEntry,
+    Stat,
+    StatGroup,
+    SampleView,
+    StatField,
     StatFieldInfo,
     StatResult,
     HistogramResult as _HistogramResult,
@@ -20,6 +28,8 @@ from ._native import (
     RaincloudGeometry as _RaincloudGeometry,
     DensityProfiles as _DensityProfiles,
     DensityResult as _DensityResult,
+    EcdfResult as _EcdfResult,
+    StackplotResult as _StackplotResult,
     ProbabilityPlotResult as _ProbabilityPlotResult,
     NumericValues as _NumericValues,
     Fit,
@@ -32,6 +42,16 @@ from ._native import (
     FitDiagnostics,
 )
 
+class CountPointsField(_Enum):
+    X = "x"
+    Y = "y"
+    HUE = "hue"
+    GROUP = "group"
+    COUNT = "count"
+    WEIGHT_SUM = "weight_sum"
+    PROP = "prop"
+
+
 class BinField(_Enum):
     LOWER = "lower"
     UPPER = "upper"
@@ -43,13 +63,36 @@ class BinField(_Enum):
     FREQUENCY = "frequency"
     PERCENT = "percent"
     DENSITY = "density"
+    CUMULATIVE_MASS = "cumulative_mass"
+    CUMULATIVE_PROBABILITY = "cumulative_probability"
+    CUMULATIVE_PERCENT = "cumulative_percent"
+    GROUP = "group"
+    HUE = "hue"
 
 
 class DensityField(_Enum):
     X = "x"
     DENSITY = "density"
+    CUMULATIVE = "cumulative"
     GROUP = "group"
     HUE = "hue"
+
+
+class EcdfField(_Enum):
+    X = "x"
+    MASS = "mass"
+    VALUES = "values"
+    GROUP = "group"
+    HUE = "hue"
+
+
+class RankField(_Enum):
+    """Observed position, group, input score and calculated place."""
+
+    X = "x"
+    GROUP = "group"
+    SCORE = "score"
+    RANK = "rank"
 
 
 class FitField(_Enum):
@@ -57,6 +100,22 @@ class FitField(_Enum):
     FITTED = "fitted"
     LOWER = "lower"
     UPPER = "upper"
+
+
+class IntervalField(_Enum):
+    X = "x"
+    GROUP = "group"
+    HUE = "hue"
+    LEVEL = "level"
+    LOWER = "lower"
+    UPPER = "upper"
+
+
+class PercentileField(_Enum):
+    PERCENTILE = "percentile"
+    Y = "y"
+    GROUP = "group"
+    HUE = "hue"
 
 
 class SummaryField(_Enum):
@@ -67,30 +126,59 @@ class SummaryField(_Enum):
     LOWER = "lower"
     UPPER = "upper"
     N = "n"
+    WEIGHT_SUM = "weight_sum"
 
 
 class WaterfallField(_Enum):
     CATEGORY = "category"
+    SERIES = "series"
+    MEASURE = "measure"
+    VALUE = "value"
     DELTA = "delta"
+    BASELINE = "baseline"
     START = "start"
     END = "end"
+    BALANCE = "balance"
 
 
 class Kernel(_Enum):
     GAUSSIAN = "gaussian"
+    EPANECHNIKOV = "epanechnikov"
+    TRIANGULAR = "triangular"
+    UNIFORM = "uniform"
+    FUNCTION = "function"
+
+    @staticmethod
+    def function(
+        shape: _Callable[[float], float], *,
+        support: tuple[float, float] | None = None,
+        integral: float | None = None,
+        cdf: _Callable[[float], float] | None = None,
+        atol: float = 1e-11, rtol: float = 1e-9, max_evals: int = 16_384,
+    ) -> KernelFunction:
+        """Declare a nonnegative shape and optionally its normalized CDF."""
+        return KernelFunction(shape, support=support, integral=integral, cdf=cdf,
+                              atol=atol, rtol=rtol, max_evals=max_evals)
 
 
-StatField: _TypeAlias = BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
+StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | EcdfField | RankField | FitField | SummaryField | IntervalField | PercentileField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
-ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
+ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | _StackplotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
 
 __all__ = [
     "SummaryField",
+    "IntervalField",
+    "PercentileField",
+    "DisplayInterval",
     "WaterfallField",
     "DensityField",
+    "EcdfField",
+    "RankField",
     "FitField",
     "Kernel",
+    "KernelFunction",
+    "Bandwidth",
     "Fit",
     "FitResult",
     "FitResponse",
@@ -102,7 +190,12 @@ __all__ = [
     "FitDiagnostics",
 
     "BinField",
+    "CountPointsField",
+    "Stat",
+    "StatGroup",
+    "SampleView",
     "StatField",
+    "StatFieldRef",
     "StatFieldInfo",
     "StatResult",
     "ScientificResult",

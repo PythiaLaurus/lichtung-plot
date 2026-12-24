@@ -37,6 +37,7 @@ pub(crate) struct RenderedScene {
     fragment_ink: Option<Box<crate::elements::drawn::FragmentInk>>,
     drawn_registry: Option<Arc<crate::elements::drawn::DrawnRegistry>>,
     captured_legends: Option<Arc<crate::decorations::legend::CapturedLegends>>,
+    pub(crate) color_scales: Option<Arc<[crate::output::audit::FrozenColorScale]>>,
 }
 
 impl fmt::Debug for RenderedScene {
@@ -57,6 +58,7 @@ impl fmt::Debug for RenderedScene {
             .field("has_fragment_ink", &self.fragment_ink.is_some())
             .field("has_drawn_registry", &self.drawn_registry.is_some())
             .field("has_captured_legends", &self.captured_legends.is_some())
+            .field("has_color_scales", &self.color_scales.is_some())
             .finish()
     }
 }
@@ -86,7 +88,7 @@ impl RenderedScene {
         Ok(Self {
             accessibility: crate::output::AccessibilityReport::freeze(&outline_plan, plan)?,
             size,
-            svg: svg.into(),
+            svg,
             samples_fields: outline_plan.samples_fields(),
             outline_plan,
             outlined_svg: OnceLock::new(),
@@ -95,6 +97,7 @@ impl RenderedScene {
             fragment_ink: None,
             drawn_registry: None,
             captured_legends: None,
+            color_scales: plan.and_then(|plan| plan.color_scales.clone()),
         })
     }
 
@@ -823,5 +826,69 @@ mod tests {
         assert!(PngTargetPlan::new(large, PngSizing::Scale(0.)).is_err());
         assert!(validate_png_parser_bytes(MAX_CONVERSION_SCENE_BYTES).is_ok());
         assert!(validate_png_parser_bytes(MAX_CONVERSION_SCENE_BYTES + 1).is_err());
+    }
+
+    #[test]
+    fn single_copy_svg_outline_source_shares_allocation_and_replays_variants() -> Result<(), Error>
+    {
+        use crate::render::backend::{Backend, LayerRole, Point2D, PointStyle, SurfaceRole};
+        use crate::render::svg_backend::{ReplayPolicy, SvgBackend};
+        use crate::style::PointShape;
+        use crate::theme::Color;
+
+        let mut backend = SvgBackend::in_memory(120.0, 80.0);
+        backend.begin(120.0, 80.0)?;
+        backend.draw_surface(
+            crate::layout::PixelRect::new(0.0, 120.0, 0.0, 80.0),
+            Color::rgb(255, 255, 255),
+            SurfaceRole::CanvasRoot,
+        )?;
+        backend.draw_surface(
+            crate::layout::PixelRect::new(10.0, 110.0, 10.0, 70.0),
+            Color::rgb(245, 245, 245),
+            SurfaceRole::PlotPanel,
+        )?;
+        backend.begin_layer_with_role("grid", LayerRole::Grid)?;
+        backend.draw_line(
+            &[Point2D::new(10.0, 40.0), Point2D::new(110.0, 40.0)],
+            &crate::render::backend::LineStyle::solid(Color::rgb(200, 200, 200), 1.0),
+        )?;
+        backend.end_layer()?;
+        backend.begin_clip(crate::layout::PixelRect::new(10.0, 110.0, 10.0, 70.0))?;
+        backend.draw_scatter(
+            &[Point2D::new(30.0, 30.0), Point2D::new(70.0, 50.0)],
+            &PointStyle {
+                color: Color::rgb(20, 40, 80),
+                radius: 4,
+                outline: None,
+                shape: PointShape::Diamond,
+            },
+        )?;
+        backend.end_clip()?;
+        backend.end()?;
+
+        let scene = RenderedScene::new(RootSize::new(120, 80), backend.into_output())?;
+        let source = scene.native_outline_source()?;
+        assert!(Arc::ptr_eq(&scene.svg, source.svg_arc()));
+
+        let outlined = scene.svg_with_text_as_paths()?;
+        assert_eq!(outlined.as_slice(), scene.svg.as_ref());
+
+        let transparent = scene.svg_variant(ReplayPolicy {
+            paper: false,
+            ..ReplayPolicy::new(true)
+        })?;
+        let transparent_str = std::str::from_utf8(&transparent).unwrap();
+        assert!(!transparent_str.contains("width=\"100%\" height=\"100%\""));
+        assert!(transparent_str.contains("<clipPath id=\"clip-0\">"));
+        assert!(transparent_str.contains("<g id=\"grid\">"));
+        assert_eq!(transparent_str.matches("<polygon points=").count(), 2);
+
+        let closed = source.closed_outline(scene.size(), (0, 0)..(3, usize::MAX / 2));
+        assert!(closed.is_err());
+        let closed_ok = source.closed_outline(scene.size(), (2, 0)..(2, 0))?;
+        assert!(closed_ok.contains("<defs>"));
+        assert!(closed_ok.contains("</svg>"));
+        Ok(())
     }
 }

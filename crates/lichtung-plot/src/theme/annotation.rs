@@ -272,3 +272,19 @@ impl AnnotationTheme {
             .product(LocalMetric::css_pixels(em)?))
     }
 }
+
+impl AnnotationTheme {
+    pub(super) fn apply_sizes(&mut self, sizes: &super::reading::Sizes) -> Result<()> {
+        self.significance.bracket_stroke =
+            self.significance.bracket_stroke.clone().width(sizes.pen)?;
+        self.cells.highlight_outline = self
+            .cells
+            .highlight_outline
+            .clone()
+            .width(sizes.pen * 1.75)?;
+        if self.label_leader.get_width() > 0. {
+            self.label_leader = self.label_leader.clone().width(f64::from(sizes.pen))?;
+        }
+        Ok(())
+    }
+}

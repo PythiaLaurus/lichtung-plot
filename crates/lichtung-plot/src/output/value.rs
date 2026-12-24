@@ -34,6 +34,11 @@ pub struct Output {
 }
 
 impl Output {
+    #[cfg(test)]
+    pub(crate) fn weak_scene(&self) -> std::sync::Weak<RenderedScene> {
+        Arc::downgrade(&self.scene)
+    }
+
     pub(crate) fn scene(&self) -> &RenderedScene {
         &self.scene
     }
@@ -41,6 +46,16 @@ impl Output {
         Self {
             scene: Arc::new(scene),
         }
+    }
+
+    pub(crate) fn with_color_scale(
+        mut self,
+        mapping: crate::output::audit::FrozenColorScale,
+    ) -> Self {
+        Arc::get_mut(&mut self.scene)
+            .expect("standalone output has not been shared")
+            .color_scales = Some(Arc::from([mapping]));
+        self
     }
 
     /// Frozen canonical scene width in CSS pixels.
@@ -293,21 +308,25 @@ impl Output {
     }
 
     /// Extract one frozen native vector fragment restricted to one exact source [`crate::layout::PanelPath`] (`01a`).
+    ///
+    /// `panel` accepts [`crate::layout::PanelPath`], `&PanelPath`, `(row, column)`
+    /// (`(usize, usize)`), `&str`, or `String` panel name.
     pub fn drawn_element_in(
         &self,
-        panel: &crate::layout::PanelPath,
+        panel: impl Into<crate::layout::PanelPath>,
         reference: &crate::elements::ElementRef,
     ) -> Result<crate::elements::DrawnElement, Error> {
+        let panel = panel.into();
         let registry = self.scene.drawn_registry().ok_or_else(|| {
             Error::Data(
                 "cannot extract a native drawn element from a flat or non-native output".into(),
             )
         })?;
         let canonical = match self.scene.layout_report() {
-            Ok(report) => Some(report.canonical_panel(panel)?),
+            Ok(report) => Some(report.canonical_panel(&panel)?),
             Err(_) => None,
         };
-        registry.get(reference, Some(canonical.as_ref().unwrap_or(panel)))
+        registry.get(reference, Some(canonical.as_ref().unwrap_or(&panel)))
     }
 
     /// Extract one frozen native vector fragment using a stable `36a` recipe selector.

@@ -1,15 +1,15 @@
 //! Independent, full-canvas animation frames.
 use super::{operation, Error, PixelBuffer, Result};
+use crate::animation::FrameDuration;
 use crate::output::{
     format::{Gif, Webp},
     PixelFormat, PngCompression, RowOrder,
 };
-use std::time::Duration;
 mod mux;
 #[cfg(test)]
 mod tests;
 
-fn canvas<'a>(pixels: &'a [PixelBuffer], durations: &[Duration]) -> Result<&'a PixelBuffer> {
+fn canvas<'a>(pixels: &'a [PixelBuffer], durations: &[FrameDuration]) -> Result<&'a PixelBuffer> {
     operation::checkpoint()?;
     let Some(first) = pixels.first().filter(|_| pixels.len() == durations.len()) else {
         return Err(Error::Data(
@@ -39,18 +39,40 @@ fn canvas<'a>(pixels: &'a [PixelBuffer], durations: &[Duration]) -> Result<&'a P
     Ok(first)
 }
 
-fn fraction(index: usize, duration: Duration) -> Result<(u16, u16)> {
-    let n = duration.as_nanos();
-    let d = Duration::from_secs(1).as_nanos();
-    let (mut a, mut b) = (n, d);
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    match (u16::try_from(n / a), u16::try_from(d / a)) {
+pub(in crate::output) fn gif_delay(i: usize, duration: FrameDuration) -> Result<u16> {
+    duration
+        .ticks(100)
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&v| v != 0)
+        .ok_or_else(|| {
+            Error::Data(
+                format!("GIF frame {i}: duration {duration}s must be 1..=65535 whole centiseconds")
+                    .into(),
+            )
+        })
+}
+
+pub(in crate::output) fn webp_delay(i: usize, duration: FrameDuration) -> Result<u32> {
+    duration
+        .ticks(1000)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|v| (1..=0xff_ffff).contains(v))
+        .ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "WebP frame {i}: duration {duration}s must be 1..=16777215 whole milliseconds"
+                )
+                .into(),
+            )
+        })
+}
+
+pub(in crate::output) fn fraction(index: usize, duration: FrameDuration) -> Result<(u16, u16)> {
+    match (u16::try_from(duration.numerator()), u16::try_from(duration.denominator())) {
         (Ok(num), Ok(den)) if num != 0 => Ok((num, den)),
         _ => Err(Error::Data(
             format!(
-            "APNG frame {index}: duration {duration:?} requires a positive 16-bit fraction in seconds"
+            "APNG frame {index}: duration {duration}s requires a positive 16-bit fraction in seconds"
         )
             .into(),
         )),
@@ -59,7 +81,7 @@ fn fraction(index: usize, duration: Duration) -> Result<(u16, u16)> {
 
 pub(in crate::output) fn apng(
     pixels: &[PixelBuffer],
-    durations: &[Duration],
+    durations: &[FrameDuration],
     loop_count: u32,
     options: Option<PngCompression>,
 ) -> Result<Vec<u8>> {
@@ -100,7 +122,7 @@ pub(in crate::output) fn apng(
 
 pub(in crate::output) fn gif(
     pixels: &[PixelBuffer],
-    durations: &[Duration],
+    durations: &[FrameDuration],
     loop_count: u32,
     options: &Gif,
 ) -> Result<Vec<u8>> {
@@ -133,17 +155,7 @@ pub(in crate::output) fn gif(
         if i != 0 {
             frame = super::gif::indexed_frame(p, options)?;
         }
-        frame.delay = u16::try_from(duration.as_nanos() / 10_000_000)
-            .ok()
-            .filter(|&v| v != 0 && duration.as_nanos().is_multiple_of(10_000_000))
-            .ok_or_else(|| {
-                Error::Data(
-                    format!(
-                        "GIF frame {i}: duration {duration:?} must be 1..=65535 whole centiseconds"
-                    )
-                    .into(),
-                )
-            })?;
+        frame.delay = gif_delay(i, duration)?;
         // Restore the transparent canvas even across an opaque intermediate
         // image which can use all 256 local palette entries.
         frame.dispose = if frame.transparent.is_some() || i == 0 {
@@ -217,7 +229,7 @@ fn reserve_transparency(
 
 pub(in crate::output) fn webp(
     pixels: &[PixelBuffer],
-    durations: &[Duration],
+    durations: &[FrameDuration],
     loop_count: u32,
     options: Webp,
 ) -> Result<Vec<u8>> {
@@ -228,19 +240,7 @@ pub(in crate::output) fn webp(
     let mut mux = mux::Animation::new(first, count);
     for (i, (p, &duration)) in pixels.iter().zip(durations).enumerate() {
         operation::checkpoint()?;
-        let ms = u32::try_from(duration.as_millis())
-            .ok()
-            .filter(|v| {
-                (1..=0xff_ffff).contains(v) && duration.subsec_nanos().is_multiple_of(1_000_000)
-            })
-            .ok_or_else(|| {
-                Error::Data(
-                    format!(
-                "WebP frame {i}: duration {duration:?} must be 1..=16777215 whole milliseconds"
-            )
-                    .into(),
-                )
-            })?;
+        let ms = webp_delay(i, duration)?;
         mux.push(&super::webp::encode(p, options)?, ms)?;
     }
     mux.finish()

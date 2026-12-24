@@ -1,10 +1,12 @@
 //! Finite-domain sRGB contrast operands. Each table entry is the binary64
-//! result for one `u8` channel; no host-dependent power routine runs at render.
+//! result for one `u8` channel; only composited encoded channels need runtime decoding.
 
-use crate::theme::Color;
+use std::cell::OnceCell;
+
+use crate::theme::{Color, OpaqueColor};
 use crate::Error;
 
-use super::resolved::TextTheme;
+use super::{color_spaces::srgb_decode, resolved::TextTheme, ContrastTextRoles};
 
 // Generated from the specified binary64 preprocessing order and independently
 // compared at 120, 240 and 480 decimal digits of precision. The complete
@@ -273,7 +275,7 @@ const SRGB_LINEAR_BITS: [u64; 256] = [
     0x3ff0000000000000,
 ];
 
-pub(super) fn linear_channel(channel: u8) -> f64 {
+pub(crate) fn linear_channel(channel: u8) -> f64 {
     f64::from_bits(SRGB_LINEAR_BITS[usize::from(channel)])
 }
 
@@ -290,54 +292,408 @@ pub(super) fn source_over(destination: &mut [f64; 3], paint: Color) {
     }
 }
 
-pub(super) fn luminance(channels: [f64; 3]) -> f64 {
+pub(crate) fn luminance(channels: [f64; 3]) -> f64 {
     let red = 0.2126 * channels[0];
     let green = 0.7152 * channels[1];
     let blue = 0.0722 * channels[2];
     (red + green) + blue
 }
 
-pub(super) fn contrast(first: f64, second: f64) -> f64 {
+pub(crate) fn contrast(first: f64, second: f64) -> f64 {
     (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }
 
-pub(super) fn select<'a>(
-    fill: Color,
-    panel: Color,
-    canvas: Color,
-    backdrop: Color,
-    light: &'a TextTheme,
-    dark: &'a TextTheme,
-) -> Result<&'a TextTheme, Error> {
-    if backdrop.get_alpha() < 1.0 || light.paint.get_alpha() < 1.0 || dark.paint.get_alpha() < 1.0 {
-        return Err(Error::Render(
-            "contrast backdrop and candidate text must be opaque".into(),
-        ));
-    }
-    let mut color = [
-        linear_channel(backdrop.red()),
-        linear_channel(backdrop.green()),
-        linear_channel(backdrop.blue()),
-    ];
-    source_over(&mut color, canvas);
-    source_over(&mut color, panel);
-    source_over(&mut color, fill);
-    let background = luminance(color);
-    let light_ink = luminance([
-        linear_channel(light.paint.red()),
-        linear_channel(light.paint.green()),
-        linear_channel(light.paint.blue()),
-    ]);
-    let dark_ink = luminance([
-        linear_channel(dark.paint.red()),
-        linear_channel(dark.paint.green()),
-        linear_channel(dark.paint.blue()),
-    ]);
-    let light_ratio = contrast(background, light_ink);
-    let dark_ratio = contrast(background, dark_ink);
-    Ok(if light_ratio > dark_ratio {
-        light
+fn channels(paint: Color) -> [u8; 3] {
+    [paint.red(), paint.green(), paint.blue()]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Background {
+    linear: [f64; 3],
+    encoded: [f64; 3],
+    mixed: bool,
+}
+
+fn normalize_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
     } else {
-        dark
-    })
+        value
+    }
+}
+
+impl Background {
+    pub(super) fn normalize(self) -> Self {
+        Self {
+            linear: self.linear.map(normalize_zero),
+            encoded: self.encoded.map(normalize_zero),
+            mixed: self.mixed,
+        }
+    }
+
+    pub(super) fn cmp_canonical(self, other: Self) -> std::cmp::Ordering {
+        let left = self.normalize();
+        let right = other.normalize();
+        left.mixed
+            .cmp(&right.mixed)
+            .then_with(|| {
+                left.linear[0]
+                    .total_cmp(&right.linear[0])
+                    .then_with(|| left.linear[1].total_cmp(&right.linear[1]))
+                    .then_with(|| left.linear[2].total_cmp(&right.linear[2]))
+            })
+            .then_with(|| {
+                left.encoded[0]
+                    .total_cmp(&right.encoded[0])
+                    .then_with(|| left.encoded[1].total_cmp(&right.encoded[1]))
+                    .then_with(|| left.encoded[2].total_cmp(&right.encoded[2]))
+            })
+    }
+
+    pub(super) fn surface(backdrop: OpaqueColor, canvas: Color, panel: Color) -> Self {
+        match (panel.get_alpha(), canvas.get_alpha()) {
+            (1.0, _) => Self::solid(panel),
+            (_, 1.0) => Self::solid(canvas).over(panel),
+            _ => Self::solid(backdrop.into()).over(canvas).over(panel),
+        }
+    }
+
+    pub(super) fn known_surface(canvas: Color, panel: Color) -> Option<Self> {
+        match (panel.get_alpha(), canvas.get_alpha()) {
+            (1.0, _) => Some(Self::solid(panel)),
+            (_, 1.0) => Some(Self::solid(canvas).over(panel)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn solid_color(color: Color) -> Self {
+        Self::solid(color)
+    }
+
+    pub(crate) fn encoded_rgb8(self) -> [u8; 3] {
+        self.encoded.map(super::color_spaces::unit_to_u8)
+    }
+
+    pub(crate) fn with_cover(self, color: Color) -> Self {
+        if color.get_alpha() >= 1.0 {
+            Self::solid(color)
+        } else {
+            self.over(color)
+        }
+    }
+
+    /// Compare both structural compositing models; report encoded visible RGB8
+    /// separately, for observation of the resolved paint.
+    pub(super) fn mark_sample(
+        self,
+        color: OpaqueColor,
+        alpha: f64,
+    ) -> Result<(f64, [u8; 3]), Error> {
+        let background = self.luminances();
+        let ink = self.mark(color, alpha)?;
+        let visible = ink.encoded.map(super::color_spaces::unit_to_u8);
+        Ok((background.contrast_with(ink.luminances()), visible))
+    }
+
+    /// Compare encoded sRGB composited mark luminance against the structural
+    /// background, matching rendered SVG/PNG/PDF pixel contrast, and report the
+    /// encoded visible RGB8 pixel.
+    pub(super) fn encoded_mark_sample(
+        self,
+        color: OpaqueColor,
+        alpha: f64,
+    ) -> Result<(f64, [u8; 3]), Error> {
+        let background = self.luminances();
+        let ink = self.mark(color, alpha)?;
+        let visible = ink.encoded.map(super::color_spaces::unit_to_u8);
+        Ok((background.encoded_contrast(ink.luminances()), visible))
+    }
+
+    pub(super) fn mark(self, color: OpaqueColor, alpha: f64) -> Result<Self, Error> {
+        Ok(self.with_cover(Color::from(color).alpha(alpha)?))
+    }
+
+    pub(super) fn position_accent(
+        self,
+        original: OpaqueColor,
+        alpha: f64,
+    ) -> Result<OpaqueColor, Error> {
+        const TARGET: f64 = 3.0;
+        if alpha == 0.0 {
+            return Ok(original);
+        }
+        let background = self.luminances();
+        let score = |color| {
+            Ok::<_, Error>(
+                background
+                    .contrast_with(self.mark(color, alpha)?.luminances())
+                    .min(TARGET),
+            )
+        };
+        let mut best = original;
+        let mut best_score = score(original)?;
+        if best_score >= TARGET {
+            return Ok(best);
+        }
+        let original_lab = super::color::Oklab::from_rgb(original.as_rgb())?;
+        let mut best_distance = 0.0;
+        for offset in [-0.08, 0.08, -0.16, 0.16, -0.24, 0.24] {
+            let candidate_lab = super::color::Oklab {
+                l: (original_lab.l + offset).clamp(0.05, 0.95),
+                ..original_lab
+            };
+            let ((r, g, b), _) = candidate_lab.reduced_rgb()?;
+            let candidate = OpaqueColor::rgb(r, g, b);
+            let candidate_score = score(candidate)?;
+            let actual = super::color::Oklab::from_rgb(candidate.as_rgb())?;
+            let distance = (actual.l - original_lab.l).powi(2)
+                + (actual.a - original_lab.a).powi(2)
+                + (actual.b - original_lab.b).powi(2);
+            if candidate_score > best_score
+                || (candidate_score.to_bits() == best_score.to_bits() && distance < best_distance)
+            {
+                best = candidate;
+                best_score = candidate_score;
+                best_distance = distance;
+            }
+        }
+        Ok(best)
+    }
+
+    fn solid(paint: Color) -> Self {
+        let rgb = channels(paint);
+        Self {
+            linear: rgb.map(linear_channel),
+            encoded: rgb.map(|channel| f64::from(channel) / 255.0),
+            mixed: false,
+        }
+    }
+
+    // Opaque covers are handled by the caller before compositing the visible stack.
+    fn over(mut self, paint: Color) -> Self {
+        let alpha = paint.get_alpha();
+        if alpha == 0.0 {
+            return self;
+        }
+        source_over(&mut self.linear, paint);
+        let one_minus_alpha = 1.0 - alpha;
+        for (destination, source) in self.encoded.iter_mut().zip(channels(paint)) {
+            let source_term = (f64::from(source) / 255.0) * alpha;
+            let destination_term = *destination * one_minus_alpha;
+            *destination = source_term + destination_term;
+        }
+        self.mixed = true;
+        self
+    }
+
+    fn luminances(self) -> BackgroundLuminance {
+        let linear = luminance(self.linear);
+        let encoded = self.mixed.then(|| {
+            let [red, green, blue] = self.encoded;
+            let r = srgb_decode(red);
+            let g = if green.to_bits() == red.to_bits() {
+                r
+            } else {
+                srgb_decode(green)
+            };
+            let b = if blue.to_bits() == red.to_bits() {
+                r
+            } else if blue.to_bits() == green.to_bits() {
+                g
+            } else {
+                srgb_decode(blue)
+            };
+            luminance([r, g, b])
+        });
+        BackgroundLuminance { linear, encoded }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BackgroundLuminance {
+    linear: f64,
+    encoded: Option<f64>,
+}
+
+impl BackgroundLuminance {
+    fn solid(rgb: [u8; 3]) -> Self {
+        Self {
+            linear: luminance(rgb.map(linear_channel)),
+            encoded: None,
+        }
+    }
+
+    fn contrast_with(self, ink: Self) -> f64 {
+        contrast(self.linear, ink.linear).min(self.encoded_contrast(ink))
+    }
+
+    fn encoded_contrast(self, ink: Self) -> f64 {
+        contrast(
+            self.encoded.unwrap_or(self.linear),
+            ink.encoded.unwrap_or(ink.linear),
+        )
+    }
+
+    fn worst_contrast(self, ink: f64) -> f64 {
+        let linear = contrast(self.linear, ink);
+        self.encoded
+            .map_or(linear, |encoded| linear.min(contrast(encoded, ink)))
+    }
+}
+
+/// Reuses the calculated ink and surface operands for a pass over variable fills.
+pub(crate) struct TextContrast<'a> {
+    roles: &'a ContrastTextRoles,
+    light_ink: f64,
+    dark_ink: f64,
+    backdrop: OpaqueColor,
+    canvas: Color,
+    panel: Color,
+    surface: OnceCell<Background>,
+    bare_surface: OnceCell<BackgroundLuminance>,
+}
+
+impl<'a> TextContrast<'a> {
+    pub(super) fn new(
+        roles: &'a ContrastTextRoles,
+        backdrop: OpaqueColor,
+        canvas: Color,
+        panel: Color,
+    ) -> Result<Self, Error> {
+        let light = roles.get_light().get_color();
+        let dark = roles.get_dark().get_color();
+        if light.get_alpha() < 1.0 || dark.get_alpha() < 1.0 {
+            return Err(Error::Render(
+                "contrast candidate text must be opaque".into(),
+            ));
+        }
+        Ok(Self {
+            roles,
+            light_ink: luminance(channels(light).map(linear_channel)),
+            dark_ink: luminance(channels(dark).map(linear_channel)),
+            backdrop,
+            canvas,
+            panel,
+            surface: OnceCell::new(),
+            bare_surface: OnceCell::new(),
+        })
+    }
+
+    fn surface(&self) -> Background {
+        *self
+            .surface
+            .get_or_init(|| Background::surface(self.backdrop, self.canvas, self.panel))
+    }
+
+    fn background(&self, fill: Color) -> BackgroundLuminance {
+        match fill.get_alpha() {
+            0.0 => *self
+                .bare_surface
+                .get_or_init(|| self.surface().luminances()),
+            1.0 => BackgroundLuminance::solid(channels(fill)),
+            _ => self.surface().over(fill).luminances(),
+        }
+    }
+
+    pub(crate) fn select(&self, fill: Color) -> &'a TextTheme {
+        let background = self.background(fill);
+        if background.worst_contrast(self.light_ink) > background.worst_contrast(self.dark_ink) {
+            self.roles.get_light()
+        } else {
+            self.roles.get_dark()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Theme;
+
+    #[test]
+    fn position_accent_retains_visible_ink_and_improves_dark_surface() -> Result<(), Error> {
+        let white = Color::rgb(255, 255, 255);
+        let dark = Color::rgb(20, 32, 51);
+        let original = OpaqueColor::rgb(40, 86, 130);
+        let paper = Background::surface(OpaqueColor::rgb(255, 255, 255), white, Color::TRANSPARENT);
+        assert_eq!(paper.position_accent(original, 1.0)?, original);
+        let publication_blue = OpaqueColor::rgb(0, 114, 178);
+        // The encoded model alone keeps this blue; linear-light compositing
+        // falls below the target at this opacity.
+        assert_ne!(
+            paper.position_accent(publication_blue, 209.0 / 255.0)?,
+            publication_blue
+        );
+
+        let surface =
+            Background::surface(OpaqueColor::rgb(255, 255, 255), dark, Color::TRANSPARENT);
+        assert_eq!(surface.position_accent(original, 0.0)?, original);
+        let adjusted = surface.position_accent(original, 1.0)?;
+        assert_eq!(adjusted, OpaqueColor::rgb(63, 109, 155));
+        assert_eq!(
+            Background::surface(
+                OpaqueColor::rgb(20, 32, 51),
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+            )
+            .position_accent(original, 1.0)?,
+            adjusted
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn chooses_the_better_worst_case_complete_role() -> Result<(), Error> {
+        let theme = Theme::publication();
+        let roles = theme.typography().get_annotations().get_contrast();
+        let white = OpaqueColor::rgb(255, 255, 255);
+        let black = Color::rgb(0, 0, 0);
+        let selector = TextContrast::new(roles, white, white.into(), white.into())?;
+        let fill = black.alpha(0.75)?;
+        let background = selector.background(fill);
+        assert!((contrast(background.linear, selector.dark_ink) - 6.0).abs() < 1e-12);
+        assert!((background.worst_contrast(selector.light_ink) - 3.5).abs() < 1e-12);
+        assert!(
+            (background.worst_contrast(selector.dark_ink) - 2.017_521_763_431_136).abs() < 1e-12
+        );
+        assert!(std::ptr::eq(selector.select(fill), roles.get_light()));
+        assert!(std::ptr::eq(
+            selector.select(Color::TRANSPARENT),
+            roles.get_dark()
+        ));
+
+        let tied = roles
+            .clone()
+            .light(roles.get_light().clone().color(black)?)?;
+        let tied_selector = TextContrast::new(&tied, white, white.into(), white.into())?;
+        assert!(std::ptr::eq(tied_selector.select(fill), tied.get_dark()));
+        Ok(())
+    }
+
+    #[test]
+    fn layers_use_the_canvas_and_panel_once_even_without_a_fill() -> Result<(), Error> {
+        let theme = Theme::publication();
+        let roles = theme.typography().get_annotations().get_contrast();
+        let backdrop = OpaqueColor::rgb(255, 255, 255);
+        let canvas = Color::rgba(255, 0, 0, 0.5)?;
+        let panel = Color::rgba(0, 255, 0, 0.5)?;
+        let fill = Color::rgba(0, 0, 0, 0.5)?;
+        let selector = TextContrast::new(roles, backdrop, canvas, panel)?;
+        // White through half-red canvas and half-green panel gives [0.5, 0.75, 0.25]
+        // in either space before the black fill halves all three channels.
+        for (paint, rgb) in [
+            (Color::TRANSPARENT, [0.5, 0.75, 0.25]),
+            (fill, [0.25, 0.375, 0.125]),
+        ] {
+            let background = selector.background(paint);
+            assert!((background.linear - luminance(rgb)).abs() < 1e-12);
+            let expected = luminance(rgb.map(srgb_decode));
+            assert!((background.encoded.unwrap() - expected).abs() < 1e-12);
+        }
+        assert!(selector
+            .background(Color::rgb(65, 65, 65))
+            .encoded
+            .is_none());
+        Ok(())
+    }
 }

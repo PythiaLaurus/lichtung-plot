@@ -103,7 +103,11 @@ pub(crate) fn plan<'a>(
         None,
         &targets,
         y_range,
-        registered.raw_windows()[0].map(|window| window.pair()),
+        registered
+            .axes
+            .categories(0)
+            .and(registered.raw_windows()[0])
+            .map(|window| window.pair()),
         registered.raw_windows()[1].map(|window| window.pair()),
         projection,
         LegendAnnotationConstraint::NoObstacle,
@@ -188,7 +192,8 @@ pub(crate) fn series_keys(
         .and_then(|column| match chart.data_column(column) {
             Some(crate::data::DataColumn::Category(values)) => Some(values),
             _ => None,
-        });
+        })
+        .or_else(|| chart.legend_group_values());
     level_keys(values, chart.get_labels(), levels)
 }
 
@@ -250,7 +255,7 @@ fn plan_comparisons_at_with_label<'a>(
     annotations: impl Iterator<Item = &'a SignificanceAnnotation> + Clone,
     categories: &[String],
     rendered_maxima: &[f64],
-    anchor_positions: Option<&[f64]>,
+    anchor_positions: Option<&[(usize, f64)]>,
     anchor_targets: &[SignificanceTarget],
     y_range: (f64, f64),
     categorical_x_override: Option<(f64, f64)>,
@@ -353,9 +358,7 @@ fn plan_comparisons_at_with_label<'a>(
                 })
         };
         let (a, b) = (index(endpoint_a)?, index(endpoint_b)?);
-        if anchor_positions
-            .is_some_and(|positions| positions[a].to_bits() == positions[b].to_bits())
-        {
+        if anchor_positions.is_some_and(|positions| positions[a] == positions[b]) {
             return Err(Error::Data(format!(
                 "significance comparison targets {endpoint_a:?} and {endpoint_b:?} resolve to the same rendered anchor"
             ).into()).into());
@@ -394,9 +397,9 @@ fn plan_comparisons_at_with_label<'a>(
                 (source_index, &eligible),
             ))?;
         let anchor = |index: usize| {
-            let value =
-                anchor_positions.map_or_else(|| index as f64 + 0.5, |positions| positions[index]);
-            projection.try_project_axis(
+            let (owner, value) = anchor_positions
+                .map_or_else(|| (index, index as f64 + 0.5), |positions| positions[index]);
+            projection.for_mark_slot(owner).try_project_axis(
                 if horizontal {
                     crate::layout::AxisSide::Left
                 } else {
@@ -784,6 +787,15 @@ fn label_footprint(
     crate::layout::text::placement::footprint(placement, plan)
 }
 
+/// Series anchors for a categorical family. Bars use their measured centers,
+/// including the per-category pitch and gaps chosen for this panel.
+#[derive(Clone, Copy)]
+pub(crate) enum GroupAnchors<'a> {
+    Uniform(f64),
+    Explicit(&'a [Vec<f64>]),
+    Bars(&'a crate::plots::bar_data::geometry::BarCenters),
+}
+
 /// Plan exact grouped dodge anchors for a vertical categorical plot.
 #[expect(
     clippy::too_many_arguments,
@@ -795,7 +807,7 @@ pub(crate) fn plan_grouped<'a>(
     categories: &[String],
     groups: &[String],
     rendered_maxima: &[Vec<f64>],
-    group_width: f64,
+    group_width: GroupAnchors<'_>,
     y_range: (f64, f64),
     projection: &crate::layout::Projection,
     stacked: bool,
@@ -812,11 +824,74 @@ pub(crate) fn plan_grouped<'a>(
         y_range,
         projection,
         LegendAnnotationConstraint::NoObstacle,
-        stacked,
+        stacked.then_some("series-qualified significance targets are ambiguous for stacked bars"),
         false,
         theme,
         scope,
     )
+}
+
+/// Plan exact grouped or ungrouped anchors at explicit prepared positions for either orientation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit-anchor significance planning requires data, positions, orientation, and ambiguity policy"
+)]
+pub(crate) fn plan_grouped_at<'a>(
+    registered: &PlotRegistration<'_>,
+    annotations: impl Iterator<Item = &'a SignificanceAnnotation> + Clone,
+    categories: &[String],
+    groups: &[String],
+    rendered_maxima: &[Vec<f64>],
+    explicit_positions: &[Vec<f64>],
+    numeric_range: (f64, f64),
+    projection: &crate::layout::Projection,
+    horizontal: bool,
+    series_ambiguous_reason: Option<&str>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    scope: &crate::layout::fit::FitScope,
+) -> Result<SignificancePlan, crate::layout::fit::PlanError> {
+    let result = plan_grouped_oriented(
+        registered,
+        annotations,
+        categories,
+        groups,
+        rendered_maxima,
+        GroupAnchors::Explicit(explicit_positions),
+        numeric_range,
+        projection,
+        LegendAnnotationConstraint::NoObstacle,
+        series_ambiguous_reason,
+        horizontal,
+        theme,
+        scope,
+    );
+    if horizontal {
+        result.map_err(orient_horizontal_error)
+    } else {
+        result
+    }
+}
+
+fn orient_horizontal_error(error: crate::layout::fit::PlanError) -> crate::layout::fit::PlanError {
+    let orient = |message: &str| {
+        message
+            .replace("y_limits", "x_limits")
+            .replace("y_max", "x_max")
+            .replace("automatic y", "automatic x")
+            .replace(" y range", " x range")
+            .replace("categorical x_limits", "categorical y_limits")
+            .replace("top-aligned", "right-aligned")
+    };
+    match error {
+        crate::layout::fit::PlanError::Fatal(Error::Render(message)) => {
+            Error::Render(message.map_message(orient)).into()
+        }
+        crate::layout::fit::PlanError::Fit(mut failure) => {
+            failure.message = orient(&failure.message);
+            failure.into()
+        }
+        other @ crate::layout::fit::PlanError::Fatal(_) => other,
+    }
 }
 
 /// Plan transposed brackets to the right of horizontal categorical marks.
@@ -830,7 +905,7 @@ pub(crate) fn plan_horizontal<'a>(
     categories: &[String],
     groups: &[String],
     rendered_maxima: &[Vec<f64>],
-    group_width: f64,
+    group_width: GroupAnchors<'_>,
     x_range: (f64, f64),
     projection: &crate::layout::Projection,
     stacked: bool,
@@ -847,32 +922,12 @@ pub(crate) fn plan_horizontal<'a>(
         x_range,
         projection,
         LegendAnnotationConstraint::NoObstacle,
-        stacked,
+        stacked.then_some("series-qualified significance targets are ambiguous for stacked bars"),
         true,
         theme,
         scope,
     )
-    .map_err(|error| {
-        let orient = |message: &str| {
-            message
-                .replace("y_limits", "x_limits")
-                .replace("y_max", "x_max")
-                .replace("automatic y", "automatic x")
-                .replace(" y range", " x range")
-                .replace("categorical x_limits", "categorical y_limits")
-                .replace("top-aligned", "right-aligned")
-        };
-        match error {
-            crate::layout::fit::PlanError::Fatal(Error::Render(message)) => {
-                Error::Render(message.map_message(orient)).into()
-            }
-            crate::layout::fit::PlanError::Fit(mut failure) => {
-                failure.message = orient(&failure.message);
-                failure.into()
-            }
-            other @ crate::layout::fit::PlanError::Fatal(_) => other,
-        }
-    })
+    .map_err(orient_horizontal_error)
 }
 
 #[expect(
@@ -887,11 +942,11 @@ fn plan_grouped_oriented<'a>(
     categories: &[String],
     groups: &[String],
     rendered_maxima: &[Vec<f64>],
-    group_width: f64,
+    group_width: GroupAnchors<'_>,
     numeric_range: (f64, f64),
     projection: &crate::layout::Projection,
     legend_constraint: LegendAnnotationConstraint,
-    stacked: bool,
+    series_ambiguous_reason: Option<&str>,
     horizontal: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -901,14 +956,33 @@ fn plan_grouped_oriented<'a>(
         || rendered_maxima
             .iter()
             .any(|maxima| maxima.len() != groups.len().max(1))
+        || matches!(group_width, GroupAnchors::Explicit(positions) if {
+            positions.len() != categories.len()
+                || positions.iter().any(|row| row.len() != groups.len().max(1))
+        })
     {
         return Err(render_error(
             "grouped significance placement requires one maximum per category and series anchor",
         )
         .into());
     }
-    let category_keys = category_keys(registered.source, !horizontal, categories)?;
-    let group_keys = series_keys(registered.source, groups)?;
+    let category_keys = registered
+        .axes
+        .groups(usize::from(horizontal))
+        .filter(|g| g.keys.len() == categories.len())
+        .map_or_else(
+            || category_keys(registered.source, !horizontal, categories),
+            |g| Ok(g.keys.clone()),
+        )?;
+    let group_keys = match registered.family.as_ref() {
+        crate::orchestrator::registration::FamilyRef::Distribution {
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(v),
+            ..
+        } if !v.series_keys.is_empty() && v.series_keys.len() == groups.len() => {
+            v.series_keys.clone()
+        }
+        _ => series_keys(registered.source, groups)?,
+    };
     let group_count = groups.len().max(1);
     let mut labels = Vec::new();
     let mut targets = Vec::new();
@@ -923,25 +997,49 @@ fn plan_grouped_oriented<'a>(
                 .copied()
                 .fold(f64::NEG_INFINITY, f64::max),
         );
-        positions.push(category_index as f64 + 0.5);
+        let cluster = category_index as f64 + 0.5;
+        let position = match group_width {
+            GroupAnchors::Bars(centers) if groups.is_empty() => {
+                centers.get(category_index, None).unwrap_or(cluster)
+            }
+            _ => cluster,
+        };
+        positions.push((category_index, position));
+        if series_ambiguous_reason.is_some() {
+            continue;
+        }
         for (group_index, group) in group_keys.iter().enumerate() {
             if !rendered_maxima[category_index][group_index].is_finite() {
                 continue;
             }
+            let center = match group_width {
+                GroupAnchors::Explicit(positions) => positions[category_index][group_index],
+                GroupAnchors::Uniform(span) => {
+                    cluster + ((group_index as f64 + 0.5) / group_count as f64 - 0.5) * span
+                }
+                GroupAnchors::Bars(centers) => {
+                    let Some(center) = centers.get(category_index, Some(group_index)) else {
+                        continue;
+                    };
+                    center
+                }
+            };
             labels.push(format!("{category_index}-series-{group_index}"));
             targets.push(SignificanceTarget::category_series(
                 category.clone(),
                 group.clone(),
             ));
             maxima.push(rendered_maxima[category_index][group_index]);
-            let center = category_index as f64
-                + 0.5
-                + ((group_index as f64 + 0.5) / group_count as f64 - 0.5) * group_width;
-            positions.push(center);
+            positions.push((category_index, center));
         }
     }
     let mut order = (0..labels.len()).collect::<Vec<_>>();
-    order.sort_by(|left, right| positions[*left].total_cmp(&positions[*right]));
+    order.sort_by(|left, right| {
+        positions[*left]
+            .0
+            .cmp(&positions[*right].0)
+            .then_with(|| positions[*left].1.total_cmp(&positions[*right].1))
+    });
     let labels = order
         .iter()
         .map(|index| labels[*index].clone())
@@ -957,14 +1055,25 @@ fn plan_grouped_oriented<'a>(
         .collect::<Vec<_>>();
     for annotation in annotations.clone() {
         if let Some((endpoint_a, endpoint_b)) = annotation.endpoints() {
-            if stacked && (endpoint_a.get_series().is_some() || endpoint_b.get_series().is_some()) {
-                return Err(Error::Data(
-                    "series-qualified significance targets are ambiguous for stacked bars".into(),
-                )
-                .into());
+            if let Some(reason) = series_ambiguous_reason {
+                if endpoint_a.get_series().is_some() || endpoint_b.get_series().is_some() {
+                    return Err(Error::Data(reason.into()).into());
+                }
             }
-            resolve_grouped_endpoint(endpoint_a, &category_keys, &group_keys, rendered_maxima)?;
-            resolve_grouped_endpoint(endpoint_b, &category_keys, &group_keys, rendered_maxima)?;
+            resolve_grouped_endpoint(
+                endpoint_a,
+                &category_keys,
+                &group_keys,
+                rendered_maxima,
+                group_width,
+            )?;
+            resolve_grouped_endpoint(
+                endpoint_b,
+                &category_keys,
+                &group_keys,
+                rendered_maxima,
+                group_width,
+            )?;
         }
     }
     let effective =
@@ -976,11 +1085,11 @@ fn plan_grouped_oriented<'a>(
         Some(&positions),
         &targets,
         numeric_range,
-        if horizontal {
-            registered.raw_windows()[1].map(|window| window.pair())
-        } else {
-            registered.raw_windows()[0].map(|window| window.pair())
-        },
+        registered
+            .axes
+            .categories(usize::from(horizontal))
+            .and(registered.raw_windows()[usize::from(horizontal)])
+            .map(|window| window.pair()),
         if horizontal {
             registered.raw_windows()[0].map(|window| window.pair())
         } else {
@@ -1005,6 +1114,7 @@ fn resolve_grouped_endpoint(
     categories: &[RawKey],
     groups: &[RawKey],
     rendered_maxima: &[Vec<f64>],
+    anchors: GroupAnchors<'_>,
 ) -> Result<(), Error> {
     let category_index = categories
         .iter()
@@ -1029,6 +1139,11 @@ fn resolve_grouped_endpoint(
     } else {
         None
     };
+    if let GroupAnchors::Bars(centers) = anchors {
+        if groups.is_empty() || group_index.is_some() {
+            centers.require(category_index, group_index)?;
+        }
+    }
     if let Some(index) = group_index {
         if !rendered_maxima[category_index][index].is_finite() {
             return Err(Error::Data(

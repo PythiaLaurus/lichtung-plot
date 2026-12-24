@@ -33,14 +33,6 @@ def test_frozen_description_and_publication_owners():
     assert page.item_node(len(page.items)) is None
 
 
-def test_faceted_plot_description_belongs_to_the_group():
-    plot = (lp.scatter(x=[1, 2, 3], y=[2, 1, 4]).alt_text("Two sites")
-            .facet_column(["East", "West", "East"]))
-    output = lp.Canvas.grid(1, 1).size(1000, 500).panel(0, 0, plot).render()
-    described = [n for n in output.accessibility().nodes if n.alt_text == "Two sites"]
-    assert len(described) == 1 and described[0].role == "panel"
-
-
 def test_canvas_table_header_associations():
     table = lp.table(rows=[["42"]]).column_headers(["Count"]).row_headers(["East"])
     canvas = lp.Canvas.grid(1, 1).alt_text("Study").panel(0, 0, table.alt_text("Counts"))

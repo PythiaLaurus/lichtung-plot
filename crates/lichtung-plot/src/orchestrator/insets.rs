@@ -465,6 +465,9 @@ fn child_appearance(
         }
         None => parent.clone(),
     };
+    // The inset can cover parent marks as well as paper. Only its own
+    // opaque panel establishes a background before it is placed.
+    theme.panel_underlay = Some(crate::Color::TRANSPARENT);
     theme.text_layouts = source.text_layouts().clone();
     theme.apply_text_defaults(source.kind());
     Ok(theme)
@@ -528,23 +531,28 @@ fn prepare_child_registration<'src>(
         &composition,
         None,
     )?;
-    let reconciled = if source.scale_groups_spec().is_empty() {
-        crate::scales::resolve::ReconciledScales::default()
-    } else {
-        crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
-            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
-        })?
-    };
     {
         let panel = &mut registry.panels[id.slot];
         let local_panel = panel.scope.local_panel_path();
+        // Only the child's own declarations participate; its axis links and
+        // the enclosing frame's training belong to other scopes.
+        let reconciled = crate::plots::shared_x::prepared::reconcile_independent_scales(
+            source,
+            &panel.appearance,
+            id.slot,
+        )?;
         panel.scope.scales =
             crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
                 &reconciled,
-                0,
+                id.slot,
                 &local_panel,
                 source,
             );
+        panel.scope.scales.install_local_continuous(
+            source,
+            &panel.appearance,
+            Some(&panel.appearance),
+        )?;
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
         )?;
@@ -557,12 +565,6 @@ fn prepare_child_registration<'src>(
             crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
         }
     }
-    crate::layout::interior::guide::validate_categorical_scale(
-        source,
-        &registry.panels[id.slot..=id.slot],
-        appearance,
-        None,
-    )?;
     crate::layout::interior::guide::prepare_discrete_guides(
         source,
         &mut registry.panels[id.slot..=id.slot],
@@ -690,12 +692,12 @@ fn prepare_partition<'src>(
     )?));
     let panels = &mut registry.panels[start..];
     crate::plots::shared_x::prepared::prepare_independent(
+        source,
         panels,
         &composition,
         resources,
         appearance,
     )?;
-    crate::layout::interior::guide::validate_categorical_scale(source, panels, appearance, None)?;
     let PreparedComposition::Facets(grid) = composition.as_mut() else {
         unreachable!("row partition")
     };
@@ -1237,7 +1239,7 @@ fn measure_child(
         source.prose_alignments(),
         [None; 2],
     );
-    let frame = RootFramePlan::measure_in(
+    let mut frame = RootFramePlan::measure_in(
         outer,
         &request,
         source.prose(),
@@ -1329,6 +1331,16 @@ fn measure_child(
         crate::layout::fit::FitOutcome::Measured(plan) => plan,
         crate::layout::fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
     };
+    if panel_plan.result.axes.is_some()
+        && !matches!(
+            kind,
+            crate::spec::PlotKind::Matrix | crate::spec::PlotKind::Marginal
+        )
+    {
+        frame
+            .root_text
+            .center_on_axes(panel_plan.result.layout.projection.panel_box())?;
+    }
     round.observe_canvas(&frame)?;
     let legend = panel_plan
         .legend

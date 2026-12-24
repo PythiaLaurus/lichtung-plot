@@ -49,6 +49,7 @@ mod data_access;
 pub(crate) mod element_panel;
 pub(crate) mod faceted;
 pub use faceted::{FacetLayout, FacetMapMode, FacetPlotSource, Faceted};
+mod frame_units;
 pub(crate) mod guide_panel;
 mod mosaic;
 mod placement;
@@ -61,6 +62,7 @@ pub(crate) use placement::{panel_host, panel_host_named, Placements};
 #[doc(hidden)]
 pub use placement::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
+pub(crate) mod measurements;
 mod plot_text;
 mod ranges;
 mod row_facets;
@@ -2736,6 +2738,12 @@ pub enum CanvasPlacementDeclaration<'a> {
 }
 
 impl Canvas {
+    /// Visit real mounts without rebinding them or changing placement identities.
+    /// Detach only a path on which a scientific value needs a working copy.
+    pub(crate) fn measured_copy(&self) -> crate::Result<Option<Box<Self>>> {
+        self.measured_members(true)
+    }
+
     /// Actual placement declarations with top-level mount anchors and relative paths.
     #[doc(hidden)]
     pub fn placement_declarations(&self) -> crate::Result<Vec<CanvasPlacementDeclaration<'_>>> {
@@ -4814,7 +4822,8 @@ impl Canvas {
     /// or `None` if the target panel, layer slot, component, or active numeric scale does not exist.
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
-        scale::get_canvas_scale(self, reference)
+        let measured = self.measured_scales().ok()?;
+        scale::get_canvas_scale(measured.as_deref().unwrap_or(self), reference)
     }
 
     /// Remove all declared Canvas scale sharing groups and retrain remaining groups.
@@ -4915,6 +4924,27 @@ impl Canvas {
     #[must_use]
     pub const fn width(mut self, width: u32) -> Self {
         self.root_size = crate::layout::RootRequest::width(width as f64);
+        self
+    }
+
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.root_size = crate::layout::RootRequest::Natural;
         self
     }
 
@@ -5631,6 +5661,27 @@ impl Canvas {
         })
     }
 
+    fn has_shared_continuous_guide(&self) -> bool {
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return false;
+        }
+        if !self.legend_content.is_replace() {
+            return true;
+        }
+        let mut needs_colorbar = false;
+        self.legend_content.visit_native_refs(&mut |reference| {
+            needs_colorbar |= reference.kind() == crate::guides::LegendGroupKind::Colorbar;
+        });
+        needs_colorbar
+    }
+
+    fn contributes_continuous_guide(source: &crate::builder::PlotDescription) -> bool {
+        source.payload.primary_present
+            && matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
+            && source.color_dimension_key().is_some()
+            && source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+    }
+
     fn continuous_shared_contributors<'v>(
         &self,
         registry: &'v crate::orchestrator::registration::PlotRegistryBuilder<'_>,
@@ -5642,9 +5693,7 @@ impl Canvas {
         for (index, plot) in self.placements.plots().enumerate() {
             crate::operation::check()?;
             let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none()
-                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
-            {
+            if !Self::contributes_continuous_guide(plot) {
                 continue;
             }
             let panels = &registry.panels[Self::guide_slots(slots[index].as_ref())?];
@@ -5673,29 +5722,6 @@ impl Canvas {
         Ok(contributors)
     }
 
-    fn validate_continuous_shared_guide(
-        &self,
-        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
-        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        operation: &crate::font::canonical::OperationContext,
-        level: usize,
-    ) -> Result<(), Error> {
-        if self.legend_policy != CanvasLegendPolicy::Shared
-            || self.placements.plots().flatten().next().is_none()
-        {
-            return Ok(());
-        }
-        let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
-        let _ = crate::decorations::legend::descriptor::merge_continuous(
-            &operation.root_identity(),
-            operation,
-            contributors,
-            crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed,
-            Some(level),
-        )?;
-        Ok(())
-    }
-
     fn prepare_continuous_shared_guide(
         &self,
         registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
@@ -5703,71 +5729,22 @@ impl Canvas {
         operation: &crate::font::canonical::OperationContext,
         level: usize,
     ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
-        if self.legend_policy != CanvasLegendPolicy::Shared {
+        if !self.has_shared_continuous_guide() {
             return Ok(None);
         }
-        if self.placements.plots().flatten().next().is_none() {
-            return Ok(None);
-        }
-
         let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
-        let ticks_mode = if self.legend_content.is_replace() {
-            if self.legend_content.has_native_refs() {
-                crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
-            } else {
-                crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed
-            }
-        } else if self.legend_content.has_edits() {
+        let ticks_mode = if self.legend_content.is_replace() || self.legend_content.has_edits() {
             crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
         } else {
             crate::decorations::legend::descriptor::SharedTicksMaterialization::Immediate
         };
-        crate::decorations::legend::descriptor::merge_continuous(
+        crate::decorations::legend::descriptor::prepare_shared_continuous(
             &operation.root_identity(),
             operation,
-            contributors,
+            &contributors,
             ticks_mode,
             Some(level),
         )
-    }
-
-    fn install_shared_continuous_domain(
-        &self,
-        registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
-        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        descriptor: &crate::decorations::legend::descriptor::ContinuousDescriptor,
-    ) -> Result<(), Error> {
-        for (index, plot) in self.placements.plots().enumerate() {
-            let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none()
-                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
-            {
-                continue;
-            }
-            for registered in &mut registry.panels[Self::guide_slots(slots[index].as_ref())?] {
-                crate::operation::check()?;
-                match plot.kind() {
-                    PlotKind::Heatmap => {
-                        if let Some(crate::orchestrator::registration::PreparedFamily::Heatmap(
-                            marks,
-                        )) = &mut registered.family
-                        {
-                            marks.install_shared_domain(descriptor)?;
-                        }
-                    }
-                    PlotKind::Beeswarm => {
-                        if let Some(crate::orchestrator::registration::PreparedFamily::Beeswarm(
-                            marks,
-                        )) = &mut registered.family
-                        {
-                            marks.install_shared_domain(descriptor)?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Coordinate scientific categorical color identities before fonts,
@@ -5783,12 +5760,14 @@ impl Canvas {
         )>,
         Error,
     > {
-        use crate::data::category::{CategoryDomain, CategoryKey};
+        use crate::data::category::CategoryDomain;
         if self.legend_policy != CanvasLegendPolicy::Shared {
             return Ok(Vec::new());
         }
         let mut groups: Vec<(_, CategoryDomain)> = Vec::new();
+        let mut seen_groups: Vec<std::collections::HashSet<crate::data::RawKey>> = Vec::new();
         crate::data::source::reserve_source(&mut groups, self.placements.len())?;
+        crate::data::source::reserve_source(&mut seen_groups, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
             let Some(field) = plot.categorical_color_field() else {
@@ -5800,8 +5779,8 @@ impl Canvas {
             let panels = &registry.panels[Self::guide_slots(slots[index].as_ref())?];
             let group_index =
                 crate::data::source::source_position(&groups, |(other, _)| *other == field);
-            let domain = if let Some(group_index) = group_index {
-                &mut groups[group_index].1
+            let (domain, seen) = if let Some(group_index) = group_index {
+                (&mut groups[group_index].1, &mut seen_groups[group_index])
             } else {
                 groups.push((
                     field.clone(),
@@ -5809,7 +5788,11 @@ impl Canvas {
                         ordered: Vec::new(),
                     },
                 ));
-                &mut groups.last_mut().expect("new guide field").1
+                seen_groups.push(std::collections::HashSet::new());
+                (
+                    &mut groups.last_mut().expect("new guide field").1,
+                    seen_groups.last_mut().expect("new guide key index"),
+                )
             };
             let observed;
             let levels = if let Some(domain) = panels[0]
@@ -5823,9 +5806,9 @@ impl Canvas {
                 observed = crate::layout::interior::guide::observed_color_levels(plot, panels)?;
                 crate::data::category::CategoryOrderRef::Raw(&observed)
             };
-            for level in levels.values() {
-                let key = CategoryKey::from_raw(field.clone(), values.raw_category(level)?);
-                if !domain.ordered.contains(&key) {
+            let additions = CategoryDomain::from_source(&field, levels.values(), values)?;
+            for key in additions.ordered {
+                if seen.insert(key.raw_key().clone()) {
                     crate::data::source::reserve_source(&mut domain.ordered, 1)?;
                     domain.ordered.push(key);
                 }
@@ -5838,16 +5821,28 @@ impl Canvas {
         &self,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        root_theme: &ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
     ) -> Result<(), Error> {
         let color_domains = self.shared_color_domains(registry, slots)?;
+        let mut group_panel_indices: Vec<Vec<usize>> = Vec::new();
+        crate::data::source::reserve_source(&mut group_panel_indices, color_domains.len())?;
+        for _ in 0..color_domains.len() {
+            group_panel_indices.push(Vec::new());
+        }
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
             if plot.has_facets() && self.legend_policy != CanvasLegendPolicy::Shared {
                 continue;
             }
-            let panels = &mut registry.panels[Self::guide_slots(slots[index].as_ref())?];
+            let range = Self::guide_slots(slots[index].as_ref())?;
+            let panels = &mut registry.panels[range.clone()];
             if let Some(field) = plot.categorical_color_field() {
-                if let Some((_, domain)) = color_domains.iter().find(|(other, _)| *other == field) {
+                if let Some((group_idx, (_, domain))) = color_domains
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (other, _))| *other == field)
+                {
                     let values = plot.color_category_values().ok_or_else(|| {
                         Error::Render("Canvas color field has no original values".into())
                     })?;
@@ -5857,17 +5852,23 @@ impl Canvas {
                         crate::operation::check()?;
                         panel.set_parent_colors(Arc::clone(&projected));
                     }
+                    if row_facets::topology(slots[index].as_ref()).is_some() {
+                        crate::orchestrator::facets::validate_shared_colors(panels, operation)?;
+                    }
+                    crate::data::source::reserve_source(
+                        &mut group_panel_indices[group_idx],
+                        range.len(),
+                    )?;
+                    group_panel_indices[group_idx].extend(range);
                 }
             }
-            let global_hues = panels[0]
-                .categorical
-                .as_ref()
-                .and_then(|binding| binding.parent.as_deref());
-            crate::layout::interior::guide::validate_categorical_scale(
-                plot,
-                panels,
-                &panels[0].appearance,
-                global_hues,
+        }
+        for indices in &group_panel_indices {
+            crate::orchestrator::registration::prepare_shared_legend_categorical_colors(
+                &mut registry.panels,
+                indices,
+                root_theme,
+                operation,
             )?;
         }
         Ok(())
@@ -5884,6 +5885,7 @@ impl Canvas {
         resources: &crate::font::canonical::OperationContext,
         level: usize,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
+        let continuous = self.prepare_continuous_shared_guide(registry, slots, resources, level)?;
         let mut contributions = Vec::new();
         crate::data::source::reserve_source(&mut contributions, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
@@ -5903,7 +5905,13 @@ impl Canvas {
                 panels,
                 resources,
                 facet.map(|grid| grid.appearance.as_ref()),
-                Some((&self.placements, index)),
+                Some((
+                    &self.placements,
+                    index,
+                    Self::contributes_continuous_guide(source)
+                        .then_some(continuous.as_ref())
+                        .flatten(),
+                )),
             )?;
             if self.legend_policy == CanvasLegendPolicy::Shared {
                 if let Some(descriptor) = &root_guide {
@@ -6286,13 +6294,13 @@ impl Canvas {
                 .expect("Canvas level");
             let index = panel.scope.canvas_slot.expect("Canvas placement");
             let (scales, occurrence) = scale_plan.node_scales(level, index)?;
-            panel.install_scales(resources, scales, occurrence);
+            panel.install_scales(resources, scales, occurrence)?;
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, resources,
             )?;
             plot.configured_source_rows()?;
             let family = match plot.kind() {
-                PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+                PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
                     let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
                         plot,
                         panel.data(resources)?,
@@ -6470,11 +6478,7 @@ impl Canvas {
         operation: &crate::font::canonical::OperationContext,
         level: usize,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
-        self.prepare_color_domains(registry, slots)?;
-        let continuous = self.prepare_continuous_shared_guide(registry, slots, operation, level)?;
-        if let Some(descriptor) = &continuous {
-            self.install_shared_continuous_domain(registry, slots, descriptor)?;
-        }
+        self.prepare_color_domains(registry, slots, root, operation)?;
         self.prepare_discrete_guides(registry, slots, root, prefix_path, operation, level)
     }
 
@@ -6712,8 +6716,13 @@ impl Canvas {
         for node in nodes.iter().skip(1) {
             node.canvas.validate_structure_local()?;
         }
-        let mut scale_plan = scale::CanvasScalePlan::prepare(nodes)?;
-        scale_plan.resolve_categorical_defaults(&appearances)?;
+        let mut scale_plan = scale::CanvasScalePlan::prepare(
+            nodes,
+            &appearances,
+            stage.operation().frame.is_some(),
+        )?;
+        let scale_operation = stage.operation();
+        scale_plan.resolve_categorical_defaults(nodes, &themes, &appearances, &scale_operation)?;
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
         );
@@ -6890,12 +6899,6 @@ impl Canvas {
             if node.canvas.legend_policy == CanvasLegendPolicy::Shared {
                 crate::orchestrator::facets::prepare_parent_orders(source, panels)?;
             } else {
-                crate::layout::interior::guide::validate_categorical_scale(
-                    source,
-                    panels,
-                    &appearance,
-                    None,
-                )?;
                 let guide = crate::orchestrator::prepare_discrete_guide(
                     source,
                     &appearance,
@@ -6915,15 +6918,6 @@ impl Canvas {
                         .transpose()?;
                 }
             }
-        }
-        for (index, node) in nodes.iter().enumerate() {
-            crate::operation::check()?;
-            node.canvas.validate_continuous_shared_guide(
-                &registry,
-                &topologies[index].slots,
-                &operation,
-                index,
-            )?;
         }
         for (index, node) in nodes.iter().enumerate() {
             crate::operation::check()?;
@@ -9138,7 +9132,7 @@ impl Canvas {
                     round.observe_count(value)?;
                 }
             }
-            let local = match plot_text::PlotLocalTextPlan::measure(
+            let mut local = match plot_text::PlotLocalTextPlan::measure(
                 registered,
                 intrinsic,
                 &root.operation,
@@ -9235,6 +9229,13 @@ impl Canvas {
                         continue;
                     }
                 };
+            if panel_plan.result.axes.is_some()
+                && !matches!(kind, PlotKind::Matrix | PlotKind::Marginal)
+            {
+                local
+                    .text
+                    .center_on_axes(panel_plan.result.layout.projection.panel_box())?;
+            }
             if fill_content_height {
                 let (target, parent_insets) = if is_free.is_some() {
                     (owner.clone(), [0; 4])
@@ -11037,8 +11038,10 @@ fn resolve_canvas_group_domain(
     kind: crate::layout::kernel::FeedbackKind,
     round: &crate::layout::kernel::FeedbackRound,
     axis: &str,
-) -> Result<Option<(f64, f64)>, Error> {
-    let first = &root.plot(&group[0])?.axes.sources()[side];
+) -> Result<Option<measurements::Domain>, Error> {
+    let owner = root.plot(&group[0])?;
+    let first = &owner.axes.sources()[side];
+    let reference = owner.source.payload.axes[side].effective_unit();
     if first.base_provenance == crate::layout::RangeProvenance::Configured
         || first.categories.is_some()
     {
@@ -11056,6 +11059,11 @@ fn resolve_canvas_group_domain(
         let range = round
             .feedback_domain(&registered.scope.address, kind)
             .map_or(base, |range| (base.0.min(range.0), base.1.max(range.1)));
+        let range = measurements::translate(
+            range,
+            registered.source.payload.axes[side].effective_unit(),
+            reference,
+        )?;
         shared = Some(shared.map_or(range, |current| {
             (current.0.min(range.0), current.1.max(range.1))
         }));
@@ -11066,7 +11074,10 @@ fn resolve_canvas_group_domain(
             format!("Canvas shared {axis} domain must be finite and ascending").into(),
         ));
     }
-    Ok(Some(shared))
+    Ok(Some(measurements::Domain {
+        range: shared,
+        unit: reference.cloned(),
+    }))
 }
 
 #[expect(

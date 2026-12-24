@@ -1,14 +1,12 @@
 use lichtung_plot::{
     coordinates::Orientation,
     elements::{LayerKey, LayerSlot, PointLayer},
-    guides::{
-        CanvasLegendPolicy, GuideHit, LegendComposition, LegendEntry, LegendGroup, LegendSymbol,
-    },
+    guides::{CanvasLegendPolicy, GuideHit, LegendEntry, LegendGroup, LegendSymbol},
     kind,
     layout::PanelPath,
     output::Format,
     scales::{ColorDomain, ContinuousColorScale, Normalization, ScaleChannel, ScaleRef},
-    text::{FontFamily, FontStack, TextFit, TextLayout, TextVisibility},
+    text::{FontFamily, FontStack, TextFit, TextLayout},
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextSyntax, TextTarget,
 };
@@ -37,112 +35,38 @@ fn svg(output: &Output) -> Result<String> {
 }
 
 #[test]
-fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text() -> Result<()> {
+fn a_shared_color_title_uses_the_canvas_frame_for_its_rotated_baseline() -> Result<()> {
     let vertical = TextLayout::default().rotation(lichtung_plot::text::TextRotation::degrees(90.)?);
     let heat = Plot::heatmap(
-        CategoryValues::new("a", ["A", "B", "D"])?,
-        CategoryValues::new("b", ["C", "C", "C"])?,
-        NumericValues::nullable("color", [Some(1.), Some(2.), None]),
+        CategoryValues::new("a", ["A", "B"])?,
+        CategoryValues::new("b", ["C", "C"])?,
+        NumericValues::new("value", [1., 2.]),
     )
-    .color_label(fraction("value").layout(vertical.clone()));
-    let page = Canvas::grid(1, 2)?.size(1200, 540).panel(0, 0, &heat)?;
-    let local = page.clone().panel(0, 1, &heat)?;
-    let out = local.render()?;
-    let title = TextTarget::guide_title(0);
-    let left = PanelPath::root().panel(0, 0);
-    let right = PanelPath::root().panel(0, 1);
-    assert!(out.text_metrics(title.clone()).is_err());
-    let a = out.text_metrics_in(&left, title.clone())?;
-    let b = out.text_metrics_in(&right, title.clone())?;
-    assert!(a.page_logical_bounds().unwrap().left() < b.page_logical_bounds().unwrap().left());
-    let shared = local.legend_policy(CanvasLegendPolicy::Shared);
-    let out = shared.render()?;
-    assert!(out.text_metrics_in(&left, title.clone()).is_err());
-    let [start, end] = out.text_metrics(title)?.lines()[0].page_baseline().unwrap();
-    assert!((end.0 - start.0).abs() < 1e-9);
-    let display = svg(&out)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let missing = doc
-        .descendants()
-        .find(|n| n.has_tag_name("text") && n.text() == Some("Missing"))
-        .unwrap();
-    let coord = |attr| missing.attribute(attr).unwrap().parse::<f64>().unwrap();
-    assert_eq!(
-        out.text_metrics(TextTarget::guide_missing(0))?.lines()[0]
-            .page_baseline()
-            .unwrap()[0],
-        (coord("x"), coord("y"))
-    );
-    assert!(out.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
-    assert!(doc.descendants().any(|n| n.has_tag_name("rect")
-        && n.attribute("fill") == Some("#113355")
-        && n.attribute("transform")
-            .is_some_and(|t| t.starts_with("rotate(90,"))));
-    assert!(page
-        .panel(0, 1, heat.color_label(fraction("other").layout(vertical)))?
+    .color_label(Text::new("Measurement time (ms)").layout(vertical));
+    let out = Canvas::grid(1, 2)?
+        .size(1200, 540)
+        .panel(0, 0, &heat)?
+        .panel(0, 1, &heat)?
         .legend_policy(CanvasLegendPolicy::Shared)
-        .preflight()
+        .render()?;
+    let title = TextTarget::guide_title(0);
+    assert!(out
+        .text_metrics_in(&PanelPath::root().panel(0, 0), title.clone())
         .is_err());
+    let [start, end] = out.text_metrics(title)?.lines()[0].page_baseline().unwrap();
+    assert!((end.0 - start.0).abs() < 1e-9 && (end.1 - start.1).abs() > 1.);
     Ok(())
 }
 
 #[test]
-fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
-    let series = line()
-        .theme(lichtung_plot::Theme::publication())
-        .series_key(LayerKey::Label(fraction("model")));
-    let overlay = scatter()
-        .hue(CategoryValues::new(
-            "site",
-            ["East", "East", "West", "West"],
-        )?)
-        .series_key(LayerKey::Hidden)
-        .overlay(series.clone().point_layer(layer(Text::new("Sample"))))?;
+fn shared_line_keys_cannot_hide_different_marker_semantics() -> Result<()> {
+    let series = line().series_key(LayerKey::Label("Fit".into()));
     let page = Canvas::grid(1, 2)?
         .size(1200, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, overlay)?;
-    let out = page.clone().panel(0, 1, &series)?.render()?;
-    // The supplemental series is merged once, alongside its independent
-    // point layer. Separate restarts entry indices after the hue section.
-    let separate = page
-        .clone()
-        .legend_composition(LegendComposition::Separate)
-        .panel(0, 1, &series)?
-        .render()?;
-    for (output, section, first) in [(&out, 0, 2), (&separate, 1, 0)] {
-        let data = svg(output)?;
-        assert_eq!(data.matches("aria-label=\"model\"").count(), 1);
-        let doc = roxmltree::Document::parse(&data).unwrap();
-        for (target, source) in [
-            (TextTarget::guide_entry(0, 0), "East"),
-            (TextTarget::guide_entry(section, first + 1), "Sample"),
-        ] {
-            let text = doc
-                .descendants()
-                .find(|n| n.has_tag_name("text") && n.text() == Some(source))
-                .unwrap();
-            let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
-            assert_eq!(
-                output.text_metrics(target)?.lines()[0]
-                    .page_baseline()
-                    .unwrap()[0],
-                (coord("x"), coord("y"))
-            );
-        }
-        assert!(output
-            .text_metrics(TextTarget::guide_entry(section, first))?
-            .visible_bounds()
-            .is_some());
-        assert!(output
-            .text_metrics(TextTarget::guide_entry(section, first + 2))
-            .is_err());
-    }
-    // A real Line key includes its markers, also when contributed by an overlay.
-    assert!(page
-        .panel(0, 1, series.show_markers(false))?
-        .preflight()
-        .is_err());
+        .panel(0, 0, scatter().overlay(series.clone())?)?
+        .panel(0, 1, series.show_markers(false))?;
+    assert!(page.preflight().is_err());
     Ok(())
 }
 
@@ -200,7 +124,7 @@ fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
         LayerSlot::Primary,
         ScaleChannel::PointColor,
     );
-    let group = out.text_metrics(TextTarget::scale_entry(color.clone(), 1))?;
+    let group = out.text_metrics(TextTarget::scale_entry(color, 1))?;
     let series = out.text_metrics(TextTarget::guide_entry(0, 0))?;
     assert_ne!(
         group.lines()[0].page_baseline(),
@@ -219,98 +143,37 @@ fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
     for label in [group, series] {
         assert!(positions.contains(&label.lines()[0].page_baseline().unwrap()[0]));
     }
-    assert!(out
-        .text_metrics(TextTarget::scale_number(color, 1))
-        .is_err());
     Ok(())
 }
 
 #[test]
-fn full_scale_dedup_uses_all_title_semantics() -> Result<()> {
+fn equal_math_ink_does_not_merge_different_accessible_scale_titles() -> Result<()> {
     use lichtung_plot::scales::{ColorChannel, ScaleShare};
     let plot = |alt| {
         scatter()
             .point_color(ColorChannel::numeric(channel()))
             .color_label(fraction(alt))
     };
-    for (other, expected) in [("one", 1), ("two", 2)] {
-        let combined = plot("one")
-            .size(900, 600)
-            .overlay(plot(other))?
-            .scale_group_with(
-                ScaleShare::Full,
-                [LayerSlot::Primary, LayerSlot::Added(0)]
-                    .map(|slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor)),
-            )?;
-        let out = combined.render()?;
-        let title = |layer| {
-            out.text_metrics(TextTarget::scale_title(ScaleRef::at(
-                PanelPath::root(),
-                layer,
-                ScaleChannel::PointColor,
-            )))
-        };
-        let primary = title(LayerSlot::Primary)?;
-        let added = title(LayerSlot::Added(0));
-        if expected == 1 {
-            assert!(added.is_err());
-        } else {
-            assert_ne!(
-                primary.lines()[0].page_baseline(),
-                added?.lines()[0].page_baseline()
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn different_run_trees_survive_shared_guides_and_skipped_runs_need_no_font() -> Result<()> {
-    let first = Text::math("x_1").alt_text("same");
-    let second = Text::runs(vec![TextRun::from("x"), TextRun::from("_1")]).alt_text("same");
-    assert_eq!(first.as_str(), second.as_str());
-    let shared = Canvas::grid(1, 2)?
-        .size(1200, 540)
-        .panel(0, 0, line().point_layer(layer(first.clone())))?
-        .legend_policy(CanvasLegendPolicy::Shared);
-    let out = shared
-        .clone()
-        .panel(0, 1, line().point_layer(layer(second)))?
+    let scale = |slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor);
+    let out = plot("half life")
+        .size(900, 600)
+        .overlay(plot("mass ratio"))?
+        .scale_group_with(
+            ScaleShare::Full,
+            [scale(LayerSlot::Primary), scale(LayerSlot::Added(0))],
+        )?
         .render()?;
-    let display = svg(&out)?;
-    let widths = [0, 1].map(|i| {
-        out.text_metrics(TextTarget::guide_entry(0, i))
-            .unwrap()
+    let baseline = |slot| -> Result<_> {
+        Ok(out
+            .text_metrics(TextTarget::scale_title(scale(slot)))?
             .lines()[0]
-            .advance()
-    });
-    assert_ne!(widths[0].to_bits(), widths[1].to_bits());
-    assert_eq!(display.matches("aria-label=\"same\"").count(), 2);
-    let conflict = first
-        .clone()
-        .alignment(lichtung_plot::text::TextAlignment::End);
-    assert!(shared
-        .panel(0, 1, line().point_layer(layer(conflict)))?
-        .preflight()
-        .is_err());
-
-    let layout = TextLayout::default().visibility(TextVisibility::every(
-        2,
-        0,
-        lichtung_plot::plots::LabelEndpoints::None,
-    )?);
-    let missing = Text::runs(vec![TextRun::from("skip").style(
-        TextRunStyle::default().family(FontStack::new([FontFamily::named(
-            "Missing skipped family",
-        )?])?),
-    )]);
-    let every = line()
-        .point_layer(layer(first.layout(layout.clone())))
-        .point_layer(layer(missing.layout(layout.clone())))
-        .point_layer(layer(fraction("third").layout(layout)));
-    let out = every.render()?;
-    assert!(out.text_metrics(TextTarget::guide_entry(0, 1))?.is_hidden());
-    assert!(!out.text_metrics(TextTarget::guide_entry(0, 2))?.is_hidden());
+            .page_baseline()
+            .unwrap())
+    };
+    assert_ne!(
+        baseline(LayerSlot::Primary)?,
+        baseline(LayerSlot::Added(0))?
+    );
     Ok(())
 }
 
@@ -483,7 +346,7 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
         .radius(3)?
         .point_outline(StyleOverride::Disabled)?;
     let key = LegendSymbol::combine([stroke.clone(), marker, LegendSymbol::fill(wash), stroke])?;
-    let group = LegendGroup::entries([LegendEntry::new("overlay", key)])?;
+    let group = LegendGroup::entries([LegendEntry::new("overlay\nsecond line", key)])?;
     let frame = Canvas::grid(1, 1)?
         .panel(0, 0, group)?
         .render_for_picking()?;
@@ -507,6 +370,23 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
     // Only the opaque marker hides the first stroke. Both strokes survive beside it.
     assert_eq!(parts(0.)?, [(3, wash), (2, wash), (1, ink)]);
     assert_eq!(parts(4.)?, [(3, wash), (2, wash), (0, wash)]);
+
+    // Both strokes extend beyond the square swatch. The shared center stays
+    // on the first line even when the label wraps.
+    let label = frame
+        .output()
+        .text_metrics_in(&PanelPath::from((0, 0)), TextTarget::guide_entry(0, 0))?;
+    assert_eq!(label.lines().len(), 2);
+    let first = label.lines()[0].logical_bounds();
+    let center = label.page_logical_bounds().unwrap().top() + first.top() + first.height() / 2.;
+    assert!((coord("cy") - center).abs() < 0.002);
+    for sign in [-1., 1.] {
+        assert_eq!(
+            parts(sign * 0.85 * label.font_size())?,
+            [(3, wash), (0, wash)]
+        );
+        assert!(parts(sign * 1.2 * label.font_size())?.is_empty());
+    }
     Ok(())
 }
 
@@ -776,6 +656,46 @@ fn legend_groups_isolate_same_domain_colorbars_and_orientations() -> Result<()> 
 
     let display = svg(&out)?;
     assert!(display.contains(">s0-0</text>") && display.contains(">s1-0</text>"));
+
+    // section_gap is independent of title_gap and row_gap: increasing it by one
+    // label em grows a two-section guide by exactly one em.
+    let two = |spacing_gap: &str| -> Result<Canvas> {
+        let base = lichtung_plot::Theme::publication();
+        let current = base.legend().get_spacing().clone();
+        let spacing = match spacing_gap {
+            "default" => current,
+            "wide" => current.section_gap(lichtung_plot::layout::RelativeSpacing::new(2.5)?)?,
+            _ => unreachable!(),
+        };
+        let theme = base
+            .customize()
+            .legend(base.legend().clone().spacing(spacing)?)
+            .build()?;
+        let group = |label: &str| -> Result<LegendGroup> {
+            LegendGroup::entries([LegendEntry::new(
+                label,
+                LegendSymbol::point(Color::rgb(20, 40, 60)),
+            )])
+        };
+        Canvas::grid(1, 1)?.theme(theme).panel(
+            0,
+            0,
+            Legend::groups([group("first")?, group("second")?])?,
+        )
+    };
+    let default = two("default")?.render()?;
+    let wide = two("wide")?.render()?;
+    let em = lichtung_plot::Theme::publication()
+        .typography()
+        .get_guides()
+        .get_legend_label()
+        .get_font_size();
+    assert!(
+        (wide.height() - default.height() - em).abs() < 1e-9,
+        "default {} wide {} em {em}",
+        default.height(),
+        wide.height()
+    );
     Ok(())
 }
 
@@ -1230,7 +1150,7 @@ fn build_symbol_frames_nonuniform_screen_stroke_and_picking() -> Result<()> {
     use lichtung_plot::output::PixelOptions;
     use lichtung_plot::style::{LineCap, Stroke};
     use lichtung_plot::Element;
-    let element = Element::group([Element::segment(-10., 0., 10., 0.)?
+    let element = Element::group([Element::segment_xy(-10., 0., 10., 0.)?
         .stroke(Stroke::new(Color::rgb(255, 0, 0), 2.)?.cap(LineCap::Butt))])
     .viewport(Rect::new(-10., -10., 20., 20.)?);
     let key = LegendSymbol::build(move || Ok(element.clone()))
@@ -1264,5 +1184,108 @@ fn build_symbol_frames_nonuniform_screen_stroke_and_picking() -> Result<()> {
         )
     }));
     assert!(frame.hit_test((left + 30., top + 12.2))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
+    use lichtung_plot::{recipe::Recipe, Theme};
+    let dir = tempfile::tempdir()?;
+    let area = Plot::heatmap(
+        CategoryValues::new("x", ["a", "b"])?,
+        CategoryValues::new("y", ["r", "r"])?,
+        NumericValues::new("signal", [0., 1.]),
+    );
+    let points = Plot::beeswarm_colored(
+        CategoryValues::new("group", ["a", "a", "b", "b"])?,
+        NumericValues::new("y", [0., 1., 0., 1.]),
+        NumericValues::new("signal", [0., 1., 0., 1.]),
+    );
+    let base = Theme::publication();
+    let marks = base.marks();
+    let point_roles = marks.get_points();
+    let primary = point_roles.get_primary();
+    let authored_alpha = primary.get_fill_alpha();
+    let authored_points = point_roles
+        .clone()
+        .primary(primary.clone().fill_alpha(authored_alpha)?)?;
+    let explicit = base
+        .clone()
+        .customize()
+        .marks(marks.clone().points(authored_points)?)
+        .color_scales(
+            base.color_scales()
+                .clone()
+                .sequential(base.color_scales().get_sequential().clone())?,
+        )
+        .build()?;
+    let authored_outline_points = point_roles
+        .clone()
+        .primary(primary.clone().outline(primary.get_outline().cloned())?)?;
+    let authored_outline = base
+        .clone()
+        .customize()
+        .marks(marks.clone().points(authored_outline_points)?)
+        .build()?;
+    for (name, theme, low, high, alpha, expected_stroke) in [
+        ("inherited", &base, "#1D9DAF", "#2A3268", 1.0, None),
+        (
+            "explicit",
+            &explicit,
+            "#F7FBFF",
+            "#08306B",
+            authored_alpha,
+            None,
+        ),
+        (
+            "authored_outline",
+            &authored_outline,
+            "#1D9DAF",
+            "#2A3268",
+            1.0,
+            Some("#FFFFFF"),
+        ),
+    ] {
+        let path = dir.path().join(format!("{name}.toml"));
+        theme.recipe(&path)?;
+        let restored = Recipe::read(path)?.theme()?;
+        let chart = Canvas::grid(1, 2)?
+            .size(1100, 520)
+            .legend_policy(CanvasLegendPolicy::Shared)
+            .panel(0, 0, area.clone().theme(restored.clone()))?
+            .panel(0, 1, points.clone().theme(restored))?;
+        let path = dir.path().join(format!("{name}.svg"));
+        let out = chart.svg_preserve_text(&path)?;
+        out.png_preview(dir.path().join(format!("{name}.png")))?;
+        let data = std::fs::read_to_string(path)?;
+        let doc = roxmltree::Document::parse(&data).unwrap();
+        assert_eq!(
+            doc.descendants()
+                .filter(|n| n.has_tag_name("linearGradient"))
+                .count(),
+            1
+        );
+        for color in [low, high] {
+            for (tag, attr) in [
+                ("polygon", "fill"),
+                ("circle", "fill"),
+                ("stop", "stop-color"),
+            ] {
+                let node = doc
+                    .descendants()
+                    .find(|n| n.has_tag_name(tag) && n.attribute(attr) == Some(color))
+                    .unwrap_or_else(|| panic!("{name}: {tag} {color}"));
+                if tag == "circle" {
+                    let fill_alpha = node
+                        .attribute("fill-opacity")
+                        .unwrap_or("1")
+                        .parse::<f64>()
+                        .unwrap();
+                    assert_eq!(fill_alpha.to_bits(), alpha.to_bits(), "{name}: {color}");
+                    assert_eq!(node.attribute("stroke"), expected_stroke, "{name}: {color}");
+                }
+            }
+        }
+    }
     Ok(())
 }

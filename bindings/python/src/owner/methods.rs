@@ -72,15 +72,10 @@ macro_rules! plot_api {
                 #[pyo3(signature = (format))]
                 fn $format(
                     slf: &Bound<'_, Self>,
-                    format: Option<PyRef<'_, PyNumericFormat>>,
+                    format: Option<&Bound<'_, PyAny>>,
                 ) -> PyResult<()> {
-                    let (native_format, roots) = match format {
-                        Some(format) => {
-                            let (native, roots) = format.snapshot(slf.py())?;
-                            (Some(native), roots)
-                        }
-                        None => (None, Vec::new()),
-                    };
+                    let (native_format, roots) =
+                        crate::values::numeric::extract_optional_numeric_format(slf.py(), format)?;
                     Self::update_callback(slf, move |native| {
                         let edited = map_capability!($format_cap, native.clone(),
                             plot => plot.$format(native_format))?;

@@ -51,7 +51,7 @@ pub(crate) fn intrinsic_body_minimum(
     let categories = &registered
         .expect("prepared Dumbbell occurrence")
         .axes
-        .categories(1)
+        .groups(1)
         .expect("prepared Dumbbell categories")
         .raw;
     if categories.is_empty() || prepared.group_count == 0 || prepared.rows.is_empty() {
@@ -139,13 +139,13 @@ impl DumbbellData {
             guide.point(
                 AlphaGlyphRole::LeftEndpoint,
                 row.alpha,
-                endpoint_style(chart, theme, endpoints.left_color()),
+                legend_endpoint_style(chart, theme, endpoints.left_color()),
                 false,
             )?;
             guide.point(
                 AlphaGlyphRole::RightEndpoint,
                 row.alpha,
-                endpoint_style(chart, theme, endpoints.right_color()),
+                legend_endpoint_style(chart, theme, endpoints.right_color()),
                 false,
             )?;
             guide.line(
@@ -187,7 +187,10 @@ impl DumbbellData {
                     crate::decorations::legend::GuideEntryIdentity::endpoint(label)?,
                     LiteralDomain::DumbbellEndpoints,
                 )
-                .with_exact_point(endpoint_style(chart, theme, color), PointRole::Primary),
+                .with_exact_point(
+                    legend_endpoint_style(chart, theme, color),
+                    PointRole::Primary,
+                ),
             );
         }
         Ok(entries)
@@ -259,7 +262,7 @@ pub(crate) fn measure_marks(
     let categories = &context
         .registered
         .axes
-        .categories(1)
+        .groups(1)
         .expect("prepared Dumbbell categories")
         .raw;
     let mut result = project(chart, prepared, categories, layout, request)?;
@@ -396,7 +399,7 @@ pub(crate) fn prepare(
     let source = chart;
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let line_alpha = chart.prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Observation, &[])?;
-    if source.y_axis_spec() != &AuthoredAxisSpec::default() {
+    if source.native_positions().is_none() && source.y_axis_spec() != &AuthoredAxisSpec::default() {
         return Err(Error::Data(
             "dumbbell: categorical y-axis limits are not supported".into(),
         ));
@@ -507,6 +510,20 @@ fn endpoint_style(
     );
     // Exact endpoint paint replaces the entire fill. Theme geometry and the
     // independent outline policy still apply to both marks and literal keys.
+    point.color = color;
+    point
+}
+
+fn legend_endpoint_style(
+    chart: &crate::builder::PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    color: crate::Color,
+) -> crate::render::backend::PointStyle {
+    let mut point = chart.legend_point_style(
+        theme,
+        (color.red(), color.green(), color.blue()),
+        theme.marks.get_points().get_radii().get_dumbbell(),
+    );
     point.color = color;
     point
 }

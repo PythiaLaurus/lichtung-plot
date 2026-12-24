@@ -5,13 +5,14 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     data::{AxisValues, VariableValues},
-    input::{HistogramInput, PlotInput, RaincloudInput},
+    input::{bar_matrix_inputs, HistogramInput, PlotInput, Positions, RaincloudInput},
     plots::{
         BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, PlotKind,
         RaincloudGeometry,
     },
     scales::ColorSource,
-    spec::{Bootstrap, Bounds, ErrorBar, ErrorBarKind, HistogramKde, HistogramStat},
+    spec::{Bootstrap, Bounds, Cumulative, ErrorBar, ErrorBarKind, HistogramKde, HistogramStat},
+    stats::Summary,
     Result,
 };
 
@@ -19,25 +20,68 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     capture::{group_record, Capture},
-    codec::{choice, field, invalid, table, Codec, Encode},
+    codec::{choice, field, invalid, table, Codec, Encode, TryEncode, Writer},
     declaration::{BindingRequirement, BindingValueType, Group},
     resolve::Resolver,
 };
 
+mod cf_time;
 mod collection;
+pub(crate) mod position;
+mod stackplot;
+use position::Position;
 pub(super) mod modes;
 pub(crate) use collection::{mode as collection_mode, CollectionMode};
-pub(crate) use modes::schema;
+pub(crate) use modes::{schema, POSITION_CF, POSITION_DURATION, POSITION_TYPE};
 
 pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInput>>;
 
 use BindingValueType::{Category, Numeric, NumericVariables};
 
-choice!(HistogramStat {Count=>"count",Probability=>"probability",Density=>"density"});
+choice!(crate::stats::BinClosure {Left=>"left",Right=>"right"});
+choice!(Cumulative {Off=>"off", Forward=>"forward", Reverse=>"reverse"});
+choice!(HistogramStat {Count=>"count",Frequency=>"frequency",Probability=>"probability",Percent=>"percent",Density=>"density"});
+choice!(crate::spec::EcdfStat {Proportion=>"proportion",Count=>"count",Percent=>"percent"});
+choice!(crate::spec::EcdfTail {AtOrBelow=>"at_or_below",Above=>"above",AtOrAbove=>"at_or_above"});
 
 fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a Item> {
     item.get(name)
         .ok_or_else(|| invalid(format!("missing input field {name:?}")))
+}
+
+pub(crate) fn grid_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::group(ctx, modes::EVALUATION_GRID)
+}
+
+pub(crate) fn read_grid(
+    item: &Item,
+    path: &str,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BindingRequirement> {
+    let mut binding = Group::new(
+        item,
+        &grammar::names(modes::EVALUATION_GRID),
+        path,
+        format!("{path}.points"),
+        None,
+        requirements,
+    )?;
+    binding.required("points", Numeric)
+}
+
+pub(crate) fn capture_grid(
+    grid: &crate::data::EvaluationGrid,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let mut record = InlineTable::new();
+    record.insert(
+        "points",
+        context.with_nested_plot(|ctx| {
+            ctx.numeric(grid.density_points()?, "grid", &format!("{path}.points"))
+        })?,
+    );
+    Ok(record.into())
 }
 
 fn numeric_bounds(
@@ -73,6 +117,7 @@ pub(crate) fn read(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
+    axes: [&crate::layout::AuthoredAxisSpec; 2],
 ) -> Result<BuildInput> {
     let input = input
         .as_table_like()
@@ -88,6 +133,7 @@ pub(crate) fn read(
     macro_rules! group {
         () => {
             Group::new(item, &allowed, &prefix, &domain, fallback, requirements)
+                .map(|group| group.input_axes(kind, axes))
         };
     }
 
@@ -109,7 +155,17 @@ pub(crate) fn read(
                 "wide" | "columns"
             )
     ) {
-        return collection::read(item, kind, mode, path, fallback, requirements, &allowed);
+        let group = Group::new(
+            item,
+            &allowed,
+            &prefix,
+            format!("{path}.cells"),
+            fallback,
+            requirements,
+        )?
+        .rectangular(path)
+        .input_axes(kind, axes);
+        return collection::read(group, kind, mode);
     }
     match (kind, mode) {
         (PlotKind::Table, _) => super::table::read_input(item, mode, path, fallback, requirements),
@@ -132,22 +188,167 @@ pub(crate) fn read(
         }
         (PlotKind::Regression, "xy") => simple!(Regression,x:Numeric=>numeric,y:Numeric=>numeric),
         (PlotKind::Marginal, "xy") => simple!(Marginal,x:Numeric=>numeric,y:Numeric=>numeric),
-        (PlotKind::Density, "samples") => simple!(Density,values:Numeric=>numeric),
-        (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
-        (PlotKind::Boxplot, "samples") => {
-            simple!(Boxplot,category:Category=>category,value:Numeric=>numeric)
+        (PlotKind::Density, "samples") => {
+            let mut group = group!()?;
+            let values = group.required("values", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
+            let grid = group
+                .fields
+                .get("grid")
+                .map(|item| read_grid(item, &format!("{prefix}.grid"), requirements))
+                .transpose()?;
+            Ok(Box::new(move |resolver| {
+                let values = values.numeric(resolver)?;
+                let weights = weights.map(|w| w.numeric(resolver)).transpose()?;
+                if let Some(w) = &weights {
+                    crate::stats::FitWeights::Numeric(w.clone()).validate(
+                        crate::stats::WeightKind::Case,
+                        values.len(),
+                        None,
+                    )?;
+                }
+                let grid = grid
+                    .map(|req| {
+                        resolver.with_nested_layer(|resolver| {
+                            let grid = crate::data::EvaluationGrid::points(req.numeric(resolver)?);
+                            grid.validate_density()?;
+                            Ok(grid)
+                        })
+                    })
+                    .transpose()?;
+                Ok(PlotInput::Density {
+                    values,
+                    weights,
+                    grid,
+                })
+            }))
         }
-        (PlotKind::Violin, "samples") => {
-            simple!(Violin,category:Category=>category,value:Numeric=>numeric)
+        (PlotKind::Density, "curve") => {
+            simple!(DensityCurve, x: Numeric => numeric, density: Numeric => numeric)
+        }
+        (PlotKind::Ecdf, "samples") => {
+            let mut group = group!()?;
+            let values = group.required("values", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let values = values.numeric(resolver)?;
+                let weights = weights.map(|w| w.numeric(resolver)).transpose()?;
+                if let Some(w) = &weights {
+                    if w.len() != values.len() {
+                        return Err(invalid(format!(
+                            "ecdf: expected {} weights, got {}",
+                            values.len(),
+                            w.len()
+                        )));
+                    }
+                    if w.get_unit().is_some_and(|unit| {
+                        unit.is_log_position() || unit.may_be_temperature_point()
+                    }) {
+                        return Err(invalid("ecdf: weights must have additive units"));
+                    }
+                    crate::stats::FitWeights::Numeric(w.clone()).validate_rows(
+                        crate::stats::WeightKind::Case,
+                        values.len(),
+                        None,
+                    )?;
+                }
+                Ok(PlotInput::Ecdf { values, weights })
+            }))
+        }
+        (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
+        (PlotKind::Stairs, "edges") => {
+            let mut group = group!()?;
+            let edges_type: String = field(group.fields, "edges_type", Some("numeric".to_owned()))?;
+            let edges_dur = read_duration_unit(group.fields, "edges_duration_unit", &edges_type)?;
+            let edges_bt = axis_binding_type(&edges_type, false)?;
+            let edges = group.required("edges", edges_bt)?;
+            let values = group.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Stairs {
+                    edges: resolve_axis(&edges, &edges_type, edges_dur, resolver)?,
+                    values: values.numeric(resolver)?,
+                    indexed: false,
+                })
+            }))
+        }
+        (PlotKind::Stairs, "indexed") => {
+            let mut group = group!()?;
+            let values = group.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let values = values.numeric(resolver)?;
+                let n = values.len();
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "indexed stairs edges represent exact interval boundary counts"
+                )]
+                let generated: Vec<f64> = (0..=n).map(|i| i as f64).collect();
+                let origin = crate::data::DataSourceInfo::direct(vec![n + 1])
+                    .generated(crate::data::BindingGeneration::RowPosition, vec![n + 1]);
+                let col = crate::NumericValues::new("edges", generated).with_source(origin)?;
+                let edges = AxisValues::Numeric(col);
+                Ok(PlotInput::Stairs {
+                    edges,
+                    values,
+                    indexed: true,
+                })
+            }))
+        }
+        (PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud, "samples") => {
+            let mut group = group!()?;
+            let positions = Position::read(&mut group, false)?;
+            let value = group.required(
+                if kind == PlotKind::Raincloud {
+                    "values"
+                } else {
+                    "value"
+                },
+                Numeric,
+            )?;
+            Ok(Box::new(move |resolver| {
+                let category = positions.resolve(resolver)?;
+                let value = value.numeric(resolver)?;
+                Ok(match kind {
+                    PlotKind::Boxplot => PlotInput::Boxplot {
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Violin => PlotInput::Violin {
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Raincloud => PlotInput::Raincloud {
+                        input: RaincloudInput::samples(category, value),
+                    },
+                    _ => unreachable!("distribution kind"),
+                })
+            }))
         }
         (PlotKind::Heatmap, "cells") => {
             simple!(Heatmap,x:Category=>category,y:Category=>category,fill:Numeric=>numeric)
         }
-        (PlotKind::StackedBar, "estimates") => {
-            simple!(StackedBar,category:Category=>category,value:Numeric=>numeric,series:Category=>category)
-        }
-        (PlotKind::StackedHorizontalBar, "estimates") => {
-            simple!(StackedHorizontalBar,category:Category=>category,value:Numeric=>numeric,series:Category=>category)
+        (PlotKind::StackedBar | PlotKind::StackedHorizontalBar, "estimates") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let value = group.required("value", Numeric)?;
+            let series = group.required("series", Category)?;
+            Ok(Box::new(move |resolver| {
+                let category = category.bind(resolver)?;
+                let value = value.numeric(resolver)?;
+                let series = series.category(resolver)?;
+                Ok(if kind == PlotKind::StackedBar {
+                    PlotInput::StackedBar {
+                        category,
+                        value,
+                        series,
+                    }
+                } else {
+                    PlotInput::StackedHorizontalBar {
+                        category,
+                        value,
+                        series,
+                    }
+                })
+            }))
         }
         (PlotKind::Line | PlotKind::Trajectory, "xy") => {
             let mut group = group!()?;
@@ -181,6 +382,83 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Stackplot, _) => {
+            stackplot::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
+        }
+        (PlotKind::Step, "xy") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let y = group.required("y", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Step {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    y: y.numeric(resolver)?,
+                })
+            }))
+        }
+        (PlotKind::SummaryLine, "samples") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let value = group.required("value", Numeric)?;
+            let weight_kind =
+                match field::<String>(group.fields, "weight_kind", Some("case".into()))?.as_str() {
+                    "case" => crate::stats::WeightKind::Case,
+                    "frequency" => crate::stats::WeightKind::Frequency,
+                    _ => {
+                        return Err(invalid(
+                            "summary_line weight_kind must be case or frequency",
+                        ))
+                    }
+                };
+            let weights = group.optional(
+                "weights",
+                if weight_kind == crate::stats::WeightKind::Frequency {
+                    BindingValueType::Frequency
+                } else {
+                    Numeric
+                },
+            )?;
+            if weights.is_none() && group.fields.contains_key("weight_kind") {
+                return Err(invalid("summary_line weight_kind requires weights"));
+            }
+            let sampling_units = group.optional("sampling_units", Category)?;
+            Ok(Box::new(move |resolver| {
+                let x = resolve_axis(&x, &x_type, x_dur, resolver)?;
+                let value = value.numeric(resolver)?;
+                let weights = weights
+                    .as_ref()
+                    .map(|w| {
+                        Ok::<_, crate::Error>(
+                            if weight_kind == crate::stats::WeightKind::Frequency {
+                                crate::stats::FitWeights::Frequency(
+                                    resolver
+                                        .integer(&w.reference)
+                                        .map_err(|error| w.context(error))?,
+                                )
+                            } else {
+                                crate::stats::FitWeights::Numeric(w.numeric(resolver)?)
+                            },
+                        )
+                    })
+                    .transpose()?;
+                let sampling_units = sampling_units
+                    .as_ref()
+                    .map(|u| u.category(resolver))
+                    .transpose()?;
+                Ok(PlotInput::SummaryLine {
+                    x,
+                    value,
+                    weights,
+                    sampling_units,
+                })
+            }))
+        }
         (PlotKind::LinePath, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -203,15 +481,27 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Stem, "records") => {
+            let mut group = group!()?;
+            let pos_type: String =
+                field(group.fields, "position_type", Some("numeric".to_owned()))?;
+            let pos_dur = read_duration_unit(group.fields, "position_duration_unit", &pos_type)?;
+            let pos_bt = axis_binding_type(&pos_type, true)?;
+            let position = group.required("position", pos_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Stem {
+                    position: resolve_axis(&position, &pos_type, pos_dur, resolver)?,
+                    value: value.numeric(resolver)?,
+                    orientation: crate::coordinates::Orientation::Vertical,
+                })
+            }))
+        }
         (
-            PlotKind::PointInterval
-            | PlotKind::Forest
-            | PlotKind::Coefficient
-            | PlotKind::Interaction,
+            PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
         ) => {
             let label = match kind {
-                PlotKind::PointInterval => "category",
                 PlotKind::Interaction => "condition",
                 _ => "term",
             };
@@ -239,11 +529,6 @@ pub(crate) fn read(
                     .map(|(lower, upper)| numeric_bounds(&lower, &upper, resolver))
                     .transpose()?;
                 Ok(match kind {
-                    PlotKind::PointInterval => PlotInput::PointInterval {
-                        category,
-                        estimate,
-                        bounds: bounds.expect("required bounds"),
-                    },
                     PlotKind::Forest => PlotInput::Forest {
                         term: category,
                         estimate,
@@ -272,9 +557,23 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::PointInterval, "intervals") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let estimate = group.required("estimate", Numeric)?;
+            let lower = group.required("lower", Numeric)?;
+            let upper = group.required("upper", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::PointInterval {
+                    category: category.bind(resolver)?,
+                    estimate: estimate.numeric(resolver)?,
+                    bounds: numeric_bounds(&lower, &upper, resolver)?,
+                })
+            }))
+        }
         (PlotKind::Dumbbell, "endpoints") => {
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
+            let category = Position::read(&mut group, false)?;
             let left = group.required("left", Numeric)?;
             let right = group.required("right", Numeric)?;
             let endpoints = DumbbellEndpoints::new(
@@ -285,24 +584,188 @@ pub(crate) fn read(
             )?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Dumbbell {
-                    category: category.category(resolver)?,
+                    category: category.bind(resolver)?,
                     left: left.numeric(resolver)?,
                     right: right.numeric(resolver)?,
                     endpoints,
                 })
             }))
         }
-        (PlotKind::Bar | PlotKind::HorizontalBar, "samples" | "estimates") => {
-            let samples = mode == "samples";
+        (PlotKind::Bar | PlotKind::HorizontalBar, "heights" | "spans") => {
+            let heights = mode == "heights";
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
-            let value = group.required("value", Numeric)?;
+            let category = Position::read(&mut group, false)?;
+            let (first, first_kind, first_dur) =
+                read_axis_role(&mut group, if heights { "height" } else { "start" }, false)?;
+            let (second, second_kind, second_dur) = if heights {
+                (None, String::new(), crate::data::DurationUnit::Nanosecond)
+            } else {
+                let (req, kind, dur) = read_axis_role(&mut group, "end", false)?;
+                (Some(req), kind, dur)
+            };
             let bounds = optional_bounds(&mut group)?;
+            let minus = group.optional("error_minus", Numeric)?;
+            let plus = group.optional("error_plus", Numeric)?;
+            if minus.is_some() != plus.is_some() {
+                return Err(invalid(
+                    "error_minus and error_plus must be supplied together",
+                ));
+            }
+            if bounds.is_some() && minus.is_some() {
+                return Err(invalid(
+                    "bar errors cannot be both absolute lower/upper and relative error_minus/error_plus",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let start_axis = resolve_axis(&first, &first_kind, first_dur, resolver)?;
+                let error_bounds = bounds
+                    .map(|(lower, upper)| numeric_bounds(&lower, &upper, resolver))
+                    .transpose()?;
+                let offsets = match (minus, plus) {
+                    (Some(minus), Some(plus)) => {
+                        Some((minus.numeric(resolver)?, plus.numeric(resolver)?))
+                    }
+                    _ => None,
+                };
+                let input = if heights {
+                    match (error_bounds, offsets) {
+                        (Some(bounds), None) => {
+                            BarInput::heights_with_error_bars(start_axis, bounds)
+                        }
+                        (None, Some((minus, plus))) => {
+                            BarInput::heights_with_offsets(start_axis, minus, plus)
+                        }
+                        (None, None) => BarInput::heights(start_axis),
+                        _ => unreachable!("checked error branches"),
+                    }
+                } else {
+                    let end_request = second.expect("span end request");
+                    let end = resolve_axis(&end_request, &second_kind, second_dur, resolver)?;
+                    match (error_bounds, offsets) {
+                        (Some(bounds), None) => {
+                            BarInput::spans_with_error_bars(start_axis, end, bounds)
+                        }
+                        (None, Some((minus, plus))) => {
+                            BarInput::spans_with_offsets(start_axis, end, minus, plus)
+                        }
+                        (None, None) => BarInput::spans(start_axis, end),
+                        _ => unreachable!("checked error branches"),
+                    }
+                };
+                let category = category.bind(resolver)?;
+                Ok(if kind == PlotKind::Bar {
+                    PlotInput::Bar { category, input }
+                } else {
+                    PlotInput::HorizontalBar { category, input }
+                })
+            }))
+        }
+        (PlotKind::Bar | PlotKind::HorizontalBar, "heights_matrix" | "estimates_matrix") => {
+            let heights = mode == "heights_matrix";
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let (series, series_kind, series_dur) =
+                read_axis_role(&mut group, "series_keys", true)?;
+            let values = group.required(
+                if heights { "heights" } else { "estimates" },
+                NumericVariables,
+            )?;
+            Ok(Box::new(move |resolver| {
+                let category = category.resolve(resolver)?;
+                let series = resolve_axis(&series, &series_kind, series_dur, resolver)?;
+                let (_, variables) = resolver
+                    .variables(&values, None)
+                    .map_err(|error| values.context(error))?;
+                if variables.len() != series.len() {
+                    return Err(invalid(format!(
+                        "bar matrix expects {} series columns, got {}",
+                        series.len(),
+                        variables.len()
+                    )));
+                }
+                let categories = category.len();
+                let rows = categories.saturating_mul(series.len());
+                let mut flat = Vec::new();
+                flat.try_reserve_exact(rows).map_err(|error| {
+                    crate::Error::Data(format!("bar matrix allocation: {error}").into())
+                })?;
+                for category_index in 0..categories {
+                    for column in &variables {
+                        let value = column
+                            .get(category_index)
+                            .and_then(|value| value)
+                            .ok_or_else(|| {
+                                invalid(format!(
+                                    "bar matrix column {:?} has no finite value at category row {category_index}",
+                                    column.name()
+                                ))
+                            })?;
+                        if !value.is_finite() {
+                            return Err(invalid(format!(
+                                "bar matrix column {:?} has a non-finite value at category row {category_index}",
+                                column.name()
+                            )));
+                        }
+                        flat.push(value);
+                    }
+                }
+                let values = crate::data::NdArray::new([categories, series.len()], flat)?;
+                let (expanded_categories, _, input) =
+                    bar_matrix_inputs(category, series, values, heights);
+                let category = Positions::new(expanded_categories);
+                Ok(if kind == PlotKind::Bar {
+                    PlotInput::Bar { category, input }
+                } else {
+                    PlotInput::HorizontalBar { category, input }
+                })
+            }))
+        }
+        (
+            PlotKind::Bar | PlotKind::HorizontalBar,
+            "samples" | "estimates" | "estimates_with_intervals",
+        ) => {
+            let samples = mode == "samples";
+            let independent = mode == "estimates_with_intervals";
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let value = group.required("value", Numeric)?;
+            let bounds = if independent {
+                Some((
+                    group.required("lower", Numeric)?,
+                    group.required("upper", Numeric)?,
+                ))
+            } else {
+                optional_bounds(&mut group)?
+            };
             let error_bar = if samples {
                 Some(field(group.fields, "error_bar", Some(ErrorBar::default()))?)
             } else {
                 None
             };
+            let statistic = if samples {
+                let statistic: Summary = field(group.fields, "statistic", Some(Summary::Mean))?;
+                statistic.validate()?;
+                Some(statistic)
+            } else {
+                None
+            };
+            let weight_kind =
+                match field::<String>(group.fields, "weight_kind", Some("case".into()))?.as_str() {
+                    "frequency" => crate::stats::WeightKind::Frequency,
+                    "case" => crate::stats::WeightKind::Case,
+                    _ => return Err(invalid("bar weight_kind must be case or frequency")),
+                };
+            let weights = group.optional(
+                "weights",
+                if weight_kind == crate::stats::WeightKind::Frequency {
+                    BindingValueType::Frequency
+                } else {
+                    Numeric
+                },
+            )?;
+            if weights.is_none() && group.fields.contains_key("weight_kind") {
+                return Err(invalid("bar weight_kind requires weights"));
+            }
             let units = group.optional("units", Category)?;
             Ok(Box::new(move |resolver| {
                 let values = value.numeric(resolver)?;
@@ -320,16 +783,43 @@ pub(crate) fn read(
                             return Err(invalid("sampling units require bootstrap"));
                         }
                     }
-                    BarInput::samples(values).error_bar(error_bar).into()
+                    let mut samples = BarInput::samples(values).error_bar(error_bar);
+                    if let Some(statistic) = statistic {
+                        samples = samples.statistic(statistic);
+                    }
+                    let mut input: BarInput = samples.into();
+                    if let Some(w) = weights {
+                        let data = if weight_kind == crate::stats::WeightKind::Frequency {
+                            crate::stats::FitWeights::Frequency(
+                                resolver
+                                    .integer(&w.reference)
+                                    .map_err(|error| w.context(error))?,
+                            )
+                        } else {
+                            crate::stats::FitWeights::Numeric(w.numeric(resolver)?)
+                        };
+                        input
+                            .set_weights(Some((data, weight_kind)), None)
+                            .map_err(|error| w.context(error))?;
+                    }
+                    input
                 } else if let Some((lower, upper)) = bounds {
-                    BarInput::estimates_with_error_bars(
-                        values,
-                        numeric_bounds(&lower, &upper, resolver)?,
-                    )
+                    if independent {
+                        BarInput::estimates_with_intervals(
+                            values,
+                            lower.numeric(resolver)?,
+                            upper.numeric(resolver)?,
+                        )
+                    } else {
+                        BarInput::estimates_with_error_bars(
+                            values,
+                            numeric_bounds(&lower, &upper, resolver)?,
+                        )
+                    }
                 } else {
                     BarInput::estimates(values)
                 };
-                let category = category.category(resolver)?;
+                let category = category.bind(resolver)?;
                 Ok(if kind == PlotKind::Bar {
                     PlotInput::Bar { category, input }
                 } else {
@@ -340,28 +830,19 @@ pub(crate) fn read(
         (PlotKind::Histogram, "samples") => {
             let mut group = group!()?;
             let values = group.required("values", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
             Ok(Box::new(move |resolver| {
-                Ok(PlotInput::Histogram {
-                    input: HistogramInput::samples(values.numeric(resolver)?),
-                })
+                let mut input = HistogramInput::samples(values.numeric(resolver)?);
+                if let Some(w) = weights {
+                    input.bind_weights(w.numeric(resolver)?, None)?;
+                }
+                Ok(PlotInput::Histogram { input })
             }))
         }
         (PlotKind::Histogram, "geometry") => {
             read_histogram_geometry(item, &prefix, fallback, requirements)
         }
-        (PlotKind::Raincloud, "samples") => {
-            let mut group = group!()?;
-            let category = group.required("category", Category)?;
-            let values = group.required("values", Numeric)?;
-            Ok(Box::new(move |resolver| {
-                Ok(PlotInput::Raincloud {
-                    input: RaincloudInput::samples(
-                        category.category(resolver)?,
-                        values.numeric(resolver)?,
-                    ),
-                })
-            }))
-        }
+        (PlotKind::Violin, "curves") => read_violin_curves(item, &prefix, fallback, requirements),
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
         }
@@ -397,7 +878,7 @@ pub(crate) fn read(
         }
         (PlotKind::Beeswarm, "samples") => {
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
+            let category = Position::read(&mut group, false)?;
             let value = group.required("value", Numeric)?;
             let color = group.optional("color", Numeric)?;
             let fixed_color: Option<crate::Color> = field(group.fields, "fixed_color", Some(None))?;
@@ -406,7 +887,7 @@ pub(crate) fn read(
             }
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Beeswarm {
-                    category: category.category(resolver)?,
+                    category: category.bind(resolver)?,
                     value: value.numeric(resolver)?,
                     color: if let Some(color) = color {
                         Some(ColorSource::Numeric(color.numeric(resolver)?))
@@ -423,9 +904,69 @@ pub(crate) fn read(
             let base = field(group.fields, "base", Some(0.0))?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Waterfall {
-                    labels: labels.category(resolver)?,
-                    deltas: deltas.numeric(resolver)?,
-                    base,
+                    input: crate::input::WaterfallInput::Deltas {
+                        labels: labels.category(resolver)?,
+                        deltas: deltas.numeric(resolver)?,
+                        base,
+                    },
+                })
+            }))
+        }
+        (PlotKind::Waterfall, "stages") => {
+            let mut group = group!()?;
+            let category = group.required("category", Category)?;
+            let value = group.required("value", Numeric)?;
+            let measure = group.required("measure", Category)?;
+            let base_scalar = group
+                .fields
+                .get("base")
+                .map(|item| f64::decode(item, None))
+                .transpose()?;
+            let baseline = group.optional("baseline", Numeric)?;
+            if base_scalar.is_some() && baseline.is_some() {
+                return Err(invalid(
+                    "waterfall stages input accepts either scalar base or baseline column, not both",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let category = category.category(resolver)?;
+                let value = value.numeric(resolver)?;
+                let measure_cats = measure.category(resolver)?;
+                let mut parsed = Vec::with_capacity(measure_cats.len());
+                for i in 0..measure_cats.len() {
+                    let raw = measure_cats.get(i).flatten().ok_or_else(|| {
+                        let stage = category.key_at(i);
+                        crate::Error::Data(
+                            format!(
+                                "waterfall_stages: missing measure at stage {stage:?} (row {i})"
+                            )
+                            .into(),
+                        )
+                    })?;
+                    let m = crate::spec::WaterfallMeasure::parse(raw).ok_or_else(|| {
+                        let stage = category.key_at(i);
+                        crate::Error::Data(
+                            format!(
+                                "waterfall_stages: unknown measure {raw:?} at stage {stage:?} (row {i}); expected 'relative', 'absolute', or 'total'"
+                            )
+                            .into(),
+                        )
+                    })?;
+                    parsed.push(m);
+                }
+                let base = if let Some(col) = &baseline {
+                    crate::input::WaterfallBase::Column(col.numeric(resolver)?)
+                } else {
+                    crate::input::WaterfallBase::Scalar(base_scalar.unwrap_or(0.0))
+                };
+                Ok(PlotInput::Waterfall {
+                    input: crate::input::WaterfallInput::Stages {
+                        category,
+                        value,
+                        measure: std::sync::Arc::from(parsed),
+                        measure_source: Some(measure_cats),
+                        base,
+                    },
                 })
             }))
         }
@@ -440,6 +981,58 @@ pub(crate) fn read(
 const ERROR_HIDDEN: &[grammar::Field] = &[grammar::custom("kind", true, |_| {
     grammar::literal("hidden")
 })];
+
+impl TryEncode for Summary {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
+        Ok(match self {
+            Self::Mean => Value::from("mean"),
+            Self::Median => Value::from("median"),
+            Self::Sum => Value::from("sum"),
+            Self::Quantile(q) => {
+                let mut fields = InlineTable::new();
+                fields.insert("quantile", q.encode());
+                fields.into()
+            }
+            Self::Function(_) => {
+                return Err(invalid(
+                    "a sample summary function cannot be exported to a recipe",
+                ));
+            }
+        })
+    }
+}
+
+impl Codec for Summary {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let quantile = grammar::record(
+            ctx,
+            &[grammar::custom(
+                "quantile",
+                true,
+                |_| serde_json::json!({"type":"number","minimum":0.0,"maximum":1.0}),
+            )],
+        );
+        grammar::one_of([grammar::choices(&["mean", "median", "sum"]), quantile])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(name) = item.as_str() {
+            return match name {
+                "mean" => Ok(Self::Mean),
+                "median" => Ok(Self::Median),
+                "sum" => Ok(Self::Sum),
+                _ => Err(invalid(
+                    "expected summary statistic mean, median, sum, or {quantile=...}",
+                )),
+            };
+        }
+        let fields = table(item, &["quantile"])?;
+        let q: f64 = field(fields, "quantile", None)?;
+        let statistic = Self::Quantile(q);
+        statistic.validate()?;
+        Ok(statistic)
+    }
+}
 
 const ERROR_SCALE: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| {
@@ -467,8 +1060,8 @@ const ERROR_BOOTSTRAP: &[grammar::Field] = &[
     grammar::optional::<crate::data::ExactInteger>("seed"),
 ];
 
-impl Encode for ErrorBar {
-    fn encode(&self) -> Value {
+impl TryEncode for ErrorBar {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         let kind = match self.kind() {
             ErrorBarKind::Hidden => "hidden",
@@ -501,9 +1094,14 @@ impl Encode for ErrorBar {
                 }
                 "confidence_interval"
             }
+            ErrorBarKind::Function(_) => {
+                return Err(invalid(
+                    "a sample interval function cannot be exported to a recipe",
+                ));
+            }
         };
         fields.insert("kind", Value::from(kind));
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -603,6 +1201,7 @@ fn read_histogram_geometry(
     let lower = bins.required("lower", Numeric)?;
     let upper = bins.required("upper", Numeric)?;
     let height = bins.required("height", Numeric)?;
+    let widths = bins.optional("decade_widths", Numeric)?;
     let stat = field(bins.fields, "stat", Some(HistogramStat::Count))?;
     let kde = if let Some(kde) = fields.get("kde") {
         let mut group = Group::new(
@@ -646,6 +1245,9 @@ fn read_histogram_geometry(
             height.numeric(resolver)?,
             stat,
         );
+        if let Some(widths) = widths {
+            geometry = geometry.decade_widths(widths.numeric(resolver)?);
+        }
         if let Some((x, density)) = kde {
             geometry = geometry.kde(x.numeric(resolver)?, density.numeric(resolver)?);
         }
@@ -680,6 +1282,17 @@ fn read_raincloud_geometry(
     grammar::record_fields(item, modes::RAINCLOUD_RESULT)
         .map_err(|error| error.with_prefix(path))?;
     let role = format!("{path}.result");
+    let position_type = item
+        .get("category_type")
+        .map(|v| {
+            v.as_str()
+                .ok_or_else(|| invalid("expected raincloud category_type"))
+                .map(str::to_owned)
+        })
+        .transpose()?;
+    if let Some(kind) = &position_type {
+        axis_binding_type(kind, true)?;
+    }
     table(result, &["binding", "key", "index"]).map_err(|error| error.with_prefix(&role))?;
     let requirement =
         BindingRequirement::content_role(result, role, BindingValueType::RaincloudGeometry, None)?;
@@ -688,6 +1301,14 @@ fn read_raincloud_geometry(
         let geometry = resolver
             .raincloud_geometry(&requirement.reference)
             .map_err(|error| requirement.context(error))?;
+        if position_type
+            .as_deref()
+            .is_some_and(|kind| kind != position::kind(geometry.category()))
+        {
+            return Err(requirement.context(invalid(
+                "raincloud result position type does not match category_type",
+            )));
+        }
         Ok(PlotInput::Raincloud {
             input: RaincloudInput::geometry(geometry),
         })
@@ -712,7 +1333,7 @@ fn read_raincloud_components(
         fallback,
         requirements,
     )?;
-    let category = summary.required("category", Category)?;
+    let category = position::Position::read(&mut summary, false)?;
     let q1 = summary.required("q1", Numeric)?;
     let median = summary.required("median", Numeric)?;
     let q3 = summary.required("q3", Numeric)?;
@@ -725,7 +1346,7 @@ fn read_raincloud_components(
         fallback,
         requirements,
     )?;
-    let density_category = density.required("category", Category)?;
+    let density_category = position::Position::read(&mut density, false)?;
     let density_y = density.required("y", Numeric)?;
     let normalized_width = density.required("normalized_width", Numeric)?;
     let density_hue = density.optional("hue", Category)?;
@@ -737,7 +1358,7 @@ fn read_raincloud_components(
         fallback,
         requirements,
     )?;
-    let point_category = points.required("category", Category)?;
+    let point_category = position::Position::read(&mut points, false)?;
     let point_y = points.required("y", Numeric)?;
     let normalized_strip = points.required("normalized_strip", Numeric)?;
     let point_hue = points.optional("hue", Category)?;
@@ -757,14 +1378,14 @@ fn read_raincloud_components(
         let mut geometry = RaincloudGeometry::new(
             category_dimension,
             value_dimension,
-            category.category(resolver)?,
+            category.resolve(resolver)?,
             q1.numeric(resolver)?,
             median.numeric(resolver)?,
             q3.numeric(resolver)?,
-            density_category.category(resolver)?,
+            density_category.resolve(resolver)?,
             density_y.numeric(resolver)?,
             normalized_width.numeric(resolver)?,
-            point_category.category(resolver)?,
+            point_category.resolve(resolver)?,
             point_y.numeric(resolver)?,
             normalized_strip.numeric(resolver)?,
         );
@@ -807,10 +1428,32 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             );
         };
     }
+    macro_rules! put_position {
+        ($mode:expr,$category:expr) => {
+            position::capture(
+                $category,
+                &format!("{path}.input.{}", $mode),
+                &mut fields,
+                context,
+            )?
+        };
+    }
     macro_rules! put_bounds {
         ($mode:expr,$bounds:expr) => {
             put!($mode, "lower", $bounds.lower(), numeric);
             put!($mode, "upper", $bounds.upper(), numeric);
+        };
+    }
+    macro_rules! put_axis {
+        ($mode:expr, $name:literal, $values:expr) => {
+            capture_axis_at(
+                $values,
+                $name,
+                concat!($name, "_type"),
+                &format!("{path}.input.{}.{}", $mode, $name),
+                &mut fields,
+                context,
+            )?
         };
     }
     match input {
@@ -822,12 +1465,55 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
             group!("xy",x:x=>numeric,y:y=>numeric)
         }
-        PlotInput::Density { values } | PlotInput::Qq { values } => {
+        PlotInput::Ecdf { values, weights } => {
+            put!("samples", "values", values, numeric);
+            if let Some(weights) = weights {
+                put!("samples", "weights", weights, numeric);
+            }
+            Ok(group_record("samples", fields))
+        }
+        PlotInput::Density {
+            values,
+            weights,
+            grid,
+        } => {
+            put!("samples", "values", values, numeric);
+            if let Some(grid) = grid {
+                fields.insert(
+                    "grid",
+                    capture_grid(grid, context, &format!("{path}.input.samples.grid"))?,
+                );
+            }
+            if let Some(weights) = weights {
+                put!("samples", "weights", weights, numeric);
+            }
+            Ok(group_record("samples", fields))
+        }
+        PlotInput::DensityCurve { x, density } => {
+            group!("curve", x: x => numeric, density: density => numeric)
+        }
+        PlotInput::Qq { values } => {
             group!("samples",values:values=>numeric)
         }
-        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
-            group!("samples",category:category=>category,value:value=>numeric)
+        PlotInput::Stairs {
+            edges,
+            values,
+            indexed,
+        } => {
+            if *indexed {
+                group!("indexed",values:values=>numeric)
+            } else {
+                capture_axis(edges, "edges", "edges_type", &mut fields, context, path)?;
+                put!("edges", "values", values, numeric);
+                Ok(group_record("edges", fields))
+            }
         }
+        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+            put_position!("samples", category);
+            put!("samples", "value", value, numeric);
+            Ok(group_record("samples", fields))
+        }
+        PlotInput::ViolinCurves { profiles, .. } => capture_violin_curves(profiles, context, path),
         PlotInput::Heatmap { x, y, fill } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
         }
@@ -841,7 +1527,10 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             value,
             series,
         } => {
-            group!("estimates",category:category=>category,value:value=>numeric,series:series=>category)
+            put_position!("estimates", category);
+            put!("estimates", "value", value, numeric);
+            put!("estimates", "series", series, category);
+            Ok(group_record("estimates", fields))
         }
         PlotInput::Line { x, y } | PlotInput::Trajectory { x, y, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
@@ -851,6 +1540,36 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record("xy", fields))
         }
+        PlotInput::Stackplot(input) => stackplot::capture(input, context, path),
+        PlotInput::Step { x, y } => {
+            capture_axis(x, "x", "x_type", &mut fields, context, path)?;
+            put!("xy", "y", y, numeric);
+            Ok(group_record("xy", fields))
+        }
+        PlotInput::SummaryLine {
+            x,
+            value,
+            weights,
+            sampling_units,
+        } => {
+            capture_axis(x, "x", "x_type", &mut fields, context, path)?;
+            put!("samples", "value", value, numeric);
+            if let Some(weights) = weights {
+                match weights {
+                    crate::stats::FitWeights::Numeric(v) => {
+                        put!("samples", "weights", v, numeric);
+                    }
+                    crate::stats::FitWeights::Frequency(v) => {
+                        put!("samples", "weights", v, integer);
+                        fields.insert("weight_kind", Value::from("frequency"));
+                    }
+                }
+            }
+            if let Some(units) = sampling_units {
+                put!("samples", "sampling_units", units, category);
+            }
+            Ok(group_record("samples", fields))
+        }
         PlotInput::LinePath { x, y, group } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;
@@ -859,12 +1578,27 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record("xy", fields))
         }
+        PlotInput::Stem {
+            position, value, ..
+        } => {
+            let field_path = format!("{path}.input.records.position");
+            capture_axis_at(
+                position,
+                "position",
+                "position_type",
+                &field_path,
+                &mut fields,
+                context,
+            )?;
+            put!("records", "value", value, numeric);
+            Ok(group_record("records", fields))
+        }
         PlotInput::PointInterval {
             category,
             estimate,
             bounds,
         } => {
-            put!("intervals", "category", category, category);
+            put_position!("intervals", category);
             put!("intervals", "estimate", estimate, numeric);
             put_bounds!("intervals", bounds);
             Ok(group_record("intervals", fields))
@@ -912,7 +1646,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             right,
             endpoints,
         } => {
-            put!("endpoints", "category", category, category);
+            put_position!("endpoints", category);
             put!("endpoints", "left", left, numeric);
             put!("endpoints", "right", right, numeric);
             fields.insert("left_label", Value::from(endpoints.left_label()));
@@ -922,18 +1656,138 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             Ok(group_record("endpoints", fields))
         }
         PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
+            if let Some(matrix) = input.matrix() {
+                let mode = if matrix.heights {
+                    "heights_matrix"
+                } else {
+                    "estimates_matrix"
+                };
+                let category_path = format!("{path}.input.{mode}.category");
+                capture_axis_at(
+                    &matrix.categories,
+                    "category",
+                    "category_type",
+                    &category_path,
+                    &mut fields,
+                    context,
+                )?;
+                fields.insert(
+                    "category_type",
+                    Value::from(match &matrix.categories {
+                        AxisValues::Numeric(_) => "numeric",
+                        AxisValues::Category(_) | AxisValues::Keys(_) => "category",
+                        AxisValues::Date(_) => "date",
+                        AxisValues::Instant(_) => "instant",
+                        AxisValues::Duration(_) => "duration",
+                    }),
+                );
+                let series_path = format!("{path}.input.{mode}.series_keys");
+                capture_axis_at(
+                    &matrix.series,
+                    "series_keys",
+                    "series_keys_type",
+                    &series_path,
+                    &mut fields,
+                    context,
+                )?;
+                fields.insert(
+                    "series_keys_type",
+                    Value::from(match &matrix.series {
+                        AxisValues::Numeric(_) => "numeric",
+                        AxisValues::Category(_) | AxisValues::Keys(_) => "category",
+                        AxisValues::Date(_) => "date",
+                        AxisValues::Instant(_) => "instant",
+                        AxisValues::Duration(_) => "duration",
+                    }),
+                );
+                let variables = matrix_variables(matrix)?;
+                let name = if matrix.heights {
+                    "heights"
+                } else {
+                    "estimates"
+                };
+                let value_path = format!("{path}.input.{mode}.{name}");
+                let reference = context.matrix_values_reference(&variables, name, &value_path)?;
+                fields.insert(name, reference);
+                return Ok(group_record(mode, fields));
+            }
             let mode = if input.is_samples() {
                 "samples"
+            } else if input.has_independent_intervals() {
+                "estimates_with_intervals"
+            } else if input.is_heights() {
+                "heights"
+            } else if input.is_spans() {
+                "spans"
             } else {
                 "estimates"
             };
-            put!(mode, "category", category, category);
-            put!(mode, "value", input.values(), numeric);
-            if let Some(bounds) = input.bounds() {
-                put_bounds!(mode, bounds);
+            put_position!(mode, category);
+            match &input.source {
+                crate::spec::BarSource::Heights { values, error } => {
+                    put_axis!(mode, "height", values);
+                    match error {
+                        Some(crate::spec::BarErrorSpec::Bounds(bounds)) => {
+                            put_bounds!(mode, bounds);
+                        }
+                        Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) => {
+                            put!(mode, "error_minus", minus, numeric);
+                            put!(mode, "error_plus", plus, numeric);
+                        }
+                        None => {}
+                    }
+                }
+                crate::spec::BarSource::Spans { start, end, error } => {
+                    put_axis!(mode, "start", start);
+                    put_axis!(mode, "end", end);
+                    match error {
+                        Some(crate::spec::BarErrorSpec::Bounds(bounds)) => {
+                            put_bounds!(mode, bounds);
+                        }
+                        Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) => {
+                            put!(mode, "error_minus", minus, numeric);
+                            put!(mode, "error_plus", plus, numeric);
+                        }
+                        None => {}
+                    }
+                }
+                _ => {
+                    if let Some(values) = input.numeric_values() {
+                        put!(mode, "value", values, numeric);
+                    }
+                    if let Some(bounds) = input.bounds() {
+                        put_bounds!(mode, bounds);
+                    }
+                }
+            }
+            if let Some(weights) = input.weights() {
+                let kind = match weights {
+                    crate::stats::FitWeights::Numeric(values) => {
+                        put!(mode, "weights", values, numeric);
+                        "case"
+                    }
+                    crate::stats::FitWeights::Frequency(values) => {
+                        put!(mode, "weights", values, integer);
+                        "frequency"
+                    }
+                };
+                fields.insert("weight_kind", Value::from(kind));
+            }
+            if let Some(statistic) = input.statistic() {
+                fields.insert(
+                    "statistic",
+                    statistic
+                        .try_encode(Some(context))
+                        .map_err(|e| e.with_prefix(&format!("{path}.samples.statistic")))?,
+                );
             }
             if let Some(error) = input.error_bar() {
-                fields.insert("error_bar", error.encode());
+                fields.insert(
+                    "error_bar",
+                    error
+                        .try_encode(Some(context))
+                        .map_err(|e| e.with_prefix(&format!("{path}.samples.error_bar")))?,
+                );
                 if let ErrorBarKind::ConfidenceInterval(interval) = error.kind() {
                     if let Some(units) = interval
                         .get_bootstrap()
@@ -947,13 +1801,19 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         }
         PlotInput::Histogram { input } => {
             if let Some(values) = input.samples_input() {
-                return group!("samples",values:values=>numeric);
+                put!("samples", "values", values, numeric);
+                if let Some(weights) = input.weights() {
+                    put!("samples", "weights", weights, numeric);
+                }
+                return Ok(group_record("samples", fields));
             }
             capture_histogram(input.get_geometry().expect("histogram mode"), context, path)
         }
         PlotInput::Raincloud { input } => {
             if let Some((category, values)) = input.samples_input() {
-                return group!("samples",category:category=>category,values:values=>numeric);
+                put_position!("samples", category);
+                put!("samples", "values", values, numeric);
+                return Ok(group_record("samples", fields));
             }
             capture_raincloud(
                 input.geometry_input().expect("raincloud mode"),
@@ -967,7 +1827,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             value,
             color,
         } => {
-            put!("samples", "category", category, category);
+            put_position!("samples", category);
             put!("samples", "value", value, numeric);
             match color {
                 Some(ColorSource::Numeric(values)) => {
@@ -980,16 +1840,44 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record("samples", fields))
         }
-        PlotInput::Waterfall {
-            labels,
-            deltas,
-            base,
-        } => {
-            put!("deltas", "labels", labels, category);
-            put!("deltas", "deltas", deltas, numeric);
-            fields.insert("base", base.encode());
-            Ok(group_record("deltas", fields))
-        }
+        PlotInput::Waterfall { input } => match input {
+            crate::input::WaterfallInput::Deltas {
+                labels,
+                deltas,
+                base,
+            } => {
+                put!("deltas", "labels", labels, category);
+                put!("deltas", "deltas", deltas, numeric);
+                fields.insert("base", base.encode());
+                Ok(group_record("deltas", fields))
+            }
+            crate::input::WaterfallInput::Stages {
+                category,
+                value,
+                measure,
+                measure_source,
+                base,
+            } => {
+                put!("stages", "category", category, category);
+                put!("stages", "value", value, numeric);
+                if let Some(src) = measure_source {
+                    put!("stages", "measure", src, category);
+                } else {
+                    let synthesized =
+                        crate::CategoryValues::new("measure", measure.iter().map(|m| m.as_str()))?;
+                    put!("stages", "measure", &synthesized, category);
+                }
+                match base {
+                    crate::input::WaterfallBase::Scalar(b) => {
+                        fields.insert("base", b.encode());
+                    }
+                    crate::input::WaterfallBase::Column(col) => {
+                        put!("stages", "baseline", col, numeric);
+                    }
+                }
+                Ok(group_record("stages", fields))
+            }
+        },
         PlotInput::Table(data) => super::table::capture_input(data, context, path),
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
@@ -1000,6 +1888,7 @@ fn capture_histogram(
     context: &mut Capture,
     path: &str,
 ) -> Result<Value> {
+    geometry.validate_resupply()?;
     let prefix = format!("{path}.input.geometry");
     let mut fields = InlineTable::new();
     let mut bins = InlineTable::new();
@@ -1015,6 +1904,16 @@ fn capture_histogram(
                 values,
                 &format!("bins_{name}"),
                 &format!("{prefix}.bins.{name}"),
+            )?,
+        );
+    }
+    if let Some(widths) = values.decade_widths() {
+        bins.insert(
+            "decade_widths",
+            context.numeric(
+                widths,
+                "bins_decade_widths",
+                &format!("{prefix}.bins.decade_widths"),
             )?,
         );
     }
@@ -1075,6 +1974,10 @@ fn capture_raincloud(
     };
     if let Some(result) = result {
         fields.insert("result", result);
+        let kind = position::kind(geometry.category());
+        if kind != "category" {
+            fields.insert("category_type", kind.into());
+        }
         return Ok(group_record("geometry", fields));
     }
     let data = &geometry.data;
@@ -1113,14 +2016,13 @@ fn capture_raincloud(
         ),
     ] {
         let mut values = InlineTable::new();
-        values.insert(
-            "category",
-            context.category(
-                category,
-                &format!("{domain}_category"),
-                &format!("{prefix}.{domain}.category"),
-            )?,
-        );
+        position::capture_as(
+            category,
+            &format!("{prefix}.{domain}"),
+            &format!("{domain}_category"),
+            &mut values,
+            context,
+        )?;
         if let Some(hue) = hue {
             values.insert(
                 "hue",
@@ -1144,6 +2046,32 @@ fn capture_raincloud(
         fields.insert(domain, values.into());
     }
     Ok(group_record("geometry", fields))
+}
+
+fn matrix_variables(matrix: &crate::spec::BarMatrix) -> Result<VariableValues> {
+    let categories = matrix.categories.len();
+    let series = matrix.series.len();
+    let mut columns = Vec::with_capacity(series);
+    for series_index in 0..series {
+        let key = matrix
+            .series
+            .position_key(series_index)
+            .ok_or_else(|| invalid("bar matrix series axis contains a missing key"))?;
+        let name = crate::labels::format_raw_key_display(&key);
+        let mut values = Vec::with_capacity(categories);
+        for category_index in 0..categories {
+            values.push(
+                matrix
+                    .values
+                    .get([category_index, series_index])
+                    .flatten()
+                    .copied(),
+            );
+        }
+        let column = crate::NumericValues::nullable(name.clone(), values).with_field_key(key, name);
+        columns.push(column);
+    }
+    Ok(VariableValues::from_columns(columns))
 }
 
 pub(crate) const DURATION_UNITS: &[&str] = modes::DURATION_UNITS;
@@ -1172,6 +2100,21 @@ pub(crate) fn read_duration_unit(
     }
 }
 
+fn read_axis_role(
+    group: &mut Group<'_, '_>,
+    name: &str,
+    allow_category: bool,
+) -> Result<(BindingRequirement, String, crate::data::DurationUnit)> {
+    let kind: String = field(
+        group.fields,
+        &format!("{name}_type"),
+        Some("numeric".to_owned()),
+    )?;
+    let duration = read_duration_unit(group.fields, &format!("{name}_duration_unit"), &kind)?;
+    let requirement = group.required(name, axis_binding_type(&kind, allow_category)?)?;
+    Ok((requirement, kind, duration))
+}
+
 pub(crate) fn resolve_axis(
     role: &BindingRequirement,
     axis_type: &str,
@@ -1185,7 +2128,7 @@ pub(crate) fn resolve_axis(
     };
     match axis_type {
         "numeric" => Ok(AxisValues::Numeric(role.numeric(resolver)?)),
-        "category" => Ok(AxisValues::Category(role.category(resolver)?)),
+        "category" => Ok(AxisValues::Category(role.key_category(resolver)?)),
         "date" => {
             let category = role.key_category(resolver)?;
             let name = category.original_name().to_owned();
@@ -1201,7 +2144,14 @@ pub(crate) fn resolve_axis(
             Ok(AxisValues::Date(values.with_key_source(&category)))
         }
         "instant" => {
-            let category = role.key_category(resolver)?;
+            let (category, cf) = resolver
+                .keys_with_time_reference(&role.reference)
+                .map_err(|e| role.context(e))?;
+            if role.cf_reference().is_some() && cf.is_none() {
+                return Err(role.context(invalid(
+                    "expected a decoded CF instant column with a time reference",
+                )));
+            }
             let name = category.original_name().to_owned();
             let mut out = Vec::with_capacity(category.len());
             for slot in 0..category.len() {
@@ -1211,7 +2161,7 @@ pub(crate) fn resolve_axis(
                     Some(_) => return Err(mismatch(&category, slot)),
                 }
             }
-            let values = crate::data::TimeValues::nullable(name, out)?;
+            let values = crate::data::TimeValues::nullable(name, out)?.with_cf_reference(cf);
             Ok(AxisValues::Instant(values.with_key_source(&category)))
         }
         "duration" => {
@@ -1255,6 +2205,9 @@ pub(crate) fn capture_axis_at(
         AxisValues::Instant(values) => {
             fields.insert(name, context.temporal_instants(values, name, field_path)?);
             fields.insert(type_field, Value::from("instant"));
+            if let Some(reference) = values.cf_reference() {
+                fields.insert(format!("{name}_cf_time"), Encode::encode(reference));
+            }
         }
         AxisValues::Duration(values) => {
             fields.insert(name, context.temporal_durations(values, name, field_path)?);
@@ -1266,8 +2219,16 @@ pub(crate) fn capture_axis_at(
                 );
             }
         }
-        AxisValues::Keys(_) => {
-            return Err(invalid("direct raw-key axis is not a valid native figure"));
+        AxisValues::Keys(values) => {
+            fields.insert(
+                name,
+                context.keys(
+                    &crate::data::KeyValues::Raw(values.clone()),
+                    name,
+                    field_path,
+                )?,
+            );
+            fields.insert(type_field, Value::from("category"));
         }
     }
     Ok(())
@@ -1283,4 +2244,455 @@ fn capture_axis(
 ) -> Result<()> {
     let field_path = format!("{path}.input.xy.{name}");
     capture_axis_at(axis, name, type_field, &field_path, fields, context)
+}
+
+struct ProfileKeyRefs {
+    category: position::Position,
+    series: Option<BindingRequirement>,
+    facet_row: Option<BindingRequirement>,
+    facet_column: Option<BindingRequirement>,
+}
+
+impl ProfileKeyRefs {
+    fn read(group: &mut Group<'_, '_>) -> Result<Self> {
+        let category = position::Position::read(group, false)?;
+        let series = group.optional("series", BindingValueType::Category)?;
+        let facet_row = group.optional("facet_row", BindingValueType::Category)?;
+        let facet_column = group.optional("facet_column", BindingValueType::Category)?;
+        Ok(Self {
+            category,
+            series,
+            facet_row,
+            facet_column,
+        })
+    }
+
+    fn resolve(&self, resolver: &mut Resolver<'_>) -> Result<(AxisValues, crate::data::GroupKeys)> {
+        let cat = self.category.resolve(resolver)?;
+        let ser = self
+            .series
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+        let fr = self
+            .facet_row
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+        let fc = self
+            .facet_column
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+        let keys = build_profile_group_keys(cat.clone(), ser, fr, fc)?;
+        Ok((cat, keys))
+    }
+}
+
+fn build_profile_group_keys(
+    category: AxisValues,
+    series: Option<crate::CategoryValues>,
+    facet_row: Option<crate::CategoryValues>,
+    facet_column: Option<crate::CategoryValues>,
+) -> Result<crate::data::GroupKeys> {
+    let cat_dim = crate::data::GroupDimensionRef::Named(crate::data::RawKey::from(category.name()));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![category];
+    if let Some(s) = series {
+        dims.push(crate::data::GroupDimension::Series.into());
+        cols.push(AxisValues::Category(s));
+    }
+    if let Some(r) = facet_row {
+        dims.push(crate::data::GroupDimension::FacetRow.into());
+        cols.push(AxisValues::Category(r));
+    }
+    if let Some(c) = facet_column {
+        dims.push(crate::data::GroupDimension::FacetColumn.into());
+        cols.push(AxisValues::Category(c));
+    }
+    crate::data::GroupKeys::new(dims, cols)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "reads independent curve and auxiliary domains in one declarative pass"
+)]
+fn read_violin_curves(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    use BindingValueType::{Numeric, RecordId};
+    let fields = grammar::record_fields(item, modes::VIOLIN_CURVES)?;
+    let mut curves = Group::new(
+        required(fields, "curves")?,
+        &grammar::names(modes::VIOLIN_CURVE_NODES),
+        format!("{path}.curves"),
+        format!("{path}.curves.rows"),
+        fallback,
+        requirements,
+    )?;
+    let curve_keys = ProfileKeyRefs::read(&mut curves)?;
+    let coordinate = curves.required("coordinate", Numeric)?;
+    let density = curves.required("density", Numeric)?;
+
+    let summaries_spec = if let Some(sub) = fields.get("summaries") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_SUMMARIES),
+            format!("{path}.summaries"),
+            format!("{path}.summaries.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let q1 = g.required("q1", Numeric)?;
+        let median = g.required("median", Numeric)?;
+        let q3 = g.required("q3", Numeric)?;
+        let low = g.required("low", Numeric)?;
+        let high = g.required("high", Numeric)?;
+        let lo_fence = g.optional("lower_fence", Numeric)?;
+        let hi_fence = g.optional("upper_fence", Numeric)?;
+        if lo_fence.is_some() != hi_fence.is_some() {
+            return Err(invalid(
+                "lower_fence and upper_fence must be supplied together",
+            ));
+        }
+        Some((keys, q1, median, q3, low, high, lo_fence, hi_fence))
+    } else {
+        None
+    };
+
+    let mut observations = |name: &str| -> Result<Option<(ProfileKeyRefs, BindingRequirement)>> {
+        let Some(sub) = fields.get(name) else {
+            return Ok(None);
+        };
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_OBSERVATIONS),
+            format!("{path}.{name}"),
+            format!("{path}.{name}.rows"),
+            fallback,
+            requirements,
+        )?;
+        Ok(Some((
+            ProfileKeyRefs::read(&mut g)?,
+            g.required("value", Numeric)?,
+        )))
+    };
+    let obs_spec = observations("observations")?;
+    let outliers = observations("outliers")?;
+    if outliers.is_some() && summaries_spec.is_none() {
+        return Err(invalid("violin outliers require summaries"));
+    }
+
+    let counts_spec = if let Some(sub) = fields.get("counts") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_COUNTS),
+            format!("{path}.counts"),
+            format!("{path}.counts.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let cnt = g.required("count", RecordId)?;
+        Some((keys, cnt))
+    } else {
+        None
+    };
+
+    let means_spec = if let Some(sub) = fields.get("means") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_MEANS),
+            format!("{path}.means"),
+            format!("{path}.means.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let mean = g.required("mean", Numeric)?;
+        Some((keys, mean))
+    } else {
+        None
+    };
+
+    let extrema_spec = if let Some(sub) = fields.get("extrema") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_EXTREMA),
+            format!("{path}.extrema"),
+            format!("{path}.extrema.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let low = g.required("low", Numeric)?;
+        let high = g.required("high", Numeric)?;
+        Some((keys, low, high))
+    } else {
+        None
+    };
+
+    let quantiles_spec = if let Some(sub) = fields.get("quantiles") {
+        let mut g = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_QUANTILES),
+            format!("{path}.quantiles"),
+            format!("{path}.quantiles.rows"),
+            fallback,
+            requirements,
+        )?;
+        let keys = ProfileKeyRefs::read(&mut g)?;
+        let prob = g.required("probability", Numeric)?;
+        let val = g.required("value", Numeric)?;
+        Some((keys, prob, val))
+    } else {
+        None
+    };
+
+    Ok(Box::new(move |resolver| {
+        let (cat, keys) = curve_keys.resolve(resolver)?;
+        let coord = coordinate.numeric(resolver)?;
+        let dens = density.numeric(resolver)?;
+        let mut profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
+
+        if let Some((k, q1, med, q3, lo, hi, lf, hf)) = &summaries_spec {
+            let (_, sk) = k.resolve(resolver)?;
+            let mut summary = crate::plots::BoxSummary::from_groups(
+                sk,
+                q1.numeric(resolver)?,
+                med.numeric(resolver)?,
+                q3.numeric(resolver)?,
+                lo.numeric(resolver)?,
+                hi.numeric(resolver)?,
+            )?;
+            if let (Some(lf), Some(hf)) = (lf, hf) {
+                summary = summary.fences(lf.numeric(resolver)?, hf.numeric(resolver)?)?;
+            }
+            if let Some((keys, values)) = &outliers {
+                let (_, keys) = keys.resolve(resolver)?;
+                summary = summary.outliers(keys, values.numeric(resolver)?)?;
+            }
+            profiles = profiles.summaries(summary)?;
+        }
+        if let Some((k, val)) = &obs_spec {
+            let (_, ok) = k.resolve(resolver)?;
+            profiles = profiles.observations(ok, val.numeric(resolver)?)?;
+        }
+        if let Some((k, cnt)) = &counts_spec {
+            let (_, ck) = k.resolve(resolver)?;
+            let counts = resolver
+                .integer(&cnt.reference)
+                .map_err(|e| cnt.context(e))?;
+            profiles = profiles.counts(ck, counts)?;
+        }
+        if let Some((k, mean)) = &means_spec {
+            let (_, mk) = k.resolve(resolver)?;
+            profiles = profiles.means(mk, mean.numeric(resolver)?)?;
+        }
+        if let Some((k, lo, hi)) = &extrema_spec {
+            let (_, ek) = k.resolve(resolver)?;
+            profiles = profiles.extrema(ek, lo.numeric(resolver)?, hi.numeric(resolver)?)?;
+        }
+        if let Some((k, prob, val)) = &quantiles_spec {
+            let (_, qk) = k.resolve(resolver)?;
+            profiles = profiles.quantiles(qk, prob.numeric(resolver)?, val.numeric(resolver)?)?;
+        }
+
+        let category = crate::input::Positions::new(cat);
+        Ok(PlotInput::ViolinCurves { profiles, category })
+    }))
+}
+
+fn capture_profile_keys(
+    keys: &crate::data::GroupKeys,
+    prefix: &str,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+) -> Result<()> {
+    use crate::data::{GroupDimension, GroupDimensionRef};
+    let pos = crate::input::Positions::new(keys.columns()[0].clone());
+    position::capture(&pos, prefix, fields, context)?;
+    for (dim, col) in keys.dimensions().iter().zip(keys.columns()).skip(1) {
+        let field_name = match dim {
+            GroupDimensionRef::Role(GroupDimension::Series) => "series",
+            GroupDimensionRef::Role(GroupDimension::FacetRow) => "facet_row",
+            GroupDimensionRef::Role(GroupDimension::FacetColumn) => "facet_column",
+            other => {
+                return Err(crate::Error::Data(
+                    format!(
+                        "violin curves recipe: unsupported extra group dimension {other:?}; expected Series, FacetRow, or FacetColumn"
+                    )
+                    .into(),
+                ));
+            }
+        };
+        if fields.contains_key(field_name) {
+            return Err(crate::Error::Data(
+                format!("violin curves recipe: duplicate group dimension role {field_name:?}")
+                    .into(),
+            ));
+        }
+        if let Some(cat) = col.as_category() {
+            fields.insert(
+                field_name,
+                context.category(cat, field_name, &format!("{prefix}.{field_name}"))?,
+            );
+        } else if let AxisValues::Keys(rk) = col {
+            let cat = rk.to_categories()?;
+            fields.insert(
+                field_name,
+                context.category(&cat, field_name, &format!("{prefix}.{field_name}"))?,
+            );
+        } else {
+            return Err(crate::Error::Data(
+                format!(
+                    "violin curves recipe: group dimension {field_name:?} requires categorical or raw-key values"
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "captures independent curve and auxiliary domains in one pass"
+)]
+fn capture_violin_curves(
+    profiles: &crate::plots::DensityProfiles,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let prefix = format!("{path}.input.curves");
+    let mut outer = InlineTable::new();
+
+    let mut curves = InlineTable::new();
+    let curves_prefix = format!("{prefix}.curves");
+    capture_profile_keys(profiles.groups(), &curves_prefix, &mut curves, context)?;
+    curves.insert(
+        "coordinate",
+        context.numeric(
+            profiles.coordinate(),
+            "coordinate",
+            &format!("{curves_prefix}.coordinate"),
+        )?,
+    );
+    curves.insert(
+        "density",
+        context.numeric(
+            profiles.density(),
+            "density",
+            &format!("{curves_prefix}.density"),
+        )?,
+    );
+    outer.insert("curves", Value::InlineTable(curves));
+
+    if let Some(summary) = profiles.get_summaries() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.summaries");
+        capture_profile_keys(summary.groups(), &p, &mut sub, context)?;
+        for (name, col) in [
+            ("q1", summary.q1()),
+            ("median", summary.median()),
+            ("q3", summary.q3()),
+            ("low", summary.low()),
+            ("high", summary.high()),
+        ] {
+            sub.insert(name, context.numeric(col, name, &format!("{p}.{name}"))?);
+        }
+        if let Some(fences) = summary.get_fences() {
+            sub.insert(
+                "lower_fence",
+                context.numeric(fences.lower(), "lower_fence", &format!("{p}.lower_fence"))?,
+            );
+            sub.insert(
+                "upper_fence",
+                context.numeric(fences.upper(), "upper_fence", &format!("{p}.upper_fence"))?,
+            );
+        }
+        outer.insert("summaries", Value::InlineTable(sub));
+    }
+
+    for (name, obs) in [
+        ("observations", profiles.get_observations()),
+        (
+            "outliers",
+            profiles
+                .get_summaries()
+                .and_then(crate::plots::BoxSummary::get_outliers),
+        ),
+    ] {
+        let Some(obs) = obs else { continue };
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.{name}");
+        capture_profile_keys(obs.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "value",
+            context.numeric(obs.values(), "value", &format!("{p}.value"))?,
+        );
+        outer.insert(name, Value::InlineTable(sub));
+    }
+
+    if let Some(counts) = profiles.get_counts() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.counts");
+        capture_profile_keys(counts.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "count",
+            context.integer(counts.counts(), "count", &format!("{p}.count"))?,
+        );
+        outer.insert("counts", Value::InlineTable(sub));
+    }
+
+    if let Some(means) = profiles.get_means() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.means");
+        capture_profile_keys(means.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "mean",
+            context.numeric(means.means(), "mean", &format!("{p}.mean"))?,
+        );
+        outer.insert("means", Value::InlineTable(sub));
+    }
+
+    if let Some(extrema) = profiles.get_extrema() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.extrema");
+        capture_profile_keys(extrema.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "low",
+            context.numeric(extrema.low(), "low", &format!("{p}.low"))?,
+        );
+        sub.insert(
+            "high",
+            context.numeric(extrema.high(), "high", &format!("{p}.high"))?,
+        );
+        outer.insert("extrema", Value::InlineTable(sub));
+    }
+
+    if let Some(quantiles) = profiles.get_quantiles() {
+        let mut sub = InlineTable::new();
+        let p = format!("{prefix}.quantiles");
+        capture_profile_keys(quantiles.groups(), &p, &mut sub, context)?;
+        sub.insert(
+            "probability",
+            context.numeric(
+                quantiles.probabilities(),
+                "probability",
+                &format!("{p}.probability"),
+            )?,
+        );
+        sub.insert(
+            "value",
+            context.numeric(quantiles.values(), "value", &format!("{p}.value"))?,
+        );
+        outer.insert("quantiles", Value::InlineTable(sub));
+    }
+
+    Ok(group_record("curves", outer))
 }

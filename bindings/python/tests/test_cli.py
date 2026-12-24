@@ -71,7 +71,7 @@ def test_installed_recipe_actions_use_the_native_report_and_actual_destination(t
     (sources / "data.csv").write_text("day,mean\n1,3\n2,4\n", encoding="utf-8")
     path = sources / "figure.toml"
     path.write_text("""
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.observations]
 path="data.csv"
 [plot]
@@ -83,6 +83,25 @@ image="declared.svg"
 """, encoding="utf-8")
     recipe = Recipe.read(path)
     assert not invoke("check", path, cwd=tmp_path).stdout
+    from lichtung_plot.output import PublicationSpec
+
+    spec = PublicationSpec.nature(1)
+    native = recipe.build().render().publication_report(spec)
+    cmd = ("publication-report", path, "--preset", "nature", "--columns", "1")
+    printed = json.loads(invoke(*cmd, "--json", cwd=tmp_path).stdout)
+    assert printed["spec"]["dpi"] == spec.dpi == 450
+    assert printed["sample_width_px"] == native.sample_width_px
+    assert printed["sample_height_px"] == native.sample_height_px
+    local = printed["coverage"]["local_checks"]
+    assert local["text_contrast"]["measured"] == native.local_coverage("text_contrast").measured
+    assert local["mark_contrast"]["measured"] == native.local_coverage("mark_contrast").measured
+    assert local["mark_visibility"]["measured"] == native.local_coverage("mark_visibility").measured
+    assert local["color_scale"]["measured"] == native.local_coverage("color_scale").measured
+    assert local["color_separation"]["measured"] == native.local_coverage("color_separation").measured
+    assert local["guide_match"]["measured"] == native.local_coverage("guide_match").measured
+    assert local["source_values"] == "not_performed"
+    assert printed["max_pixel_contrast"] == native.max_pixel_contrast
+    assert not invoke(*cmd, "--raster-width-px", 32769, succeeds=False).stdout
     report = recipe.run(action="layout")
     assert invoke("run", path, "--action", "layout", cwd=tmp_path).stdout.decode("utf-8") == (
         report.to_json() + "\n"

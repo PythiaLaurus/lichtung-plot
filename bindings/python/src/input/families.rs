@@ -28,6 +28,23 @@ arguments!(DensityArgs {
     hue: Option<&'a Bound<'py, PyAny>>,
     group: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(DensityCurveArgs {
+    x: &'a Bound<'py, PyAny>,
+    density: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>,
+    group: Option<&'a Bound<'py, PyAny>>,
+});
+arguments!(EcdfArgs {
+    samples: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>,
+    group: Option<&'a Bound<'py, PyAny>>,
+});
+arguments!(SummaryLineArgs {
+    x: &'a Bound<'py, PyAny>,
+    value: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>,
+    group: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(QqArgs { value: &'a Bound<'py, PyAny> });
 arguments!(PointIntervalArgs {
     category: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
@@ -45,6 +62,29 @@ arguments!(TrajectoryArgs {
 arguments!(LinePathArgs {
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: Option<&'a Bound<'py, PyAny>>,
     hue: Option<&'a Bound<'py, PyAny>>,
+});
+#[derive(Clone, Copy)]
+pub(crate) struct StepArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) y: &'a Bound<'py, PyAny>,
+    pub(crate) where_: core::plots::StepWhere,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct StairsArgs<'a, 'py> {
+    pub(crate) edges: &'a Bound<'py, PyAny>,
+    pub(crate) values: &'a Bound<'py, PyAny>,
+    pub(crate) baseline: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) fill: bool,
+    pub(crate) close_chord: bool,
+    pub(crate) orientation: core::coordinates::Orientation,
+    pub(crate) indexed: bool,
+    pub(crate) unset: &'a Bound<'py, PyAny>,
+}
+arguments!(StemArgs {
+    position: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
@@ -76,13 +116,28 @@ arguments!(HeatmapArgs {
 arguments!(BarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
-    upper: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
-    series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
+    upper: &'a Bound<'py, PyAny>, interval: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
+    statistic: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
+    unset: &'a Bound<'py, PyAny>,
 });
 arguments!(HorizontalBarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
-    upper: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
+    upper: &'a Bound<'py, PyAny>, interval: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
+    statistic: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
+    unset: &'a Bound<'py, PyAny>,
+});
+arguments!(BarHeightsArgs {
+    category: &'a Bound<'py, PyAny>, height: &'a Bound<'py, PyAny>,
+    lower: &'a Bound<'py, PyAny>, upper: &'a Bound<'py, PyAny>,
+    minus: &'a Bound<'py, PyAny>, plus: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
+});
+arguments!(BarSpansArgs {
+    category: &'a Bound<'py, PyAny>, start: &'a Bound<'py, PyAny>,
+    end: &'a Bound<'py, PyAny>,
+    lower: &'a Bound<'py, PyAny>, upper: &'a Bound<'py, PyAny>,
+    minus: &'a Bound<'py, PyAny>, plus: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
 });
 arguments!(StackedBarArgs {
@@ -103,6 +158,10 @@ arguments!(ViolinArgs {
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
     numeric_only: bool, unset: &'a Bound<'py, PyAny>,
 });
+arguments!(ViolinCurvesArgs {
+    category: &'a Bound<'py, PyAny>, coordinate: &'a Bound<'py, PyAny>,
+    density: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(RaincloudArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool, numeric_only: bool,
@@ -119,7 +178,7 @@ arguments!(RaincloudArgs {
 arguments!(HistogramArgs {
     samples: &'a Bound<'py, PyAny>,
     bin_lower: &'a Bound<'py, PyAny>, bin_upper: &'a Bound<'py, PyAny>,
-    bin_height: &'a Bound<'py, PyAny>, bin_stat: Option<core::stats::HistogramStat>,
+    bin_height: &'a Bound<'py, PyAny>, decade_widths: &'a Bound<'py, PyAny>, bin_stat: Option<core::stats::HistogramStat>,
     value_dimension: Option<&'a str>, height_dimension: Option<&'a str>,
     kde_data: Option<&'a Bound<'py, PyAny>>,
     kde_x: &'a Bound<'py, PyAny>, kde_y: &'a Bound<'py, PyAny>,
@@ -143,8 +202,12 @@ arguments!(BeeswarmArgs {
     color: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(WaterfallArgs {
-    category: &'a Bound<'py, PyAny>, delta: &'a Bound<'py, PyAny>,
-    base: &'a Bound<'py, PyAny>,
+    category: &'a Bound<'py, PyAny>,
+    delta: Option<&'a Bound<'py, PyAny>>,
+    value: Option<&'a Bound<'py, PyAny>>,
+    measure: Option<&'a Bound<'py, PyAny>>,
+    series: Option<&'a Bound<'py, PyAny>>,
+    base: Option<&'a Bound<'py, PyAny>>,
 });
 
 pub(super) fn required(values: &[(&str, &Bound<'_, PyAny>)]) -> PyResult<()> {
@@ -295,12 +358,155 @@ macro_rules! record {
 }
 
 record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(value), (hue => initial_hue, group => initial_group));
+record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
+record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
+record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
+record!(summary_line, SummaryLineArgs, SummaryLine, new, (x: axis, value: numeric), (), Plot::summary_line(x, value), (hue => initial_hue, group => initial_group));
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
-    (category: category, estimate: numeric, lower: numeric, upper: numeric), (),
+    (category: axis, estimate: numeric, lower: numeric, upper: numeric), (),
     Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
 record!(trajectory, TrajectoryArgs, Trajectory, new,
     (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
+
+pub(crate) fn step(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StepArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Step>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let mut inputs = vec![args.x, args.y];
+    if let Some(group) = args.group.filter(|value| !value.is_none()) {
+        inputs.push(group);
+    }
+    if let Some(hue) = args.hue.filter(|value| !value.is_none()) {
+        inputs.push(hue);
+    }
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let y = bind_role!(
+        source.as_ref(),
+        args.y,
+        &mut roots,
+        &mut aliases,
+        y,
+        numeric
+    )?;
+    let config = if native {
+        Config {
+            native: Plot::step(x, y).step_where(args.where_),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(
+            pl::Step::new(x, y)
+                .map_err(super::pl_error)?
+                .step_where(args.where_),
+        )
+    } else {
+        from_nd(
+            nd::Step::new(x, y)
+                .map_err(super::nd_error)?
+                .step_where(args.where_),
+        )
+    };
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn stairs(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StairsArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Stairs>> {
+    required(&[("values", args.values)])?;
+    let has_edges = present(args.edges, args.unset);
+    if args.indexed && has_edges {
+        return Err(PyTypeError::new_err("indexed=True excludes explicit edges"));
+    }
+    if !args.indexed && !has_edges {
+        return Err(PyTypeError::new_err(
+            "stairs requires edges or indexed=True",
+        ));
+    }
+    if has_edges {
+        required(&[("edges", args.edges)])?;
+    }
+    let mut inputs = vec![args.values];
+    if has_edges {
+        inputs.push(args.edges);
+    }
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let values = bind_role!(
+        source.as_ref(),
+        args.values,
+        &mut roots,
+        &mut aliases,
+        values,
+        numeric
+    )?;
+    let mut config = if args.indexed {
+        if native {
+            Config {
+                native: Plot::stairs_indexed(values),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Stairs::indexed(values).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Stairs::indexed(values).map_err(super::nd_error)?)
+        }
+    } else {
+        let edges = bind_role!(
+            source.as_ref(),
+            args.edges,
+            &mut roots,
+            &mut aliases,
+            edges,
+            axis
+        )?;
+        if native {
+            Config {
+                native: Plot::stairs(edges, values),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Stairs::new(edges, values).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Stairs::new(edges, values).map_err(super::nd_error)?)
+        }
+    };
+    if let Some(baseline_obj) = args.baseline.filter(|v| !v.is_none()) {
+        let (baseline, next_roots) =
+            super::bar_controls::from_roots_baseline(&roots, baseline_obj.py(), baseline_obj)?;
+        roots = next_roots;
+        config = config.map_native(|plot| plot.baseline(baseline));
+    }
+    config = config.map_native(|plot| {
+        plot.fill(args.fill)
+            .close_chord(args.close_chord)
+            .orientation(args.orientation)
+    });
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
 
 pub(crate) fn line_path(
     data: Option<&Bound<'_, PyAny>>,
@@ -402,10 +608,10 @@ record!(forest, ForestArgs, Forest, new,
     (term: category, estimate: numeric, lower: numeric, upper: numeric), (reference),
     Plot::forest(term, estimate, core::data::Bounds::new(lower, upper), reference), ());
 record!(stacked_bar, StackedBarArgs, StackedBar, new,
-    (category: category, value: numeric, series: category), (),
+    (category: axis, value: numeric, series: category), (),
     Plot::stacked_bar(category, value, series), ());
 record!(stacked_horizontal_bar, StackedHorizontalBarArgs, StackedHorizontalBar, new,
-    (category: category, value: numeric, series: category), (),
+    (category: axis, value: numeric, series: category), (),
     Plot::stacked_horizontal_bar(category, value, series), ());
 record!(regression, RegressionArgs, Regression, new,
     (x: numeric, y: numeric), (), Plot::regression(x, y), ());
@@ -441,7 +647,7 @@ pub(crate) fn beeswarm(
         &mut roots,
         &mut aliases,
         category,
-        category
+        axis
     )?;
     let value = bind_role!(
         source.as_ref(),
@@ -456,14 +662,15 @@ pub(crate) fn beeswarm(
     } else {
         numeric_color
             .map(|input| {
-                bind_role!(
+                Scalar::prepare(
                     source.as_ref(),
                     input,
+                    super::array::Role::Numeric,
+                    "",
                     &mut roots,
                     &mut aliases,
-                    color,
-                    numeric
-                )
+                )?
+                .numeric("color")
                 .map(ColorSource::Numeric)
             })
             .transpose()?
@@ -499,8 +706,196 @@ pub(crate) fn beeswarm(
     Ok(finish(config, roots, aliases))
 }
 
-record!(waterfall, WaterfallArgs, Waterfall, new,
-    (category: category, delta: numeric), (base), Plot::waterfall(category, delta, base), ());
+fn parse_waterfall_measures(
+    cats: &core::CategoryValues,
+    category: &core::CategoryValues,
+) -> PyResult<Vec<core::plots::WaterfallMeasure>> {
+    let mut out = Vec::with_capacity(cats.len());
+    for i in 0..cats.len() {
+        let stage = match category.key_values() {
+            core::data::KeyValues::Raw(raw) => raw.get(i).map(|k| format!("{k:?}")),
+            core::data::KeyValues::Strings(s) => s.get(i).flatten().map(|k| format!("{k:?}")),
+            _ => None,
+        }
+        .unwrap_or_else(|| format!("row {i}"));
+        let raw = cats.get(i).flatten().ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "waterfall_stages: missing measure at stage {stage} (row {i})"
+            ))
+        })?;
+        let m = core::plots::WaterfallMeasure::parse(raw).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "waterfall_stages: unknown measure {raw:?} at stage {stage} (row {i}); expected 'relative', 'absolute', or 'total'"
+            ))
+        })?;
+        out.push(m);
+    }
+    Ok(out)
+}
+
+fn is_scalar_number(obj: &Bound<'_, PyAny>) -> bool {
+    !obj.is_instance_of::<pyo3::types::PyBool>()
+        && (obj.is_instance_of::<pyo3::types::PyFloat>()
+            || obj.is_instance_of::<pyo3::types::PyInt>())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles both legacy delta and staged multi-series waterfall bindings"
+)]
+pub(crate) fn waterfall(
+    data: Option<&Bound<'_, PyAny>>,
+    args: WaterfallArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Waterfall>> {
+    required(&[("category", args.category)])?;
+    let has_delta = args.delta.is_some();
+    let has_stages = args.value.is_some() || args.measure.is_some();
+    if has_delta && has_stages {
+        return Err(PyTypeError::new_err(
+            "waterfall() accepts either delta= (legacy mode) or value= and measure= (staged mode), not both",
+        ));
+    }
+    if has_delta {
+        if args.series.is_some() {
+            return Err(PyTypeError::new_err(
+                "waterfall() series= requires staged mode (value= and measure=)",
+            ));
+        }
+        let delta_arg = args.delta.expect("delta present");
+        let base_arg = args.base.ok_or_else(|| {
+            PyTypeError::new_err("waterfall(category=..., delta=...) requires base=")
+        })?;
+        if !is_scalar_number(base_arg) {
+            return Err(PyTypeError::new_err(
+                "waterfall(category=..., delta=...) requires a scalar float base=",
+            ));
+        }
+        let base_val: f64 = base_arg.extract()?;
+        let native = native_call(data, &[args.category, delta_arg])?;
+        let (source, mut roots) = context(data)?;
+        let polars = columns::polars_route(source.as_ref(), &[args.category, delta_arg])?;
+        let mut aliases = Vec::new();
+        let category = bind_role!(
+            source.as_ref(),
+            args.category,
+            &mut roots,
+            &mut aliases,
+            category,
+            category
+        )?;
+        let delta = bind_role!(
+            source.as_ref(),
+            delta_arg,
+            &mut roots,
+            &mut aliases,
+            delta,
+            numeric
+        )?;
+        let config = if native {
+            Config {
+                native: Plot::waterfall(category, delta, base_val),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Waterfall::new(category, delta, base_val).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Waterfall::new(category, delta, base_val).map_err(super::nd_error)?)
+        };
+        if let Some(source) = &source {
+            source.verify()?;
+        }
+        return Ok(finish(config, roots, aliases));
+    }
+
+    let value_arg = args.value.ok_or_else(|| {
+        PyTypeError::new_err("waterfall() requires either delta= and base=, or value= and measure=")
+    })?;
+    let measure_arg = args
+        .measure
+        .ok_or_else(|| PyTypeError::new_err("waterfall() staged mode requires measure="))?;
+    let mut all_args = vec![args.category, value_arg, measure_arg];
+    if let Some(s) = args.series {
+        all_args.push(s);
+    }
+    let base_col_arg = args.base.filter(|b| !is_scalar_number(b));
+    if let Some(b) = base_col_arg {
+        all_args.push(b);
+    }
+    let native = native_call(data, &all_args)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &all_args)?;
+    let mut aliases = Vec::new();
+    let category = bind_role!(
+        source.as_ref(),
+        args.category,
+        &mut roots,
+        &mut aliases,
+        category,
+        category
+    )?;
+    let value = bind_role!(
+        source.as_ref(),
+        value_arg,
+        &mut roots,
+        &mut aliases,
+        value,
+        numeric
+    )?;
+    let measure_cats = bind_role!(
+        source.as_ref(),
+        measure_arg,
+        &mut roots,
+        &mut aliases,
+        measure,
+        category
+    )?;
+    if measure_cats.len() != category.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "waterfall_stages: measure length ({}) does not match category length ({})",
+            measure_cats.len(),
+            category.len()
+        )));
+    }
+    let measures = parse_waterfall_measures(&measure_cats, &category)?;
+    let mut config = if native {
+        Config {
+            native: Plot::waterfall_stages(category, value, measures),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::Waterfall::stages(category, value, measures).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::Waterfall::stages(category, value, measures).map_err(super::nd_error)?)
+    };
+    config.native = config.native.with_measure_source(measure_cats);
+    let mut config = super::channels::initial_series(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.series,
+    )?;
+    if let Some(base_arg) = args.base {
+        if is_scalar_number(base_arg) {
+            let scalar: f64 = base_arg.extract()?;
+            config.native = config.native.base(scalar);
+        } else {
+            let baseline = bind_role!(
+                source.as_ref(),
+                base_arg,
+                &mut roots,
+                &mut aliases,
+                baseline,
+                numeric
+            )?;
+            config.native = config.native.base_values(baseline);
+        }
+    }
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
 
 pub(crate) fn dumbbell(
     data: Option<&Bound<'_, PyAny>>,
@@ -521,7 +916,7 @@ pub(crate) fn dumbbell(
         &mut roots,
         &mut aliases,
         category,
-        category
+        axis
     )?;
     let left = bind_role!(
         source.as_ref(),
@@ -656,7 +1051,7 @@ macro_rules! bar {
         pub(crate) fn $function(
             data: Option<&Bound<'_, PyAny>>,
             args: $args<'_, '_>,
-        ) -> PyResult<Prepared<kind::$kind>> {
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
             required(&[("category", args.category)])?;
             let samples = present(args.samples, args.unset);
             if samples == present(args.estimate, args.unset) {
@@ -664,23 +1059,51 @@ macro_rules! bar {
                     "supply exactly one of samples and estimate",
                 ));
             }
-            let intervals = pair(args.lower, args.upper, args.unset)?;
+            let endpoints = if present(args.interval, args.unset) {
+                if present(args.lower, args.unset) || present(args.upper, args.unset) {
+                    return Err(PyTypeError::new_err(
+                        "interval and lower/upper are mutually exclusive",
+                    ));
+                }
+                Some(
+                    args.interval
+                        .extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()
+                        .map_err(|_| {
+                            PyTypeError::new_err("interval must be a (lower, upper) tuple")
+                        })?,
+                )
+            } else {
+                None
+            };
+            let (lo, hi) = endpoints
+                .as_ref()
+                .map_or((args.lower, args.upper), |(lo, hi)| (lo, hi));
+            let intervals = pair(lo, hi, args.unset)?;
             let policy = present(args.error_bar, args.unset);
             if (samples && intervals) || (!samples && policy) {
                 return Err(PyTypeError::new_err(
                     "error_bar is sample-only; endpoints are estimate-only",
                 ));
             }
+            let statistic_present = present(args.statistic, args.unset);
+            if statistic_present && !samples {
+                return Err(PyTypeError::new_err(
+                    "statistic is sample-only; supplied estimates and intervals retain their values",
+                ));
+            }
             let value = if samples { args.samples } else { args.estimate };
             required(&[("value", value)])?;
-            let policy = if policy {
-                Some(crate::values::error_bar(args.error_bar)?)
-            } else {
-                None
-            };
+            let (policy,interval)=if policy{
+                let (value,roots)=crate::values::error_bar(args.error_bar)?;
+                (Some(value),roots)
+            }else{(None,Vec::new())};
+            let (statistic,summary)=if statistic_present{
+                let (value,roots)=crate::values::summary(args.statistic)?;
+                (Some(value),roots)
+            }else{(None,Vec::new())};
             let mut values = vec![args.category, value];
             if intervals {
-                values.extend([args.lower, args.upper]);
+                values.extend([lo, hi]);
             }
             let native = native_call(data, &values)?;
             let (source, mut roots) = context(data)?;
@@ -692,7 +1115,7 @@ macro_rules! bar {
                 &mut roots,
                 &mut aliases,
                 category,
-                category
+                axis
             )?;
             let role = if samples { "samples" } else { "estimate" };
             let value = Scalar::prepare(
@@ -710,33 +1133,40 @@ macro_rules! bar {
                     if let Some(policy) = policy {
                         input = input.error_bar(policy);
                     }
+                    if let Some(statistic) = statistic {
+                        input = input.statistic(statistic);
+                    }
                     Config {
                         native: Plot::$native(category, input),
                         origin: Origin::Core,
                     }
                 } else if polars {
-                    from_pl(
-                        if let Some(policy) = policy {
-                            pl::$kind::with_error_bar(category, value, policy)
-                        } else {
-                            pl::$kind::new(category, value)
-                        }
-                        .map_err(super::pl_error)?,
-                    )
+                    let mut adapted = if let Some(policy) = policy {
+                        pl::$kind::with_error_bar(category, value, policy)
+                    } else {
+                        pl::$kind::new(category, value)
+                    }
+                    .map_err(super::pl_error)?;
+                    if let Some(statistic) = statistic {
+                        adapted = adapted.statistic(statistic).map_err(crate::native_error)?;
+                    }
+                    from_pl(adapted)
                 } else {
-                    from_nd(
-                        if let Some(policy) = policy {
-                            nd::$kind::with_error_bar(category, value, policy)
-                        } else {
-                            nd::$kind::new(category, value)
-                        }
-                        .map_err(super::nd_error)?,
-                    )
+                    let mut adapted = if let Some(policy) = policy {
+                        nd::$kind::with_error_bar(category, value, policy)
+                    } else {
+                        nd::$kind::new(category, value)
+                    }
+                    .map_err(super::nd_error)?;
+                    if let Some(statistic) = statistic {
+                        adapted = adapted.statistic(statistic).map_err(crate::native_error)?;
+                    }
+                    from_nd(adapted)
                 }
             } else if intervals {
                 let lower = bind_role!(
                     source.as_ref(),
-                    args.lower,
+                    lo,
                     &mut roots,
                     &mut aliases,
                     lower,
@@ -744,7 +1174,7 @@ macro_rules! bar {
                 )?;
                 let upper = bind_role!(
                     source.as_ref(),
-                    args.upper,
+                    hi,
                     &mut roots,
                     &mut aliases,
                     upper,
@@ -754,22 +1184,34 @@ macro_rules! bar {
                     Config {
                         native: Plot::$native(
                             category,
-                            core::plots::BarInput::estimates_with_error_bars(
-                                value,
-                                core::data::Bounds::new(lower, upper),
-                            ),
+                            if endpoints.is_some() {
+                                core::plots::BarInput::estimates_with_intervals(value, lower, upper)
+                            } else {
+                                core::plots::BarInput::estimates_with_error_bars(
+                                    value,
+                                    core::data::Bounds::new(lower, upper),
+                                )
+                            },
                         ),
                         origin: Origin::Core,
                     }
                 } else if polars {
                     from_pl(
-                        pl::$kind::estimates_with_error_bars(category, value, lower, upper)
-                            .map_err(super::pl_error)?,
+                        if endpoints.is_some() {
+                            pl::$kind::estimates_with_intervals(category, value, lower, upper)
+                        } else {
+                            pl::$kind::estimates_with_error_bars(category, value, lower, upper)
+                        }
+                        .map_err(super::pl_error)?,
                     )
                 } else {
                     from_nd(
-                        nd::$kind::estimates_with_error_bars(category, value, lower, upper)
-                            .map_err(super::nd_error)?,
+                        if endpoints.is_some() {
+                            nd::$kind::estimates_with_intervals(category, value, lower, upper)
+                        } else {
+                            nd::$kind::estimates_with_error_bars(category, value, lower, upper)
+                        }
+                        .map_err(super::nd_error)?,
                     )
                 }
             } else if native {
@@ -792,7 +1234,7 @@ macro_rules! bar {
             if let Some(source) = &source {
                 source.verify()?;
             }
-            Ok(finish(config, roots, aliases))
+            Ok(super::InitialPlot{prepared:finish(config, roots, aliases),summary,interval})
         }
     };
 }
@@ -803,3 +1245,490 @@ bar!(
     HorizontalBar,
     horizontal_bar
 );
+
+#[derive(Clone, Copy)]
+pub(crate) struct BarMatrixArgs<'a, 'py> {
+    pub(crate) categories: &'a Bound<'py, PyAny>,
+    pub(crate) series_keys: &'a Bound<'py, PyAny>,
+    pub(crate) values: &'a Bound<'py, PyAny>,
+    pub(crate) estimates: bool,
+    pub(crate) unset: &'a Bound<'py, PyAny>,
+}
+
+struct BarErrors {
+    bounds: Option<(core::NumericValues, core::NumericValues)>,
+    offsets: Option<(core::NumericValues, core::NumericValues)>,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "lower/upper and minus/plus alternatives share one optional error input pass"
+)]
+fn optional_error_inputs(
+    source: Option<&Source<'_>>,
+    lower: &Bound<'_, PyAny>,
+    upper: &Bound<'_, PyAny>,
+    minus: &Bound<'_, PyAny>,
+    plus: &Bound<'_, PyAny>,
+    unset: &Bound<'_, PyAny>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<BarErrors> {
+    let has_bounds = present(lower, unset) || present(upper, unset);
+    let has_offsets = present(minus, unset) || present(plus, unset);
+    if present(lower, unset) != present(upper, unset) {
+        return Err(PyTypeError::new_err(
+            "lower and upper must be supplied together",
+        ));
+    }
+    if present(minus, unset) != present(plus, unset) {
+        return Err(PyTypeError::new_err(
+            "minus and plus must be supplied together",
+        ));
+    }
+    if has_bounds && has_offsets {
+        return Err(PyTypeError::new_err(
+            "bar errors cannot be both lower/upper and minus/plus",
+        ));
+    }
+    let bounds = if has_bounds {
+        Some((
+            Scalar::prepare(
+                source,
+                lower,
+                super::array::Role::Numeric,
+                "lower",
+                roots,
+                aliases,
+            )?
+            .numeric("lower")?,
+            Scalar::prepare(
+                source,
+                upper,
+                super::array::Role::Numeric,
+                "upper",
+                roots,
+                aliases,
+            )?
+            .numeric("upper")?,
+        ))
+    } else {
+        None
+    };
+    let offsets = if has_offsets {
+        Some((
+            Scalar::prepare(
+                source,
+                minus,
+                super::array::Role::Numeric,
+                "minus",
+                roots,
+                aliases,
+            )?
+            .numeric("minus")?,
+            Scalar::prepare(
+                source,
+                plus,
+                super::array::Role::Numeric,
+                "plus",
+                roots,
+                aliases,
+            )?
+            .numeric("plus")?,
+        ))
+    } else {
+        None
+    };
+    Ok(BarErrors { bounds, offsets })
+}
+
+macro_rules! extent_bar {
+    ($heights_fn:ident, $spans_fn:ident, $kind:ident, $native:ident) => {
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "complete supplied height/span bar options"
+        )]
+        pub(crate) fn $heights_fn(
+            data: Option<&Bound<'_, PyAny>>,
+            args: BarHeightsArgs<'_, '_>,
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
+            required(&[("category", args.category), ("height", args.height)])?;
+            let mut inputs = vec![args.category, args.height];
+            if present(args.lower, args.unset) {
+                inputs.push(args.lower);
+                inputs.push(args.upper);
+            }
+            if present(args.minus, args.unset) {
+                inputs.push(args.minus);
+                inputs.push(args.plus);
+            }
+            if let Some(series) = args.series {
+                inputs.push(series);
+            }
+            let native = native_call(data, &inputs)?;
+            let (source, mut roots) = context(data)?;
+            let polars = columns::polars_route(source.as_ref(), &inputs)?;
+            let mut aliases = Vec::new();
+            let category = bind_role!(
+                source.as_ref(),
+                args.category,
+                &mut roots,
+                &mut aliases,
+                category,
+                axis
+            )?;
+            let height = columns::axis(
+                source.as_ref(),
+                args.height,
+                "height",
+                &mut roots,
+                &mut aliases,
+            )?;
+            let errors = optional_error_inputs(
+                source.as_ref(),
+                args.lower,
+                args.upper,
+                args.minus,
+                args.plus,
+                args.unset,
+                &mut roots,
+                &mut aliases,
+            )?;
+            let config = if native {
+                let input = if let Some((lower, upper)) = errors.bounds {
+                    core::plots::BarInput::heights_with_error_bars(
+                        height,
+                        core::data::Bounds::new(lower, upper),
+                    )
+                } else if let Some((minus, plus)) = errors.offsets {
+                    core::plots::BarInput::heights_with_offsets(height, minus, plus)
+                } else {
+                    core::plots::BarInput::heights(height)
+                };
+                Config {
+                    native: Plot::$native(category, input),
+                    origin: Origin::Core,
+                }
+            } else if polars {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    pl::$kind::heights_with_error_bars(category, height, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    pl::$kind::heights_with_offsets(category, height, minus, plus)
+                } else {
+                    pl::$kind::heights(category, height)
+                }
+                .map_err(super::pl_error)?;
+                from_pl(adapted)
+            } else {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    nd::$kind::heights_with_error_bars(category, height, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    nd::$kind::heights_with_offsets(category, height, minus, plus)
+                } else {
+                    nd::$kind::heights(category, height)
+                }
+                .map_err(super::nd_error)?;
+                from_nd(adapted)
+            };
+            let config = super::channels::initial_series(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.series,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+        }
+
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "complete supplied span bar options"
+        )]
+        pub(crate) fn $spans_fn(
+            data: Option<&Bound<'_, PyAny>>,
+            args: BarSpansArgs<'_, '_>,
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
+            required(&[
+                ("category", args.category),
+                ("start", args.start),
+                ("end", args.end),
+            ])?;
+            let mut inputs = vec![args.category, args.start, args.end];
+            if present(args.lower, args.unset) {
+                inputs.push(args.lower);
+                inputs.push(args.upper);
+            }
+            if present(args.minus, args.unset) {
+                inputs.push(args.minus);
+                inputs.push(args.plus);
+            }
+            if let Some(series) = args.series {
+                inputs.push(series);
+            }
+            let native = native_call(data, &inputs)?;
+            let (source, mut roots) = context(data)?;
+            let polars = columns::polars_route(source.as_ref(), &inputs)?;
+            let mut aliases = Vec::new();
+            let category = bind_role!(
+                source.as_ref(),
+                args.category,
+                &mut roots,
+                &mut aliases,
+                category,
+                axis
+            )?;
+            let start = columns::axis(
+                source.as_ref(),
+                args.start,
+                "start",
+                &mut roots,
+                &mut aliases,
+            )?;
+            let end = columns::axis(source.as_ref(), args.end, "end", &mut roots, &mut aliases)?;
+            let errors = optional_error_inputs(
+                source.as_ref(),
+                args.lower,
+                args.upper,
+                args.minus,
+                args.plus,
+                args.unset,
+                &mut roots,
+                &mut aliases,
+            )?;
+            let config = if native {
+                let input = if let Some((lower, upper)) = errors.bounds {
+                    core::plots::BarInput::spans_with_error_bars(
+                        start,
+                        end,
+                        core::data::Bounds::new(lower, upper),
+                    )
+                } else if let Some((minus, plus)) = errors.offsets {
+                    core::plots::BarInput::spans_with_offsets(start, end, minus, plus)
+                } else {
+                    core::plots::BarInput::spans(start, end)
+                };
+                Config {
+                    native: Plot::$native(category, input),
+                    origin: Origin::Core,
+                }
+            } else if polars {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    pl::$kind::spans_with_error_bars(category, start, end, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    pl::$kind::spans_with_offsets(category, start, end, minus, plus)
+                } else {
+                    pl::$kind::spans(category, start, end)
+                }
+                .map_err(super::pl_error)?;
+                from_pl(adapted)
+            } else {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    nd::$kind::spans_with_error_bars(category, start, end, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    nd::$kind::spans_with_offsets(category, start, end, minus, plus)
+                } else {
+                    nd::$kind::spans(category, start, end)
+                }
+                .map_err(super::nd_error)?;
+                from_nd(adapted)
+            };
+            let config = super::channels::initial_series(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.series,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+        }
+    };
+}
+extent_bar!(bar_heights, bar_spans, Bar, bar);
+extent_bar!(
+    horizontal_bar_heights,
+    horizontal_bar_spans,
+    HorizontalBar,
+    horizontal_bar
+);
+
+pub(crate) fn bar_matrix(
+    data: Option<&Bound<'_, PyAny>>,
+    args: BarMatrixArgs<'_, '_>,
+) -> PyResult<super::InitialPlot<kind::Bar>> {
+    required(&[
+        ("categories", args.categories),
+        ("series_keys", args.series_keys),
+        ("heights/estimates", args.values),
+    ])?;
+    let _ = args.unset;
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let categories = columns::matrix_axis(
+        source.as_ref(),
+        args.categories,
+        "categories",
+        true,
+        &mut roots,
+        &mut aliases,
+    )?;
+    categories
+        .validate_unique_keys("categories (category)")
+        .map_err(crate::native_error)?;
+    let series_keys = columns::matrix_axis(
+        source.as_ref(),
+        args.series_keys,
+        "series_keys",
+        false,
+        &mut roots,
+        &mut aliases,
+    )?;
+    series_keys
+        .validate_unique_keys("series_keys (series)")
+        .map_err(crate::native_error)?;
+    let values = crate::input::bar_controls::capture_matrix(args.values, &mut roots, &mut aliases)?;
+    let plot = if args.estimates {
+        Plot::bar_estimates_matrix(categories, series_keys, values)
+    } else {
+        Plot::bar_heights_matrix(categories, series_keys, values)
+    };
+    let config = Config {
+        native: plot,
+        origin: Origin::Core,
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+}
+
+arguments!(StackplotArgs {
+    x: &'a Bound<'py, PyAny>,
+    value: &'a Bound<'py, PyAny>,
+    series: &'a Bound<'py, PyAny>,
+    series_keys: &'a Bound<'py, PyAny>,
+    thickness: &'a Bound<'py, PyAny>,
+});
+
+fn independent_stack(
+    args: StackplotArgs<'_, '_>,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Plot<kind::Stackplot>> {
+    let mut parts = Vec::new();
+    for row in args.series.try_iter()? {
+        let items = super::entries(&row?, "stackplot series")?;
+        let (key, table, x, v) = match items.as_slice() {
+            [key, x, v] => (key, None, x, v),
+            [key, table, x, v] => (key, Some(table), x, v),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "expected (level, x, value) or (level, table, x, value)",
+                ))
+            }
+        };
+        let key = crate::values::data::capture_key(key)?;
+        let (table, mut local) = context(table)?;
+        let x = bind_role!(table.as_ref(), x, &mut local, aliases, x, axis)?;
+        let value = bind_role!(table.as_ref(), v, &mut local, aliases, value, numeric)?;
+        if let Some(table) = table {
+            table.verify()?;
+        }
+        parts.push((key, x, value));
+    }
+    Plot::stackplot_series(parts).map_err(crate::native_error)
+}
+pub(crate) fn stackplot(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StackplotArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Stackplot>> {
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let native = if args.x.is_none()
+        && args.value.is_none()
+        && !args.series.is_none()
+        && args.series_keys.is_none()
+        && args.thickness.is_none()
+        && source.is_none()
+    {
+        independent_stack(args, &mut aliases)?
+    } else {
+        required(&[("x", args.x)])?;
+        let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+        if !args.thickness.is_none()
+            && !args.series_keys.is_none()
+            && args.value.is_none()
+            && args.series.is_none()
+        {
+            let keys = args
+                .series_keys
+                .try_iter()?
+                .map(|k| crate::values::data::capture_key(&k?))
+                .collect::<PyResult<Vec<_>>>()?;
+            let polars = columns::polars_route(source.as_ref(), &[args.thickness])?;
+            let values = binding::prepare_series(
+                source.as_ref(),
+                args.thickness,
+                false,
+                polars,
+                &mut roots,
+                &mut aliases,
+                "thickness",
+            )?;
+            if values.origin().selected_shape().len() != 2 {
+                return Err(PyTypeError::new_err(
+                    "thickness must be a [series, x] matrix",
+                ));
+            }
+            let values = values.native_numeric("thickness")?;
+            Plot::captured_stackplot_matrix(x, keys, values, false).map_err(crate::native_error)?
+        } else if args.thickness.is_none()
+            && args.series_keys.is_none()
+            && !args.value.is_none()
+            && !args.series.is_none()
+        {
+            let value = bind_role!(
+                source.as_ref(),
+                args.value,
+                &mut roots,
+                &mut aliases,
+                value,
+                numeric
+            )?;
+            let series = bind_role!(
+                source.as_ref(),
+                args.series,
+                &mut roots,
+                &mut aliases,
+                series,
+                category
+            )?;
+            if x.len() != value.len() || x.len() != series.len() {
+                return Err(crate::data_error(format!(
+                    "stackplot: x length {}, value length {}, series length {}",
+                    x.len(),
+                    value.len(),
+                    series.len()
+                )));
+            }
+            Plot::stackplot(x, value, series)
+        } else {
+            return Err(PyTypeError::new_err("stackplot requires x, value, series; independent series; or x, series_keys, thickness"));
+        }
+    };
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}

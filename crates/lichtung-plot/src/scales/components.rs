@@ -10,7 +10,8 @@ use std::sync::Arc;
 use crate::style::OpaqueColor;
 use crate::theme::color_spaces::{unit_to_u8, ColorSpace, GamutPolicy, HueDirection};
 use crate::theme::normalization::Normalization;
-use crate::theme::{ColorDomain, ColorScales, ContinuousColorScale, ContinuousColors};
+use crate::theme::scale_values::ContinuousScaleKind;
+use crate::theme::{ColorDomain, ColorScales, ColorStop, ContinuousColorScale, ContinuousColors};
 use crate::{Color, Error, Result};
 
 /// Sampling rule for a 2D bivariate [`ColorLut`].
@@ -275,7 +276,7 @@ enum ComponentScaleKind {
         shape: TableShape,
         outside: OutsidePolicy,
         missing: Option<Color>,
-        domains: [Option<ColorDomain>; 2],
+        domains: [Option<std::sync::Arc<ColorDomain>>; 2],
         normalizations: [Normalization; 2],
         labels: [Option<String>; 2],
     },
@@ -321,6 +322,12 @@ impl ComponentColorScale {
                 )
                 .into(),
             ));
+        }
+        if vec
+            .iter()
+            .any(|scale| scale.get_domain().is_none() && !scale.get_color_range().is_auto())
+        {
+            return Err(Error::Data("color_range requires a scalar color channel; combined components use joint bounds or exact domains".into()));
         }
         let labels = vec![None; vec.len()];
         Ok(Self {
@@ -477,11 +484,133 @@ impl ComponentColorScale {
         }
     }
 
+    pub(crate) fn capture_references(&mut self, values: &[crate::NumericValues]) -> Result<()> {
+        for (i, value) in values.iter().enumerate() {
+            let Some(unit) = value.get_unit() else {
+                continue;
+            };
+            match self.kind.as_mut() {
+                ComponentScaleKind::Table { domains, .. } => {
+                    if let Some(domain) = &mut domains[i] {
+                        if domain.get_unit().is_none() {
+                            let (lo, hi) = domain.as_pair();
+                            *domain = std::sync::Arc::new(ColorDomain::exact(
+                                crate::units::Quantity::new(lo, unit)?,
+                                crate::units::Quantity::new(hi, unit)?,
+                            )?);
+                        }
+                    }
+                }
+                ComponentScaleKind::Combine { scales, .. } => {
+                    scales[i].capture_reference(unit.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reference_unit(&self, index: usize) -> Option<&crate::units::Unit> {
+        match self.kind.as_ref() {
+            ComponentScaleKind::Table { .. } => self.get_component_domain(index)?.get_unit(),
+            ComponentScaleKind::Combine { scales, .. } => scales.get(index)?.get_reference_unit(),
+        }
+    }
+
+    /// Restore one component's source state from an unconverted copy while
+    /// retaining every other component's independent prepared state.
+    pub(crate) fn restore_component_from(&mut self, original: &Self, index: usize) -> Result<()> {
+        match (self.kind.as_mut(), original.kind.as_ref()) {
+            (
+                ComponentScaleKind::Table {
+                    domains,
+                    normalizations,
+                    ..
+                },
+                ComponentScaleKind::Table {
+                    domains: original_domains,
+                    normalizations: original_normalizations,
+                    ..
+                },
+            ) => {
+                let domain = domains.get_mut(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds table arity").into())
+                })?;
+                let original_domain = original_domains.get(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds table arity").into())
+                })?;
+                domain.clone_from(original_domain);
+                let normalization = normalizations.get_mut(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds table arity").into())
+                })?;
+                let original_normalization =
+                    original_normalizations.get(index).ok_or_else(|| {
+                        Error::Data(format!("component index {index} exceeds table arity").into())
+                    })?;
+                normalization.clone_from(original_normalization);
+                Ok(())
+            }
+            (
+                ComponentScaleKind::Combine { scales, .. },
+                ComponentScaleKind::Combine {
+                    scales: original_scales,
+                    ..
+                },
+            ) => {
+                let scale = scales.get_mut(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds combine arity").into())
+                })?;
+                let original_scale = original_scales.get(index).ok_or_else(|| {
+                    Error::Data(format!("component index {index} exceeds combine arity").into())
+                })?;
+                scale.clone_from(original_scale);
+                Ok(())
+            }
+            _ => Err(Error::Data(
+                "cannot restore a component from a different component scale kind".into(),
+            )),
+        }
+    }
+
+    pub(crate) fn convert_measurement(
+        &mut self,
+        index: usize,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
+        match self.kind.as_mut() {
+            ComponentScaleKind::Table {
+                domains,
+                normalizations,
+                ..
+            } => {
+                let domain = &mut domains[index];
+                let reference = domain
+                    .as_deref()
+                    .and_then(ColorDomain::get_unit)
+                    .unwrap_or(source);
+                normalizations[index] =
+                    normalizations[index].convert_physical(reference, target, relation)?;
+                if let Some(d) = domain.as_deref() {
+                    let (lo, hi) = reference
+                        .converter_in(target, relation)?
+                        .convert_interval(d.as_pair())?;
+                    normalizations[index].validate_domain((lo, hi))?;
+                    *domain = Some(std::sync::Arc::new(ColorDomain::exact(lo, hi)?));
+                }
+                Ok(())
+            }
+            ComponentScaleKind::Combine { scales, .. } => {
+                scales[index].convert_physical(source, target, relation)
+            }
+        }
+    }
+
     /// Inspect optional explicit domain for component `index`.
     #[must_use]
     pub fn get_component_domain(&self, index: usize) -> Option<&ColorDomain> {
         match self.kind.as_ref() {
-            ComponentScaleKind::Table { domains, .. } => domains.get(index)?.as_ref(),
+            ComponentScaleKind::Table { domains, .. } => domains.get(index)?.as_deref(),
             ComponentScaleKind::Combine { scales, .. } => scales.get(index)?.get_domain(),
         }
     }
@@ -602,8 +731,11 @@ impl ComponentColorScale {
     }
 
     /// Set missing-tuple color (always takes priority over `outside`).
+    ///
+    /// Accepts [`Color`], `Some(Color)`, or `None` to clear.
     #[must_use]
-    pub fn missing(mut self, value: Option<Color>) -> Self {
+    pub fn missing(mut self, value: impl Into<Option<Color>>) -> Self {
+        let value = value.into();
         match self.kind.as_mut() {
             ComponentScaleKind::Table { missing, .. }
             | ComponentScaleKind::Combine { missing, .. } => *missing = value,
@@ -624,7 +756,7 @@ impl ComponentColorScale {
                         norm.validate_domain(d.as_pair())?;
                     }
                 }
-                *slot = domains;
+                *slot = domains.map(|d| d.map(std::sync::Arc::new));
                 Ok(self)
             }
             ComponentScaleKind::Combine { .. } => Err(Error::Data(
@@ -642,6 +774,7 @@ impl ComponentColorScale {
                 ..
             } => {
                 for (dom, norm) in domains.iter().zip(norms.iter()) {
+                    norm.validate_log_parameters()?;
                     if let Some(d) = dom {
                         norm.validate_domain(d.as_pair())?;
                     }
@@ -717,7 +850,161 @@ impl ComponentColorScale {
         prepared.color(values)
     }
 
-    /// Prepare a frozen evaluator over resolved per-component `(min, max)` domains.
+    pub(super) fn apply_theme_locks(&mut self, owner: &ColorScales) {
+        if let ComponentScaleKind::Combine { scales, .. } = self.kind.as_mut() {
+            for scale in scales {
+                scale.apply_component_theme_lock(owner);
+            }
+        }
+    }
+
+    /// Prepare a bounded scope-level summary without touching data rows or callbacks.
+    pub(crate) fn audit_summary_kind(
+        &self,
+        owner: &ColorScales,
+    ) -> Result<crate::output::audit::FrozenColorKind> {
+        match self.kind.as_ref() {
+            ComponentScaleKind::Table { lut, .. } => Self::audit_table_summary(lut),
+            ComponentScaleKind::Combine { scales, mode, .. } => {
+                Self::audit_combine_summary(scales, *mode, owner)
+            }
+        }
+    }
+
+    fn audit_table_summary(lut: &ColorLut) -> Result<crate::output::audit::FrozenColorKind> {
+        const MAX_SAMPLES: usize = 16;
+        const MAX_ADJACENT_PAIRS: usize = 64;
+
+        let ny = lut.rows();
+        let nx = lut.cols();
+        let cell = |j: usize, i: usize| lut.entries[j * nx + i];
+        let mut samples = Vec::new();
+        let total = ny.saturating_mul(nx);
+        let mut capped = false;
+        if total <= MAX_SAMPLES {
+            crate::layout::fit::reserve_growth(
+                &mut samples,
+                total,
+                "frozen component table samples",
+            )?;
+            for j in 0..ny {
+                for i in 0..nx {
+                    crate::operation::check()?;
+                    samples.push(cell(j, i));
+                }
+            }
+        } else {
+            capped = true;
+            let gy = ny.min(4);
+            let gx = nx.min(4);
+            crate::layout::fit::reserve_growth(
+                &mut samples,
+                gy * gx,
+                "frozen component table samples",
+            )?;
+            for sj in 0..gy {
+                let j = if gy == 1 { 0 } else { sj * (ny - 1) / (gy - 1) };
+                for si in 0..gx {
+                    crate::operation::check()?;
+                    let i = if gx == 1 { 0 } else { si * (nx - 1) / (gx - 1) };
+                    samples.push(cell(j, i));
+                }
+            }
+        }
+        let mut adjacent_pairs = Vec::new();
+        let total_pairs = ny
+            .saturating_mul(nx.saturating_sub(1))
+            .saturating_add(nx.saturating_mul(ny.saturating_sub(1)));
+        let pair_cap = total_pairs.min(MAX_ADJACENT_PAIRS);
+        if total_pairs > MAX_ADJACENT_PAIRS {
+            capped = true;
+        }
+        crate::layout::fit::reserve_growth(
+            &mut adjacent_pairs,
+            pair_cap,
+            "frozen component adjacent pairs",
+        )?;
+        'pairs: for j in 0..ny {
+            for i in 0..nx {
+                crate::operation::check()?;
+                if i + 1 < nx {
+                    if adjacent_pairs.len() >= MAX_ADJACENT_PAIRS {
+                        break 'pairs;
+                    }
+                    adjacent_pairs.push((cell(j, i), cell(j, i + 1)));
+                }
+                if j + 1 < ny {
+                    if adjacent_pairs.len() >= MAX_ADJACENT_PAIRS {
+                        break 'pairs;
+                    }
+                    adjacent_pairs.push((cell(j, i), cell(j + 1, i)));
+                }
+            }
+        }
+        Ok(crate::output::audit::FrozenColorKind::Component {
+            samples,
+            adjacent_pairs,
+            capped,
+        })
+    }
+
+    fn audit_combine_summary(
+        scales: &[ContinuousColorScale],
+        mode: ColorCombination,
+        owner: &ColorScales,
+    ) -> Result<crate::output::audit::FrozenColorKind> {
+        const MAX_SAMPLES: usize = 16;
+
+        let mut endpoints: Vec<[Color; 2]> = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut endpoints,
+            scales.len(),
+            "frozen component combine endpoints",
+        )?;
+        for scale in scales {
+            crate::operation::check()?;
+            let resolved = scale.resolved_in(owner)?;
+            let alpha = resolved.get_alpha_range();
+            let pair = if let Some(grad) = resolved.get_sequential_gradient() {
+                [grad.source_stop_color(0.0)?, grad.source_stop_color(1.0)?]
+            } else if let Some(grad) = resolved.get_diverging_gradient() {
+                [grad.at(0.0)?, grad.at(1.0)?]
+            } else {
+                [OpaqueColor::rgb(0, 0, 0), OpaqueColor::rgb(255, 255, 255)]
+            };
+            let low = Color::from(pair[0]).alpha(alpha.map_or(1.0, |(a, _)| a))?;
+            let high = Color::from(pair[1]).alpha(alpha.map_or(1.0, |(_, b)| b))?;
+            endpoints.push([low, high]);
+        }
+        let arity = endpoints.len();
+        let capped = arity > 4;
+        let corner_count = if capped { MAX_SAMPLES } else { 1usize << arity };
+        let mut samples = Vec::new();
+        crate::layout::fit::reserve_growth(
+            &mut samples,
+            corner_count,
+            "frozen component combine samples",
+        )?;
+        for mask in 0..corner_count {
+            crate::operation::check()?;
+            let paints = endpoints.iter().enumerate().map(|(idx, pair)| {
+                let bit = if idx < usize::BITS as usize {
+                    (mask >> idx) & 1
+                } else {
+                    0
+                };
+                Ok(pair[bit])
+            });
+            let (mixed, _) = mix_component_paints(arity, mode, paints)?;
+            samples.push(mixed);
+        }
+        Ok(crate::output::audit::FrozenColorKind::Component {
+            samples,
+            adjacent_pairs: Vec::new(),
+            capped,
+        })
+    }
+
     pub(crate) fn prepare(
         &self,
         domains: &[(f64, f64)],
@@ -767,19 +1054,7 @@ impl ComponentColorScale {
                 missing,
                 ..
             } => {
-                let mut resolved = Vec::with_capacity(scales.len());
-                for (scale, &dom) in scales.iter().zip(domains.iter()) {
-                    let sel = if let Some(owner) = owner_scales {
-                        scale.resolved_in(owner)?
-                    } else if scale.has_gradient() {
-                        scale.clone()
-                    } else {
-                        return Err(Error::Data(
-                            "ComponentColorScale::combine component scale has no gradient (attach a gradient or resolve inside a theme)".into(),
-                        ));
-                    };
-                    resolved.push(ContinuousColors::selected(dom, &sel)?);
-                }
+                let resolved = prepare_combination(scales, domains, owner_scales, *mode)?;
                 Ok(ResolvedComponentScale::Combine {
                     scales: resolved,
                     mode: *mode,
@@ -794,86 +1069,137 @@ impl ComponentColorScale {
     /// Any present non-finite value or normalization-domain error (e.g. log `<= 0`)
     /// is rejected immediately rather than silently excluded.
     pub fn train_domains(&self, columns: &[&[Option<f64>]]) -> Result<Vec<(f64, f64)>> {
+        let len = self.checked_column_lengths(columns.iter().map(|column| column.len()))?;
+        self.finish_training(self.joint_bounds(0..len, |idx, row| columns[idx][row])?)
+    }
+
+    fn checked_column_lengths(
+        &self,
+        mut lengths: impl ExactSizeIterator<Item = usize>,
+    ) -> Result<usize> {
         let arity = self.arity();
-        if columns.len() != arity {
+        if lengths.len() != arity {
             return Err(Error::Data(
                 format!(
                     "ComponentColorScale expected {arity} data components; got {}",
-                    columns.len()
+                    lengths.len()
                 )
                 .into(),
             ));
         }
-        let len = columns[0].len();
-        for (idx, col) in columns.iter().enumerate() {
-            if col.len() != len {
+        let len = lengths.next().expect("at least two components");
+        for (idx, length) in (1..).zip(lengths) {
+            if length != len {
                 return Err(Error::Data(
                     format!(
-                        "component {idx} length {} does not match component 0 length {len}",
-                        col.len()
+                        "component {idx} length {length} does not match component 0 length {len}"
                     )
                     .into(),
                 ));
             }
         }
-        // First validate every present value across every component against finiteness
-        // and the component's normalization math domain (non-positive log is an error!).
-        for (idx, col) in columns.iter().enumerate() {
-            let norm = self
-                .get_component_normalization(idx)
-                .expect("validated arity");
-            for &entry in *col {
-                if let Some(v) = entry {
-                    norm.validate_input(v)?;
-                }
+        Ok(len)
+    }
+
+    /// The numeric channels already hold the selected, unit-converted views.
+    /// Read those views directly, applying an optional original row selection.
+    pub(crate) fn train_numeric_domains(
+        &self,
+        columns: &[crate::NumericValues],
+        rows: impl IntoIterator<Item = usize>,
+    ) -> Result<Vec<(f64, f64)>> {
+        self.finish_training(self.joint_numeric_bounds(columns, rows)?)
+    }
+
+    pub(super) fn joint_numeric_bounds(
+        &self,
+        columns: &[crate::NumericValues],
+        rows: impl IntoIterator<Item = usize>,
+    ) -> Result<Vec<(f64, f64)>> {
+        self.checked_column_lengths(columns.iter().map(crate::NumericValues::len))?;
+        self.joint_bounds(rows, |idx, row| columns[idx].get(row).flatten())
+    }
+
+    fn joint_bounds(
+        &self,
+        rows: impl IntoIterator<Item = usize>,
+        mut get: impl FnMut(usize, usize) -> Option<f64>,
+    ) -> Result<Vec<(f64, f64)>> {
+        let arity = self.arity();
+        let normalizations: Vec<_> = (0..arity)
+            .map(|idx| {
+                self.get_component_normalization(idx)
+                    .expect("validated arity")
+            })
+            .collect();
+        let mut tuple = vec![0.0; arity];
+        let mut bounds = vec![(f64::INFINITY, f64::NEG_INFINITY); arity];
+        for (index, row) in rows.into_iter().enumerate() {
+            if index % 4096 == 0 {
+                crate::operation::checkpoint()?;
             }
-        }
-        let mut mins = vec![f64::INFINITY; arity];
-        let mut maxs = vec![f64::NEG_INFINITY; arity];
-        for row in 0..len {
-            let mut all_present = true;
-            for col in columns {
-                if col[row].is_none() {
-                    all_present = false;
-                    break;
-                }
-            }
-            if !all_present {
-                continue;
-            }
-            for (idx, col) in columns.iter().enumerate() {
-                let v = col[row].expect("checked present");
-                mins[idx] = mins[idx].min(v);
-                maxs[idx] = maxs[idx].max(v);
-            }
-        }
-        let mut out = Vec::with_capacity(arity);
-        let combine_scales = self.get_scales();
-        for idx in 0..arity {
-            let dom = if let Some(explicit) = self.get_component_domain(idx) {
-                explicit.as_pair()
-            } else if mins[idx].is_finite() && maxs[idx].is_finite() {
-                if let Some(member) = combine_scales.and_then(|list| list.get(idx)) {
-                    member
-                        .prepared_domain(&[mins[idx], maxs[idx]], &format!("component[{idx}]"))?
-                        .as_pair()
+            let mut complete = true;
+            for (idx, (value, normalization)) in tuple.iter_mut().zip(&normalizations).enumerate() {
+                if let Some(present) = get(idx, row) {
+                    normalization.validate_input(present)?;
+                    *value = present;
                 } else {
-                    (mins[idx], maxs[idx])
+                    complete = false;
                 }
-            } else {
-                return Err(Error::Data(
-                    format!(
-                        "component {idx} has no jointly valid observations to train an automatic domain; provide explicit component domain limits"
-                    )
-                    .into(),
-                ));
-            };
-            self.get_component_normalization(idx)
-                .expect("validated arity")
-                .validate_domain(dom)?;
-            out.push(dom);
+            }
+            if complete {
+                for (&value, (low, high)) in tuple.iter().zip(&mut bounds) {
+                    *low = low.min(value);
+                    *high = high.max(value);
+                }
+            }
         }
-        Ok(out)
+        Ok(bounds)
+    }
+
+    /// Return a domain declaration or trained bounds. Leave an empty
+    /// automatic domain pending so a shared contributor can supply it.
+    pub(crate) fn component_domain(
+        &self,
+        index: usize,
+        bounds: (f64, f64),
+    ) -> Result<(Option<(f64, f64)>, bool)> {
+        if let Some(explicit) = self.get_component_domain(index) {
+            return Ok((Some(explicit.as_pair()), true));
+        }
+        if !bounds.0.is_finite() {
+            return Ok((None, false));
+        }
+        let domain = if let Some(scales) = self.get_scales() {
+            scales[index]
+                .automatic_domain(bounds, &format!("component[{index}]"))?
+                .as_pair()
+        } else {
+            bounds
+        };
+        Ok((Some(domain), false))
+    }
+
+    fn finish_training(&self, bounds: Vec<(f64, f64)>) -> Result<Vec<(f64, f64)>> {
+        bounds
+            .into_iter()
+            .enumerate()
+            .map(|(idx, bounds)| {
+                let (domain, _) = self.component_domain(idx, bounds)?;
+                let domain = domain.ok_or_else(|| {
+                    Error::Data(
+                        format!(
+                            "component {idx} has no jointly valid observations to train an automatic domain; provide explicit component domain limits"
+                        )
+                        .into(),
+                    )
+                })?;
+                self.get_component_normalization(idx)
+                    .expect("validated arity")
+                    .validate_domain(domain)?;
+                Ok(domain)
+            })
+            .collect()
     }
 }
 
@@ -907,10 +1233,6 @@ impl ResolvedComponentScale {
     /// - Any present invalid input (NaN/inf, log `<= 0`) -> `Err(Error::Data)`.
     /// - Circle radial clamp does NOT clamp to the square beforehand.
     /// - Combine keeps alpha as exact `f64` product `∏ α_k` (`0.0` if any factor is `0.0`).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "evaluates both 2D table (square/circle radial clamp) and multivariate sRGB add/sub with exact alpha product"
-    )]
     pub(crate) fn color(&self, values: &[Option<f64>]) -> Result<Color> {
         match self {
             Self::Table {
@@ -1000,46 +1322,44 @@ impl ResolvedComponentScale {
                 if values.iter().any(Option::is_none) {
                     return Ok(*missing);
                 }
-                let mut sum_r = 0.0_f64;
-                let mut sum_g = 0.0_f64;
-                let mut sum_b = 0.0_f64;
-                let mut prod_a = 1.0_f64;
-                for (scale, &entry) in scales.iter().zip(values.iter()) {
-                    let c = scale.color_rgba(entry)?;
-                    sum_r += f64::from(c.red()) / 255.0;
-                    sum_g += f64::from(c.green()) / 255.0;
-                    sum_b += f64::from(c.blue()) / 255.0;
-                    prod_a *= c.get_alpha();
-                }
-                #[expect(clippy::cast_precision_loss, reason = "small component scale count")]
-                let m_minus_1 = (scales.len() - 1) as f64;
-                let (r, g, b) = match mode {
-                    ColorCombination::SrgbAdd => (
-                        sum_r.clamp(0.0, 1.0),
-                        sum_g.clamp(0.0, 1.0),
-                        sum_b.clamp(0.0, 1.0),
-                    ),
-                    ColorCombination::SrgbSub => (
-                        (sum_r - m_minus_1).clamp(0.0, 1.0),
-                        (sum_g - m_minus_1).clamp(0.0, 1.0),
-                        (sum_b - m_minus_1).clamp(0.0, 1.0),
-                    ),
-                };
-                if prod_a == 0.0 {
-                    prod_a = 0.0;
-                }
-                Color::rgba(
-                    unit_to_u8(r),
-                    unit_to_u8(g),
-                    unit_to_u8(b),
-                    prod_a.clamp(0.0, 1.0),
-                )
+                let paints = scales
+                    .iter()
+                    .zip(values)
+                    .map(|(scale, &value)| scale.color_rgba(value));
+                mix_component_paints(scales.len(), *mode, paints).map(|(color, _)| color)
             }
         }
     }
 
-    /// Directly sample normalized `(u, v)` in `[0, 1]^2` for rendering the 2D bivariate guide.
-    pub(crate) fn sample_unit_2d(&self, u: f64, v: f64) -> Result<Option<Color>> {
+    /// Project one axis of a bivariate key. Table samples are normalized
+    /// coordinates; combined scales use original data values. Preserve the
+    /// included edge of every bin even if it has no floating-point interior.
+    #[expect(clippy::cast_precision_loss, reason = "guide grid dimensions")]
+    pub(crate) fn guide_axis(&self, index: usize, count: usize) -> Result<Vec<(f64, f64, f64)>> {
+        let scalar = match self {
+            Self::Combine { scales, .. } => Some(&scales[index]),
+            Self::Table { .. } => None,
+        };
+        if let Some(scale) = scalar {
+            if let Some(bins) = scale.guide_bins(|lo, hi, sample| Ok((lo, hi, sample)))? {
+                return Ok(bins);
+            }
+        }
+        crate::data::source::collect_source((0..count).map(|i| {
+            let low = i as f64 / count as f64;
+            let high = (i + 1) as f64 / count as f64;
+            let mid = f64::midpoint(low, high);
+            let sample = if let Some(scale) = scalar {
+                scale.guide_value(mid)?
+            } else {
+                mid
+            };
+            Ok((low, high, sample))
+        }))
+    }
+
+    /// Sample a pair of coordinates from `guide_axis`.
+    pub(crate) fn sample_guide_2d(&self, u: f64, v: f64) -> Result<Option<Color>> {
         match self {
             Self::Table {
                 lut,
@@ -1064,16 +1384,421 @@ impl ResolvedComponentScale {
                 )?))
             }
             Self::Combine { scales, .. } if scales.len() == 2 => {
-                let d0 = scales[0].domain();
-                let d1 = scales[1].domain();
-                let x = scales[0].invert_or_linear(u)?;
-                let y = scales[1].invert_or_linear(v)?;
-                let _ = (d0, d1);
-                Ok(Some(self.color(&[Some(x), Some(y)])?))
+                Ok(Some(self.color(&[Some(u), Some(v)])?))
             }
             Self::Combine { .. } => Ok(None),
         }
     }
+}
+
+/// An authored Theme fallback locks the gradient just like an authored scale.
+fn inherits_component_gradient(scale: &ContinuousColorScale, owner: &ColorScales) -> bool {
+    !scale.has_gradient()
+        && match scale.kind() {
+            ContinuousScaleKind::Diverging => !owner.diverging_is_explicit(),
+            _ => !owner.sequential_is_explicit(),
+        }
+}
+
+#[derive(Clone, Copy)]
+struct ComponentProfile {
+    gray: u8,
+    span: u8,
+    axes: [usize; 3],
+}
+
+/// Contribution budgets in encoded sRGB8 before mixing. Rotate the axes as
+/// well as their span: which component carries luminance matters in the mix.
+const COMPONENT_PROFILES: [ComponentProfile; 7] = [
+    ComponentProfile {
+        gray: 102,
+        span: 78,
+        axes: [0, 1, 2],
+    },
+    ComponentProfile {
+        gray: 93,
+        span: 135,
+        axes: [0, 2, 1],
+    },
+    ComponentProfile {
+        gray: 102,
+        span: 105,
+        axes: [1, 2, 0],
+    },
+    ComponentProfile {
+        gray: 118,
+        span: 63,
+        axes: [2, 0, 1],
+    },
+    ComponentProfile {
+        gray: 135,
+        span: 82,
+        axes: [0, 2, 1],
+    },
+    ComponentProfile {
+        gray: 92,
+        span: 55,
+        axes: [0, 1, 2],
+    },
+    ComponentProfile {
+        gray: 143,
+        span: 50,
+        axes: [2, 1, 0],
+    },
+];
+
+impl ComponentProfile {
+    fn gradient(
+        self,
+        scale: ContinuousColorScale,
+        mode: ColorCombination,
+        ordinal: usize,
+        unlocked: usize,
+        mixed: bool,
+    ) -> Result<ContinuousColorScale> {
+        let kind = scale.kind();
+        let axis = self.axes[ordinal % 3];
+        let cross = self.axes[(ordinal + 1) % 3];
+        let span = u8::try_from(usize::from(self.span) / unlocked.div_ceil(3)).unwrap();
+        let share = |amount: u8| {
+            let amount = usize::from(amount);
+            u8::try_from(amount / unlocked + usize::from(ordinal < amount % unlocked)).unwrap()
+        };
+        // Leave locked contributors the most budget we can. Signed and
+        // periodic channels still need room on both sides of their neutral.
+        let gray = match (mode, kind, mixed) {
+            (
+                ColorCombination::SrgbAdd,
+                ContinuousScaleKind::Diverging | ContinuousScaleKind::Cyclic,
+                _,
+            ) => share(self.gray.saturating_add(self.span)),
+            (
+                ColorCombination::SrgbSub,
+                ContinuousScaleKind::Diverging | ContinuousScaleKind::Cyclic,
+                _,
+            )
+            | (ColorCombination::SrgbSub, _, false) => 255 - share(255 - self.gray),
+            (ColorCombination::SrgbAdd, _, true) => 0,
+            (ColorCombination::SrgbSub, _, true) => 255,
+            (ColorCombination::SrgbAdd, _, false) => share(self.gray),
+        };
+        let change = |channel: usize, up: bool, amount: u8| {
+            let mut rgb = [gray; 3];
+            rgb[channel] = if up {
+                gray.saturating_add(amount)
+            } else {
+                gray.saturating_sub(amount)
+            };
+            OpaqueColor::rgb(rgb[0], rgb[1], rgb[2])
+        };
+        let neutral = OpaqueColor::rgb(gray, gray, gray);
+        match kind {
+            ContinuousScaleKind::Diverging => {
+                let wing = |channel, share: u8| {
+                    let mut rgb = [gray; 3];
+                    rgb[axis] -= span.min(gray / 2);
+                    rgb[channel] -= (span / share).min(gray / 3);
+                    OpaqueColor::rgb(rgb[0], rgb[1], rgb[2])
+                };
+                let stops = [
+                    ColorStop::new(0.0, wing(cross, 3))?,
+                    ColorStop::new(0.5, neutral)?,
+                    ColorStop::new(1.0, wing(self.axes[(ordinal + 2) % 3], 2))?,
+                ];
+                scale.with_component_stops(stops)
+            }
+            ContinuousScaleKind::Cyclic => {
+                let radius = (span / 2).min(gray.min(255 - gray));
+                let first = change(axis, true, radius);
+                let stops = [
+                    ColorStop::new(0.0, first)?,
+                    ColorStop::new(0.25, change(cross, true, radius))?,
+                    ColorStop::new(0.5, change(axis, false, radius))?,
+                    ColorStop::new(0.75, change(cross, false, radius))?,
+                    ColorStop::new(1.0, first)?,
+                ];
+                scale.with_component_stops(stops)
+            }
+            ContinuousScaleKind::Sequential | ContinuousScaleKind::Binned => {
+                // Higher values darken on the component's own axis. Encoded
+                // sRGB interpolation keeps the contribution within budget.
+                let (start, end) = match mode {
+                    ColorCombination::SrgbAdd => (change(axis, true, span), neutral),
+                    ColorCombination::SrgbSub => (neutral, change(axis, false, span)),
+                };
+                scale.with_component_stops([ColorStop::new(0.0, start)?, ColorStop::new(1.0, end)?])
+            }
+        }
+    }
+}
+
+fn prepare_combination(
+    scales: &[ContinuousColorScale],
+    domains: &[(f64, f64)],
+    owner: Option<&ColorScales>,
+    mode: ColorCombination,
+) -> Result<Vec<ContinuousColors>> {
+    let inherits = |scale: &ContinuousColorScale| {
+        owner.is_some_and(|owner| inherits_component_gradient(scale, owner))
+    };
+    let unlocked = scales.iter().filter(|scale| inherits(scale)).count();
+    let mixed = unlocked != scales.len();
+    let mut profiles = COMPONENT_PROFILES.into_iter();
+    let first = profiles.next().expect("nonempty profiles");
+    let mut ordinal = 0;
+    let mut best = Vec::with_capacity(scales.len());
+    for (scale, &domain) in scales.iter().zip(domains) {
+        let inherited = inherits(scale);
+        let mut selection = match owner {
+            // Custom inputs retain the usual validation and callback
+            // sequence even when the inherited stops will be replaced.
+            Some(owner) if !inherited || !scale.get_normalization().is_portable() => {
+                scale.resolved_in(owner)?
+            }
+            _ if inherited || scale.has_gradient() => scale.clone(),
+            _ => return Err(Error::Data(
+                "ComponentColorScale::combine component scale has no gradient (attach a gradient or resolve inside a theme)".into(),
+            )),
+        };
+        if inherited {
+            selection = first.gradient(selection, mode, ordinal, unlocked, mixed)?;
+            ordinal += 1;
+        }
+        best.push(ContinuousColors::selected(domain, &selection)?);
+    }
+
+    // An authored callback is never replayed to evaluate a candidate.
+    if unlocked == 0
+        || scales
+            .iter()
+            .any(|scale| !scale.get_normalization().is_portable())
+    {
+        return Ok(best);
+    }
+    let Some(tracks) = combination_tracks(&best, scales)? else {
+        return Ok(best);
+    };
+    let mut score = match score_combination(&best, mode, &tracks) {
+        Ok(score) => score,
+        // An authored strict gamut policy can reject a speculative
+        // sample that is never needed for actual marks.
+        Err(Error::Data(_)) => return Ok(best),
+        Err(error) => return Err(error),
+    };
+    for profile in profiles {
+        crate::operation::check()?;
+        let mut ordinal = 0;
+        let mut candidate = Vec::with_capacity(best.len());
+        for ((scale, &domain), previous) in scales.iter().zip(domains).zip(&best) {
+            if inherits(scale) {
+                let selected = profile.gradient(scale.clone(), mode, ordinal, unlocked, mixed)?;
+                candidate.push(ContinuousColors::selected(domain, &selected)?);
+                ordinal += 1;
+            } else {
+                candidate.push(previous.clone());
+            }
+        }
+        let next = match score_combination(&candidate, mode, &tracks) {
+            Ok(score) => score,
+            Err(Error::Data(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        if next.better_than(score) {
+            best = candidate;
+            score = next;
+        }
+    }
+    Ok(best)
+}
+
+fn combination_tracks(
+    scales: &[ContinuousColors],
+    declarations: &[ContinuousColorScale],
+) -> Result<Option<Vec<Vec<f64>>>> {
+    let mut tracks = Vec::with_capacity(scales.len());
+    for (scale, declaration) in scales.iter().zip(declarations) {
+        let values = if let Some(bins) = scale.guide_bins(|_, _, value| Ok(value))? {
+            // Included edges select every real bin, even if the interval
+            // is narrower than a guide sample or has no f64 interior.
+            bins
+        } else {
+            let (low, high) = scale.domain();
+            let mut values = vec![low, high];
+            for step in 1..8 {
+                let Ok(value) = scale.guide_value(f64::from(step) / 8.0) else {
+                    // A forward mapping can work where an inverse cannot.
+                    return Ok(None);
+                };
+                values.push(value);
+            }
+            values.extend(declaration.get_center());
+            values.sort_by(f64::total_cmp);
+            values.dedup_by(|a, b| a.to_bits() == b.to_bits());
+            values
+        };
+        tracks.push(values);
+    }
+    Ok(Some(tracks))
+}
+
+#[derive(Clone, Copy)]
+struct CombinationScore {
+    interchangeable: usize,
+    repeated_steps: usize,
+    reference_visibility: f64,
+    nearest_step: f64,
+    clipped: usize,
+}
+
+impl CombinationScore {
+    fn better_than(self, other: Self) -> bool {
+        (self.interchangeable, self.repeated_steps)
+            .cmp(&(other.interchangeable, other.repeated_steps))
+            .then_with(|| {
+                other
+                    .reference_visibility
+                    .total_cmp(&self.reference_visibility)
+            })
+            .then_with(|| self.clipped.cmp(&other.clipped))
+            .then_with(|| other.nearest_step.total_cmp(&self.nearest_step))
+            .is_lt()
+    }
+
+    fn sample(&mut self, mode: ColorCombination, tuple: &[Color]) -> Result<Color> {
+        use crate::theme::contrast::{contrast, linear_channel, luminance};
+        let (color, clipped) =
+            mix_component_paints(tuple.len(), mode, tuple.iter().copied().map(Ok))?;
+        self.clipped += usize::from(clipped);
+        // Fixed reference backgrounds make the evaluator stable across point
+        // and field roles. The viewing background need not be either.
+        let rgb = [color.red(), color.green(), color.blue()];
+        let light = luminance(rgb.map(linear_channel));
+        let alpha = color.get_alpha();
+        for reference in [0.0, 1.0] {
+            let linear_mix = alpha.mul_add(light - reference, reference);
+            let encoded_mix = rgb.map(|code| {
+                crate::theme::color_spaces::srgb_decode(
+                    alpha.mul_add(f64::from(code) / 255.0 - reference, reference),
+                )
+            });
+            self.reference_visibility = self
+                .reference_visibility
+                .min(contrast(linear_mix, reference) / 3.0)
+                .min(contrast(luminance(encoded_mix), reference) / 3.0);
+        }
+        Ok(color)
+    }
+
+    fn compare(&mut self, first: Color, second: Color) -> Result<()> {
+        let first = first.components(ColorSpace::Oklab)?;
+        let second = second.components(ColorSpace::Oklab)?;
+        let distance = first
+            .into_iter()
+            .zip(second)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f64>();
+        self.repeated_steps += usize::from(distance == 0.0);
+        self.nearest_step = self.nearest_step.min(distance);
+        Ok(())
+    }
+}
+
+fn score_combination(
+    scales: &[ContinuousColors],
+    mode: ColorCombination,
+    tracks: &[Vec<f64>],
+) -> Result<CombinationScore> {
+    let mut score = CombinationScore {
+        interchangeable: 0,
+        repeated_steps: 0,
+        reference_visibility: 1.0,
+        nearest_step: f64::INFINITY,
+        clipped: 0,
+    };
+    // Evaluate each axis once per candidate. Joint probes reuse these
+    // paints and run the same ordered sRGB8/alpha arithmetic as marks.
+    let paints = scales
+        .iter()
+        .zip(tracks)
+        .map(|(scale, track)| {
+            crate::data::source::collect_source(
+                track.iter().map(|&value| scale.color_rgba(Some(value))),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut tuple = vec![Color::TRANSPARENT; paints.len()];
+    for section in 0..3 {
+        for (selected, track) in tuple.iter_mut().zip(&paints) {
+            *selected = track[section * (track.len() - 1) / 2];
+        }
+        // Each axis varies with the others fixed at low, middle or high.
+        // This includes real bin neighbors and takes no Cartesian product.
+        let mut endpoints = Vec::with_capacity(paints.len());
+        for (axis, track) in paints.iter().enumerate() {
+            crate::operation::check()?;
+            let reference = tuple[axis];
+            let mut previous = None;
+            let endpoint = if section == 0 { track.len() - 1 } else { 0 };
+            for (index, &paint) in track.iter().enumerate() {
+                if index % 4096 == 0 {
+                    crate::operation::check()?;
+                }
+                tuple[axis] = paint;
+                let color = score.sample(mode, &tuple)?;
+                if let Some(previous) = previous {
+                    score.compare(previous, color)?;
+                }
+                if index == endpoint && track.len() > 1 {
+                    endpoints.push([color.red(), color.green(), color.blue()]);
+                }
+                previous = Some(color);
+            }
+            tuple[axis] = reference;
+        }
+        // An identical excursion on two different axes loses the component's
+        // identity. Group the tested anchors without examining all pairs.
+        endpoints.sort_unstable();
+        score.interchangeable += endpoints
+            .windows(2)
+            .filter(|pair| pair[0] == pair[1])
+            .count();
+    }
+    Ok(score)
+}
+
+fn mix_component_paints(
+    arity: usize,
+    mode: ColorCombination,
+    paints: impl IntoIterator<Item = Result<Color>>,
+) -> Result<(Color, bool)> {
+    let mut sums = [0.0; 3];
+    let mut alpha = 1.0;
+    for color in paints {
+        let color = color?;
+        sums[0] += f64::from(color.red()) / 255.0;
+        sums[1] += f64::from(color.green()) / 255.0;
+        sums[2] += f64::from(color.blue()) / 255.0;
+        alpha *= color.get_alpha();
+    }
+    if mode == ColorCombination::SrgbSub {
+        #[expect(clippy::cast_precision_loss, reason = "small component scale count")]
+        let offset = (arity - 1) as f64;
+        for channel in &mut sums {
+            *channel -= offset;
+        }
+    }
+    if alpha == 0.0 {
+        alpha = 0.0;
+    }
+    // Ignore binary64 error at exact encoded endpoints when scoring clipping.
+    let clipped = sums
+        .into_iter()
+        .any(|channel| !(-f64::EPSILON..=1.0 + f64::EPSILON).contains(&channel));
+    let [red, green, blue] = sums.map(|channel| unit_to_u8(channel.clamp(0.0, 1.0)));
+    Ok((
+        Color::rgba(red, green, blue, alpha.clamp(0.0, 1.0))?,
+        clipped,
+    ))
 }
 
 fn sample_lut(
@@ -1153,5 +1878,208 @@ fn sample_lut(
                 gamut,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joint_bounds_read_every_selected_value_once() -> Result<()> {
+        let scalar = ContinuousColorScale::sequential(None, None)?;
+        let scale =
+            ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbAdd)?;
+        let read = |rows: &[[Option<f64>; 2]; 4]| -> Result<_> {
+            let mut visits = [[0; 2]; 4];
+            let bounds = scale.joint_bounds(1..4, |column, row| {
+                visits[row][column] += 1;
+                rows[row][column]
+            })?;
+            assert_eq!(visits, [[0, 0], [1, 1], [1, 1], [1, 1]]);
+            Ok(bounds)
+        };
+        let complete = [
+            [Some(-99.), Some(99.)],
+            [Some(1.), Some(8.)],
+            [Some(2.), Some(6.)],
+            [Some(3.), Some(5.)],
+        ];
+        assert_eq!(read(&complete)?, [(1., 3.), (5., 8.)]);
+        let mut incomplete = complete;
+        incomplete[1][1] = None;
+        incomplete[3][0] = None;
+        assert_eq!(read(&incomplete)?, [(2., 2.), (6., 6.)]);
+
+        let scalar = ContinuousColorScale::sequential(None, None)?
+            .normalization(Normalization::log(10.)?)?;
+        let logarithmic =
+            ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbAdd)?;
+        let result = logarithmic.train_domains(&[&[None, Some(1.)], &[Some(0.), Some(2.)]]);
+        assert!(matches!(result, Err(Error::Data(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn each_component_keeps_its_real_bins_and_direction() -> Result<()> {
+        let theme = crate::Theme::publication();
+        let (start, end) = (0.25_f64, 0.28_f64);
+        for (arity, mode, right_closed) in [
+            (2, ColorCombination::SrgbAdd, false),
+            (3, ColorCombination::SrgbSub, true),
+        ] {
+            let scalar = ContinuousColorScale::binned([0.0, start, end, 1.0], right_closed, None)?;
+            let spec = ComponentColorScale::combine(vec![scalar; arity], mode)?;
+            let resolved = spec.prepare(&vec![(0., 1.); arity], Some(theme.color_scales()))?;
+            let mut tuple = vec![Some(0.5); arity];
+            let mut low_anchors = Vec::new();
+            for axis in 0..arity {
+                let mut sample = |value| {
+                    tuple[axis] = Some(value);
+                    resolved.color(&tuple)
+                };
+                let low = sample(0.)?;
+                let middle = sample(f64::midpoint(start, end))?;
+                let high = sample(1.)?;
+                let lightness =
+                    |color: Color| Ok::<_, Error>(color.components(ColorSpace::Oklab)?[0]);
+                assert!(
+                    lightness(low)? > lightness(middle)? && lightness(middle)? > lightness(high)?
+                );
+                for (edge, before, after) in [(start, low, middle), (end, middle, high)] {
+                    assert_eq!(sample(edge.next_down())?, before);
+                    assert_eq!(sample(edge.next_up())?, after);
+                    assert_eq!(sample(edge)?, if right_closed { before } else { after });
+                }
+                assert!(!low_anchors.contains(&low));
+                low_anchors.push(low);
+                tuple[axis] = Some(0.5);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_contributions_and_table_rgba_are_unchanged() -> Result<()> {
+        use crate::theme::SequentialGradient;
+
+        let domain = ColorDomain::exact(0., 1.)?;
+        let gradient = SequentialGradient::new([
+            ColorStop::new(0.0, OpaqueColor::rgb(0, 0, 0))?,
+            ColorStop::new(1.0, OpaqueColor::rgb(140, 90, 20))?,
+        ])?;
+        let scalar = ContinuousColorScale::sequential(Some(gradient), Some(domain.clone()))?
+            .alpha_range(Some((0., 0.75)))?;
+        let missing = Color::rgba(7, 27, 71, 0.25)?;
+        let add = ComponentColorScale::combine(
+            [scalar.clone(), scalar.clone()],
+            ColorCombination::SrgbAdd,
+        )?
+        .missing(Some(missing));
+        for samples in [[Some(0.), Some(1.)], [Some(1.), Some(0.)]] {
+            assert_eq!(add.at(&samples, None)?, Color::rgba(140, 90, 20, 0.)?);
+        }
+        assert_eq!(
+            add.at(&[Some(1.); 2], None)?,
+            Color::rgba(255, 180, 40, 0.5625)?
+        );
+        assert_eq!(add.at(&[None, Some(1.)], None)?, missing);
+        assert!(add.at(&[None, Some(f64::NAN)], None).is_err());
+        let sub =
+            ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbSub)?;
+        assert_eq!(
+            sub.at(&[Some(1.); 2], None)?,
+            Color::rgba(25, 0, 0, 0.5625)?
+        );
+
+        let theme = crate::Theme::publication();
+        let locked = theme
+            .color_scales()
+            .clone()
+            .sequential(theme.color_scales().get_sequential().clone())?;
+        let first = ContinuousColorScale::sequential(None, Some(domain.clone()))?;
+        let explicit = ContinuousColorScale::sequential(
+            Some(theme.color_scales().get_sequential().clone()),
+            Some(domain.clone()),
+        )?;
+        let inherit_spec =
+            ComponentColorScale::combine([first.clone(), first], ColorCombination::SrgbAdd)?;
+        let explicit_spec =
+            ComponentColorScale::combine([explicit.clone(), explicit], ColorCombination::SrgbAdd)?;
+        for tuple in [
+            [Some(0.), Some(1.)],
+            [Some(1.), Some(0.)],
+            [Some(0.25), Some(0.7)],
+        ] {
+            assert_eq!(
+                inherit_spec.at(&tuple, Some(&locked))?,
+                explicit_spec.at(&tuple, None)?
+            );
+        }
+
+        let entries = [
+            Color::rgb(17, 31, 101),
+            missing,
+            Color::rgb(117, 150, 160),
+            Color::rgb(183, 27, 130),
+        ];
+        let outside = Color::rgb(8, 9, 10);
+        let table = ComponentColorScale::table(ColorLut::new(2, 2, entries)?)?
+            .table_domains([Some(domain.clone()), Some(domain)])?
+            .outside(OutsidePolicy::Color(outside))?
+            .missing(Some(missing));
+        for (idx, (u, v)) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(table.at(&[Some(u), Some(v)], Some(&locked))?, entries[idx]);
+            assert_eq!(table.at_index(idx % 2, idx / 2)?, entries[idx]);
+        }
+        assert_eq!(table.at(&[Some(2.), Some(0.5)], Some(&locked))?, outside);
+        assert_eq!(table.at(&[Some(2.), None], Some(&locked))?, missing);
+        Ok(())
+    }
+
+    #[test]
+    fn inherited_combination_does_not_replay_custom_normalization() -> Result<()> {
+        use std::sync::Mutex;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let norm = Normalization::function(
+            {
+                let calls = Arc::clone(&calls);
+                move |x| {
+                    calls.lock().unwrap().push((true, x.to_bits()));
+                    Ok(x * x)
+                }
+            },
+            {
+                let calls = Arc::clone(&calls);
+                move |y| {
+                    calls.lock().unwrap().push((false, y.to_bits()));
+                    Ok(y.sqrt())
+                }
+            },
+        );
+        let domain = ColorDomain::exact(0., 1.)?;
+        let scalar = ContinuousColorScale::sequential(None, Some(domain))?.normalization(norm)?;
+        let spec = ComponentColorScale::combine(
+            [scalar.clone(), scalar.clone()],
+            ColorCombination::SrgbAdd,
+        )?;
+        let theme = crate::Theme::publication();
+        let owner = theme.color_scales();
+        let values = [Some(0.75), Some(0.25)];
+        calls.lock().unwrap().clear();
+        spec.at(&values, Some(owner))?;
+        let actual = std::mem::take(&mut *calls.lock().unwrap());
+        let resolve = || ContinuousColors::selected((0., 1.), &scalar.resolved_in(owner)?);
+        let baseline = ResolvedComponentScale::Combine {
+            scales: vec![resolve()?, resolve()?],
+            mode: ColorCombination::SrgbAdd,
+            missing: Color::TRANSPARENT,
+        };
+        baseline.color(&values)?;
+        assert_eq!(*calls.lock().unwrap(), actual);
+        Ok(())
     }
 }

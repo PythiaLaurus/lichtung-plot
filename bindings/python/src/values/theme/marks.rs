@@ -16,12 +16,12 @@ use crate::values::elements::{extract_paint, PyPaint, PyStroke};
 theme_record!(PySizedPointTheme, "SizedPointTheme", core::theme::SizedPointTheme, "lichtung_plot.theme", {
     appearance: PyRef<'_, PyPointTheme> => get_appearance (PyPointTheme) [borrow PyPointTheme],
     radius: u32 => get_radius (u32) [scalar],
-});
+} edit batch);
 
 theme_record!(PySupplementalPointTheme, "SupplementalPointTheme", core::theme::SupplementalPointTheme, "lichtung_plot.theme", {
     radius: u32 => get_radius (u32) [scalar],
     fill_alpha: &Bound<'_, PyAny> => get_fill_alpha (f64) [alpha],
-});
+} edit batch);
 
 theme_record!(PyPointRadii, "PointRadii", core::theme::PointRadii, "lichtung_plot.theme", {
     scatter: u32 => get_scatter (u32) [scalar],
@@ -36,7 +36,7 @@ theme_record!(PyPointRadii, "PointRadii", core::theme::PointRadii, "lichtung_plo
     interaction: u32 => get_interaction (u32) [scalar],
     beeswarm: u32 => get_beeswarm (u32) [scalar],
     box_flier: u32 => get_box_flier (u32) [scalar],
-});
+} edit batch);
 
 theme_record!(PyPointRoles, "PointRoles", core::theme::PointRoles, "lichtung_plot.theme", {
     primary: PyRef<'_, PyPointTheme> => get_primary (PyPointTheme) [borrow PyPointTheme],
@@ -81,9 +81,9 @@ theme_record!(PyDataLineRoles, "DataLineRoles", core::theme::DataLineRoles, "lic
 });
 
 theme_record!(PyNeutralPaintRoles, "NeutralPaintRoles", core::theme::NeutralPaintRoles, "lichtung_plot.theme", {
-    path: PyRef<'_, PyOpaqueColor> => get_path (PyOpaqueColor) [value PyOpaqueColor],
-    box_flier: PyRef<'_, PyOpaqueColor> => get_box_flier (PyOpaqueColor) [value PyOpaqueColor],
-});
+    path: &Bound<'_, PyAny> => get_path (PyOpaqueColor) [opaque_color],
+    box_flier: &Bound<'_, PyAny> => get_box_flier (PyOpaqueColor) [opaque_color],
+} edit batch);
 
 theme_record!(PyReferenceStrokeRoles, "ReferenceStrokeRoles", core::theme::ReferenceStrokeRoles, "lichtung_plot.theme", {
     bar_zero: PyRef<'_, PyStrokeTheme> => get_bar_zero (PyStrokeTheme) [borrow PyStrokeTheme],
@@ -122,12 +122,12 @@ theme_record!(PyStrokeRoles, "StrokeRoles", core::theme::StrokeRoles, "lichtung_
 theme_record!(PyCellMarkRoles, "CellMarkRoles", core::theme::CellMarkRoles, "lichtung_plot.theme", {
     fill_alpha: &Bound<'_, PyAny> => get_fill_alpha (f64) [alpha],
     cell_outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_cell_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
-    missing_fill: PyRef<'_, PyColor> => get_missing_fill (PyColor) [value PyColor],
+    missing_fill: &Bound<'_, PyAny> => get_missing_fill (PyColor) [color],
     missing_row_outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_missing_row_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
     missing_key_outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_missing_key_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
     missing_cross: PyRef<'_, PyStrokeTheme> => get_missing_cross (PyStrokeTheme) [borrow PyStrokeTheme],
     missing_cross_inset: PyRef<'_, PyRelativeSpacing> => get_missing_cross_inset (PyRelativeSpacing) [borrow PyRelativeSpacing],
-});
+} edit batch);
 
 theme_record!(PyCategoryMarkGeometry, "CategoryMarkGeometry", core::theme::CategoryMarkGeometry, "lichtung_plot.theme", {
     vertical_body_breadth: PyRef<'_, PyRelativeSpacing> => get_vertical_body_breadth (PyRelativeSpacing) [borrow PyRelativeSpacing],
@@ -155,7 +155,7 @@ theme_record!(PyMarkTheme, "MarkTheme", core::theme::MarkTheme, "lichtung_plot.t
     strokes: PyRef<'_, PyStrokeRoles> => get_strokes (PyStrokeRoles) [borrow PyStrokeRoles],
     cells: PyRef<'_, PyCellMarkRoles> => get_cells (PyCellMarkRoles) [borrow PyCellMarkRoles],
     extents: PyRef<'_, PyMarkExtentTheme> => get_extents (PyMarkExtentTheme) [borrow PyMarkExtentTheme],
-});
+} edit batch);
 
 theme_record!(PySignificanceGeometry, "SignificanceGeometry", core::theme::SignificanceGeometry, "lichtung_plot.theme", {
     bracket_stroke: PyRef<'_, PySolidStrokeTheme> => get_bracket_stroke (PySolidStrokeTheme) [borrow PySolidStrokeTheme],
@@ -297,7 +297,7 @@ theme_record!(PyAnnotationTheme, "AnnotationTheme", core::theme::AnnotationTheme
     point_label_gap: PyRef<'_, PyRelativeSpacing> => get_point_label_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     panel_text_padding: &Bound<'_,PyAny> => get_panel_text_padding (PyInsets) [coerce PyInsets parse_insets],
     waterfall_shelf: PyRef<'_, PyValueShelfSpacing> => get_waterfall_shelf (PyValueShelfSpacing) [borrow PyValueShelfSpacing],
-    planning_backdrop: PyRef<'_, PyOpaqueColor> => get_planning_backdrop (PyOpaqueColor) [value PyOpaqueColor],
+    planning_backdrop: &Bound<'_, PyAny> => get_planning_backdrop (PyOpaqueColor) [opaque_color],
     text_frame: PyRef<'_, PyTextFrameTheme> => get_text_frame (PyTextFrameTheme) [borrow PyTextFrameTheme],
     label_leader: PyRef<'_, PyStroke> => get_label_leader (PyStroke) [borrow PyStroke],
 });

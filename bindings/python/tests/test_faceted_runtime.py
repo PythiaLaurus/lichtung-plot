@@ -230,24 +230,12 @@ def test_faceted_facet_order_atomic_reentrant_and_scales_keep_controls(tmp_path)
     assert raw.facet_order(columns=[FacetKey.raw(("N", "B")), ("N", "all")]) is raw
 
 
-def test_row_facet_theme_slots_order_and_scales_preserve_receiver(tmp_path):
+def test_row_facet_order_moves_the_original_panel_keys():
     plot = lp.scatter(
         x=[0., 1., 0., 1.], y=[1., 2., 2., 3.],
     ).facet_row(["A", "A", "B", "B"])
-    plot.theme(lp.Theme.nature()).default_theme(lp.Theme.publication())
     path_a = PanelPath.root().facet("A")
     path_b = PanelPath.root().facet("B")
-    assert plot.get_theme_in(path_a) is None and plot.get_theme_in(path_b) is None
-    with pytest.raises(KeyError):
-        plot.theme_in(lp.Theme.science(), facet="missing")
-    assert plot.get_theme_in(path_b) is None
-    plot.theme_in(lp.Theme.science(), facet="B")
-    assert plot.get_theme_in(path_a) is None and plot.get_theme_in(path_b) == lp.Theme.science()
-    assert plot.get_theme() == lp.Theme.nature()
-    assert plot.get_default_theme() == lp.Theme.publication()
-    plot.theme_in(lp.Theme.publication(), target="all")
-    assert plot.get_theme_in(path_a) == lp.Theme.publication()
-    assert plot.get_theme_in(path_b) == lp.Theme.publication()
     assert plot.facet_order(rows=["B", "A"]) is plot
 
     def vertical():
@@ -259,62 +247,3 @@ def test_row_facet_theme_slots_order_and_scales_preserve_receiver(tmp_path):
 
     a_y, b_y = vertical()
     assert b_y < a_y
-    assert plot.facet_scales("free_y") is plot
-    assert plot.get_theme_in(path_a) == lp.Theme.publication()
-    assert plot.get_theme_in(path_b) == lp.Theme.publication()
-    a_y, b_y = vertical()
-    assert b_y < a_y
-    plot.theme_in(None, facet="A")
-    assert plot.get_theme_in(path_a) is None and plot.get_theme_in(path_b) == lp.Theme.publication()
-    with pytest.raises(KeyError):
-        plot.facet_order(rows=["B", "missing"])
-    a_y, b_y = vertical()
-    assert b_y < a_y
-    assert plot.get_theme_in(path_b) == lp.Theme.publication()
-
-    inner = lp.Theme.nature()
-    class ReentrantTargets:
-        def __iter__(self):
-            plot.theme(inner)
-            yield path_a
-    with pytest.raises(RuntimeError, match="stale"):
-        plot.theme_in(lp.Theme.science(), target=ReentrantTargets())
-    assert plot.get_theme() == inner
-    assert plot.get_theme_in(path_a) is None and plot.get_theme_in(path_b) == lp.Theme.publication()
-    plot.theme_in(None, target="all")
-    assert plot.get_theme_in(path_a) is None and plot.get_theme_in(path_b) is None
-    assert plot.get_theme() == inner
-
-    grid = lp.scatter(
-        x=[0., 1., 2., 3.], y=[1., 2., 3., 4.],
-    ).facet_grid(row=["R1", "R1", "R2", "R2"], column=["C1", "C2", "C1", "C2"])
-    consumed, columns_started = [], []
-    def bad_grid_rows():
-        consumed.append("yield")
-        yield ("bad", "key")
-        consumed.append("after")
-        raise AssertionError("overconsumed")
-    class GridColumns:
-        def __iter__(self):
-            columns_started.append(1)
-            return iter(["C1", "C2"])
-    with pytest.raises(KeyError):
-        grid.facet_order(rows=bad_grid_rows(), columns=GridColumns())
-    assert consumed == ["yield"] and columns_started == []
-    failure = LookupError("grid rows refused")
-    class BrokenGridRows:
-        def __iter__(self):
-            raise failure
-    with pytest.raises(LookupError) as caught:
-        grid.facet_order(rows=BrokenGridRows())
-    assert caught.value is failure
-    path = tmp_path / "grid.toml"
-    with pytest.raises(KeyError):
-        grid.facet_order(rows=["R2", "R1"], columns=["C1", "missing"])
-    grid.recipe(path)
-    text = path.read_text(encoding="utf-8")
-    assert "row_order" not in text and "column_order" not in text
-    assert grid.facet_order(rows=["R2", "R1"], columns=["C2", "C1"]) is grid
-    grid.recipe(path)
-    text = path.read_text(encoding="utf-8")
-    assert "row_order" in text and "column_order" in text

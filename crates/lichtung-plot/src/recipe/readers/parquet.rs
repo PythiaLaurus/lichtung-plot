@@ -16,7 +16,10 @@ use parquet::arrow::{
 };
 
 use crate::{
-    data::{Date, Duration, RawKey, RawKeyValues, TimeZone, Timestamp},
+    data::{
+        ArrowMeasurement, CfTimeOffset, Date, Duration, RawKey, RawKeyValues, TimeValues, TimeZone,
+        Timestamp,
+    },
     Result,
 };
 
@@ -51,7 +54,7 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
                 | DataType::Float64
         );
         let dtype = match field.data_type() {
-            _ if numeric => super::super::bindings::BindingColumnType::Numeric,
+            _ if numeric => super::super::bindings::BindingColumnType::ExactNumeric,
             DataType::Boolean => super::super::bindings::BindingColumnType::Boolean,
             DataType::Utf8
             | DataType::LargeUtf8
@@ -65,6 +68,18 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
             let metadata = metadata.clone();
             let name = name.clone();
             move || {
+                let schema = metadata.schema();
+                let field = schema.field(index);
+                let measurement = ArrowMeasurement::decode(
+                    schema.metadata().get("Conventions").map(String::as_bytes),
+                    |key| field.metadata().get(key).map(String::as_bytes),
+                )
+                .map_err(|e| e.with_prefix(&format!("Parquet field {name:?}")))?;
+                if !numeric && !matches!(measurement, ArrowMeasurement::Plain) {
+                    return Err(invalid(format!(
+                        "Parquet field {name:?}: measurement requires a numeric field"
+                    )));
+                }
                 let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(
                     data.clone(),
                     metadata.clone(),
@@ -85,8 +100,7 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
                         values.push(raw(column.as_ref(), index)?);
                     }
                 }
-                let values = RawKeyValues::nullable(&name, values)?;
-                Ok(BindingObject::typed_keys(values, dtype))
+                project(&name, dtype, measurement, values)
             }
         });
         fields.push(BindingField::new(
@@ -97,6 +111,36 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
         ));
     }
     Ok(BindingObject::table(rows, fields))
+}
+
+fn project<'a>(
+    name: &str,
+    dtype: super::super::bindings::BindingColumnType,
+    measurement: ArrowMeasurement,
+    values: Vec<Option<RawKey>>,
+) -> Result<BindingObject<'a>> {
+    let unit = match measurement {
+        ArrowMeasurement::Time(reference) => {
+            let offsets = values.into_iter().map(|value| value.map(offset));
+            return TimeValues::from_cf(name, offsets, reference).and_then(BindingObject::instants);
+        }
+        ArrowMeasurement::Measurement(unit) => Some(unit),
+        ArrowMeasurement::Plain => None,
+    };
+    let column = BindingObject::typed_keys(RawKeyValues::nullable(name, values)?, dtype);
+    Ok(match unit {
+        Some(unit) => column.measured_field(name, unit),
+        None => column,
+    })
+}
+
+// The numeric Arrow types accepted above are at most 64 bits wide.
+fn offset(value: RawKey) -> CfTimeOffset {
+    match value {
+        RawKey::Float(x) => CfTimeOffset::Float(x),
+        RawKey::Integer(n) => CfTimeOffset::Integer(n.to_i128().expect("Arrow integer fits i128")),
+        _ => unreachable!("numeric Parquet field"),
+    }
 }
 
 fn parquet_error(error: &parquet::errors::ParquetError) -> crate::Error {
@@ -149,13 +193,15 @@ fn raw(array: &dyn Array, index: usize) -> Result<Option<RawKey>> {
         DataType::Utf8 => RawKey::String(value!(StringArray).to_owned()),
         DataType::LargeUtf8 => RawKey::String(value!(LargeStringArray).to_owned()),
         DataType::Utf8View => RawKey::String(value!(StringViewArray).to_owned()),
-        DataType::Date32 => RawKey::Date(date(i64::from(value!(Date32Array)))?),
+        DataType::Date32 => {
+            RawKey::Date(Date::from_days_since_epoch(i64::from(value!(Date32Array)))?)
+        }
         DataType::Date64 => {
             let millis = value!(Date64Array);
             if millis % 86_400_000 != 0 {
                 return Err(invalid("Date64 is not an exact calendar day"));
             }
-            RawKey::Date(date(millis / 86_400_000)?)
+            RawKey::Date(Date::from_days_since_epoch(millis / 86_400_000)?)
         }
         DataType::Timestamp(unit, zone) => {
             let value = match unit {
@@ -195,20 +241,6 @@ fn raw(array: &dyn Array, index: usize) -> Result<Option<RawKey>> {
     Ok(Some(key))
 }
 
-fn date(days: i64) -> Result<Date> {
-    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).expect("epoch");
-    let days =
-        chrono::TimeDelta::try_days(days).ok_or_else(|| invalid("calendar day out of range"))?;
-    let date = epoch
-        .checked_add_signed(days)
-        .ok_or_else(|| invalid("calendar day out of range"))?;
-    Date::new(
-        date.year(),
-        u8::try_from(date.month()).expect("month"),
-        u8::try_from(date.day()).expect("day"),
-    )
-}
-
 fn multiplier(unit: TimeUnit) -> i128 {
     match unit {
         TimeUnit::Second => 1_000_000_000,
@@ -220,24 +252,18 @@ fn multiplier(unit: TimeUnit) -> i128 {
 
 fn timestamp(value: i64, multiplier: i128, zone: Option<&str>) -> Result<RawKey> {
     let nanos = i128::from(value) * multiplier;
-    let seconds = i64::try_from(nanos.div_euclid(1_000_000_000))
-        .map_err(|_| invalid("timestamp exceeds native range"))?;
-    let remainder = u32::try_from(nanos.rem_euclid(1_000_000_000)).expect("nanosecond");
+    let timestamp = Timestamp::from_unix_ns(nanos)?;
     if let Some(zone) = zone {
         let zone = if let Ok(offset) = zone.parse::<chrono::FixedOffset>() {
-            TimeZone::FixedOffset(offset.local_minus_utc())
+            TimeZone::fixed_offset(offset.local_minus_utc())?
         } else {
-            TimeZone::Iana(zone.to_owned())
+            TimeZone::iana(zone)?
         };
-        let offset = if let TimeZone::FixedOffset(offset) = zone {
-            Some(offset)
-        } else {
-            None
-        };
-        return Timestamp::new(seconds, remainder, Some(zone), offset, None).map(RawKey::Instant);
+        return timestamp.with_zone(Some(zone)).map(RawKey::Instant);
     }
     // Arrow's timezone-free timestamp has no actual UTC interpretation.
-    let time = chrono::DateTime::from_timestamp(seconds, remainder)
+    let remainder = timestamp.nanos();
+    let time = chrono::DateTime::from_timestamp(timestamp.seconds(), remainder)
         .ok_or_else(|| invalid("local timestamp out of range"))?;
     crate::data::LocalTimestamp::new(
         Date::new(

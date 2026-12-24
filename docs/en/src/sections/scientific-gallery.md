@@ -3,29 +3,39 @@
 
 [简体中文](../zh-CN/index.html#gallery-recipes)
 
-Each figure starts with a question, not a list of setters. All values in this
-showcase are synthetic or explicitly supplied illustrations, not research results.
-The examples use the same [gallery theme](examples/lichtung-plot/support/gallery.rs) and
-[output helper](examples/lichtung-plot/support/output.rs); examples needing generated variation
-also use the packaged [synthetic inputs](examples/lichtung-plot/support/synthetic.rs).
+The figures in this gallery illustrate scientific questions and the displays
+that answer them. All values are synthetic or supplied by the caller, not
+research results. Each walkthrough explains what the figure shows, how to read
+its panels and how to replace the inputs; every section links to the complete
+runnable source. The examples share a reusable
+[gallery theme](examples/lichtung-plot/support/gallery.rs) and
+[output helper](examples/lichtung-plot/support/output.rs); examples with
+generated variation also use the
+[synthetic inputs](examples/lichtung-plot/support/synthetic.rs).
 
 <a id="distributions"></a>
 ### Raincloud: look beyond the average
 
 ![Sample distributions, summaries and observations](gallery/distributions/distributions.svg)
 
-Practice can change the center without removing a long tail. A raincloud retains
-all three views of each sample: density, summary and individual observations.
-Here each condition has 80 fixed synthetic observations, with different centers,
-spreads and a small right-skew contribution. No significance test is performed.
+How do three conditions differ beyond their averages? A raincloud shows the
+smoothed density, a summary and every individual observation for each group.
+This synthetic example has 80 fixed observations per condition: Baseline
+(centered near 620 ms), Practice (485 ms) and Transfer (535 ms), with different
+spreads and a right-skewed contribution. The figure is descriptive; no
+significance test is performed.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/13_distributions.rs:distribution-values}}
 ```
 
-Pass samples, not precomputed quartiles, to `RaincloudInput::samples`. The renderer
-owns display summaries; the example makes no inferential claim. Category identity
-already belongs to this input, so it does not require a second hue channel.
+Pass raw samples to `RaincloudInput::samples`, not precomputed quartiles. Each
+condition name is the category label, so no separate hue channel is needed.
+The renderer draws the summaries from the samples; the example makes no
+inferential claim. The three groups share one completion-time axis, making
+their centers, spreads and tails comparable. To show your own groups, replace
+the condition blocks or pass your own category and completion-time arrays to
+`RaincloudInput::samples`.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/13_distributions.rs:distribution-plot}}
@@ -40,18 +50,25 @@ Run `cargo run --locked --offline -p lichtung-plot --example 13_distributions`.
 
 ![An ordered matrix of synthetic expression patterns](gallery/expression-heatmap/expression_heatmap.svg)
 
-An eight-by-eight matrix exposes early induction, transient suppression and later
-recovery without turning each cell into a separate chart. Rows and time labels are
-supplied in their intended order; the renderer does not infer clustering or biology.
-The column spacing is categorical, not proportional to elapsed time.
+How do eight response programs change across eight time points? The log2 fold
+change is shown as one matrix, with response programs as rows and times after
+stimulus (0, 1, 2, 3, 4, 6, 8 and 12 hours) as columns. You can follow early
+induction, transient suppression and later recovery without splitting each
+cell into a separate chart. Row and time labels are supplied in their intended
+order; the renderer does not infer clustering or biology. Columns are spaced
+equally as categories, not in proportion to elapsed time.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/14_expression_heatmap.rs:expression-values}}
 ```
 
-An explicit diverging scale places zero at a neutral color and fixes the complete
-domain to [-2, 2]. That shared reference matters more than decorating every cell
-with a number. Negative and positive branches remain comparable.
+An explicit diverging scale places zero at a neutral color and fixes the
+complete domain to [-2, 2]. Blue marks negative log2 fold change, off-white
+marks zero and red marks positive values, so induction and suppression are
+comparable across the whole grid. Printing a number in every cell is optional.
+To show your own matrix, replace the values and keep the row and column labels
+aligned with their order; adjust the fixed domain if your values extend beyond
+[-2, 2].
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/14_expression_heatmap.rs:expression-plot}}
@@ -66,14 +83,22 @@ Run `cargo run --locked --offline -p lichtung-plot --example 14_expression_heatm
 
 ![Supplied effect estimates and intervals around zero](gallery/effect-intervals/effect_intervals.svg)
 
-The point is not the entire result. Complete intervals show which illustrative
-effects remain close to the no-effect reference and which are more separated.
-Every endpoint below is supplied by the caller; these are not clinical results,
-computed confidence intervals or automatic significance decisions.
+Which brain regions' supplied effects are separated from the no-effect
+reference? Complete intervals show both the point estimate and its uncertainty.
+This example shows seven named, synthetic standardized effects (in a.u.) with
+caller-supplied lower and upper bounds. An interval that lies wholly above or
+below zero is visually separated from the reference line; here Prefrontal,
+Parietal, Temporal and Hippocampus fall on the positive side, while Occipital,
+Insula and Cerebellum cross zero. That reading is descriptive, not a
+significance decision. The estimates are not clinical results, computed
+confidence intervals or output from hypothesis tests.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/15_effect_intervals.rs:effect-plot}}
 ```
+
+Provide an estimate and lower and upper bounds for each named row to adapt the
+figure; the reference line stays at zero unless you configure it.
 
 Run `cargo run --locked --offline -p lichtung-plot --example 15_effect_intervals`.
 [Complete source](examples/lichtung-plot/15_effect_intervals.rs) · [Full-size SVG](gallery/effect-intervals/effect_intervals.svg) ·
@@ -84,17 +109,21 @@ Run `cargo run --locked --offline -p lichtung-plot --example 15_effect_intervals
 
 ![Three response dynamics with supplied envelopes](gallery/time-response/time_response.svg)
 
-These three synthetic curves differ in both amplitude and speed. Their shaded
-envelopes are supplied illustrative bounds, not fitted confidence intervals.
-The lower and upper values retain exactly the same row alignment as each curve.
+How do three response curves differ in speed and amplitude? All three start at
+a relative response of 1.0 at hour 0 and decline over 24 hours. Compound A
+drops fastest and furthest, Compound B has intermediate speed and amplitude,
+and Control changes only slightly. The shaded envelopes are supplied
+illustrative bounds, not fitted confidence intervals. Each curve's lower and
+upper bounds stay aligned with its rows.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/16_time_response.rs:response-values}}
 ```
 
-`hue` separates the three series, while `band` consumes their aligned bounds.
-Markers are disabled because the point of this figure is the complete trajectory
-and its envelope, not independent sampled observations.
+`hue` separates the three treatments into colored series, while `band` draws
+the aligned lower and upper bounds as a shaded envelope. Markers are turned
+off because the figure shows the complete trajectories and their envelopes
+rather than individual observations.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/16_time_response.rs:response-plot}}
@@ -109,24 +138,29 @@ Run `cargo run --locked --offline -p lichtung-plot --example 16_time_response`.
 
 ![A calibration relationship beside its residual distribution](gallery/calibration/calibration.svg)
 
-One panel asks whether signal follows concentration; the other reveals the
-distribution of errors relative to the known generating line. Those residuals
-are not residuals from the displayed descriptive OLS fit. Keeping that distinction
-explicit avoids turning a convenient synthetic example into a misleading analysis.
+How well does a calibration hold? The left panel plots detector signal against
+concentration for 96 synthetic samples with a descriptive fitted line; the
+right panel shows the distribution of their errors relative to the known
+generating line. The errors are deviations from
+`signal = 2 + 3.2 * concentration`, not residuals from the ordinary
+least-squares line drawn on the left. Keeping that distinction explicit avoids
+turning a convenient synthetic example into a misleading analysis.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/17_calibration.rs:calibration-values}}
 ```
 
-The regression is descriptive, with its interval band explicitly disabled.
-The histogram uses density normalization, a KDE and a rug of the original residuals.
+The regression is descriptive and disables its interval band. The histogram
+uses density normalization, 14 bins, an internal kernel density curve and a rug
+of the original generating-model residuals.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/17_calibration.rs:calibration-panels}}
 ```
 
-Both plots inherit one complete Canvas theme. Composition gives them a common
-publication frame without pretending that their different x axes are shared.
+Both panels inherit one complete Canvas theme. Composition gives them a common
+publication frame while leaving their different x axes (concentration versus
+residual) independent, not shared.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/17_calibration.rs:calibration-canvas}}

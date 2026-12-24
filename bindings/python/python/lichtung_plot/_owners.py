@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta
 from decimal import Decimal as _Decimal
+from builtins import slice as _Slice
 from numbers import Integral
 from os import PathLike
 from typing import (
@@ -26,8 +27,8 @@ from . import _native
 from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
-from .coordinates import Axis, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
-from .data import DataRole, DataSelector, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
+from .coordinates import Axis, AxisOptions, UnitTransform, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
+from .data import DataRole, DataSelector, GroupDimension, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
     DrawnElement,
@@ -57,6 +58,7 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
+from .units import Equivalency, Quantity, Unit, UnitTarget
 from .output import Graphics, PublicationDevice, PixelBuffer, PixelFormat, RowOrder, RegionInput, Padding
 from ._publication import _SinglePublication
 from .style import (
@@ -76,15 +78,20 @@ from .style import (
 from ._panel_options import prepare as _prepare_panel_options
 from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
+from .stats import Bandwidth, Kernel, KernelFunction, SampleView, Stat
 from ._native import (
     AxisInterval,
     AxisRef,
     AxisScale,
+    BarSpacing,
+    Baseline,
+    CategoricalColorMap,
     CategoricalColorScale,
     Color,
     ColumnSelector,
     ColumnsSelector,
     ConfidenceInterval,
+    ColorRange,
     ContinuousColorScale,
     Coordinates,
     Element,
@@ -94,21 +101,28 @@ from ._native import (
     BoxSummary,
     RaincloudGeometry,
     DensityProfiles,
+    DisplayInterval,
     HistogramResult,
     DensityResult,
+    EcdfResult,
+    StackplotResult,
     ProbabilityPlotResult,
     FitResult,
     StatResult,
     RenderWithResults,
     InteractionStyle,
+    Position,
     Labels,
     Layer,
+    MarkWidth,
     MinorTicks,
     NumericFormat,
     Output,
     PercentileInterval,
+    QualitativePalette,
     ScaleRef,
     SecondaryAxis,
+    SequentialGradient,
     SignificanceMarkStyle,
     SizeScale,
     StandardDeviation,
@@ -138,17 +152,37 @@ _TargetRefs: TypeAlias = _native.ElementRef | Iterable[_native.ElementRef]
 _FacetLevel: TypeAlias = RawKey | FacetKey
 _FacetAddress: TypeAlias = _FacetLevel | FacetCell | tuple[_FacetLevel] | tuple[_FacetLevel, _FacetLevel]
 _PanelTarget: TypeAlias = Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None
+_ColorInput: TypeAlias = Color | OpaqueColor | str
+_NumericFormatInput: TypeAlias = NumericFormat | str
 _ColorEdit: TypeAlias = ColorChannel | Color | OpaqueColor | str | None
 _AlphaEdit: TypeAlias = Alpha | _native._AlphaEncoding | float | None
-_StrokeEdit: TypeAlias = Stroke | Literal[False] | None
+_StrokeEdit: TypeAlias = Stroke | Paint | Color | OpaqueColor | str | Literal[False] | None
 _PaintEdit: TypeAlias = Paint | Color | OpaqueColor | str | Literal[False] | None
 _PatternEdit: TypeAlias = LinePattern | Literal["solid", "short_dash", "medium_dash", "dashed"] | None
-_ShapeEdit: TypeAlias = PointShape | Literal["circle", "triangle_up"] | None
+_ShapeEdit: TypeAlias = PointShape | Literal[
+    "circle",
+    "square",
+    "diamond",
+    "triangle_up",
+    "triangle_down",
+    "plus",
+    "cross",
+    "asterisk",
+    "hollow_circle",
+    "hollow_square",
+    "hollow_triangle_up",
+    "hollow_diamond",
+] | None
 _WeightValue: TypeAlias = Literal["normal", "semibold", "bold"]
 _SizeEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | None], SizeScale] | None
 _WidthEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | None], WidthScale] | None
 _TransformEdit: TypeAlias = Transform2D | Literal["data", "panel", "figure"] | None
 _ClipEdit: TypeAlias = DataClip | Literal["panel", "visible"] | None
+_ConnectionNamed: TypeAlias = Literal["linear", "hv", "vh", "mid", "smoothstep"]
+_ConnectionInput: TypeAlias = _ConnectionNamed | Sequence[Sequence[float]]
+_ConnectionReadback: TypeAlias = (
+    _ConnectionNamed | tuple[tuple[float, float], ...] | None
+)
 
 
 def _pack_edits(entries: Sequence[tuple[str, object]]) -> dict[str, object]:
@@ -157,7 +191,11 @@ def _pack_edits(entries: Sequence[tuple[str, object]]) -> dict[str, object]:
 def _is_set(value: object) -> bool:
     return value is not _UNSET
 
+AxisValueInput: TypeAlias = float | _date | _native.Date | _datetime | _native.Timestamp | _timedelta | _native.Duration
+
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
     from .plots import Table as _PlotTable
@@ -226,7 +264,11 @@ if TYPE_CHECKING:
     _NativeTemporalColumn: TypeAlias = (
         list[_date]
         | list[_date | None]
-        | tuple[_date | None, ...]
+        | list[_native.Date]
+        | list[_native.Date | None]
+        | list[_date | _native.Date]
+        | list[_date | _native.Date | None]
+        | tuple[_date | _native.Date | None, ...]
         | list[_datetime]
         | list[_datetime | None]
         | tuple[_datetime | None, ...]
@@ -249,7 +291,15 @@ if TYPE_CHECKING:
     _NumericRectangle: TypeAlias = (
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
     )
+    _BarQuantityInput: TypeAlias = (
+        AxisValueInput | _NumericInput | _NumericRectangle | _native.CellValues
+    )
+    _BarBaselineInput: TypeAlias = Baseline | _BarQuantityInput
+    _BarMatrixInput: TypeAlias = _NumericRectangle
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
+    _WaterfallMeasure: TypeAlias = Literal["relative", "absolute", "total"]
+    _MeasureInput: TypeAlias = str | Sequence[_WaterfallMeasure] | _Array | _Series | _SingleColumn | _native.CategoryValues | ColumnSelector
+    _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
     _LabelInput: TypeAlias = (
         _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
         | list[str | Text] | list[str | Text | None] | tuple[str | Text | None, ...]
@@ -275,6 +325,8 @@ if TYPE_CHECKING:
     _IdInput: TypeAlias = (
         list[int] | tuple[int, ...] | _Array | _Series | _SingleColumn
     )
+    _Frequencies: TypeAlias = _IdInput | _native.IntegerValues
+    _SampleWeights: TypeAlias = _NumericColumnInput | _Frequencies
     _K = TypeVar("_K", bound=tuple[str | ColumnSelector, _CategoryInput])
     _AlphaKeys: TypeAlias = list[_K] | tuple[_K, ...]
     _AlphaLinear: TypeAlias = tuple[tuple[float, float], tuple[float, float]]
@@ -288,7 +340,7 @@ if TYPE_CHECKING:
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
     _ScalarValue: TypeAlias = (
-        bool | int | float | str | _Decimal | _date | _time | _datetime | _timedelta
+        bool | int | float | str | _Decimal | _date | _native.Date | _time | _datetime | _timedelta
         | _native.Timestamp | _native.LocalTimestamp | _native.Duration | None
     )
     _CellValue: TypeAlias = _ScalarValue | _native.Cell
@@ -297,7 +349,6 @@ if TYPE_CHECKING:
         ColumnsSelector | _SingleColumn | Sequence[str | int | _np.integer[Any]]
     )
 
-AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
 _LayerKey: TypeAlias = Literal[False] | TextInput | None
@@ -345,7 +396,26 @@ _Endpoints: TypeAlias = (
 )
 _ErrorBar: TypeAlias = (
     StandardDeviation | StandardError | PercentileInterval | ConfidenceInterval
-    | Literal["hidden"]
+    | Literal["hidden"] | Callable[[SampleView], tuple[float, float] | None]
+)
+_BarStatistic: TypeAlias = (
+    Literal["mean", "median", "sum"] | tuple[Literal["quantile"], float]
+    | Callable[[SampleView], float]
+)
+_SummaryInterval: TypeAlias = (
+    DisplayInterval | Literal["none", "sd", "se", "bootstrap"]
+    | Callable[[SampleView], tuple[float, float] | None] | None
+)
+_KernelName: TypeAlias = Literal["gaussian", "epanechnikov", "triangular", "uniform"]
+_KernelInput: TypeAlias = _KernelName | Kernel | KernelFunction
+_BandwidthInput: TypeAlias = Literal["scott", "silverman"] | float | Bandwidth | Callable[[SampleView], float]
+_BinWidthInput: TypeAlias = float | Callable[[SampleView], float]
+_BinEdgesInput: TypeAlias = Sequence[float] | Callable[[SampleView], Sequence[float]]
+_BinRuleReadback: TypeAlias = (
+    Literal["auto", "integers"] | int | float | tuple[float, ...]
+    | tuple[Literal["center", "boundary"], float, float]
+    | Callable[[SampleView], float]
+    | Callable[[SampleView], Sequence[float]]
 )
 _EstimateStatus: TypeAlias = Literal["estimated"] | Literal["not_estimable"]
 _StatusMapping: TypeAlias = (
@@ -353,6 +423,13 @@ _StatusMapping: TypeAlias = (
     | list[tuple[str, _EstimateStatus]]
     | tuple[tuple[str, _EstimateStatus], ...]
 )
+
+
+class _SizeRequest(TypedDict, total=False):
+    width: float
+    height: float
+    max_width: int
+    unit: Literal["in", "cm", "mm", "pt"]
 
 
 class _KeyOption(TypedDict, total=False):
@@ -385,23 +462,31 @@ class _LocalAxes:
         minor: MinorTicks | None = None,
         minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None | object = _UNSET,
-        minor_format: NumericFormat | None | object = _UNSET,
+        format: _NumericFormatInput | None | object = _UNSET,
+        minor_format: _NumericFormatInput | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
+        unit: Unit | str | None | object = _UNSET,
+        target_unit: UnitTarget | Unit | str | None | object = _UNSET,
+        equivalency: Equivalency | None = None,
+        result_unit: Unit | str | None | object = _UNSET,
     ) -> _AxisOwner:
-        """Apply local axis overrides to selected panel(s)."""
+        """Apply local axis overrides to selected panel(s).
+
+        ``format`` and ``minor_format`` accept a ``NumericFormat``, a format
+        specifier ``str`` (parsed via ``NumericFormat.from_specifier(...)``),
+        or ``None`` to clear the override.
+        """
         clear_format = format is None
-        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        fmt_val = None if (format is _UNSET or format is None) else cast(_NumericFormatInput, format)
         clear_minor_format = minor_format is None
         mfmt_val = (
             None
             if (minor_format is _UNSET or minor_format is None)
-            else cast(NumericFormat, minor_format)
+            else cast(_NumericFormatInput, minor_format)
         )
         clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)
         self._owner.axis_in(
             axis,
             facet=facet,
@@ -420,6 +505,10 @@ class _LocalAxes:
             clear_minor_format=clear_minor_format,
             title=title,
             visible=visible,
+            unit=None if unit is _UNSET else cast(Unit | str | None, unit),
+            target_unit=None if target_unit is _UNSET else cast(UnitTarget | Unit | str | None, target_unit),
+            equivalency=equivalency,
+            clear_units=(unit is None, target_unit is None),
             result_unit=ru_val,
             clear_result_unit=clear_result_unit,
         )
@@ -645,6 +734,12 @@ _H = TypeVar("_H", bound=_Handle)
 _Self = TypeVar("_Self", bound="Plot | Canvas | Faceted")
 
 
+def _scale_ref(scale: ScaleChannel | ScaleRef) -> ScaleRef:
+    if isinstance(scale, ScaleChannel):
+        return ScaleRef.at(PanelPath.root(), channel=scale)
+    return scale
+
+
 class Plot(_Handle):
     """Common configuration and output operations of exact plot families."""
     __module__ = "lichtung_plot"
@@ -717,49 +812,53 @@ class Plot(_Handle):
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *, target: _FixedNumericTarget,
+        self: _P, format: _NumericFormatInput | None, *, target: _FixedNumericTarget,
         variable: None = None, owner: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *, target: Literal["matrix_tick"],
+        self: _P, format: _NumericFormatInput | None, *, target: Literal["matrix_tick"],
         variable: RawKey, owner: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["secondary_tick", "secondary_minor_tick"],
         owner: AxisRef, variable: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["floating_tick", "floating_minor_tick"],
         owner: str | AxisRef, variable: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["table_value"],
         owner: RawKey, variable: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
-        self: _P, format: NumericFormat | None, *,
+        self: _P, format: _NumericFormatInput | None, *,
         target: Literal["color_label"],
         owner: ScaleRef, variable: None = None,
     ) -> _P: ...
 
     def numeric_format(
-        self: _P, format: NumericFormat | None, *, target: NumericTarget,
+        self: _P, format: _NumericFormatInput | None, *, target: NumericTarget,
         variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | RawKey | None = None,
     ) -> _P:
-        """Replace one actual numeric presentation policy; None restores its default."""
+        """Replace one actual numeric presentation policy; ``None`` restores its default.
+
+        ``format`` accepts a ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target=target, variable=variable, owner=owner)
         return self
 
@@ -911,6 +1010,20 @@ class Plot(_Handle):
         self._owner.width(width)
         return self
 
+    def height(self: _P, height: int) -> _P:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self: _P) -> _P:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
     def max_width(self: _P, maximum: int) -> _P:
         self._owner.max_width(maximum)
         return self
@@ -928,7 +1041,39 @@ class Plot(_Handle):
         """Return the declared position-training policy, or None for family defaults."""
         return self._owner.get_facet_shrink()
 
-    def secondary_axis(self: _P, axis: SecondaryAxis) -> _P:
+    def secondary_axis(
+        self: _P, axis: SecondaryAxis | AxisSide, *, unit: Unit | str | None = None,
+        equivalency: Equivalency | None = None, independent: AxisOptions | None = None,
+        factor: float | None = None, offset: float | None = None,
+        transform: UnitTransform | None = None, result_unit: Unit | str | None = None,
+        label: TextInput | None = None, visible: bool | None = None,
+    ) -> _P:
+        """Install a standard conversion, an explicit transform, or an independent axis."""
+        if isinstance(axis, SecondaryAxis):
+            if any(v is not None for v in (unit, equivalency, independent, factor, offset,
+                                            transform, result_unit, label, visible)):
+                raise TypeError("a complete SecondaryAxis takes no extra options")
+        else:
+            if sum(v is not None for v in (unit, independent, factor, transform)) != 1:
+                raise TypeError("specify exactly one of unit, independent, factor or transform")
+            if equivalency is not None and unit is None:
+                raise TypeError("equivalency requires a standard unit conversion")
+            if offset is not None and factor is None:
+                raise TypeError("offset requires factor")
+            if result_unit is not None and factor is None and transform is None:
+                raise TypeError("result_unit requires a manual transform")
+            show = True if visible is None else visible
+            if independent is not None:
+                if label is not None or visible is not None:
+                    raise TypeError("set title and visible on the independent AxisOptions")
+                axis = SecondaryAxis.independent(axis, independent)
+            elif unit is not None:
+                axis = SecondaryAxis.converted_unit(axis, unit, equivalency=equivalency, label=label, visible=show)
+            else:
+                if factor is not None:
+                    transform = UnitTransform.affine(factor, 0.0 if offset is None else offset)
+                assert transform is not None
+                axis = SecondaryAxis.converted(axis, transform, result_unit=result_unit, label=label, visible=show)
         self._owner.secondary_axis(axis)
         return self
 
@@ -937,14 +1082,24 @@ class Plot(_Handle):
         axis: AxisRef,
         *,
         panel: PanelPath | None = None,
-    ) -> SecondaryAxis | None:
+    ) -> SecondaryAxis:
         return self._owner.get_secondary_axis(axis, panel)
 
-    def secondary_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
+    def secondary_tick_format(self: _P, axis: AxisRef, format: _NumericFormatInput | None) -> _P:
+        """Set or clear numeric formatting on one secondary axis's major ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="secondary_tick", owner=axis)
         return self
 
-    def secondary_minor_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
+    def secondary_minor_tick_format(self: _P, axis: AxisRef, format: _NumericFormatInput | None) -> _P:
+        """Set or clear numeric formatting on one secondary axis's minor ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="secondary_minor_tick", owner=axis)
         return self
 
@@ -1106,10 +1261,16 @@ class Plot(_Handle):
         frame: Literal["panel", "domain"] | None = None,
         u_count: int = 5,
         v_count: int = 5,
-        color: Color | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         visible: bool = True,
     ) -> _P:
+        """Attach a coordinate grid overlay.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         self._owner.coordinate_grid(coords, name, frame, u_count, v_count, color, width, visible)
         return self
 
@@ -1122,7 +1283,7 @@ class Plot(_Handle):
         grid: str | None = None,
         extent: tuple[float, float] | None = None,
         label: TextInput | None = None,
-        format: NumericFormat | None = None,
+        format: _NumericFormatInput | None = None,
         visible: bool = True,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
@@ -1133,6 +1294,11 @@ class Plot(_Handle):
         tick_side: Literal["positive", "negative"] | None = None,
         label_side: Literal["positive", "negative"] | None = None,
     ) -> _P:
+        """Attach a floating axis.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.floating_axis(
             fixed,
             at,
@@ -1153,13 +1319,23 @@ class Plot(_Handle):
         )
         return self
 
-    def floating_tick_format(self: _P, name: str | AxisRef, format: NumericFormat | None) -> _P:
+    def floating_tick_format(self: _P, name: str | AxisRef, format: _NumericFormatInput | None) -> _P:
+        """Set or clear numeric formatting on a floating axis's major ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="floating_tick", owner=name)
         return self
 
     def floating_minor_tick_format(
-        self: _P, name: str | AxisRef, format: NumericFormat | None,
+        self: _P, name: str | AxisRef, format: _NumericFormatInput | None,
     ) -> _P:
+        """Set or clear numeric formatting on a floating axis's minor ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="floating_minor_tick", owner=name)
         return self
 
@@ -1175,8 +1351,40 @@ class Plot(_Handle):
         self._owner.scale_group(list(members), mode)
         return self
 
-    def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
-        return self._owner.get_scale(reference)
+    def scale_target_unit(
+        self: _P, scale: ScaleChannel | ScaleRef, unit: UnitTarget | Unit | str | None,
+        *, equivalency: Equivalency | None = None,
+    ) -> _P:
+        """Train the addressed numeric scale in this unit. None clears the target."""
+        self._owner.scale_target_unit(_scale_ref(scale), unit, equivalency=equivalency)
+        return self
+
+    def clear_scale_target_unit(self: _P, scale: ScaleChannel | ScaleRef) -> _P:
+        """Restore the source representation without changing physical bounds."""
+        return self.scale_target_unit(scale, None)
+
+    def get_scale_unit(self, scale: ScaleChannel | ScaleRef) -> Unit | None:
+        """Read the source unit of the observations."""
+        return self._owner.get_scale_unit(_scale_ref(scale))
+
+    def get_scale_target_unit(self, scale: ScaleChannel | ScaleRef) -> UnitTarget | None:
+        return self._owner.get_scale_target_unit(_scale_ref(scale))
+
+    def get_effective_scale_unit(self, scale: ScaleChannel | ScaleRef) -> Unit | None:
+        return self._owner.get_effective_scale_unit(_scale_ref(scale))
+
+    def get_scale_equivalency(self, scale: ScaleChannel | ScaleRef) -> Equivalency | None:
+        return self._owner.get_scale_equivalency(_scale_ref(scale))
+
+    def get_scale_physical_domain(
+        self, scale: ScaleChannel | ScaleRef,
+    ) -> tuple[tuple[float, float], Unit | None] | None:
+        """Read exact authored bounds and their captured unit."""
+        return self._owner.get_scale_physical_domain(_scale_ref(scale))
+
+    def get_scale(self, reference: ScaleChannel | ScaleRef) -> tuple[float, float] | None:
+        """Read the trained domain in the effective display unit."""
+        return self._owner.get_scale(_scale_ref(reference))
 
     def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
         return tuple((mode, tuple(members)) for mode, members in self._owner.scale_groups())
@@ -1413,8 +1621,19 @@ class Plot(_Handle):
 
     def add(
         self: _H,
-        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
+        content: Layer | Element | Sequence[Element] | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
         *,
+        stat: Stat | None = None,
+        weights: object | None = None,
+        weight_kind: Literal["case", "frequency"] = "case",
+        sampling_units: object | None = None,
+        compare_key: object | None = None,
+        data: object | None = None,
+        x: object | None = None,
+        y: object | None = None,
+        group: object | None = None,
+        hue: object | None = None,
+        source_rows: object | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: object | None = None,
@@ -1431,9 +1650,25 @@ class Plot(_Handle):
         clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> _H:
-        """Append an authored or native scientific Layer, Element, vector geometry, or frozen DrawnElement."""
+        """Append one layer. Elements supplied together share their data and computation."""
+        def prepare() -> Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement:
+            supplied = (
+                any(v is not None for v in (stat, data, x, y, group, hue, source_rows, weights, sampling_units, compare_key))
+                or weight_kind != "case"
+            )
+            if isinstance(content, Sequence) or (isinstance(content, Element) and supplied):
+                return Layer(
+                    content, stat=stat, data=data, x=x, y=y, group=group,
+                    hue=hue, source_rows=source_rows, weights=weights,
+                    weight_kind=weight_kind, sampling_units=sampling_units,
+                    compare_key=compare_key,
+                )
+            if supplied:
+                raise TypeError("add() data and stat keywords require an Element or a sequence of Elements")
+            return content
+
         self._owner.add_content(
-            lambda: content,
+            prepare,
             facet=facet,
             target=target,
             split=split,
@@ -1559,7 +1794,7 @@ class Plot(_Handle):
 
     def point_shape(
         self: _H,
-        shape: PointShape | Literal["circle", "triangle_up"] | None,
+        shape: _ShapeEdit,
     ) -> _H:
         """Set the primary marker shape (including custom Path2D markers)."""
         self._owner.set_point_shape(shape)
@@ -1576,10 +1811,71 @@ class Plot(_Handle):
         return self
 
 
-class _NumericX(_Handle):
+_BarSelf = TypeVar("_BarSelf", bound="_ScaleBar")
+
+
+class _ScaleBar:
     __slots__ = ()
 
-    def x_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def scale_bar(
+        self: _BarSelf,
+        length: float | Quantity,
+        *,
+        unit: Unit | str | None = None,
+        anchor: Literal["bottom_left", "bottom_right", "top_left", "top_right"] = "bottom_left",
+        axis: Literal["x"] = "x",
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> _BarSelf:
+        """Add a local x distance. Bare lengths capture the fixed target or unique source.
+
+        With x in km, scale_bar(5).x_target_unit("m") keeps a 5 km bar.
+        Use a Quantity or unit= for a length independent of the current target.
+        """
+        cast(Any, self)._owner.scale_bar(
+            length, unit=unit, anchor=anchor, axis=axis, facet=facet, target=target
+        )
+        return self
+
+
+class _NumericX(_Handle, _ScaleBar):
+    __slots__ = ()
+
+    def x_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare x values. None preserves column metadata."""
+        self._owner.x_unit(unit)
+        return self
+
+    def get_x_unit(self) -> Unit | None:
+        return self._owner.get_x_unit()
+
+    def get_x_unit_declaration(self) -> str | None:
+        return self._owner.get_x_unit_declaration()
+
+    def x_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the x display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.x_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_x_equivalency(self) -> Equivalency | None:
+        return self._owner.get_x_equivalency()
+
+    def get_x_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_x_target_unit()
+
+    def get_x_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_x_physical_limits()
+
+    def x_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.x_limits(minimum, maximum)
         return self
 
@@ -1593,7 +1889,12 @@ class _NumericX(_Handle):
         self._owner.x_ticks(ticks)
         return self
 
-    def x_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def x_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on major X ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.x_tick_format(format)
         return self
 
@@ -1620,7 +1921,12 @@ class _NumericX(_Handle):
         self._owner.x_minor_ticks(minor)
         return self
 
-    def x_minor_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def x_minor_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on minor X ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.x_minor_tick_format(format)
         return self
 
@@ -1628,7 +1934,41 @@ class _NumericX(_Handle):
 class _NumericY(_Handle):
     __slots__ = ()
 
-    def y_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def y_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare y values. None preserves column metadata."""
+        self._owner.y_unit(unit)
+        return self
+
+    def get_y_unit(self) -> Unit | None:
+        return self._owner.get_y_unit()
+
+    def get_y_unit_declaration(self) -> str | None:
+        return self._owner.get_y_unit_declaration()
+
+    def y_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the y display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.y_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_y_equivalency(self) -> Equivalency | None:
+        return self._owner.get_y_equivalency()
+
+    def get_y_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_y_target_unit()
+
+    def get_y_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_y_physical_limits()
+
+    def y_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.y_limits(minimum, maximum)
         return self
 
@@ -1642,7 +1982,12 @@ class _NumericY(_Handle):
         self._owner.y_ticks(ticks)
         return self
 
-    def y_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def y_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on major Y ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.y_tick_format(format)
         return self
 
@@ -1669,7 +2014,12 @@ class _NumericY(_Handle):
         self._owner.y_minor_ticks(minor)
         return self
 
-    def y_minor_tick_format(self: _H, format: NumericFormat | None) -> _H:
+    def y_minor_tick_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on minor Y ticks.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.y_minor_tick_format(format)
         return self
 
@@ -1865,36 +2215,54 @@ class _Guides:
     __slots__ = ()
 
     def guide_horizontal(
-        self: _GuideSelf, y: float, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, y: float | Quantity, *, color: _ColorInput | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a horizontal reference line at ``y``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_horizontal(y, color, width, pattern, alpha, range_effect, facet, target)
         return self
 
     def guide_vertical(
-        self: _GuideSelf, x: float, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, x: float | Quantity, *, color: _ColorInput | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a vertical reference line at ``x``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_vertical(x, color, width, pattern, alpha, range_effect, facet, target)
         return self
 
     def guide_segment(
-        self: _GuideSelf, x_start: float, y_start: float, x_end: float, y_end: float,
-        *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
+        *, color: _ColorInput | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a finite reference segment from ``(x_start, y_start)`` to ``(x_end, y_end)``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_segment(
             x_start, y_start, x_end, y_end, color, width, pattern, alpha, range_effect, facet, target
         )
@@ -1902,13 +2270,13 @@ class _Guides:
 
     def guide_line(
         self: _GuideSelf,
-        anchor: tuple[float, float],
-        second: tuple[float, float] | None = None,
+        anchor: tuple[float | Quantity, float | Quantity],
+        second: tuple[float | Quantity, float | Quantity] | None = None,
         *,
         slope: float | None = None,
-        direction: tuple[float, float] | None = None,
+        direction: tuple[float | Quantity, float | Quantity] | None = None,
         space: Literal["data", "projected"] | None = None,
-        color: Color | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -1916,6 +2284,12 @@ class _Guides:
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add an infinite reference line through ``anchor``.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         cast(Any, self)._owner.guide_line(
             anchor, second, slope, direction, space, color, width, pattern,
             alpha, range_effect, facet, target,
@@ -1924,11 +2298,11 @@ class _Guides:
 
     def guide_x_band(
         self: _GuideSelf,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         *,
-        fill: Color | None = None,
-        color: Color | None = None,
+        fill: _ColorInput | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -1936,6 +2310,12 @@ class _Guides:
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a vertical shaded reference band spanning ``[lower, upper]`` on X.
+
+        ``fill`` and ``color`` accept ``Color``, ``OpaqueColor``, ASCII hex
+        ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
         cast(Any, self)._owner.guide_x_band(
             lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
         )
@@ -1943,11 +2323,11 @@ class _Guides:
 
     def guide_y_band(
         self: _GuideSelf,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         *,
-        fill: Color | None = None,
-        color: Color | None = None,
+        fill: _ColorInput | None = None,
+        color: _ColorInput | None = None,
         width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -1955,6 +2335,12 @@ class _Guides:
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _GuideSelf:
+        """Add a horizontal shaded reference band spanning ``[lower, upper]`` on Y.
+
+        ``fill`` and ``color`` accept ``Color``, ``OpaqueColor``, ASCII hex
+        ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
         cast(Any, self)._owner.guide_y_band(
             lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
         )
@@ -2008,6 +2394,19 @@ class _Outline(_Handle):
         return self
 
 
+class _NativeScale(_Handle):
+    __slots__ = ()
+
+    def native_scale(self: _H, enabled: bool) -> _H:
+        """Place groups at measured or temporal positions. Strings stay categorical."""
+        self._owner.native_scale(enabled)
+        return self
+
+    def get_native_scale(self) -> bool:
+        """Return the declared setting, independent of the input column type."""
+        return self._owner.get_native_scale()
+
+
 class _CategoryOrder(_Handle):
     __slots__ = ()
 
@@ -2035,7 +2434,16 @@ class _Markers(_Handle):
 class _CategoricalScale(_Handle):
     __slots__ = ()
 
-    def categorical_color_scale(self: _H, scale: CategoricalColorScale) -> _H:
+    def categorical_color_scale(
+        self: _H,
+        scale: CategoricalColorScale | QualitativePalette | CategoricalColorMap,
+    ) -> _H:
+        """Set the categorical color scale.
+
+        Accepts ``CategoricalColorScale``, ``QualitativePalette`` (wrapped via
+        ``CategoricalColorScale.from_palette(...)``), or ``CategoricalColorMap``
+        (wrapped via ``CategoricalColorScale.from_map(...)``).
+        """
         self._owner.categorical_color_scale(scale)
         return self
 
@@ -2043,11 +2451,52 @@ class _CategoricalScale(_Handle):
 class _ContinuousColor(_Handle):
     __slots__ = ()
 
-    def continuous_color_scale(self: _H, scale: ContinuousColorScale) -> _H:
+    def color_range(
+        self: _H,
+        rule: Literal["auto", "robust", "quantiles"] | ColorRange = "auto",
+        *,
+        quantiles: tuple[float, float] | None = None,
+        lower: float | None = None,
+        upper: float | None = None,
+    ) -> _H:
+        """Set automatic color limits or pin either endpoint in the scale unit.
+
+        Robust limits use the 2nd and 98th percentiles of the active sample.
+        Pass ``"quantiles"`` and a probability pair for other percentiles.
+        """
+        if isinstance(rule, ColorRange):
+            if quantiles is not None or lower is not None or upper is not None:
+                raise ValueError("a complete ColorRange takes no additional bounds")
+            policy = rule
+        else:
+            policy = ColorRange(rule, quantiles=quantiles, lower=lower, upper=upper)
+        self._owner.color_range(policy)
+        return self
+
+    def get_color_range(self) -> ColorRange:
+        """Return the declared rule and fixed endpoints before training."""
+        return self._owner.get_color_range()
+
+    def continuous_color_scale(
+        self: _H,
+        scale: ContinuousColorScale | SequentialGradient,
+    ) -> _H:
+        """Set the continuous color scale.
+
+        Accepts ``ContinuousColorScale`` or ``SequentialGradient`` (wrapped via
+        ``ContinuousColorScale.sequential(gradient=...)``). For a
+        ``DivergingGradient``, construct ``ContinuousColorScale.diverging(center,
+        gradient=...)`` explicitly.
+        """
         self._owner.continuous_color_scale(scale)
         return self
 
-    def color_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def color_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on colorbar tick labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (parsed via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.color_label_format(format)
         return self
 
@@ -2055,11 +2504,22 @@ class _ContinuousColor(_Handle):
         return self._owner.get_color_label()
 
     def color_label(
-        self: _H, text: TextInput, *,
+        self: _H, text: TextInput | None, *,
         style: TextTheme | None = cast(TextTheme | None, _UNSET),
         layout: TextLayout | None = cast(TextLayout | None, _UNSET),
     ) -> _H:
-        self._owner.color_label(text, style, layout, _UNSET)
+        if text is None:
+            from .text import TextLayout as _RuntimeTextLayout, TextVisibility
+
+            if layout is _UNSET:
+                current = self._owner.get_color_label()
+                layout = current.layout if current is not None else None
+            hidden = (layout if layout is not None else _RuntimeTextLayout()).copy_with(
+                visibility=TextVisibility.hidden()
+            )
+            self._owner.color_label(Text(""), style, hidden, _UNSET)
+        else:
+            self._owner.color_label(text, style, layout, _UNSET)
         return self
 
     def clear_color_label_style(self: _H) -> _H:
@@ -2117,6 +2577,71 @@ class _CategoricalY(_Handle):
     ) -> _H:
         self._owner.y_category_labels(every=every, offset=offset, endpoints=endpoints)
         return self
+
+
+class _IntervalSelection(_Handle):
+    __slots__ = ()
+
+    def interval_selection(
+        self: _H, selection: _native.IntervalSelection | None = None, /, *,
+        every: int | None = None, start: int | None = None,
+        slice: _Slice | tuple[int, int, int] | None = None,
+        indices: Sequence[int] | None = None, mask: _BooleanColumnInput | None = None,
+        source_rows: Sequence[int] | None = None,
+        cells: Sequence[GroupKey | RawKey | tuple[RawKey, ...]] | None = None,
+        center: tuple[float, float] | None = None,
+        intersects: tuple[float, float] | None = None,
+        by: Literal["series"] | None = None,
+        domain: Literal["full", "drawn"] = "full",
+    ) -> _H:
+        """Select interval strokes by original slot, ID, cell or input coordinate.
+
+        A true mask entry draws an arm. Only domain="drawn" removes omitted
+        endpoints from automatic limits. Pass None to restore all arms.
+        """
+        rules: list[tuple[str, object]] = [
+            ("selection", selection), ("every", every), ("slice", slice),
+            ("indices", indices), ("mask", mask), ("source_rows", source_rows),
+            ("cells", cells), ("center", center), ("intersects", intersects),
+        ]
+        selected = [(name, arg) for name, arg in rules if arg is not None]
+        if len(selected) > 1:
+            raise TypeError("interval_selection requires one rule at a time")
+        rule, value = selected[0] if selected else ("clear", None)
+        if start is not None and rule != "every":
+            raise TypeError("interval_selection start requires every")
+        if by not in (None, "series") or domain not in ("full", "drawn"):
+            raise ValueError("interval_selection accepts by='series' and domain='full' or 'drawn'")
+        if rule in ("clear", "selection") and (by is not None or domain != "full"):
+            raise TypeError("interval_selection modifiers require an explicit rule")
+
+        def slot(item: object) -> int:
+            if isinstance(item, bool) or not isinstance(item, Integral) or item < 0:
+                raise ValueError(f"interval_selection requires nonnegative integer slots, got {item!r}")
+            return int(item)
+
+        if every is not None:
+            value = slot(every), slot(0 if start is None else start)
+        elif slice is not None:
+            if isinstance(slice, _Slice):
+                first = slot(0 if slice.start is None else slice.start)
+                step = slot(1 if slice.step is None else slice.step)
+                if slice.stop is None:
+                    rule, value = "every", (step, first)
+                else:
+                    value = first, slot(slice.stop), step
+            else:
+                value = tuple(slot(i) for i in slice)
+        elif indices is not None or source_rows is not None:
+            value = tuple(slot(i) for i in (indices if indices is not None else cast(Sequence[int], source_rows)))
+        elif cells is not None:
+            value = tuple(cells)
+        self._owner.interval_selection(rule, value, by == "series", domain == "drawn")
+        return self
+
+    def get_interval_selection(self) -> _native.IntervalSelection | None:
+        """Return the declared rule and any captured mask."""
+        return self._owner.get_interval_selection()
 
 
 class _EstimateStatusMethods(_Handle):
@@ -2217,7 +2742,12 @@ def _apply_alpha(
 class _PointAlpha(_Handle):
     __slots__ = ()
 
-    def point_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def point_alpha_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on point-alpha legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.point_alpha_label_format(format)
         return self
 
@@ -2286,7 +2816,12 @@ class _PointAlpha(_Handle):
 class _LineAlpha(_Handle):
     __slots__ = ()
 
-    def line_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def line_alpha_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on line-alpha legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.line_alpha_label_format(format)
         return self
 
@@ -2355,7 +2890,12 @@ class _LineAlpha(_Handle):
 class _FillAlpha(_Handle):
     __slots__ = ()
 
-    def fill_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+    def fill_alpha_label_format(self: _H, format: _NumericFormatInput | None) -> _H:
+        """Set or clear numeric formatting on fill-alpha legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.fill_alpha_label_format(format)
         return self
 
@@ -2426,8 +2966,8 @@ class _BarPointLayer(_Handle):
 
     def point_layer(
         self: _H, data: _DataSource | None = None, *,
-        category: _CategoryInput, value: _NumericInput,
-        color: Color | None = None, radius: int | None = None,
+        category: _PositionColumn, value: _NumericInput,
+        color: _ColorInput | None = None, radius: int | None = None,
         series: _CategoryInput | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
@@ -2435,6 +2975,12 @@ class _BarPointLayer(_Handle):
         split_row: _ResultKeys | None = None,
         split_column: _ResultKeys | None = None,
     ) -> _H:
+        """Append an independent point overlay layer on this bar plot.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         self._owner.bar_point_layer(
             data, category, value, color, radius, series,
             facet, target, split, split_row, split_column,
@@ -2652,19 +3198,32 @@ class _PairwiseSignificance(_Handle):
 
 
 class Scatter(
-    _NumericX, _NumericY, _Hue, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _ContinuousColor, _PointAlpha, Plot,
 ):
     """Scatter plot with numeric or temporal coordinates."""
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def position(self, position: Position | None) -> Scatter:
+        """Place points and their labels together. None restores default placement."""
+        self._owner.position(position)
+        return self
+
+    def get_position(self) -> Position | None:
+        return self._owner.get_position()
+
     def labels_at(
         self, values: _LabelInput, *, layout: TextLayout | None = None,
-        color: Color | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
+        color: _ColorInput | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
         repel: LabelRepel | None = None,
     ) -> Scatter:
-        """Bind one label per original point. Only strings use the explicit syntax."""
+        """Bind one label per original point. Only strings use the explicit syntax.
+
+        ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
+        ``#RRGGBBAA``, or a namespaced named color (``css:``, ``xkcd:``,
+        ``crayon:``).
+        """
         self._owner.labels_at(values, layout, color, alpha, syntax, repel)
         return self
 
@@ -2689,23 +3248,36 @@ class Scatter(
         self._owner.point_size_label(label)
         return self
 
-    def point_size_label_format(self, format: NumericFormat | None) -> Scatter:
+    def point_size_label_format(self, format: _NumericFormatInput | None) -> Scatter:
+        """Set or clear numeric formatting on point-size legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="point_size_label")
         return self
 
     def point_color(
         self,
-        fixed: Color | None = None,
+        fixed: _ColorInput | None = None,
         *,
         numeric: _NumericColumnInput | None = None,
         categories: _CategoryInput | None = None,
-        colors: Sequence[Color] | None = None,
+        colors: Sequence[_ColorInput] | None = None,
         components: Sequence[_NumericColumnInput] | None = None,
         scale: _native.ComponentColorScale | None = None,
-        unit: str | None = None,
-        units: Sequence[str | None] | None = None,
-        name: str = "Color",
+        unit: Unit | str | None = None,
+        units: Sequence[Unit | str | None] | None = None,
+        name: str = "",
     ) -> Scatter:
+        """Configure point color as a fixed color, literal sequence, or mapped channel.
+
+        ``fixed`` and each element of ``colors`` accept ``Color``,
+        ``OpaqueColor``, ASCII hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced
+        named color (``css:``, ``xkcd:``, ``crayon:``).
+        """
+        if isinstance(colors, (str, bytes)):
+            raise TypeError("point_color colors= expects a sequence of colors, not str or bytes")
         self._owner.point_color(
             fixed=fixed,
             numeric=numeric,
@@ -2720,15 +3292,103 @@ class Scatter(
         return self
 
 
+class _KernelDensity(_Handle):
+    __slots__ = ()
+
+    def kernel(self: _H, kernel: _KernelInput) -> _H:
+        """Select a built-in or custom kernel for the density."""
+        name = kernel.value if isinstance(kernel, Kernel) else kernel
+        self._owner.kernel(name)
+        return self
+
+    def bandwidth(self: _H, bandwidth: _BandwidthInput) -> _H:
+        """Select an automatic rule, absolute width, or sample callback."""
+        self._owner.bandwidth(bandwidth)
+        return self
+
+    def adjust(self: _H, adjust: float) -> _H:
+        """Scale the selected bandwidth by a positive finite factor."""
+        self._owner.adjust(adjust)
+        return self
+
+    def get_kernel(self) -> Kernel | KernelFunction:
+        """Read the configured density kernel without fitting."""
+        return self._owner.get_kernel()
+
+    def get_bandwidth(self) -> Bandwidth:
+        """Read the configured bandwidth policy without fitting."""
+        return self._owner.get_bandwidth()
+
+    def get_adjust(self) -> float:
+        """Read the configured bandwidth adjustment factor without fitting."""
+        return self._owner.get_adjust()
+
+
+class _DistributionSamples(_Handle):
+    __slots__ = ()
+
+    def normalization(
+        self: _H, scope: Literal["within_group", "within_panel", "pooled"] | None = None, *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> _H:
+        """Choose the mass used to normalize probabilities and densities."""
+        self._owner.distribution_normalization(scope, by)
+        return self
+
+    def get_normalization(self) -> Literal["within_group", "within_panel", "pooled"] | tuple[GroupDimension | str, ...]:
+        """Return the denominator rule or the ordered grouping dimensions."""
+        return self._owner.get_distribution_normalization()
+
+    def weights(self: _H, values: _NumericInput | None) -> _H:
+        """Assign nonnegative mass. None restores equal weights."""
+        self._owner.distribution_weights(values)
+        return self
+
+    def get_weights(self) -> _native.NumericValues | None:
+        """Return the bound mass column, including zero weights."""
+        return self._owner.get_distribution_weights()
+
+
+_DensityPosition: TypeAlias = Position | Literal["identity", "stack", "fill"]
+_BinPosition: TypeAlias = _DensityPosition | Literal["dodge"]
+
+
+def _distribution_position(position: _BinPosition | None, *, bins: bool = False) -> Position | None:
+    if isinstance(position, str):
+        if position == "identity":
+            return Position.identity()
+        if position == "stack":
+            return Position.stack()
+        if position == "fill":
+            return Position.fill()
+        if bins:
+            if position == "dodge":
+                return Position.dodge()
+            raise ValueError("histogram position must be identity, dodge, stack or fill")
+        raise ValueError("density position must be identity, stack or fill")
+    return position
+
+
 class Histogram(
-    _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+    _KernelDensity, _DistributionSamples, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> HistogramResult:
-        """Prepare histogram science without fonts, layout, or rendering."""
-        return cast(HistogramResult, self._owner.stat_result(panel=panel, cancel=cancel))
+    def position(self, position: _BinPosition | None) -> Histogram:
+        """Arrange completed bin heights. None restores overlapping bars."""
+        self._owner.position(_distribution_position(position, bins=True))
+        return self
+
+    def get_position(self) -> Position | None:
+        """Return the original position declaration before group layout."""
+        return self._owner.get_position()
+
+    def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> HistogramResult:
+        """Prepare the actual scientific result without rendering."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(HistogramResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
     def get_geometry(self) -> HistogramGeometry | None:
         """Return owned supplied components, if this histogram uses supplied bins."""
@@ -2741,18 +3401,100 @@ class Histogram(
     def bins(self, *, count: int) -> Histogram: ...
 
     @overload
-    def bins(self, *, width: float) -> Histogram: ...
+    def bins(self, *, discrete: bool) -> Histogram: ...
+
+    @overload
+    def bins(self, *, width: float, center: float = ...) -> Histogram: ...
+
+    @overload
+    def bins(self, *, width: Callable[[SampleView], float]) -> Histogram: ...
+
+    @overload
+    def bins(self, *, width: float, boundary: float) -> Histogram: ...
+
+    @overload
+    def bins(self, *, edges: _BinEdgesInput) -> Histogram: ...
 
     def bins(
         self, *, count: int = cast(int, _UNSET),
-        width: float = cast(float, _UNSET),
+        width: _BinWidthInput = cast(_BinWidthInput, _UNSET),
+        edges: _BinEdgesInput = cast(_BinEdgesInput, _UNSET),
+        discrete: bool = False, center: float = cast(float, _UNSET),
+        boundary: float = cast(float, _UNSET),
     ) -> Histogram:
-        self._owner.bins(count, width, _UNSET)
+        """Choose integer bins, count, width with optional alignment, edges, or process-local functions."""
+        self._owner.bins(count, width, edges, discrete, center, boundary, _UNSET)
         return self
 
-    def stat(self, stat: Literal["count", "probability", "density"]) -> Histogram:
+    def get_bins(self) -> _BinRuleReadback:
+        """Return the bin rule or its process-local selector for function rules."""
+        return self._owner.get_histogram_bins()
+
+    def stat(self, stat: Literal["count", "frequency", "probability", "percent", "density"]) -> Histogram:
         self._owner.stat(stat)
         return self
+
+    @overload
+    def bin_space(self, space: Literal["data"]) -> Histogram: ...
+
+    @overload
+    def bin_space(self, space: Literal["log10"], *, reference: float) -> Histogram: ...
+
+    def bin_space(
+        self, space: Literal["data", "log10"], *, reference: float | None = None,
+    ) -> Histogram:
+        """Train edges on x or log10(x/reference), with reference in the sample unit."""
+        self._owner.histogram_bin_space(space, reference)
+        return self
+
+    def get_bin_space(self) -> tuple[Literal["data"], None] | tuple[Literal["log10"], float]:
+        """Return the binning coordinate and its optional reference."""
+        return self._owner.get_histogram_bin_space()
+
+    def bin_measure(self, measure: Literal["data", "transformed"]) -> Histogram:
+        """Choose which width divides probability or mass in rates."""
+        self._owner.histogram_bin_measure(measure)
+        return self
+
+    def get_bin_measure(self) -> Literal["data", "transformed"]:
+        """Return the rate measure, including widths supplied with geometry."""
+        return self._owner.get_histogram_bin_measure()
+
+    def bin_closure(self, closed: Literal["left", "right"]) -> Histogram:
+        """Assign boundary ties to left-closed or right-closed bins."""
+        self._owner.histogram_bin_closure(closed)
+        return self
+
+    def get_bin_closure(self) -> Literal["left", "right"]:
+        """Read the tie rule in the original coordinate."""
+        return self._owner.get_histogram_bin_closure()
+
+    def bin_scope(
+        self, scope: Literal["group", "panel", "plot"] | None = None, *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> Histogram:
+        """Train bin boundaries from the selected population."""
+        self._owner.distribution_scope(scope, by)
+        return self
+
+    def get_bin_scope(self) -> Literal["group", "panel", "plot"] | tuple[GroupDimension | str, ...]:
+        """Return the chosen scope or the ordered grouping dimensions."""
+        return self._owner.get_distribution_scope()
+
+    def get_stat(self) -> Literal["count", "frequency", "probability", "percent", "density"]:
+        """Return the original statistic before accumulation."""
+        return self._owner.get_histogram_stat()
+
+    def cumulative(self, direction: bool | Literal["off", "forward", "reverse"]) -> Histogram:
+        """Include bins from the left (True or 'forward') or right ('reverse')."""
+        if isinstance(direction, bool):
+            direction = "forward" if direction else "off"
+        self._owner.histogram_cumulative(direction)
+        return self
+
+    def get_cumulative(self) -> Literal["off", "forward", "reverse"]:
+        """Return the original-coordinate accumulation direction."""
+        return self._owner.get_histogram_cumulative()
 
     def composite(
         self, composite: Literal["histogram_only", "kde_and_rug"]
@@ -2772,19 +3514,219 @@ class Histogram(
         self._owner.composite_precomputed_kde_from_data(data, x, y)
         return self
 
+    def kde_overlay(
+        self, mode: Literal["match_area", "expected_bin_mass"] | None
+    ) -> Histogram:
+        """Scale the KDE overlay to displayed histogram units. None clears it.
+
+        Result geometry with an overlay is display readback and is rejected as
+        raw density input; rebuild from the bins and kde_raw to apply a rule again.
+        """
+        self._owner.histogram_kde_overlay(mode)
+        return self
+
+    def get_kde_overlay(self) -> Literal["match_area", "expected_bin_mass"] | None:
+        """Return the configured KDE overlay scaling rule."""
+        return self._owner.get_histogram_kde_overlay()
+
+    def element(
+        self, element: Literal["bars", "step", "frequency_polygon"]
+    ) -> Histogram:
+        """Render histogram bins as bars, a step outline, or a frequency polygon."""
+        self._owner.histogram_element(element)
+        return self
+
+    def get_element(self) -> Literal["bars", "step", "frequency_polygon"]:
+        """Return the configured histogram bin rendering element."""
+        return self._owner.get_histogram_element()
+
 
 
 class Density(
-    _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _KernelDensity, _DistributionSamples, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def position(self, position: _DensityPosition | None) -> Density:
+        """Arrange evaluated curves at matching nodes. None restores overlap."""
+        self._owner.position(_distribution_position(position))
+        return self
+
+    def get_position(self) -> Position | None:
+        """Return the declared curve placement."""
+        return self._owner.get_position()
+
     def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> DensityResult:
         """Prepare the actual scientific result without rendering."""
         key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
         return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
+
+    def grid(self, points: _DirectNumericColumn | _native.EvaluationGrid | None) -> Density:
+        """Evaluate at the supplied points. None restores automatic placement."""
+        self._owner.density_grid(points)
+        return self
+
+    def grid_scope(
+        self, scope: Literal["group", "panel", "plot"] | None = None, *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> Density:
+        """Share evaluation points among groups with matching keys, retaining each fit."""
+        self._owner.distribution_scope(scope, by)
+        return self
+
+    def get_grid_scope(self) -> Literal["group", "panel", "plot"] | tuple[GroupDimension | str, ...]:
+        """Return the chosen scope or the ordered grouping dimensions."""
+        return self._owner.get_distribution_scope()
+
+    def get_grid(self) -> _native.EvaluationGrid | None:
+        """Return the original explicit grid, if any."""
+        return self._owner.get_density_grid()
+
+    def support(self, bounds: tuple[float, float] | None) -> Density:
+        """Evaluate on an interval in source units. None restores the natural support."""
+        self._owner.density_support(bounds)
+        return self
+
+    def get_support(self) -> tuple[float, float] | None:
+        return self._owner.get_density_support()
+
+    def boundary(self, boundary: Literal["truncate", "reflect"]) -> Density:
+        """Restrict evaluations or reflect kernels about physical boundaries."""
+        self._owner.density_boundary(boundary)
+        return self
+
+    def get_boundary(self) -> Literal["truncate", "reflect"]:
+        return self._owner.get_density_boundary()
+
+    def support_norm(self, norm: Literal["whole_density", "within_support"]) -> Density:
+        """Normalize by total mass or by mass inside the evaluation interval."""
+        self._owner.density_support_norm(norm)
+        return self
+
+    def get_support_norm(self) -> Literal["whole_density", "within_support"]:
+        return self._owner.get_density_support_norm()
+
+    def cumulative(self, enabled: bool = True) -> Density:
+        """Draw cumulative probability, retaining the density in the result."""
+        self._owner.density_cumulative(enabled)
+        return self
+
+    def get_cumulative(self) -> bool:
+        return self._owner.get_density_cumulative()
+
+
+class Ecdf(
+    _DistributionSamples, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> EcdfResult:
+        """Prepare the actual empirical jumps without rendering."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(EcdfResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
+
+    def complementary(self, enabled: bool = True) -> Ecdf:
+        """Use the strict complementary `X > x` tail instead of `X <= x`."""
+        self._owner.ecdf_complementary(enabled)
+        return self
+
+    def tail(self, tail: Literal["at_or_below", "above", "at_or_above"]) -> Ecdf:
+        """Select the endpoint-inclusive or strict empirical tail direction."""
+        self._owner.ecdf_tail(tail)
+        return self
+
+    def stat(self, stat: Literal["proportion", "count", "percent"]) -> Ecdf:
+        """Select the vertical cumulative statistic."""
+        self._owner.ecdf_stat(stat)
+        return self
+
+    def get_tail(self) -> Literal["at_or_below", "above", "at_or_above"]:
+        return self._owner.get_ecdf_tail()
+
+    def get_complementary(self) -> bool:
+        return self._owner.get_ecdf_complementary()
+
+    def get_stat(self) -> Literal["proportion", "count", "percent"]:
+        return self._owner.get_ecdf_stat()
+
+
+class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _CategoricalScale, Plot):
+    """Stack supplied contributions without extrapolating independent series."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> StackplotResult:
+        """Return supported intervals, one-sided values and their source observations."""
+        return cast(StackplotResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def alignment(self, value: Literal["exact", "interpolate", "union_support"]) -> Stackplot:
+        self._owner.stack_alignment(value)
+        return self
+
+    def get_alignment(self) -> Literal["exact", "interpolate", "union_support"]:
+        return self._owner.get_stack_alignment()
+
+    def normalization(self, value: Literal["none", "total", "sign"]) -> Stackplot:
+        self._owner.stack_normalization(value)
+        return self
+
+    def get_normalization(self) -> Literal["none", "total", "sign"]:
+        return self._owner.get_stack_normalization()
+
+    def baseline(self, value: Literal["zero", "sym", "wiggle", "weighted_wiggle"]) -> Stackplot:
+        self._owner.stack_baseline(value)
+        return self
+
+    def get_baseline(self) -> Literal["zero", "sym", "wiggle", "weighted_wiggle"]:
+        return self._owner.get_stack_baseline()
+
+
+class Stem(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet, _SeriesKey,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _ZeroLine, _PointAlpha, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Stem:
+        """Set a constant or per-point baseline on the value axis."""
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Stem:
+        """Restore the default zero baseline."""
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        """Read the authored baseline declaration without preparing the plot."""
+        return self._owner.get_baseline()
+
+    def head(self, head: Literal["circle", "none"]) -> Stem:
+        """Select the stem endpoint head marker (`'circle'` or `'none'`)."""
+        self._owner.stem_head(head)
+        return self
+
+    def get_head(self) -> Literal["circle", "none"]:
+        """Read the authored stem head policy without preparing the plot."""
+        return self._owner.get_stem_head()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Stem:
+        """Select stem orientation (`'vertical'` or `'horizontal'`)."""
+        self._owner.stem_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored stem orientation without preparing the plot."""
+        return self._owner.get_stem_orientation()
 
 
 class Qq(
@@ -2804,8 +3746,8 @@ class Qq(
 
 
 class PointInterval(
-    _StatResult,
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
+    _IntervalSelection, _StatResult,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _CategoryOrder, _ZeroLine, _EstimateDetails, _EstimateStatusMethods,
     _PointAlpha, _LineAlpha, Plot,
 ):
@@ -2848,14 +3790,26 @@ class Line(
         self._owner.line_width_label(label)
         return self
 
-    def line_width_label_format(self, format: NumericFormat | None) -> Line:
+    def connection(self, connection: _ConnectionInput) -> Line:
+        self._owner.connection(connection)
+        return self
+
+    def get_connection(self) -> _ConnectionReadback:
+        return self._owner.get_connection()
+
+    def line_width_label_format(self, format: _NumericFormatInput | None) -> Line:
+        """Set or clear numeric formatting on line-width legend labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.numeric_format(format, target="line_width_label")
         return self
 
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels: _CategoryInput | None = None, color: Color | None = None,
+        labels: _CategoryInput | None = None, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: None = None, label_text_layout: TextLayout | None = None,
         facet: _FacetAddress | None = None,
@@ -2867,7 +3821,7 @@ class Line(
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels: _CategoryInput | None = None, color: Color | None = None,
+        labels: _CategoryInput | None = None, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput,
         legend_label_style: TextTheme | None = ...,
@@ -2882,10 +3836,10 @@ class Line(
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels_at: _LabelInput, color: Color | None = None,
+        labels_at: _LabelInput, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: None = None, label_text_layout: TextLayout | None = None,
-        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_layout: TextLayout | None = None, label_color: _ColorInput | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
         label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
@@ -2897,13 +3851,13 @@ class Line(
     @overload
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels_at: _LabelInput, color: Color | None = None,
+        labels_at: _LabelInput, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput,
         legend_label_style: TextTheme | None = ...,
         legend_label_layout: TextLayout | None = ...,
         label_text_layout: TextLayout | None = None,
-        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_layout: TextLayout | None = None, label_color: _ColorInput | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
         label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
@@ -2914,14 +3868,14 @@ class Line(
 
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-        labels: _CategoryInput | None = None, color: Color | None = None,
+        labels: _CategoryInput | None = None, color: _ColorInput | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput | None = None,
         legend_label_style: TextTheme | None = cast(TextTheme | None, _UNSET),
         legend_label_layout: TextLayout | None = cast(TextLayout | None, _UNSET),
         label_text_layout: TextLayout | None = None,
         labels_at: _LabelInput | None = None,
-        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_layout: TextLayout | None = None, label_color: _ColorInput | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
         label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
@@ -2930,6 +3884,12 @@ class Line(
         split_row: _ResultKeys | None = None,
         split_column: _ResultKeys | None = None,
     ) -> Line:
+        """Append an independent point overlay layer on this line plot.
+
+        ``color`` and ``label_color`` accept ``Color``, ``OpaqueColor``, ASCII
+        hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+        ``xkcd:``, ``crayon:``).
+        """
         self._owner.line_point_layer(
             data, x, y, labels, color, radius, alpha, legend_label,
             legend_label_style, legend_label_layout, label_text_layout, _UNSET,
@@ -2937,6 +3897,63 @@ class Line(
             facet, target, split, split_row, split_column,
         )
         return self
+
+
+class Step(
+    _NumericX, _NumericY, _CategoricalX, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _Outline, _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def where(self, where: Literal["pre", "post", "mid"]) -> Step:
+        self._owner.step_where(where)
+        return self
+
+    def get_where(self) -> Literal["pre", "post", "mid"]:
+        return self._owner.get_step_where()
+
+
+class Stairs(
+    _NumericX, _NumericY, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Stairs:
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Stairs:
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        return self._owner.get_baseline()
+
+    def fill(self, enabled: bool = True) -> Stairs:
+        self._owner.stairs_fill(enabled)
+        return self
+
+    def get_fill(self) -> bool:
+        return self._owner.get_stairs_fill()
+
+    def close_chord(self, enabled: bool = True) -> Stairs:
+        self._owner.stairs_close_chord(enabled)
+        return self
+
+    def get_close_chord(self) -> bool:
+        return self._owner.get_stairs_close_chord()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Stairs:
+        self._owner.stairs_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        return self._owner.get_stairs_orientation()
 
 
 class Trajectory(
@@ -2958,9 +3975,16 @@ class LinePath(
         self._owner.style(style)
         return self
 
+    def connection(self, connection: _ConnectionInput) -> LinePath:
+        self._owner.connection(connection)
+        return self
+
+    def get_connection(self) -> _ConnectionReadback:
+        return self._owner.get_connection()
+
 
 class Interaction(
-    _StatResult,
+    _IntervalSelection, _StatResult,
     _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
@@ -2977,7 +4001,7 @@ class Interaction(
 
 
 class Coefficient(
-    _StatResult,
+    _IntervalSelection, _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _EstimateDetails, _EstimateStatusMethods, _SignificanceStyle, _AttachedSignificance,
     _PointAlpha, _LineAlpha, Plot,
@@ -2993,13 +4017,18 @@ class Coefficient(
         self._owner.estimate_labels(visible)
         return self
 
-    def estimate_label_format(self, format: NumericFormat | None) -> Coefficient:
+    def estimate_label_format(self, format: _NumericFormatInput | None) -> Coefficient:
+        """Set or clear numeric formatting on estimate detail labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.estimate_label_format(format)
         return self
 
 
 class Forest(
-    _StatResult,
+    _IntervalSelection, _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _EstimateDetails, _EstimateStatusMethods, _PointAlpha, _LineAlpha, Plot,
 ):
@@ -3008,7 +4037,7 @@ class Forest(
 
 
 class Dumbbell(
-    _NumericX, _CategoricalY, _Group, _Facet, _Guides, _Annotations, _Outline,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Group, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3040,7 +4069,12 @@ class Heatmap(
         self._owner.annotations(visible)
         return self
 
-    def cell_value_format(self, format: NumericFormat | None) -> Heatmap:
+    def cell_value_format(self, format: _NumericFormatInput | None) -> Heatmap:
+        """Set or clear numeric formatting on heatmap cell annotations.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.cell_value_format(format)
         return self
 
@@ -3059,6 +4093,41 @@ class Heatmap(
     def y_labels(self, labels: _CategoryInput) -> Heatmap:
         self._owner.y_labels(labels)
         return self
+
+    def display_mask(self, values: _BooleanInput | _native.CellValues | None) -> Heatmap:
+        """Hide true cells from rendering and automatic color limits. None reveals them."""
+        self._owner.display_mask(values)
+        return self
+
+    def get_display_mask_table(self) -> _native.CellValues | None:
+        """Read the keyed table in its original auxiliary order, if supplied."""
+        return self._owner.get_display_mask_table()
+
+    def get_annotation_values_table(self) -> _native.CellValues | None:
+        """Read the keyed table in its original auxiliary order, if supplied."""
+        return self._owner.get_annotation_values_table()
+
+    def get_display_mask(self) -> _native.BooleanValues | None:
+        """Read the original Boolean mask in input order."""
+        return self._owner.get_display_mask()
+
+    def annotation_values(
+        self,
+        values: _NativeNumericColumn | _NativeCategoryColumn | _NumericRectangle
+        | Sequence[Sequence[str | Text | None]] | _Series | _SingleColumn
+        | Sequence[str | Text | None] | _native.NumericValues | _native.CategoryValues
+        | _native.TextValues | _native.CellValues | None,
+    ) -> Heatmap:
+        """Set independent numbers or literal text. None restores fill labels.
+
+        Use annotations(True) to show labels. Cell formatting applies to numbers.
+        """
+        self._owner.annotation_values(values)
+        return self
+
+    def get_annotation_values(self) -> _native.NumericValues | _native.TextValues | None:
+        """Read the captured annotation column before display masking."""
+        return self._owner.get_annotation_values()
 
     def highlight_cells(self, values: _BooleanInput) -> Heatmap:
         self._owner.highlight_cells(values)
@@ -3091,32 +4160,283 @@ class Heatmap(
         return self
 
 
+def _set_bar_spacing(
+    owner: _native._PlotOwner,
+    spacing: Literal["comfort", "compact"] | BarSpacing | None,
+    *,
+    gap: _BarQuantityInput,
+    data: _BarQuantityInput,
+    duration: _BarQuantityInput,
+    px: _BarQuantityInput,
+) -> None:
+    if spacing is not None:
+        if any(value is not _UNSET for value in (gap, data, duration, px)):
+            raise TypeError("spacing accepts either a rule or one gap declaration")
+        if isinstance(spacing, BarSpacing):
+            owner.spacing_value("native", spacing)
+        else:
+            owner.spacing(spacing)
+        return
+    choices = [("fraction", gap), ("data", data), ("duration", duration), ("px", px)]
+    present = [(unit, value) for unit, value in choices if value is not _UNSET]
+    if len(present) != 1:
+        raise TypeError("spacing requires one of gap, data, duration or px")
+    unit, value = present[0]
+    owner.spacing_value(unit, value)
+
+
+class _WeightedSamples(_Handle):
+    __slots__ = ()
+
+    @overload
+    def weights(
+        self: _H, values: _NumericColumnInput | None, *, kind: Literal["case"] = "case",
+    ) -> _H: ...
+
+    @overload
+    def weights(
+        self: _H, values: _Frequencies, *, kind: Literal["frequency"],
+    ) -> _H: ...
+
+    def weights(
+        self: _H, values: _SampleWeights | None, *, kind: Literal["case", "frequency"] = "case",
+    ) -> _H:
+        """Bind relative mass or integer repetition counts. Pass None to clear."""
+        self._owner.sample_weights(values, kind)
+        return self
+
+    def get_weights(self) -> _native.NumericValues | _native.IntegerValues | None:
+        return self._owner.get_sample_weights()
+
+    def get_weight_kind(self) -> Literal["case", "frequency"] | None:
+        weights = self.get_weights()
+        if weights is None:
+            return None
+        return "frequency" if isinstance(weights, _native.IntegerValues) else "case"
+
+
+class SummaryLine(
+    _WeightedSamples, _NumericX, _NumericY, _CategoricalX, _Hue, _Group, _Facet, _SeriesKey,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _Markers, _PointAlpha, _LineAlpha,
+    _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None,
+        cancel: CancelToken | None = None,
+    ) -> StatResult:
+        """Compute the actual grouped summary result without rendering."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(StatResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
+
+    def statistic(self, statistic: _BarStatistic) -> SummaryLine:
+        """Select the per-position summary statistic."""
+        self._owner.statistic(statistic)
+        return self
+
+    def get_statistic(self) -> _BarStatistic:
+        return cast(_BarStatistic, self._owner.get_statistic())
+
+    def interval(self, interval: _SummaryInterval) -> SummaryLine:
+        """Select a single- or multi-level interval policy, or None to hide bands."""
+        self._owner.summary_interval(interval)
+        return self
+
+    def get_interval(self) -> DisplayInterval | None:
+        return self._owner.get_summary_interval()
+
+    def missing(self, policy: Literal["error", "omit_null"]) -> SummaryLine:
+        """Select whether rows with null numeric inputs error or are omitted."""
+        if policy == "omit_null":
+            self._owner.summary_omit_null(True)
+        elif policy == "error":
+            self._owner.summary_omit_null(False)
+        else:
+            raise ValueError("missing must be 'error' or 'omit_null'")
+        return self
+
+    def get_omit_null(self) -> bool:
+        return self._owner.get_summary_omit_null()
+
+    def output_unit(self, unit: str | Unit | None) -> SummaryLine:
+        """Declare or clear a custom estimator's output unit."""
+        self._owner.summary_output_unit(unit)
+        return self
+
+    def get_output_unit(self) -> Unit | None:
+        return self._owner.get_summary_output_unit()
+
+    def sampling_units(self, units: _CategoryInput | None) -> SummaryLine:
+        """Bind or clear independent sampling-unit keys for clustered bootstrap."""
+        self._owner.summary_sampling_units(units)
+        return self
+
+    def get_sampling_units(self) -> _native.CategoryValues | None:
+        return self._owner.get_summary_sampling_units()
+
+
+_NO_BAR_QUANTITY = cast("_BarQuantityInput", _UNSET)
+_NO_BAR_VALUE = cast("_NumericInput", _UNSET)
+_NO_SERIES_KEYS = cast("_PositionColumn", _UNSET)
+_NO_BAR_MATRIX = cast("_BarMatrixInput", _UNSET)
+_NO_BAR_BASELINE = cast("_BarBaselineInput | None", _UNSET)
+
+
+class _SeriesPlacement(_Handle):
+    __slots__ = ()
+
+    def position(self, position: Position | Literal["identity", "dodge"] | None) -> Self:
+        """Position series at their common anchor or in adjacent slots."""
+        if isinstance(position, str):
+            if position == "identity":
+                position = Position.identity()
+            elif position == "dodge":
+                position = Position.dodge()
+            else:
+                raise ValueError("position must be identity or dodge")
+        self._owner.position(position)
+        return self
+
+    def get_position(self) -> Position | None:
+        """Return the declared placement, or None for the family default."""
+        return self._owner.get_position()
+
+
+class _BarExtent(_Handle):
+    __slots__ = ()
+
+    def bar_width(
+        self,
+        width: MarkWidth | None = None,
+        *,
+        slot: _BarQuantityInput = _NO_BAR_QUANTITY,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> Self:
+        if width is not None:
+            if any(value is not _UNSET for value in (slot, data, duration, px)):
+                raise TypeError("bar_width accepts either a MarkWidth or one unit keyword")
+            self._owner.bar_width("native", width)
+            return self
+        choices = [
+            ("slot", slot),
+            ("data", data),
+            ("duration", duration),
+            ("px", px),
+        ]
+        present = [(unit, value) for unit, value in choices if value is not _UNSET]
+        if len(present) != 1:
+            raise TypeError("bar_width requires exactly one of slot, data, duration or px")
+        unit, value = present[0]
+        self._owner.bar_width(unit, value)
+        return self
+
+    def get_bar_width(self) -> MarkWidth | None:
+        return self._owner.get_bar_width()
+
+    def clear_bar_width(self) -> Self:
+        self._owner.clear_bar_width()
+        return self
+
+    def baseline(self, baseline: _BarBaselineInput) -> Self:
+        self._owner.baseline(baseline)
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        return self._owner.get_baseline()
+
+    def clear_baseline(self) -> Self:
+        self._owner.clear_baseline()
+        return self
+
+    def bar_align(self, align: Literal["center", "start", "end"]) -> Self:
+        self._owner.bar_align(align)
+        return self
+
+    def get_bar_align(self) -> Literal["center", "start", "end"]:
+        return cast(Literal["center", "start", "end"], self._owner.get_bar_align())
+
+    def get_spacing(self) -> BarSpacing:
+        return self._owner.get_spacing()
+
+
 class Bar(
-    _StatResult,
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _SeriesPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def spacing(self, spacing: Literal["comfort", "compact"]) -> Bar:
-        self._owner.spacing(spacing)
+    def spacing(
+        self,
+        spacing: Literal["comfort", "compact"] | BarSpacing | None = None,
+        *,
+        gap: _BarQuantityInput = _NO_BAR_QUANTITY,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> Bar:
+        _set_bar_spacing(self._owner, spacing, gap=gap, data=data, duration=duration, px=px)
         return self
+
+    def error_bar(self, policy: _ErrorBar) -> Bar:
+        """Set the error policy for observed samples."""
+        self._owner.error_bar(policy)
+        return self
+
+    def get_error_bar(self) -> _ErrorBar | None:
+        """Read the current policy without computing any estimates."""
+        return cast(_ErrorBar | None, self._owner.get_error_bar())
+
+    def statistic(self, statistic: _BarStatistic) -> Bar:
+        self._owner.statistic(statistic)
+        return self
+
+    def get_statistic(self) -> _BarStatistic | None:
+        return cast(_BarStatistic | None, self._owner.get_statistic())
 
 
 class HorizontalBar(
-    _StatResult,
-    _NumericX, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
+    _SeriesPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def spacing(self, spacing: Literal["comfort", "compact"]) -> HorizontalBar:
-        self._owner.spacing(spacing)
+    def spacing(
+        self,
+        spacing: Literal["comfort", "compact"] | BarSpacing | None = None,
+        *,
+        gap: _BarQuantityInput = _NO_BAR_QUANTITY,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> HorizontalBar:
+        _set_bar_spacing(self._owner, spacing, gap=gap, data=data, duration=duration, px=px)
         return self
+
+    def error_bar(self, policy: _ErrorBar) -> HorizontalBar:
+        """Set the error policy for observed samples."""
+        self._owner.error_bar(policy)
+        return self
+
+    def get_error_bar(self) -> _ErrorBar | None:
+        """Read the current policy without computing any estimates."""
+        return cast(_ErrorBar | None, self._owner.get_error_bar())
+
+    def statistic(self, statistic: _BarStatistic) -> HorizontalBar:
+        self._owner.statistic(statistic)
+        return self
+
+    def get_statistic(self) -> _BarStatistic | None:
+        return cast(_BarStatistic | None, self._owner.get_statistic())
 
     def color_by_sign(self) -> HorizontalBar:
         self._owner.color_by_sign()
@@ -3124,8 +4444,8 @@ class HorizontalBar(
 
 
 class StackedBar(
-    _StatResult,
-    _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
+    _BarExtent, _StatResult,
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _FillAlpha, _PairwiseSignificance, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3133,8 +4453,8 @@ class StackedBar(
 
 
 class StackedHorizontalBar(
-    _StatResult,
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
+    _BarExtent, _StatResult,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _ZeroLine, _FillAlpha, _PairwiseSignificance, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3142,7 +4462,7 @@ class StackedHorizontalBar(
 
 
 class Boxplot(
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -3155,7 +4475,7 @@ class Boxplot(
 
 
 class Violin(
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _SeriesPlacement, _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -3166,9 +4486,131 @@ class Violin(
         """Prepare the actual scientific result without rendering."""
         return cast(DensityProfiles, self._owner.stat_result(panel=panel, cancel=cancel))
 
+    def side(
+        self,
+        side: Literal["both", "left", "right", "split"] = "both",
+        *,
+        sides: Mapping[str, Literal["left", "right"]] | None = None,
+        spine: Literal["slot_edge", "center"] | None = None,
+    ) -> Violin:
+        """Select mirrored, single-sided, or split violin geometry."""
+        self._owner.violin_side(side, sides=dict(sides) if sides is not None else None, spine=spine)
+        return self
+
+    def get_side(self) -> str | dict[str, object]:
+        return self._owner.get_violin_side()
+
+    def inner(
+        self,
+        inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    ) -> Violin:
+        """Select the inner mark drawn inside each violin body."""
+        self._owner.violin_inner(inner)
+        return self
+
+    def get_inner(self) -> Literal["auto", "box", "quartiles", "points", "stick", "none"]:
+        return self._owner.get_violin_inner()
+
+    def normalization(
+        self,
+        normalization: Literal["width", "area", "count"] = "width",
+    ) -> Violin:
+        """Select how profile widths are scaled across the comparison set."""
+        self._owner.violin_normalization(normalization)
+        return self
+
+    def get_normalization(self) -> Literal["width", "area", "count"]:
+        return self._owner.get_violin_normalization()
+
+    def profile_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Violin:
+        """Select the comparison scope for area and count normalization."""
+        self._owner.violin_profile_scope(scope, by)
+        return self
+
+    def get_profile_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...]:
+        return self._owner.get_violin_profile_scope()
+
+    def grid_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Violin:
+        """Select the KDE evaluation grid scope for sampled violins."""
+        self._owner.violin_grid_scope(scope, by)
+        return self
+
+    def get_grid_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...]:
+        return self._owner.get_violin_grid_scope()
+
+    def gap(self, gap: float) -> Violin:
+        """Set the fractional subslot gap in [0, 1)."""
+        self._owner.violin_gap(gap)
+        return self
+
+    def get_gap(self) -> float:
+        return self._owner.get_violin_gap()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Violin:
+        """Select vertical or horizontal violin orientation."""
+        self._owner.violin_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        return self._owner.get_violin_orientation()
+
+    def series_order(self, order: Sequence[str] | None) -> Violin:
+        """Set an explicit full series order for slot allocation and split alternation."""
+        self._owner.violin_series_order(list(order) if order is not None else None)
+        return self
+
+    def get_series_order(self) -> tuple[str, ...] | None:
+        return self._owner.get_violin_series_order()
+
+    def show_means(self, enabled: bool = True) -> Violin:
+        """Toggle independent mean cues per violin."""
+        self._owner.violin_show_means(enabled)
+        return self
+
+    def get_show_means(self) -> bool:
+        return self._owner.get_violin_show_means()
+
+    def show_extrema(self, enabled: bool = True) -> Violin:
+        """Toggle independent extrema cues per violin."""
+        self._owner.violin_show_extrema(enabled)
+        return self
+
+    def get_show_extrema(self) -> bool:
+        return self._owner.get_violin_show_extrema()
+
+    def show_medians(self, enabled: bool = True) -> Violin:
+        """Toggle independent median cues per violin."""
+        self._owner.violin_show_medians(enabled)
+        return self
+
+    def get_show_medians(self) -> bool:
+        return self._owner.get_violin_show_medians()
+
+    def quantiles(self, probabilities: Sequence[float]) -> Violin:
+        """Set arbitrary quantile probabilities in [0, 1] to draw across each violin profile."""
+        self._owner.violin_quantiles(list(probabilities))
+        return self
+
+    def get_quantiles(self) -> tuple[float, ...]:
+        return self._owner.get_violin_quantiles()
+
+    def get_profiles(self) -> DensityProfiles | None:
+        """Return caller-supplied DensityProfiles when constructed from curves."""
+        return self._owner.violin_get_profiles()
+
 
 class Raincloud(
-    _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -3230,7 +4672,7 @@ class _RegionalDensity(_PanelThemes):
 
 
 class Marginal(
-    _RegionalDensity,
+    _KernelDensity, _RegionalDensity,
     _NumericX, _NumericY, _Hue, _Group, _Guides, _Annotations, _Outline,
     _CategoricalScale, _PointAlpha, _FillAlpha, Plot,
 ):
@@ -3282,7 +4724,7 @@ def _matrix_request(
     return _draw_request(cast(_Draw, draw), options)
 
 
-class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
+class Matrix(_KernelDensity, _RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
@@ -3328,8 +4770,42 @@ class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _Point
         self._owner.corner(enabled)
         return self
 
-    def matrix_tick_format(self, variable: RawKey, format: NumericFormat | None) -> Matrix:
-        """Set or clear numeric ticks of both axes for the original variable key."""
+    def matrix_unit(self, variable: RawKey, unit: Unit | str | None) -> Matrix:
+        """Declare a source by original key. None retains any column metadata."""
+        self._owner.matrix_unit(variable, unit)
+        return self
+
+    def get_matrix_unit(self, variable: RawKey) -> Unit | None:
+        return self._owner.get_matrix_unit(variable)
+
+    def get_matrix_unit_declaration(self, variable: RawKey) -> str | None:
+        unit = self.get_matrix_unit(variable)
+        return None if unit is None else unit.expression
+
+    def matrix_target_unit(
+        self, variable: RawKey, unit: UnitTarget | Unit | str | None, *,
+        equivalency: Equivalency | None = None,
+    ) -> Matrix:
+        """Set both display directions of one variable. None clears its target.
+
+        The physical relation applies only to this key. A nonlinear change
+        keeps the shared diagonal bandwidth in its original coordinates.
+        """
+        self._owner.matrix_target_unit(variable, unit, equivalency=equivalency)
+        return self
+
+    def get_matrix_target_unit(self, variable: RawKey) -> UnitTarget | None:
+        return self._owner.get_matrix_target_unit(variable)
+
+    def get_matrix_equivalency(self, variable: RawKey) -> Equivalency | None:
+        return self._owner.get_matrix_equivalency(variable)
+
+    def matrix_tick_format(self, variable: RawKey, format: _NumericFormatInput | None) -> Matrix:
+        """Set or clear numeric ticks of both axes for the original variable key.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         return self.numeric_format(format, target="matrix_tick", variable=variable)
 
     def matrix_row_text_layout(self, layout: TextLayout) -> Matrix:
@@ -3342,7 +4818,7 @@ class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _Point
 
 
 class Beeswarm(
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
+    _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _ContinuousColor, _ZeroLine, _PointAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3351,10 +4827,42 @@ class Beeswarm(
 
 class Waterfall(
     _StatResult,
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
+    _SeriesRole, _CategoricalScale, _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def base(self, value: float | _NumericInput) -> Waterfall:
+        """Set a uniform scalar baseline or bind a per-row baseline column (staged mode)."""
+        self._owner.waterfall_base(value)
+        return self
+
+    def connectors(self, visible: bool = True) -> Waterfall:
+        """Show or hide connector lines between consecutive stages of each series."""
+        self._owner.connectors(visible)
+        return self
+
+    def terminal_total(self, visible: bool = True) -> Waterfall:
+        """Show or hide extra terminal total annotations and reference lines."""
+        self._owner.terminal_total(visible)
+        return self
+
+    def direction_cues(self, visible: bool = True) -> Waterfall:
+        """Show or hide explicit direction cues on waterfall bars."""
+        self._owner.direction_cues(visible)
+        return self
+
+    def get_connectors(self) -> bool:
+        """Whether connector lines are shown."""
+        return self._owner.get_connectors()
+
+    def get_terminal_total(self) -> bool:
+        """Whether extra terminal total annotations and reference lines are shown."""
+        return self._owner.get_terminal_total()
+
+    def get_direction_cues(self) -> bool:
+        """Whether explicit direction cues are shown."""
+        return self._owner.get_direction_cues()
 
     @overload
     def total_labels(self, base: _native.WaterfallLabels) -> Waterfall: ...
@@ -3368,7 +4876,12 @@ class Waterfall(
         self._owner.total_labels(base, terminal, _UNSET)
         return self
 
-    def total_format(self, format: NumericFormat | None) -> Waterfall:
+    def total_format(self, format: _NumericFormatInput | None) -> Waterfall:
+        """Set or clear numeric formatting on waterfall total labels.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         self._owner.total_format(format)
         return self
 
@@ -3378,7 +4891,7 @@ class Waterfall(
 
 
 class Drawing(
-    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
+    _StatResult, _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
     _CategoricalScale, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
@@ -3515,14 +5028,20 @@ class Table(Plot):
 
     def get_column_style(self, column: SupportsIndex) -> _native.CellStyle | None:
         return self._owner.get_column_style(column)
+
     def align_columns(
         self,
         path: PanelPath | str | tuple[int, int],
         *,
         axis: AxisRef | Literal["x"] = "x",
-        positions: Sequence[AxisValueInput],
+        positions: Sequence[AxisValueInput | Quantity],
     ) -> Table:
-        """Anchor body columns to the primary horizontal scientific axis."""
+        """Anchor columns to a panel's primary X axis.
+
+        Use a Quantity for every physical position, or supply bare numbers
+        and set column_position_reference. Without a physical reference,
+        numbers use the panel's current coordinates.
+        """
         self._owner.align_columns(path, axis, positions)
         return self
 
@@ -3532,8 +5051,20 @@ class Table(Plot):
         """Return the authored panel path, axis and exact column positions."""
         return self._owner.get_column_alignment()
 
-    def column_position_unit(self, unit: str) -> Table:
-        """Declare the literal unit of numeric column alignment positions."""
+    def column_position_reference(self, unit: Unit | str) -> Table:
+        """Interpret bare numeric positions in this unit across target changes."""
+        self._owner.column_position_reference(unit)
+        return self
+
+    def get_column_position_references(self) -> tuple[Unit, ...] | None:
+        """Return each original physical unit in body column order, if declared."""
+        return self._owner.get_column_position_references()
+
+    def column_position_unit(self, unit: Unit | str) -> Table:
+        """Declare the literal unit of numeric column alignment positions.
+
+        Accepts a ``Unit`` (uses its expression string) or a literal unit ``str``.
+        """
         self._owner.column_position_unit(unit)
         return self
 
@@ -3541,8 +5072,12 @@ class Table(Plot):
         """Return the literal unit supplied for numeric column positions."""
         return self._owner.get_column_position_unit()
 
-    def table_value_format(self, column_key: RawKey, format: NumericFormat | None) -> Table:
-        """Set or clear the numeric presentation policy of one original column."""
+    def table_value_format(self, column_key: RawKey, format: _NumericFormatInput | None) -> Table:
+        """Set or clear the numeric presentation policy of one original column.
+
+        ``format`` accepts ``NumericFormat``, a format specifier ``str``
+        (via ``NumericFormat.from_specifier(...)``), or ``None``.
+        """
         return self.numeric_format(format, target="table_value", owner=column_key)
 
 
@@ -3638,6 +5173,10 @@ def scatter(
 @overload
 def histogram(
     *, geometry: HistogramGeometry,
+    position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
 ) -> Histogram: ...
 
@@ -3645,6 +5184,16 @@ def histogram(
 @overload
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
+    position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    bin_scope: Literal["group", "panel", "plot"] = "panel",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
+    weights: _NumericInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
 ) -> Histogram: ...
 
 
@@ -3652,11 +5201,16 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *,
     bin_lower: _NumericInput, bin_upper: _NumericInput, bin_height: _NumericInput,
-    bin_stat: Literal["count", "probability", "density"],
+    decade_widths: _NumericInput = ...,
+    bin_stat: Literal["count", "frequency", "probability", "percent", "density"],
     kde_x: _NumericInput = ..., kde_y: _NumericInput = ...,
     rug_x: _NumericInput = ..., rug_baseline: _NumericInput = ..., rug_top: _NumericInput = ...,
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
+    position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
 ) -> Histogram: ...
 
@@ -3668,8 +5222,9 @@ def histogram(
     bin_lower: _NumericInput = cast("_NumericInput", _UNSET),
     bin_upper: _NumericInput = cast("_NumericInput", _UNSET),
     bin_height: _NumericInput = cast("_NumericInput", _UNSET),
-    bin_stat: Literal["count", "probability", "density"] = cast(
-        'Literal["count", "probability", "density"]', _UNSET
+    decade_widths: _NumericInput = cast("_NumericInput", _UNSET),
+    bin_stat: Literal["count", "frequency", "probability", "percent", "density"] = cast(
+        'Literal["count", "frequency", "probability", "percent", "density"]', _UNSET
     ),
     kde_x: _NumericInput = cast("_NumericInput", _UNSET),
     kde_y: _NumericInput = cast("_NumericInput", _UNSET),
@@ -3678,25 +5233,173 @@ def histogram(
     rug_top: _NumericInput = cast("_NumericInput", _UNSET),
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
+    position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
+    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    bin_scope: Literal["group", "panel", "plot"] = "panel",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
+    weights: _NumericInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Histogram:
-    return Histogram._from_owner(_native._PlotOwner.histogram(
+    plot = Histogram._from_owner(_native._PlotOwner.histogram(
         data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
-        bin_height=bin_height, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
+        bin_height=bin_height, decade_widths=decade_widths, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
         rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
         rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
         value_label=value_label, density_label=density_label, unset=_UNSET,
     ))
+    if hue is not None:
+        plot.hue(hue)
+    if group is not None:
+        plot.group(group)
+    if weights is not None:
+        plot.weights(weights)
+    plot.bin_scope(bin_scope).normalization(normalization)
+    if kde_overlay is not None:
+        plot.kde_overlay(kde_overlay)
+    plot.position(position).element(element)
+    return plot.cumulative(cumulative).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 def density(
     data: _DataSource | None = None, *, value: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    grid: _DirectNumericColumn | _native.EvaluationGrid | None = None,
+    grid_scope: Literal["group", "panel", "plot"] = "group",
+    position: _DensityPosition | None = None,
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
+    weights: _NumericInput | None = None,
+    kernel: _KernelInput = "gaussian",
+    bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    support: tuple[float, float] | None = None,
+    boundary: Literal["truncate", "reflect"] = "truncate",
+    support_norm: Literal["whole_density", "within_support"] = "whole_density",
+    cumulative: bool = False,
 ) -> Density:
-    return Density._from_owner(_native._PlotOwner.density(
+    plot = Density._from_owner(_native._PlotOwner.density(
         data, value=value, hue=hue, group=group,
     ))
+    if weights is not None:
+        plot.weights(weights)
+    if grid is not None:
+        plot.grid(grid)
+    plot.grid_scope(grid_scope)
+    plot.normalization(normalization)
+    plot.kernel(kernel)
+    plot.bandwidth(bandwidth)
+    plot.adjust(adjust)
+    if support is not None:
+        plot.support(support)
+    plot.boundary(boundary)
+    plot.support_norm(support_norm)
+    plot.cumulative(cumulative)
+    plot.position(position)
+    return plot
+
+
+def density_curve(
+    data: _DataSource | None = None, *, x: _NumericInput, density: _NumericInput,
+    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    position: _DensityPosition | None = None,
+) -> Density:
+    plot = Density._from_owner(_native._PlotOwner.density_curve(
+        data, x=x, density=density, hue=hue, group=group,
+    ))
+    plot.position(position)
+    return plot
+
+
+def ecdf(
+    data: _DataSource | None = None, *, samples: _NumericInput,
+    weights: _NumericInput | None = None,
+    complementary: bool = cast(bool, _UNSET),
+    tail: Literal["at_or_below", "above", "at_or_above"] | None = None,
+    stat: Literal["proportion", "count", "percent"] = "proportion",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Ecdf:
+    if complementary is not _UNSET and tail is not None:
+        raise ValueError("complementary and tail are mutually exclusive tail declarations")
+    plot = Ecdf._from_owner(
+        _native._PlotOwner.ecdf(data, samples=samples, hue=hue, group=group)
+    )
+    if weights is not None:
+        plot.weights(weights)
+    if tail is not None:
+        plot.tail(tail)
+    if complementary is not _UNSET:
+        plot.complementary(complementary)
+    plot.stat(stat).normalization(normalization)
+    return plot
+
+
+@overload
+def stackplot(
+    data: _DataSource | None = None, *, x: _NumericInput, value: _NumericColumnInput, series: _CategoryInput,
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot: ...
+
+
+@overload
+def stackplot(
+    *, series: Iterable[tuple[RawKey, _NumericInput, _NumericColumnInput] | tuple[RawKey, _DataSource, _NumericInput, _NumericColumnInput]],
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot: ...
+
+
+@overload
+def stackplot(
+    data: _DataSource | None = None, *, x: _NumericInput, series_keys: Iterable[RawKey], thickness: _NumericRectangle,
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot: ...
+
+
+def stackplot(
+    data: _DataSource | None = None, *, x: _NumericInput | None = None, value: _NumericColumnInput | None = None,
+    series: object = None, series_keys: Iterable[RawKey] | None = None, thickness: _NumericRectangle | None = None,
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot:
+    """Stack a long table, independent series, or a [series, x] thickness matrix."""
+    owner = _native._PlotOwner.stackplot(
+        data, x=x, value=value, series=series, series_keys=series_keys, thickness=thickness,
+    )
+    return Stackplot._from_owner(owner).alignment(alignment).normalization(normalization).baseline(baseline)
+
+
+def stem(
+    data: _DataSource | None = None,
+    *,
+    position: _PositionColumn,
+    value: _NumericInput,
+    baseline: _BarBaselineInput | None = None,
+    head: Literal["circle", "none"] = "circle",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Stem:
+    """Construct a two-dimensional stem (lollipop) plot."""
+    plot = Stem._from_owner(
+        _native._PlotOwner.stem(data, position=position, value=value, hue=hue, group=group)
+    )
+    if baseline is not None:
+        plot.baseline(baseline)
+    plot.head(head).orientation(orientation)
+    return plot
 
 
 def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:
@@ -3704,12 +5407,13 @@ def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:
 
 
 def point_interval(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
+    native_scale: bool = False,
 ) -> PointInterval:
     return PointInterval._from_owner(_native._PlotOwner.point_interval(
         data, category=category, estimate=estimate, lower=lower, upper=upper,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
@@ -3750,6 +5454,98 @@ def line(
         data, x=x, y=y, hue=hue, group=group, by_row_position=by_row_position,
         numeric_only=numeric_only, unset=_UNSET,
     ))
+
+
+def step(
+    data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
+    y: _NumericInput, where: Literal["pre", "post", "mid"] = "post",
+    group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+) -> Step:
+    return Step._from_owner(_native._PlotOwner.step(
+        data, x=x, y=y, where=where, group=group, hue=hue,
+    ))
+
+
+def stairs(
+    data: _DataSource | None = None, *,
+    edges: _NumericInput | _CategoryInput = _NO_BAR_VALUE,
+    values: _NumericInput,
+    baseline: _BarBaselineInput | None = None,
+    fill: bool = False,
+    close_chord: bool = False,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    indexed: bool = False,
+) -> Stairs:
+    return Stairs._from_owner(_native._PlotOwner.stairs(
+        data, edges=edges, values=values, baseline=baseline,
+        fill=fill, close_chord=close_chord, orientation=orientation,
+        indexed=indexed, unset=_UNSET,
+    ))
+
+
+@overload
+def summary_line(
+    data: _DataSource | None = None, *,
+    x: _NumericInput | _CategoryInput, value: _NumericInput,
+    statistic: _BarStatistic = "mean",
+    interval: _SummaryInterval = None,
+    group: _CategoryInput | None = None,
+    hue: _CategoryInput | None = None,
+    units: _CategoryInput | None = None,
+    weights: _NumericColumnInput | None = None,
+    weight_kind: Literal["case"] = "case",
+    missing: Literal["error", "omit_null"] = "error",
+    output_unit: str | Unit | None = None,
+) -> SummaryLine: ...
+
+
+@overload
+def summary_line(
+    data: _DataSource | None = None, *,
+    x: _NumericInput | _CategoryInput, value: _NumericInput,
+    statistic: _BarStatistic = "mean",
+    interval: _SummaryInterval = None,
+    group: _CategoryInput | None = None,
+    hue: _CategoryInput | None = None,
+    units: _CategoryInput | None = None,
+    weights: _Frequencies,
+    weight_kind: Literal["frequency"],
+    missing: Literal["error", "omit_null"] = "error",
+    output_unit: str | Unit | None = None,
+) -> SummaryLine: ...
+
+
+def summary_line(
+    data: _DataSource | None = None, *,
+    x: _NumericInput | _CategoryInput, value: _NumericInput,
+    statistic: _BarStatistic = "mean",
+    interval: _SummaryInterval = None,
+    group: _CategoryInput | None = None,
+    hue: _CategoryInput | None = None,
+    units: _CategoryInput | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] = "case",
+    missing: Literal["error", "omit_null"] = "error",
+    output_unit: str | Unit | None = None,
+) -> SummaryLine:
+    plot = SummaryLine._from_owner(
+        _native._PlotOwner.summary_line(data, x=x, value=value, hue=hue, group=group)
+    )
+    if statistic != "mean":
+        plot.statistic(statistic)
+    if interval is not None and interval != "none":
+        plot.interval(interval)
+    if units is not None:
+        plot.sampling_units(units)
+    if weights is not None:
+        plot._owner.sample_weights(weights, weight_kind)
+    elif weight_kind != "case":
+        raise ValueError("weight_kind requires weights")
+    if missing != "error":
+        plot.missing(missing)
+    if output_unit is not None:
+        plot.output_unit(output_unit)
+    return plot
 
 
 def trajectory(
@@ -3818,16 +5614,23 @@ def forest(
 
 
 def dumbbell(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     left: _NumericInput, right: _NumericInput,
-    left_label: str, left_color: Color, right_label: str, right_color: Color,
+    left_label: str, left_color: _ColorInput, right_label: str, right_color: _ColorInput,
     group: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Dumbbell:
+    """Create a horizontal dumbbell comparison plot.
+
+    ``left_color`` and ``right_color`` accept ``Color``, ``OpaqueColor``, ASCII
+    hex ``#RRGGBB`` / ``#RRGGBBAA``, or a namespaced named color (``css:``,
+    ``xkcd:``, ``crayon:``).
+    """
     return Dumbbell._from_owner(_native._PlotOwner.dumbbell(
         data, category=category, left=left, right=right,
         left_label=left_label, left_color=left_color,
         right_label=right_label, right_color=right_color, group=group,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
@@ -3855,106 +5658,418 @@ def heatmap(
     ))
 
 
+def _construct_bar(
+    plot_type: type[Bar | HorizontalBar],
+    horizontal: bool,
+    data: _DataSource | None,
+    *,
+    category: _PositionColumn | None,
+    categories: _PositionColumn | None,
+    samples: object,
+    estimate: object,
+    height: object,
+    start: object,
+    end: object,
+    lower: object,
+    upper: object,
+    minus: object,
+    plus: object,
+    interval: object,
+    error_bar: object,
+    statistic: object,
+    weights: _SampleWeights | None,
+    weight_kind: Literal["case", "frequency"],
+    series: _CategoryInput | None,
+    series_keys: _PositionColumn | None,
+    heights: _BarMatrixInput | None,
+    estimates: _BarMatrixInput | None,
+    baseline: _BarBaselineInput | None,
+    native_scale: bool,
+) -> Bar | HorizontalBar:
+    def reject_supplied(names: Sequence[str], values: Sequence[object], mode: str) -> None:
+        for name, value in zip(names, values):
+            if value is not _UNSET:
+                raise TypeError(f"{mode} does not accept {name}")
+
+    def reject_sample_only(mode: str) -> None:
+        if error_bar is not _UNSET:
+            raise TypeError("error_bar is sample-only; endpoints and matrices retain their values")
+        if statistic is not _UNSET:
+            raise TypeError("statistic is sample-only; endpoints and matrices retain their values")
+        if weights is not None or weight_kind != "case":
+            raise TypeError(f"weights are sample-only; {mode} does not accept them")
+
+    matrix = heights is not _UNSET or estimates is not _UNSET
+    if matrix:
+        if horizontal:
+            raise TypeError("matrix bar input is only supported by bar")
+        if heights is not _UNSET and estimates is not _UNSET:
+            raise TypeError("heights and estimates are mutually exclusive")
+        if category is not None:
+            raise TypeError("matrix bar requires categories=, not category=")
+        reject_supplied(
+            ("samples", "estimate", "height", "start", "end", "lower", "upper",
+             "minus", "plus", "interval"),
+            (samples, estimate, height, start, end, lower, upper, minus, plus, interval),
+            "matrix bar",
+        )
+        reject_sample_only("matrix bar")
+        if series is not None:
+            raise TypeError("matrix bar accepts series_keys, not series")
+        if categories is None or series_keys is _UNSET or series_keys is None:
+            raise TypeError("matrix bar requires categories and series_keys")
+        values = cast(
+            "_BarMatrixInput",
+            heights if heights is not _UNSET else estimates,
+        )
+        owner = _native._PlotOwner.bar_matrix(
+            data, categories=categories, series_keys=series_keys,
+            values=values, estimates=estimates is not _UNSET, unset=_UNSET,
+        )
+        plot = plot_type._from_owner(owner)
+        if baseline is not _UNSET and baseline is not None:
+            plot.baseline(baseline)
+        return plot.native_scale(native_scale)
+
+    if series_keys is not _UNSET:
+        raise TypeError("series_keys is only accepted with matrix heights= or estimates=")
+    if category is not None and categories is not None:
+        raise TypeError("supply either category or categories, not both")
+    if categories is not None:
+        raise TypeError("long-form bars require category=, not categories=")
+    if category is None:
+        raise TypeError("category is required")
+
+    has_spans = start is not _UNSET or end is not _UNSET
+    if has_spans and (start is _UNSET or end is _UNSET):
+        raise TypeError("start and end must be supplied together")
+    modes = sum([
+        samples is not _UNSET,
+        estimate is not _UNSET,
+        height is not _UNSET,
+        has_spans,
+    ])
+    if modes != 1:
+        raise TypeError("supply exactly one of samples, estimate, height or start/end")
+
+    native = _native._PlotOwner
+    if samples is not _UNSET:
+        reject_supplied(
+            ("lower", "upper", "minus", "plus", "interval"),
+            (lower, upper, minus, plus, interval),
+            "sample bars",
+        )
+        prefix = "horizontal_bar" if horizontal else "bar"
+        owner = getattr(native, prefix)(
+            data, category=category, samples=samples, estimate=estimate, lower=lower,
+            upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
+            series=series, unset=_UNSET,
+        )
+    elif estimate is not _UNSET:
+        if minus is not _UNSET or plus is not _UNSET:
+            raise TypeError("minus/plus errors require height or start/end input")
+        reject_sample_only("estimate bars")
+        prefix = "horizontal_bar" if horizontal else "bar"
+        owner = getattr(native, prefix)(
+            data, category=category, samples=samples, estimate=estimate, lower=lower,
+            upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
+            series=series, unset=_UNSET,
+        )
+    elif height is not _UNSET:
+        if interval is not _UNSET:
+            raise TypeError("interval is estimate-only; height bars accept lower/upper or minus/plus")
+        reject_sample_only("height bars")
+        name = "horizontal_bar_heights" if horizontal else "bar_heights"
+        owner = getattr(native, name)(
+            data, category=category, height=height, lower=lower, upper=upper,
+            minus=minus, plus=plus, series=series, unset=_UNSET,
+        )
+    else:
+        if interval is not _UNSET:
+            raise TypeError("interval is estimate-only; span bars accept lower/upper or minus/plus")
+        if baseline is not _UNSET and baseline is not None:
+            raise TypeError("span bars define both endpoints; baseline is not accepted")
+        reject_sample_only("span bars")
+        name = "horizontal_bar_spans" if horizontal else "bar_spans"
+        owner = getattr(native, name)(
+            data, category=category, start=start, end=end, lower=lower, upper=upper,
+            minus=minus, plus=plus, series=series, unset=_UNSET,
+        )
+    plot = plot_type._from_owner(owner)
+    if samples is not _UNSET and (weights is not None or weight_kind != "case"):
+        plot._owner.sample_weights(weights, weight_kind)
+    if baseline is not _UNSET and baseline is not None:
+        plot.baseline(baseline)
+    return plot.native_scale(native_scale)
+
+
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
+    weights: _NumericColumnInput | None = None,
+    weight_kind: Literal["case"] = "case",
+    baseline: _BarBaselineInput = ...,
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
+    weights: _Frequencies,
+    weight_kind: Literal["frequency"],
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    height: _NumericInput, baseline: _BarBaselineInput = ...,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    start: _NumericInput, end: _NumericInput,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, categories: _PositionColumn,
+    series_keys: _PositionColumn, heights: _BarMatrixInput, baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, categories: _PositionColumn,
+    series_keys: _PositionColumn, estimates: _BarMatrixInput, baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
 ) -> Bar: ...
 
 
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
-    samples: _NumericInput = cast("_NumericInput", _UNSET),
-    estimate: _NumericInput = cast("_NumericInput", _UNSET),
-    lower: _NumericInput = cast("_NumericInput", _UNSET),
-    upper: _NumericInput = cast("_NumericInput", _UNSET),
+    data: _DataSource | None = None, *,
+    category: _PositionColumn | None = None,
+    categories: _PositionColumn | None = None,
+    samples: _NumericInput = _NO_BAR_VALUE,
+    estimate: _NumericInput = _NO_BAR_VALUE,
+    height: _NumericInput = _NO_BAR_VALUE,
+    start: _NumericInput = _NO_BAR_VALUE,
+    end: _NumericInput = _NO_BAR_VALUE,
+    lower: _NumericInput = _NO_BAR_VALUE,
+    upper: _NumericInput = _NO_BAR_VALUE,
+    minus: _NumericInput = _NO_BAR_VALUE,
+    plus: _NumericInput = _NO_BAR_VALUE,
+    interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
+    statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
+    series_keys: _PositionColumn = _NO_SERIES_KEYS,
+    heights: _BarMatrixInput = _NO_BAR_MATRIX,
+    estimates: _BarMatrixInput = _NO_BAR_MATRIX,
+    baseline: _BarBaselineInput | None = _NO_BAR_BASELINE,
+    native_scale: bool = False,
 ) -> Bar:
-    return Bar._from_owner(_native._PlotOwner.bar(
-        data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, error_bar=error_bar, series=series, unset=_UNSET,
+    return cast(Bar, _construct_bar(
+        Bar, False, data,
+        category=category, categories=categories, samples=samples, estimate=estimate,
+        height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
+        plus=plus, interval=interval,
+        error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,
+        series=series, series_keys=series_keys, heights=heights, estimates=estimates,
+        baseline=baseline, native_scale=native_scale,
     ))
 
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
+    weights: _NumericColumnInput | None = None,
+    weight_kind: Literal["case"] = "case",
+    baseline: _BarBaselineInput = ...,
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    samples: _NumericInput, error_bar: _ErrorBar = ...,
+    statistic: _BarStatistic = ...,
+    weights: _Frequencies,
+    weight_kind: Literal["frequency"],
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    height: _NumericInput, baseline: _BarBaselineInput = ...,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    start: _NumericInput, end: _NumericInput,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
-    samples: _NumericInput = cast("_NumericInput", _UNSET),
-    estimate: _NumericInput = cast("_NumericInput", _UNSET),
-    lower: _NumericInput = cast("_NumericInput", _UNSET),
-    upper: _NumericInput = cast("_NumericInput", _UNSET),
+    data: _DataSource | None = None, *,
+    category: _PositionColumn | None = None,
+    categories: _PositionColumn | None = None,
+    samples: _NumericInput = _NO_BAR_VALUE,
+    estimate: _NumericInput = _NO_BAR_VALUE,
+    height: _NumericInput = _NO_BAR_VALUE,
+    start: _NumericInput = _NO_BAR_VALUE,
+    end: _NumericInput = _NO_BAR_VALUE,
+    lower: _NumericInput = _NO_BAR_VALUE,
+    upper: _NumericInput = _NO_BAR_VALUE,
+    minus: _NumericInput = _NO_BAR_VALUE,
+    plus: _NumericInput = _NO_BAR_VALUE,
+    interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
+    statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput | None = _NO_BAR_BASELINE,
+    native_scale: bool = False,
 ) -> HorizontalBar:
-    return HorizontalBar._from_owner(_native._PlotOwner.horizontal_bar(
-        data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, error_bar=error_bar, series=series, unset=_UNSET,
+    return cast(HorizontalBar, _construct_bar(
+        HorizontalBar, True, data,
+        category=category, categories=categories, samples=samples, estimate=estimate,
+        height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
+        plus=plus, interval=interval,
+        error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,
+        series=series, series_keys=_NO_SERIES_KEYS,
+        heights=_NO_BAR_MATRIX,
+        estimates=_NO_BAR_MATRIX, baseline=baseline,
+        native_scale=native_scale,
     ))
-
 
 def stacked_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, series: _CategoryInput,
+    native_scale: bool = False,
 ) -> StackedBar:
     return StackedBar._from_owner(_native._PlotOwner.stacked_bar(
         data, category=category, value=value, series=series,
-    ))
+    )).native_scale(native_scale)
 
 
 def stacked_horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, series: _CategoryInput,
+    native_scale: bool = False,
 ) -> StackedHorizontalBar:
     return StackedHorizontalBar._from_owner(_native._PlotOwner.stacked_horizontal_bar(
         data, category=category, value=value, series=series,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
 def boxplot(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    native_scale: bool = False,
 ) -> Boxplot: ...
 
 
@@ -3963,6 +6078,7 @@ def boxplot(
     data: _DataSource | None = None, *, value: _NumericRectangle,
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    native_scale: bool = False,
 ) -> Boxplot: ...
 
 
@@ -3970,28 +6086,64 @@ def boxplot(
 def boxplot(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
 ) -> Boxplot: ...
 
 
 def boxplot(
     data: _DataSource | None = None, *,
-    category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
+    native_scale: bool = False,
 ) -> Boxplot:
     return Boxplot._from_owner(_native._PlotOwner.boxplot(
         data, category=category, value=value, series=series,
         by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    ))
+    )).native_scale(native_scale)
 
 
 @overload
 def violin(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
+) -> Violin: ...
+
+
+@overload
+def violin(
+    *, curves: DensityProfiles,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
+) -> Violin: ...
+
+
+@overload
+def violin(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    coordinate: _NumericInput, density: _NumericInput,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin: ...
 
 
@@ -4000,6 +6152,14 @@ def violin(
     data: _DataSource | None = None, *, value: _NumericRectangle,
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin: ...
 
 
@@ -4007,20 +6167,60 @@ def violin(
 def violin(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin: ...
 
 
 def violin(
     data: _DataSource | None = None, *,
-    category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
+    curves: DensityProfiles | None = None,
+    coordinate: _NumericInput = _NO_BAR_VALUE,
+    density: _NumericInput = _NO_BAR_VALUE,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
 ) -> Violin:
-    return Violin._from_owner(_native._PlotOwner.violin(
-        data, category=category, value=value, series=series,
-        by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    ))
+    if curves is not None:
+        plot = Violin._from_owner(_native._PlotOwner.violin_curves(curves))
+    elif coordinate is not _UNSET or density is not _UNSET:
+        if coordinate is _UNSET or density is _UNSET or category is _UNSET:
+            raise ValueError("violin curve input requires category, coordinate, and density")
+        plot = Violin._from_owner(_native._PlotOwner.violin_curves_data(
+            data, category=category, coordinate=coordinate, density=density, series=series,
+        ))
+    else:
+        plot = Violin._from_owner(_native._PlotOwner.violin(
+            data, category=category, value=value, series=series,
+            by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
+        )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    plot.native_scale(native_scale)
+    if side != "both":
+        plot.side(side)
+    if inner != "auto":
+        plot.inner(inner)
+    if normalization != "width":
+        plot.normalization(normalization)
+    if orientation != "vertical":
+        plot.orientation(orientation)
+    if gap != 0.0:
+        plot.gap(gap)
+    return plot
 
 
 @overload
@@ -4028,15 +6228,19 @@ def raincloud(
     *, geometry: RaincloudGeometry,
     category_label: TextInput = ..., value_label: TextInput = ...,
     hue_label: TextInput = ...,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
 @overload
 def raincloud(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
@@ -4045,6 +6249,9 @@ def raincloud(
     data: _DataSource | None = None, *, value: _NumericRectangle,
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
@@ -4052,51 +6259,56 @@ def raincloud(
 def raincloud(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
 @overload
 def raincloud(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     q1: _NumericInput, median: _NumericInput, q3: _NumericInput,
-    density_category: _CategoryInput, density_y: _NumericInput,
-    normalized_width: _NumericInput, point_category: _CategoryInput,
+    density_category: _PositionColumn, density_y: _NumericInput,
+    normalized_width: _NumericInput, point_category: _PositionColumn,
     point_y: _NumericInput, normalized_strip: _NumericInput,
     density_data: _DataSource | None = None, point_data: _DataSource | None = None,
     hue: None = None, density_hue: None = None, point_hue: None = None,
     category_label: TextInput = ..., value_label: TextInput = ...,
     hue_label: TextInput = ...,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
 @overload
 def raincloud(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     q1: _NumericInput, median: _NumericInput, q3: _NumericInput,
-    density_category: _CategoryInput, density_y: _NumericInput,
-    normalized_width: _NumericInput, point_category: _CategoryInput,
+    density_category: _PositionColumn, density_y: _NumericInput,
+    normalized_width: _NumericInput, point_category: _PositionColumn,
     point_y: _NumericInput, normalized_strip: _NumericInput,
     hue: _CategoryInput, density_hue: _CategoryInput, point_hue: _CategoryInput,
     density_data: _DataSource | None = None, point_data: _DataSource | None = None,
     category_label: TextInput = ..., value_label: TextInput = ...,
     hue_label: TextInput = ...,
+    native_scale: bool = False,
 ) -> Raincloud: ...
 
 
 def raincloud(
     data: _DataSource | None = None, *,
     geometry: RaincloudGeometry | None = None,
-    category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
     q1: _NumericInput = cast("_NumericInput", _UNSET),
     median: _NumericInput = cast("_NumericInput", _UNSET),
     q3: _NumericInput = cast("_NumericInput", _UNSET),
-    density_category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    density_category: _PositionColumn = cast("_PositionColumn", _UNSET),
     density_y: _NumericInput = cast("_NumericInput", _UNSET),
     normalized_width: _NumericInput = cast("_NumericInput", _UNSET),
-    point_category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    point_category: _PositionColumn = cast("_PositionColumn", _UNSET),
     point_y: _NumericInput = cast("_NumericInput", _UNSET),
     normalized_strip: _NumericInput = cast("_NumericInput", _UNSET),
     hue: _CategoryInput | None = None, density_hue: _CategoryInput | None = None,
@@ -4105,6 +6317,9 @@ def raincloud(
     category_label: TextInput = cast(TextInput, _UNSET),
     value_label: TextInput = cast(TextInput, _UNSET),
     hue_label: TextInput = cast(TextInput, _UNSET),
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
 ) -> Raincloud:
     return Raincloud._from_owner(_native._PlotOwner.raincloud(
         data, geometry=geometry, category=category, value=value, series=series,
@@ -4116,7 +6331,7 @@ def raincloud(
         density_data=density_data, point_data=point_data,
         category_label=category_label, value_label=value_label, hue_label=hue_label,
         unset=_UNSET,
-    ))
+    )).kernel(kernel).bandwidth(bandwidth).adjust(adjust).native_scale(native_scale)
 
 
 def regression(
@@ -4130,6 +6345,8 @@ def marginal(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     joint: _Draw | None = None, top: _Draw | None = None,
     right: _Draw | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Marginal:
     plot = Marginal._from_owner(_native._PlotOwner.marginal(
         data, x=x, y=y, hue=hue, group=group,
@@ -4141,7 +6358,7 @@ def marginal(
     )
     if requests:
         plot._owner.marginal_draws(requests)
-    return plot
+    return plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 @overload
@@ -4151,6 +6368,8 @@ def matrix(
     numeric_only: Literal[False] = False, corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix: ...
 
 
@@ -4160,6 +6379,8 @@ def matrix(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix: ...
 
 
@@ -4170,6 +6391,8 @@ def matrix(
     corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix: ...
 
 
@@ -4182,6 +6405,8 @@ def matrix(
     y_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
 ) -> Matrix:
     """Use one set of variables for a square grid or x_vars and y_vars for a rectangle."""
     plot = Matrix._from_owner(_native._PlotOwner.matrix(
@@ -4196,24 +6421,50 @@ def matrix(
     )
     if requests:
         plot._owner.matrix_draws(requests)
-    return plot
+    return plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 
 def beeswarm(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, color: _NumericInput | Color | None = None,
+    native_scale: bool = False,
 ) -> Beeswarm:
     return Beeswarm._from_owner(_native._PlotOwner.beeswarm(
         data, category=category, value=value, color=color,
-    ))
+    )).native_scale(native_scale)
+
+
+@overload
+def waterfall(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    delta: _NumericInput, base: float,
+) -> Waterfall: ...
+
+
+@overload
+def waterfall(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    value: _NumericInput, measure: _MeasureInput,
+    series: _CategoryInput | None = None, base: float | _NumericInput = 0.0,
+) -> Waterfall: ...
 
 
 def waterfall(
     data: _DataSource | None = None, *, category: _CategoryInput,
-    delta: _NumericInput, base: float,
+    delta: _NumericInput | None = None,
+    value: _NumericInput | None = None,
+    measure: _MeasureInput | None = None,
+    series: _CategoryInput | None = None,
+    base: float | _NumericInput | None = None,
 ) -> Waterfall:
     return Waterfall._from_owner(_native._PlotOwner.waterfall(
-        data, category=category, delta=delta, base=base,
+        data,
+        category=category,
+        delta=delta,
+        value=value,
+        measure=measure,
+        series=series,
+        base=base,
     ))
 
 
@@ -4303,23 +6554,31 @@ class Canvas(_Elements):
         minor: MinorTicks | None = None,
         minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None | object = _UNSET,
-        minor_format: NumericFormat | None | object = _UNSET,
+        format: _NumericFormatInput | None | object = _UNSET,
+        minor_format: _NumericFormatInput | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
+        unit: Unit | str | None | object = _UNSET,
+        target_unit: UnitTarget | Unit | str | None | object = _UNSET,
+        equivalency: Equivalency | None = None,
+        result_unit: Unit | str | None | object = _UNSET,
     ) -> Canvas:
-        """Edit a mounted plot. Setting a window ends inheritance on this axis."""
+        """Edit a mounted plot. Setting a window ends inheritance on this axis.
+
+        ``format`` and ``minor_format`` accept a ``NumericFormat``, a format
+        specifier ``str`` (via ``NumericFormat.from_specifier(...)``), or
+        ``None`` to clear.
+        """
         clear_format = format is None
-        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        fmt_val = None if (format is _UNSET or format is None) else cast(_NumericFormatInput, format)
         clear_minor_format = minor_format is None
         mfmt_val = (
             None
             if (minor_format is _UNSET or minor_format is None)
-            else cast(NumericFormat, minor_format)
+            else cast(_NumericFormatInput, minor_format)
         )
         clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)
         self._owner.axis_in(
             panel, axis,
             window=window,
@@ -4336,6 +6595,10 @@ class Canvas(_Elements):
             clear_minor_format=clear_minor_format,
             title=title,
             visible=visible,
+            unit=None if unit is _UNSET else cast(Unit | str | None, unit),
+            target_unit=None if target_unit is _UNSET else cast(UnitTarget | Unit | str | None, target_unit),
+            equivalency=equivalency,
+            clear_units=(unit is None, target_unit is None),
             result_unit=ru_val,
             clear_result_unit=clear_result_unit,
         )
@@ -4951,6 +7214,20 @@ class Canvas(_Elements):
         self._owner.width(width)
         return self
 
+    def height(self, height: int) -> Canvas:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Canvas:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
     def max_width(self, maximum: int) -> Canvas:
         self._owner.max_width(maximum)
         return self
@@ -5151,8 +7428,39 @@ class Canvas(_Elements):
             self._owner.scale_group_refs(list(channel), mode=mode)
         return self
 
+    def scale_target_unit(
+        self, scale: ScaleRef, unit: UnitTarget | Unit | str | None,
+        *, equivalency: Equivalency | None = None,
+    ) -> Canvas:
+        """Train the addressed numeric scale in this unit. None clears the target."""
+        self._owner.scale_target_unit(scale, unit, equivalency=equivalency)
+        return self
+
+    def clear_scale_target_unit(self, scale: ScaleRef) -> Canvas:
+        """Restore the source representation without changing physical bounds."""
+        return self.scale_target_unit(scale, None)
+
+    def get_scale_unit(self, scale: ScaleRef) -> Unit | None:
+        """Read the source unit of the observations."""
+        return self._owner.get_scale_unit(scale)
+
+    def get_scale_target_unit(self, scale: ScaleRef) -> UnitTarget | None:
+        return self._owner.get_scale_target_unit(scale)
+
+    def get_effective_scale_unit(self, scale: ScaleRef) -> Unit | None:
+        return self._owner.get_effective_scale_unit(scale)
+
+    def get_scale_equivalency(self, scale: ScaleRef) -> Equivalency | None:
+        return self._owner.get_scale_equivalency(scale)
+
+    def get_scale_physical_domain(
+        self, scale: ScaleRef,
+    ) -> tuple[tuple[float, float], Unit | None] | None:
+        """Read exact authored bounds and their captured unit."""
+        return self._owner.get_scale_physical_domain(scale)
+
     def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
-        """Query the trained or authored numeric domain for an addressed scale, or None."""
+        """Read the trained domain in the effective display unit."""
         return self._owner.get_scale(reference)
 
     def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
@@ -5328,7 +7636,7 @@ def _draw_parts(
     return cast(Callable[[PanelData], Plot], draw), (), "function"
 
 
-class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
+class Faceted(_Elements, _ScaleBar, _Guides, _Annotations, _LocalAxes):
     """Scientific panels generated from observations or supplied independently."""
 
     __module__ = "lichtung_plot"
@@ -5348,8 +7656,47 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
     def copy(self) -> Faceted:
         return Faceted._from_owner(self._owner.copy())
 
-    def size(self, width: int, height: int) -> Faceted:
-        self._owner.size(width, height)
+    def width(self, width: int) -> Faceted:
+        self._owner.width(width)
+        return self
+
+    def height(self, height: int) -> Faceted:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Faceted:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
+    def max_width(self, maximum: int) -> Faceted:
+        self._owner.max_width(maximum)
+        return self
+
+    @overload
+    def size(
+        self, width: int, height: int, *, unit: Literal["px"] = "px",
+    ) -> Faceted: ...
+
+    @overload
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["in", "cm", "mm", "pt"],
+    ) -> Faceted: ...
+
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["px", "in", "cm", "mm", "pt"] = "px",
+    ) -> Faceted:
+        if unit == "px":
+            self._owner.size(cast(int, width), cast(int, height))
+        else:
+            self._owner.size_with_unit(width, height, unit)
         return self
 
     def theme(self, theme: Theme | None) -> Faceted:

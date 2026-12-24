@@ -13,6 +13,8 @@ from ._native import (
     DataRoleRef,
     GroupKey,
     GroupKeys,
+    CellValues,
+    EvaluationGrid,
     GroupedObservations,
     DataDomainRef,
     DataRoleInfo,
@@ -40,7 +42,9 @@ from ._native import (
     DataSourceInfo,
     DataSourceRef,
     RawKeyValues,
+    Date,
     DateValues,
+    CfTimeReference,
     TimeValues,
     DurationValues,
     NdArray,
@@ -307,12 +311,17 @@ class DataValueType(_Enum):
     AXIS = "axis"
     ARRAY = "array"
     ESTIMATE_STATUSES = "estimate_statuses"
+    MEASURES = "measures"
+    EVALUATION_GRID = "evaluation_grid"
     HISTOGRAM_KDE = "histogram_kde"
     HISTOGRAM_GEOMETRY = "histogram_geometry"
     RAINCLOUD_GEOMETRY = "raincloud_geometry"
     VARIABLES = "variables"
     KEY_COLUMNS = "key_columns"
     ALPHA_ENCODING = "alpha_encoding"
+    MARK_WIDTH = "mark_width"
+    BASELINE = "baseline"
+    BAR_SPACING = "bar_spacing"
 
 
 class AxisValueType(_Enum):
@@ -383,8 +392,9 @@ class DurationUnit(_Enum):
     WEEK = "week"
 
 
-RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
+RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
 EstimateStatus: _TypeAlias = _Literal["estimated", "not_estimable"]
+WaterfallMeasure: _TypeAlias = _Literal["relative", "absolute", "total"]
 KeyValues: _TypeAlias = CategoryValues | RawKeyValues
 
 DataSelector: _TypeAlias = DataRole | DataRoleRef | str
@@ -392,15 +402,16 @@ DataSelector: _TypeAlias = DataRole | DataRoleRef | str
 if _TYPE_CHECKING:
     from ._owners import Plot as _Plot
     from .scales import Alpha
-    from .plots import HistogramGeometry, HistogramKde, RaincloudGeometry
+    from .plots import BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry
     from ._native import Color, Text
 
-DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus]
+DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
 NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
-    tuple[EstimateStatus, ...], VariableValues, KeyColumns,
+    tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "Alpha",
+    "MarkWidth", "Baseline", "BarSpacing",
 ]
 
 _UNSET: object = object()
@@ -469,7 +480,7 @@ class PanelDraw:
     ) -> PanelDraw:
         if not callable(f):
             raise TypeError("panel draw must be callable")
-        fields = []
+        fields: list[tuple[str, str, object]] = []
         for kind, group in (("numeric", numeric), ("category", category),
                             ("boolean", boolean), ("id", id),
                             ("text_values", text_values),
@@ -489,6 +500,8 @@ __all__ = [
     "GroupKey",
     "GroupDimension",
     "GroupKeys",
+    "CellValues",
+    "EvaluationGrid",
     "GroupedObservations",
     "DataDomainRef",
     "DataRoleInfo",
@@ -524,8 +537,11 @@ __all__ = [
     "DataSourceInfo",
     "DataSourceRef",
     "EstimateStatus",
+    "WaterfallMeasure",
     "RawKeyValues",
+    "Date",
     "DateValues",
+    "CfTimeReference",
     "TimeValues",
     "DurationValues",
     "DurationUnit",

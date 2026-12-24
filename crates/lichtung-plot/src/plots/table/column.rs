@@ -3,12 +3,20 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{
-    data::{source::collect_source, DataSourceInfo, RawKey},
+    data::{source::collect_source, CfTimeReference, DataSourceInfo, RawKey},
     labels::{format_raw_key_display, format_raw_key_identity},
+    units::Unit,
     Error, Result,
 };
 
 use super::{Body, Cell, CellSource, CellValue, Cells, TableData};
+
+#[derive(Debug, Clone)]
+enum FieldUnit {
+    Label(String),
+    Measurement(Unit),
+    Time(CfTimeReference),
+}
 
 /// Original column metadata. This survives header changes and edits to
 /// individual observations, even when every observation has been replaced.
@@ -17,7 +25,7 @@ pub struct TableField {
     key: RawKey,
     name: Option<String>,
     dtype: Option<String>,
-    unit: Option<String>,
+    unit: Option<FieldUnit>,
     source: DataSourceInfo,
     field: Option<usize>,
 }
@@ -40,7 +48,27 @@ impl TableField {
 
     /// Original scientific or temporal unit, if supplied.
     pub fn unit(&self) -> Option<&str> {
-        self.unit.as_deref()
+        Some(match self.unit.as_ref()? {
+            FieldUnit::Label(text) => text,
+            FieldUnit::Measurement(unit) => unit.expression(),
+            FieldUnit::Time(reference) => reference.units(),
+        })
+    }
+
+    /// Resolved scientific unit, including all required local definitions.
+    pub fn measurement_unit(&self) -> Option<&Unit> {
+        match self.unit.as_ref()? {
+            FieldUnit::Measurement(unit) => Some(unit),
+            _ => None,
+        }
+    }
+
+    /// Original CF epoch declaration for instant cells, when supplied.
+    pub fn cf_reference(&self) -> Option<&CfTimeReference> {
+        match self.unit.as_ref()? {
+            FieldUnit::Time(reference) => Some(reference),
+            _ => None,
+        }
     }
 
     /// Original vector or selected rectangle.
@@ -127,11 +155,61 @@ impl TableColumn {
         self
     }
 
-    /// Retain the original unit independently of display text.
+    /// Retain a source label without interpreting it as a scientific unit.
+    /// For resolved measurements use [`Self::with_measurement_unit`].
     #[must_use]
     pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
-        self.field.unit = Some(unit.into());
+        self.field.unit = Some(FieldUnit::Label(unit.into()));
         self
+    }
+
+    /// Retain a resolved source unit without projecting integer or decimal
+    /// cells into floating point. A declaration may complete an unknown
+    /// temperature role but cannot change the scale of stored values.
+    pub fn with_measurement_unit(mut self, unit: Unit) -> Result<Self> {
+        if let Some(original) = self.field.measurement_unit() {
+            if !original.accepts_declaration(&unit) {
+                return Err(self.error(format_args!(
+                    "conflicting source units {} and {}",
+                    original.expression(),
+                    unit.expression()
+                )));
+            }
+            if original.same_representation(&unit) {
+                return Ok(self);
+            }
+        } else if self.field.unit.is_some() {
+            return Err(self.error(format_args!("column already has a source unit")));
+        }
+        for value in &self.values {
+            crate::operation::check()?;
+            if !matches!(
+                value,
+                CellValue::Missing
+                    | CellValue::Integer(_)
+                    | CellValue::Float(_)
+                    | CellValue::Decimal { .. }
+            ) {
+                return Err(self.error(format_args!("measurements require numeric cells")));
+            }
+        }
+        self.field.unit = Some(FieldUnit::Measurement(unit));
+        Ok(self)
+    }
+
+    /// Record the CF declaration used to decode these instant cells.
+    pub fn with_cf_reference(mut self, reference: CfTimeReference) -> Result<Self> {
+        if self.field.unit.is_some() {
+            return Err(self.error(format_args!("column already has a source unit")));
+        }
+        for value in &self.values {
+            crate::operation::check()?;
+            if !matches!(value, CellValue::Missing | CellValue::Instant(_)) {
+                return Err(self.error(format_args!("CF epoch requires instant cells")));
+            }
+        }
+        self.field.unit = Some(FieldUnit::Time(reference));
+        Ok(self)
     }
 
     /// Apply a separate, equally long validity vector. Invalid observations

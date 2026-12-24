@@ -1301,6 +1301,16 @@ pub(crate) const CRAYON_COLORS: &[(&str, (u8, u8, u8))] = &[
     ("Yellow Orange", (255, 174, 66)),
 ];
 
+/// Canonical identifiers accepted by [`super::QualitativePalette::named`].
+pub(crate) const NAMED_PALETTE_IDS: &[&str] = &[
+    "seaborn:deep",
+    "seaborn:muted",
+    "seaborn:pastel",
+    "seaborn:colorblind",
+    "okabe_ito",
+    "tableau10",
+];
+
 /// Small vetted qualitative palette presets with documented provenance (`22`).
 ///
 /// - `"seaborn:deep"`, `"seaborn:muted"`, `"seaborn:pastel"`, `"seaborn:colorblind"`:

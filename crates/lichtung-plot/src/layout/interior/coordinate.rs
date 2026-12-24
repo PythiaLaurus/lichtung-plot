@@ -189,28 +189,23 @@ impl Intrinsics {
                     labels.len(),
                     |index| {
                         let label = &labels[index].label;
-                        let parallel = if side == 0 {
-                            fit::intrinsic_widths(
+                        if side == 0 {
+                            let parallel = fit::intrinsic_widths(
                                 theme,
                                 label,
                                 appearance,
                                 "coordinate panel tick label intrinsic",
                             )?
-                            .0
+                            .0;
+                            Ok(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
                         } else {
-                            // Mandatory lines and actual font metrics, not a
-                            // nominal single-line height, constrain row slots.
-                            theme
-                                .measure_appearance_text(
-                                    label,
-                                    appearance,
-                                    crate::layout::PhysicalTextAlignment::Center,
-                                    "coordinate panel tick label intrinsic",
-                                )?
-                                .occupied_size()
-                                .1
-                        };
-                        Ok(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
+                            Axis::terminal_parallel_minimum(
+                                theme,
+                                label,
+                                AxisSide::Left,
+                                "coordinate panel tick label intrinsic",
+                            )
+                        }
                     },
                 )?;
                 if side == 0 {
@@ -234,19 +229,15 @@ impl Intrinsics {
                 } else {
                     crate::layout::panel::format_label(value, power, false, 0)?
                 };
-                let plan = theme.measure_appearance_text(
+                let parallel = Axis::terminal_parallel_minimum(
+                    theme,
                     &label,
-                    appearance,
-                    crate::layout::PhysicalTextAlignment::Center,
-                    "numeric terminal source intrinsic",
-                )?;
-                let parallel = terminal_parallel_minimum(
-                    &plan,
                     if side == 0 {
                         AxisSide::Bottom
                     } else {
                         AxisSide::Left
                     },
+                    "numeric terminal source intrinsic",
                 )?;
                 if side == 0 {
                     minimum_body.0 = minimum_body.0.max(parallel);
@@ -278,50 +269,6 @@ impl Intrinsics {
             y_labels_analyzed: y_labels_visible,
         })
     }
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "text plans and their half extents retain canonical i64 CSS quanta"
-)]
-pub(crate) fn terminal_parallel_minimum(
-    plan: &crate::layout::ResolvedTextPlan,
-    side: AxisSide,
-) -> Result<f64, Error> {
-    use crate::render::backend::{PlannedTextPlacement, Point2D, TextAnchor};
-    let (length, half, anchor) = match side {
-        AxisSide::Bottom => (plan.width(), plan.width_quanta, TextAnchor::Middle),
-        AxisSide::Left => (plan.height(), plan.height_quanta, TextAnchor::End),
-    };
-    let half = crate::render::backend::nearest_even_text_half(half)
-        .ok_or_else(|| Error::Render("numeric intrinsic half extent overflow".into()))?
-        as f64
-        / 1024.0;
-    let (mut lower, mut upper) = match side {
-        AxisSide::Bottom => (-half, length - half),
-        AxisSide::Left => (half - length, half),
-    };
-    let placement = PlannedTextPlacement::middle(Point2D::new(0.0, 0.0), anchor, 0.0);
-    if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
-        plan,
-        placement.position,
-        placement.anchor,
-        placement.rotation,
-        placement.origin,
-        placement.reverse_lines,
-    ) {
-        let (start, end) = match side {
-            AxisSide::Bottom => (ink.left, ink.right),
-            AxisSide::Left => (ink.bottom, ink.top),
-        };
-        lower = lower.min(start);
-        upper = upper.max(end);
-    }
-    let parallel = match side {
-        AxisSide::Bottom => (upper - lower).max(plan.fit_width()),
-        AxisSide::Left => upper - lower,
-    };
-    crate::layout::kernel::required_length(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -427,7 +374,7 @@ pub(crate) fn projection_for_panel(
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
         panel.as_tuple(),
         registered,
-    );
+    )?;
     Projection::new(ranges[0], ranges[1], inset_box)
         .with_categories(categories)
         .with_axis_transforms(
@@ -454,15 +401,33 @@ impl InteriorRoute {
             Error::Render("native coordinate panel requires root-prepared axes".into())
         })?;
         let valid = match self {
+            Self::StandardCoordinate(StandardCoordinate::Stem) => {
+                let value_side = usize::from(
+                    plot.stem_orientation_spec() == crate::coordinates::Orientation::Vertical,
+                );
+                inputs.categories(value_side).is_none()
+            }
             Self::StandardCoordinate(family) => {
                 !inputs.logarithmic()
                     && inputs.categories(1).is_none()
-                    && (inputs.categories(0).is_none() || family == StandardCoordinate::Trajectory)
+                    && (inputs.categories(0).is_none()
+                        || matches!(
+                            family,
+                            StandardCoordinate::Trajectory
+                                | StandardCoordinate::Step
+                                | StandardCoordinate::SummaryLine
+                        ))
             }
             Self::OneCategoricalAxis(family) => {
                 // The prepared source owns orientation and midpoint order. New
                 // categorical clusters reuse this boundary without rebuilding it.
                 let category_side = match family {
+                    OneCategoricalAxis::Violin
+                        if plot.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal =>
+                    {
+                        1
+                    }
                     OneCategoricalAxis::Bar
                     | OneCategoricalAxis::StackedBar
                     | OneCategoricalAxis::Boxplot
@@ -476,7 +441,7 @@ impl InteriorRoute {
                     | OneCategoricalAxis::HorizontalBar
                     | OneCategoricalAxis::StackedHorizontalBar => 1,
                 };
-                inputs.categories(category_side).is_some()
+                inputs.groups(category_side).is_some()
                     && inputs.categories(1 - category_side).is_none()
                     && (!inputs.logarithmic()
                         || (family == OneCategoricalAxis::Forest && inputs.categories(0).is_none()))

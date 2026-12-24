@@ -129,6 +129,7 @@ fn scratch_values(scratch: &Scratch, category: bool) -> Vec<CellValue> {
         };
     }
     match scratch {
+        Scratch::Measured(values, _) => scratch_values(values, category),
         Scratch::I8(values) => integer!(values),
         Scratch::I16(values) => integer!(values),
         Scratch::I32(values) => integer!(values),
@@ -210,11 +211,19 @@ fn object_values(
     Ok(values)
 }
 
+enum SourceUnit {
+    Label(String),
+    Resolved(lichtung_plot::units::Unit),
+    Time(lichtung_plot::data::CfTimeReference),
+}
+
+type CapturedColumn = (Vec<CellValue>, String, Option<SourceUnit>);
+
 fn pandas_column(
     py: Python<'_>,
     series: &Bound<'_, PyAny>,
     key: &RawKey,
-) -> PyResult<(Vec<CellValue>, String, Option<String>)> {
+) -> PyResult<CapturedColumn> {
     let rows = series.len()?;
     let dtype = series.getattr("dtype")?;
     let dtype_str: String = dtype.str()?.extract()?;
@@ -251,7 +260,7 @@ fn pandas_column(
             }
         }
         values = out;
-        unit = temporal_unit(&dtype_str);
+        unit = temporal_unit(&dtype_str).map(SourceUnit::Label);
     } else if dtype.is_instance(&np.getattr("dtype")?)? {
         let kind: String = dtype.getattr("kind")?.extract()?;
         match kind.as_str() {
@@ -269,6 +278,7 @@ fn pandas_column(
         }
     } else if pandas::logical_dtype(&dtype)?.is_some() {
         let scratch = pandas::series_values(series, Role::Numeric)?;
+        unit = scratch.unit().cloned().map(SourceUnit::Resolved);
         values = scratch_values(&scratch, false);
     } else {
         return Err(unsupported_column(py, key, &dtype_str));
@@ -328,7 +338,7 @@ fn polars_column(
     py: Python<'_>,
     series: &Bound<'_, PyAny>,
     key: &RawKey,
-) -> PyResult<(Vec<CellValue>, String, Option<String>)> {
+) -> PyResult<CapturedColumn> {
     let rows = series.len()?;
     let dtype = series.getattr("dtype")?;
     let dtype_str: String = dtype.str()?.extract()?;
@@ -362,7 +372,7 @@ fn polars_column(
             }
         }
         values = out;
-        unit = Some(unit_str);
+        unit = Some(SourceUnit::Label(unit_str));
     } else if polars_dtype_is(py, &dtype, "Datetime")? {
         let unit_str: String = dtype.getattr("time_unit")?.extract()?;
         let multiplier: i128 = match unit_str.as_str() {
@@ -407,7 +417,7 @@ fn polars_column(
             }
         }
         values = out;
-        unit = Some(unit_str);
+        unit = Some(SourceUnit::Label(unit_str));
     } else if polars_dtype_is(py, &dtype, "Date")? {
         let raw = physical_list(series)?;
         let mut out = Vec::new();
@@ -499,7 +509,7 @@ fn numpy_temporal_column(
     dtype: &Bound<'_, PyAny>,
     dtype_str: &str,
     datetime: bool,
-) -> PyResult<(Vec<CellValue>, String, Option<String>)> {
+) -> PyResult<CapturedColumn> {
     let np = PyModule::import(py, "numpy")?;
     let info = np.call_method1("datetime_data", (dtype,))?;
     let unit: String = info.get_item(0)?.extract()?;
@@ -549,7 +559,11 @@ fn numpy_temporal_column(
                 ));
             }
         }
-        Ok((values, dtype_str.to_owned(), Some(unit_name.to_owned())))
+        Ok((
+            values,
+            dtype_str.to_owned(),
+            Some(SourceUnit::Label(unit_name.to_owned())),
+        ))
     } else {
         let multiplier: i128 = match unit.as_str() {
             "W" => 604_800_000_000_000,
@@ -578,7 +592,11 @@ fn numpy_temporal_column(
                 .ok_or_else(|| crate::data_error("NumPy timedelta64 overflow"))?;
             values.push(CellValue::Duration(Duration::from_nanos(ns)));
         }
-        Ok((values, dtype_str.to_owned(), Some(unit_name.to_owned())))
+        Ok((
+            values,
+            dtype_str.to_owned(),
+            Some(SourceUnit::Label(unit_name.to_owned())),
+        ))
     }
 }
 
@@ -588,7 +606,7 @@ fn numpy_column(
     source: &Source<'_>,
     index: usize,
     key: &RawKey,
-) -> PyResult<(Vec<CellValue>, String, Option<String>)> {
+) -> PyResult<CapturedColumn> {
     let dtype = data.getattr("dtype")?;
     let dtype_str: String = source.numpy_dtype_string()?;
     let kind = dtype.getattr("kind")?.extract::<String>()?;
@@ -613,6 +631,17 @@ pub(super) fn column(
     let fallback = RawKey::from(index);
     let label = key.unwrap_or(&fallback);
     let captured = match source {
+        Source::External(table) => {
+            if let Some(axis) = table.temporal(index)? {
+                return temporal_column(index, key, axis, &table.dtype(index)?);
+            }
+            let values = table.column(index)?;
+            (
+                scratch_values(&values, false),
+                table.dtype(index)?.str()?.extract()?,
+                values.unit().cloned().map(SourceUnit::Resolved),
+            )
+        }
         Source::Pandas(table) => pandas_column(py, &table.selected_series(index)?, label)?,
         Source::Polars { .. } => {
             polars_column(py, source.polars_series_object(index)?.bind(py), label)?
@@ -630,18 +659,24 @@ pub(super) fn column(
 fn typed_column(
     index: usize,
     key: Option<&RawKey>,
-    (values, dtype, unit): (Vec<CellValue>, String, Option<String>),
+    (values, dtype, unit): CapturedColumn,
 ) -> PyResult<TableColumn> {
-    let mut column = match key {
+    let column = match key {
         Some(key) => TableColumn::new(key.clone(), values),
         None => TableColumn::unnamed(index, values),
     }
     .map_err(crate::native_error)?
     .with_dtype(dtype);
-    if let Some(unit) = unit {
-        column = column.with_unit(unit);
+    match unit {
+        Some(SourceUnit::Label(label)) => Ok(column.with_unit(label)),
+        Some(SourceUnit::Resolved(unit)) => column
+            .with_measurement_unit(unit)
+            .map_err(crate::native_error),
+        Some(SourceUnit::Time(reference)) => column
+            .with_cf_reference(reference)
+            .map_err(crate::native_error),
+        None => Ok(column),
     }
-    Ok(column)
 }
 
 /// Recipes take values only: presentation and source are installed by the
@@ -670,9 +705,36 @@ pub(super) fn recipe_value(value: &Bound<'_, PyAny>) -> PyResult<CellValue> {
 /// header come from the recipe, independently of a Series name.
 pub(super) fn vector(value: &Bound<'_, PyAny>) -> PyResult<TableColumn> {
     let py = value.py();
+    if super::quantity::is_vector(value)? {
+        let values = super::quantity::vector(value)?;
+        return typed_column(
+            0,
+            None,
+            (
+                scratch_values(&values, false),
+                value.getattr("dtype")?.str()?.extract()?,
+                values.unit().cloned().map(SourceUnit::Resolved),
+            ),
+        );
+    }
     if super::instance(value, "numpy", "ndarray")? {
         let view = value.call_method1("reshape", ((value.len()?, 1),))?;
         return column(py, &Source::new(&view)?, 0, None);
+    }
+    if super::arrow::is_vector(value)? {
+        if let Some(axis) = super::arrow::temporal_vector(value, "value")? {
+            return temporal_column(0, None, axis, &value.getattr("type")?);
+        }
+        let values = super::arrow::vector(value)?;
+        return typed_column(
+            0,
+            None,
+            (
+                scratch_values(&values, false),
+                value.getattr("type")?.str()?.extract()?,
+                None,
+            ),
+        );
     }
     let name = value.getattr("name")?;
     let key = if name.is_none() {
@@ -721,4 +783,40 @@ pub(crate) fn columns(
         config: super::binding::defaults(config, &roots, aliases),
         roots,
     })
+}
+
+fn temporal_column(
+    index: usize,
+    key: Option<&RawKey>,
+    axis: lichtung_plot::data::AxisValues,
+    dtype: &Bound<'_, PyAny>,
+) -> PyResult<TableColumn> {
+    use lichtung_plot::data::AxisValues;
+    let reference = axis.get_instant().and_then(|t| t.cf_reference()).cloned();
+    let values = match axis {
+        AxisValues::Instant(times) => times
+            .iter()
+            .map(|v| v.cloned().map_or(CellValue::Missing, CellValue::Instant))
+            .collect(),
+        AxisValues::Duration(times) => times
+            .iter()
+            .map(|v| v.map_or(CellValue::Missing, CellValue::Duration))
+            .collect(),
+        _ => return Err(PyTypeError::new_err("unsupported temporal field")),
+    };
+    typed_column(
+        index,
+        key,
+        (
+            values,
+            dtype.str()?.extract()?,
+            Some(if let Some(cf) = reference {
+                SourceUnit::Time(cf)
+            } else if dtype.hasattr("unit")? {
+                SourceUnit::Label(dtype.getattr("unit")?.extract()?)
+            } else {
+                SourceUnit::Label("ns".to_owned())
+            }),
+        ),
+    )
 }

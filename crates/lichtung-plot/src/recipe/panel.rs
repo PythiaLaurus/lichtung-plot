@@ -29,6 +29,9 @@ pub(crate) struct PanelRecipe<T = PanelColumn> {
 // These groups have their own row axes even if their lengths happen to
 // agree with the bins or summary. Match the direct Plot input only.
 pub(super) fn component_domain(role: &str) -> Option<&str> {
+    if role == "plot.input.samples.grid.points" {
+        return Some("grid");
+    }
     let (domain, _) = role.strip_prefix("plot.input.geometry.")?.split_once('.')?;
     matches!(domain, "kde" | "rug" | "density" | "points").then_some(domain)
 }
@@ -357,7 +360,7 @@ impl PanelRecipe {
                     (Column::Numeric(_), Type::Numeric)
                     | (Column::Category(_), Type::Category | Type::EstimateStatus)
                     | (Column::Boolean(_), Type::Boolean)
-                    | (Column::Integer(_), Type::RecordId)
+                    | (Column::Integer(_), Type::RecordId | Type::Frequency)
                     | (Column::TextValues(_), Type::TextValues) => Ok(()),
                     (column, Type::Key)
                         if !matches!(column, Column::TextValues(_) | Column::EstimateStatus(_)) =>
@@ -428,6 +431,7 @@ fn check_selection(
         | Type::TextValues
         | Type::EstimateStatus
         | Type::RecordId
+        | Type::Frequency
             if !vector => {}
         Type::NumericVariables
             if !vector
@@ -574,7 +578,7 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.data]
 path="absent.csv"
 [bindings.measurement]

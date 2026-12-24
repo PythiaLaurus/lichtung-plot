@@ -13,7 +13,7 @@ use lichtung_plot::{
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyDict, PyList, PySlice, PyString, PyTuple},
+    types::{PyDict, PyInt, PyList, PySlice, PyString, PyTuple},
 };
 
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
     operation::{self, PyCancelToken},
     values::{
         data::{capture_key, exact_integer, source::PyBindingSelector},
+        units::{PyEquivalency, PyUnit, PyUnitTarget},
         PyTheme,
     },
 };
@@ -69,6 +70,54 @@ struct PyBindingRequirement {
 #[pymethods]
 impl PyBindingRequirement {
     #[getter]
+    fn source_unit(&self) -> Option<PyUnit> {
+        self.native.source_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn target_unit(&self) -> Option<PyUnitTarget> {
+        self.native.target_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn equivalency(&self) -> Option<PyEquivalency> {
+        self.native.equivalency().map(PyEquivalency)
+    }
+
+    #[getter]
+    fn observed_unit(&self) -> Option<PyUnit> {
+        self.native.observed_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn observed_column_units(&self) -> Vec<(PyBindingSelector, PyUnit)> {
+        self.native
+            .observed_column_units()
+            .iter()
+            .map(|(selector, unit)| {
+                (
+                    PyBindingSelector {
+                        native: selector.clone(),
+                    },
+                    unit.into(),
+                )
+            })
+            .collect()
+    }
+
+    #[getter]
+    fn temporal_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        crate::values::data::access::axis_type(py, self.native.temporal_type())
+    }
+
+    #[getter]
+    fn cf_reference(&self) -> Option<crate::values::data::PyCfTimeReference> {
+        self.native
+            .cf_reference()
+            .cloned()
+            .map(crate::values::data::PyCfTimeReference)
+    }
+    #[getter]
     fn role(&self) -> &str {
         self.native.role()
     }
@@ -94,9 +143,9 @@ impl PyBindingRequirement {
     fn value_type(&self) -> PyResult<&'static str> {
         use lichtung_plot::recipe::BindingValueType::{
             Asset, Boolean, Category, CellValue, ColumnIndex, EstimateStatus, FacetCells,
-            FormulaBox, Frozen, Key, Native, Numeric, NumericVariables, Path2D, RaincloudGeometry,
-            RecordId, Rgba8, SignificanceMarks, SignificanceTargets, TableColumn, TableColumns,
-            TableRows, TextValues,
+            FormulaBox, Frequency, Frozen, Key, Native, Numeric, NumericVariables, Path2D,
+            RaincloudGeometry, RecordId, Rgba8, SignificanceMarks, SignificanceTargets,
+            TableColumn, TableColumns, TableRows, TextValues,
         };
         Ok(match self.native.value_type() {
             Numeric => "numeric",
@@ -113,6 +162,7 @@ impl PyBindingRequirement {
             FacetCells => "facet_cells",
             Boolean => "boolean",
             RecordId => "record_id",
+            Frequency => "frequency",
             EstimateStatus => "estimate_status",
             NumericVariables => "numeric_variables",
             Rgba8 => "rgba8",
@@ -1501,6 +1551,18 @@ fn selection(
     Ok(BindingSelector::Whole)
 }
 
+fn text_column(key: &Bound<'_, PyAny>) -> PyResult<BindingSelector> {
+    if key.is_exact_instance_of::<PyString>() {
+        return Ok(BindingSelector::key(key.extract::<String>()?));
+    }
+    if key.is_exact_instance_of::<PyInt>() {
+        return Ok(BindingSelector::index(key.extract()?));
+    }
+    Err(PyTypeError::new_err(
+        "schema and null_values keys must be plain str headers or int positions",
+    ))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "complete local source options are shared by both declaration edits"
@@ -1559,7 +1621,7 @@ fn source(
     if let Some(values) = schema {
         let entries = values
             .iter()
-            .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<String>()?)))
+            .map(|(key, value)| Ok((text_column(&key)?, value.extract::<String>()?)))
             .collect::<PyResult<Vec<_>>>()?;
         source = source.schema(entries);
     }
@@ -1567,7 +1629,7 @@ fn source(
         if let Ok(values) = values.cast::<PyDict>() {
             let entries = values
                 .iter()
-                .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<Vec<String>>()?)))
+                .map(|(key, value)| Ok((text_column(&key)?, value.extract::<Vec<String>>()?)))
                 .collect::<PyResult<Vec<_>>>()?;
             source = source.field_null_values(entries);
         } else {

@@ -2,7 +2,7 @@
 use super::super::time::TemporalDomainCollector;
 use super::categories::Categories;
 use super::{Axis, AxisOptions, AxisOrigin, AxisSide, AxisWindow, NAME};
-use crate::data::{AxisValues, RawKeyValues};
+use crate::data::AxisValues;
 use crate::{Error, Result};
 
 /// Input to any of the four independent axis constructors.
@@ -18,7 +18,7 @@ pub trait AxisInput<Kind> {
 impl<T: TryInto<AxisWindow, Error: Into<Error>>> AxisInput<AxisWindow> for T {
     fn into_axis(self, side: AxisSide) -> Result<Axis> {
         let window = self.try_into().map_err(Into::into)?;
-        let options = AxisOptions::new().axis_limits(window.lower, window.upper)?;
+        let options = AxisOptions::new().window(window)?;
         Ok(Axis {
             side,
             parts: super::parts::Parts::default(),
@@ -43,12 +43,6 @@ impl<T: Into<AxisValues>> AxisInput<AxisValues> for T {
             })?),
             identity: crate::data::InstanceId::new(),
         })
-    }
-}
-
-impl AxisInput<AxisValues> for RawKeyValues {
-    fn into_axis(self, side: AxisSide) -> Result<Axis> {
-        AxisValues::Keys(self).into_axis(side)
     }
 }
 

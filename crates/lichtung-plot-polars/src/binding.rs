@@ -1,11 +1,16 @@
 //! Types and traits for native bindings to polars data.
 
 pub use crate::alpha::{AlphaInput, AlphaValuesInput};
-pub use crate::frontend::BindingMetadata;
+pub use crate::frontend::{
+    cell_values, BindingMetadata, CellAnnotations, CellMask, EvaluationGridInput, WeightInput,
+};
 pub use crate::input::{
-    AxisInput, BooleanInput, CategoryInput, ColorSourceInput, ColumnInput, ColumnsInput,
-    NumericInput, NumericSeriesInput, SourceRowsInput,
+    AnnotationInput, AxisInput, BarWidthInput, BaselineInput, BooleanInput, CategoryInput,
+    ColorSourceInput, ColumnInput, ColumnsInput, GapInput, MeasureInput, NumericInput,
+    NumericSeriesInput, SourceRowsInput,
 };
 pub use crate::labels::LabelInput;
 pub use crate::projection::ColumnProjection;
 pub use crate::significance::{SignificanceFacets, SignificanceMarks, SignificanceTargets};
+
+pub use crate::unit_input::{with_unit, WithUnit};

@@ -183,7 +183,7 @@ pub(super) fn encode(output: &Output, format: &Format, default: PngSizing) -> Re
 }
 
 pub(crate) fn save_inner(
-    source: &impl Source,
+    source: &dyn Source,
     path: impl AsRef<Path>,
     format: &Format,
 ) -> Result<Output> {

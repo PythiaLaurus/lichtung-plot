@@ -74,6 +74,7 @@ pub(crate) fn histogram(
     let geometry = bins
         .iter()
         .any(|(_, value)| families::present(value, args.unset))
+        || families::present(args.decade_widths, args.unset)
         || has_kde
         || has_rug
         || args.bin_stat.is_some()
@@ -124,7 +125,12 @@ pub(crate) fn histogram(
     let (rug_source, mut rug_roots) = families::context(args.rug_data)?;
     let polars = columns::polars_route(
         source.as_ref(),
-        &[args.bin_lower, args.bin_upper, args.bin_height],
+        &[
+            args.bin_lower,
+            args.bin_upper,
+            args.bin_height,
+            args.decade_widths,
+        ],
     )?;
     let mut aliases = Vec::new();
     macro_rules! numeric {
@@ -143,6 +149,17 @@ pub(crate) fn histogram(
     let bin_lower = numeric!(source.as_ref(), &mut roots, bin_lower, "bin_lower");
     let bin_upper = numeric!(source.as_ref(), &mut roots, bin_upper, "bin_upper");
     let bin_height = numeric!(source.as_ref(), &mut roots, bin_height, stat.name());
+    let widths = if families::present(args.decade_widths, args.unset) {
+        families::required(&[("decade_widths", args.decade_widths)])?;
+        Some(numeric!(
+            source.as_ref(),
+            &mut roots,
+            decade_widths,
+            "decade_widths"
+        ))
+    } else {
+        None
+    };
     let kde = if has_kde {
         Some((
             numeric!(kde_source.as_ref(), &mut kde_roots, kde_x, "kde_x"),
@@ -169,6 +186,9 @@ pub(crate) fn histogram(
         ($adapter:ident, $error:path, $finish:path) => {{
             let mut plot = $adapter::Histogram::geometry(bin_lower, bin_upper, bin_height, stat)
                 .map_err($error)?;
+            if let Some(widths) = widths {
+                plot = plot.decade_widths(widths).map_err($error)?;
+            }
             if let Some((x, y)) = kde {
                 plot = plot.kde(x, y).map_err($error)?;
             }
@@ -267,7 +287,13 @@ pub(crate) fn raincloud(
             )?
         };
     }
-    let category = column!(source.as_ref(), &mut roots, category, Category);
+    let category = columns::axis(
+        source.as_ref(),
+        args.category,
+        "category",
+        &mut roots,
+        &mut aliases,
+    )?;
     let hue = hues[0]
         .map(|value| {
             Scalar::prepare(
@@ -283,13 +309,13 @@ pub(crate) fn raincloud(
     let q1 = column!(source.as_ref(), &mut roots, q1, Numeric).numeric("q1")?;
     let median = column!(source.as_ref(), &mut roots, median, Numeric).numeric("median")?;
     let q3 = column!(source.as_ref(), &mut roots, q3, Numeric).numeric("q3")?;
-    let density_category = column!(
+    let density_category = columns::axis(
         density_source.as_ref(),
+        args.density_category,
+        "density_category",
         &mut density_roots,
-        density_category,
-        Category
-    )
-    .category("density_category")?;
+        &mut aliases,
+    )?;
     let density_hue = hues[1]
         .map(|value| {
             Scalar::prepare(
@@ -317,13 +343,13 @@ pub(crate) fn raincloud(
         Numeric
     )
     .numeric("normalized_width")?;
-    let point_category = column!(
+    let point_category = columns::axis(
         point_source.as_ref(),
+        args.point_category,
+        "point_category",
         &mut point_roots,
-        point_category,
-        Category
-    )
-    .category("point_category")?;
+        &mut aliases,
+    )?;
     let point_hue = hues[2]
         .map(|value| {
             Scalar::prepare(
@@ -345,10 +371,14 @@ pub(crate) fn raincloud(
         Numeric
     )
     .numeric("normalized_strip")?;
-    let category_dimension = category.dimension("category");
+    let category_dimension = if category.name().trim().is_empty() {
+        "category"
+    } else {
+        category.name()
+    }
+    .to_owned();
     let value_dimension = point_y.dimension("value");
     let hue_dimension = hue.as_ref().map(|hue| hue.dimension("hue"));
-    let category = category.category("category")?;
     let hue = hue.map(|hue| hue.category("hue")).transpose()?;
     let point_y = point_y.numeric("point_y")?;
     let config = match (hue, density_hue, point_hue, hue_dimension) {
@@ -490,6 +520,19 @@ pub(crate) fn owned_raincloud(
         raincloud_roots(py, geometry)?,
         Vec::new(),
     ))
+}
+
+pub(crate) fn owned_violin_curves(
+    profiles: &core::plots::DensityProfiles,
+) -> Prepared<kind::Violin> {
+    families::finish(
+        Config {
+            native: Plot::violin_curves(profiles.clone()),
+            origin: Origin::Core,
+        },
+        InputRoots::default(),
+        Vec::new(),
+    )
 }
 
 pub(crate) fn composite_precomputed_kde(

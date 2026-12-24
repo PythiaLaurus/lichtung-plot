@@ -42,6 +42,7 @@ pub(crate) enum Record {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Origin {
+    pub character: char,
     pub role: Role,
     pub base: u16,
     pub record: Record,
@@ -54,6 +55,7 @@ pub(crate) struct Origin {
 }
 
 pub(super) struct Symbol {
+    character: char,
     pub role: Role,
     pub source: Arc<Source>,
     pub template: canonical::ShapedRun,
@@ -116,9 +118,7 @@ impl Symbol {
             mirror.unwrap_or(c),
             rtl && mirror.is_none(),
         )?;
-        if style.native_alphabet.is_some()
-            && !env.inspect_face(face, |f| f.is_bold() || f.weight().to_number() >= 700)?
-        {
+        if style.native_alphabet.is_some() && !env.inspect_face(face, |f| face.is_bold(f))? {
             return Err(Error::Render(
                 format!("mathematical bold operator {ch:?} requires real bold in {face:?}").into(),
             )
@@ -154,6 +154,7 @@ impl Symbol {
         env.inspect_face(face, |font| {
             let base = Fixed::read(font, face, gid, None, role)?;
             let mut result = Self {
+                character: c,
                 role,
                 source,
                 template,
@@ -253,6 +254,7 @@ impl Symbol {
                 )
             })?;
             let origin = Origin {
+                character: self.character,
                 role: self.role,
                 base: self.base.gid,
                 record,
@@ -334,6 +336,7 @@ impl Symbol {
                 };
                 let offset = end - i64::from(overlap);
                 let origin = Origin {
+                    character: self.character,
                     role: self.role,
                     base: self.base.gid,
                     record,

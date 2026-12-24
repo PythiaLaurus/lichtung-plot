@@ -430,6 +430,13 @@ pub(super) fn logical_dtype(dtype: &Bound<'_, PyAny>) -> PyResult<Option<Dtype>>
     let py = dtype.py();
     let pd = PyModule::import(py, "pandas")?;
     let np = PyModule::import(py, "numpy")?;
+    if super::instance(dtype, "pint_pandas", "PintType")? {
+        let storage = dtype.getattr("subdtype")?;
+        if super::instance(&storage, "pint_pandas", "PintType")? {
+            return Err(PyTypeError::new_err("nested Pint storage"));
+        }
+        return logical_dtype(&storage);
+    }
     if dtype.is_instance(&np.getattr("dtype")?)? {
         return array::dtype(dtype);
     }
@@ -455,29 +462,34 @@ pub(super) fn logical_dtype(dtype: &Bound<'_, PyAny>) -> PyResult<Option<Dtype>>
     }
     if dtype.get_type().is(pd.getattr("ArrowDtype")?) {
         let arrow = dtype.getattr("pyarrow_dtype")?;
-        let types = PyModule::import(py, "pyarrow.types")?;
-        for (predicate, kind) in [
-            ("is_int8", Dtype::I8),
-            ("is_int16", Dtype::I16),
-            ("is_int32", Dtype::I32),
-            ("is_int64", Dtype::I64),
-            ("is_uint8", Dtype::U8),
-            ("is_uint16", Dtype::U16),
-            ("is_uint32", Dtype::U32),
-            ("is_uint64", Dtype::U64),
-            ("is_float32", Dtype::F32),
-            ("is_float64", Dtype::F64),
-            ("is_boolean", Dtype::Bool),
-            ("is_string", Dtype::String),
-            ("is_large_string", Dtype::String),
-        ] {
-            if types
-                .getattr(predicate)?
-                .call1((&arrow,))?
-                .extract::<bool>()?
-            {
-                return Ok(Some(kind));
-            }
+        return arrow_dtype(&arrow);
+    }
+    Ok(None)
+}
+
+pub(super) fn arrow_dtype(arrow: &Bound<'_, PyAny>) -> PyResult<Option<Dtype>> {
+    let types = PyModule::import(arrow.py(), "pyarrow.types")?;
+    for (predicate, kind) in [
+        ("is_int8", Dtype::I8),
+        ("is_int16", Dtype::I16),
+        ("is_int32", Dtype::I32),
+        ("is_int64", Dtype::I64),
+        ("is_uint8", Dtype::U8),
+        ("is_uint16", Dtype::U16),
+        ("is_uint32", Dtype::U32),
+        ("is_uint64", Dtype::U64),
+        ("is_float32", Dtype::F32),
+        ("is_float64", Dtype::F64),
+        ("is_boolean", Dtype::Bool),
+        ("is_string", Dtype::String),
+        ("is_large_string", Dtype::String),
+    ] {
+        if types
+            .getattr(predicate)?
+            .call1((arrow,))?
+            .extract::<bool>()?
+        {
+            return Ok(Some(kind));
         }
     }
     Ok(None)
@@ -513,6 +525,13 @@ pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<S
     let np = PyModule::import(py, "numpy")?;
     let rows = series.len()?;
     let dtype = series.getattr("dtype")?;
+    if super::instance(&dtype, "pint_pandas", "PintType")? {
+        let array = series.getattr("array")?;
+        if !array.getattr("dtype")?.eq(&dtype)? {
+            return Err(crate::data_error("PintArray and Series dtype disagree"));
+        }
+        return super::quantity::pint_array(&array);
+    }
     let numpy_dtype = dtype.is_instance(&np.getattr("dtype")?)?;
     let object_category =
         numpy_dtype && dtype.getattr("kind")?.extract::<String>()? == "O" && role == Role::Category;

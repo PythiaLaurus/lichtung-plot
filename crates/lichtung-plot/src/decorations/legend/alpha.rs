@@ -910,6 +910,7 @@ impl<'a> AlphaGuideBuilder<'a> {
                 fill_paint: None,
                 fill_outline: None,
                 line_pattern: None,
+                area_hatch: None,
             }),
             point: Some(style),
             ..ResolvedGuideKey::default()
@@ -933,10 +934,35 @@ impl<'a> AlphaGuideBuilder<'a> {
         unit: AlphaUnitKind,
         identity: AlphaUnit,
         alpha: Option<ResolvedAlpha>,
+        style: LineStyle,
+        mapped_pattern: bool,
+    ) -> Result<()> {
+        self.line_for_target(
+            AlphaTarget::Line,
+            role,
+            unit,
+            identity,
+            alpha,
+            style,
+            mapped_pattern,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors AlphaGuideBuilder::line with an explicit owning alpha target"
+    )]
+    pub(crate) fn line_for_target(
+        &mut self,
+        target: AlphaTarget,
+        role: AlphaGlyphRole,
+        unit: AlphaUnitKind,
+        identity: AlphaUnit,
+        alpha: Option<ResolvedAlpha>,
         mut style: LineStyle,
         mapped_pattern: bool,
     ) -> Result<()> {
-        if !self.enabled(AlphaTarget::Line) {
+        if !self.enabled(target) {
             return Ok(());
         }
         style.color = Color::from(self.neutral);
@@ -960,11 +986,12 @@ impl<'a> AlphaGuideBuilder<'a> {
                 fill_paint: None,
                 fill_outline: None,
                 point_shape: None,
+                area_hatch: None,
             }),
             line: Some(style),
             ..ResolvedGuideKey::default()
         };
-        self.push(AlphaTarget::Line, unit, role, identity, alpha, key)
+        self.push(target, unit, role, identity, alpha, key)
     }
 
     pub(crate) fn fill(
@@ -980,6 +1007,7 @@ impl<'a> AlphaGuideBuilder<'a> {
             return Ok(());
         }
         style.color = Color::from(self.neutral);
+        style.hatch = None;
         if mapped_outline {
             style.stroke = Color::from(self.neutral).with_alpha(style.stroke.get_alpha());
         }
@@ -1002,6 +1030,7 @@ impl<'a> AlphaGuideBuilder<'a> {
                 line_stroke: None,
                 point_shape: None,
                 line_pattern: None,
+                area_hatch: Some(StyleExplanation::Constant),
             }),
             fill: Some(style),
             ..ResolvedGuideKey::default()
@@ -1133,7 +1162,7 @@ fn alpha_section(
                     .map_err(|_| Error::Render("alpha guide ordinal overflow".into()))?,
             }),
             display_label: source_arc(crate::Text::from(label))?,
-            key: sample_key(prototype, source.target, example.alpha),
+            key: sample_key(prototype, example.alpha)?,
             sources: shared_slice(Vec::new())?,
         })
     }))?;
@@ -1144,6 +1173,13 @@ fn alpha_section(
         unit: source.unit,
     };
     let title = title(labels, values.raw_name(), source.target, source.unit)?;
+    let display_title = match values
+        .get_numeric_source()
+        .and_then(crate::NumericValues::get_unit)
+    {
+        Some(unit) => unit.display_title(&title)?,
+        None => crate::Text::from(title),
+    };
     let pending_owner = match mode {
         AlphaMaterialization::DeferredLocal => Some(Arc::new(PendingAlphaOwner {
             owner: binding.owner.try_copy()?,
@@ -1171,32 +1207,26 @@ fn alpha_section(
     }
     Ok(PreparedGuideSection {
         identity: GuideSectionIdentity::Alpha(identity),
-        display_title: Some(crate::data::source::source_arc(crate::Text::from(title))?),
+        display_title: Some(crate::data::source::source_arc(display_title)?),
         orientation: None,
         body: GuideSectionBody::Alpha(source_arc(body)?),
     })
 }
 
-fn sample_key(prototype: &ResolvedGuideKey, target: AlphaTarget, alpha: f64) -> ResolvedGuideKey {
+fn sample_key(prototype: &ResolvedGuideKey, alpha: f64) -> Result<ResolvedGuideKey> {
     let mut key = prototype.clone();
-    match target {
-        AlphaTarget::Point => {
-            let point = key
-                .point
-                .as_mut()
-                .expect("point alpha has its actual glyph");
-            point.color = point.color.with_alpha(alpha);
-        }
-        AlphaTarget::Line => {
-            let line = key.line.as_mut().expect("line alpha has its actual glyph");
-            line.color = line.color.with_alpha(alpha);
-        }
-        AlphaTarget::Fill => {
-            let fill = key.fill.as_mut().expect("fill alpha has its actual glyph");
-            fill.color = fill.color.with_alpha(alpha);
-        }
+    if let Some(point) = key.point.as_mut() {
+        point.color = point.color.with_alpha(alpha);
+    } else if let Some(line) = key.line.as_mut() {
+        line.color = line.color.with_alpha(alpha);
+    } else if let Some(fill) = key.fill.as_mut() {
+        fill.color = fill.color.with_alpha(alpha);
+    } else {
+        return Err(Error::Render(
+            "alpha section prototype has no actual glyph".into(),
+        ));
     }
-    key
+    Ok(key)
 }
 
 fn title(

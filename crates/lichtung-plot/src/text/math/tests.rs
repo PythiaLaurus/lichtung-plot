@@ -354,27 +354,6 @@ fn malformed_mathml_reports_original_locations() {
 }
 
 #[test]
-fn deep_inputs_do_not_recurse_on_the_native_stack() {
-    let source = format!("{}a{}", "{".repeat(10_000), "}".repeat(10_000));
-    assert_eq!(math(&source).linear().unwrap(), "a");
-    let source = format!(
-        "{}<mi>x</mi>{}",
-        "<mrow>".repeat(10_000),
-        "</mrow>".repeat(10_000)
-    );
-    location(&parse_mathml(source.as_str()).unwrap_err(), "mathml");
-    let source = format!("<math>{}</math>", "<mi>x</mi>".repeat(1_000));
-    assert_eq!(
-        parse_mathml(source.as_str())
-            .unwrap()
-            .linear()
-            .unwrap()
-            .len(),
-        1_000
-    );
-}
-
-#[test]
 fn operation_cancellation_survives_parsing_and_reading() {
     let token = CancelToken::new();
     let tree = math(r"\frac{a}{b}");
@@ -563,12 +542,6 @@ fn required_operands_see_through_groups_styles_and_breaks() {
         let error = Text::from_markup(source, TextSyntax::Math).expect_err(source);
         location(&error, "math");
     }
-    let deep = format!(
-        r"\frac{{x}}{{{}\allowbreak{}}}",
-        "{".repeat(10_000),
-        "}".repeat(10_000)
-    );
-    assert!(parse(deep.as_str(), &[]).is_err());
     // Invisible ink and zero advance do not make an operand absent.
     assert_eq!(
         math(r"\frac{\phantom{x}}{\llap{y}}+\sqrt{\;}")

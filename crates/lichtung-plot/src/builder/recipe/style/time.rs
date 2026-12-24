@@ -17,14 +17,18 @@ use super::PlotDescription;
 const FIELDS: &[&str] = &["format", "zone"];
 
 pub(super) fn supported(kind: PlotKind) -> bool {
-    matches!(
-        kind,
-        PlotKind::Line
-            | PlotKind::LinePath
-            | PlotKind::Scatter
-            | PlotKind::Trajectory
-            | PlotKind::Drawing
-    )
+    crate::kind::Capability::NativeScale.admits(kind)
+        || matches!(
+            kind,
+            PlotKind::Line
+                | PlotKind::Stackplot
+                | PlotKind::Step
+                | PlotKind::SummaryLine
+                | PlotKind::LinePath
+                | PlotKind::Scatter
+                | PlotKind::Trajectory
+                | PlotKind::Drawing
+        )
 }
 
 pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {

@@ -50,7 +50,6 @@ fn resolve_series_token<'a>(
 pub(crate) fn resolve(
     position: &TextPosition,
     reference: &crate::text::orientation::TextReferenceResolver<'_, '_>,
-    theme: &crate::theme::ResolvedTheme,
 ) -> Result<[ReferenceAxis; 2]> {
     let Position::Coordinates(x, y) = &position.0 else {
         return Err(Error::Render(
@@ -106,7 +105,7 @@ pub(crate) fn resolve(
                         }));
                     }
                 }
-                let value = data(value, side, registered, theme)?;
+                let value = data(value, side, registered, Some(&layout.projection))?;
                 let (x, y) = if side == 0 {
                     layout
                         .projection
@@ -148,7 +147,7 @@ pub(crate) fn data(
     coordinate: &DataCoordinate,
     side: usize,
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
-    theme: &crate::theme::ResolvedTheme,
+    projection: Option<&crate::layout::Projection>,
 ) -> Result<f64> {
     let axes = registered
         .axes
@@ -172,7 +171,11 @@ pub(crate) fn data(
                     .into(),
                 ));
             }
-            let value = value.get();
+            let value = value.resolve(
+                registered.source.payload.axes[side].effective_unit(),
+                registered.source.axis_equivalency(side),
+                ["x", "y"][side],
+            )?;
             if side == 0 && axes.logarithmic() {
                 if value <= 0.0 {
                     return Err(Error::Render(
@@ -260,19 +263,18 @@ pub(crate) fn data(
                         _ => None,
                     })
                     .ok_or_else(|| Error::Data("annotation distribution scope is absent".into()))?;
-                return marks.series_center(cat_token, &series_token);
+                return marks.series_center(registered.source, cat_token, &series_token);
             }
-            let mode = Some(registered.family.as_ref())
-                .and_then(|family| match family {
-                    crate::orchestrator::registration::FamilyRef::Bars { mode, .. } => Some(mode),
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    Error::Data(
-                        "category-series text reference requires positioned series on the actual axis"
-                            .into(),
-                    )
-                })?;
+            let crate::orchestrator::registration::FamilyRef::Bars { marks, .. } =
+                registered.family.as_ref()
+            else {
+                return Err(Error::Data(
+                    "category-series text reference requires positioned series on the actual axis"
+                        .into(),
+                ));
+            };
+            let projection = projection
+                .ok_or_else(|| Error::Data("bar series requires a panel projection".into()))?;
             let groups = registered
                 .family
                 .as_ref()
@@ -282,17 +284,13 @@ pub(crate) fn data(
                 .iter()
                 .position(|raw| raw == &series_token)
                 .ok_or_else(|| Error::Data("annotation series is absent".into()))?;
-            Ok(crate::plots::bar_data::category_center(
-                cat_index,
-                Some(series_idx),
-                groups.len(),
-                mode,
-                theme
-                    .marks
-                    .get_extents()
-                    .get_categories()
-                    .group_span(side == 1),
-            ))
+            crate::plots::bar_data::geometry::positioned_centers(
+                registered,
+                marks,
+                projection,
+                side == 1,
+            )?
+            .require(cat_index, Some(series_idx))
         }
     }
 }

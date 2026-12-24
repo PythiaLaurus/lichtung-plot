@@ -91,11 +91,11 @@ fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
     let density = geometry.density_category();
     let points = geometry.point_category();
     assert_eq!(
-        density.get_strings().unwrap().iter().collect::<Vec<_>>(),
+        density.get_category().unwrap().iter().collect::<Vec<_>>(),
         [Some("b"), Some("a"), Some("b"), Some("a")]
     );
     assert_eq!(
-        points.get_strings().unwrap().iter().collect::<Vec<_>>(),
+        points.get_category().unwrap().iter().collect::<Vec<_>>(),
         [Some("b"), Some("a"), Some("b")]
     );
     let alpha = array![0., 230., 128.];

@@ -53,6 +53,7 @@ struct RootTextRole {
 pub(crate) struct RootTitleBlockPlan {
     alignments: RootAlignments,
     roles: [Option<RootTextRole>; 3],
+    horizontal_span: [f64; 2],
     pub(crate) reserves: std::sync::Arc<RootTextReserves>,
 }
 
@@ -405,8 +406,60 @@ impl RootTitleBlockPlan {
         Ok(Self {
             alignments,
             roles,
+            horizontal_span: [text_span.x0, text_span.x1],
             reserves: std::sync::Arc::new(reserves),
         })
+    }
+
+    /// Center eligible headings on the actual scientific plot area while keeping
+    /// them complete and inside their original post-inset horizontal span.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "canonical layout quanta convert back to CSS pixels"
+    )]
+    pub(crate) fn center_on_axes(&mut self, area: PixelRect) -> Result<(), Error> {
+        if area.x1 <= area.x0 || ![area.x0, area.x1].into_iter().all(f64::is_finite) {
+            return Ok(());
+        }
+        let target = (area.x0 + area.x1) * 0.5;
+        let [span_x0, span_x1] = self.horizontal_span;
+        for (role, alignment) in self.roles[..2]
+            .iter_mut()
+            .zip([self.alignments.title, self.alignments.subtitle])
+        {
+            let Some(role) = role else {
+                continue;
+            };
+            if alignment != TextAlignment::Center || role.text.lines.is_empty() {
+                continue;
+            }
+            if role.text.request.as_ref().is_some_and(|request| {
+                let instructions = request.instructions();
+                instructions.anchor.is_some() || instructions.offset.is_some()
+            }) {
+                continue;
+            }
+            let logical = placement::logical_bounds(role.placement, &role.text)?;
+            let current = (logical.x0 + logical.x1) * 0.5;
+            let mut dx = target - current;
+            let footprint = placement::footprint(role.placement, &role.text)?;
+            let lower = span_x0 - footprint.x0;
+            let upper = span_x1 - footprint.x1;
+            dx = if lower <= upper {
+                dx.clamp(lower, upper)
+            } else {
+                0.0
+            };
+            let dx = crate::layout::kernel::nearest_spatial_quanta(dx)? as f64 / 1024.0;
+            if dx == 0.0 {
+                continue;
+            }
+            role.placement.position.x += dx;
+            role.bounds.x0 += dx;
+            role.bounds.x1 += dx;
+            role.text = role.text.clone().translate_paint_region(dx, 0.0);
+        }
+        Ok(())
     }
 
     /// Width-dependent text and owned gaps, before the parent assigns height.

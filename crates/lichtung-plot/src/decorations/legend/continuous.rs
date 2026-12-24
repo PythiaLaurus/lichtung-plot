@@ -5,17 +5,91 @@ use super::{GuideText, GuideTextRole, LegendCall, LegendMetrics};
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::layout::kernel::{SpatialRounding, TrackSpec};
 use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
-use crate::render::backend::{self, FillStyle, PlacedText, Point2D, TextAnchor};
+use crate::render::backend::{
+    self, FillStyle, PlacedText, PlannedTextPlacement, Point2D, TextAnchor,
+};
 use crate::theme::spacing::ExactLength;
 use crate::theme::ColorbarPaint;
 use crate::Error;
+
+/// Shared geometry for sectioned and channel colorbars, in label em.
+#[derive(Clone, Debug)]
+pub(crate) struct ColorbarStyle {
+    pub(crate) thickness: f64,
+    pub(crate) outward: f64,
+    inward: f64,
+    stroke: Option<backend::LineStyle>,
+}
+impl ColorbarStyle {
+    pub(crate) fn new(theme: &crate::theme::ResolvedTheme, em: f64) -> crate::Result<Self> {
+        let thickness = theme
+            .legend
+            .lengths(em, em)?
+            .thickness
+            .pixels_rounded(SpatialRounding::NearestEven)?;
+        if thickness <= 0. {
+            return Err(Error::Render(
+                "colorbar thickness collapses in CSS quanta".into(),
+            ));
+        }
+        let direction = theme.legend.get_colorbar_tick_direction();
+        let (outward, inward) = direction.map_or((0., 0.), |d| d.split(0.3 * em));
+        Ok(Self {
+            thickness,
+            outward,
+            inward: inward.min(thickness),
+            stroke: direction.map(|_| backend::LineStyle {
+                color: theme.typography.guides.legend_label.get_color(),
+                width: 1.,
+                pattern: crate::style::LinePattern::Solid,
+            }),
+        })
+    }
+
+    pub(crate) fn tick(
+        &self,
+        edge: Point2D,
+        horizontal: bool,
+    ) -> Option<([Point2D; 2], backend::LineStyle)> {
+        let stroke = self.stroke.clone()?;
+        let endpoints = if horizontal {
+            [
+                Point2D::new(edge.x, edge.y + self.inward),
+                Point2D::new(edge.x, edge.y - self.outward),
+            ]
+        } else {
+            [
+                Point2D::new(edge.x - self.inward, edge.y),
+                Point2D::new(edge.x + self.outward, edge.y),
+            ]
+        };
+        Some((endpoints, stroke))
+    }
+}
 
 fn hard(value: &ExactLength) -> Result<i64, Error> {
     Ok(value.round(SpatialRounding::Ceil)?.quanta())
 }
 
 fn centered_text(plan: ResolvedTextPlan, x: f64, y: f64) -> Result<PlacedText, Error> {
-    PlacedText::middle(plan, Point2D::new(x, y), TextAnchor::Middle, 0.0)
+    let offset =
+        super::measurement::pixels(plan.first_line_center_above_baseline_quanta().unwrap_or(0));
+    let placement = crate::layout::text::placement::resolve(
+        PlannedTextPlacement::baseline(Point2D::new(x, y - offset), TextAnchor::Middle, 0.0),
+        &plan,
+        None,
+    )?;
+    Ok(PlacedText { plan, placement })
+}
+
+fn top_aligned_text(plan: ResolvedTextPlan, x: f64, top: f64) -> Result<PlacedText, Error> {
+    let baseline = top - super::measurement::pixels(plan.first_baseline_quanta.unwrap_or(0));
+    let placement = crate::layout::text::placement::resolve(
+        PlannedTextPlacement::baseline(Point2D::new(x, baseline), TextAnchor::Middle, 0.0),
+        &plan,
+        None,
+    )?;
+    Ok(PlacedText { plan, placement })
 }
 
 fn projected_minimum(
@@ -50,14 +124,7 @@ pub(super) fn intrinsic_width(
     metrics: &LegendMetrics,
 ) -> Result<ExactLength, Error> {
     let mut width = ExactLength::pixels(0.0)?;
-    for label in descriptor
-        .ticks
-        .numeric
-        .labels
-        .iter()
-        .map(String::as_str)
-        .chain(descriptor.missing.iter().map(|key| key.label.as_str()))
-    {
+    for label in descriptor.ticks.numeric.labels.iter().map(String::as_str) {
         let plan = theme.measure_appearance_text(
             label,
             theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
@@ -66,11 +133,28 @@ pub(super) fn intrinsic_width(
         )?;
         let column = metrics
             .exact
-            .key_width
+            .thickness
+            .add_pixels(metrics.colorbar.outward)?
             .add_length(&metrics.exact.key_label_gap)
             .add_pixels(plan.width().max(plan.fit_width()))?;
         if width.compare(&column).is_lt() {
             width = column;
+        }
+    }
+    if let Some(key) = &descriptor.missing {
+        let plan = theme.measure_appearance_text(
+            &key.label,
+            theme.guide_text_appearance(GuideTextRole::Entry),
+            PhysicalTextAlignment::Start,
+            "continuous guide missing key",
+        )?;
+        let candidate = metrics
+            .exact
+            .key_width
+            .add_length(&metrics.exact.key_label_gap)
+            .add_pixels(plan.width().max(plan.fit_width()))?;
+        if width.compare(&candidate).is_lt() {
+            width = candidate;
         }
     }
     if let Some(text) = &descriptor.ticks.numeric.explanation {
@@ -175,7 +259,15 @@ impl ColorContent {
             .and_then(|key| key.outline.as_ref())
             .map_or(0.0, |outline| f64::from(outline.get_width()) / 2.0);
         let missing_height = if let Some(plan) = &missing {
-            let key = metrics.exact.key_width.add_pixels(missing_inset)?;
+            let first_line_offset = super::measurement::pixels(
+                plan.first_line_center_from_middle_quanta()
+                    .unwrap_or(0)
+                    .max(0),
+            );
+            let key = metrics
+                .exact
+                .key_width
+                .add_pixels(2.0 * first_line_offset + missing_inset)?;
             let text = ExactLength::pixels(plan.height())?;
             if key.compare(&text).is_lt() {
                 text
@@ -217,10 +309,12 @@ impl ColorContent {
                 })
                 .fold(0.0_f64, f64::max);
             let half_box = if horizontal {
-                plan.width().max(plan.fit_width())
+                plan.width().max(plan.fit_width()) / 2.0
             } else {
-                plan.height()
-            } / 2.0;
+                let bounds =
+                    crate::layout::text::placement::logical_bounds(placed.placement, &placed.plan)?;
+                (-bounds.y0).max(bounds.y1)
+            };
             along.push(half_box.max(painted));
         }
         let fractions = &descriptor.ticks.fractions;
@@ -237,9 +331,20 @@ impl ColorContent {
                 )
                 .into());
         }
+        let anchors = &descriptor.ticks.mandatory;
+        let required_along: Vec<_> = anchors.iter().map(|&i| along[i]).collect();
+        let required_fractions: Vec<_> = anchors.iter().map(|&i| fractions[i]).collect();
         let required = projected_minimum(
-            &along,
-            fractions,
+            if anchors.is_empty() {
+                &along
+            } else {
+                &required_along
+            },
+            if anchors.is_empty() {
+                fractions
+            } else {
+                &required_fractions
+            },
             &metrics.exact.row_gap.add_pixels(2.0 / 1024.0)?,
             &metrics.exact.minimum,
         )?
@@ -300,7 +405,8 @@ impl ColorContent {
         let body = if self.horizontal {
             metrics
                 .exact
-                .key_width
+                .thickness
+                .add_pixels(metrics.colorbar.outward)?
                 .add_length(&metrics.exact.row_gap)
                 .add_pixels(self.label_height)?
         } else {
@@ -407,7 +513,8 @@ impl ColorContent {
         } else {
             metrics
                 .exact
-                .key_width
+                .thickness
+                .add_pixels(metrics.colorbar.outward)?
                 .add_length(&metrics.exact.key_label_gap)
                 .add_pixels(self.label_width)?
         };
@@ -434,7 +541,7 @@ impl ColorContent {
                 )
                 .into());
         }
-        let thickness = metrics.handle_w;
+        let thickness = metrics.colorbar.thickness;
         let (gradient, start, end) = if self.horizontal {
             (
                 PixelRect::new(first, first + length, -thickness, 0.0),
@@ -454,7 +561,8 @@ impl ColorContent {
         let extremes = descriptor.selection.get_extremes();
         let label_x = metrics
             .exact
-            .key_width
+            .thickness
+            .add_pixels(metrics.colorbar.outward)?
             .add_length(&metrics.exact.key_label_gap)
             .pixels_rounded(SpatialRounding::NearestEven)?;
         let row_gap = metrics
@@ -467,21 +575,29 @@ impl ColorContent {
             self.labels.len(),
             "placed continuous guide labels",
         )?;
-        for (plan, &fraction) in self.labels.into_iter().zip(&descriptor.ticks.fractions) {
-            let (x, y) = if self.horizontal {
-                (
+        let indices = descriptor.ticks.selected(
+            &self.along,
+            length,
+            row_gap + 2. / 1024.,
+            metrics.font_size,
+        )?;
+        for (index, plan) in self.labels.into_iter().enumerate() {
+            if indices.binary_search(&index).is_err() {
+                continue;
+            }
+            let fraction = descriptor.ticks.fractions[index];
+            if self.horizontal {
+                labels.push(top_aligned_text(
+                    plan,
                     gradient.x0 + length * fraction,
-                    -thickness - row_gap - self.label_height / 2.0,
-                )
+                    -thickness - row_gap - metrics.colorbar.outward,
+                )?);
             } else {
-                (
-                    label_x + plan.width() / 2.0,
-                    gradient.y0 + length * fraction,
-                )
-            };
-            labels.push(centered_text(plan, x, y)?);
+                let x = label_x + plan.width() / 2.0;
+                labels.push(centered_text(plan, x, gradient.y0 + length * fraction)?);
+            }
         }
-        let indices = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
+
         let region = PixelRect::new(
             0.0,
             content_width.pixels_rounded(SpatialRounding::Floor)?,
@@ -499,18 +615,34 @@ impl ColorContent {
             .missing
             .zip(descriptor.missing.as_ref())
             .map(|(plan, key)| {
+                let thickness = metrics.handle_w;
+                let label_x = thickness + metrics.handle_text;
                 let bottom = -occupied_height.pixels_rounded(SpatialRounding::NearestEven)?
                     + self
                         .explanation_height
                         .pixels_rounded(SpatialRounding::NearestEven)?;
-                let row_height = plan.height().max(thickness + self.missing_inset);
+                let first_line_offset = super::measurement::pixels(
+                    plan.first_line_center_from_middle_quanta()
+                        .unwrap_or(0)
+                        .max(0),
+                );
+                let row_height = plan
+                    .height()
+                    .max(thickness + 2.0 * first_line_offset + self.missing_inset);
+                let center = bottom + row_height / 2.0;
+                let first_center = center + first_line_offset;
                 Ok::<_, Error>((
-                    PixelRect::new(0.0, thickness, bottom, bottom + thickness),
+                    PixelRect::new(
+                        0.0,
+                        thickness,
+                        first_center - thickness / 2.0,
+                        first_center + thickness / 2.0,
+                    ),
                     crate::theme::FixedFillTheme::new(key.fill, key.outline.clone())?
                         .backend_style(),
                     PlacedText::middle(
                         plan,
-                        Point2D::new(label_x, bottom + row_height / 2.0),
+                        Point2D::new(label_x, center),
                         TextAnchor::Start,
                         0.0,
                     )?,
@@ -535,6 +667,16 @@ impl ColorContent {
             under_cap: extremes.under,
             over_cap: extremes.over,
             horizontal: self.horizontal,
+            ticks: crate::data::source::collect_source(indices.iter().filter_map(|&i| {
+                let fraction = descriptor.ticks.fractions[i];
+                let edge = if self.horizontal {
+                    Point2D::new(gradient.x0 + length * fraction, gradient.y0)
+                } else {
+                    Point2D::new(gradient.x1, gradient.y0 + length * fraction)
+                };
+                metrics.colorbar.tick(edge, self.horizontal).map(Ok)
+            }))?,
+            indices,
             labels,
             missing,
             explanation,
@@ -572,7 +714,9 @@ pub(super) struct MeasuredColorBody {
     paint: ColorbarPaint,
     under_cap: Option<crate::Color>,
     over_cap: Option<crate::Color>,
-    horizontal: bool,
+    pub(super) horizontal: bool,
+    ticks: Vec<([Point2D; 2], backend::LineStyle)>,
+    indices: Vec<usize>,
     labels: Vec<PlacedText>,
     missing: Option<(PixelRect, FillStyle, PlacedText)>,
     pub(super) explanation: Option<PlacedText>,
@@ -589,7 +733,10 @@ impl MeasuredColorBody {
             + usize::from(self.over_cap.is_some())
             + usize::from(self.explanation.is_some())
             + 2 * usize::from(self.missing.is_some());
-        paint.checked_add(self.labels.len())?.checked_add(extras)
+        paint
+            .checked_add(self.ticks.len())?
+            .checked_add(self.labels.len())?
+            .checked_add(extras)
     }
 
     fn labels_have_clearance(&self, horizontal: bool, gap: f64) -> Result<bool, Error> {
@@ -723,7 +870,14 @@ impl MeasuredColorBody {
             };
             emit(LegendCall::Fill(quad, fill, None))?;
         }
-        for (index, label) in self.labels.iter().enumerate() {
+        for (points, stroke) in &self.ticks {
+            emit(LegendCall::Line(
+                points.map(translate),
+                stroke.clone(),
+                None,
+            ))?;
+        }
+        for (&index, label) in self.indices.iter().zip(&self.labels) {
             emit(text(GuideText::Label(GuideTextRole::Number, index), label))?;
         }
         if let Some(explanation) = &self.explanation {

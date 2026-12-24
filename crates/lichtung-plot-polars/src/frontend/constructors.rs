@@ -8,7 +8,9 @@ use super::PlotAdapter;
 use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    binding::{AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, NumericInput},
+    binding::{
+        AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, MeasureInput, NumericInput,
+    },
     data::{AxisValues, Bounds, DataSourceInfo, RawKey},
     kind,
     plots::{BarInput, CoefficientInput, DumbbellEndpoints, HistogramInput},
@@ -67,12 +69,24 @@ records!(Histogram, new, from_data, samples_input,
     (samples: NumericInput => bind_numeric), (), Plot::histogram(HistogramInput::samples(samples)));
 records!(Density, new, from_data, samples_input,
     (value: NumericInput => bind_numeric), (), Plot::density(value));
+records!(Density, curve, curve_from_data, curve_input,
+    (x: NumericInput => bind_numeric, density: NumericInput => bind_numeric), (),
+    Plot::density_curve(x, density));
+records!(Ecdf, new, from_data, samples_input,
+    (samples: NumericInput => bind_numeric), (), Plot::ecdf(samples));
+records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq, new, from_data, samples_input,
     (value: NumericInput => bind_numeric), (), Plot::qq(value));
 records!(PointInterval, new, from_data, estimates_input,
-    (category: CategoryInput => bind_category, estimate: NumericInput => bind_numeric,
+    (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
     Plot::point_interval(category, estimate, Bounds::new(lower, upper)));
+records!(Step, new, from_data, bind_xy_coords,
+    (x: AxisInput => bind_axis, y: NumericInput => bind_numeric), (),
+    Plot::step(x, y));
+records!(SummaryLine, new, from_data, summary_line_input,
+    (x: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
+    Plot::summary_line(x, value));
 records!(Trajectory, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));
@@ -85,9 +99,73 @@ records!(Trajectory, new_categorical_x, from_data_categorical_x, category_coordi
 records!(LinePath, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis), (),
     Plot::line_path(x, y));
+
+impl<'source> PlotAdapter<'source, kind::Stairs> {
+    /// Bind direct `n + 1` monotonic edges and `n` interval values.
+    pub fn new(edges: impl AxisInput, values: impl NumericInput) -> BindingResult<Self> {
+        Self::stairs_input(None, edges, values)
+    }
+
+    /// Bind direct `n + 1` monotonic edges and `n` interval values from `source`.
+    pub fn from_data(
+        source: &'source DataFrame,
+        edges: impl AxisInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::stairs_input(Some(source), edges, values)
+    }
+
+    /// Bind direct `n` interval values with explicitly generated `0..=n` edges.
+    pub fn indexed(values: impl NumericInput) -> BindingResult<Self> {
+        Self::stairs_indexed_input(None, values)
+    }
+
+    /// Bind `n` interval values from `source` with explicitly generated `0..=n` edges.
+    pub fn indexed_from_data(
+        source: &'source DataFrame,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::stairs_indexed_input(Some(source), values)
+    }
+
+    fn stairs_input(
+        source: Option<&'source DataFrame>,
+        edges: impl AxisInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let edges = capture.bind(edges, 1, |input, src| input.bind_axis(src, "edges"))?;
+        let values = capture.bind(values, 1, |input, src| input.bind_numeric(src, "values"))?;
+        let len = values.len();
+        Ok(Self::bound(
+            Plot::stairs(edges, values),
+            source,
+            Some(len),
+            capture.reference(),
+        ))
+    }
+
+    fn stairs_indexed_input(
+        source: Option<&'source DataFrame>,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let values = capture.bind(values, 1, |input, src| input.bind_numeric(src, "values"))?;
+        let len = values.len();
+        Ok(Self::bound(
+            Plot::stairs_indexed(values),
+            source,
+            Some(len),
+            capture.reference(),
+        ))
+    }
+}
 records!(LinePath, grouped, grouped_from_data, grouped_coordinates,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
     Plot::line_path_grouped(x, y, group));
+records!(Stem, new, from_data, stem_input,
+    (position: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
+    Plot::stem(position, value));
 records!(Interaction, new, from_data, estimates_input,
     (condition: CategoryInput => bind_category, estimate: NumericInput => bind_numeric, group: CategoryInput => bind_category,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
@@ -104,24 +182,24 @@ records!(Forest, new, from_data, estimates_input,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (reference: f64),
     Plot::forest(term, estimate, Bounds::new(lower, upper), reference));
 records!(Dumbbell, new, from_data, paired_input,
-    (category: CategoryInput => bind_category, left: NumericInput => bind_numeric, right: NumericInput => bind_numeric),
+    (category: AxisInput => bind_axis, left: NumericInput => bind_numeric, right: NumericInput => bind_numeric),
     (endpoints: DumbbellEndpoints), Plot::dumbbell(category, left, right, endpoints));
 records!(Heatmap, records, records_from_data, records_input,
     (x: CategoryInput => bind_category, y: CategoryInput => bind_category, fill: NumericInput => bind_numeric), (),
     Plot::heatmap(x, y, fill));
 records!(StackedBar, new, from_data, estimates_input,
-    (category: CategoryInput => bind_category, value: NumericInput => bind_numeric, series: CategoryInput => bind_category), (),
+    (category: AxisInput => bind_axis, value: NumericInput => bind_numeric, series: CategoryInput => bind_category), (),
     Plot::stacked_bar(category, value, series));
 records!(StackedHorizontalBar, new, from_data, estimates_input,
-    (category: CategoryInput => bind_category, value: NumericInput => bind_numeric, series: CategoryInput => bind_category), (),
+    (category: AxisInput => bind_axis, value: NumericInput => bind_numeric, series: CategoryInput => bind_category), (),
     Plot::stacked_horizontal_bar(category, value, series));
 records!(Beeswarm, new, from_data, samples_input,
-    (category: CategoryInput => bind_category, value: NumericInput => bind_numeric), (),
+    (category: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
     Plot::beeswarm(category, value));
 impl<'source> PlotAdapter<'source, kind::Beeswarm> {
     /// Bind direct observations with a fixed or continuously mapped color.
     pub fn colored(
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
         color: impl ColorSourceInput,
     ) -> std::result::Result<Self, AdapterError> {
@@ -131,7 +209,7 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
     /// Bind source columns or direct values with a fixed or mapped color.
     pub fn colored_from_data(
         source: &'source DataFrame,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
         color: impl ColorSourceInput,
     ) -> std::result::Result<Self, AdapterError> {
@@ -140,13 +218,13 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
 
     fn colored_input(
         source: Option<&'source DataFrame>,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
         color: impl ColorSourceInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source);
         let category = capture.bind(category, 1, |input, source| {
-            input.bind_category(source, "category")
+            input.bind_axis(source, "category")
         })?;
         let value = capture.bind(value, 1, |input, source| {
             input.bind_numeric(source, "value")
@@ -165,26 +243,217 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
 }
 records!(Waterfall, new, from_data, deltas_input,
     (category: CategoryInput => bind_category, delta: NumericInput => bind_numeric), (base: f64), Plot::waterfall(category, delta, base));
+impl<'source> PlotAdapter<'source, kind::Waterfall> {
+    /// Bind direct variables for staged waterfall mode.
+    pub fn stages(
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        measure: impl MeasureInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::stages_input(None, category, value, measure)
+    }
+
+    /// Bind fields or direct variables in a DataFrame for staged waterfall mode.
+    pub fn stages_from_data(
+        source: &'source DataFrame,
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        measure: impl MeasureInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::stages_input(Some(source), category, value, measure)
+    }
+
+    fn stages_input(
+        source: Option<&'source DataFrame>,
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        measure: impl MeasureInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_category(source, "category")
+        })?;
+        let len = category.len();
+        let value = capture.bind(value, 1, |input, source| {
+            input.bind_numeric(source, "value")
+        })?;
+        length("value", value.name(), len, value.len())?;
+        let (measures, measure_source) = measure.bind_measures(source, "measure", &category)?;
+        length("measure", "measure", len, measures.len())?;
+        let mut plot = Plot::waterfall_stages(category, value, measures);
+        if let Some(src) = measure_source {
+            plot = plot.with_measure_source(src);
+        }
+        Ok(Self::bound(plot, source, Some(len), capture.reference()))
+    }
+
+    /// Bind a per-row real baseline column for staged waterfall mode.
+    pub fn base_values(
+        mut self,
+        values: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let values = self.capture().bind(values, 1, |input, source| {
+            input.bind_numeric(source, "baseline")
+        })?;
+        if let Some(len) = self.bindings.len {
+            length("baseline", values.name(), len, values.len())?;
+        }
+        self.plot = self.plot.base_values(values);
+        Ok(self)
+    }
+}
 
 macro_rules! bar_modes {
     ($kind:ident, $native:ident) => {
         records!($kind, new, from_data, samples_input,
-            (category: CategoryInput => bind_category, samples: NumericInput => bind_numeric), (),
+            (category: AxisInput => bind_axis, samples: NumericInput => bind_numeric), (),
             Plot::$native(category, BarInput::samples(samples)));
         records!($kind, with_error_bar, with_error_bar_from_data, configured_samples_input,
-            (category: CategoryInput => bind_category, samples: NumericInput => bind_numeric), (policy: impl Into<ErrorBar>),
+            (category: AxisInput => bind_axis, samples: NumericInput => bind_numeric), (policy: impl Into<ErrorBar>),
             Plot::$native(category, BarInput::samples(samples).error_bar(policy)));
         records!($kind, estimates, estimates_from_data, estimates_input,
-            (category: CategoryInput => bind_category, estimate: NumericInput => bind_numeric), (),
+            (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric), (),
             Plot::$native(category, BarInput::estimates(estimate)));
         records!($kind, estimates_with_error_bars, estimates_with_error_bars_from_data, interval_input,
-            (category: CategoryInput => bind_category, estimate: NumericInput => bind_numeric,
+            (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric,
                 lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
             Plot::$native(category, BarInput::estimates_with_error_bars(estimate, Bounds::new(lower, upper))));
+        records!($kind, estimates_with_intervals, estimates_with_intervals_from_data, independent_interval_input,
+            (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric,
+                lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::estimates_with_intervals(estimate, lower, upper)));
+        records!($kind, heights, heights_from_data, heights_input,
+            (category: AxisInput => bind_axis, height: AxisInput => bind_axis), (),
+            Plot::$native(category, BarInput::heights(height)));
+        records!($kind, heights_with_error_bars, heights_with_error_bars_from_data, heights_error_input,
+            (category: AxisInput => bind_axis, height: AxisInput => bind_axis,
+                lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::heights_with_error_bars(height, Bounds::new(lower, upper))));
+        records!($kind, heights_with_offsets, heights_with_offsets_from_data, heights_offsets_input,
+            (category: AxisInput => bind_axis, height: AxisInput => bind_axis,
+                minus: NumericInput => bind_numeric, plus: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::heights_with_offsets(height, minus, plus)));
+        records!($kind, spans, spans_from_data, spans_input,
+            (category: AxisInput => bind_axis, start: AxisInput => bind_axis, end: AxisInput => bind_axis), (),
+            Plot::$native(category, BarInput::spans(start, end)));
+        records!($kind, spans_with_error_bars, spans_with_error_bars_from_data, spans_error_input,
+            (category: AxisInput => bind_axis, start: AxisInput => bind_axis, end: AxisInput => bind_axis,
+                lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::spans_with_error_bars(start, end, Bounds::new(lower, upper))));
+        records!($kind, spans_with_offsets, spans_with_offsets_from_data, spans_offsets_input,
+            (category: AxisInput => bind_axis, start: AxisInput => bind_axis, end: AxisInput => bind_axis,
+                minus: NumericInput => bind_numeric, plus: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::spans_with_offsets(start, end, minus, plus)));
     };
 }
 bar_modes!(Bar, bar);
 bar_modes!(HorizontalBar, horizontal_bar);
+
+impl<'source> PlotAdapter<'source, kind::Bar> {
+    fn matrix_input(
+        source: Option<&'source DataFrame>,
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+        heights: bool,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_matrix_axis(source, "category", false)
+        })?;
+        category
+            .validate_unique_keys("categories (category)")
+            .map_err(|error| binding("categories", error.to_string()))?;
+        let columns = series.bind_columns(source)?;
+        length(
+            "category",
+            category.name(),
+            columns.first().map_or(0, Column::len),
+            category.len(),
+        )?;
+        let rows = category.len();
+        let width = columns.len();
+        let mut flat = Vec::with_capacity(rows.saturating_mul(width));
+        for row in 0..rows {
+            for column in &columns {
+                let values = crate::numeric::values(column)?;
+                let value = values.get(row).copied().flatten().ok_or_else(|| {
+                    binding(
+                        "heights_matrix",
+                        format!(
+                            "column {:?} has a missing value at row {row}",
+                            column.name()
+                        ),
+                    )
+                })?;
+                if !value.is_finite() {
+                    return Err(binding(
+                        "heights_matrix",
+                        format!(
+                            "column {:?} has a non-finite value at row {row}",
+                            column.name()
+                        ),
+                    ));
+                }
+                flat.push(value);
+            }
+        }
+        let series_keys = CategoryValues::new(
+            "series_keys",
+            columns
+                .iter()
+                .map(|column| column.name().as_str().to_owned()),
+        )?;
+        AxisValues::Category(series_keys.clone())
+            .validate_unique_keys("series_keys (series)")
+            .map_err(|error| binding("series_keys", error.to_string()))?;
+        let matrix = lichtung_plot::data::NdArray::new([rows, width], flat)?;
+        let plot = if heights {
+            Plot::bar_heights_matrix(category, series_keys, matrix)
+        } else {
+            Plot::bar_estimates_matrix(category, series_keys, matrix)
+        };
+        Ok(Self::bound(
+            plot,
+            source,
+            Some(rows.saturating_mul(width)),
+            capture.reference(),
+        ))
+    }
+
+    /// Bind direct matrix heights from ordered columns.
+    pub fn heights_matrix(
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(None, category, series, true)
+    }
+
+    /// Bind matrix heights from a category field and ordered value columns.
+    pub fn heights_matrix_from_data(
+        source: &'source DataFrame,
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(Some(source), category, series, true)
+    }
+
+    /// Bind direct matrix estimates from ordered columns.
+    pub fn estimates_matrix(
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(None, category, series, false)
+    }
+
+    /// Bind matrix estimates from a category field and ordered value columns.
+    pub fn estimates_matrix_from_data(
+        source: &'source DataFrame,
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(Some(source), category, series, false)
+    }
+}
 
 impl PlotAdapter<'_, kind::Line> {
     /// Bind independently supplied lower/upper bounds, not a new interval estimator.
@@ -272,6 +541,7 @@ impl Iterator for MatrixColumnValues {
 }
 
 struct MatrixAxis {
+    units: crate::unit_input::ColumnUnits,
     rows: usize,
     origin: DataSourceInfo,
     labels: Vec<String>,
@@ -302,6 +572,7 @@ impl MatrixPairBuilder {
         source: Option<&DataFrame>,
     ) -> BindingResult<(Vec<NumericValues>, DataSourceInfo)> {
         let MatrixAxis {
+            units,
             rows,
             origin,
             labels,
@@ -336,6 +607,15 @@ impl MatrixPairBuilder {
                     && existing.origin.reference() == origin.reference()
                     && existing.origin.source_shape() == origin.source_shape()
                 {
+                    if !crate::unit_input::same_unit(
+                        existing.values.get_unit(),
+                        units.get(column).and_then(Option::as_ref),
+                    ) {
+                        return Err(binding(
+                            "matrix variables",
+                            format!("inconsistent source units for {raw_key:?}"),
+                        ));
+                    }
                     values.push(existing.values.clone());
                     continue;
                 }
@@ -357,6 +637,8 @@ impl MatrixPairBuilder {
             };
             let built =
                 layout.values(column, token.clone(), data, (raw_key.clone(), field_label))?;
+            let built =
+                crate::unit_input::declare(built, units.get(column).and_then(Option::as_ref))?;
             values.push(built.clone());
             if !self.records.contains_key(&raw_key) {
                 self.records.insert(
@@ -431,7 +713,7 @@ impl MatrixColumnLayout<'_> {
 
 fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingResult<MatrixAxis> {
     let local = variables.local_identities();
-    let (resolved, origin) = capture.matrix_columns(variables)?;
+    let (resolved, origin, units) = capture.matrix_columns(variables)?;
     let (rows, names, bound) = resolved;
     let (columns, labels) = if let Some(columns) = bound {
         let labels = matrix_labels(
@@ -444,6 +726,7 @@ fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingRe
         (MatrixAxisColumns::Source(names), labels)
     };
     Ok(MatrixAxis {
+        units,
         rows,
         origin,
         labels,
@@ -537,6 +820,7 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         let rows = matrix_rows(&[&axis])?;
         let reference = capture.reference();
         let MatrixAxis {
+            units,
             rows: _,
             origin,
             labels,
@@ -569,6 +853,8 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
             };
             let built =
                 layout.values(index, token.clone(), data, (raw_key.clone(), field_label))?;
+            let built =
+                crate::unit_input::declare(built, units.get(index).and_then(Option::as_ref))?;
             values.push(built);
             keys.push(token.clone());
             if local {
@@ -577,5 +863,70 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         }
         let adapter = Self::bound(Plot::matrix(values), source, Some(rows), reference);
         Ok(Self::finish_matrix(adapter, keys, aliases))
+    }
+}
+
+impl PlotAdapter<'_, kind::Stackplot, kind::Stackplot> {
+    /// Bind independent quantitative vectors in declared series order.
+    pub fn series<K: Into<RawKey>, X: AxisInput, V: NumericInput>(
+        series: impl IntoIterator<Item = (K, X, V)>,
+    ) -> BindingResult<Self> {
+        let parts = series
+            .into_iter()
+            .map(|(key, x, v)| {
+                Ok((
+                    key.into(),
+                    x.bind_axis(None, "x")?,
+                    v.bind_numeric(None, "value")?,
+                ))
+            })
+            .collect::<BindingResult<Vec<_>>>()?;
+        Self::stack_parts(parts)
+    }
+    /// Resolve each x/value pair against its own source and retain the original fields.
+    pub fn series_from_data<'source, K: Into<RawKey>, X: AxisInput, V: NumericInput>(
+        series: impl IntoIterator<Item = (K, &'source DataFrame, X, V)>,
+    ) -> BindingResult<Self> {
+        let mut parts = Vec::new();
+        for (key, data, x, v) in series {
+            let capture = Capture::new(Some(data));
+            let x = capture.bind(x, 1, |input, source| input.bind_axis(source, "x"))?;
+            let v = capture.bind(v, 1, |input, source| input.bind_numeric(source, "value"))?;
+            parts.push((key.into(), x, v));
+        }
+        Self::stack_parts(parts)
+    }
+    fn stack_parts(parts: Vec<(RawKey, AxisValues, NumericValues)>) -> BindingResult<Self> {
+        let n = parts.iter().map(|(_, x, _)| x.len()).sum();
+        Ok(Self::bound(
+            Plot::stackplot_series(parts)?,
+            None,
+            Some(n),
+            None,
+        ))
+    }
+    /// Bind one thickness row per series and one column per shared abscissa.
+    pub fn matrix<K: Into<RawKey>, T: NumericInput>(
+        x: impl AxisInput,
+        keys: impl IntoIterator<Item = K>,
+        thickness: impl IntoIterator<Item = T>,
+    ) -> BindingResult<Self> {
+        let rows = thickness
+            .into_iter()
+            .map(|row| row.bind_numeric(None, "thickness"))
+            .collect::<BindingResult<Vec<_>>>()?;
+        let n = rows.first().map_or(0, NumericValues::len);
+        for row in &rows {
+            length("thickness", row.name(), n, row.len())?;
+        }
+        let values = NumericValues::nullable(
+            "thickness",
+            (0..n).flat_map(|j| rows.iter().map(move |row| row.get(j).flatten())),
+        )
+        .with_source(DataSourceInfo::direct(vec![n, rows.len()]))?
+        .with_column_units(rows.iter().map(|row| row.get_unit().cloned()).collect())?;
+        let size = values.len();
+        let plot = Plot::captured_stackplot_matrix(x.bind_axis(None, "x")?, keys, values, true)?;
+        Ok(Self::bound(plot, None, Some(size), None))
     }
 }

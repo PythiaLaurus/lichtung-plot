@@ -9,9 +9,11 @@ use crate::{Error, Result};
 /// permission to distribute the original font file.
 #[derive(Clone)]
 pub struct PublicationFont {
-    identity: FaceIdentity,
+    pub(crate) identity: FaceIdentity,
     embedding: Option<Arc<Vec<u8>>>,
     subset: bool,
+    bold: Option<bool>,
+    units_per_em: Option<u16>,
 }
 
 impl PublicationFont {
@@ -25,6 +27,12 @@ impl PublicationFont {
         self.identity.face_index
     }
 
+    /// Selected `wght` design coordinate, if present. Other axes stay
+    /// at their defaults in the retained file.
+    pub fn weight_axis(&self) -> Option<f32> {
+        self.identity.weight_axis()
+    }
+
     /// Complete file only when all faces declare editable or installable
     /// outline embedding. The publisher must also respect the font licence.
     pub fn embedding_bytes(&self) -> Option<&[u8]> {
@@ -36,16 +44,32 @@ impl PublicationFont {
         self.subset
     }
 
-    pub(super) fn new(fonts: &FrozenFontRegistry, identity: FaceIdentity) -> Result<Self> {
+    pub(in crate::output) const fn is_bold(&self) -> Option<bool> {
+        self.bold
+    }
+
+    pub(in crate::output) const fn units_per_em(&self) -> Option<u16> {
+        self.units_per_em
+    }
+
+    pub(in crate::output) fn new(
+        fonts: &FrozenFontRegistry,
+        identity: FaceIdentity,
+    ) -> Result<Self> {
         let bytes = fonts
             .retained_file(identity)
             .ok_or_else(|| Error::Render("missing publication face".into()))?;
+        let (bold, units_per_em) = ttf_parser::Face::parse(bytes, identity.face_index)
+            .ok()
+            .map_or((None, None), |face| {
+                (Some(identity.is_bold(&face)), Some(face.units_per_em()))
+            });
         let faces = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
         let mut subset = false;
         for i in 0..faces {
             crate::operation::check()?;
             let Ok(face) = ttf_parser::Face::parse(bytes, i) else {
-                return Ok(Self::outlines_only(identity));
+                return Ok(Self::outlines_only(identity, bold, units_per_em));
             };
             if !face.is_outline_embedding_allowed()
                 || !matches!(
@@ -53,7 +77,7 @@ impl PublicationFont {
                     Some(ttf_parser::Permissions::Installable | ttf_parser::Permissions::Editable)
                 )
             {
-                return Ok(Self::outlines_only(identity));
+                return Ok(Self::outlines_only(identity, bold, units_per_em));
             }
             if i == identity.face_index {
                 subset = face.is_subsetting_allowed();
@@ -63,14 +87,22 @@ impl PublicationFont {
             identity,
             embedding: Some(Arc::clone(bytes)),
             subset,
+            bold,
+            units_per_em,
         })
     }
 
-    fn outlines_only(identity: FaceIdentity) -> Self {
+    fn outlines_only(
+        identity: FaceIdentity,
+        bold: Option<bool>,
+        units_per_em: Option<u16>,
+    ) -> Self {
         Self {
             identity,
             embedding: None,
             subset: false,
+            bold,
+            units_per_em,
         }
     }
 }
@@ -116,6 +148,29 @@ impl PublicationImage {
     /// The external SVG could only be retained in viewer-font form.
     pub fn requires_viewer_fonts(&self) -> bool {
         self.0.viewer_fonts
+    }
+
+    // Resources are sealed before page capture. For a placement's effective
+    // resolution, read the frame dimensions without allocating sample buffers.
+    pub(in crate::output) fn raster_dimensions(&self) -> Option<(u32, u32)> {
+        use std::io::Cursor;
+        let bytes = Cursor::new(self.as_bytes());
+        let dimensions = match self.mime_type() {
+            "image/png" => png::Decoder::new(bytes).read_header_info().ok()?.size(),
+            "image/jpeg" | "image/jpg" => {
+                let mut decoder = zune_jpeg::JpegDecoder::new(bytes);
+                decoder.decode_headers().ok()?;
+                let (width, height) = decoder.dimensions()?;
+                (width.try_into().ok()?, height.try_into().ok()?)
+            }
+            "image/webp" => image_webp::WebPDecoder::new(bytes).ok()?.dimensions(),
+            "image/gif" => {
+                let reader = gif::DecodeOptions::new().read_info(bytes).ok()?;
+                (reader.width().into(), reader.height().into())
+            }
+            _ => return None,
+        };
+        (dimensions.0 != 0 && dimensions.1 != 0).then_some(dimensions)
     }
 
     /// Decode a raster resource according to the core colour policy. Returns

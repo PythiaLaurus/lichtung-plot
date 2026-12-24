@@ -40,7 +40,6 @@ use crate::render::backend::{
     points_share_canonical_position, with_clip, with_layer, Backend, FillStyle, LineStyle, Point2D,
 };
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
-use crate::stats::distribution::{gaussian_kde, strict_scott_bandwidth};
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 
@@ -58,7 +57,7 @@ struct HueGroup {
     columns: Vec<Option<Vec<f64>>>,
     alphas: Vec<ObservationAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
-    /// Only variables with a retained density have a Scott bandwidth.
+    /// Only variables with a retained density have a fitted bandwidth.
     bandwidths: Vec<Option<f64>>,
 }
 
@@ -168,7 +167,7 @@ impl PreparedMatrixAxes {
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
-        let point = chart.point_style(
+        let point = chart.legend_point_style(
             theme,
             (0, 0, 0),
             theme.marks.get_points().get_radii().get_matrix(),
@@ -242,7 +241,7 @@ impl PreparedMatrixAxes {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
-    ) -> Result<(CategoryColors, AccentColors), Error> {
+    ) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
         let colors = binding.resolve(binding.values(), theme, resources)?;
         let accents = AccentColors::resolve(
             theme.marks.get_accents(),
@@ -264,8 +263,8 @@ impl PreparedMatrixAxes {
     }
 }
 
-fn variable_label(axis: &PreparedAxisSource) -> &str {
-    axis.label.get().expect("prepared variable label").as_str()
+fn variable_label(axis: &PreparedAxisSource) -> &crate::Text {
+    axis.label.get().expect("prepared variable label")
 }
 
 #[expect(
@@ -277,7 +276,7 @@ fn matrix_track_minimum(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     index: usize,
     numeric: crate::numeric::source::NumericBinding<'_>,
-    label: &str,
+    label: &crate::Text,
     theme: &crate::text::TextRequestContext<'_, '_>,
     point: (f64, f64),
     ink: (f64, f64),
@@ -295,7 +294,7 @@ fn matrix_track_minimum(
             continue;
         }
         let extent = &mut extents[axis];
-        *extent = layout::fit::intrinsic_widths(
+        *extent = layout::fit::authored_widths(
             theme,
             label,
             crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
@@ -308,14 +307,11 @@ fn matrix_track_minimum(
         };
         let appearance = theme.tick_text_appearance(side);
         if !appearance.hidden() {
-            let plan = theme.measure_appearance_text(
+            *extent = extent.max(layout::Axis::terminal_parallel_minimum(
+                theme,
                 &probe.labels[1],
-                appearance,
-                layout::PhysicalTextAlignment::Center,
+                side,
                 "matrix numeric terminal source intrinsic",
-            )?;
-            *extent = extent.max(layout::interior::coordinate::terminal_parallel_minimum(
-                &plan, side,
             )?);
         }
         if let Some(explanation) = &probe.explanation {
@@ -422,7 +418,7 @@ pub(crate) fn natural_body_preference(
         };
         let label = variable_label(source);
         let [x, y] = grid.directions(index);
-        let width = layout::fit::intrinsic_widths(
+        let width = layout::fit::authored_widths(
             theme,
             label,
             crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
@@ -526,6 +522,7 @@ impl PreparedMatrixAxes {
 
 #[derive(Debug)]
 struct MatrixDensity {
+    units: super::kde_units::KdeUnits,
     positions: Vec<f64>,
     curves: Vec<MatrixCurve>,
     count: usize,
@@ -614,6 +611,7 @@ impl MatrixPrimitive {
 
 #[derive(Debug)]
 struct MatrixCellPayload {
+    density_unit: Option<crate::units::Unit>,
     mounted: bool,
     address: layout::ComponentAddress,
     clip: PixelRect,
@@ -630,6 +628,7 @@ pub(crate) struct MatrixPayload {
     grid: crate::data::VariableValues,
     cells: Vec<MatrixCellPayload>,
     frame_style: Option<LineStyle>,
+    endpoint_band: [f64; 4],
     legend: Option<crate::decorations::legend::LegendDrawPlan>,
 }
 
@@ -665,11 +664,22 @@ impl MatrixPayload {
 
     pub(crate) fn layout_regions(
         &self,
-    ) -> impl Iterator<Item = ([usize; 2], PixelRect, PixelRect)> + '_ {
-        self.cells
-            .iter()
-            .filter(|c| !c.mounted)
-            .map(|cell| (cell.slots, cell.clip, cell.plot_area))
+    ) -> impl Iterator<
+        Item = (
+            [usize; 2],
+            PixelRect,
+            PixelRect,
+            Option<&crate::units::Unit>,
+        ),
+    > + '_ {
+        self.cells.iter().filter(|c| !c.mounted).map(|cell| {
+            (
+                cell.slots,
+                cell.clip,
+                cell.plot_area,
+                cell.density_unit.as_ref(),
+            )
+        })
     }
 
     pub(crate) fn observe_axes(
@@ -689,6 +699,10 @@ impl MatrixPayload {
         }
         Ok(())
     }
+    pub(crate) fn endpoint_band(&self) -> [f64; 4] {
+        self.endpoint_band
+    }
+
     pub(crate) fn axis_geometry(&self) -> Result<crate::render::geometry::GeometrySnapshot, Error> {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
 
@@ -786,7 +800,7 @@ pub(crate) fn prepare_axes(
         .expect("matrix plot owns variables");
     // Validate the full declaration, but read observations only for variables
     // consumed on at least one axis. Keep catalog slots stable across holes.
-    let labels = labels.resolve_domain(
+    let names = labels.resolve_domain(
         "matrix variables",
         variables.columns().map(crate::NumericValues::raw_name),
     )?;
@@ -794,8 +808,10 @@ pub(crate) fn prepare_axes(
         crate::data::source::collect_source(variables.columns().enumerate().map(
             |(index, column)| Ok((variables.directions(index) != [false; 2]).then_some(column)),
         ))?;
-    let (mut groups, hues) =
-        build_groups(chart, &cols, data, collectives, |i| chart.matrix_density(i))?;
+    let channels = observed_groups(chart, data)?;
+    let (mut groups, hues) = build_groups(chart, &cols, data, channels, collectives, |i| {
+        chart.matrix_density(i).then_some(i)
+    })?;
     if chart.matrix_has_density() {
         let fill_alpha = chart.prepare_collective_alpha(
             AlphaTarget::Fill,
@@ -819,6 +835,7 @@ pub(crate) fn prepare_axes(
         base_seed: Some(DisplayExtent { lower, upper }),
         base_provenance: layout::RangeProvenance::Automatic,
         categories: None,
+        positions: None,
         temporal: None,
         label: std::sync::OnceLock::from(label),
     };
@@ -831,13 +848,31 @@ pub(crate) fn prepare_axes(
     crate::data::source::reserve_source(&mut diagonal_density, cols.len())?;
     crate::data::source::reserve_source(&mut diagonals, cols.len())?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
-    for (index, (column, label)) in cols.into_iter().zip(labels).enumerate() {
+    for (index, (column, label)) in cols.into_iter().zip(names).enumerate() {
         let Some(column) = column else {
             support.push(None);
             axes.push(None);
             diagonal_density.push(None);
             diagonals.push(None);
             continue;
+        };
+        let variable = &variables.variables()[index];
+        let target = chart.matrix_display(variable);
+        let units = super::kde_units::KdeUnits::new(
+            chart.matrix_source(variable),
+            target,
+            chart.matrix_equivalency(&variable.key),
+            chart.matrix_density(index),
+        )?;
+        let label = match target {
+            Some(unit)
+                if labels
+                    .source_explicit_display(column.raw_name(), &variable.key)
+                    .is_none() =>
+            {
+                unit.display_title(&label)?
+            }
+            _ => crate::Text::from(label),
         };
         let column = column.name();
         let range = if chart.matrix_density(index) {
@@ -855,8 +890,11 @@ pub(crate) fn prepare_axes(
                     .legend_hue_values()
                     .map(crate::CategoryValues::original_name),
             )?;
-            support.push(Some(raw));
-            let (density, maximum) = prepare_density(chart, &groups, index, column, range, count)?;
+            support.push(Some(units.display_range(raw)?));
+            let display = units.display_range(range)?;
+            let grid = matrix_density_grid(chart, &groups, index, range, column)?;
+            let (density, maximum) =
+                prepare_density(chart, &mut groups, index, column, grid, count, units)?;
             if maximum <= 0.0 {
                 return Err(Error::Data(
                     format!("matrix: column {column:?} produced no positive finite KDE density")
@@ -869,7 +907,7 @@ pub(crate) fn prepare_axes(
                 crate::Text::UNSET,
             )));
             diagonals.push(Some(density));
-            range
+            display
         } else {
             diagonal_density.push(None);
             diagonals.push(None);
@@ -879,13 +917,15 @@ pub(crate) fn prepare_axes(
                     .flat_map(|group| group.samples(index).iter().copied()),
                 "matrix",
             )?;
+            let range = units.display_range(range)?;
             support.push(Some(range));
+            convert_groups(&mut groups, index, &units)?;
             layout::continuous_auto_range(range, None)?
         };
         axes.push(Some(axis_source(
             AxisSlot::MatrixVariable(index),
             range,
-            crate::Text::from(label),
+            label,
         )));
     }
     Ok((
@@ -1081,7 +1121,14 @@ pub(crate) fn measure(
         y_ticks,
     };
     let mut gutters = [0.0_f64; 4];
+    let mut endpoint_band = [0.0_f64; 4];
     let clearance = theme.panel_edge_lengths()?;
+    let edge_clearance = [
+        &clearance.left,
+        &clearance.right,
+        &clearance.bottom,
+        &clearance.top,
+    ];
 
     let mut cells = Vec::new();
     // Only retained positions own axes, membership, geometry or a path.
@@ -1130,7 +1177,9 @@ pub(crate) fn measure(
                 assigned.axes[1].domain.extent.pair(),
                 mark_panel.as_tuple(),
             );
-            let axis = |ticks: &layout::NumericTickPlan, label: Option<&str>, role: usize| {
+            let axis = |ticks: &layout::NumericTickPlan,
+                        label: Option<&crate::Text>,
+                        role: usize| {
                 Ok::<_, Error>(layout::Axis {
                     source: ticks.source,
                     minor_ticks: Vec::new(),
@@ -1147,16 +1196,15 @@ pub(crate) fn measure(
                         ticks.ticks.iter().map(layout::DisplayTick::try_copy),
                     )?,
                     label: label
-                        .map(crate::data::source::copy_source_string)
-                        .transpose()?
                         .map(|source| {
-                            let text = crate::Text::from(source);
-                            if let Some(layout) = &theme.text_layouts.matrix[role] {
+                            let text = source.try_copy()?;
+                            Ok::<_, Error>(if let Some(layout) = &theme.text_layouts.matrix[role] {
                                 text.layout(layout.clone())
                             } else {
                                 text
-                            }
-                        }),
+                            })
+                        })
+                        .transpose()?,
                     tick_labels_visible: label.is_some(),
                     category_labels: crate::coordinates::CategoryLabelSelection::all(),
                     explicit_ticks: false,
@@ -1241,6 +1289,13 @@ pub(crate) fn measure(
                 cell_layout.projection.clone()
             };
             let mut cell = MatrixCellPayload {
+                density_unit: if y_var == col {
+                    prepared.diagonals[col]
+                        .as_ref()
+                        .and_then(|d| d.units.density().cloned())
+                } else {
+                    None
+                },
                 mounted,
                 address: scope.address,
                 clip: cell_panel,
@@ -1280,25 +1335,19 @@ pub(crate) fn measure(
                 axes: cell_axes,
             };
             let required = cell.axes.requirements();
-            if col == 0 {
-                gutters[0] = gutters[0].max(crate::theme::composition::hard(
-                    &clearance.left.add_pixels(required.left)?,
-                )?);
-            }
-            if col == nx - 1 {
-                gutters[1] = gutters[1].max(crate::theme::composition::hard(
-                    &clearance.right.add_pixels(required.right)?,
-                )?);
-            }
-            if row == ny - 1 {
-                gutters[2] = gutters[2].max(crate::theme::composition::hard(
-                    &clearance.bottom.add_pixels(required.bottom)?,
-                )?);
-            }
-            if row == 0 {
-                gutters[3] = gutters[3].max(crate::theme::composition::hard(
-                    &clearance.top.add_pixels(required.top)?,
-                )?);
+            let extents = [required.left, required.right, required.bottom, required.top];
+            let endpoint = cell.axes.endpoint_band(extents);
+            let exposed = [col == 0, col == nx - 1, row == ny - 1, row == 0];
+            for (side, exposed) in exposed.into_iter().enumerate() {
+                if exposed {
+                    let extent = crate::theme::composition::hard(
+                        &edge_clearance[side].add_pixels(extents[side])?,
+                    )?;
+                    gutters[side] = gutters[side].max(extent);
+                    if endpoint[side] > 0.0 {
+                        endpoint_band[side] = endpoint_band[side].max(extent);
+                    }
+                }
             }
             if mounted {
                 cells.push(cell);
@@ -1425,6 +1474,14 @@ pub(crate) fn measure(
         grid: grid.clone(),
         cells,
         frame_style,
+        // Only a band set by endpoint ink on an exposed grid edge persists.
+        endpoint_band: std::array::from_fn(|side| {
+            if endpoint_band[side] >= gutters[side] {
+                endpoint_band[side].ceil()
+            } else {
+                0.0
+            }
+        }),
         legend: legend_payload,
     };
     let geometry = payload.geometry()?;
@@ -1586,7 +1643,7 @@ fn matrix_guide_entries(
         )?;
         if chart.matrix_has_points() {
             entry = entry.with_point(
-                chart.point_style(
+                chart.legend_point_style(
                     theme,
                     color,
                     theme.marks.get_points().get_radii().get_matrix(),
@@ -1606,20 +1663,57 @@ fn matrix_guide_entries(
     Ok(entries)
 }
 
-fn prepare_density(
+fn convert_groups(
+    groups: &mut [HueGroup],
+    index: usize,
+    units: &super::kde_units::KdeUnits,
+) -> crate::Result<()> {
+    for group in groups {
+        units.samples(
+            group.columns[index].as_mut().expect("active variable"),
+            &mut group.bandwidths[index],
+        )?;
+    }
+    Ok(())
+}
+
+fn matrix_density_grid(
     chart: &crate::builder::PlotDescription,
     groups: &[HueGroup],
     col_idx: usize,
-    column: &str,
     range: (f64, f64),
+    column: &str,
+) -> Result<Vec<f64>, Error> {
+    super::kde::grid::resolved_grid(
+        groups.iter().map(|group| {
+            (
+                group.samples(col_idx),
+                group.bandwidths[col_idx].expect("active Matrix diagonal"),
+            )
+        }),
+        range.0,
+        range.1,
+        chart.density_kernel_spec(),
+        KDE_POINTS,
+    )
+    .map_err(|error| error.with_prefix(&format!("matrix: column {column:?}")))
+}
+
+fn prepare_density(
+    chart: &crate::builder::PlotDescription,
+    groups: &mut [HueGroup],
+    col_idx: usize,
+    column: &str,
+    mut grid_pts: Vec<f64>,
     count: usize,
+    units: super::kde_units::KdeUnits,
 ) -> Result<(MatrixDensity, f64), Error> {
-    let grid_pts = crate::stats::distribution::representable_grid(range, KDE_POINTS)?;
     // The common denominator spans all groups, even if only one group is
     // requested for an independent scientific result.
     let n_total = count as f64;
-    let curves = crate::data::source::collect_source(groups.iter().map(|group| {
-        let values = gaussian_kde(
+    let mut curves = crate::data::source::collect_source(groups.iter().map(|group| {
+        let values = super::kde::evaluate(
+            chart.density_kernel_spec(),
             group.samples(col_idx),
             &grid_pts,
             group.bandwidths[col_idx].expect("active Matrix diagonal"),
@@ -1656,6 +1750,8 @@ fn prepare_density(
         }
         Ok(curve)
     }))?;
+    units.curve(&mut grid_pts, curves.iter_mut().map(|c| &mut c.values))?;
+    convert_groups(groups, col_idx, &units)?;
     let d_max = curves
         .iter()
         .flat_map(MatrixCurve::weighted_values)
@@ -1667,6 +1763,7 @@ fn prepare_density(
     }
     Ok((
         MatrixDensity {
+            units,
             positions: grid_pts,
             curves,
             count,
@@ -1694,7 +1791,7 @@ fn select_diagonal_kde(
     }
     for ((curve, &color), group) in density.curves.iter().zip(group_colors).zip(groups) {
         let mut poly = Vec::new();
-        crate::data::source::reserve_source(&mut poly, KDE_POINTS + 2)?;
+        crate::data::source::reserve_source(&mut poly, density.positions.len() + 2)?;
         poly.push(Point2D::new(x0, y0));
         for (i, (&x, d)) in density
             .positions
@@ -1739,32 +1836,28 @@ fn select_diagonal_kde(
     Ok(())
 }
 
+fn observed_groups(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+) -> crate::Result<crate::data::ObservedCollectives> {
+    crate::data::observed_collectives(data, chart.group_col(), chart.hue_col(), None, "matrix")
+}
+
 /// Build graphical groups while preserving hue as color-only metadata.
 fn build_groups(
     chart: &crate::builder::PlotDescription,
     cols: &[Option<&crate::NumericValues>],
     data: crate::data::PlotData<'_, '_>,
+    channels: crate::data::ObservedCollectives,
     collectives: Option<&[crate::data::CollectivePair]>,
-    density: impl Fn(usize) -> bool,
+    density: impl Fn(usize) -> Option<usize>,
 ) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let columns = extract_columns_f64(data, cols)?;
-    let channels = crate::data::observed_collectives(
-        data,
-        chart.group_col(),
-        chart.hue_col(),
-        None,
-        "matrix",
-    )?;
-    let hue_levels = crate::data::source::collect_source(
-        channels
-            .hue_levels
-            .iter()
-            .map(|level| crate::data::source::copy_source_string(level)),
-    )?;
+    let hue_levels = channels.hue_levels;
     let identities = collectives.unwrap_or(&channels.identities);
-    let capture_members =
-        data.source_resources().pick_collector.is_some() && (0..cols.len()).any(&density);
+    let capture_members = data.source_resources().pick_collector.is_some()
+        && (0..cols.len()).any(|index| density(index).is_some());
 
     let mut groups = Vec::new();
     crate::data::source::reserve_source(&mut groups, identities.len())?;
@@ -1828,6 +1921,7 @@ fn build_groups(
         return Err(Error::Data("matrix: no valid finite rows".into()));
     }
     validate_group_kdes(
+        chart,
         &mut groups,
         cols,
         chart
@@ -1842,20 +1936,27 @@ fn build_groups(
 }
 
 fn validate_group_kdes(
+    chart: &crate::builder::PlotDescription,
     groups: &mut [HueGroup],
     columns: &[Option<&crate::NumericValues>],
     group_column: Option<&str>,
     hue_column: Option<&str>,
-    density: impl Fn(usize) -> bool,
+    density: impl Fn(usize) -> Option<usize>,
 ) -> Result<(), Error> {
     for group in groups {
         group.bandwidths =
             crate::data::source::collect_source(columns.iter().enumerate().map(|(i, column)| {
-                if !density(i) {
+                let Some(variable) = density(i) else {
                     return Ok(None);
-                }
+                };
                 let column = column.expect("active Matrix diagonal").name();
-                strict_scott_bandwidth(group.samples(i))
+                let entry = chart
+                    .matrix_variables()
+                    .expect("actual matrix")
+                    .get_at(variable)
+                    .expect("active Matrix diagonal");
+                super::kde::WidthFit::new(chart, chart.matrix_source(entry))
+                    .unweighted(group.samples(i), group.alphas.iter().map(|a| a.slot))
                     .map(Some)
                     .map_err(|error| {
                         error.with_prefix(&format!(

@@ -817,9 +817,27 @@ fn reserve_endpoints(
         *value = (*value - (next[i] - old[i]).max(0.)).max(0.);
     }
     if extra.iter().any(|v| *v > 0.) {
-        let previous = round.insets(plot, FeedbackKind::OwnedInk);
-        let reserve = std::array::from_fn(|i| previous[i] + extra[i]);
-        let change = round.request_insets(address, plot, FeedbackKind::OwnedInk, reserve)?;
+        // Horizontal rulers and the host share the same endpoint margins.
+        // A later wider y label consumes that margin; adding the old deficit
+        // again as owned ink would shorten an already fitted ruler.
+        let (kind, reserve) = if horizontal {
+            (
+                FeedbackKind::AxisEnvelope,
+                [
+                    old[0].max(next[0]) + extra[0],
+                    old[1].max(next[1]) + extra[1],
+                    0.,
+                    0.,
+                ],
+            )
+        } else {
+            let previous = round.insets(plot, FeedbackKind::OwnedInk);
+            (
+                FeedbackKind::OwnedInk,
+                std::array::from_fn(|i| previous[i] + extra[i]),
+            )
+        };
+        let change = round.request_insets(address, plot, kind, reserve)?;
         round.miss(
             address,
             FitKind::Tick,

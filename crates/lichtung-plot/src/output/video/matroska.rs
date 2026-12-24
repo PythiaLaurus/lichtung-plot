@@ -44,7 +44,7 @@ pub(super) struct Block {
 pub(super) fn mux<'a>(
     params: CodecParameters,
     samples: impl Iterator<Item = Sample<'a>>,
-    fps: Option<u32>,
+    fps: Option<super::FrameRate>,
     webm_alpha: bool,
     mut encode: impl FnMut(&PixelBuffer) -> Result<Block>,
 ) -> Result<Vec<u8>> {
@@ -67,7 +67,13 @@ pub(super) fn mux<'a>(
     .map_err(codec)?;
     muxer.with_duration_finalization().map_err(codec)?;
     if let Some(fps) = fps {
-        let timing = MkvTrackTiming::from_frame_rate(f64::from(fps)).map_err(codec)?;
+        // DefaultDuration is a nominal nanosecond hint. Actual block
+        // boundaries come from the exact rate, never from this rounded value.
+        let n = u64::from(fps.numerator());
+        let timing = MkvTrackTiming {
+            default_duration: Some((1_000_000_000 * u64::from(fps.denominator()) + n / 2) / n),
+            ..Default::default()
+        };
         muxer.set_track_timing(0, timing).map_err(codec)?;
     }
     muxer

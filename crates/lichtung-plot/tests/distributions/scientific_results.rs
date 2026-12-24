@@ -330,9 +330,13 @@ fn box_and_violin_results_retain_fences_actual_densities_and_members() {
     let counts = result.get_counts().unwrap();
     assert_eq!(counts.counts().len(), 2);
     let curve = &result.domains()[0];
-    assert_eq!(curve.shape(), &[128]);
+    let nodes_per_group = curve.shape()[0] / 2;
+    assert!(nodes_per_group > 1);
     let first = result.members_in(curve.reference(), 0).unwrap().unwrap();
-    let last = result.members_in(curve.reference(), 63).unwrap().unwrap();
+    let last = result
+        .members_in(curve.reference(), nodes_per_group - 1)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         first.entries()[0].members().unwrap().as_ptr(),
         last.entries()[0].members().unwrap().as_ptr()

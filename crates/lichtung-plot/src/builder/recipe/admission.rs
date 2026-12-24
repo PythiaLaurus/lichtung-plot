@@ -24,12 +24,6 @@ fn require_fields(
     Ok(())
 }
 
-fn transposable(kind: PlotKind) -> bool {
-    kind != PlotKind::Marginal
-        && Capability::NumericX.admits(kind)
-        && Capability::NumericY.admits(kind)
-}
-
 const INCOMPATIBLE_AXES: &[&str] = &[
     "facet",
     "secondary_axes",
@@ -46,7 +40,7 @@ pub(super) fn read_row_slots(
         return Ok(None);
     };
     let input = fields.get("input").and_then(Item::as_table_like);
-    if !transposable(kind)
+    if !AxisOrder::supports_transposition(kind)
         || fields.contains_key("facet")
         || !input.is_some_and(|i| i.contains_key("xy") || i.contains_key("samples"))
     {
@@ -63,7 +57,7 @@ pub(super) fn read_row_slots(
 pub(super) fn projection_schema() -> serde_json::Value {
     let kinds = crate::recipe::figure::FAMILIES
         .iter()
-        .filter_map(|(kind, name)| transposable(*kind).then_some(*name))
+        .filter_map(|(kind, name)| AxisOrder::supports_transposition(*kind).then_some(*name))
         .collect::<Vec<_>>();
     let numeric = serde_json::json!({"properties":{
         "x_type":{"const":"numeric"}, "y_type":{"const":"numeric"}
@@ -172,7 +166,7 @@ pub(super) fn read_axis_order(
     let order =
         AxisOrder::decode(item, None).map_err(|e| e.with_prefix(&format!("{path}.axis_order")))?;
     if order == AxisOrder::Transposed
-        && (!transposable(kind)
+        && (!AxisOrder::supports_transposition(kind)
             || !coordinates.is_cartesian()
             || fields
                 .get("input")
@@ -214,6 +208,11 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             &[
                 "heatmap_null_row_annotations",
                 "highlight_cells",
+                "keyed_display_mask",
+                "keyed_annotation_values",
+                "display_mask",
+                "annotation_values",
+                "annotation_kind",
                 "heatmap_layout",
                 "heatmap_annotations",
                 "cell_value_format",
@@ -234,9 +233,11 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             &["significance_mark_style", "significance"],
         ),
         (Cap::Guides, &["guides"]),
+        (Cap::NativeScale, &["native_scale"]),
         (Cap::CategoryOrder, &["category_order"]),
         (Cap::SignedBars, &["color_by_sign"]),
         (Cap::ZeroLine, &["zero_line"]),
+        (Cap::IntervalArms, &["interval_selection"]),
         (Cap::EstimateStatus, &["estimate_status"]),
         (Cap::Markers, &["markers_visible"]),
         (Cap::CategoricalScale, &["categorical_color_scale"]),
@@ -255,7 +256,12 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         ),
         (Cap::LineAlpha, &["line_alpha", "line_alpha_label_format"]),
         (Cap::FillAlpha, &["fill_alpha", "fill_alpha_label_format"]),
+        (
+            Cap::KernelDensity,
+            &["density_kernel", "density_bandwidth", "density_adjust"],
+        ),
         (Cap::RawOverlay, &["raw_overlay"]),
+        (Cap::Positioned, &["position"]),
         (Cap::Facet, &["facet", "panel_themes"]),
     ]
     .into_iter()
@@ -263,16 +269,85 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
     .collect()
 }
 
+const WATERFALL_FIELDS: &[&str] = &[
+    "waterfall_labels",
+    "waterfall_connectors",
+    "waterfall_terminal_total",
+    "waterfall_direction_cues",
+    "total_format",
+];
+
+const VIOLIN_FIELDS: &[&str] = &[
+    "violin_side",
+    "violin_inner",
+    "violin_normalization",
+    "violin_profile_scope",
+    "violin_grid_scope",
+    "violin_gap",
+    "violin_orientation",
+    "violin_series_order",
+    "violin_show_means",
+    "violin_show_extrema",
+    "violin_show_medians",
+    "violin_quantiles",
+];
+
+const HISTOGRAM_FIELDS: &[&str] = &[
+    "histogram_bins",
+    "histogram_bin_scope",
+    "histogram_normalization",
+    "histogram_stat",
+    "histogram_cumulative",
+    "histogram_bin_closure",
+    "histogram_bin_space",
+    "histogram_bin_measure",
+    "histogram_composite",
+    "histogram_kde_overlay",
+    "histogram_element",
+];
+
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
+    let bars = matches!(
+        kind,
+        PlotKind::Bar
+            | PlotKind::HorizontalBar
+            | PlotKind::StackedBar
+            | PlotKind::StackedHorizontalBar
+    );
     permissions.extend([
         (
-            matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar),
-            &["bar_spacing", "bar_point_layers"][..],
+            bars,
+            &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
         ),
         (
-            kind == PlotKind::Histogram,
-            &["histogram_bins", "histogram_stat", "histogram_composite"],
+            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem),
+            &["baseline"],
+        ),
+        (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
+        (
+            kind == PlotKind::Ecdf,
+            &[
+                "ecdf_complementary",
+                "ecdf_tail",
+                "ecdf_stat",
+                "ecdf_normalization",
+            ],
+        ),
+        (
+            kind == PlotKind::Density,
+            &[
+                "density_support",
+                "density_boundary",
+                "density_support_norm",
+                "density_cumulative",
+                "density_grid_scope",
+                "density_normalization",
+            ],
+        ),
+        (
+            kind == PlotKind::Stackplot,
+            &["alignment", "normalization", "stack_baseline"],
         ),
         (kind == PlotKind::Qq, &["qq_line"]),
         (
@@ -280,9 +355,19 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["significance_layout"],
         ),
         (kind == PlotKind::Raincloud, &["raincloud_hue_label"]),
+        (kind == PlotKind::Violin, VIOLIN_FIELDS),
         (
             kind == PlotKind::Line,
             &["band", "point_layers", "line_width_label"],
+        ),
+        (
+            kind == PlotKind::SummaryLine,
+            &[
+                "summary_statistic",
+                "summary_interval",
+                "summary_omit_null",
+                "summary_output_unit",
+            ],
         ),
         (
             kind == PlotKind::Scatter,
@@ -290,21 +375,31 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
+        (kind == PlotKind::Stem, &["stem_head", "orientation"]),
+        (
+            matches!(kind, PlotKind::Line | PlotKind::LinePath),
+            &["connection"],
+        ),
+        (kind == PlotKind::Step, &["step_where"]),
+        (
+            kind == PlotKind::Stairs,
+            &["stairs_orientation", "stairs_fill", "stairs_close_chord"],
+        ),
         (
             !matches!(kind, PlotKind::Matrix | PlotKind::Marginal),
             &["connectors"],
         ),
         (kind == PlotKind::Marginal, &["marginal"]),
-        (kind == PlotKind::Matrix, &[matrix_numbers::FIELD, "matrix"]),
+        (
+            kind == PlotKind::Matrix,
+            &[matrix_numbers::FIELD, super::matrix_units::FIELD, "matrix"],
+        ),
         (kind == PlotKind::Drawing, &["drawing_axes"]),
         (
             kind == PlotKind::Interaction,
             &["interaction_connectors", "interaction_styles"],
         ),
-        (
-            kind == PlotKind::Waterfall,
-            &["waterfall_labels", "total_format"],
-        ),
+        (kind == PlotKind::Waterfall, WATERFALL_FIELDS),
     ]);
     permissions
 }
@@ -343,6 +438,10 @@ fn axis_permissions(kind: PlotKind, index: usize) -> [(bool, &'static [&'static 
         (
             numeric,
             &[
+                "source_unit",
+                "target_unit",
+                "equivalency",
+                "references",
                 "window",
                 "ticks",
                 "generation",

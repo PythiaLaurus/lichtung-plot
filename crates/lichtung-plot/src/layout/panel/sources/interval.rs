@@ -1,7 +1,7 @@
 //! Exact origin-aligned binary64 lattices. Membership uses representable endpoint
 //! rounding cells, not a tolerance or lossy conversion of a lattice index.
 
-use crate::numeric::binary::{signed_ratio, units};
+use crate::numeric::{affine::ExactAffine, binary::units};
 use crate::{
     coordinates::{TickRequirement, TickSpace},
     Error, Result,
@@ -80,12 +80,13 @@ pub(super) fn positions(
     if let Some(data) = &mut data {
         super::reserve(data, count)?;
     }
-    let origin = units(origin)?;
-    let step = units(step)?;
-    let divisor = BigUint::from(1_u8) << 1074_usize;
+    let positions = ExactAffine::new(
+        units(step)?,
+        units(origin)?,
+        BigUint::from(1_u8) << 1074_usize,
+    )?;
     for offset in 0..count {
-        let index = &first + offset;
-        let value = signed_ratio(&origin + &step * index, divisor.clone())?;
+        let value = positions.apply(&first + offset)?;
         let coordinate = if raw_mode {
             if value <= 0.0 {
                 return Err(Error::Render(

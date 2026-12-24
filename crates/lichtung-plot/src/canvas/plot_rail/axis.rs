@@ -261,7 +261,7 @@ impl AxisRail {
                 scope,
             )?
         } else {
-            fit::outcome(self.source.measure_standalone(
+            fit::outcome(self.source.measure(
                 panel,
                 self.intrinsic().axis.range,
                 &self.categories,

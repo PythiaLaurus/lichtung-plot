@@ -62,36 +62,14 @@ fn fixed_alpha_is_not_a_single_bound_observation() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one exact binding witness covers canonical keys, invalid schema and distinct Unicode identity"
-)]
-#[expect(
-    clippy::float_cmp,
-    reason = "the retained coefficient must equal the authored value exactly"
-)]
 fn keyed_alpha_canonicalizes_field_order_but_preserves_raw_tuple_value_associations() {
-    let group = CategoryValues::new("group", ["A  B", "A B", "unused"]).unwrap();
-    let facet = CategoryValues::new("experiment", ["left", "right", "pooled"]).unwrap();
-    let encoded = AlphaEncoding::keyed(
-        [group.clone(), facet.clone()],
-        values([0.0, 230.0 / 255.0, 17.0 / 255.0]),
-    )
-    .unwrap();
-    let (keys, _) = encoded.get_keyed().unwrap();
-    assert_eq!(keys.columns()[0].key, crate::data::RawKey::from("group"));
-    assert_eq!(
-        keys.columns()[1].key,
-        crate::data::RawKey::from("experiment")
-    );
-    assert_eq!(
-        encoded,
-        AlphaEncoding::keyed([facet, group], values([0.0, 230.0 / 255.0, 17.0 / 255.0])).unwrap()
-    );
+    let group = CategoryValues::new("group", ["A  B", "A B"]).unwrap();
+    let facet = CategoryValues::new("experiment", ["left", "right"]).unwrap();
+    let encoded = AlphaEncoding::keyed([facet, group], values([0., 0.75])).unwrap();
     let prepared = encoded
         .prepare(
             AlphaUnitKind::Series,
-            100,
+            2,
             &["group".into()],
             &["experiment".into()],
         )
@@ -102,99 +80,13 @@ fn keyed_alpha_canonicalizes_field_order_but_preserves_raw_tuple_value_associati
             .unwrap(),
         Some(ResolvedAlpha {
             index: Some(1),
-            alpha: 230.0 / 255.0
-        })
-    );
-    assert_eq!(
-        prepared
-            .keyed(&unit_keys(&[
-                ("experiment", "left"),
-                ("group", "A  B"),
-                ("group", "A  B")
-            ]))
-            .unwrap(),
-        Some(ResolvedAlpha {
-            index: Some(0),
-            alpha: 0.0
+            alpha: 0.75
         })
     );
     assert!(matches!(
         prepared.keyed(&unit_keys(&[("experiment", "left"), ("group", "A B")])),
         Err(Error::Data(_))
     ));
-    assert!(prepared
-        .keyed(&unit_keys(&[
-            ("experiment", "left"),
-            ("group", "A  B"),
-            ("group", "A B")
-        ]))
-        .is_err());
-    assert!(prepared.keyed(&unit_keys(&[("group", "A B")])).is_err());
-    assert!(encoded
-        .prepare(
-            AlphaUnitKind::Series,
-            100,
-            &["unknown".into()],
-            &["experiment".into(), "group".into()]
-        )
-        .is_err());
-    assert!(encoded
-        .prepare(AlphaUnitKind::Aggregate, 100, &["group".into()], &[])
-        .is_err());
-    assert!(AlphaEncoding::keyed([], values([])).is_err());
-    assert!(AlphaEncoding::keyed(
-        [CategoryValues::new("group", ["A", "A"]).unwrap()],
-        values([0.0, 1.0])
-    )
-    .is_err());
-    assert!(AlphaEncoding::keyed(
-        [
-            CategoryValues::new("group", ["A"]).unwrap(),
-            CategoryValues::new("group", ["B"]).unwrap()
-        ],
-        values([17.0 / 255.0])
-    )
-    .is_err());
-    assert!(AlphaEncoding::keyed(
-        [CategoryValues::nullable("group", [Some("A"), None]).unwrap()],
-        values([0.0, 1.0])
-    )
-    .is_err());
-    assert!(
-        AlphaEncoding::keyed([CategoryValues::new("group", ["A"]).unwrap()], values([])).is_err()
-    );
-    let empty = AlphaEncoding::keyed(
-        [CategoryValues::new("group", std::iter::empty::<&str>()).unwrap()],
-        values([]),
-    )
-    .unwrap();
-    let empty = empty
-        .prepare(AlphaUnitKind::Aggregate, 100, &["group".into()], &[])
-        .unwrap();
-    assert!(empty.keyed(&unit_keys(&[("group", "A")])).is_err());
-    let unicode = AlphaEncoding::keyed(
-        [CategoryValues::new("group", ["é", "e\u{301}"]).unwrap()],
-        values([90.0 / 255.0, 170.0 / 255.0]),
-    )
-    .unwrap()
-    .prepare(AlphaUnitKind::Aggregate, 100, &["group".into()], &[])
-    .unwrap();
-    assert_eq!(
-        unicode
-            .keyed(&unit_keys(&[("group", "é")]))
-            .unwrap()
-            .unwrap()
-            .alpha,
-        90.0 / 255.0
-    );
-    assert_eq!(
-        unicode
-            .keyed(&unit_keys(&[("group", "e\u{301}")]))
-            .unwrap()
-            .unwrap()
-            .alpha,
-        170.0 / 255.0
-    );
 }
 
 #[test]

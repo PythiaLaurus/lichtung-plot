@@ -423,6 +423,11 @@ provisional. Unbreakable oversized text, insufficient exact hard total or collis
 without a named remedy is terminal. Arithmetic, allocation, I/O, font and invariant
 failures are fatal, never fit alternatives.
 
+Automatic mark clearance is computed in the scale coordinates used by
+the projection, including on reversed axes. Domain feedback carries raw
+axis values. A forest axis that already projects exponents converts those
+limits back to raw values before submitting feedback.
+
 Where boxes can be constructed, siblings run canonically even after a miss: later
 fatal error wins, otherwise least terminal reason, otherwise aggregate provisional
 requests. Local alternatives continue only when the next declared choice can
@@ -495,18 +500,20 @@ origin; off-center/jittered observations retain continuous positions.
 | --- | --- |
 | Omitted | Choose natural preferred outer width once, measure at it, derive height |
 | width(w) | Exact positive integral CSS width, measured automatic height |
+| height(h) | Natural preferred outer width, exact positive integral CSS height; fit or fail |
 | max_width(m) | Natural preferred outer width capped by positive integral CSS m, measured automatic height |
 | size(w,h) | Exact positive integral CSS pair, fit or fail without changing either |
 | size_with_unit(w,h,unit) / Python size(w,h,unit=...) | Exact positive physical pair; retain author inputs and mathematical unit ratio |
 
-Latest sizing call replaces the entire request; width or max_width clears earlier
-exact height and physical provenance. An absolute root resolves once to binary64
+Plot, Canvas and standalone Faceted share these requests. Each sizing call
+replaces the entire request; a single-axis request drops physical provenance.
+`clear_size()` restores omitted sizing; `get_size()` reads the authored request. An absolute root resolves once to binary64
 CSS dimensions, retaining the represented original unit pair. The inward
 1/1024 CSS-pixel layout budget never exceeds the exact mathematical physical
 length; the remaining subquantum strip is root space.
 Zero rejects at preflight. Canvas ignores embedded standalone requests, including
 zero; they are not cell preferences. The owning Plot request also controls its
-facets. No public generic bounds, exact-height/auto-width, maximum-height or minimum-
+facets. No public generic bounds, maximum-height or minimum-
 dimension mode exists. A width cap alone enables no text shrink, abbreviation,
 spacing compression or topology change. Width selection and locking follow
 [root coordination](#root-coordination).
@@ -519,6 +526,13 @@ one-column width+gap and cross-axis height. Explicit horizontal guides contribut
 a width maximum, vertical guides add width. Multiple guides compose canonically.
 This initial preference is not a placement commitment or permission to rechoose
 root width during feedback.
+
+When fixed horizontal ticks or occupied categorical slots constrain the body,
+reserve the automatic numeric y-axis band before locking the natural width.
+Measure at the preferred body span and at the taller initial frame span before
+gutters are consumed. The latter can admit a finer step and wider fractional
+labels. This extra measurement uses the built-in linear locator only; it
+never invokes application callbacks or overrides an explicit width cap.
 
 A standalone Drawing uses the complete theme selected by
 [Ownership And Resolution](03_THEME_SYSTEM.md#ownership-and-resolution),
@@ -552,6 +566,11 @@ width in the same4:3 preference. Hard body dimensions are maxima of one quantum
 and actual representability/mark/interval/cell/annotation/text requirements, not
 a universal panel floor. Categorical hard pitch is max(one quantum,occupied slot
 span), preferred pitch max(hard,2em); multiply by semantic slots without compaction.
+Groups on a native continuous scale also use the continuous 66ch width
+preference and the corresponding 4:3 height, retaining the larger family
+requirements for the positioned marks. Temporal tick selection uses the whole
+instants within the displayed extent. Proportional facet spans and inset
+connectors retain fractional mark edges across temporal origins.
 Occupancy excludes outside axes/guides. Heatmap/Matrix prefer square cells;
 standard/categorical/Beeswarm/Waterfall/Marginal central prefer4:3. These are soft,
 not exact-aspect requirements. No hidden640x480/960x640 default exists.
@@ -722,9 +741,17 @@ are0. Absent optional children keep addresses without sequence-gap adjacency;
 present empty text stays present. Grid gaps belong to topology even beside holes.
 
 Cross-axis Start/End uses corresponding edge, Center nearest-even half residual,
-baseline `top+BA-child_baseline`. Key center aligns to label first baseline.
+baseline `top+BA-child_baseline`. Legend key center aligns to the first text
+line's unified visual center (common font ascent/descent), keeping row baselines
+consistent and independent of per-word ink.
 Root title/subtitle/caption use resolved physical alignment across post-inset
-content. Headers/row titles/strips center in their spanned cells. Other nonfill
+content. For an ordinary single Plot root or embedded Canvas child Plot, centered
+title/subtitle blocks reference the actual scientific plot area's horizontal
+center while clamping to stay complete inside their post-inset span; non-centered
+Start/End and explicit anchors/offsets retain content-span placement. Canvas root
+prose and captions remain relative to the post-inset content span, as do complex
+compositions without one ordinary plot area.
+Headers/row titles/strips center in their spanned cells. Other nonfill
 children start unless a named role specifies otherwise.
 
 Root prose selects each Text's complete local appearance before census. Natural
@@ -793,6 +820,17 @@ an alias key nor proof that two entries are the same. Shared entries require
 compatible identities, displayed declarations and symbol keys. A numeric
 channel title is measured separately from the scale's representative values;
 only the visible title contributes its own font requirements and spacing.
+Before formatting, reserve a 14 CSS px gap plus seven legend-label em
+(capped at 98 CSS px of content) per expected channel guide column.
+Measure every column from its actual keys, placed titles, labels and
+explanations, including single-line literals and unit-derived names.
+The initial width does not cap the measured extent. Reserve
+the resulting extent in panel feedback before wrapping to another column.
+Never slide individual labels back across a key or onto the data to fit the page.
+Compute row heights from the larger of the measured label and the mapped
+symbol. Reserve space for the labels at both ends of a ramp. Binned color
+boundaries keep their mapped fractions; adjacent numbers constrain ramp
+length. A multi-component key must accommodate both horizontal endpoints.
 
 Canvas headers and row titles carry complete Text through font preparation,
 intrinsics, spanning requirements and frozen placement. Column/row header bands
@@ -1095,7 +1133,8 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   `ElementRole::PanelTag` (Python `PANEL_TAG`). Its default corner is top left;
   `panel_tag_with(text, PanelTagOptions::default().corner(...).facet(...))?`
   and Python `panel_tag(text, corner=..., facet=...)` select the same views
-  as an ordinary note. A tag retains its role and corner through edits, readback
+  as an ordinary note. Automatic and explicit tags inherit `annotations.panel_tag` independently of
+  ordinary `panel_text`. A tag retains its role and corner through edits, readback
   and reattachment. A plain corner note never becomes an identifier. Full
   authored layers use kind `panel_tag` and a corner `text_position`; Style
   projects appearance by ordinal separately for tags and ordinary notes.
@@ -2567,7 +2606,7 @@ First baseline is sequence baseline; retain last for ink checks.
 Nonfill width is maximum selected line ink span. Given line edges left/right,
 span=right-left and block W, line origin is -left for Start,
 `round_even((W-span)/2)-left` for Center, W-span-left for End. TextPanel and guide
-titles/labels start; headers/axes/ticks/guide numbers center; annotations follow
+entry labels start; headers, axes, ticks, guide titles and numbers center; annotations follow
 their typed edge anchor. Root prose has its resolved independent alignment.
 
 Preserve-text SVG retains selected display content, chosen line boundaries/anchors,
@@ -2852,10 +2891,20 @@ outside the primary axis title and labels. Hiding the axis tick labels also
 hides their note. Recompute context with the selected tick set during layout
 feedback; retain the final text and placement for capture and export. Replaying
 an `Output` neither locates ticks nor formats them again.
-For a fixed generated temporal endpoint, prefer inward placement when the
-label fits between the panel edge and the neighbor boundary. Otherwise keep
-the anchor on its tick within the extended endpoint cell and report actual
-overhang. Following a moving midpoint can prevent feedback from settling.
+Continuous major labels retain the projected tick as their anchor, including
+fixed calendar ticks, exact positions and a single tick. Default unrotated
+labels center their ink parallel to the spine; default rotated labels center
+their complete footprint parallel to the spine. Authored anchors and offsets
+remain authoritative. An outer cell can mirror its inner half past the frame;
+a singleton receives one centered span. Neighbor clearance remains hard.
+Reserve actual endpoint overhang in the parent. Neither fitting nor feedback
+may move a label along the spine to avoid the frame.
+
+For automatic tick orientation, compute a lower bound across the requested
+angles and use the first preference for the initial gutter. Try each angle on
+the visible group in order once cells are assigned. A generated quantity's
+default wrapping policy does not override group orientation. An empty angle
+list supplies no candidate for a visible group.
 
 Categorical axes retain every semantic tick/label and one independent label-eligibility
 policy. At span S/count n, equal band
@@ -2874,6 +2923,12 @@ the same source in an independent annotation/guide still contributes its own nee
 Requirements retain original category indices and facet owners, not compact ordinals
 or a global pre-facet selection. Native Heatmap/Beeswarm/Waterfall sizing consumes
 that same eligible set while preserving all scientific tracks and mark constraints.
+Heatmap automatic column and row preferences separately fit complete visible
+selected labels with their authored wrapping and rotation: dense labels use
+per-track local preferences rather than the longest label across every track,
+sparse selections use their selected-neighbor span, and hidden or reducing
+visibility programs add no label preference beyond the existing floor. Hard minima
+retain explicit fixed-width ellipsis/omission and distinct-view rejection semantics.
 Canvas FirstColumnPerRow compares full category domains/order and equal complete
 selection requests before whole-axis suppression, never only equal visible names.
 Measure eligible text with correct orientation and complete outward interval/clearance.
@@ -2946,7 +3001,9 @@ Detailed section/gradient allocation belongs to the guide system.
 
 Heatmap/Beeswarm use measured native right guide track; Matrix its trailing track.
 Heatmap column/row minima include actual final contrast text/stroke/cross/outline
-and label requirements, not global max-label-width times all columns. Marginal top
+and label requirements, not global max-label-width times all columns. Inward
+highlight rings contribute no outward cell extent; ordinary cell and merged-row
+outlines retain their centered half-stroke requirement. Marginal top
 height preference is max(hard,ceil(central natural height/4)); right width similarly
 central natural width/4. Derive once, no alternating subpanel search. Domain changes
 may rebuild render grids from retained samples, not recompute statistics.
@@ -3645,7 +3702,9 @@ groups address anchors or complete `PanelPath` occurrences.
 occurrences on primary X/Y and compatible secondary axes.
 Applicable gutter alignment stays local to each set of sibling tracks.
 Fully automatic members union their
-automatic expansions in raw scientific units. Nonempty literal numeric
+automatic expansions in a common [physical reference](10_SCIENTIFIC_UNITS.md).
+Map the shared extent back into each member’s effective unit before its own
+transform. Shared ticks require one effective unit. Nonempty literal numeric
 units on the primary axes must agree, as for fixed facets. Separators,
 placement and label text do not establish or convert units.
 Consistent explicit numeric or
@@ -4675,9 +4734,10 @@ them. Automatic inference requires the same continuous axis family and equal bui
 temporal windows through the parent temporal origin; categorical axes, differing parent/child
 scales or axis families, custom function scales and custom 2D transforms report the missing
 explicit parent region and direct the caller to provide `source_window` or disable connectors.
-No physical-unit compatibility is inferred yet: mutable display titles and data-column names are
-never treated as scientific units, so only the actual prepared axis types, scales and temporal
-frames decide automatic correspondence. Source geometry is computed once from the same prepared
+For measured numeric axes, convert the child window into the parent’s effective
+[scientific units](10_SCIENTIFIC_UNITS.md). Automatic correspondence requires
+compatible measurements on both sides. Titles and column names do not establish
+compatibility. Source geometry is computed once from the same prepared
 parent and child final projections without re-running child preparation or user callbacks and
 without substituting sample extrema for actual auto windows.
 
@@ -5839,8 +5899,12 @@ to literal strings.
 Admit visible title and label sources to the root font census. Use the primary
 axis cell, fit, title and minor-tick plans and Canvas theme. A present
 frame supplies a single spine stroke on the declared side. For top/right,
-reverse the outward direction of tick geometry and move the fitted text
-footprints with their clips, keeping the glyphs upright. A hidden axis
+reverse the outward direction of tick geometry (applying horizontal X tick
+directions to bottom/top and vertical Y tick directions to left/right while
+preserving `Outward`, `Inward`, and `Both` relative to the panel) and move the
+fitted text footprints with their clips, keeping labels outside and glyphs
+upright.
+A hidden axis
 keeps its slot without drawing. Independent panels prefer a 66ch spine
 subject to measured title, exact-label and category-band minima. Measure the zero in the
 visible labels' selected typography, using the title when only it supplies
@@ -5848,12 +5912,13 @@ text. Hidden and empty sources do not require a default tick face.
 
 Before width selection a vertical axis contributes its perpendicular
 preference from exact or selected category text, window-fixed calendar or elapsed sets, or the
-shared low/mid/high probes, plus title, note and stroke geometry. A position
+shared low/mid/high probes, plus title, note and stroke geometry (including
+inward tick protrusion when configured). A position
 function has no intrinsic span. Without a formatter or authored text its
 preference is geometric. For view-dependent temporal sets, estimate unresolved
 labels and any context band geometrically; only the selected set supplies
 concise slots and their glyphs. At the assigned span, reserve measured end
-overhangs, strokes and the outward
+overhangs, strokes (both outward and inward) and the outward
 text band **inside** the spanning slot through ordinary root feedback.
 An inadequate fixed allocation is a fit miss.
 
@@ -6370,6 +6435,24 @@ an extracted fragment cannot provide it. Rebinding preserves the supplier's
 original binding and selector on subsequent capture. The target still resolves
 only against the first base.
 
+A frozen physical axis stores its effective unit and any explicit source
+default. A new primary layer from `read_element` or a bound `Layer` converts
+its own scientific coordinates to that effective unit before projection.
+Only a declared source default on the supplier can type bare measurements;
+the unit on a supplier's input column describes that column alone. Reject
+unknown or incompatible sources. Physical layers and projected quantities can
+use an equivalency only when the selected frozen axis explicitly retains it.
+Coordinates already compatible with its target use ordinary unit conversion.
+Moving a frozen piece leaves its projected ink unchanged.
+
+Either component of a Rust `PlacePoint::project` tuple can be a `Quantity`.
+Resolve it against the selected destination axis's effective unit before
+applying the frozen projection. Bare numeric positions stay in the selected
+axis's own coordinates. `projected_units()` exposes the declarations beside
+the raw values in `projected_target()`. A placement recipe preserves each
+qualified coordinate as `{ value = 10.0, unit = "mm" }` or with a complete
+scientific unit declaration, including referenced custom definitions.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently
@@ -6815,7 +6898,7 @@ Only these named consequences transfer:
 | Consequence | Update |
 | --- | --- |
 | Axis gutter | Actual complete thickness replaces estimate |
-| Axis horizontal envelope | Automatic-height panel/track retains the coordinatewise maximum of its measured left/right gutter band |
+| Axis envelope | Retain measured bands on sides controlled by exposed endpoint ink, left/right bands on automatic-height panels/tracks, and all four bands once a previously guttered owner's measured axis gutter changes again. |
 | Shared alignment | Coordinatewise maxima of nonnegative member leading/trailing panel-to-cell extents raise corresponding tracks |
 | Owned ink | Nearest containing sequence/Grid gains outward reserves by coordinatewise max with already consumed cumulative reserves, applied once |
 | Automatic domain | Union prepared base, prior cumulative envelope and new source-backed request; exact-domain changes are terminal |
@@ -6830,7 +6913,15 @@ Otherwise a wider vertical tick set selected at a taller height could narrow
 the remaining body, reduce the preferred row height, and then alternate with a
 narrower tick set. The larger already measured band is legitimate space even
 when the final axis ink is narrower. This policy does not lock a tick set,
-borrow a failed plan, or affect exact-height sizing.
+borrow a failed plan, or reselect the root width. With either fixed or automatic
+height, a coarser lattice can move a label inside the frame and remove an
+endpoint reserve that forced that lattice. Retain the measured reserve on
+each exposed side to prevent this cycle, independently of the active gutter.
+Similarly, after an owner has consumed its initial measured axis gutter, a
+subsequent gutter change (for example, orthogonal title/tick wrapping narrowing
+the opposite span and selecting a narrower tick lattice, or an automatic outside
+guide switching edges) retains all four measured bands in `AxisEnvelope` so
+allocated gutters advance monotonically without oscillating.
 
 Requests name source,target,kind and resolvable predicate; conflicting nonaggregating
 identities are internal errors. Shared guide merging is preparation, not feedback.

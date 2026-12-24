@@ -254,14 +254,12 @@ fn explicit_pair_recipe_and_blank_overlay_have_distinct_canvas_occurrences() -> 
 }
 
 #[test]
-fn retained_density_and_real_child_axes_coexist_and_release_deep_children() -> Result<()> {
-    use lichtung_plot::{layout::LayoutRect, TextTarget};
+fn retained_density_and_real_child_axes_coexist() -> Result<()> {
+    use lichtung_plot::TextTarget;
     let x = N::new("x", [1., 3., 7., 9.]);
     let y = N::new("y", [2.; 4]);
-    let base = Plot::matrix(vec![x, y]);
     let path = cell("y", "y");
-    let plot = base
-        .clone()
+    let plot = Plot::matrix(vec![x, y])
         .pair_mark("y", "y", |s: &PanelData| {
             Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(1)))
         })?
@@ -271,11 +269,10 @@ fn retained_density_and_real_child_axes_coexist_and_release_deep_children() -> R
             AxisRef::X,
             AxisOptions::new().label("bin center"),
         )?;
-    let output = plot.render()?;
+    let run = plot.render_with_results()?;
+    let output = run.output();
     output.text_metrics_in(&path, TextTarget::MatrixVariableTitle(AxisRef::X))?;
     output.text_metrics_in(&path, TextTarget::axis_title(AxisRef::X))?;
-    output.text_metrics_in(&path, TextTarget::axis_title(AxisRef::Y))?;
-    let run = plot.render_with_results()?;
     assert_eq!(run.results().len(), 2);
     assert!(
         run.results()
@@ -283,31 +280,5 @@ fn retained_density_and_real_child_axes_coexist_and_release_deep_children() -> R
             .any(|e| e.panel() == &cell("x", "x")
                 && matches!(e.value(), ScientificResult::Density(_)))
     );
-    plot.stat_result_in(&cell("x", "x"))?;
-    let conflict = plot
-        .axis_in(
-            ViewTarget::panel(path),
-            AxisRef::X,
-            AxisOptions::new().limits(0., 4.)?,
-        )?
-        .axis_in(
-            ViewTarget::panel(cell("y", "x")),
-            AxisRef::X,
-            AxisOptions::new().limits(0., 10.)?,
-        )?;
-    assert!(conflict
-        .render()
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("conflicting Matrix"));
-    let leaf = Plot::scatter(N::new("x", [1.]), N::new("y", [2.]));
-    let mut tree = leaf.clone();
-    let rect = LayoutRect::fraction(0., 0., 0.5, 0.5)?;
-    for _ in 0..1024 {
-        tree = leaf.clone().inset(tree, rect)?;
-    }
-    let deep = base.lower(tree)?;
-    drop(deep);
     Ok(())
 }

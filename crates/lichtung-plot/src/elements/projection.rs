@@ -13,7 +13,6 @@ use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
 use crate::layout::panel::{BorrowedAxisMapping, FrozenAxis};
 use crate::layout::{FrozenProjectionAxis, Layout, Projection};
 use crate::orchestrator::registration::{FamilyRef, PlotRegistration};
-use crate::plots::bar_data::BarMode;
 use crate::text::position::DataValue;
 use crate::{Error, Result};
 
@@ -312,9 +311,20 @@ impl CapturedPanelProjection {
     }
 }
 
+/// A frozen axis retains its effective representation and the source
+/// declaration available to bare layers. Column metadata types only that column.
+#[derive(Debug)]
+pub(crate) struct FrozenMeasurement {
+    pub(crate) effective: crate::units::Unit,
+    pub(crate) default: Option<crate::units::Unit>,
+    /// Only the relation explicitly enabled on this frozen axis applies.
+    pub(crate) equivalency: Option<crate::units::Equivalency>,
+}
+
 /// Captured per-axis scientific projection metadata for one frozen panel.
 #[derive(Debug, Default)]
 pub(crate) struct PanelProjectionMetadata {
+    pub(crate) measurements: Vec<(AxisRef, FrozenMeasurement)>,
     pub(crate) forest_log: bool,
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
@@ -337,9 +347,7 @@ pub(crate) enum CategorySeriesProjection {
     Unsupported,
     Bars {
         series_index: HashMap<RawKey, usize>,
-        series_count: usize,
-        mode: BarMode,
-        group_span: f64,
+        centers: crate::plots::bar_data::geometry::BarCenters,
     },
     Distribution {
         centers: HashMap<usize, HashMap<RawKey, f64>>,
@@ -433,10 +441,52 @@ fn capture_frozen_primary_axis(
 }
 
 impl PanelProjectionMetadata {
+    pub(crate) fn measurement(&self, axis: &AxisRef) -> Option<&FrozenMeasurement> {
+        self.measurements
+            .iter()
+            .find(|(key, _)| key == axis)
+            .map(|(_, unit)| unit)
+    }
+
     /// Shared metadata for panels without temporal or categorical primary axes.
     pub(crate) fn empty() -> Arc<Self> {
         static EMPTY: OnceLock<Arc<PanelProjectionMetadata>> = OnceLock::new();
         Arc::clone(EMPTY.get_or_init(|| Arc::new(Self::default())))
+    }
+
+    fn capture_measurements(&mut self, registered: &PlotRegistration<'_>) {
+        for (axis, spec) in [AxisRef::X, AxisRef::Y]
+            .into_iter()
+            .zip(&registered.source.payload.axes)
+        {
+            if let Some(unit) = spec.effective_unit() {
+                self.measurements.push((
+                    axis,
+                    FrozenMeasurement {
+                        effective: unit.clone(),
+                        default: spec.units.as_ref().and_then(|u| u.source.clone()),
+                        equivalency: spec.units.as_ref().and_then(|u| u.equivalency),
+                    },
+                ));
+            }
+        }
+        for entry in self.secondary.iter() {
+            if let Some(axis) = registered.source.get_secondary_axis_spec(&entry.axis) {
+                if let Some(unit) = axis.display_unit() {
+                    self.measurements.push((
+                        entry.axis.clone(),
+                        FrozenMeasurement {
+                            effective: unit.clone(),
+                            default: axis
+                                .get_independent()
+                                .and_then(|opts| opts.get_unit())
+                                .cloned(),
+                            equivalency: axis.get_equivalency(),
+                        },
+                    ));
+                }
+            }
+        }
     }
 
     /// Capture the panel's actual primary, temporal, categorical and secondary
@@ -454,8 +504,9 @@ impl PanelProjectionMetadata {
             secondary: secondary.unwrap_or_default(),
             ..Self::default()
         };
+        metadata.capture_measurements(registered);
         let Some(axes_owner) = registered.axes.coordinate() else {
-            return if metadata.secondary.is_empty() {
+            return if metadata.secondary.is_empty() && metadata.measurements.is_empty() {
                 Ok(Self::empty())
             } else {
                 source_arc(metadata)
@@ -480,6 +531,7 @@ impl PanelProjectionMetadata {
             .iter()
             .all(|source| source.temporal.is_none() && source.categories.is_none())
             && metadata.secondary.is_empty()
+            && metadata.measurements.is_empty()
             && metadata.primary.iter().all(Option::is_none)
         {
             crate::operation::checkpoint()?;
@@ -522,7 +574,7 @@ impl PanelProjectionMetadata {
                 index.entry(key.clone()).or_insert(slot);
                 positions.push((key, position));
             }
-            let series = capture_series(registered, side, count)?;
+            let series = capture_series(registered, side, count, layout)?;
             metadata.categories[side] = Some(CategoryProjectionMetadata {
                 positions,
                 index,
@@ -559,6 +611,20 @@ impl PanelProjectionMetadata {
             })
     }
 
+    pub(crate) fn resolve_number(
+        &self,
+        axis: &AxisRef,
+        value: &crate::text::position::Number,
+        axis_name: &str,
+    ) -> Result<f64> {
+        let unit = self.measurement(axis);
+        value.resolve(
+            unit.map(|u| &u.effective),
+            unit.and_then(|u| u.equivalency),
+            axis_name,
+        )
+    }
+
     /// Resolve one typed data coordinate to the display coordinate projected by the panel.
     pub(crate) fn resolve_side(
         &self,
@@ -592,7 +658,7 @@ impl PanelProjectionMetadata {
             };
         }
         match &coordinate.0 {
-            DataValue::Numeric(value) => Ok(Some(value.get())),
+            DataValue::Numeric(value) => self.resolve_number(&[AxisRef::X,AxisRef::Y][side], value, axis_name).map(Some),
             _ => Err(Error::Data(
                 format!(
                     "project {axis_name}: expected finite numeric coordinate matching the actual axis"
@@ -672,22 +738,14 @@ impl CategoryProjectionMetadata {
             )),
             CategorySeriesProjection::Bars {
                 series_index,
-                series_count,
-                mode,
-                group_span,
+                centers,
             } => {
                 let Some(&series_index) = series_index.get(series_key) else {
                     return Err(Error::Data(
                         "projected category-series coordinate references an absent series".into(),
                     ));
                 };
-                Ok(crate::plots::bar_data::category_center(
-                    category_index,
-                    Some(series_index),
-                    *series_count,
-                    *mode,
-                    *group_span,
-                ))
+                centers.require(category_index, Some(series_index))
             }
             CategorySeriesProjection::Distribution { centers } => centers
                 .get(&category_index)
@@ -707,9 +765,10 @@ fn capture_series(
     registered: &PlotRegistration<'_>,
     side: usize,
     category_count: usize,
+    layout: &crate::layout::Layout,
 ) -> Result<CategorySeriesProjection> {
     match registered.family.as_ref() {
-        FamilyRef::Bars { mode, marks, .. } => {
+        FamilyRef::Bars { marks, .. } => {
             let keys = crate::significance::series_keys(registered.source, &marks.series)?;
             let series_count = marks.series.len();
             if keys.len() != series_count {
@@ -731,20 +790,25 @@ fn capture_series(
                     ));
                 }
             }
-            let group_span = registered
-                .appearance
-                .marks
-                .get_extents()
-                .get_categories()
-                .group_span(side == 1);
+            let centers = crate::plots::bar_data::geometry::positioned_centers(
+                registered,
+                marks,
+                &layout.projection,
+                side == 1,
+            )?;
             Ok(CategorySeriesProjection::Bars {
                 series_index,
-                series_count,
-                mode,
-                group_span,
+                centers,
             })
         }
         FamilyRef::Distribution { marks, .. } => {
+            if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) =
+                marks
+            {
+                if registered.source.kind() == crate::spec::PlotKind::Violin {
+                    return capture_violin_series(registered, violin, category_count);
+                }
+            }
             let Some((groups, group_levels)) = marks.projection_groups() else {
                 return Ok(CategorySeriesProjection::Unsupported);
             };
@@ -798,4 +862,57 @@ fn capture_series(
         }
         _ => Ok(CategorySeriesProjection::Unsupported),
     }
+}
+
+fn capture_violin_series(
+    registered: &PlotRegistration<'_>,
+    violin: &crate::plots::violin::PreparedViolin,
+    category_count: usize,
+) -> Result<CategorySeriesProjection> {
+    let placement = crate::plots::violin::geometry::resolve_placement(registered.source)?;
+    let body_width_override = crate::elements::primary_emit::resolve_body_width_override(
+        registered.source,
+        crate::elements::ElementRole::ViolinBody,
+    );
+    let group_count = violin.sample.group_levels.len();
+    let mut centers: HashMap<usize, HashMap<RawKey, f64>> = HashMap::new();
+    reserve_map(
+        &mut centers,
+        violin.profiles.len().min(category_count),
+        "distribution projected category index",
+    )?;
+    for profile in &violin.profiles {
+        crate::operation::check()?;
+        let Some(series_key) = &profile.series_key else {
+            continue;
+        };
+        if profile.x_index >= category_count {
+            return Err(Error::Data(
+                format!(
+                    "distribution category {:?} has no original projection key",
+                    profile.category_key
+                )
+                .into(),
+            ));
+        }
+        let slot = crate::plots::violin::geometry::compute_slot_geometry(
+            registered.source,
+            placement,
+            profile.x_index,
+            profile.series_label.as_deref(),
+            profile.full_series_index,
+            group_count,
+            profile.slot_series_index,
+            profile.slot_series_count,
+            body_width_override,
+        );
+        let by_series = centers.entry(profile.x_index).or_default();
+        reserve_map(by_series, 1, "distribution projected series index")?;
+        if by_series.insert(series_key.clone(), slot.center).is_some() {
+            return Err(Error::Data(
+                "distribution projected series contains duplicate original keys".into(),
+            ));
+        }
+    }
+    Ok(CategorySeriesProjection::Distribution { centers })
 }

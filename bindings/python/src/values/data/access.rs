@@ -28,6 +28,7 @@ use super::{
 };
 use crate::values::{is_omitted, omitted};
 
+use crate::values::results::{function::PyStat, PyStatResult};
 const DATA: &str = "lichtung_plot.data";
 const ELEMENTS: &str = "lichtung_plot.elements";
 const LAYOUT: &str = "lichtung_plot.layout";
@@ -153,6 +154,12 @@ record!(
 );
 record!(PyAxisValues, "AxisValues", "lichtung_plot.data", AxisValues);
 record!(
+    PyEvaluationGrid,
+    "EvaluationGrid",
+    "lichtung_plot.data",
+    data::EvaluationGrid
+);
+record!(
     PyVariableValues,
     "VariableValues",
     "lichtung_plot.data",
@@ -172,30 +179,63 @@ record!(
     data::GroupKeys
 );
 
+pub(crate) fn group_dimension(value: &Bound<'_, PyAny>) -> PyResult<data::GroupDimension> {
+    Ok(match enum_value(value, DATA, "GroupDimension")?.as_str() {
+        "facet_row" => data::GroupDimension::FacetRow,
+        "facet_column" => data::GroupDimension::FacetColumn,
+        "group" => data::GroupDimension::Group,
+        "hue" => data::GroupDimension::Hue,
+        "series" => data::GroupDimension::Series,
+        _ => return Err(PyTypeError::new_err("unknown group dimension")),
+    })
+}
+
+pub(crate) fn group_dimensions(
+    dimensions: &Bound<'_, PyAny>,
+) -> PyResult<Vec<data::GroupDimensionRef>> {
+    if dimensions.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "expected a sequence of group dimensions",
+        ));
+    }
+    let role_class = PyModule::import(dimensions.py(), DATA)?.getattr("GroupDimension")?;
+    dimensions
+        .try_iter()?
+        .map(|value| {
+            let value = value?;
+            if value.is_instance(&role_class)? {
+                let role = group_dimension(&value)?;
+                Ok(data::GroupDimensionRef::Role(role))
+            } else {
+                Ok(data::GroupDimensionRef::Named(capture_key(&value)?))
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn dimension_tuple<'py>(
+    py: Python<'py>,
+    dimensions: &[data::GroupDimensionRef],
+) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(
+        py,
+        dimensions
+            .iter()
+            .map(|dimension| match dimension {
+                data::GroupDimensionRef::Role(role) => {
+                    enum_member(py, DATA, "GroupDimension", role.name())
+                }
+                data::GroupDimensionRef::Named(key) => key_object(py, key),
+            })
+            .collect::<PyResult<Vec<_>>>()?,
+    )
+}
+
 #[pymethods]
 impl PyGroupKeys {
     #[new]
     fn new(dimensions: &Bound<'_, PyAny>, columns: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let role_class = PyModule::import(dimensions.py(), DATA)?.getattr("GroupDimension")?;
-        let dimensions = dimensions
-            .try_iter()?
-            .map(|value| {
-                let value = value?;
-                if value.is_instance(&role_class)? {
-                    let role = match enum_value(&value, DATA, "GroupDimension")?.as_str() {
-                        "facet_row" => data::GroupDimension::FacetRow,
-                        "facet_column" => data::GroupDimension::FacetColumn,
-                        "group" => data::GroupDimension::Group,
-                        "hue" => data::GroupDimension::Hue,
-                        "series" => data::GroupDimension::Series,
-                        _ => return Err(PyTypeError::new_err("unknown group dimension")),
-                    };
-                    Ok(data::GroupDimensionRef::Role(role))
-                } else {
-                    Ok(data::GroupDimensionRef::Named(capture_key(&value)?))
-                }
-            })
-            .collect::<PyResult<Vec<_>>>()?;
+        let dimensions = group_dimensions(dimensions)?;
         let columns = columns
             .try_iter()?
             .map(|value| {
@@ -228,19 +268,7 @@ impl PyGroupKeys {
 
     #[getter]
     fn dimensions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.native
-                .dimensions()
-                .iter()
-                .map(|dimension| match dimension {
-                    data::GroupDimensionRef::Role(role) => {
-                        enum_member(py, DATA, "GroupDimension", role.name())
-                    }
-                    data::GroupDimensionRef::Named(key) => key_object(py, key),
-                })
-                .collect::<PyResult<Vec<_>>>()?,
-        )
+        dimension_tuple(py, self.native.dimensions())
     }
 
     #[getter]
@@ -841,7 +869,7 @@ impl PyElementRef {
     }
 }
 
-fn role(value: &Bound<'_, PyAny>) -> PyResult<DataRole> {
+pub(crate) fn role(value: &Bound<'_, PyAny>) -> PyResult<DataRole> {
     DataRole::from_name(&enum_value(value, DATA, "DataRole")?)
         .ok_or_else(|| PyTypeError::new_err("unsupported native role"))
 }
@@ -957,11 +985,17 @@ impl PyLayer {
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
-        reason = "complete DF16 Layer constructor keywords"
+        clippy::similar_names,
+        reason = "public Layer keywords include stat and the arc start"
     )]
     #[pyo3(signature = (
         elements,
         *,
+        stat=None,
+        weights=None,
+        weight_kind="case",
+        sampling_units=None,
+        compare_key=None,
         data=None,
         x=None,
         y=None,
@@ -996,6 +1030,11 @@ impl PyLayer {
     fn new(
         py: Python<'_>,
         elements: &Bound<'_, PyAny>,
+        stat: Option<&Bound<'_, PyStat>>,
+        weights: Option<&Bound<'_, PyAny>>,
+        weight_kind: &str,
+        sampling_units: Option<&Bound<'_, PyAny>>,
+        compare_key: Option<&Bound<'_, PyAny>>,
         data: Option<&Bound<'_, PyAny>>,
         x: Option<&Bound<'_, PyAny>>,
         y: Option<&Bound<'_, PyAny>>,
@@ -1028,13 +1067,34 @@ impl PyLayer {
         visible: bool,
     ) -> PyResult<Self> {
         use crate::values::elements::{
-            bind_layer_axis, bind_layer_category, bind_layer_numeric, bind_layer_source_rows,
-            extract_clip, extract_transform,
+            bind_layer_axis, bind_layer_category, bind_layer_frequency, bind_layer_numeric,
+            bind_layer_source_rows, extract_clip, extract_transform,
         };
         use crate::values::numeric::coords::extract_axis_ref;
 
+        let frequency = match weight_kind {
+            "case" => false,
+            "frequency" => true,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "layer weight_kind must be 'case' or 'frequency'",
+                ))
+            }
+        };
+        if frequency && weights.is_none() {
+            return Err(PyTypeError::new_err(
+                "frequency weights require exact integer values",
+            ));
+        }
         let (els, mut roots) = collect_elements(py, elements)?;
         let mut layer = Layer::new(els);
+        if let Some(stat) = stat {
+            let value = stat.try_borrow()?;
+            layer = layer
+                .stat(value.native.clone())
+                .map_err(crate::native_error)?;
+            roots.extend(crate::callbacks::clone_live_roots(py, &value.roots)?);
+        }
         let mut table_binder = data
             .map(crate::input::LayerBinder::try_new)
             .transpose()?
@@ -1078,6 +1138,34 @@ impl PyLayer {
         }
         if let Some(v) = y {
             layer = layer.y(l_axis!(v, "y")).map_err(crate::native_error)?;
+        }
+        if let Some(w) = weights {
+            let values = if frequency {
+                lichtung_plot::stats::FitWeights::Frequency(match &mut table_binder {
+                    Some(binder) => binder.frequency(w, "weights")?,
+                    None => bind_layer_frequency(data, mapping_ref.as_ref(), w, "weights")?,
+                })
+            } else {
+                if w.is_instance_of::<crate::values::data::PyIntegerValues>() {
+                    return Err(PyTypeError::new_err(
+                        "weights: case weights require NumericValues; use weight_kind='frequency' for IntegerValues",
+                    ));
+                }
+                lichtung_plot::stats::FitWeights::Numeric(l_num!(w, "weights"))
+            };
+            layer = layer.weights(values).map_err(crate::native_error)?;
+        }
+        if let Some(u) = sampling_units {
+            let values = match &mut table_binder {
+                Some(binder) => binder.sampling_units(u, "sampling_units")?,
+                None => bind_layer_category(data, mapping_ref.as_ref(), u, "sampling_units")?,
+            };
+            layer = layer.sampling_units(values).map_err(crate::native_error)?;
+        }
+        if let Some(k) = compare_key {
+            layer = layer
+                .compare_key(l_axis!(k, "compare_key"))
+                .map_err(crate::native_error)?;
         }
         if let Some(v) = hue {
             layer = layer.hue(l_cat!(v, "hue")).map_err(crate::native_error)?;
@@ -1254,6 +1342,64 @@ impl PyLayer {
         })
     }
 
+    fn get_stat(&self, py: Python<'_>) -> PyResult<Option<PyStat>> {
+        let layer = self.native.as_ref().ok_or_else(Self::cleared)?;
+        layer
+            .get_stat()
+            .map(|stat| {
+                let roots =
+                    crate::callbacks::ElementCallbacks::index(py, &self.roots)?.stat(py, stat)?;
+                Ok(PyStat {
+                    native: stat.clone(),
+                    roots,
+                })
+            })
+            .transpose()
+    }
+
+    fn stat<'py>(slf: &Bound<'py, Self>, stat: &PyStat) -> PyResult<Bound<'py, Self>> {
+        let py = slf.py();
+        let (native, mut roots) = slf.try_borrow()?.snapshot_parts(py)?;
+        let updated = native
+            .stat(stat.native.clone())
+            .map_err(crate::native_error)?;
+        roots.extend(crate::callbacks::clone_live_roots(py, &stat.roots)?);
+        let kept = crate::callbacks::ElementCallbacks::index(py, &roots)?.layer(py, &updated)?;
+        let retired = {
+            let mut inner = slf.try_borrow_mut()?;
+            (
+                inner.native.replace(updated),
+                std::mem::replace(&mut inner.roots, kept),
+            )
+        };
+        drop(retired);
+        Ok(slf.clone())
+    }
+
+    #[pyo3(signature=(*,group=None,cancel=None))]
+    fn stat_result<'py>(
+        slf: &Bound<'py, Self>,
+        group: Option<&Bound<'py, PyAny>>,
+        cancel: Option<PyRef<'_, crate::operation::PyCancelToken>>,
+    ) -> PyResult<PyStatResult> {
+        let py = slf.py();
+        let group = group
+            .map(crate::values::object_model::extract_group_key)
+            .transpose()?;
+        let (layer, roots) = slf.try_borrow()?.snapshot_parts(py)?;
+        let native = crate::callbacks::with_operation(
+            py,
+            roots,
+            None,
+            crate::operation::options(cancel),
+            move |options| match group {
+                Some(group) => layer.stat_result_group_with_operation(&group, options),
+                None => layer.stat_result_with_operation(options),
+            },
+        )?;
+        Ok(PyStatResult { native })
+    }
+
     fn set_elements<'py>(
         slf: &Bound<'py, Self>,
         elements: &Bound<'_, PyAny>,
@@ -1290,7 +1436,7 @@ impl PyLayer {
         let native = self.native.as_ref().ok_or_else(Self::cleared)?;
         crate::values::elements::PyElement::selected_children(
             py,
-            native.get_elements(),
+            native.get_elements().as_deref(),
             &self.roots,
         )
     }
@@ -1397,6 +1543,9 @@ impl PyLayer {
     fn numeric(&self, value: &Bound<'_, PyAny>) -> PyResult<PyNumericValues> {
         self.values(value)?.numeric()
     }
+    fn integer(&self, value: &Bound<'_, PyAny>) -> PyResult<PyIntegerValues> {
+        self.values(value)?.integer()
+    }
     fn category(&self, value: &Bound<'_, PyAny>) -> PyResult<PyCategoryValues> {
         self.values(value)?.category()
     }
@@ -1472,7 +1621,10 @@ impl PyDataDomainRef {
     }
 }
 
-fn axis_type(py: Python<'_>, kind: Option<data::AxisValueType>) -> PyResult<Option<Py<PyAny>>> {
+pub(crate) fn axis_type(
+    py: Python<'_>,
+    kind: Option<data::AxisValueType>,
+) -> PyResult<Option<Py<PyAny>>> {
     kind.map(|kind| {
         let name = match kind {
             data::AxisValueType::Numeric => "numeric",
@@ -1497,6 +1649,25 @@ fn shape_tuple<'py>(
 
 #[pymethods]
 impl PyDataRoleInfo {
+    #[getter]
+    fn cf_reference(&self) -> Option<super::PyCfTimeReference> {
+        self.native
+            .cf_reference()
+            .cloned()
+            .map(super::PyCfTimeReference)
+    }
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.unit().map(Into::into)
+    }
+
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native
+            .unit()
+            .map(lichtung_plot::units::Unit::expression)
+    }
+
     #[getter]
     fn reference(&self) -> PyDataRoleRef {
         PyDataRoleRef {
@@ -1627,6 +1798,25 @@ impl PyDataDomainInfo {
 
 #[pymethods]
 impl PyDataComponentInfo {
+    #[getter]
+    fn cf_reference(&self) -> Option<super::PyCfTimeReference> {
+        self.native
+            .cf_reference()
+            .cloned()
+            .map(super::PyCfTimeReference)
+    }
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.unit().map(Into::into)
+    }
+
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native
+            .unit()
+            .map(lichtung_plot::units::Unit::expression)
+    }
+
     #[getter]
     fn path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
@@ -1831,6 +2021,57 @@ impl PySourceMember {
 }
 
 #[pymethods]
+impl PyEvaluationGrid {
+    #[staticmethod]
+    fn points(x: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: data::EvaluationGrid::points(crate::input::direct_axis(x)?),
+        })
+    }
+    #[staticmethod]
+    fn rect(x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: data::EvaluationGrid::rect(
+                crate::input::direct_axis(x)?,
+                crate::input::direct_axis(y)?,
+            ),
+        })
+    }
+    #[staticmethod]
+    fn paired(x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: data::EvaluationGrid::paired(
+                crate::input::direct_axis(x)?,
+                crate::input::direct_axis(y)?,
+            )
+            .map_err(crate::native_error)?,
+        })
+    }
+    fn get_points(&self) -> Option<PyAxisValues> {
+        self.native
+            .get_points()
+            .cloned()
+            .map(|native| PyAxisValues { native })
+    }
+    fn get_rect(&self) -> Option<(PyAxisValues, PyAxisValues)> {
+        self.native.get_rect().map(|(x, y)| {
+            (
+                PyAxisValues { native: x.clone() },
+                PyAxisValues { native: y.clone() },
+            )
+        })
+    }
+    fn get_paired(&self) -> Option<(PyAxisValues, PyAxisValues)> {
+        self.native.get_paired().map(|(x, y)| {
+            (
+                PyAxisValues { native: x.clone() },
+                PyAxisValues { native: y.clone() },
+            )
+        })
+    }
+}
+
+#[pymethods]
 impl PyAxisValues {
     #[getter]
     fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -1947,6 +2188,18 @@ pub(crate) fn axis_object(py: Python<'_>, value: &AxisValues) -> PyResult<Py<PyA
 #[pymethods]
 impl PyNamedNumericValues {
     #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.get_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native
+            .get_unit()
+            .map(lichtung_plot::units::Unit::expression)
+    }
+
+    #[getter]
     fn key(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         key_object(py, &self.native.key)
     }
@@ -2013,6 +2266,7 @@ pub(in crate::values) fn payload_object(
     value: &DataPayload,
 ) -> PyResult<Py<PyAny>> {
     use crate::values::{
+        bar::{PyBarSpacing, PyBaseline, PyMarkWidth},
         histogram::{PyHistogramKde, PyRaincloudGeometry},
         PyAlphaEncoding, PyHistogramGeometry,
     };
@@ -2044,7 +2298,17 @@ pub(in crate::values) fn payload_object(
                 .into_any()
                 .unbind())
         }
+        DataPayload::Measures(values) => Ok(PyTuple::new(
+            py,
+            values
+                .iter()
+                .copied()
+                .map(lichtung_plot::plots::WaterfallMeasure::as_str),
+        )?
+        .into_any()
+        .unbind()),
         DataPayload::HistogramGeometry(native) => wrap!(PyHistogramGeometry, native),
+        DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
         DataPayload::RaincloudGeometry(native) => wrap!(PyRaincloudGeometry, native),
         DataPayload::Variables(native) => wrap!(PyVariableValues, native),
@@ -2061,6 +2325,9 @@ pub(in crate::values) fn payload_object(
                 .call1((encoding,))?
                 .unbind())
         }
+        DataPayload::MarkWidth(native) => wrap!(PyMarkWidth, native),
+        DataPayload::Baseline(native) => wrap!(PyBaseline, native),
+        DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
         _ => Err(PyTypeError::new_err("unsupported native data payload")),
     }
 }
@@ -2077,7 +2344,8 @@ impl PyDataValue {
             | DataPayload::Date(_)
             | DataPayload::Instant(_)
             | DataPayload::Duration(_)
-            | DataPayload::EstimateStatuses(_) => self.value(py),
+            | DataPayload::EstimateStatuses(_)
+            | DataPayload::Measures(_) => self.value(py),
             DataPayload::Axis(axis) => axis_object(py, axis),
             DataPayload::AlphaEncoding(encoding)
                 if encoding.get_keyed().is_none() && encoding.get_bins().is_none() =>
@@ -2129,6 +2397,11 @@ impl PyDataValue {
             native: self.native.numeric().map_err(crate::native_error)?,
         })
     }
+    fn integer(&self) -> PyResult<PyIntegerValues> {
+        Ok(PyIntegerValues {
+            native: self.native.integer().map_err(crate::native_error)?,
+        })
+    }
     fn category(&self) -> PyResult<PyCategoryValues> {
         Ok(PyCategoryValues {
             native: self.native.category().map_err(crate::native_error)?,
@@ -2144,6 +2417,18 @@ impl PyDataValue {
             native: self.native.axis().map_err(crate::native_error)?,
         })
     }
+    fn measures(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let values = self.native.measures().map_err(crate::native_error)?;
+        Ok(PyTuple::new(
+            py,
+            values
+                .iter()
+                .copied()
+                .map(lichtung_plot::plots::WaterfallMeasure::as_str),
+        )?
+        .into_any()
+        .unbind())
+    }
     fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
         self.vector(py)?.bind(py).len()
     }
@@ -2151,6 +2436,12 @@ impl PyDataValue {
         if let DataPayload::EstimateStatuses(values) = self.native.value() {
             let at_index = index(at, values.len())?;
             return Ok(PyString::new(at.py(), status_name(values[at_index]))
+                .into_any()
+                .unbind());
+        }
+        if let DataPayload::Measures(values) = self.native.value() {
+            let at_index = index(at, values.len())?;
+            return Ok(PyString::new(at.py(), values[at_index].as_str())
                 .into_any()
                 .unbind());
         }
@@ -2166,6 +2457,10 @@ impl PyDataValue {
     }
     fn is_valid(&self, at: &Bound<'_, PyAny>) -> PyResult<bool> {
         if let DataPayload::EstimateStatuses(values) = self.native.value() {
+            index(at, values.len())?;
+            return Ok(true);
+        }
+        if let DataPayload::Measures(values) = self.native.value() {
             index(at, values.len())?;
             return Ok(true);
         }
@@ -2199,6 +2494,7 @@ impl PyDataValue {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupKey>()?;
     module.add_class::<PyGroupKeys>()?;
+    module.add_class::<crate::input::PyCellValues>()?;
     module.add_class::<PyFacetKey>()?;
     module.add_class::<PyFacetLayout>()?;
     module.add_class::<PyFacetMargin>()?;
@@ -2220,6 +2516,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PySourceMembersEntry>()?;
     module.add_class::<PySourceMember>()?;
     module.add_class::<PyAxisValues>()?;
+    module.add_class::<PyEvaluationGrid>()?;
     module.add_class::<PyVariableValues>()?;
     module.add_class::<PyNamedNumericValues>()
 }

@@ -5,22 +5,26 @@ use crate::significance::SignificancePlan;
 use crate::NumericValues;
 
 mod bar;
+mod bar_extent;
 mod categorical;
 mod estimate;
 mod facet;
 mod output;
 pub(crate) mod ticks;
+mod violin;
 
+pub(crate) use bar::{BarErrorSpec, BarMatrix, BarSource, ConfidenceIntervalAlgorithm};
 pub use bar::{
-    BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, PercentileInterval,
-    StandardDeviation, StandardError,
+    BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind,
+    PercentileInterval, StandardDeviation, StandardError,
 };
-pub(crate) use bar::{BarSource, ConfidenceIntervalAlgorithm, ErrorBarKind};
+pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
     PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
 };
+pub(crate) use estimate::{BuiltinOpenStrokeShape, BuiltinPolygonShape};
 pub(crate) use facet::{Dimensions as FacetDimensions, Members as FacetMembers};
 pub use facet::{
     FacetAxes, FacetDimension, FacetEmpty, FacetMarginMode, FacetScales, FacetSpace, FacetSpec,
@@ -30,21 +34,142 @@ pub use output::{PngCompression, PngOptions, PngSizing};
 pub use ticks::{
     TickContext, TickGeneration, TickPositions, TickRequirement, TickSingleton, TickSpace,
 };
+pub(crate) use violin::ViolinSpec;
+pub use violin::{Side, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine};
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
 
-/// Spacing preset for multiple series within one bar category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Endpoint marker rendered at each stem value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StemHead {
+    /// Render a scientific circular point marker at each value.
+    #[default]
+    Circle,
+    /// Render only the stem segment, without an endpoint marker.
+    None,
+}
+
+impl StemHead {
+    /// Canonical serialized spelling.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Circle => "circle",
+            Self::None => "none",
+        }
+    }
+
+    /// Parse canonical lowercase spelling (`"circle"` or `"none"`).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "circle" => Some(Self::Circle),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
+/// Spacing policy for multiple series within one bar category.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum BarSpacing {
     /// Keep visible space between series bars inside each category.
     #[default]
     Comfort,
     /// Make series bars within each category touch side-by-side.
     Compact,
+    /// Declared net gap between series inside each category.
+    Gap {
+        /// Unit of the declared gap.
+        unit: GapUnit,
+        /// Original scalar, vector, matrix or keyed gap values.
+        value: crate::data::QuantityValues,
+    },
+}
+
+impl BarSpacing {
+    /// Declare a gap as a fraction of each assigned series sub-slot.
+    pub fn gap_fraction(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Fraction, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Fraction,
+            value,
+        })
+    }
+    /// Declare a gap in original category-axis units.
+    pub fn gap_data(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Data, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Data,
+            value,
+        })
+    }
+    /// Declare a gap as an exact elapsed duration.
+    pub fn gap_duration(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Duration, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Duration,
+            value,
+        })
+    }
+    /// Declare a gap as a constant CSS pixel width.
+    pub fn gap_px(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Px, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Px,
+            value,
+        })
+    }
+    /// Borrow the explicit gap declaration, when present.
+    #[must_use]
+    pub const fn get_gap(&self) -> Option<(GapUnit, &crate::data::QuantityValues)> {
+        match self {
+            Self::Gap { unit, value } => Some((*unit, value)),
+            Self::Comfort | Self::Compact => None,
+        }
+    }
+}
+
+/// Analysis coordinate used to learn histogram boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum BinSpace {
+    /// Work in the original measurement unit.
+    #[default]
+    Data,
+    /// Use log10(x / reference). The reference is in the original sample unit.
+    Log10 {
+        /// One finite, positive reference measurement.
+        reference: f64,
+    },
+}
+
+/// Width used to convert probability or mass to a histogram rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BinMeasure {
+    /// Divide by the width on the original variable, converted to display units.
+    #[default]
+    Data,
+    /// Divide by the width in the selected transformed bin coordinate.
+    Transformed,
+}
+
+/// Which bin owns a sample exactly on an interior boundary.
+/// The two outermost edges are included with either rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BinClosure {
+    /// Left-closed bins; the last bin includes its upper edge.
+    #[default]
+    Left,
+    /// Right-closed bins; the first bin includes its lower edge.
+    Right,
 }
 
 /// Histogram bin-selection strategy.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum HistogramBins {
     /// Select a width with the Freedman-Diaconis rule, falling back to Sturges.
     /// Automatic selection is capped at 512 bins; constant data uses one
@@ -58,15 +183,218 @@ pub enum HistogramBins {
     /// does not exceed the 1,000,000-bin safety limit. Constant data uses one
     /// bin centered on the value and rejects widths that are not representable.
     Width(f64),
+    /// Select a positive width through a process-local function of one bin
+    /// scope's observations. The width is in the sample unit in data space,
+    /// and follows fixed-width semantics in decades for `BinSpace::Log10`.
+    WidthFunction(crate::stats::HistogramWidthFunction),
+    /// One unit-wide bin per integer, including unobserved intervening integers.
+    Integers,
+    /// Equal-width bins aligned to a chosen center or boundary.
+    Anchored {
+        /// Distance between adjacent bin boundaries.
+        width: f64,
+        /// A point on the infinite lattice of centers or boundaries.
+        anchor: HistogramAnchor,
+    },
+    /// Fixed increasing edges, in the sample unit. See [`HistogramBins::edges`].
+    Edges(HistogramEdges),
+    /// Select original-unit increasing edges through a process-local function
+    /// of one bin scope's observations.
+    EdgesFunction(crate::stats::HistogramEdgesFunction),
+}
+
+/// Alignment of an equal-width histogram lattice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HistogramAnchor {
+    /// Place one bin center at this value.
+    Center(f64),
+    /// Place one boundary at this value.
+    Boundary(f64),
+}
+
+impl HistogramAnchor {
+    pub(crate) const fn value(self) -> f64 {
+        match self {
+            Self::Center(v) | Self::Boundary(v) => v,
+        }
+    }
+}
+
+/// A requested bin width awaiting optional alignment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HistogramWidth(f64);
+
+impl HistogramWidth {
+    /// Align the lattice so that one bin is centered at the given value.
+    #[must_use]
+    pub const fn center(self, value: f64) -> HistogramBins {
+        HistogramBins::Anchored {
+            width: self.0,
+            anchor: HistogramAnchor::Center(value),
+        }
+    }
+    /// Align the lattice so that the given value is a bin boundary.
+    #[must_use]
+    pub const fn boundary(self, value: f64) -> HistogramBins {
+        HistogramBins::Anchored {
+            width: self.0,
+            anchor: HistogramAnchor::Boundary(value),
+        }
+    }
+}
+impl From<HistogramWidth> for HistogramBins {
+    fn from(width: HistogramWidth) -> Self {
+        Self::Width(width.0)
+    }
+}
+
+/// Validate the shared edge admission used by static and callback rules.
+pub(crate) fn validate_histogram_edges(edges: &[f64]) -> crate::Result<()> {
+    if !(2..=HistogramBins::MAX_BINS + 1).contains(&edges.len()) {
+        return Err(crate::Error::Data(
+            format!(
+                "histogram: expected between 2 and {} edges, got {}",
+                HistogramBins::MAX_BINS + 1,
+                edges.len()
+            )
+            .into(),
+        ));
+    }
+    for (i, pair) in edges.windows(2).enumerate() {
+        if !pair[0].is_finite() || !pair[1].is_finite() || pair[0] >= pair[1] {
+            return Err(crate::Error::Data(
+                format!(
+                    "histogram: edges must be finite and strictly increasing; bin {i} has endpoints {} and {}",
+                    pair[0], pair[1]
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validated numeric edges in the original sample unit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistogramEdges(std::sync::Arc<Vec<f64>>);
+
+impl HistogramEdges {
+    /// Borrow the authored edges, including the last upper endpoint.
+    #[must_use]
+    pub fn as_slice(&self) -> &[f64] {
+        self.0.as_slice()
+    }
+}
+
+impl HistogramBins {
+    /// Maximum number of bins for an explicit selection.
+    pub const MAX_BINS: usize = 1_000_000;
+
+    /// Use integer centers with exact half-integer boundaries.
+    #[must_use]
+    pub const fn integers() -> Self {
+        Self::Integers
+    }
+
+    /// Choose a width, optionally followed by `.center(x)` or `.boundary(x)`.
+    #[must_use]
+    pub const fn width(value: f64) -> HistogramWidth {
+        HistogramWidth(value)
+    }
+
+    /// Fixed bin edges in the original unit. The last bin includes its
+    /// upper endpoint. Samples outside these limits do not contribute.
+    pub fn edges(edges: Vec<f64>) -> crate::Result<Self> {
+        validate_histogram_edges(&edges)?;
+        Ok(Self::Edges(HistogramEdges(
+            crate::data::source::source_arc(edges)?,
+        )))
+    }
+
+    /// Select a positive bin width from one actual bin-scope population.
+    ///
+    /// The callback receives the population's observations in original order
+    /// with their true slots, IDs, weights, unit and partition keys. It is
+    /// invoked once per needed scope range, including for zero-weight rows.
+    #[must_use]
+    pub fn width_function<F>(function: F) -> Self
+    where
+        F: Fn(&crate::stats::SampleView<'_>) -> crate::Result<f64>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self::WidthFunction(crate::stats::HistogramWidthFunction::new(function))
+    }
+
+    /// Select original-unit edges from one actual bin-scope population.
+    ///
+    /// The callback returns finite strictly increasing edges subject to the
+    /// same limits as [`HistogramBins::edges`]. Logarithmic bins also require
+    /// positive edges.
+    #[must_use]
+    pub fn edges_function<F>(function: F) -> Self
+    where
+        F: Fn(&crate::stats::SampleView<'_>) -> crate::Result<Vec<f64>>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self::EdgesFunction(crate::stats::HistogramEdgesFunction::new(function))
+    }
+
+    pub(crate) const fn function_rule(&self) -> bool {
+        matches!(self, Self::WidthFunction(_) | Self::EdgesFunction(_))
+    }
+}
+
+/// Inclusive accumulation in the original histogram coordinate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cumulative {
+    /// Retain each bin's own height.
+    #[default]
+    Off,
+    /// Include this bin and all preceding bins.
+    Forward,
+    /// Include this bin and all following bins.
+    Reverse,
+}
+
+impl Cumulative {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Forward => "forward",
+            Self::Reverse => "reverse",
+        }
+    }
+
+    pub(crate) fn height(self, stat: HistogramStat) -> HistogramStat {
+        if self == Self::Off {
+            return stat;
+        }
+        match stat {
+            HistogramStat::Frequency => HistogramStat::Count,
+            HistogramStat::Density => HistogramStat::Probability,
+            _ => stat,
+        }
+    }
 }
 
 /// Histogram vertical-axis normalization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistogramStat {
-    /// Raw observations per bin.
+    /// Mass per bin; each unweighted row has mass one.
     #[default]
     Count,
-    /// Fraction of all observations per bin.
+    /// Mass per unit of the sample coordinate.
+    Frequency,
+    /// Percentage of the admitted mass per bin.
+    Percent,
+    /// Fraction of the admitted mass per bin.
     Probability,
     /// Probability density; bin area integrates to one.
     Density,
@@ -77,8 +405,135 @@ impl HistogramStat {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Count => "count",
+            Self::Frequency => "frequency",
+            Self::Percent => "percent",
             Self::Probability => "probability",
             Self::Density => "density",
+        }
+    }
+}
+
+/// Where vertical transitions occur between adjacent observations in [`crate::Plot::step`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StepWhere {
+    /// Transition vertically at the left endpoint, then hold the right value across the interval.
+    Pre,
+    /// Hold the left value across the interval, then transition vertically at the right endpoint.
+    #[default]
+    Post,
+    /// Transition vertically at the midpoint between adjacent endpoints in the original x coordinate.
+    Mid,
+}
+
+impl StepWhere {
+    /// Canonical spelling in plot declarations and recipes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Pre => "pre",
+            Self::Post => "post",
+            Self::Mid => "mid",
+        }
+    }
+
+    pub(crate) const fn connection_template(self) -> &'static crate::plots::ConnectionTemplate {
+        static PRE: crate::plots::ConnectionTemplate = crate::plots::ConnectionTemplate::vh();
+        static POST: crate::plots::ConnectionTemplate = crate::plots::ConnectionTemplate::hv();
+        static MID: crate::plots::ConnectionTemplate = crate::plots::ConnectionTemplate::mid();
+        match self {
+            Self::Pre => &PRE,
+            Self::Post => &POST,
+            Self::Mid => &MID,
+        }
+    }
+}
+
+/// How a histogram KDE overlay is scaled to share the displayed histogram axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KdeOverlay {
+    /// Scale the continuous KDE (or cumulative integral) to the histogram's area
+    /// or maximum cumulative height in display coordinates.
+    MatchArea,
+    /// Integrate the KDE over each bin and multiply by the population to show
+    /// expected per-bin mass in the histogram's displayed statistic.
+    ExpectedBinMass,
+}
+
+impl KdeOverlay {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::MatchArea => "match_area",
+            Self::ExpectedBinMass => "expected_bin_mass",
+        }
+    }
+}
+
+/// Empirical cumulative distribution step direction and endpoint inclusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EcdfTail {
+    /// Ordinary cumulative share through the current observation (`X <= x`).
+    #[default]
+    AtOrBelow,
+    /// Strict reverse tail above the current observation (`X > x`).
+    Above,
+    /// Inclusive reverse tail at or above the current observation (`X >= x`).
+    AtOrAbove,
+}
+
+impl EcdfTail {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AtOrBelow => "at_or_below",
+            Self::Above => "above",
+            Self::AtOrAbove => "at_or_above",
+        }
+    }
+}
+
+/// Vertical statistic of an empirical cumulative distribution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EcdfStat {
+    /// Share of the selected population denominator.
+    #[default]
+    Proportion,
+    /// Exact count or sum of supplied weights.
+    Count,
+    /// Share of the selected population denominator times one hundred.
+    Percent,
+}
+
+impl EcdfStat {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Proportion => "proportion",
+            Self::Count => "count",
+            Self::Percent => "percent",
+        }
+    }
+}
+
+/// Visual representation of histogram bins without changing the underlying statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HistogramElement {
+    /// Filled rectangles spanning each bin's edges and height range.
+    #[default]
+    Bars,
+    /// Continuous stepped outline tracing bin edges without redundant vertical drops
+    /// between adjacent bins that share an edge.
+    Step,
+    /// Polyline connecting bin centers at their displayed heights.
+    FrequencyPolygon,
+}
+
+impl HistogramElement {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Bars => "bars",
+            Self::Step => "step",
+            Self::FrequencyPolygon => "frequency_polygon",
         }
     }
 }
@@ -86,7 +541,7 @@ impl HistogramStat {
 /// Density-curve source for an opt-in composite over sample-owned histogram input.
 #[derive(Debug, Clone)]
 pub enum HistogramKde {
-    /// Compute a scale-robust Scott-bandwidth Gaussian KDE from the histogram sample.
+    /// Compute a KDE from the histogram sample, using Gaussian and Scott by default.
     Internal,
     /// Draw caller-computed aligned x/y columns in supplied order.
     ///
@@ -142,7 +597,7 @@ pub enum HistogramComposite {
     /// Draw only histogram bars. This is the byte-inert default.
     #[default]
     HistogramOnly,
-    /// Draw a thin KDE density curve and one rug mark per source observation.
+    /// Draw a thin KDE density curve and one rug mark per admitted observation.
     KdeAndRug(HistogramKde),
 }
 
@@ -586,6 +1041,54 @@ impl DumbbellEndpoints {
     }
 }
 
+/// Per-stage measurement mode for staged waterfall plots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WaterfallMeasure {
+    /// Add value to the running series balance (`b + s` to `b + s + v`).
+    Relative,
+    /// Reset the running series balance to value (`b` to `b + v`, `s = v`).
+    Absolute,
+    /// Display the current running series balance (`b` to `b + s`) without adding to it.
+    Total,
+}
+
+impl WaterfallMeasure {
+    /// Canonical lowercase name of this measure mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Relative => "relative",
+            Self::Absolute => "absolute",
+            Self::Total => "total",
+        }
+    }
+
+    /// Parse a canonical measure spelling (`"relative"`, `"absolute"`, or `"total"`).
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "relative" => Some(Self::Relative),
+            "absolute" => Some(Self::Absolute),
+            "total" => Some(Self::Total),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for WaterfallMeasure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Explicit display options for waterfall plots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct WaterfallDisplayOptions {
+    pub(crate) connectors: Option<bool>,
+    pub(crate) terminal_total: Option<bool>,
+    pub(crate) direction_cues: Option<bool>,
+}
+
 /// Caller-owned labels for waterfall base and terminal annotations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaterfallLabels {
@@ -754,6 +1257,12 @@ impl LegendPolicy {
     }
 }
 
+impl From<LegendPosition> for LegendPolicy {
+    fn from(position: LegendPosition) -> Self {
+        Self::Visible(position)
+    }
+}
+
 macro_rules! define_plot_kinds {
     ($($variant:ident => $documentation:literal),+ $(,)?) => {
         /// Which plot type a [`crate::Plot`] will produce.
@@ -771,12 +1280,18 @@ macro_rules! define_plot_kinds {
 define_plot_kinds! {
     Scatter => "Scatter plot.",
     Histogram => "Single-series numeric histogram with an optional KDE-and-rug density composite.",
-    Density => "Gaussian kernel density estimate.",
+    Density => "One-dimensional kernel density estimate.",
+    Ecdf => "One-dimensional empirical cumulative distribution function.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
+    Step => "Ordered observation step plot with pre, post, or mid transitions.",
+    Stairs => "Stepped interval plot defined by n+1 monotonic edges and n supplied values.",
+    SummaryLine => "Grouped repeated-observation summary series with optional interval bands.",
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
+    Stackplot => "Stacked areas on ordered quantitative support.",
     LinePath => "Numeric paths in source-row order with optional group keys.",
+    Stem => "Two-dimensional stem/lollipop plot with explicit baseline, segment stems, and optional point heads.",
     Interaction => "Precomputed interaction profiles with explicit bounds and optional closed trace styles.",
     Coefficient => "Named model coefficients with optional drawable bounds.",
     Forest => "Complete interval estimates with an explicit scientific null.",
@@ -787,13 +1302,13 @@ define_plot_kinds! {
     StackedBar => "Stacked vertical bar plot using one categorical series.",
     StackedHorizontalBar => "Stacked horizontal bar plot using one categorical series.",
     Boxplot => "Box-and-whisker plot.",
-    Violin => "Mirrored KDE violins with centered inner summaries.",
+    Violin => "Sample or supplied violin profiles with mirrored, single-sided or split bodies.",
     Raincloud => "One-sided KDE clouds with separated summaries and complete observation strips.",
     Regression => "Regression plot (scatter + fit line).",
     Marginal => "Marginal plot (marginal histograms + central scatter).",
     Matrix => "Scatter matrix (small multiples).",
     Beeswarm => "Categorical rows of collision-separated points with continuous x and color values.",
-    Waterfall => "Cumulative signed deltas between a base and terminal value.",
+    Waterfall => "Cumulative changes, resets and totals by stage and series.",
     Table => "Native table of independently editable cells.",
     Drawing => "Blank authorable 2D drawing area with opt-in scientific axes.",
 }
@@ -805,11 +1320,17 @@ impl PlotKind {
             Self::Scatter => "scatter",
             Self::Histogram => "histogram",
             Self::Density => "density",
+            Self::Ecdf => "ecdf",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
             Self::Line => "line",
+            Self::Step => "step",
+            Self::Stairs => "stairs",
+            Self::SummaryLine => "summary_line",
             Self::Trajectory => "trajectory",
+            Self::Stackplot => "stackplot",
             Self::LinePath => "line_path",
+            Self::Stem => "stem",
             Self::Interaction => "interaction",
             Self::Coefficient => "coefficient",
             Self::Forest => "forest",
@@ -837,11 +1358,13 @@ impl PlotKind {
             self,
             Self::Bar
                 | Self::HorizontalBar
+                | Self::Stackplot
                 | Self::StackedBar
                 | Self::StackedHorizontalBar
                 | Self::Boxplot
                 | Self::Violin
                 | Self::Raincloud
+                | Self::Waterfall
         )
     }
 
@@ -857,8 +1380,11 @@ impl PlotKind {
             Self::Bar
             | Self::StackedBar
             | Self::Line
+            | Self::SummaryLine
             | Self::Trajectory
+            | Self::Stackplot
             | Self::LinePath
+            | Self::Stem
             | Self::Interaction
             | Self::Boxplot
             | Self::Violin

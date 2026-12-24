@@ -138,7 +138,11 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
     )
     .expect("write to String");
     let input = format!("{owner}.input.{}", mode.name);
-    writeln!(text, "\n[{input}]").expect("write to String");
+    if kind == PlotKind::Stackplot && mode.name == "series" {
+        writeln!(text, "\n[[{input}]]").expect("write to String");
+    } else {
+        writeln!(text, "\n[{input}]").expect("write to String");
+    }
     if mode.grouped {
         text.push_str("binding = \"data\"\n");
     }

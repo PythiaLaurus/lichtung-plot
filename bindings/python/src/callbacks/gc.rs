@@ -15,9 +15,34 @@ use super::CallbackRoots;
 // Their closures capture weak cells only, so these keys do not pin Python.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ElementCallback {
+    Stat(core::stats::Stat),
+    Mapping(core::elements::MappingFunction),
+    Summary(core::stats::SummaryFunction),
+    Bandwidth(core::stats::BandwidthFunction),
+    BinWidth(core::stats::HistogramWidthFunction),
+    BinEdges(core::stats::HistogramEdgesFunction),
+    Kernel(KernelId, usize),
+    Interval(core::stats::IntervalFunction),
     Build(core::elements::CustomElementCallback),
     Forward(core::scales::CustomNormalization),
     Inverse(core::scales::CustomNormalization),
+}
+
+// Kernel configurations contain floating-point data. Identify the allocation
+// shared by every snapshot of one Python declaration, including its CDF.
+#[derive(Clone)]
+pub(super) struct KernelId(pub(super) Arc<core::stats::KernelFunction>);
+
+impl PartialEq for KernelId {
+    fn eq(&self, rhs: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &rhs.0)
+    }
+}
+impl Eq for KernelId {}
+impl std::hash::Hash for KernelId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.0), state);
+    }
 }
 
 enum Origin {
@@ -64,6 +89,10 @@ pub(crate) struct CallbackHolder {
 }
 
 impl CallbackHolder {
+    pub(crate) fn callable(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.ensure_live(py)?;
+        self.cell.callable(py).map_err(crate::native_error)
+    }
     pub(super) fn is_numeric_format(&self) -> bool {
         matches!(self.cell.origin.get(), Some(Origin::NumericFormat))
     }

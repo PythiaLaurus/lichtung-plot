@@ -8,7 +8,7 @@ use super::{is_omitted, omitted};
 use crate::native_error;
 
 // Compile-time record plumbing only: every wrapper stores one native value and
-// every edit finishes with one complete native constructor, never setter chains.
+// defaults for independent optional overrides come from the native constructor.
 macro_rules! record_input {
     (coerce $child:ident $parse:ident, $value:expr) => {
         $parse($value)?
@@ -18,6 +18,12 @@ macro_rules! record_input {
     };
     (value $child:ident, $value:expr) => {
         $value.native
+    };
+    (color, $value:expr) => {
+        crate::values::color_scales::extract_color_any($value)?
+    };
+    (opaque_color, $value:expr) => {
+        crate::values::color_scales::extract_opaque_color_any($value)?
     };
     (alpha, $value:expr) => {
         crate::input::alpha_number($value)?
@@ -49,6 +55,12 @@ macro_rules! record_read {
     };
     (value $child:ident, $value:expr) => {
         $child { native: $value }
+    };
+    (color, $value:expr) => {
+        PyColor { native: $value }
+    };
+    (opaque_color, $value:expr) => {
+        PyOpaqueColor { native: $value }
     };
     (alpha, $value:expr) => {
         $value
@@ -92,6 +104,12 @@ macro_rules! record_extract {
     (value $child:ident, $value:expr) => {
         $value.extract::<PyRef<'_, $child>>()?.native
     };
+    (color, $value:expr) => {
+        crate::values::color_scales::extract_color_any($value)?
+    };
+    (opaque_color, $value:expr) => {
+        crate::values::color_scales::extract_opaque_color_any($value)?
+    };
     (alpha, $value:expr) => {
         crate::input::alpha_number($value)?
     };
@@ -114,10 +132,40 @@ macro_rules! record_extract {
 }
 
 macro_rules! theme_record {
+    (@extract $value:expr, [$($kind:ident)+], $reader:path) => { $reader($value)? };
+    (@extract $value:expr, [$($kind:ident)+]) => { record_extract!($($kind)+, $value) };
+    (@constructor $native:path, $custom:ident) => { $custom };
+    (@constructor $native:path,) => { <$native>::new };
+    (@copy batch, $original:expr, $py:ident, $native:path, , {
+        $($field:ident $get:ident [$($kind:ident)+] $($reader_fn:path)?),+
+    }) => {{
+        $(
+            let $field = &$field.into_bound($py);
+            let $field = if is_omitted($field) {
+                None
+            } else {
+                Some(theme_record!(@extract $field, [$($kind)+] $(, $reader_fn)?))
+            };
+        )+
+        $original.clone().copy_with($($field),+).map_err(native_error)?
+    }};
+    (@copy , $original:expr, $py:ident, $native:path, $($custom:ident)?, {
+        $($field:ident $get:ident [$($kind:ident)+] $($reader_fn:path)?),+
+    }) => {{
+        $(
+            let $field = &$field.into_bound($py);
+            let $field = if is_omitted($field) {
+                record_retain!($($kind)+, $original.$get())
+            } else {
+                theme_record!(@extract $field, [$($kind)+] $(, $reader_fn)?)
+            };
+        )+
+        theme_record!(@constructor $native, $($custom)?)($($field),+).map_err(native_error)?
+    }};
     ($wrapper:ident, $name:literal, $native:path, $module:literal, {
-        $($field:ident: $input:ty $(= $default:tt)? =>
+        $($(#[from_py_with = $reader_fn:path])? $field:ident: $input:ty $(= $default:tt)? =>
             $get:ident ($output:ty) [$($kind:ident)+]),+ $(,)?
-    }) => {
+    } $(edit $edit:ident)? $(using $custom:ident)? $(default $extra:ident: $ty:ident => $reader:ident)?) => {
         #[pyclass(name = $name, module = $module, frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
@@ -127,18 +175,28 @@ macro_rules! theme_record {
         #[pymethods]
         impl $wrapper {
             #[new]
-            #[pyo3(signature = (*, $($field $(= $default)?),+))]
+            #[pyo3(signature = (*, $($field $(= $default)?),+ $(, $extra = None)?))]
             #[allow(
                 clippy::too_many_arguments,
                 clippy::fn_params_excessive_bools,
                 reason = "complete native records name each independent keyword field"
             )]
-            fn new($($field: $input),+) -> PyResult<Self> {
-                Ok(Self {
-                    native: <$native>::new($(record_input!($($kind)+, $field)),+)
-                        .map_err(native_error)?,
-                })
+            fn new($($(#[pyo3(from_py_with = $reader_fn)])? $field: $input),+ $(, $extra: Option<PyRef<'_, $ty>>)?) -> PyResult<Self> {
+                let native = theme_record!(@constructor $native, $($custom)?)($(record_input!($($kind)+, $field)),+)
+                    .map_err(native_error)?;
+                $(let native = match $extra {
+                    Some(value) => native.$extra(value.native.clone()).map_err(native_error)?,
+                    None => native,
+                };)?
+                Ok(Self { native })
             }
+
+            $(
+                #[getter]
+                fn $extra(&self) -> $ty {
+                    $ty { native: self.native.$reader().clone() }
+                }
+            )?
 
             $(
                 #[getter]
@@ -147,23 +205,24 @@ macro_rules! theme_record {
                 }
             )+
 
-            #[pyo3(signature = (*, $($field = omitted()),+))]
+            #[pyo3(signature = (*, $($field = omitted()),+ $(, $extra = omitted())?))]
             #[allow(
                 clippy::too_many_arguments,
                 reason = "complete native record fields are independently omissible"
             )]
-            fn copy_with(&self, py: Python<'_>, $($field: Py<PyAny>),+) -> PyResult<Self> {
+            fn copy_with(&self, py: Python<'_>, $($field: Py<PyAny>),+ $(, $extra: Py<PyAny>)?) -> PyResult<Self> {
+                let native = theme_record!(@copy $($edit)?, self.native, py, $native, $($custom)?, {
+                    $($field $get [$($kind)+] $($reader_fn)?),+
+                });
                 $(
-                    let $field = &$field.into_bound(py);
-                    let $field = if is_omitted($field) {
-                        record_retain!($($kind)+, self.native.$get())
+                    let value = $extra.into_bound(py);
+                    let native = native.$extra(if is_omitted(&value) {
+                        self.native.$reader().clone()
                     } else {
-                        record_extract!($($kind)+, $field)
-                    };
-                )+
-                Ok(Self {
-                    native: <$native>::new($($field),+).map_err(native_error)?,
-                })
+                        value.extract::<PyRef<'_, $ty>>()?.native.clone()
+                    }).map_err(native_error)?;
+                )?
+                Ok(Self { native })
             }
         }
     };
@@ -216,6 +275,12 @@ impl PyColor {
         })
     }
 
+    /// Look up a vetted static opaque named color with an explicit namespace prefix.
+    ///
+    /// Accepted namespaces (no cross-catalog fallback):
+    /// - `"css:<name>"`: 148 W3C CSS Color 4 named colors, ASCII case-insensitive (e.g. `"css:steelblue"`).
+    /// - `"xkcd:<name>"`: 949 exact-spelling XKCD survey names (e.g. `"xkcd:sky blue"`).
+    /// - `"crayon:<name>"`: 120 exact-spelling Seaborn/Crayola crayon names (e.g. `"crayon:Green"`).
     #[staticmethod]
     fn named(spec: &str) -> PyResult<Self> {
         Ok(Self {
@@ -364,6 +429,12 @@ impl PyOpaqueColor {
         })
     }
 
+    /// Look up a vetted static opaque named color with an explicit namespace prefix.
+    ///
+    /// Accepted namespaces (no cross-catalog fallback):
+    /// - `"css:<name>"`: 148 W3C CSS Color 4 named colors, ASCII case-insensitive (e.g. `"css:steelblue"`).
+    /// - `"xkcd:<name>"`: 949 exact-spelling XKCD survey names (e.g. `"xkcd:sky blue"`).
+    /// - `"crayon:<name>"`: 120 exact-spelling Seaborn/Crayola crayon names (e.g. `"crayon:Green"`).
     #[staticmethod]
     fn named(spec: &str) -> PyResult<Self> {
         Ok(Self {
@@ -554,14 +625,13 @@ impl PyTextTheme {
     #[pyo3(signature = (*, family, color, font_size, weight, line_height))]
     fn new(
         family: &Bound<'_, PyAny>,
-        color: PyRef<'_, PyColor>,
+        color: &Bound<'_, PyAny>,
         font_size: f64,
         weight: &str,
         line_height: f64,
     ) -> PyResult<Self> {
         let native_stack = super::font::font_stack(family)?;
-        let native_color = color.native;
-        drop(color);
+        let native_color = super::color_scales::extract_color_any(color)?;
         Ok(Self {
             native: core::theme::TextTheme::new(
                 native_stack,
@@ -630,7 +700,7 @@ impl PyTextTheme {
         let color = if is_omitted(color) {
             self.native.get_color()
         } else {
-            color.extract::<PyRef<'_, PyColor>>()?.native
+            super::color_scales::extract_color_any(color)?
         };
         let font_size = if is_omitted(font_size) {
             self.native.get_font_size()
@@ -656,48 +726,11 @@ impl PyTextTheme {
 
 macro_rules! text_roles {
     ($wrapper:ident, $name:literal, $native:ident,
-        {$($field:ident: $child:ident => $get:ident),+ $(,)?}) => {
-        #[pyclass(name = $name, module = "lichtung_plot.theme", frozen, eq, skip_from_py_object)]
-        #[derive(Clone, PartialEq)]
-        pub(crate) struct $wrapper {
-            pub(crate) native: core::theme::$native,
-        }
-
-        #[pymethods]
-        impl $wrapper {
-            #[new]
-            #[pyo3(signature = (*, $($field),+))]
-            fn new($($field: PyRef<'_, $child>),+) -> PyResult<Self> {
-                Ok(Self {
-                    native: core::theme::$native::new($($field.native.clone()),+)
-                        .map_err(native_error)?,
-                })
-            }
-
-            $(
-                #[getter]
-                fn $field(&self) -> $child {
-                    $child { native: self.native.$get().clone() }
-                }
-            )+
-
-            #[pyo3(signature = (*, $($field = omitted()),+))]
-            #[allow(
-                clippy::too_many_arguments,
-                reason = "complete native role groups expose independently omissible fields"
-            )]
-            fn copy_with(&self, py: Python<'_>, $($field: Py<PyAny>),+) -> PyResult<Self> {
-                $(
-                    let $field = &$field.into_bound(py);
-                    let $field = if is_omitted($field) {
-                        self.native.$get().clone()
-                    } else {
-                        $field.extract::<PyRef<'_, $child>>()?.native.clone()
-                    };
-                )+
-                Ok(Self { native: core::theme::$native::new($($field),+).map_err(native_error)? })
-            }
-        }
+        {$($field:ident: $child:ident => $get:ident),+ $(,)?}
+        $(default $extra:ident: $ty:ident => $reader:ident)?) => {
+        theme_record!($wrapper, $name, core::theme::$native, "lichtung_plot.theme", {
+            $($field: PyRef<'_, $child> => $get ($child) [borrow $child]),+
+        } $(default $extra: $ty => $reader)?);
     };
 }
 
@@ -731,7 +764,7 @@ text_roles!(PyAnnotationTextRoles, "AnnotationTextRoles", AnnotationTextRoles, {
     point_layer_label: PyTextTheme => get_point_layer_label,
     panel_text: PyTextTheme => get_panel_text,
     contrast: PyContrastTextRoles => get_contrast,
-});
+} default panel_tag: PyTextTheme => get_panel_tag);
 text_roles!(PyTypographyTheme, "TypographyTheme", TypographyTheme, {
     root: PyRootTextRoles => get_root,
     axes: PyAxisTextRoles => get_axes,
@@ -756,11 +789,9 @@ pub(crate) struct PySurfaceTheme {
 impl PySurfaceTheme {
     #[new]
     #[pyo3(signature = (*, canvas_root, plot_panel))]
-    fn new(canvas_root: PyRef<'_, PyColor>, plot_panel: PyRef<'_, PyColor>) -> PyResult<Self> {
-        let native_canvas_root = canvas_root.native;
-        let native_plot_panel = plot_panel.native;
-        drop(canvas_root);
-        drop(plot_panel);
+    fn new(canvas_root: &Bound<'_, PyAny>, plot_panel: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let native_canvas_root = super::color_scales::extract_color_any(canvas_root)?;
+        let native_plot_panel = super::color_scales::extract_color_any(plot_panel)?;
         Ok(Self {
             native: core::theme::SurfaceTheme::new(native_canvas_root, native_plot_panel)
                 .map_err(native_error)?,
@@ -794,12 +825,12 @@ impl PySurfaceTheme {
         let canvas_root = if is_omitted(canvas_root) {
             self.native.get_canvas_root()
         } else {
-            canvas_root.extract::<PyRef<'_, PyColor>>()?.native
+            super::color_scales::extract_color_any(canvas_root)?
         };
         let plot_panel = if is_omitted(plot_panel) {
             self.native.get_plot_panel()
         } else {
-            plot_panel.extract::<PyRef<'_, PyColor>>()?.native
+            super::color_scales::extract_color_any(plot_panel)?
         };
         Ok(Self {
             native: core::theme::SurfaceTheme::new(canvas_root, plot_panel)
@@ -1034,6 +1065,25 @@ impl PyTheme {
         Self {
             native: core::Theme::chi(),
         }
+    }
+
+    /// Choose text and mark sizes for the intended reading distance.
+    fn for_reading(&self, context: &str) -> PyResult<Self> {
+        use core::theme::ReadingContext;
+        let context = match context {
+            "paper" => ReadingContext::Paper,
+            "screen" => ReadingContext::Screen,
+            "presentation" => ReadingContext::Presentation,
+            "poster" => ReadingContext::Poster,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "reading context must be paper, screen, presentation or poster",
+                ))
+            }
+        };
+        Ok(Self {
+            native: self.native.for_reading(context).map_err(native_error)?,
+        })
     }
 
     #[getter]

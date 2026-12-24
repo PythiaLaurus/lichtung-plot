@@ -85,7 +85,10 @@ impl super::PreparedQq {
         let slots = crate::data::source::collect_source(
             self.alphas.iter().map(|observation| Ok(observation.slot)),
         )?;
-        let observed = samples.numeric()?.select(&slots)?;
+        let mut observed = samples.numeric()?.select(&slots)?;
+        if let Some(unit) = source.estimate_unit(1) {
+            observed = observed.measured_result(self.observed.iter().copied(), unit)?;
+        }
         let members = crate::data::source::collect_source(self.alphas.iter().map(|observation| {
             Ok(Some(SourceMembers::from_slots(
                 &[&samples],

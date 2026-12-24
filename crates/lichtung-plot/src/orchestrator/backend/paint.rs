@@ -2,7 +2,7 @@
 
 use super::PlannedCall;
 use crate::layout::{InkExtent, PaintBatch, PaintBatchRef, Rect};
-use crate::render::coordinates::{gradient_has_ink, CanonicalPoint};
+use crate::render::coordinates::{self, gradient_has_ink, CanonicalPoint};
 use crate::render::primitives::{CanonicalMarkers, CanonicalPlannedText};
 use crate::render::svg_backend::{CountBuffer, SvgSerializer};
 use crate::{Error, Result};
@@ -265,16 +265,152 @@ fn extent(
                 InkExtent::Empty
             } else {
                 match &scatter.markers {
-                    CanonicalMarkers::Circles { points, radius } => path_extents(
-                        points.iter().map(std::slice::from_ref),
-                        radius.value() + stroke / 2.,
-                        clip,
-                    )?,
-                    CanonicalMarkers::Triangles(triangles) => path_extents(
-                        triangles.iter().map(<[CanonicalPoint; 3]>::as_slice),
-                        stroke * crate::render::backend::POLYGON_MITER_LIMIT / 2.,
-                        clip,
-                    )?,
+                    CanonicalMarkers::Circles { points, radius } => {
+                        let outset = radius.value() + stroke / 2.;
+                        let mut ink = InkExtent::Empty;
+                        for (index, &p) in points.iter().enumerate() {
+                            if index.is_multiple_of(1024) {
+                                crate::operation::check()?;
+                            }
+                            let pt = p.value();
+                            ink = ink.union(bounds([(pt.x, pt.y)], outset)?.clipped(clip));
+                        }
+                        ink
+                    }
+                    CanonicalMarkers::HollowCircles {
+                        points,
+                        centerline_radius,
+                        stroke_width,
+                        ..
+                    } => {
+                        let sw = stroke_width.value();
+                        if scatter.color.get_alpha() == 0.0 || sw <= 0.0 {
+                            InkExtent::Empty
+                        } else {
+                            let outset = centerline_radius.value() + sw / 2.;
+                            let mut ink = InkExtent::Empty;
+                            for (index, &p) in points.iter().enumerate() {
+                                if index.is_multiple_of(1024) {
+                                    crate::operation::check()?;
+                                }
+                                let pt = p.value();
+                                ink = ink.union(bounds([(pt.x, pt.y)], outset)?.clipped(clip));
+                            }
+                            ink
+                        }
+                    }
+                    CanonicalMarkers::Polygons {
+                        points,
+                        shape,
+                        radius,
+                    } => {
+                        let offsets = coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                        let outset = stroke * crate::render::backend::POLYGON_MITER_LIMIT / 2.;
+                        let mut ink = InkExtent::Empty;
+                        for (index, &p) in points.iter().enumerate() {
+                            if index.is_multiple_of(1024) {
+                                crate::operation::check()?;
+                            }
+                            let x0 = coordinates::CanonicalCoordinate::from_quanta(
+                                p.x + offsets.min_x(),
+                            )
+                            .value();
+                            let x1 = coordinates::CanonicalCoordinate::from_quanta(
+                                p.x + offsets.max_x(),
+                            )
+                            .value();
+                            let y0 = coordinates::CanonicalCoordinate::from_quanta(
+                                p.y + offsets.min_y(),
+                            )
+                            .value();
+                            let y1 = coordinates::CanonicalCoordinate::from_quanta(
+                                p.y + offsets.max_y(),
+                            )
+                            .value();
+                            ink = ink.union(bounds([(x0, y0), (x1, y1)], outset)?.clipped(clip));
+                        }
+                        ink
+                    }
+                    CanonicalMarkers::HollowPolygons {
+                        points,
+                        shape,
+                        radius,
+                        stroke_width,
+                    } => {
+                        let sw = stroke_width.value();
+                        if scatter.color.get_alpha() == 0.0 || sw <= 0.0 {
+                            InkExtent::Empty
+                        } else {
+                            let offsets =
+                                coordinates::BuiltinPolygonOffsets::top_down(*shape, *radius);
+                            let outset = sw * crate::render::backend::POLYGON_MITER_LIMIT / 2.;
+                            let mut ink = InkExtent::Empty;
+                            for (index, &p) in points.iter().enumerate() {
+                                if index.is_multiple_of(1024) {
+                                    crate::operation::check()?;
+                                }
+                                let x0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.min_x(),
+                                )
+                                .value();
+                                let x1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.max_x(),
+                                )
+                                .value();
+                                let y0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.min_y(),
+                                )
+                                .value();
+                                let y1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.max_y(),
+                                )
+                                .value();
+                                ink =
+                                    ink.union(bounds([(x0, y0), (x1, y1)], outset)?.clipped(clip));
+                            }
+                            ink
+                        }
+                    }
+                    CanonicalMarkers::OpenStrokes {
+                        points,
+                        shape,
+                        radius,
+                        stroke_width,
+                    } => {
+                        let sw = stroke_width.value();
+                        if scatter.color.get_alpha() == 0.0 || sw <= 0.0 {
+                            InkExtent::Empty
+                        } else {
+                            let offsets =
+                                coordinates::BuiltinOpenStrokeOffsets::top_down(*shape, *radius);
+                            let outset = sw / 2.;
+                            let mut ink = InkExtent::Empty;
+                            for (index, &p) in points.iter().enumerate() {
+                                if index.is_multiple_of(1024) {
+                                    crate::operation::check()?;
+                                }
+                                let x0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.min_x(),
+                                )
+                                .value();
+                                let x1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.x + offsets.max_x(),
+                                )
+                                .value();
+                                let y0 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.min_y(),
+                                )
+                                .value();
+                                let y1 = coordinates::CanonicalCoordinate::from_quanta(
+                                    p.y + offsets.max_y(),
+                                )
+                                .value();
+                                ink =
+                                    ink.union(bounds([(x0, y0), (x1, y1)], outset)?.clipped(clip));
+                            }
+                            ink
+                        }
+                    }
                 }
             }
         }
@@ -287,15 +423,25 @@ fn extent(
             }
         }
         PlannedCall::Polygon { points, style } => {
-            let stroke = if points.windows(2).any(|pair| pair[0] != pair[1]) {
+            let positive = crate::render::geometry::polygon_has_positive_area(points)?;
+            let stroke = if style.stroke_inside {
+                if positive {
+                    stroke(style.stroke, style.stroke_width.value())
+                } else {
+                    0.0
+                }
+            } else if points.windows(2).any(|pair| pair[0] != pair[1]) {
                 stroke(style.stroke, style.stroke_width.value())
             } else {
                 0.
             };
-            if stroke == 0.0
-                && (style.color.get_alpha() == 0.0
-                    || !crate::render::geometry::polygon_has_positive_area(points)?)
-            {
+            if style.stroke_inside {
+                if !positive || (!style.fill_is_visible() && stroke == 0.0) {
+                    InkExtent::Empty
+                } else {
+                    bounds(coordinates(points), 0.0)?
+                }
+            } else if stroke == 0.0 && (!style.fill_is_visible() || !positive) {
                 InkExtent::Empty
             } else {
                 bounds(
@@ -550,9 +696,13 @@ mod tests {
     #[test]
     fn individually_clipped_markers_do_not_manufacture_an_ink_extent() {
         let viewport = Rect::new(0., 0., 100., 100.).unwrap();
+        let qpoint = |x: i64, y: i64| coordinates::QuantumPoint {
+            x: x * 1024,
+            y: y * 1024,
+        };
         let call = PlannedCall::Scatter(CanonicalScatter {
             markers: CanonicalMarkers::Circles {
-                points: vec![point(-10, 50), point(110, 50)],
+                points: vec![qpoint(-10, 50), qpoint(110, 50)],
                 radius: CanonicalCoordinate::from_quanta(1024),
             },
             color: Color::rgb(0, 0, 0),
@@ -572,9 +722,11 @@ mod tests {
             points: vec![point(10, 10), point(90, 90), point(50, 50)],
             style: CanonicalFillStyle {
                 color: black,
+                hatch: None,
                 crisp_edges: false,
                 stroke: black,
                 stroke_width: CanonicalCoordinate::from_quanta(0),
+                stroke_inside: false,
             },
         };
         assert_eq!(

@@ -16,10 +16,26 @@ pub struct SourceRows {
     source: VectorSource,
 }
 
+pub(crate) enum RowIndex {
+    Unique(SourceRows),
+    Duplicate(usize),
+}
+
 impl SourceRows {
     /// Construct unique source-row identities.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Result<Self, Error> {
         let rows = collect_source(rows.into_iter().map(Ok))?;
+        match Self::index(rows)? {
+            RowIndex::Unique(rows) => Ok(rows),
+            RowIndex::Duplicate(row) => Err(Error::Data(
+                format!("source-row identities must be unique; found duplicate {row}").into(),
+            )),
+        }
+    }
+
+    // An explicit ID column must be unique. A member relation may instead
+    // contain repeated selections, for which there is no one-to-one index.
+    pub(crate) fn index(rows: Vec<usize>) -> Result<RowIndex, Error> {
         let mut slots = HashMap::new();
         crate::operation::check()?;
         slots
@@ -28,17 +44,15 @@ impl SourceRows {
         for (slot, &row) in rows.iter().enumerate() {
             crate::operation::check()?;
             if slots.insert(row, slot).is_some() {
-                return Err(Error::Data(
-                    format!("source-row identities must be unique; found duplicate {row}").into(),
-                ));
+                return Ok(RowIndex::Duplicate(row));
             }
         }
         crate::operation::check()?;
-        Ok(Self {
+        Ok(RowIndex::Unique(Self {
             source: VectorSource::direct(rows.len()),
             rows: rows.into(),
             slots: Arc::new(slots),
-        })
+        }))
     }
 
     pub(crate) fn slot(&self, id: usize) -> Option<usize> {
@@ -115,10 +129,27 @@ impl Eq for SourceRows {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Validity {
     All,
+    // Numeric working columns only: values are packed in original-slot order
+    // at the same indices as these sorted, unique rows. Present NaN, infinity
+    // and signed zero remain values; only missing slots are omitted.
+    Sparse(Arc<SparseSlots>),
     Bitmap(Arc<[u64]>),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SparseSlots {
+    len: usize,
+    rows: Vec<usize>,
+}
+
 impl Validity {
+    fn original_slot(&self, index: usize) -> Option<usize> {
+        match self {
+            Self::Sparse(slots) => slots.rows.get(index).copied(),
+            Self::All | Self::Bitmap(_) => self.is_valid(index).then_some(index),
+        }
+    }
+
     fn expand_rows(&self, len: usize, copies: usize) -> crate::Result<Self> {
         if matches!(self, Self::All) {
             return Ok(Self::All);
@@ -167,9 +198,189 @@ impl Validity {
     fn is_valid(&self, index: usize) -> bool {
         match self {
             Self::All => true,
+            Self::Sparse(slots) => slots.rows.binary_search(&index).is_ok(),
             Self::Bitmap(words) => words
                 .get(index / 64)
                 .is_some_and(|word| word & (1_u64 << (index % 64)) != 0),
+        }
+    }
+}
+
+/// Original-slot iteration without a sparse branch per dense value.
+enum NumericIter<'a> {
+    All {
+        values: &'a [f64],
+        row: usize,
+    },
+    Bitmap {
+        values: &'a [f64],
+        words: &'a [u64],
+        row: usize,
+        len: usize,
+    },
+    Sparse {
+        slots: &'a SparseSlots,
+        values: &'a [f64],
+        row: usize,
+        next_slot: usize,
+    },
+}
+
+impl NumericIter<'_> {
+    fn exhaust(&mut self) {
+        match self {
+            Self::All { values, row } => *row = values.len(),
+            Self::Bitmap { row, len, .. } => *row = *len,
+            Self::Sparse {
+                slots,
+                row,
+                next_slot,
+                ..
+            } => {
+                *row = slots.len;
+                *next_slot = slots.rows.len();
+            }
+        }
+    }
+}
+
+impl Iterator for NumericIter<'_> {
+    type Item = Option<f64>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::All { values, row } => {
+                let value = *values.get(*row)?;
+                *row += 1;
+                Some(Some(value))
+            }
+            Self::Bitmap {
+                values,
+                words,
+                row,
+                len,
+            } => {
+                if *row >= *len {
+                    return None;
+                }
+                let index = *row;
+                *row += 1;
+                let valid = words
+                    .get(index / 64)
+                    .is_some_and(|word| word & (1_u64 << (index % 64)) != 0);
+                Some(valid.then_some(values[index]))
+            }
+            Self::Sparse {
+                slots,
+                values,
+                row,
+                next_slot,
+            } => {
+                if *row >= slots.len {
+                    return None;
+                }
+                let current = *row;
+                *row += 1;
+                while slots
+                    .rows
+                    .get(*next_slot)
+                    .is_some_and(|&slot| slot < current)
+                {
+                    *next_slot += 1;
+                }
+                if slots.rows.get(*next_slot) == Some(&current) {
+                    let value = values[*next_slot];
+                    *next_slot += 1;
+                    Some(Some(value))
+                } else {
+                    Some(None)
+                }
+            }
+        }
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        if n >= self.len() {
+            self.exhaust();
+            return None;
+        }
+        match self {
+            Self::All { values, row } => {
+                let index = *row + n;
+                *row = index + 1;
+                Some(Some(values[index]))
+            }
+            Self::Bitmap {
+                values, words, row, ..
+            } => {
+                let index = *row + n;
+                *row = index + 1;
+                let valid = words
+                    .get(index / 64)
+                    .is_some_and(|word| word & (1_u64 << (index % 64)) != 0);
+                Some(valid.then_some(values[index]))
+            }
+            Self::Sparse {
+                slots,
+                values,
+                row,
+                next_slot,
+            } => {
+                let target = *row + n;
+                *row = target + 1;
+                let advance = slots.rows[*next_slot..].partition_point(|&slot| slot < target);
+                *next_slot += advance;
+                if slots.rows.get(*next_slot) == Some(&target) {
+                    let value = values[*next_slot];
+                    *next_slot += 1;
+                    Some(Some(value))
+                } else {
+                    Some(None)
+                }
+            }
+        }
+    }
+
+    fn count(self) -> usize {
+        self.len()
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        let len = self.len();
+        (len > 0).then(|| self.nth(len - 1)).flatten()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.len();
+        (len, Some(len))
+    }
+}
+
+impl ExactSizeIterator for NumericIter<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::All { values, row } => values.len() - *row,
+            Self::Bitmap { len, row, .. } => *len - *row,
+            Self::Sparse { slots, row, .. } => slots.len - *row,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Measurement {
+    Single(crate::units::Unit),
+    Columns(crate::data::VariableValues),
+}
+
+impl PartialEq for Measurement {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Single(a), Self::Single(b)) => a == b,
+            (Self::Columns(a), Self::Columns(b)) => a
+                .columns()
+                .map(NumericValues::get_unit)
+                .eq(b.columns().map(NumericValues::get_unit)),
+            _ => false,
         }
     }
 }
@@ -178,6 +389,7 @@ impl Validity {
 #[derive(Debug, Clone)]
 pub struct NumericValues {
     name: Arc<str>,
+    unit: Option<Arc<Measurement>>,
     values: Arc<[f64]>,
     validity: Validity,
     field_key: Option<Arc<(RawKey, Arc<str>)>>,
@@ -185,6 +397,394 @@ pub struct NumericValues {
 }
 
 impl NumericValues {
+    /// Declare the measurement unit without rescaling the original values.
+    /// For an unspecified temperature, explicitly choose points or differences
+    /// in the original scale. Use [`Self::converted`] to change representation.
+    pub fn unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        if self.variable_units().is_some() {
+            return Err(Error::Data(
+                "cannot replace a collection of column units with one declaration".into(),
+            ));
+        }
+        if let Some(original) = self.get_unit() {
+            if !original.accepts_declaration(&unit) {
+                return Err(Error::Data(
+                    format!(
+                        "{} already measures {}; cannot relabel as {}",
+                        self.name(),
+                        original.expression(),
+                        unit.expression()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        self.unit = Some(Arc::new(Measurement::Single(unit)));
+        Ok(self)
+    }
+
+    /// Borrow the immutable source unit, if supplied.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        match self.unit.as_deref()? {
+            Measurement::Single(unit) => Some(unit),
+            Measurement::Columns(_) => None,
+        }
+    }
+
+    /// A Matrix constructor is shared by cells with distinct physical roles.
+    /// Its exemplar supplies the shape, keys and alignment, never a unit.
+    pub(crate) fn matrix_role_template(&self) -> Self {
+        Self {
+            unit: None,
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn unspecified_temperature(&self) -> bool {
+        self.get_unit()
+            .is_some_and(|u| u.kind() == crate::units::QuantityKind::TemperatureUnspecified)
+    }
+
+    /// An explicit source can supply a missing temperature role on the
+    /// original scale. Other measured fields keep their own representation.
+    pub(crate) fn declared_source<'a>(
+        &'a self,
+        source: Option<&'a crate::units::Unit>,
+    ) -> Option<&'a crate::units::Unit> {
+        match (self.get_unit(), source) {
+            (Some(unit), Some(source)) if unit.completes_temperature_with(source) => Some(source),
+            (original, fallback) => original.or(fallback),
+        }
+    }
+
+    pub(crate) fn with_default_unit(&self, unit: &crate::units::Unit) -> Self {
+        let mut copy = self.clone();
+        if copy.unit.is_none()
+            || self
+                .get_unit()
+                .is_some_and(|u| u.completes_temperature_with(unit))
+        {
+            copy.unit = Some(Arc::new(Measurement::Single(unit.clone())));
+        }
+        copy
+    }
+
+    /// Record per-field metadata in the selection order of a row-major
+    /// rectangle. Values remain in their original representation until the
+    /// operation resolves a common display target.
+    #[doc(hidden)]
+    pub fn with_column_units(self, units: Vec<Option<crate::units::Unit>>) -> crate::Result<Self> {
+        let info = self.get_source();
+        let [rows, width] = info.selected_shape() else {
+            return Err(Error::Data(
+                "column units require a rectangular source".into(),
+            ));
+        };
+        if units.len() != *width
+            || rows.checked_mul(*width) != Some(self.len())
+            || info.selected_indices().is_some_and(|v| v.len() != *width)
+            || info.selected_keys().is_some_and(|v| v.len() != *width)
+            || info.selected_names().is_some_and(|v| v.len() != *width)
+            || !self.source.is_identity()
+        {
+            return Err(Error::Data(
+                "column units must match the original selected rectangle".into(),
+            ));
+        }
+        if units.iter().all(Option::is_none) {
+            return Ok(self);
+        }
+        if let Some(Some(first)) = units.first() {
+            if units
+                .iter()
+                .all(|unit| unit.as_ref().is_some_and(|v| v.same_representation(first)))
+            {
+                return self.unit(first.clone());
+            }
+        }
+        if self.unit.is_some() {
+            return Err(Error::Data(
+                "cannot overwrite existing measurement units".into(),
+            ));
+        }
+        let columns = collect_source(units.into_iter().enumerate().map(|(i, unit)| {
+            let index = info.selected_indices().map_or(i, |indices| indices[i]);
+            let name = info
+                .field(i)
+                .map_or_else(|| index.to_string(), |(_, name)| name);
+            let values = collect_source(
+                (0..*rows).map(|row| Ok(self.get(row * width + i).expect("checked rectangle"))),
+            )?;
+            let mut column = Self::nullable(name, values);
+            if let Some(unit) = unit {
+                column = column.unit(unit)?;
+            }
+            Ok(column)
+        }))?;
+        let columns = crate::recipe::collection::panel_columns(info.clone(), columns)?;
+        self.with_measurement_columns(columns)
+    }
+
+    // A panel can be a non-contiguous projection of the original rectangle.
+    // Its columns already own their original slots and observation relation.
+    pub(crate) fn with_measurement_columns(mut self, columns: Vec<Self>) -> crate::Result<Self> {
+        let variables = crate::data::VariableValues::from_columns(columns);
+        variables.validate()?;
+        self.unit = Some(Arc::new(Measurement::Columns(variables)));
+        Ok(self)
+    }
+
+    pub(crate) fn variable_units(&self) -> Option<&crate::data::VariableValues> {
+        match self.unit.as_deref()? {
+            Measurement::Columns(columns) => Some(columns),
+            Measurement::Single(_) => None,
+        }
+    }
+
+    fn convert_columns(
+        &self,
+        fallback: Option<&crate::units::Unit>,
+        target: &crate::units::Unit,
+        columns: &crate::data::VariableValues,
+        relation: Option<crate::units::Equivalency>,
+    ) -> crate::Result<Self> {
+        let converters = collect_source(columns.columns().map(|column| {
+            let source = column.declared_source(fallback).ok_or_else(|| {
+                Error::Data(format!("{} has no source unit", column.name()).into())
+            })?;
+            Ok((source, source.converter_in(target, relation)?))
+        }))?;
+        if converters.is_empty() && !self.is_empty() {
+            return Err(Error::Data(
+                "nonempty measurements require at least one source column".into(),
+            ));
+        }
+        let values = collect_source(self.values.iter().enumerate().map(|(index, &value)| {
+            let Some(row) = self.validity.original_slot(index) else {
+                return Ok(value);
+            };
+            if !value.is_finite() {
+                return Ok(value);
+            }
+            let i = self.source.slot(row) % converters.len();
+            let (source, convert) = &converters[i];
+            convert.convert(value).map_err(|error| {
+                error.with_prefix(&format!(
+                    "{} slot {row}: {value} {} to {}",
+                    columns.variables()[i].values.name(),
+                    source.expression(),
+                    target.expression()
+                ))
+            })
+        }))?;
+        let mut result = self.clone();
+        result.values = values.into();
+        result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+        Ok(result)
+    }
+
+    /// Convert finite measurements into a new snapshot. Nulls, nonfinite values,
+    /// source selections and field identities keep their original semantics.
+    pub fn converted(&self, target: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        self.convert_to(&target.into_unit()?, None)
+    }
+
+    /// Apply an explicit physical equivalency to a snapshot of this column.
+    pub fn converted_with(
+        &self,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.convert_to(&target.into_unit()?, Some(relation))
+    }
+
+    fn convert_to(
+        &self,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> crate::Result<Self> {
+        if let Some(columns) = self.variable_units() {
+            return self.convert_columns(None, target, columns, relation);
+        }
+        let source = self
+            .get_unit()
+            .ok_or_else(|| Error::Data(format!("{} has no source unit", self.name()).into()))?;
+        if let Some(relation) = relation {
+            source.converter_to_with(target, relation)?;
+            self.convert_in(source, target, Some(relation))
+        } else {
+            self.convert_measurements(source, target)
+        }
+    }
+
+    pub(crate) fn convert_measurements(
+        &self,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+    ) -> crate::Result<Self> {
+        self.convert_in(source, target, None)
+    }
+
+    /// Keep original slots in a panel working copy, excluding observations
+    /// outside this owner's domain before applying a partial physical relation.
+    pub(crate) fn restrict_measurements(&mut self, rows: Option<&[usize]>) -> crate::Result<()> {
+        let Some(rows) = rows else { return Ok(()) };
+        self.retain_measurements(rows.iter().copied(), |_| true)
+    }
+
+    /// Retain rows that also satisfy a paired observation
+    /// constraint. Selection slots can be repeated or out of order.
+    ///
+    /// Sparse selections keep only present slots and their values in original
+    /// slot order, so later conversions never walk or allocate the full column.
+    pub(crate) fn retain_measurements(
+        &mut self,
+        rows: impl Iterator<Item = usize>,
+        include: impl Fn(usize) -> bool,
+    ) -> crate::Result<()> {
+        let len = self.len();
+        let mut selected = Vec::new();
+        for slot in rows {
+            crate::operation::check()?;
+            if slot < len && self.validity.is_valid(slot) && include(slot) {
+                if selected.len() == selected.capacity() {
+                    let additional = selected.len().max(1);
+                    reserve_source(&mut selected, additional)?;
+                }
+                selected.push(slot);
+            }
+        }
+        if !selected.is_sorted() {
+            crate::data::source::sort_source_by(&mut selected, usize::cmp)?;
+        }
+        selected.dedup();
+        if selected.len() == len {
+            if matches!(self.validity, Validity::Sparse(_)) {
+                let dense = self.dense_values()?;
+                self.values = dense.into();
+            }
+            self.validity = Validity::All;
+        } else if len > 0 && selected.len() <= len / 2 {
+            // A slot and its value together cost at most one dense column.
+            // Keep the logical row space so all other channels stay aligned.
+            let mut compact = Vec::new();
+            reserve_source(&mut compact, selected.len())?;
+            if let Validity::Sparse(slots) = &self.validity {
+                // Both row lists are sorted and unique; merge them once.
+                let mut index = 0;
+                for &slot in &selected {
+                    crate::operation::check()?;
+                    while slots.rows.get(index).is_some_and(|&row| row < slot) {
+                        index += 1;
+                    }
+                    if slots.rows.get(index) != Some(&slot) {
+                        return Err(Error::Render(
+                            "sparse selection lost an original slot".into(),
+                        ));
+                    }
+                    compact.push(self.values[index]);
+                    index += 1;
+                }
+            } else {
+                for &slot in &selected {
+                    crate::operation::check()?;
+                    compact.push(self.values[slot]);
+                }
+            }
+            let slots = crate::data::source::source_arc(SparseSlots {
+                len,
+                rows: selected,
+            })?;
+            self.values = compact.into();
+            self.validity = Validity::Sparse(slots);
+        } else {
+            let previous_sparse = matches!(self.validity, Validity::Sparse(_));
+            let mut words = Vec::new();
+            reserve_source(&mut words, len.div_ceil(64))?;
+            words.resize(len.div_ceil(64), 0_u64);
+            for &slot in &selected {
+                crate::operation::check()?;
+                words[slot / 64] |= 1_u64 << (slot % 64);
+            }
+            if previous_sparse {
+                let dense = self.dense_values()?;
+                self.values = dense.into();
+            }
+            self.validity = Validity::Bitmap(words.into());
+        }
+        Ok(())
+    }
+
+    fn dense_values(&self) -> crate::Result<Vec<f64>> {
+        let mut dense = Vec::new();
+        reserve_source(&mut dense, self.len())?;
+        for value in self.iter() {
+            crate::operation::check()?;
+            dense.push(value.unwrap_or_default());
+        }
+        Ok(dense)
+    }
+
+    pub(crate) fn convert_in(
+        &self,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> crate::Result<Self> {
+        if let Some(columns) = self.variable_units() {
+            return self.convert_columns(Some(source), target, columns, relation);
+        }
+        if source.same_representation(target) {
+            let mut result = self.clone();
+            result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+            return Ok(result);
+        }
+        let converter = source.converter_in(target, relation)?;
+        self.map_measurements(target, |value| converter.convert(value))
+    }
+
+    /// Map a homogeneous numeric field without changing nulls or source slots.
+    pub(crate) fn map_measurements(
+        &self,
+        target: &crate::units::Unit,
+        mut map: impl FnMut(f64) -> crate::Result<f64>,
+    ) -> crate::Result<Self> {
+        let mut result = self.clone();
+        let values = collect_source(self.values.iter().enumerate().map(|(index, &value)| {
+            let Some(row) = self.validity.original_slot(index) else {
+                return Ok(value);
+            };
+            if !value.is_finite() {
+                return Ok(value);
+            }
+            map(value).map_err(|error| error.with_prefix(&format!("{} row {row}", self.name())))
+        }))?;
+        result.values = values.into();
+        result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+        Ok(result)
+    }
+
+    /// Replace validated finite coordinates after a producer transformation,
+    /// retaining the column's field key, source selection and slot identities.
+    pub(crate) fn measured_result(
+        &self,
+        values: impl Iterator<Item = f64>,
+        unit: &crate::units::Unit,
+    ) -> crate::Result<Self> {
+        let values = collect_source(values.map(Ok))?;
+        if values.len() != self.len() || self.has_nulls() {
+            return Err(Error::Render(
+                "measured result does not align with its input".into(),
+            ));
+        }
+        let mut result = self.clone();
+        result.values = values.into();
+        result.unit = Some(Arc::new(Measurement::Single(unit.clone())));
+        Ok(result)
+    }
+
     pub(crate) fn with_value_name(mut self, name: &str) -> Self {
         self.name = Arc::from(name);
         self.field_key = None;
@@ -199,6 +799,7 @@ impl NumericValues {
             source: VectorSource::direct(values.len()),
             values: values.into(),
             validity: Validity::All,
+            unit: None,
             field_key: None,
         }
     }
@@ -224,6 +825,7 @@ impl NumericValues {
             ),
             values: values.into(),
             validity,
+            unit: None,
             field_key: None,
         }
     }
@@ -234,6 +836,20 @@ impl NumericValues {
         self.field_key
             .as_deref()
             .map_or(&self.name, |(_, name)| name)
+    }
+
+    /// Restrict a working scale column to its facet without renumbering rows.
+    /// Selection slots are original logical indices and may repeat or be
+    /// unordered. Only the selected slots are inspected.
+    pub(crate) fn select_scale_rows(&mut self, slots: &[usize]) -> crate::Result<()> {
+        let len = self.len();
+        for &slot in slots {
+            crate::operation::check()?;
+            if slot >= len {
+                return Err(Error::Data("scale selection slot is out of bounds".into()));
+            }
+        }
+        self.retain_measurements(slots.iter().copied(), |_| true)
     }
 
     pub(crate) fn retain_column_validity(&mut self, columns: &[Self]) -> crate::Result<()> {
@@ -311,8 +927,44 @@ impl NumericValues {
     }
 
     pub(crate) fn expand_rows(mut self, copies: usize) -> crate::Result<Self> {
+        if copies == 0 {
+            return Err(Error::Data(
+                "row repetition requires at least one copy".into(),
+            ));
+        }
+        if let Validity::Sparse(slots) = &self.validity {
+            let len = slots.len.checked_mul(copies).ok_or_else(|| {
+                Error::Data("repeated value count exceeds supported storage".into())
+            })?;
+            let count = slots.rows.len().checked_mul(copies).ok_or_else(|| {
+                Error::Data("repeated value count exceeds supported storage".into())
+            })?;
+            let mut rows = Vec::new();
+            reserve_source(&mut rows, count)?;
+            for &slot in &slots.rows {
+                let base = slot.checked_mul(copies).ok_or_else(|| {
+                    Error::Data("repeated value count exceeds supported storage".into())
+                })?;
+                for offset in 0..copies {
+                    crate::operation::check()?;
+                    rows.push(base + offset);
+                }
+            }
+            let mut values = Vec::new();
+            reserve_source(&mut values, count)?;
+            for &value in self.values.iter() {
+                for _ in 0..copies {
+                    crate::operation::check()?;
+                    values.push(value);
+                }
+            }
+            let slots = crate::data::source::source_arc(SparseSlots { len, rows })?;
+            self.values = values.into();
+            self.validity = Validity::Sparse(slots);
+            return Ok(self);
+        }
         self.values = repeat_source_values(&self.values, copies)?;
-        self.validity = self.validity.expand_rows(self.len(), copies)?;
+        self.validity = self.validity.expand_rows(self.values.len(), copies)?;
         Ok(self)
     }
 
@@ -339,9 +991,11 @@ impl NumericValues {
     /// cannot carry a unique observation identity.
     pub fn select(&self, indices: &[usize]) -> crate::Result<Self> {
         let values = collect_source(indices.iter().map(|&index| {
-            self.values.get(index).copied().ok_or_else(|| {
-                Error::Data(format!("numeric selection index {index} is out of bounds").into())
-            })
+            self.get(index)
+                .map(Option::unwrap_or_default)
+                .ok_or_else(|| {
+                    Error::Data(format!("numeric selection index {index} is out of bounds").into())
+                })
         }))?;
         let validity = if matches!(self.validity, Validity::All) {
             Validity::All
@@ -358,6 +1012,7 @@ impl NumericValues {
             name: self.name.clone(),
             values: values.into(),
             validity,
+            unit: self.unit.clone(),
             field_key: self.field_key.clone(),
             source: self.source.select(indices)?,
         })
@@ -366,27 +1021,63 @@ impl NumericValues {
     /// Number of values, including nulls.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.values.len()
+        match &self.validity {
+            Validity::Sparse(slots) => slots.len,
+            _ => self.values.len(),
+        }
     }
 
     /// Whether no values are present.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.len() == 0
     }
 
     /// Read one original numeric slot; outer None is out of bounds, and inner
     /// None is missing. Present NaN, infinity and signed zero are retained.
     #[must_use]
     pub fn get(&self, row: usize) -> Option<Option<f64>> {
-        self.values
-            .get(row)
-            .map(|value| self.validity.is_valid(row).then_some(*value))
+        match &self.validity {
+            Validity::All => self.values.get(row).copied().map(Some),
+            Validity::Bitmap(_) => self
+                .values
+                .get(row)
+                .map(|value| self.validity.is_valid(row).then_some(*value)),
+            Validity::Sparse(slots) => (row < slots.len).then(|| {
+                slots
+                    .rows
+                    .binary_search(&row)
+                    .ok()
+                    .map(|index| self.values[index])
+            }),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stored_measurements(&self) -> usize {
+        self.values.len()
     }
 
     /// Iterate the original slots, including missing entries.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<f64>> + '_ {
-        (0..self.len()).map(|row| self.get(row).expect("in-bounds source slot"))
+        match &self.validity {
+            Validity::All => NumericIter::All {
+                values: &self.values,
+                row: 0,
+            },
+            Validity::Bitmap(words) => NumericIter::Bitmap {
+                values: &self.values,
+                words,
+                row: 0,
+                len: self.values.len(),
+            },
+            Validity::Sparse(slots) => NumericIter::Sparse {
+                slots,
+                values: &self.values,
+                row: 0,
+                next_slot: 0,
+            },
+        }
     }
 
     /// Query the actual validity bit independently of numerical finiteness.
@@ -398,7 +1089,8 @@ impl NumericValues {
 
 impl PartialEq for NumericValues {
     fn eq(&self, other: &Self) -> bool {
-        self.name == other.name
+        self.unit == other.unit
+            && self.name == other.name
             && self.field_key == other.field_key
             && self.len() == other.len()
             && self
@@ -1156,3 +1848,114 @@ macro_rules! project_selected {
 }
 
 project_selected!(NumericValues, CategoryValues, BooleanValues);
+
+/// Independent heatmap cell annotations, shown instead of the numeric fill.
+///
+/// A numeric source is formatted by the cell-value format; a text source is
+/// written verbatim and never enters the numeric formatter. Null slots mean
+/// "no annotation" and are distinct from an empty text declaration.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum AnnotationValues {
+    /// Nullable numeric annotations formatted by the cell-value format.
+    Numeric(NumericValues),
+    /// Raw text annotations shown exactly as authored.
+    Text(crate::data::TextValues),
+}
+
+impl AnnotationValues {
+    /// The authored source name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Numeric(values) => values.name(),
+            Self::Text(values) => values.name(),
+        }
+    }
+    /// Original source length, including null slots.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Numeric(values) => values.len(),
+            Self::Text(values) => values.len(),
+        }
+    }
+    /// Whether the source has zero slots.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl From<NumericValues> for AnnotationValues {
+    fn from(values: NumericValues) -> Self {
+        Self::Numeric(values)
+    }
+}
+
+impl From<crate::data::TextValues> for AnnotationValues {
+    fn from(values: crate::data::TextValues) -> Self {
+        Self::Text(values)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sparse_example() -> NumericValues {
+        let source = DataSourceInfo::direct(vec![8]);
+        NumericValues::nullable(
+            "reading",
+            [
+                Some(1.),
+                None,
+                Some(f64::NAN),
+                Some(-0.),
+                Some(f64::INFINITY),
+                None,
+                Some(7.),
+                None,
+            ],
+        )
+        .with_source(source)
+        .unwrap()
+    }
+
+    #[test]
+    fn sparse_selection_preserves_slots_validity_and_iterator_order() {
+        let mut values = sparse_example();
+        values.select_scale_rows(&[6, 2, 2, 3]).unwrap();
+        let slots = values
+            .iter()
+            .map(|value| value.map(f64::to_bits))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            slots,
+            [
+                None,
+                None,
+                Some(f64::NAN.to_bits()),
+                Some((-0_f64).to_bits()),
+                None,
+                None,
+                Some(7_f64.to_bits()),
+                None,
+            ]
+        );
+        assert_eq!(values.stored_measurements(), 3);
+    }
+
+    #[test]
+    fn sparse_conversion_skips_unselected_zeros_without_compacting_the_result() {
+        let mut power = NumericValues::new("power", [0., 100., 0., 1.])
+            .unit("mW")
+            .unwrap();
+        power.select_scale_rows(&[1, 3]).unwrap();
+        let dbm = power.converted("dBm").unwrap();
+        assert_eq!(
+            dbm.iter().collect::<Vec<_>>(),
+            [None, Some(20.), None, Some(0.)]
+        );
+    }
+}

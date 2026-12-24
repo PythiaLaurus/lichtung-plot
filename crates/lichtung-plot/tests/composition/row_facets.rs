@@ -7,6 +7,7 @@ use lichtung_plot::{
     layout::{FacetScales, FacetSpec, PanelPath, RectRef},
     output::Format,
     Canvas, CategoryValues as C, NumericFormat, NumericValues as N, Plot, Result, Text, TextTarget,
+    Theme,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -322,6 +323,10 @@ fn facet_scale_groups_use_each_layers_original_slots() -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario checks grouped, peer, repeated and facet-isolated keys with slot holes"
+)]
 #[test]
 fn categorical_facet_scale_reaches_only_the_grouped_mount_and_its_peer() -> Result<()> {
     use lichtung_plot::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
@@ -338,27 +343,101 @@ fn categorical_facet_scale_reaches_only_the_grouped_mount_and_its_peer() -> Resu
         .name_panel(0, 0, "study")?;
     let color = |panel| ScaleRef::at(panel, LayerSlot::Primary, ScaleChannel::PointColor);
     let left = PanelPath::from((0, 0)).panel_named("study");
-    let selected = color(left.clone().facet("a"));
-    let direct = color(PanelPath::from((0, 1)));
-    let repeated = color(PanelPath::from((0, 2)).panel(0, 0).facet("a"));
+    let selected_panel = left.clone().facet("a");
+    let direct_panel = PanelPath::from((0, 1));
+    let other_panel = left.clone().facet("b");
+    let repeated_panel = PanelPath::from((0, 2)).panel(0, 0).facet("a");
     let out = Canvas::grid(1, 3)?
         .size(2400, 740)
         .subgrid(0, 0, &child)?
         .panel(0, 1, peer)?
         .subgrid(0, 2, &child)?
-        .scale_group_with(ScaleShare::Full, [selected.clone(), direct.clone()])?
+        .scale_group_with(
+            ScaleShare::Full,
+            [color(selected_panel.clone()), color(direct_panel.clone())],
+        )?
         .render()?;
-    for (owner, count) in [
-        (selected, 3),
-        (direct, 3),
-        (color(left.facet("b")), 1),
-        (repeated, 2),
-    ] {
-        out.text_metrics(TextTarget::scale_entry(owner.clone(), count - 1))?;
-        assert!(out
-            .text_metrics(TextTarget::scale_entry(owner, count))
-            .is_err());
-    }
+    let palette = Theme::publication()
+        .color_scales()
+        .get_qualitative()
+        .colors()
+        .to_vec();
+    let hex = |color: &lichtung_plot::style::OpaqueColor| {
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            color.red(),
+            color.green(),
+            color.blue()
+        )
+    };
+    let bytes = out.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&bytes).unwrap();
+    let doc = roxmltree::Document::parse(svg).expect("SVG parses");
+    let coordinate = |name: &str| -> f64 { name.parse().expect("numeric coordinate") };
+    let text_at = |point: (f64, f64)| -> Option<String> {
+        doc.descendants()
+            .filter(|node| node.has_tag_name("text"))
+            .find(|node| {
+                let x = node.attribute("x").map(coordinate);
+                let y = node.attribute("y").map(coordinate);
+                x.is_some_and(|x| (x - point.0).abs() < 1e-6)
+                    && y.is_some_and(|y| (y - point.1).abs() < 1e-6)
+            })
+            .and_then(|node| node.text())
+            .map(str::to_owned)
+    };
+    let swatch_at = |point: (f64, f64)| -> Option<String> {
+        doc.descendants()
+            .filter(|node| node.has_tag_name("polygon"))
+            .filter_map(|node| {
+                let fill = node.attribute("fill")?;
+                let points: Vec<(f64, f64)> = node
+                    .attribute("points")?
+                    .split_whitespace()
+                    .map(|pair| {
+                        let (x, y) = pair.split_once(',').expect("point pair");
+                        (coordinate(x), coordinate(y))
+                    })
+                    .collect();
+                if points.is_empty() {
+                    return None;
+                }
+                let count = f64::from(u32::try_from(points.len()).expect("polygon point count"));
+                let cx = points.iter().map(|point| point.0).sum::<f64>() / count;
+                let cy = points.iter().map(|point| point.1).sum::<f64>() / count;
+                (cx < point.0 && (cy - point.1).abs() < 8.0)
+                    .then_some(((cy - point.1).abs(), fill.to_owned()))
+            })
+            .min_by(|left, right| left.0.total_cmp(&right.0))
+            .map(|(_, fill)| fill)
+    };
+    let entry = |panel: &PanelPath, slot: usize, label: &str, fill: &str| -> Result<()> {
+        let metrics = out.text_metrics(TextTarget::scale_entry(color(panel.clone()), slot))?;
+        let baseline = metrics.lines()[0].page_baseline().expect("entry baseline")[0];
+        assert_eq!(text_at(baseline).as_deref(), Some(label));
+        assert_eq!(swatch_at(baseline).as_deref(), Some(fill));
+        Ok(())
+    };
+    // Real local members keep their coordinated raw-key slots; absent keys leave gaps.
+    entry(&selected_panel, 0, "One", &hex(&palette[0]))?;
+    entry(&selected_panel, 1, "Two", &hex(&palette[1]))?;
+    assert!(out
+        .text_metrics(TextTarget::scale_entry(color(selected_panel), 2))
+        .is_err());
+    assert!(out
+        .text_metrics(TextTarget::scale_entry(color(direct_panel.clone()), 0))
+        .is_err());
+    entry(&direct_panel, 1, "Two", &hex(&palette[1]))?;
+    entry(&direct_panel, 2, "Peer", &hex(&palette[2]))?;
+    entry(&other_panel, 0, "Outside", &hex(&palette[0]))?;
+    assert!(out
+        .text_metrics(TextTarget::scale_entry(color(other_panel), 1))
+        .is_err());
+    entry(&repeated_panel, 0, "One", &hex(&palette[0]))?;
+    entry(&repeated_panel, 1, "Two", &hex(&palette[1]))?;
+    assert!(out
+        .text_metrics(TextTarget::scale_entry(color(repeated_panel), 2))
+        .is_err());
     Ok(())
 }
 

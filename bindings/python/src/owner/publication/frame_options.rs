@@ -1,7 +1,7 @@
 //! Python keyword arguments for timed files and offline playback.
 use lichtung_plot::output::{
-    FrameFormat, FrameHtmlOptions, MkvOptions, MovOptions, Mp4Options, PngSizing, VideoFormat,
-    WebmOptions,
+    FrameFormat, FrameHtmlOptions, FrameRate, MkvOptions, MovOptions, Mp4Options, PngSizing,
+    VideoFormat, WebmOptions,
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyDict};
 
@@ -50,6 +50,7 @@ fn animated(py: Python<'_>, name: &str, args: &Kwargs<'_, '_>) -> PyResult<Frame
     // The still-image parser owns all value conversions and format validation.
     let mut fields = vec![
         "loop_count",
+        "matte",
         "width",
         "height",
         "scale",
@@ -58,8 +59,8 @@ fn animated(py: Python<'_>, name: &str, args: &Kwargs<'_, '_>) -> PyResult<Frame
         "transparent",
     ];
     let extra: &[&str] = match name {
-        "apng" => &["dpi", "compression", "matte"],
-        "gif" => &["palette", "dither", "threshold", "comment", "matte"],
+        "apng" => &["dpi", "compression"],
+        "gif" => &["palette", "dither", "threshold", "comment"],
         "webp" => &["dpi", "quality", "lossless"],
         "avif" => &[
             "dpi",
@@ -73,7 +74,6 @@ fn animated(py: Python<'_>, name: &str, args: &Kwargs<'_, '_>) -> PyResult<Frame
             "chroma",
             "full_range",
             "pasp",
-            "matte",
         ],
         _ => unreachable!(),
     };
@@ -141,6 +141,23 @@ macro_rules! sampled {
     }};
 }
 
+fn frame_rate(name: &str, args: &Kwargs<'_, '_>, limit: u32) -> PyResult<Option<FrameRate>> {
+    let fps = args
+        .get("fps")?
+        .as_ref()
+        .map(super::duration::fps)
+        .transpose()?;
+    if fps.is_some_and(|rate| {
+        rate.numerator() == 0
+            || u64::from(rate.numerator()) > u64::from(limit) * u64::from(rate.denominator())
+    }) {
+        return Err(crate::data_error(format!(
+            "{name} fps must be positive and at most {limit}"
+        )));
+    }
+    Ok(fps)
+}
+
 fn video(name: &str, args: &Kwargs<'_, '_>) -> PyResult<FrameFormat> {
     let mut fields = vec![
         "codec",
@@ -167,12 +184,7 @@ fn video(name: &str, args: &Kwargs<'_, '_>) -> PyResult<FrameFormat> {
     if args.value::<String>("codec")?.is_some_and(|s| s != codec) {
         return Err(crate::data_error(format!("{name} codec must be {codec}")));
     }
-    let fps = args.number::<u32>("fps")?;
-    if fps.is_some_and(|rate| !(1..=limit).contains(&rate)) {
-        return Err(crate::data_error(format!(
-            "{name} fps must be in 1..={limit}"
-        )));
-    }
+    let fps = frame_rate(name, args, limit)?;
     let preserve = match args.value::<String>("alpha")?.as_deref() {
         None => false,
         Some("preserve") => true,

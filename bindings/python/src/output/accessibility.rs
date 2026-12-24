@@ -5,8 +5,7 @@ use crate::values::{
     numeric::coords::{PyAxisRef, PyScaleRef},
 };
 use lichtung_plot::output::{
-    self as native, AccessibilityIssue as Issue, AccessibilityRole as Role,
-    AccessibilityStatistic as Statistic,
+    self as native, AccessibilityIssue as Issue, AccessibilityStatistic as Statistic,
 };
 use pyo3::{prelude::*, types::PyTuple};
 
@@ -87,31 +86,7 @@ impl AccessibilityNode {
 
     #[getter]
     fn role(&self) -> &'static str {
-        match self.native().role() {
-            Role::Figure => "figure",
-            Role::Panel => "panel",
-            Role::Heading => "heading",
-            Role::Subtitle => "subtitle",
-            Role::Caption => "caption",
-            Role::Header => "header",
-            Role::Axis => "axis",
-            Role::AxisTitle => "axis_title",
-            Role::Tick => "tick",
-            Role::Guide => "guide",
-            Role::GuideTitle => "guide_title",
-            Role::GuideEntry => "guide_entry",
-            Role::Explanation => "explanation",
-            Role::Series => "series",
-            Role::Overlay => "overlay",
-            Role::Annotation => "annotation",
-            Role::Text => "text",
-            Role::Image => "image",
-            Role::Table => "table",
-            Role::ColumnHeader => "column_header",
-            Role::RowHeader => "row_header",
-            Role::Cell => "cell",
-            _ => "unknown",
-        }
+        self.native().role().as_str()
     }
 
     #[getter]
@@ -231,6 +206,8 @@ impl AccessibilitySummary {
         match self.0.statistic() {
             Statistic::Histogram(_) => "histogram",
             Statistic::Density => "density",
+            Statistic::Ecdf(_, _) => "ecdf",
+            Statistic::Stackplot => "stackplot",
             Statistic::ProbabilityPlot => "probability_plot",
             Statistic::Fit => "fit",
             Statistic::Stat => "stat",
@@ -245,6 +222,22 @@ impl AccessibilitySummary {
     fn bin_stat(&self) -> Option<&'static str> {
         match self.0.statistic() {
             Statistic::Histogram(stat) => Some(stat.name()),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn ecdf_stat(&self) -> Option<&'static str> {
+        match self.0.statistic() {
+            Statistic::Ecdf(stat, _) => Some(stat.name()),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn ecdf_tail(&self) -> Option<&'static str> {
+        match self.0.statistic() {
+            Statistic::Ecdf(_, tail) => Some(tail.name()),
             _ => None,
         }
     }

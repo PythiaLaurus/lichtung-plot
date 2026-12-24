@@ -52,3 +52,47 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.get_estimate_status()
     }
 }
+
+impl<K: kind::IntervalArms> PlotAdapter<'_, K> {
+    /// Choose discrete interval strokes without filtering estimates.
+    #[must_use]
+    pub fn interval_selection(
+        mut self,
+        selection: impl Into<crate::elements::IntervalSelection>,
+    ) -> Self {
+        self.plot = self.plot.interval_selection(selection);
+        self
+    }
+
+    /// Choose records by an aligned Boolean selector or direct vector.
+    pub fn interval_selection_mask(
+        mut self,
+        input: impl BooleanInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        if input.cell_shape().is_some() || input.selected_columns().is_some() {
+            return Err(binding(
+                "interval_selection mask",
+                "expected one Boolean variable, not a cell grid",
+            ));
+        }
+        let capture = self.capture();
+        let values = capture.bind(input, 1, |input, source| {
+            input.bind_boolean(source, "interval_selection mask")
+        })?;
+        self.aligned("interval_selection mask", values.name(), values.len())?;
+        self.plot = self.plot.interval_selection_mask(values)?;
+        Ok(self)
+    }
+
+    /// Restore all intervals.
+    #[must_use]
+    pub fn clear_interval_selection(mut self) -> Self {
+        self.plot = self.plot.clear_interval_selection();
+        self
+    }
+
+    /// The original rule and bound mask, if supplied.
+    pub fn get_interval_selection(&self) -> Option<&crate::elements::IntervalSelection> {
+        self.plot.get_interval_selection()
+    }
+}

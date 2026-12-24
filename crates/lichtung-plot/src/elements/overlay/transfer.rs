@@ -99,6 +99,7 @@ impl OverlayBatch {
                                 split,
                                 layer.split_col.take(),
                             )?;
+                            layer.refresh_stat();
                         }
                     }
                     layer.refresh_identity(|old, new| {
@@ -188,6 +189,7 @@ impl Transfer {
                 false,
                 axis.horizontal,
                 Some(axis.source.get_options()),
+                false,
             )? {
                 existing.push(created);
             }

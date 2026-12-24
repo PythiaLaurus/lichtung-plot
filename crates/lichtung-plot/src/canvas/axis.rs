@@ -938,9 +938,7 @@ impl AxisSource {
             return Ok(width);
         }
         let chrome = standard.axes.coordinate_chrome();
-        let frame = chrome
-            .frame
-            .map_or(0., |f| f64::from(f.get_stroke().get_width()) / 2.);
+        let inward = chrome.inward(self.orientation(), input.ticks)?;
         let mut band = chrome
             .outward(self.orientation(), input.ticks)?
             .add_pixels(input.label_extent)?;
@@ -971,7 +969,7 @@ impl AxisSource {
             band = band.add_length(&lengths.y_title_edge_padding);
         }
         Ok(AxisLengths::hard(&band)?
-            + crate::layout::kernel::required_length(frame)?
+            + AxisLengths::hard(&inward)?
             + if input.fixed_labels || !input.ticks || !self.major_labels(theme) {
                 MINIMUM_PANEL_SPAN
             } else {
@@ -1554,7 +1552,7 @@ impl Canvas {
             if let Some(axis) = &plan {
                 let bands = axis.requirements(round)?;
                 if let Some(request) =
-                    round.request_axis_gutters(&address, &address, bands, content_sizing)?
+                    round.request_axis_panel_gutters(&address, bands, content_sizing, axis)?
                 {
                     round.miss(
                         &address,
@@ -1996,4 +1994,59 @@ fn resolve_level_plot_grid_lines<'src>(
     topology.plot_grid_lines = direct;
     topology.cross_level_borrows |= cross_level;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordinates::{Axis as PublicAxis, AxisOptions, MajorTicks};
+    use crate::text::{TextLayout, TextRotation};
+    use crate::{NumericFormat, Text, Theme};
+
+    #[test]
+    fn independent_axes_converge_across_odd_quantum_endpoints_and_lattice_transitions() -> Result<()>
+    {
+        // (a) Theme::science() uses 14px ticks, yielding odd 1/1024px glyph
+        // quanta even on 2048-upem fonts such as DejaVu Sans (14 * 1024 / 2048 = 7).
+        let science = Theme::science();
+        let rot90 = TextLayout::default().rotation(TextRotation::degrees(90.0)?);
+        let rot_neg90 = TextLayout::default().rotation(TextRotation::degrees(-90.0)?);
+        let labels = [
+            Text::new("t1"),
+            Text::new("01:30"),
+            Text::math("t_1"),
+            Text::new("01:30").layout(rot90),
+            Text::new("01:30").layout(rot_neg90),
+        ];
+        for label in &labels {
+            let ticks = MajorTicks::exact([(0.0, label.clone()), (1.0, label.clone())]);
+            let axes = [
+                PublicAxis::left((0.0, 1.0))?.major(ticks.clone()),
+                PublicAxis::right((0.0, 1.0))?.major(ticks.clone()),
+                PublicAxis::bottom((0.0, 1.0))?.major(ticks.clone()),
+                PublicAxis::top((0.0, 1.0))?.major(ticks),
+            ];
+            for axis in axes {
+                Canvas::grid(1, 1)?
+                    .panel(0, 0, axis.clone())?
+                    .theme(science.clone())
+                    .render()?;
+                Canvas::grid(1, 1)?
+                    .size(400, 400)
+                    .panel(0, 0, axis)?
+                    .theme(science.clone())
+                    .render()?;
+            }
+        }
+
+        // (b) Automatic independent axis across a dense-overhanging to
+        // coarse-interior lattice boundary under default publication theme.
+        let axis = PublicAxis::bottom((900.0, 1300.0))?
+            .options(AxisOptions::new().format(Some(NumericFormat::from_specifier(".3s")?)));
+        Canvas::grid(1, 1)?
+            .size(230, 200)
+            .panel(0, 0, axis)?
+            .render()?;
+        Ok(())
+    }
 }

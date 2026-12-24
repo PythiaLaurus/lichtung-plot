@@ -118,8 +118,9 @@ pub(crate) fn native_right(
             plot, registered, intrinsic, operation, theme, hard,
         )?;
         panel.y0
-            + plot
-                .natural_body_height(
+            + guide.height_for_body(
+                plot.kind(),
+                plot.natural_body_height(
                     registered,
                     intrinsic,
                     operation,
@@ -127,8 +128,8 @@ pub(crate) fn native_right(
                     body_right - panel.x0,
                     preference.1,
                     context.assignment.local.ranges(),
-                )?
-                .max(guide.allocation_height())
+                )?,
+            )?
     } else {
         panel.y1
     };
@@ -160,14 +161,22 @@ pub(crate) fn observed_color_levels(
         return Ok(Vec::new());
     }
     let mut levels = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut include = |value: &str| -> Result<(), Error> {
-        if !levels.iter().any(|existing| existing == value) {
+        if seen.insert(value.to_owned()) {
             crate::data::source::reserve_source(&mut levels, 1)?;
             levels.push(crate::data::source::copy_source_string(value)?);
         }
         Ok(())
     };
     for registered in panels {
+        let local_values = || {
+            registered
+                .categorical
+                .as_ref()
+                .expect("prepared color binding")
+                .local_values()
+        };
         match registered
             .family
             .as_ref()
@@ -179,39 +188,37 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
-            F::Line { .. } | F::Matrix(_) => {
-                for value in registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding")
-                    .local_values()
-                {
+            F::Stackplot(_) | F::Line { .. } | F::Matrix(_) => {
+                for value in local_values() {
                     include(value)?;
                 }
             }
             F::Bars { marks, .. } => {
-                for value in marks.observed_hue_levels(
-                    registered
-                        .categorical
-                        .as_ref()
-                        .expect("prepared color binding")
-                        .local_values(),
-                ) {
+                for value in marks.observed_hue_levels(local_values()) {
                     include(value)?;
                 }
             }
             F::Distribution { marks, .. } => {
-                for value in marks.observed_hue_levels(
-                    registered
-                        .categorical
-                        .as_ref()
-                        .expect("prepared color binding")
-                        .local_values(),
-                ) {
+                for value in marks.observed_hue_levels(local_values()) {
+                    include(value)?;
+                }
+            }
+            F::Histogram(marks) => {
+                for value in marks.hue_levels() {
                     include(value)?;
                 }
             }
             F::Density(marks) => {
+                for value in marks.hue_levels() {
+                    include(value)?;
+                }
+            }
+            F::Ecdf(marks) => {
+                for value in marks.hue_levels() {
+                    include(value)?;
+                }
+            }
+            F::SummaryLine(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
                 }
@@ -221,9 +228,21 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Stem(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
             F::Marginal(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
+                }
+            }
+            F::Waterfall(marks) => {
+                if let Some(binding) = registered.categorical.as_ref() {
+                    for value in marks.observed_hue_levels(binding.local_values()) {
+                        include(value)?;
+                    }
                 }
             }
             _ => {}
@@ -237,97 +256,17 @@ pub(crate) fn observed_color_levels(
     Ok(levels)
 }
 
-/// Capacity is a semantic requirement even when no legend will be shown.
-/// Facets share the union of their prepared raw identities, not a per-cell
-/// supply that would silently recolor or fail after fonts have been prepared.
+/// Prepare complete categorical identity domains once through the same
+/// occurrence resolver used by marks, legends and channel blocks, including
+/// Hidden guides and recipe validation.
 pub(crate) fn validate_categorical_scale(
-    chart: &crate::builder::PlotDescription,
-    panels: &[PlotRegistrationBuild<'_>],
-    appearance: &crate::theme::ResolvedTheme,
-    global_hues: Option<&crate::data::category::CategoryDomain>,
+    panels: &mut [PlotRegistrationBuild<'_>],
+    operation: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
-    let global_hues = global_hues.or_else(|| {
-        panels
-            .first()
-            .and_then(|panel| panel.parent_orders.hues.as_deref())
-    });
-    let palette = if let Some(scale) = chart.categorical_color_scale_spec() {
-        let Some(palette) = scale.palette() else {
-            if !chart.colors_by_sign() {
-                for key in global_hues.into_iter().flat_map(|domain| &domain.ordered) {
-                    key.mapped_color(scale.map().expect("validated map selection"))?;
-                }
-            }
-            return Ok(());
-        };
-        palette
-    } else {
-        appearance.color_scales().get_qualitative()
-    };
-    if palette.capacity() != crate::theme::PaletteCapacity::Fixed || chart.colors_by_sign() {
-        return Ok(());
+    for panel in panels {
+        crate::orchestrator::registration::prepare_panel_categorical_colors(panel, operation)?;
     }
-    let mut keys = Vec::new();
-    if let Some(global) = global_hues {
-        include_keys(&mut keys, global.values())?;
-    }
-    for registered in panels {
-        let axes = registered.axes.as_ref().expect("prepared axes");
-        match registered
-            .family
-            .as_ref()
-            .expect("prepared family")
-            .as_ref()
-        {
-            F::Scatter(marks) => include_keys(&mut keys, marks.hue_levels())?,
-            F::Line { .. } | F::Matrix(_) => include_keys(
-                &mut keys,
-                registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding")
-                    .local_values(),
-            )?,
-            F::Density(marks) => include_keys(&mut keys, marks.hue_levels())?,
-            F::Bars { .. } => {
-                let categories = &axes
-                    .categories(usize::from(matches!(
-                        chart.kind(),
-                        PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
-                    )))
-                    .expect("prepared Bar categories")
-                    .raw;
-                let binding = registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding");
-                if binding.local_len() == 0 {
-                    include_keys(&mut keys, categories.iter().map(String::as_str))?;
-                } else {
-                    include_keys(&mut keys, binding.local_values())?;
-                }
-            }
-            F::Distribution { .. } => {
-                let binding = registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding");
-                if binding.local_len() == 0 {
-                    let domain = &axes
-                        .categories(0)
-                        .expect("prepared distribution categories")
-                        .raw;
-                    include_keys(&mut keys, domain.iter().map(String::as_str))?;
-                } else {
-                    include_keys(&mut keys, binding.local_values())?;
-                }
-            }
-            F::Interaction(marks) => include_keys(&mut keys, marks.color_keys())?,
-            F::Marginal(marks) => include_keys(&mut keys, marks.hue_levels())?,
-            _ => {}
-        }
-    }
-    palette.validate_capacity(keys.len())
+    Ok(())
 }
 
 #[expect(
@@ -344,9 +283,22 @@ pub(crate) fn guide_sources(
     parent_orders: &ParentOrders,
     theme: &crate::theme::ResolvedTheme,
     operation: &crate::font::canonical::OperationContext,
+    legend_inside: bool,
 ) -> Result<Vec<GuideSourceKey>, Error> {
     let kind = chart.kind();
     match kind {
+        PlotKind::Stackplot => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Stackplot(m) => Some(m),
+                _ => None,
+            })?;
+            marks.guides(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+            )
+        }
         PlotKind::Scatter => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Scatter(marks) => Some(marks),
@@ -356,7 +308,16 @@ pub(crate) fn guide_sources(
             let order = marks.group_order(binding)?;
             marks.guide_entries_in_order(chart, binding, theme, operation, &order)
         }
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Stem => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Stem(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Line { marks, .. } => Some(marks),
                 _ => None,
@@ -374,6 +335,18 @@ pub(crate) fn guide_sources(
                 &order,
             )
         }
+        PlotKind::SummaryLine => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::SummaryLine(marks) => Some(marks),
+                _ => None,
+            })?;
+            marks.guide_entries(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+            )
+        }
         PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
@@ -385,7 +358,15 @@ pub(crate) fn guide_sources(
             let binding = categorical.expect("prepared color binding");
             let (colors, accents) =
                 crate::plots::bar_data::resolved_colors(chart, axes, binding, theme, operation)?;
-            crate::plots::bar_data::guide_sources(marks, chart, binding, theme, &colors, &accents)
+            crate::plots::bar_data::guide_sources(
+                marks,
+                chart,
+                binding,
+                theme,
+                &colors,
+                &accents,
+                legend_inside,
+            )
         }
         PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
             let marks = family_marks(family, scope, kind, |family| match family {
@@ -400,9 +381,39 @@ pub(crate) fn guide_sources(
                 operation,
             )
         }
+        PlotKind::Histogram => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Histogram(marks) => Some(marks),
+                _ => None,
+            })?;
+            let order =
+                marks.group_order(parent_orders.collectives.as_deref().map(Vec::as_slice))?;
+            marks.guide_entries_in_order(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+                &order,
+            )
+        }
         PlotKind::Density => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Density(marks) => Some(marks),
+                _ => None,
+            })?;
+            let order =
+                marks.group_order(parent_orders.collectives.as_deref().map(Vec::as_slice))?;
+            marks.guide_entries_in_order(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+                &order,
+            )
+        }
+        PlotKind::Ecdf => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Ecdf(marks) => Some(marks),
                 _ => None,
             })?;
             let order =
@@ -454,12 +465,21 @@ pub(crate) fn guide_sources(
             })?;
             crate::plots::dumbbell::DumbbellData::guide_entries(chart, theme)
         }
-        PlotKind::Histogram
-        | PlotKind::Qq
+        PlotKind::Waterfall => {
+            let Some(binding) = categorical else {
+                return Ok(Vec::new());
+            };
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Waterfall(marks) => Some(marks),
+                _ => None,
+            })?;
+            marks.guide_entries(chart, binding, theme, operation)
+        }
+        PlotKind::Qq
+        | PlotKind::Stairs
         | PlotKind::PointInterval
         | PlotKind::Coefficient
         | PlotKind::Forest
-        | PlotKind::Waterfall
         | PlotKind::Heatmap
         | PlotKind::Beeswarm
         | PlotKind::Drawing
@@ -485,6 +505,7 @@ pub(crate) fn prepare_guide_contribution(
     appearance: &crate::theme::ResolvedTheme,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     operation: &crate::font::canonical::OperationContext,
+    shared_continuous: Option<&crate::decorations::legend::descriptor::ContinuousDescriptor>,
 ) -> Result<GuideContribution, Error> {
     let alpha = alpha_sources(source, scope, family, axes, appearance)?;
     let content = source.legend_content_spec();
@@ -498,6 +519,10 @@ pub(crate) fn prepare_guide_contribution(
     {
         None
     } else {
+        let legend_inside = !source.has_facets()
+            && policy.discrete_guide_use
+                == crate::decorations::legend::discrete::scoped::GuideUse::Local
+            && source.legend_uses_panel_backdrop();
         let mut keys = if source.kind() == PlotKind::Matrix {
             match family {
                 F::Matrix(marks) => Some(marks),
@@ -520,6 +545,7 @@ pub(crate) fn prepare_guide_contribution(
                 parent_orders,
                 appearance,
                 operation,
+                legend_inside,
             )?
         };
         append_series_key(source, scope, family, appearance, &mut keys)?;
@@ -529,9 +555,21 @@ pub(crate) fn prepare_guide_contribution(
             appearance,
             scientific_overlays,
             operation,
+            legend_inside,
             &mut keys,
         )?;
-        let continuous = continuous_source(source, scope, family, appearance)?;
+        let continuous = if let Some(mut descriptor) = shared_continuous.cloned() {
+            let channel = if source.kind() == PlotKind::Heatmap {
+                crate::scales::ScaleChannel::FillColor
+            } else {
+                crate::scales::ScaleChannel::PointColor
+            };
+            descriptor.channel = Some(channel);
+            bind_continuous_source(scope, &mut descriptor, channel)?;
+            Some(crate::data::source::source_arc(descriptor)?)
+        } else {
+            continuous_source(source, scope, family, appearance)?
+        };
         let facet_shared_alpha =
             source.has_facets() && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
         let defer_local_alpha = policy.discrete_guide_use
@@ -616,6 +654,7 @@ fn append_added_layer_guide_keys(
     host_appearance: &crate::theme::ResolvedTheme,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     operation: &crate::font::canonical::OperationContext,
+    legend_inside: bool,
     keys: &mut Vec<GuideSourceKey>,
 ) -> Result<(), Error> {
     use crate::builder::AddedLayerContent;
@@ -661,7 +700,7 @@ fn append_added_layer_guide_keys(
                 let reg = match find_overlay_slot(scientific_overlays, entry.slot) {
                     Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
                     Some(ScientificOverlaySlot::Empty { .. }) => continue,
-                    None => {
+                    Some(ScientificOverlaySlot::Stat { .. }) | None => {
                         return Err(Error::Render(
                             format!(
                             "prepared scientific overlay registration missing for guide slot {}",
@@ -680,6 +719,7 @@ fn append_added_layer_guide_keys(
                     &reg.parent_orders,
                     &reg.appearance,
                     operation,
+                    legend_inside,
                 )?;
                 if !matches!(directive, LayerKey::Auto) {
                     // Explicit attachment policy replaces automatic primary symbols.
@@ -748,10 +788,13 @@ fn append_added_layer_guide_keys(
         let is_line_like = match &entry.content {
             AddedLayerContent::Scientific(sci) => matches!(
                 sci.source.kind(),
-                PlotKind::Trajectory
+                PlotKind::Step
+                    | PlotKind::Trajectory
                     | PlotKind::LinePath
                     | PlotKind::Regression
+                    | PlotKind::Histogram
                     | PlotKind::Density
+                    | PlotKind::Ecdf
             ),
             AddedLayerContent::Authored(layer) => layer.elements.iter().any(|el| {
                 matches!(
@@ -772,7 +815,7 @@ fn append_added_layer_guide_keys(
             };
             gkey.with_role_line(style, LineRole::SeriesLine)
         } else {
-            let style = host.point_style(
+            let style = host.legend_point_style(
                 host_appearance,
                 rgb,
                 host_appearance.marks.get_points().get_radii().get_scatter(),
@@ -790,10 +833,19 @@ pub(crate) fn prepare_discrete_guides(
     registered: &mut [PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
     facet_theme: Option<&crate::theme::ResolvedTheme>,
-    canvas_owner: Option<(&crate::canvas::Placements, usize)>,
+    canvas_owner: Option<(
+        &crate::canvas::Placements,
+        usize,
+        Option<&crate::decorations::legend::descriptor::ContinuousDescriptor>,
+    )>,
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
     let mut panels = Vec::new();
     crate::data::source::reserve_source(&mut panels, registered.len())?;
+    crate::orchestrator::registration::prepare_scope_categorical_colors(
+        registered,
+        facet_theme,
+        resources,
+    )?;
     for panel in registered.iter() {
         panel.data(resources)?;
         panels.push(prepare_guide_contribution(
@@ -807,6 +859,7 @@ pub(crate) fn prepare_discrete_guides(
             &panel.appearance,
             &panel.scientific_overlays,
             resources,
+            canvas_owner.and_then(|(_, _, continuous)| continuous),
         )?);
     }
     let order = parent_guide_order(
@@ -839,7 +892,7 @@ pub(crate) fn prepare_discrete_guides(
         &order,
         resources,
         facet_theme,
-        canvas_owner,
+        canvas_owner.map(|(placements, slot, _)| (placements, slot)),
     )?;
     for (registered, guide) in registered.iter_mut().zip(panels) {
         registered.guide = Some(guide);
@@ -984,18 +1037,27 @@ pub(crate) fn continuous_source(
     };
     if let Some(descriptor) = &mut descriptor {
         if let Some(channel) = descriptor.channel {
-            let mut sources = Vec::new();
-            crate::data::source::reserve_source(&mut sources, 1)?;
-            sources.push(
-                crate::decorations::legend::descriptor::ContinuousGuideSource {
-                    owner: scope.address.clone(),
-                    channel,
-                },
-            );
-            descriptor.sources = crate::decorations::legend::discrete::shared_slice(sources)?;
+            bind_continuous_source(scope, descriptor, channel)?;
         }
     }
     descriptor.map(crate::data::source::source_arc).transpose()
+}
+
+fn bind_continuous_source(
+    scope: &Scope,
+    descriptor: &mut crate::decorations::legend::descriptor::ContinuousDescriptor,
+    channel: crate::scales::ScaleChannel,
+) -> Result<(), Error> {
+    let mut sources = Vec::new();
+    crate::data::source::reserve_source(&mut sources, 1)?;
+    sources.push(
+        crate::decorations::legend::descriptor::ContinuousGuideSource {
+            owner: scope.address.clone(),
+            channel,
+        },
+    );
+    descriptor.sources = crate::decorations::legend::discrete::shared_slice(sources)?;
+    Ok(())
 }
 
 pub(crate) fn alpha_sources(
@@ -1030,10 +1092,14 @@ pub(crate) fn alpha_sources(
         PlotKind::Scatter => standard!(F::Scatter(marks) => marks),
         PlotKind::Qq => standard!(F::Qq(marks) => marks),
         PlotKind::Regression => standard!(F::Regression(marks) => marks),
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             standard!(F::Line { marks, .. } => marks);
         }
+        PlotKind::Stem => standard!(F::Stem(marks) => marks),
+        PlotKind::SummaryLine => standard!(F::SummaryLine(marks) => marks),
         PlotKind::Density => standard!(F::Density(marks) => marks),
+        PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
+        PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),
         PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
@@ -1052,7 +1118,7 @@ pub(crate) fn alpha_sources(
                 }
             })?;
             let categories = &axes
-                .categories(usize::from(matches!(
+                .groups(usize::from(matches!(
                     chart.kind(),
                     PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
                 )))
@@ -1066,7 +1132,7 @@ pub(crate) fn alpha_sources(
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
         PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
-        PlotKind::Drawing | PlotKind::Table => {}
+        PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
         PlotKind::Marginal => match family {
             F::Marginal(marks) => Some(marks),
             _ => None,
@@ -1166,17 +1232,4 @@ fn parent_guide_order(
         }
     }
     Ok(order)
-}
-
-fn include_keys<'a>(
-    keys: &mut Vec<&'a str>,
-    domain: impl IntoIterator<Item = &'a str>,
-) -> Result<(), Error> {
-    for key in domain {
-        if !keys.contains(&key) {
-            crate::data::source::reserve_source(keys, 1)?;
-            keys.push(key);
-        }
-    }
-    Ok(())
 }

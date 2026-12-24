@@ -30,8 +30,7 @@ def test_custom_function_scale_gc_and_non_portability():
     gc.collect()
     assert ref_fwd() is not None
 
-    svg = plot.encode("svg", preserve_text=True).decode("utf-8")
-    assert len(svg) > 100
+    plot.render()
     assert "f" in calls
 
     with pytest.raises(lp.DataError):

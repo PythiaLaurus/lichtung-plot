@@ -45,8 +45,8 @@ impl GuidedPreference {
         width: f64,
         theme: &crate::text::TextRequestContext<'_, '_>,
         scope: &FitScope,
-    ) -> Result<(f64, f64), Error> {
-        let guide = fit::measured(crate::decorations::legend::Legend::measure_assigned(
+    ) -> Result<Legend, Error> {
+        fit::measured(crate::decorations::legend::Legend::measure_assigned(
             std::sync::Arc::clone(&self.descriptor),
             (width, None),
             crate::decorations::legend::GuidePlacement::Outside {
@@ -57,8 +57,7 @@ impl GuidedPreference {
             &mut false,
             scope,
         ))
-        .map_err(fit::PlanError::into_error)?;
-        Ok((guide.allocation_width(), guide.allocation_height()))
+        .map_err(fit::PlanError::into_error)
     }
 }
 
@@ -132,7 +131,7 @@ pub(crate) fn guided_body_height(
             width,
             preference.1,
             ranges,
-        )? + measured.1
+        )? + measured.allocation_height()
             + gap);
     }
     let available = width - hard.0 - gap;
@@ -155,17 +154,18 @@ pub(crate) fn guided_body_height(
     }
     let allocated = natural.0.min(available);
     let measured = guide.at_width(allocated, theme, scope)?;
-    Ok(plot
-        .natural_body_height(
+    measured.height_for_body(
+        plot.kind(),
+        plot.natural_body_height(
             registered,
             intrinsic,
             operation,
             theme,
-            width - measured.0 - gap,
+            width - measured.allocation_width() - gap,
             preference.1,
             ranges,
-        )?
-        .max(measured.1))
+        )?,
+    )
 }
 
 #[expect(
@@ -261,7 +261,7 @@ pub(crate) fn body_preference(
                 .width();
             let count = registered
                 .and_then(|registered| registered.axes.coordinate())
-                .and_then(|axes| axes.categories(1))
+                .and_then(|axes| axes.groups(1))
                 .map_or(0, |categories| categories.raw.len());
             let count = u32::try_from(count).map_err(|_| {
                 Error::Render("specialized category preference count overflow".into())
@@ -270,7 +270,7 @@ pub(crate) fn body_preference(
                 .1
                 .max(2.0 * theme.typography.axes.tick_label.font_size * f64::from(count));
             let width = hard.0.max(66.0 * ch).max(4.0 * height / 3.0);
-            Ok((width, height.max(3.0 * width / 4.0)))
+            Ok((width, height.max(coordinate_height(width))))
         }
     }?;
     Ok((
@@ -433,9 +433,25 @@ pub(crate) fn horizontal_gutter_preference(
     let mut explanation_width = 0.0_f64;
     let mut include_label = |label: &str| -> Result<(), Error> {
         if !label.is_empty() {
+            let mut role = theme.tick_text_appearance(crate::layout::AxisSide::Left);
+            // The preferred gutter uses the first angle. Leave an empty
+            // program to the actual group, which may have no visible labels.
+            let fixed;
+            if let Some(layout) = role.layout {
+                if let Some(angles) = layout
+                    .get_orientation()
+                    .and_then(crate::text::TextOrientation::get_automatic_angles)
+                {
+                    let Some(&angle) = angles.first() else {
+                        return Ok(());
+                    };
+                    fixed = layout.clone().rotation(angle);
+                    role = role.layout(Some(&fixed));
+                }
+            }
             let plan = theme.measure_appearance_text(
                 label,
-                theme.tick_text_appearance(crate::layout::AxisSide::Left),
+                role,
                 PhysicalTextAlignment::End,
                 "natural vertical gutter",
             )?;
@@ -568,14 +584,195 @@ pub(crate) fn horizontal_gutter_preference(
     ))
 }
 
-/// An unbreakable x tick can consume the entire preferred body width.
+/// A wide exact label can protrude past the spine even away from the
+/// endpoints. Measure it before locking a natural width. Never run a locator.
+fn exact_x_margins(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    operation: &crate::font::canonical::OperationContext,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    preferred: (f64, f64),
+) -> Result<[f64; 2], Error> {
+    use crate::layout::{Axis, AxisSide, PixelRect};
+    use crate::orchestrator::assignment::{seed_domain, AssignedAxisRef};
+    let Some(axes) = registered.axes.coordinate() else {
+        return Ok([0.; 2]);
+    };
+    let (spec, visible) = registered.effective_ticks(0);
+    if !visible
+        || !spec.has_exact()
+        || theme.tick_text_appearance(AxisSide::Bottom).hidden()
+        || !registered.component_axis_visible(0)
+        || axes.categories(0).is_some()
+    {
+        return Ok([0.; 2]);
+    }
+    let base = axes.axis(registered.source, 0);
+    let domain = seed_domain(base.source);
+    let assigned = AssignedAxisRef {
+        base,
+        domain: &domain,
+    };
+    let panel = PixelRect::new(0., preferred.0, 0., preferred.1);
+    let projection =
+        super::coordinate::projection_for_panel(registered, panel, axes.ranges(), [None; 2])?;
+    let measured = assigned
+        .layout_ticks(
+            registered,
+            &projection,
+            AxisSide::Bottom,
+            theme,
+            &fit::ROOT_SCOPE,
+            registered.axis_numeric_binding(operation)?,
+        )
+        .and_then(|ticks| Axis::exact_x_overhang(ticks, &projection, theme));
+    let fit::FitOutcome::Measured([left, right]) = fit::outcome(measured)? else {
+        return Ok([0.; 2]);
+    };
+    let edge = theme.panel_edge_lengths()?;
+    Ok([
+        crate::theme::composition::hard(&edge.left.add_pixels(left)?)?.ceil(),
+        crate::theme::composition::hard(&edge.right.add_pixels(right)?)?.ceil(),
+    ])
+}
+
+/// A continuous bottom axis can require more parallel span than the soft
+/// body preference and can extend past both panel edges. Measure the selected
+/// built-in tick labels once at the preferred span before locking natural width.
+/// User callbacks and view-dependent text are left to the ordinary fit path.
+#[expect(
+    clippy::too_many_lines,
+    reason = "temporal, numeric, automatic frame and endpoint margins share one intrinsic tick probe"
+)]
+fn intrinsic_x_tick_requirement(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    operation: &crate::font::canonical::OperationContext,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    preferred: (f64, f64),
+) -> Result<Option<(f64, [f64; 2])>, Error> {
+    use crate::layout::{AxisSide, PixelRect};
+    use crate::orchestrator::assignment::{seed_domain, AssignedAxisRef};
+
+    let plot = registered.source;
+    let Some(axes) = registered.axes.coordinate() else {
+        return Ok(None);
+    };
+    match super::InteriorRoute::classify(plot.kind()) {
+        super::InteriorRoute::StandardCoordinate(_) => {}
+        super::InteriorRoute::OneCategoricalAxis(_) if axes.categories(0).is_none() => {}
+        _ => return Ok(None),
+    }
+    if !registered.component_axis_visible(0) || axes.categories(0).is_some() {
+        return Ok(None);
+    }
+    let (spec, visible) = registered.effective_ticks(0);
+    if !visible || spec.has_exact() {
+        return Ok(None);
+    }
+    let tick = theme.tick_text_appearance(AxisSide::Bottom);
+    if tick.hidden()
+        || tick.layout.is_some_and(|request| {
+            request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
+                || request
+                    .instructions()
+                    .visibility
+                    .as_ref()
+                    .is_some_and(crate::text::TextVisibility::reduces)
+        })
+    {
+        return Ok(None);
+    }
+    let needs_projection = |layout: &crate::text::TextLayout| {
+        layout
+            .get_orientation()
+            .is_some_and(|o| o.get_data_direction().is_some())
+    };
+    if tick.layout.is_some_and(needs_projection)
+        || axes
+            .label(0)
+            .and_then(crate::Text::get_layout)
+            .is_some_and(needs_projection)
+    {
+        return Ok(None);
+    }
+    let base = axes.axis(plot, 0);
+    let temporal = base.source.temporal.is_some();
+    if temporal {
+        if spec
+            .time_generation
+            .as_ref()
+            .is_some_and(crate::coordinates::TimeTicks::is_function)
+        {
+            return Ok(None);
+        }
+    } else if spec.format.is_some()
+        || !spec.generation.is_automatic()
+        || spec.scale.is_nonlinear()
+        || !spec.breaks.is_empty()
+    {
+        return Ok(None);
+    }
+    let domain = seed_domain(base.source);
+    let assigned = AssignedAxisRef {
+        base,
+        domain: &domain,
+    };
+    let minimum = crate::layout::canvas::MINIMUM_PANEL_SPAN;
+    let panel = PixelRect::new(0., preferred.0.max(minimum), 0., preferred.1.max(minimum));
+    let projection =
+        super::coordinate::projection_for_panel(registered, panel, axes.ranges(), [None; 2])?;
+    let ticks = assigned
+        .layout_ticks(
+            registered,
+            &projection,
+            AxisSide::Bottom,
+            theme,
+            &fit::ROOT_SCOPE,
+            registered.axis_numeric_binding(operation)?,
+        )
+        .map_err(fit::PlanError::into_error)?;
+    let eligible = crate::data::source::collect_source(
+        (0..ticks.ticks.len())
+            .filter(|&index| !ticks.ticks[index].suppressed())
+            .map(Ok),
+    )?;
+    let Some(requirement) = crate::layout::panel::parallel_tick_requirement(
+        &ticks.ticks,
+        &eligible,
+        None,
+        &projection,
+        panel,
+        true,
+        AxisSide::Bottom,
+        theme,
+        &fit::ROOT_SCOPE,
+    )?
+    else {
+        return Ok(None);
+    };
+    let edge = theme.panel_edge_lengths()?;
+    Ok(Some((
+        requirement.spine,
+        [
+            crate::theme::composition::hard(&edge.left.add_pixels(requirement.ends[0])?)?.ceil(),
+            crate::theme::composition::hard(&edge.right.add_pixels(requirement.ends[1])?)?.ceil(),
+        ],
+    )))
+}
+
+fn coordinate_height(width: f64) -> f64 {
+    3.0 * width / 4.0
+}
+
+/// Exact ticks and categorical slots can consume the entire preferred width.
+/// A vertical title that wraps across a short panel also widens the gutter.
 /// The low/mid/high y probe may omit a wider fractional label. Compose
-/// the hard body with the built-in locator's band at the preferred span,
-/// independently of the ordinary soft width. Never preview user callbacks.
-fn exact_tick_frame_width(
+/// the hard body with the built-in locator's band at both the preferred body
+/// and the first unguttered frame. Never preview user callbacks.
+fn intrinsic_tick_frame_width(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     theme: &crate::text::TextRequestContext<'_, '_>,
     preferred: (f64, f64),
+    preferred_frame: f64,
     hard_width: f64,
     right: f64,
 ) -> Result<f64, Error> {
@@ -583,15 +780,15 @@ fn exact_tick_frame_width(
     use crate::orchestrator::assignment::{seed_domain, AssignedAxisRef};
 
     let plot = registered.source;
-    if !matches!(
-        super::InteriorRoute::classify(plot.kind()),
-        super::InteriorRoute::StandardCoordinate(_)
-    ) {
-        return Ok(0.);
-    }
-    let (x, visible) = registered.effective_ticks(0);
-    if !visible || !x.has_exact() || theme.tick_text_appearance(AxisSide::Bottom).hidden() {
-        return Ok(0.);
+    match super::InteriorRoute::classify(plot.kind()) {
+        super::InteriorRoute::StandardCoordinate(_) => {
+            let (x, visible) = registered.effective_ticks(0);
+            if !visible || !x.has_exact() || theme.tick_text_appearance(AxisSide::Bottom).hidden() {
+                return Ok(0.);
+            }
+        }
+        super::InteriorRoute::OneCategoricalAxis(_) if registered.axes.categories(0).is_some() => {}
+        _ => return Ok(0.),
     }
     let (y, visible) = registered.effective_ticks(1);
     let axes = registered.axes.coordinate().expect("standard coordinates");
@@ -626,21 +823,32 @@ fn exact_tick_frame_width(
         domain: &domain,
     };
     let [xr, yr] = axes.ranges();
-    let projection = Projection::new(xr, yr, (0., preferred.0, 0., preferred.1));
-    let measured = Axis::automatic_y_gutter(
-        &projection,
-        axes.copy_label(1)?,
-        assigned.automatic_tick_frame(theme.axes.get_frame()),
-        theme,
-    );
-    let gutter = match fit::outcome(measured)? {
-        fit::FitOutcome::Measured(value) => value,
-        fit::FitOutcome::Miss(_) => return Ok(0.),
+    let band = |width, height| -> Result<f64, Error> {
+        let projection = Projection::new(xr, yr, (0., width, 0., height));
+        let measured = Axis::automatic_y_gutter(
+            &projection,
+            axes.copy_label(1)?,
+            assigned.automatic_tick_frame(theme.axes.get_frame()),
+            theme,
+        );
+        let gutter = match fit::outcome(measured)? {
+            fit::FitOutcome::Measured(value) => value,
+            fit::FitOutcome::Miss(_) => return Ok(0.),
+        };
+        let left =
+            crate::theme::composition::hard(&theme.panel_edge_lengths()?.left.add_pixels(gutter)?)?;
+        Ok(hard_width + left.ceil() + right.ceil())
     };
-    // Root axis reserves round each edge outwards after adding clearance.
-    let left =
-        crate::theme::composition::hard(&theme.panel_edge_lengths()?.left.add_pixels(gutter)?)?;
-    Ok(hard_width + left.ceil() + right.ceil())
+    let body = band(preferred.0, preferred.1)?;
+    // Before any gutters have been consumed the whole frame determines
+    // automatic height. Its taller axis can admit finer fractional ticks.
+    let width = preferred_frame.max(body).ceil();
+    let height = coordinate_height(width);
+    if height > preferred.1 {
+        Ok(body.max(band(width, height)?))
+    } else {
+        Ok(body)
+    }
 }
 
 /// Measure natural outer height after width selection, under consumed root feedback.
@@ -704,12 +912,35 @@ pub(crate) fn plot_size(
         };
     let horizontal = guide.as_ref().is_some_and(GuidedPreference::horizontal);
     let width = requested.select_width(if requested_width.is_none() {
+        let mut frame_preference = preference;
+        let mut initial_left = initial_left;
+        let mut initial_right = initial_right;
+        let [start, end] = exact_x_margins(occurrence, operation, theme, preference)?;
+        if start > 0. {
+            initial_left = initial_left.ceil().max(start);
+        }
+        if end > 0. {
+            initial_right = initial_right.ceil().max(end);
+        }
+        if let Some((body, [left, right])) =
+            intrinsic_x_tick_requirement(occurrence, operation, theme, frame_preference)?
+        {
+            frame_preference.0 = frame_preference.0.max(body);
+            initial_left = initial_left.ceil().max(left);
+            initial_right = initial_right.ceil().max(right);
+        }
         let axis_width = intrinsic.rail_set().map_or(0., |set| {
             set.preferred_axis_span(true, [initial_left, initial_right])
         });
-        let preferred_frame = (preference.0 + initial_left + initial_right).max(axis_width);
-        let hard_frame =
-            exact_tick_frame_width(occurrence, theme, preference, content_hard.0, initial_right)?;
+        let preferred_frame = (frame_preference.0 + initial_left + initial_right).max(axis_width);
+        let hard_frame = intrinsic_tick_frame_width(
+            occurrence,
+            theme,
+            frame_preference,
+            preferred_frame,
+            content_hard.0,
+            initial_right,
+        )?;
         let frame_min = preferred_frame.max(hard_frame);
         let has_rails = intrinsic
             .rail_set()
@@ -893,7 +1124,7 @@ impl PlotDescription {
                     }
                     super::InteriorRoute::SpecializedGrid(_) => preference,
                 };
-                Ok(hard.1.max(3.0 * width / 4.0).max(density))
+                Ok(hard.1.max(coordinate_height(width)).max(density))
             }
         }?;
         let axis_height = intrinsic

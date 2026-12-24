@@ -52,24 +52,29 @@ pub use recipe_input::NdarrayBinding;
 mod significance;
 mod snapshot;
 mod source;
+mod unit_input;
+#[cfg(feature = "uom")]
+mod uom_input;
 
 pub use error::AdapterError;
 #[doc(hidden)]
 pub use frontend::PanelIdInput;
 pub use frontend::{
-    Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Forest, Heatmap, Histogram,
+    Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Forest, Heatmap, Histogram,
     HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix,
     MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Scatter,
-    StackedBar, StackedHorizontalBar, Table, Trajectory, Violin, Waterfall,
+    StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, SummaryLine, Table,
+    Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     animation, composition, coordinates, data, errors, formatting, guides, kind, layout, operation,
-    output, plots, recipe, scales, stats, style, text, theme, AlignmentBox, AlignmentEdges,
-    AlignmentGroup, AlignmentOptions, BooleanValues, Canvas, CategoryValues, Color, Drawing,
-    Element, Error, Faceted, FormulaBox, InsetOptions, Layer, MathBreaks, MathDirection, MathStyle,
-    NumericFormat, NumericValues, Output, Plot, Result, Text, TextLineMetrics, TextMetrics,
-    TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget, Theme,
+    output, plots, recipe, scales, stats, style, text, theme, units, AlignmentBox, AlignmentEdges,
+    AlignmentGroup, AlignmentOptions, AnnotationValues, BooleanValues, Canvas, CategoryValues,
+    CellValueData, CellValues, Color, Drawing, Element, Error, Faceted, FormulaBox, InsetOptions,
+    Layer, MathBreaks, MathDirection, MathStyle, NumericFormat, NumericValues, Output, Plot,
+    Result, Text, TextLineMetrics, TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle,
+    TextSyntax, TextTarget, Theme,
 };
 
 #[cfg(test)]

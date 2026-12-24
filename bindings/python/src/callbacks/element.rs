@@ -103,7 +103,7 @@ impl<'a> ElementCallbacks<'a> {
         marks: &mut CallbackRoots,
     ) -> PyResult<CallbackRoots> {
         let mut projection = Vec::new();
-        if layer.get_elements().is_some() {
+        if layer.local_templates().is_some() {
             return Ok(projection);
         }
         for source in sources {
@@ -142,10 +142,88 @@ impl<'a> ElementCallbacks<'a> {
         Ok(())
     }
 
-    pub(crate) fn layer(&self, py: Python<'_>, layer: &Layer) -> PyResult<CallbackRoots> {
+    pub(crate) fn mapping_callable(
+        &self,
+        py: Python<'_>,
+        handle: &lichtung_plot::elements::MappingFunction,
+    ) -> PyResult<Py<PyAny>> {
+        self.sources
+            .get(&ElementCallback::Mapping(handle.clone()))
+            .ok_or_else(|| PyRuntimeError::new_err("missing mapping function owner"))?
+            .try_borrow(py)?
+            .callable(py)
+    }
+
+    pub(crate) fn mapping(
+        &self,
+        py: Python<'_>,
+        expr: &lichtung_plot::elements::MappingExpression,
+    ) -> PyResult<CallbackRoots> {
         let mut pins = Vec::new();
+        let mut result = Ok(());
+        expr.visit(&mut |node| {
+            if let Some((_, _, f)) = node.get_function() {
+                if result.is_ok() {
+                    result = self.pin(py, &ElementCallback::Mapping(f.clone()), &mut pins);
+                }
+            }
+        });
+        result?;
+        Ok(pins)
+    }
+
+    pub(crate) fn stat(
+        &self,
+        py: Python<'_>,
+        stat: &lichtung_plot::stats::Stat,
+    ) -> PyResult<CallbackRoots> {
+        use lichtung_plot::stats::{DisplayInterval, Summary};
+        let mut pins = Vec::new();
+        if let Some(center) = stat.get_statistic() {
+            if let Summary::Function(f) = center {
+                self.pin(py, &ElementCallback::Summary(f.clone()), &mut pins)?;
+            }
+            if let Some(DisplayInterval::Function(f)) = stat.get_interval() {
+                self.pin(py, &ElementCallback::Interval(f.clone()), &mut pins)?;
+            }
+        } else if let Some(bin) = stat.as_bin() {
+            use lichtung_plot::stats::HistogramBins;
+            match bin.get_bins() {
+                HistogramBins::WidthFunction(f) => {
+                    self.pin(py, &ElementCallback::BinWidth(f.clone()), &mut pins)?;
+                }
+                HistogramBins::EdgesFunction(f) => {
+                    self.pin(py, &ElementCallback::BinEdges(f.clone()), &mut pins)?;
+                }
+                _ => {}
+            }
+        } else if let Some(density) = stat.as_density() {
+            use lichtung_plot::stats::{Bandwidth, Kernel};
+            if let Bandwidth::Function(f) | Bandwidth::FactorFunction(f) = density.get_bandwidth() {
+                self.pin(py, &ElementCallback::Bandwidth(f.clone()), &mut pins)?;
+            }
+            if let Kernel::Function(f) = density.get_kernel() {
+                for index in 0..=usize::from(f.has_cdf()) {
+                    self.pin(
+                        py,
+                        &ElementCallback::Kernel(super::gc::KernelId(f.clone()), index),
+                        &mut pins,
+                    )?;
+                }
+            }
+        } else if stat.is_function() {
+            self.pin(py, &ElementCallback::Stat(stat.clone()), &mut pins)?;
+        }
+        Ok(pins)
+    }
+
+    pub(crate) fn layer(&self, py: Python<'_>, layer: &Layer) -> PyResult<CallbackRoots> {
+        let mut pins = match layer.get_stat() {
+            Some(stat) => self.stat(py, stat)?,
+            None => Vec::new(),
+        };
         self.bindings(py, layer.binding_colors(), &mut pins)?;
-        for el in layer.get_elements().unwrap_or_default() {
+        for el in layer.local_templates().unwrap_or_default() {
             Self::subtree(py, el, &mut pins, || Ok(self))?;
             pins.extend(component::layout_root(py, el)?);
         }
@@ -210,6 +288,14 @@ impl<'a> ElementCallbacks<'a> {
         };
         let mut node = element;
         loop {
+            for mapping in node.get_mappings() {
+                if mapping.expression().has_function() {
+                    pins.extend(sources()?.mapping(py, mapping.expression())?);
+                }
+            }
+            if let Some(stat) = node.binding_stat() {
+                pins.extend(sources()?.stat(py, stat)?);
+            }
             let bindings = node.binding_colors();
             if !matches!(bindings, (None, None)) {
                 sources()?.bindings(py, bindings, pins)?;

@@ -171,7 +171,7 @@ fn a_rail_cannot_also_request_a_floating_position() -> Result<()> {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [plot]
 kind="drawing"
 input.blank={}
@@ -196,7 +196,7 @@ fn native_rail() -> Result<Recipe> {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.models]
 [plot]
 kind="drawing"
@@ -319,6 +319,54 @@ fn native_rail_rejects_non_rail_content_without_fallback() -> Result<()> {
             .expect("invalid rail")
             .to_string();
         assert!(error.contains("components[0]"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn table_alignment_replays_original_quantities_and_independent_tick_literal() -> Result<()> {
+    use lichtung_plot::units::{Quantity, UnitRegistry};
+    let scope = UnitRegistry::standard().define("lab_period", Quantity::new(2., "s")?)?;
+    let period = scope.parse("lab_period")?;
+    let rows = [[1, 2, 3]];
+    let table = Plot::table(rows)?
+        .align_columns(
+            "clock",
+            AxisRef::X,
+            [
+                Quantity::new(0., "s")?,
+                Quantity::new(500., "ms")?,
+                Quantity::new(1., &period)?,
+            ],
+        )?
+        .column_position_unit("elapsed")?;
+    assert!(table.clone().column_position_reference("s").is_err());
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("table.toml");
+    for original in [
+        table.clone(),
+        table
+            .align_columns("clock", AxisRef::X, [0., 1., 2.])?
+            .column_position_reference(&period)?,
+    ] {
+        original.recipe(&path)?;
+        let full = Recipe::read(&path)?;
+        let binding = full.bindings()[0].name();
+        let RecipeFigure::Table(rebuilt) = full.build_with([(binding, &rows)])? else {
+            panic!("table")
+        };
+        assert_eq!(
+            rebuilt.get_column_alignment(),
+            original.get_column_alignment()
+        );
+        assert_eq!(
+            rebuilt.get_column_position_references(),
+            original.get_column_position_references()
+        );
+        assert_eq!(
+            rebuilt.get_column_position_unit(),
+            original.get_column_position_unit()
+        );
     }
     Ok(())
 }

@@ -75,6 +75,38 @@ impl PyNumericFormat {
     }
 }
 
+/// Extract a `NumericFormat` or specifier `str` (parsed via `NumericFormat.from_specifier(...)`).
+pub(crate) fn extract_numeric_format(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(core::NumericFormat, CallbackRoots)> {
+    if let Ok(fmt) = value.extract::<PyRef<'_, PyNumericFormat>>() {
+        return fmt.snapshot(py);
+    }
+    if let Ok(specifier) = value.extract::<&str>() {
+        let native = core::NumericFormat::from_specifier(specifier).map_err(native_error)?;
+        return Ok((native, Vec::new()));
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(
+        "format must be NumericFormat, a format specifier str, or None",
+    ))
+}
+
+/// Extract an optional `NumericFormat | str | None`.
+pub(crate) fn extract_optional_numeric_format(
+    py: Python<'_>,
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(Option<core::NumericFormat>, CallbackRoots)> {
+    match value {
+        None => Ok((None, Vec::new())),
+        Some(obj) if obj.is_none() => Ok((None, Vec::new())),
+        Some(obj) => {
+            let (fmt, roots) = extract_numeric_format(py, obj)?;
+            Ok((Some(fmt), roots))
+        }
+    }
+}
+
 #[pyclass(name = "TickGeneration", module = "lichtung_plot.coordinates", weakref)]
 pub(crate) struct PyTickGeneration {
     native: Option<core::coordinates::TickGeneration>,
