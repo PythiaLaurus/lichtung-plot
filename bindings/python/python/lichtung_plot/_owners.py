@@ -3339,6 +3339,32 @@ class Histogram(
         self._owner.stat(stat)
         return self
 
+    @overload
+    def bin_space(self, space: Literal["data"]) -> Histogram: ...
+
+    @overload
+    def bin_space(self, space: Literal["log10"], *, reference: float) -> Histogram: ...
+
+    def bin_space(
+        self, space: Literal["data", "log10"], *, reference: float | None = None,
+    ) -> Histogram:
+        """Train edges on x or log10(x/reference), with reference in the sample unit."""
+        self._owner.histogram_bin_space(space, reference)
+        return self
+
+    def get_bin_space(self) -> tuple[Literal["data"], None] | tuple[Literal["log10"], float]:
+        """Return the binning coordinate and its optional reference."""
+        return self._owner.get_histogram_bin_space()
+
+    def bin_measure(self, measure: Literal["data", "transformed"]) -> Histogram:
+        """Choose which width divides probability or mass in rates."""
+        self._owner.histogram_bin_measure(measure)
+        return self
+
+    def get_bin_measure(self) -> Literal["data", "transformed"]:
+        """Return the rate measure, including widths supplied with geometry."""
+        return self._owner.get_histogram_bin_measure()
+
     def bin_closure(self, closed: Literal["left", "right"]) -> Histogram:
         """Assign boundary ties to left-closed or right-closed bins."""
         self._owner.histogram_bin_closure(closed)
@@ -4513,6 +4539,7 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *,
     bin_lower: _NumericInput, bin_upper: _NumericInput, bin_height: _NumericInput,
+    decade_widths: _NumericInput = ...,
     bin_stat: Literal["count", "frequency", "probability", "percent", "density"],
     kde_x: _NumericInput = ..., kde_y: _NumericInput = ...,
     rug_x: _NumericInput = ..., rug_baseline: _NumericInput = ..., rug_top: _NumericInput = ...,
@@ -4530,6 +4557,7 @@ def histogram(
     bin_lower: _NumericInput = cast("_NumericInput", _UNSET),
     bin_upper: _NumericInput = cast("_NumericInput", _UNSET),
     bin_height: _NumericInput = cast("_NumericInput", _UNSET),
+    decade_widths: _NumericInput = cast("_NumericInput", _UNSET),
     bin_stat: Literal["count", "frequency", "probability", "percent", "density"] = cast(
         'Literal["count", "frequency", "probability", "percent", "density"]', _UNSET
     ),
@@ -4552,7 +4580,7 @@ def histogram(
 ) -> Histogram:
     plot = Histogram._from_owner(_native._PlotOwner.histogram(
         data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
-        bin_height=bin_height, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
+        bin_height=bin_height, decade_widths=decade_widths, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
         rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
         rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
         value_label=value_label, density_label=density_label, unset=_UNSET,

@@ -181,6 +181,12 @@ Rust 样本直方图及 ndarray、Polars 适配器均可用
 `get_bins()` 读回所选规则，
 `result.geometry().get_bins()` 返回按显示单位换算后的实际分箱。
 
+用 `.bin_space(BinSpace::Log10 { reference: 1. })` 在对数坐标中定箱，参考值使用样本原单位。
+对 1、2、10、100 指定 `.bins(HistogramBins::Count(2))`，得到箱界 1、10、100，
+统计表中的对数坐标是 0、1、2。两箱质量相同，每原单位的密度分别为 1/18 和 1/180。
+改用 `.bin_measure(BinMeasure::Transformed)`，每个数量级的密度均为 0.5。
+单独把显示轴改成对数轴，箱界和密度测度保持原样。
+
 ```rust
 use lichtung_plot::{
     plots::HistogramInput, stats::HistogramBins, units::Equivalency, NumericValues, Plot,

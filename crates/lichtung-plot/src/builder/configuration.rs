@@ -3131,6 +3131,33 @@ impl<K: crate::kind::KernelDensity> Plot<K> {
 }
 
 impl Plot<crate::kind::Histogram> {
+    /// Train bin boundaries in this coordinate, independently of the display scale.
+    /// Fixed explicit edges always refer to the original measurement.
+    #[must_use]
+    pub fn bin_space(mut self, space: crate::stats::BinSpace) -> Self {
+        self.description.payload_mut().histogram_space = space;
+        self
+    }
+
+    /// Requested scientific coordinate for binning.
+    #[must_use]
+    pub fn get_bin_space(&self) -> crate::stats::BinSpace {
+        self.description.payload.histogram_space
+    }
+
+    /// Choose the width used to compute density and frequency.
+    #[must_use]
+    pub fn bin_measure(mut self, measure: crate::stats::BinMeasure) -> Self {
+        self.description.payload_mut().histogram_measure = measure;
+        self
+    }
+
+    /// Width measure of rates, including widths supplied with geometry.
+    #[must_use]
+    pub fn get_bin_measure(&self) -> crate::stats::BinMeasure {
+        self.description.histogram_bin_measure()
+    }
+
     /// Select which adjacent bin owns exact ties at an interior boundary.
     #[must_use]
     pub fn bin_closure(mut self, closure: crate::stats::BinClosure) -> Self {
@@ -3220,6 +3247,14 @@ impl Plot<crate::kind::Histogram> {
         input.geometry_mut().ok_or_else(|| {
             crate::Error::Data("histogram: supplied components require supplied bins".into())
         })
+    }
+
+    /// Bind the integration widths of a supplied per-decade rate column.
+    pub fn decade_widths(mut self, widths: NumericValues) -> Result<Self, crate::Error> {
+        self.geometry_mut()?.set_decade_widths(widths);
+        self.description.renew_role(DataRole::Geometry);
+        self.description.renew_domain(DomainSlot::HistogramBins);
+        Ok(self)
     }
 
     /// Add or replace the supplied KDE without changing bins, rug or plot configuration.

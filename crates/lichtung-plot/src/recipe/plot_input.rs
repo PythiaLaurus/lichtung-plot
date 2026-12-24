@@ -783,6 +783,7 @@ fn read_histogram_geometry(
     let lower = bins.required("lower", Numeric)?;
     let upper = bins.required("upper", Numeric)?;
     let height = bins.required("height", Numeric)?;
+    let widths = bins.optional("decade_widths", Numeric)?;
     let stat = field(bins.fields, "stat", Some(HistogramStat::Count))?;
     let kde = if let Some(kde) = fields.get("kde") {
         let mut group = Group::new(
@@ -826,6 +827,9 @@ fn read_histogram_geometry(
             height.numeric(resolver)?,
             stat,
         );
+        if let Some(widths) = widths {
+            geometry = geometry.decade_widths(widths.numeric(resolver)?);
+        }
         if let Some((x, density)) = kde {
             geometry = geometry.kde(x.numeric(resolver)?, density.numeric(resolver)?);
         }
@@ -1252,6 +1256,16 @@ fn capture_histogram(
                 values,
                 &format!("bins_{name}"),
                 &format!("{prefix}.bins.{name}"),
+            )?,
+        );
+    }
+    if let Some(widths) = values.decade_widths() {
+        bins.insert(
+            "decade_widths",
+            context.numeric(
+                widths,
+                "bins_decade_widths",
+                &format!("{prefix}.bins.decade_widths"),
             )?,
         );
     }

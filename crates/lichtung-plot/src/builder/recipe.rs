@@ -164,6 +164,41 @@ impl Codec for CategoryOrder {
     }
 }
 
+choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
+
+impl Encode for crate::stats::BinSpace {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Data => Value::from("data"),
+            Self::Log10 { reference } => {
+                let mut fields = InlineTable::new();
+                fields.insert("log10_reference", reference.encode());
+                fields.into()
+            }
+        }
+    }
+}
+impl Codec for crate::stats::BinSpace {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("data"),
+            grammar::object(
+                [("log10_reference", ctx.reference::<f64>())],
+                &["log10_reference"],
+            ),
+        ])
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if item.as_str() == Some("data") {
+            return Ok(Self::Data);
+        }
+        let fields = grammar::record_fields(item, &[grammar::optional::<f64>("log10_reference")])?;
+        Ok(Self::Log10 {
+            reference: field(fields, "log10_reference", None)?,
+        })
+    }
+}
+
 const BINS_FIELDS: &[grammar::Field] = &[
     grammar::optional::<usize>("count"),
     grammar::optional::<f64>("width"),
@@ -487,6 +522,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<BarSpacing>("bar_spacing"),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
+    grammar::optional::<crate::stats::BinSpace>("histogram_bin_space"),
+    grammar::optional::<crate::stats::BinMeasure>("histogram_bin_measure"),
     grammar::optional::<crate::stats::BinClosure>("histogram_bin_closure"),
     grammar::optional::<crate::stats::Cumulative>("histogram_cumulative"),
     grammar::optional::<Kernel>("density_kernel"),
@@ -814,6 +851,16 @@ impl Blueprint {
         )?;
         let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
         let histogram_bins = field(fields, "histogram_bins", Some(HistogramBins::default()))?;
+        let histogram_space = field(
+            fields,
+            "histogram_bin_space",
+            Some(crate::stats::BinSpace::Data),
+        )?;
+        let histogram_measure = field(
+            fields,
+            "histogram_bin_measure",
+            Some(crate::stats::BinMeasure::Data),
+        )?;
         let histogram_bin_closure = field(
             fields,
             "histogram_bin_closure",
@@ -1042,6 +1089,8 @@ impl Blueprint {
                 payload.histogram_stat = histogram_stat;
                 payload.histogram_cumulative = histogram_cumulative;
                 payload.histogram_bin_closure = histogram_bin_closure;
+                payload.histogram_space = histogram_space;
+                payload.histogram_measure = histogram_measure;
                 payload.density_kernel = density_kernel;
                 payload.density_bandwidth = density_bandwidth;
                 payload.density_adjust = density_adjust;
@@ -2154,6 +2203,18 @@ impl PlotDescription {
             "histogram_bin_closure",
             &payload.histogram_bin_closure,
             &crate::stats::BinClosure::Left,
+        );
+        authored(
+            &mut fields,
+            "histogram_bin_space",
+            &payload.histogram_space,
+            &crate::stats::BinSpace::Data,
+        );
+        authored(
+            &mut fields,
+            "histogram_bin_measure",
+            &payload.histogram_measure,
+            &crate::stats::BinMeasure::Data,
         );
         if let Some(value) = payload.histogram_stat {
             fields.insert("histogram_stat", value.encode());

@@ -110,6 +110,21 @@ the rule, independently of `.bins()`. The frozen result records it in
 `result.bin_closure`, which is `None` for supplied heights. `x_limits` only
 clips the view.
 
+`.bin_space("log10", reference=1.)` trains bins on log10(x/reference).
+Give the positive reference in the original sample unit. All samples must
+be positive. Explicit edges still use the original variable. The bin
+table gives log coordinates; the geometry uses display coordinates.
+`.bin_measure("transformed")` selects density or frequency per decade.
+The default `"data"` gives a rate per unit of the displayed variable.
+`get_bin_space()` and `result.bin_space` return `("data", None)` or
+`("log10", reference)`. Read the rate measure via `get_bin_measure()` or
+`result.bin_measure`. A per-decade rate keeps its integration widths in
+`result.geometry.get_bins().decade_widths` for use with `histogram(geometry=...)`.
+For supplied `bin_stat="density"` or `"frequency"`, pass `decade_widths=`
+with one positive integration width per bin in the same input table.
+The heights are already per decade. Display coordinates may have been
+converted, so the supplied widths determine the integral.
+
 `histogram(data, samples="x", weights="w")` adds each finite, nonnegative
 weight to its bin. `.weights(None)` restores equal weights. `get_weights()`
 returns the original column. For mass m in a bin of width d and total

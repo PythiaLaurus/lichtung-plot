@@ -33,6 +33,7 @@ mod measure;
 mod population;
 pub(crate) use population::Plan;
 mod result;
+mod space;
 mod spacing;
 pub use result::HistogramResult;
 
@@ -88,6 +89,8 @@ struct Series {
     height_unit: Option<crate::units::Unit>,
     // Preserve the scaled difference independently of the rounded endpoints.
     measured_widths: Option<Vec<f64>>,
+    statistical_edges: Option<std::sync::Arc<space::LogGrid>>,
+    bin_measure: crate::stats::BinMeasure,
 }
 
 pub(crate) fn intrinsic_body_minimum(
@@ -221,10 +224,12 @@ impl Series {
         let mut composite_slots = Vec::new();
         let cumulative = source.payload.histogram_cumulative;
         let mut supplied_original = None;
+        let mut statistical_edges = None;
+        let bin_measure = source.histogram_bin_measure();
         let measure = Measure::new(source, 0)?;
-        let mass_unit = source
-            .histogram_mass_unit()?
-            .filter(|_| measure.is_some() || source.histogram_has_mass_unit());
+        let mass_unit = source.histogram_mass_unit()?.filter(|_| {
+            measure.is_some() || source.per_decade() || source.histogram_has_mass_unit()
+        });
         let mut height_unit = measure.as_ref().map(|m| m.height.target().clone());
         let (mut range, mut bins, mut curve, mut rugs) = if let Some(input) =
             source.histogram_geometry_input()
@@ -240,7 +245,12 @@ impl Series {
                         measure::original_heights(source, measure.as_deref(), &input, &bins)?,
                     ));
                 }
-                accumulate::integrate(&mut bins, stat, cumulative)?;
+                accumulate::integrate(
+                    &mut bins,
+                    stat,
+                    cumulative,
+                    input.get_bins().decade_widths(),
+                )?;
             }
             (
                 range,
@@ -273,6 +283,10 @@ impl Series {
                     }))
                 })
                 .transpose()?;
+            let population = plan
+                .filter(|_| !values.is_empty())
+                .map(|p| p.resolve(slots[0]));
+            statistical_edges = population.and_then(|p| p.edges.transformed.clone());
             let mut prepared = prepare_histogram(
                 &values,
                 weights.as_deref(),
@@ -283,8 +297,7 @@ impl Series {
                     closure: source.payload.histogram_bin_closure,
                 },
                 data.source_resources().captures_results() || pick_ids.is_some(),
-                plan.filter(|_| !values.is_empty())
-                    .map(|p| p.resolve(slots[0])),
+                population,
             )?;
             if let Some(membership) = &mut prepared.contributions {
                 for bin in &mut membership.members {
@@ -421,8 +434,13 @@ impl Series {
                 }
             }
             range = (bins[0].lower, bins[bins.len() - 1].upper);
-        } else if cumulative.height(source.histogram_stat_spec()) == HistogramStat::Count {
-            height_unit = measure::convert_mass(source, mass_unit.as_ref(), &mut bins, &mut rugs)?;
+        } else {
+            height_unit = measure::convert_unmeasured_positions(
+                source,
+                &mut bins,
+                curve.as_deref_mut(),
+                &mut rugs,
+            )?;
         }
         let maximum = bins
             .iter()
@@ -449,6 +467,8 @@ impl Series {
             mass_unit,
             height_unit,
             measured_widths,
+            statistical_edges,
+            bin_measure,
         })
     }
 }
@@ -768,7 +788,7 @@ fn prepare_density_curve(
         return Ok((None, None));
     };
     let mut actual_bandwidth = None;
-    let curve = match kde {
+    let mut curve = match kde {
         HistogramKde::Internal if share.is_some_and(|(mass, _)| mass == 0.) => {
             let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
             crate::data::source::collect_source(
@@ -818,11 +838,26 @@ fn prepare_density_curve(
             curve
         }
         HistogramKde::Precomputed { x, y } => {
-            let (x, y) = measure::author_curve(x, y, measure)?;
+            let (x, y) = measure::author_curve(x, y, measure, false)?;
             crate::geometry::validate_kde(&x, &y, x_range)?;
             supplied_curve(&x, &y)?
         }
     };
+    if chart.per_decade() {
+        for point in &mut curve {
+            crate::operation::check()?;
+            point.y = if point.y < 1. {
+                point.y * std::f64::consts::LN_10 * point.x
+            } else {
+                point.y * point.x * std::f64::consts::LN_10
+            };
+            if !point.y.is_finite() {
+                return Err(Error::Data(
+                    "histogram: KDE per decade exceeds finite range".into(),
+                ));
+            }
+        }
+    }
     Ok((Some(curve), actual_bandwidth))
 }
 
@@ -867,6 +902,7 @@ struct Reduction<'a> {
     capture: bool,
     explicit: bool,
     pool: Option<&'a mass::Total>,
+    rate_widths: Option<&'a [f64]>,
 }
 fn prepare_histogram(
     values: &[f64],
@@ -877,7 +913,7 @@ fn prepare_histogram(
     population: Option<population::Population<'_>>,
 ) -> Result<PreparedHistogram, Error> {
     let edges = if let Some(part) = population {
-        crate::data::source::collect_source(part.edges.iter().copied().map(Ok))?
+        crate::data::source::collect_source(part.edges.original.iter().copied().map(Ok))?
     } else {
         prepare_edges(values, bins)?
     };
@@ -886,6 +922,9 @@ fn prepare_histogram(
         capture,
         explicit: matches!(bins, HistogramBins::Edges(_)),
         pool: population.map(|p| p.denominator),
+        rate_widths: population
+            .filter(|p| p.per_transformed)
+            .and_then(|p| p.edges.transformed.as_ref().map(|v| v.widths.as_slice())),
     };
     finish_histogram(values, weights, edges, reduction)
 }
@@ -1160,6 +1199,7 @@ fn finish_histogram(
         capture,
         explicit,
         pool,
+        rate_widths,
     }: Reduction<'_>,
 ) -> Result<PreparedHistogram, Error> {
     if !valid_edges(&edges) {
@@ -1214,7 +1254,7 @@ fn finish_histogram(
     }
     let heights = if cumulative == Cumulative::Off {
         crate::data::source::collect_source(edges.windows(2).enumerate().map(|(i, edge)| {
-            let width = edge[1] - edge[0];
+            let width = rate_widths.map_or_else(|| edge[1] - edge[0], |widths| widths[i]);
             mass.bin_value(i, stat, width, (edge[0], edge[1])).ok_or_else(|| {
                 Error::Data(format!(
                     "histogram: {} overflow for representable bin width {width}; use wider or fewer bins",
@@ -1278,6 +1318,7 @@ mod tests {
                 capture: false,
                 explicit: false,
                 pool: None,
+                rate_widths: None,
             },
         )
     }

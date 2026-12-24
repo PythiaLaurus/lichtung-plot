@@ -697,6 +697,9 @@ impl PlotDescription {
         {
             return Err(Error::Data(format!("{kind:?}: supplied geometry cannot be combined with sample kernel or bandwidth options").into()));
         }
+        if kind == PlotKind::Histogram {
+            self.validate_bin_space()?;
+        }
         if self.payload.histogram_cumulative != crate::stats::Cumulative::Off
             && (self.histogram_composite_spec().is_enabled()
                 || self

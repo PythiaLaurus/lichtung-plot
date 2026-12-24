@@ -204,6 +204,14 @@ unobserved integers between the extremes. For a fixed width of 2,
 `get_bins()` returns the requested rule; `result.geometry().get_bins()`
 returns the evaluated bins in display units.
 
+For multiplicative spacing, use `.bin_space(BinSpace::Log10 { reference: 1. })`.
+The reference is in the sample unit. With `.bins(HistogramBins::Count(2))`
+and observations 1, 2, 10, 100, the edges are 1, 10, 100. The statistical
+table reports 0, 1, 2 in log coordinates. The two equal masses give density
+heights 1/18 and 1/180 per original unit. `.bin_measure(BinMeasure::Transformed)`
+gives 0.5 per decade for each bin. A log display axis alone leaves the
+original edges and density measure unchanged.
+
 ```rust
 use lichtung_plot::{
     plots::HistogramInput, stats::HistogramBins, units::Equivalency, NumericValues, Plot,

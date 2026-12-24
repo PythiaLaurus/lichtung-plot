@@ -44,6 +44,29 @@ pub enum BarSpacing {
     Compact,
 }
 
+/// Analysis coordinate used to learn histogram boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum BinSpace {
+    /// Work in the original measurement unit.
+    #[default]
+    Data,
+    /// Use log10(x / reference). The reference is in the original sample unit.
+    Log10 {
+        /// One finite, positive reference measurement.
+        reference: f64,
+    },
+}
+
+/// Width used to convert probability or mass to a histogram rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BinMeasure {
+    /// Divide by the width on the original variable, converted to display units.
+    #[default]
+    Data,
+    /// Divide by the width in the selected transformed bin coordinate.
+    Transformed,
+}
+
 /// Which bin owns a sample exactly on an interior boundary.
 /// The two outermost edges are included with either rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -203,8 +203,16 @@ With the same weights, `.stat("density").cumulative("reverse")` gives
 `.cumulative(True)`, the heights are `[1/6, 1.]`. Both use the actual bin
 widths. `.cumulative(False)` restores the density heights.
 
+To group positive values by powers of ten, use
+`.bin_space("log10", reference=1.).bins(width=1., boundary=0.)`.
+The reference is in the sample unit. Add `.stat("density").bin_measure("transformed")`
+for probability per decade. The bin fields report log coordinates and
+`result.geometry.get_bins()` gives the displayed edges and heights.
+
 For supplied histograms, use
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`.
+For rates per decade, supply `decade_widths` in the same table. For example,
+heights 0.4 and 0.3 with widths 1 and 2 integrate to probabilities 0.4 and 0.6.
 Optional kernel-density and rug components take their own `kde_data` and
 `rug_data` sources; without a source they take direct values. `get_geometry()`
 returns the original bin values, statistic, scientific dimension names and any

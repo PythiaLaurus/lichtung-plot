@@ -56,7 +56,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     },
     "histogram": {
         "samples": "numeric", "weights": "numeric", "bin_lower": "numeric", "bin_upper": "numeric",
-        "bin_height": "numeric",
+        "bin_height": "numeric", "decade_widths": "numeric",
     },
     "stacked_bar": {"category": "category", "value": "numeric", "series": "category"},
     "stacked_horizontal_bar": {
@@ -209,7 +209,7 @@ def prepare(
     # without inherited samples masking its missing-component diagnostic.
     if name == "histogram" and (
         options.keys() & {
-            "bin_lower", "bin_upper", "bin_height", "bin_stat", "kde_x", "kde_y",
+            "bin_lower", "bin_upper", "bin_height", "decade_widths", "bin_stat", "kde_x", "kde_y",
             "rug_x", "rug_baseline", "rug_top",
         }
         or options.get("value_dimension") is not None

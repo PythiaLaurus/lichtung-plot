@@ -32,6 +32,8 @@ struct HistogramData {
     geometry: HistogramGeometry,
     cumulative: Cumulative,
     closure: Option<crate::stats::BinClosure>,
+    space: crate::stats::BinSpace,
+    measure: crate::stats::BinMeasure,
     bins: StatResult,
     denominator: Option<DistributionMass>,
     kde_bandwidth: Option<f64>,
@@ -48,6 +50,16 @@ impl HistogramResult {
     pub fn bins(&self) -> &StatResult {
         &self.0.bins
     }
+    /// Scientific coordinate of the bin table, before display conversion.
+    pub fn bin_space(&self) -> crate::stats::BinSpace {
+        self.0.space
+    }
+
+    /// Width measure of density and frequency.
+    pub fn bin_measure(&self) -> crate::stats::BinMeasure {
+        self.0.measure
+    }
+
     /// Interior tie rule in the original sample coordinate.
     /// Supplied bin heights have no sample assignment rule.
     pub fn bin_closure(&self) -> Option<crate::stats::BinClosure> {
@@ -162,6 +174,17 @@ impl Series {
                 bins.bin_height()
                     .measured_result(self.bins.iter().map(|b| b.height), unit)?,
             );
+            if let (Some((x, y)), Some(curve)) = (
+                input
+                    .get_kde()
+                    .and_then(crate::plots::HistogramKde::get_precomputed),
+                &self.curve,
+            ) {
+                geometry.set_kde(
+                    x.clone(),
+                    y.measured_result(curve.iter().map(|p| p.y), unit)?,
+                );
+            }
             if let Some(rug) = input.get_rug() {
                 geometry.set_rug(
                     rug.rug_x().clone(),
@@ -180,6 +203,41 @@ impl Series {
             );
         }
         Ok(geometry)
+    }
+
+    fn sampled_geometry(&self, source: &PlotDescription, name: &str) -> Result<HistogramGeometry> {
+        let position = self.measure.as_ref().map(|m| m.position.target());
+        let height = self.height_unit.as_ref();
+        let stat = self.cumulative.height(source.histogram_stat_spec());
+        let geometry = HistogramGeometry::bins(
+            measured(
+                numeric("bin_lower", self.bins.iter().map(|bin| bin.lower))?,
+                position,
+            )?,
+            measured(
+                numeric("bin_upper", self.bins.iter().map(|bin| bin.upper))?,
+                position,
+            )?,
+            measured(
+                numeric(stat.name(), self.bins.iter().map(|bin| bin.height))?,
+                height,
+            )?,
+            stat,
+        )
+        .value_dimension(name)
+        .height_dimension(stat.name());
+        Ok(
+            if self.bin_measure == crate::stats::BinMeasure::Transformed
+                && matches!(stat, HistogramStat::Frequency | HistogramStat::Density)
+            {
+                geometry.decade_widths(
+                    numeric("decade_widths", self.widths())?
+                        .unit(&crate::units::Unit::parse("decade")?.difference()?)?,
+                )
+            } else {
+                geometry
+            },
+        )
     }
 
     fn result_geometry(
@@ -207,24 +265,7 @@ impl Series {
             } else {
                 name
             };
-            let stat = self.cumulative.height(source.histogram_stat_spec());
-            let geometry = HistogramGeometry::bins(
-                measured(
-                    numeric("bin_lower", self.bins.iter().map(|bin| bin.lower))?,
-                    position,
-                )?,
-                measured(
-                    numeric("bin_upper", self.bins.iter().map(|bin| bin.upper))?,
-                    position,
-                )?,
-                measured(
-                    numeric(stat.name(), self.bins.iter().map(|bin| bin.height))?,
-                    height,
-                )?,
-                stat,
-            )
-            .value_dimension(name)
-            .height_dimension(stat.name());
+            let geometry = self.sampled_geometry(source, name)?;
             let kde = match source.histogram_composite_spec() {
                 crate::plots::HistogramComposite::KdeAndRug(kde) => Some(kde),
                 crate::plots::HistogramComposite::HistogramOnly => None,
@@ -237,6 +278,14 @@ impl Series {
                     (
                         m.ordered_column(x, curve.iter().map(|p| p.x), m.position.target())?,
                         m.ordered_column(y, curve.iter().map(|p| p.y), m.height.target())?,
+                    )
+                } else if self.bin_measure == crate::stats::BinMeasure::Transformed {
+                    (
+                        x.clone(),
+                        y.measured_result(
+                            curve.iter().map(|p| p.y),
+                            height.expect("per decade rate"),
+                        )?,
                     )
                 } else {
                     (x.clone(), y.clone())
@@ -276,7 +325,15 @@ impl Series {
         &self,
         columns: &mut [(crate::stats::StatField, DataPayload)],
     ) -> Result<()> {
-        if let Some(units) = self.measure.as_deref() {
+        let rate_width = if self.bin_measure == crate::stats::BinMeasure::Transformed {
+            Some(crate::units::Unit::parse("decade")?.difference()?)
+        } else {
+            None
+        };
+        if let Some(width) = rate_width
+            .as_ref()
+            .or_else(|| self.measure.as_ref().map(|units| &units.width))
+        {
             for (field, payload) in columns {
                 let (crate::stats::StatField::Bin(field), DataPayload::Numeric(value)) =
                     (field, payload)
@@ -287,10 +344,14 @@ impl Series {
                     continue;
                 }
                 let unit = match field {
-                    BinField::Center | BinField::Lower | BinField::Upper => {
-                        units.position.target().clone()
+                    BinField::Center | BinField::Lower | BinField::Upper | BinField::Width => {
+                        let Some(m) = &self.measure else { continue };
+                        if *field == BinField::Width {
+                            m.width.clone()
+                        } else {
+                            m.position.target().clone()
+                        }
                     }
-                    BinField::Width => units.width.clone(),
                     BinField::Count | BinField::Mass | BinField::CumulativeMass => self
                         .mass_unit
                         .clone()
@@ -305,8 +366,8 @@ impl Series {
                         .mass_unit
                         .clone()
                         .unwrap_or(crate::units::Unit::parse("count")?)
-                        .div(&units.width)?,
-                    BinField::Density => units.width.pow(-1)?,
+                        .div(width)?,
+                    BinField::Density => width.pow(-1)?,
                     BinField::Group | BinField::Hue => continue,
                 };
                 *value = value.with_default_unit(&unit);
@@ -317,6 +378,16 @@ impl Series {
 
     fn widths(&self) -> impl Iterator<Item = f64> + '_ {
         self.bins.iter().enumerate().map(|(slot, bin)| {
+            if self.bin_measure == crate::stats::BinMeasure::Transformed {
+                if let Some(edges) = &self.statistical_edges {
+                    let k = if self.decreasing() {
+                        self.bins.len() - 1 - slot
+                    } else {
+                        slot
+                    };
+                    return edges.widths[k];
+                }
+            }
             self.measured_widths
                 .as_ref()
                 .map_or_else(|| bin.upper - bin.lower, |widths| widths[slot])
@@ -385,6 +456,69 @@ impl Series {
         Ok(())
     }
 
+    fn coordinate_fields(
+        &self,
+        geometry: &HistogramGeometry,
+        columns: &mut Vec<(crate::stats::StatField, DataPayload)>,
+    ) -> Result<()> {
+        let mut push_numeric = |field: BinField, values: NumericValues| {
+            columns.push((field.into(), DataPayload::Numeric(values)));
+        };
+        if let Some(edges) = self.statistical_edges.as_ref() {
+            let position = crate::units::Unit::parse("decade")?;
+            let width = position.difference()?;
+            let intervals = || {
+                self.bins.iter().enumerate().map(|(i, _)| {
+                    let k = if self.decreasing() {
+                        self.bins.len() - 1 - i
+                    } else {
+                        i
+                    };
+                    (edges.nodes[k], edges.nodes[k + 1], edges.widths[k])
+                })
+            };
+            for (name, field) in [
+                ("lower", BinField::Lower),
+                ("upper", BinField::Upper),
+                ("center", BinField::Center),
+                ("width", BinField::Width),
+            ] {
+                let unit = if field == BinField::Width {
+                    &width
+                } else {
+                    &position
+                };
+                let values = numeric(
+                    name,
+                    intervals().map(|(lo, hi, span)| match field {
+                        BinField::Lower => lo,
+                        BinField::Upper => hi,
+                        BinField::Center => lo.midpoint(hi),
+                        BinField::Width => span,
+                        _ => unreachable!("coordinate field"),
+                    }),
+                )?;
+                push_numeric(field, values.unit(unit)?);
+            }
+        } else {
+            let bins = geometry.get_bins();
+            push_numeric(BinField::Lower, bins.bin_lower().clone());
+            push_numeric(BinField::Upper, bins.bin_upper().clone());
+            push_numeric(
+                BinField::Center,
+                numeric(
+                    "center",
+                    self.bins.iter().map(|bin| bin.lower.midpoint(bin.upper)),
+                )?,
+            );
+            push_numeric(
+                BinField::Width,
+                nullable_column("width", self.widths().map(finite))?,
+            );
+        }
+        Ok(())
+    }
+
     fn result_bins(
         &self,
         geometry: &HistogramGeometry,
@@ -396,23 +530,10 @@ impl Series {
         let stat = bins.bin_stat();
         let mut columns = Vec::new();
         crate::data::source::reserve_source(&mut columns, 15)?;
+        self.coordinate_fields(geometry, &mut columns)?;
         let mut push_numeric = |field: BinField, values: NumericValues| {
             columns.push((field.into(), DataPayload::Numeric(values)));
         };
-        push_numeric(BinField::Lower, bins.bin_lower().clone());
-        push_numeric(BinField::Upper, bins.bin_upper().clone());
-        push_numeric(
-            BinField::Center,
-            numeric(
-                "center",
-                self.bins.iter().map(|bin| bin.lower.midpoint(bin.upper)),
-            )?,
-        );
-        push_numeric(
-            BinField::Width,
-            nullable_column("width", self.widths().map(finite))?,
-        );
-
         let (members, denominator) = if let Some(contributions) = &self.contributions {
             let inputs = sample_inputs(originals);
             let members =
@@ -569,6 +690,8 @@ impl Series {
             HistogramData {
                 geometry,
                 cumulative: self.cumulative,
+                space: source.payload.histogram_space,
+                measure: self.bin_measure,
                 closure: supplied
                     .is_none()
                     .then_some(source.payload.histogram_bin_closure),

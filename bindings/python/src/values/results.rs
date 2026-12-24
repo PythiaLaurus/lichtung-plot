@@ -532,6 +532,24 @@ impl PyHistogramResult {
     }
 
     #[getter]
+    fn bin_space(&self) -> (&'static str, Option<f64>) {
+        use lichtung_plot::stats::BinSpace;
+        match self.native.bin_space() {
+            BinSpace::Data => ("data", None),
+            BinSpace::Log10 { reference } => ("log10", Some(reference)),
+        }
+    }
+
+    #[getter]
+    fn bin_measure(&self) -> &'static str {
+        use lichtung_plot::stats::BinMeasure;
+        match self.native.bin_measure() {
+            BinMeasure::Data => "data",
+            BinMeasure::Transformed => "transformed",
+        }
+    }
+
+    #[getter]
     fn bin_closure(&self) -> Option<&'static str> {
         self.native.bin_closure().map(|closure| match closure {
             lichtung_plot::stats::BinClosure::Left => "left",

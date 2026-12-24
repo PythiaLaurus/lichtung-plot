@@ -47,6 +47,12 @@ impl PyHistogramBinsData {
     }
 
     #[getter]
+    fn decade_widths(&self) -> Option<PyNumericValues> {
+        self.native.decade_widths().map(|native| PyNumericValues {
+            native: native.clone(),
+        })
+    }
+    #[getter]
     fn bin_stat(&self) -> &'static str {
         self.native.bin_stat().name()
     }

@@ -74,6 +74,7 @@ pub(crate) fn histogram(
     let geometry = bins
         .iter()
         .any(|(_, value)| families::present(value, args.unset))
+        || families::present(args.decade_widths, args.unset)
         || has_kde
         || has_rug
         || args.bin_stat.is_some()
@@ -124,7 +125,12 @@ pub(crate) fn histogram(
     let (rug_source, mut rug_roots) = families::context(args.rug_data)?;
     let polars = columns::polars_route(
         source.as_ref(),
-        &[args.bin_lower, args.bin_upper, args.bin_height],
+        &[
+            args.bin_lower,
+            args.bin_upper,
+            args.bin_height,
+            args.decade_widths,
+        ],
     )?;
     let mut aliases = Vec::new();
     macro_rules! numeric {
@@ -143,6 +149,17 @@ pub(crate) fn histogram(
     let bin_lower = numeric!(source.as_ref(), &mut roots, bin_lower, "bin_lower");
     let bin_upper = numeric!(source.as_ref(), &mut roots, bin_upper, "bin_upper");
     let bin_height = numeric!(source.as_ref(), &mut roots, bin_height, stat.name());
+    let widths = if families::present(args.decade_widths, args.unset) {
+        families::required(&[("decade_widths", args.decade_widths)])?;
+        Some(numeric!(
+            source.as_ref(),
+            &mut roots,
+            decade_widths,
+            "decade_widths"
+        ))
+    } else {
+        None
+    };
     let kde = if has_kde {
         Some((
             numeric!(kde_source.as_ref(), &mut kde_roots, kde_x, "kde_x"),
@@ -169,6 +186,9 @@ pub(crate) fn histogram(
         ($adapter:ident, $error:path, $finish:path) => {{
             let mut plot = $adapter::Histogram::geometry(bin_lower, bin_upper, bin_height, stat)
                 .map_err($error)?;
+            if let Some(widths) = widths {
+                plot = plot.decade_widths(widths).map_err($error)?;
+            }
             if let Some((x, y)) = kde {
                 plot = plot.kde(x, y).map_err($error)?;
             }

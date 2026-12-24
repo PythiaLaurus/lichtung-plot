@@ -17,20 +17,36 @@ pub(super) fn author_curve(
     x: &NumericValues,
     y: &NumericValues,
     measure: Option<&Measure>,
+    supplied_per_decade: bool,
 ) -> Result<(NumericValues, NumericValues)> {
     let Some(m) = measure else {
-        if x.get_unit().is_some() || y.get_unit().is_some() {
+        if x.get_unit().is_some() || (!supplied_per_decade && y.get_unit().is_some()) {
             return Err(Error::Data(
                 "a measured KDE requires a histogram position unit".into(),
             ));
         }
-        return Ok((x.clone(), y.clone()));
+        let y = if supplied_per_decade {
+            let density = crate::units::Unit::parse("decade")?.difference()?.pow(-1)?;
+            column(y, &density, &density)?
+        } else {
+            y.clone()
+        };
+        return Ok((x.clone(), y));
     };
     let reference = m.position.source();
-    let density = x.get_unit().unwrap_or(reference).difference()?.pow(-1)?;
+    let density = if supplied_per_decade {
+        crate::units::Unit::parse("decade")?.difference()?.pow(-1)?
+    } else {
+        x.get_unit().unwrap_or(reference).difference()?.pow(-1)?
+    };
+    let target = if supplied_per_decade {
+        density.clone()
+    } else {
+        reference.difference()?.pow(-1)?
+    };
     Ok((
         column(x, reference, reference)?,
-        column(y, &density, &m.author_height)?,
+        column(y, &density, &target)?,
     ))
 }
 
@@ -41,14 +57,25 @@ pub(super) fn author_geometry(
 ) -> Result<HistogramGeometry> {
     let bins = input.get_bins();
     let mut geometry = input.clone();
-    if let Some(m) = measure {
+    let position = measure.map(|m| m.position.source());
+    let decade = chart
+        .per_decade()
+        .then(|| crate::units::Unit::parse("decade"))
+        .transpose()?;
+    if let Some(rate_unit) = decade.as_ref().or(position) {
         let side = chart.payload.axis_order.pair([0, 1])[1];
-        let position = m.position.source();
+        let physical = |v: &NumericValues| match position {
+            Some(unit) => column(v, unit, unit),
+            None if v.get_unit().is_none() => Ok(v.clone()),
+            None => Err(Error::Data(
+                "measured histogram coordinates require a position unit".into(),
+            )),
+        };
         // The incoming bins describe the original statistic. In cumulative
         // mode the eventual ordinate may have a different dimension.
         let input_unit = crate::plots::distribution_units::height_unit(
             bins.bin_stat(),
-            position,
+            rate_unit,
             chart.histogram_mass_unit()?.as_ref(),
         )?;
         let height = &input_unit;
@@ -61,19 +88,24 @@ pub(super) fn author_geometry(
             }
         }
         geometry.replace_bins(
-            column(bins.bin_lower(), position, position)?,
-            column(bins.bin_upper(), position, position)?,
+            physical(bins.bin_lower())?,
+            physical(bins.bin_upper())?,
             column(bins.bin_height(), default, height)?,
         );
         if let Some(rug) = input.get_rug() {
-            let height = &m.author_height;
+            let height = crate::plots::distribution_units::height_unit(
+                chart.payload.histogram_cumulative.height(bins.bin_stat()),
+                rate_unit,
+                chart.histogram_mass_unit()?.as_ref(),
+            )?;
+            let height = &height;
             let default = if chart.payload.histogram_cumulative == crate::stats::Cumulative::Off {
                 default
             } else {
                 height
             };
             geometry.set_rug(
-                column(rug.rug_x(), position, position)?,
+                physical(rug.rug_x())?,
                 column(rug.rug_baseline(), default, height)?,
                 column(rug.rug_top(), default, height)?,
             );
@@ -92,7 +124,7 @@ pub(super) fn author_geometry(
         ));
     }
     if let Some((x, y)) = input.get_kde().and_then(HistogramKde::get_precomputed) {
-        let (x, y) = author_curve(x, y, measure)?;
+        let (x, y) = author_curve(x, y, measure, chart.per_decade())?;
         geometry.set_kde(x, y);
     }
     Ok(geometry)
@@ -111,6 +143,18 @@ pub(super) fn original_heights(
         return Ok(source.bin_height().clone());
     };
     let side = chart.payload.axis_order.pair([0, 1])[0];
+    if chart.per_decade() {
+        let unit = crate::plots::distribution_units::height_unit(
+            source.bin_stat(),
+            &crate::units::Unit::parse("decade")?,
+            chart.histogram_mass_unit()?.as_ref(),
+        )?;
+        let mut values = crate::data::source::collect_source(bins.iter().map(|b| Ok(b.height)))?;
+        if m.position.is_decreasing() {
+            values.reverse();
+        }
+        return m.ordered_column(source.bin_height(), values.into_iter(), &unit);
+    }
     let raw = Measure::for_position(
         m.position.clone(),
         chart.axis_equivalency(side),
@@ -127,29 +171,39 @@ pub(super) fn original_heights(
     )
 }
 
-/// A mass axis can be measured even when positions are plain numbers.
-pub(super) fn convert_mass(
+/// A mass or per-decade axis can be measured even when positions are
+/// plain numbers. Never manufacture a dimensionless position declaration.
+pub(super) fn convert_unmeasured_positions(
     chart: &PlotDescription,
-    mass: Option<&crate::units::Unit>,
     bins: &mut [Bin],
+    curve: Option<&mut [KdePoint]>,
     rugs: &mut [RugSegment],
 ) -> Result<Option<crate::units::Unit>> {
-    let Some(mass) = mass else { return Ok(None) };
+    let Some(height) = chart.distribution_height_unit(None)? else {
+        return Ok(None);
+    };
     let side = chart.payload.axis_order.pair([0, 1])[1];
-    if chart
-        .source_unit(side)
-        .is_some_and(|u| !u.same_representation(mass))
+    if chart.histogram_geometry_input().is_none()
+        && chart
+            .source_unit(side)
+            .is_some_and(|u| !u.same_representation(&height))
     {
         return Err(Error::Data(
-            "histogram: declared height conflicts with mass unit".into(),
+            "histogram: declared height conflicts with derived unit".into(),
         ));
     }
-    let target = chart.payload.axes[side].effective_unit().unwrap_or(mass);
-    let converter = mass.converter_to(target)?;
+    let target = chart.payload.axes[side].effective_unit().unwrap_or(&height);
+    let converter = height.converter_to(target)?;
     for bin in bins {
+        crate::operation::check()?;
         bin.height = converter.convert(bin.height)?;
     }
+    for point in curve.into_iter().flatten() {
+        crate::operation::check()?;
+        point.y = converter.convert(point.y)?;
+    }
     for rug in rugs {
+        crate::operation::check()?;
         rug.baseline = converter.convert(rug.baseline)?;
         rug.top = converter.convert(rug.top)?;
     }
@@ -237,6 +291,12 @@ impl Measure {
                 self.height.target(),
             )?,
         );
+        if let Some(widths) = original.decade_widths() {
+            if self.position.is_decreasing() {
+                let slots = crate::data::source::collect_source((0..widths.len()).rev().map(Ok))?;
+                geometry = geometry.decade_widths(widths.select(&slots)?);
+            }
+        }
         Ok(geometry)
     }
 

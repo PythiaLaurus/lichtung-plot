@@ -1374,24 +1374,28 @@ impl<'a> RoleInventory<'a> {
 
     fn histogram(&mut self, geometry: &HistogramGeometry) {
         let bins = geometry.get_bins();
-        let mut domains = vec![self.domain(
-            DomainSlot::HistogramBins,
-            bins.bin_lower().len(),
-            vec![
-                DataComponentInfo::numeric(
-                    vec!["get_bins".into(), "bin_lower".into()],
-                    bins.bin_lower(),
-                ),
-                DataComponentInfo::numeric(
-                    vec!["get_bins".into(), "bin_upper".into()],
-                    bins.bin_upper(),
-                ),
-                DataComponentInfo::numeric(
-                    vec!["get_bins".into(), "bin_height".into()],
-                    bins.bin_height(),
-                ),
-            ],
-        )];
+        let mut columns = vec![
+            DataComponentInfo::numeric(
+                vec!["get_bins".into(), "bin_lower".into()],
+                bins.bin_lower(),
+            ),
+            DataComponentInfo::numeric(
+                vec!["get_bins".into(), "bin_upper".into()],
+                bins.bin_upper(),
+            ),
+            DataComponentInfo::numeric(
+                vec!["get_bins".into(), "bin_height".into()],
+                bins.bin_height(),
+            ),
+        ];
+        if let Some(widths) = bins.decade_widths() {
+            columns.push(DataComponentInfo::numeric(
+                vec!["get_bins".into(), "decade_widths".into()],
+                widths,
+            ));
+        }
+        let mut domains =
+            vec![self.domain(DomainSlot::HistogramBins, bins.bin_lower().len(), columns)];
         if let Some((x, y)) = geometry
             .get_kde()
             .and_then(crate::plots::HistogramKde::get_precomputed)

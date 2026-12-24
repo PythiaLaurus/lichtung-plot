@@ -12,6 +12,7 @@ pub struct HistogramBinsData {
     upper: NumericValues,
     height: NumericValues,
     stat: HistogramStat,
+    decade_widths: Option<NumericValues>,
 }
 
 impl HistogramBinsData {
@@ -28,6 +29,12 @@ impl HistogramBinsData {
     /// Original bin heights, without any computed normalization.
     pub const fn bin_height(&self) -> &NumericValues {
         &self.height
+    }
+
+    /// Integration widths for rates per decade, in bin order. Absent for
+    /// rates per unit of the horizontal variable and for non-rate heights.
+    pub const fn decade_widths(&self) -> Option<&NumericValues> {
+        self.decade_widths.as_ref()
     }
 
     /// Scientific meaning of the supplied heights.
@@ -48,6 +55,33 @@ impl HistogramBinsData {
             return Err(Error::Data(
                 format!("histogram geometry requires 1..={MAX_BINS} bins").into(),
             ));
+        }
+        if let Some(widths) = self.decade_widths() {
+            if !matches!(self.stat, HistogramStat::Frequency | HistogramStat::Density)
+                || widths.len() != self.lower.len()
+            {
+                return Err(Error::Data(
+                    "histogram: decade widths require an aligned density or frequency column"
+                        .into(),
+                ));
+            }
+            let unit = crate::units::Unit::parse("decade")?.difference()?;
+            if widths
+                .get_unit()
+                .is_some_and(|u| !u.same_representation(&unit))
+            {
+                return Err(Error::Data(
+                    "histogram: decade widths require the difference unit Δdecade".into(),
+                ));
+            }
+            for row in 0..widths.len() {
+                crate::operation::check()?;
+                if finite(widths, row, "histogram decade width")? <= 0. {
+                    return Err(Error::Data(
+                        format!("histogram: expected positive decade width at bin {row}").into(),
+                    ));
+                }
+            }
         }
         let mut previous = None;
         for row in 0..self.lower.len() {
@@ -144,6 +178,7 @@ pub struct HistogramGeometry {
 impl HistogramGeometry {
     pub(crate) fn accumulated(&mut self, stat: HistogramStat, name: &str) {
         self.bins.stat = stat;
+        self.bins.decade_widths = None;
         self.height_dimension = Some(name.to_owned());
     }
 
@@ -158,6 +193,7 @@ impl HistogramGeometry {
             upper,
             height,
             stat: self.bins.stat,
+            decade_widths: self.bins.decade_widths.take(),
         };
     }
 
@@ -185,12 +221,25 @@ impl HistogramGeometry {
                 upper,
                 height,
                 stat,
+                decade_widths: None,
             },
             kde: None,
             rug: None,
             value_dimension: None,
             height_dimension: None,
         }
+    }
+
+    /// Supply the original integration widths for per-decade heights.
+    /// These remain independent of changes to the displayed coordinate.
+    #[must_use]
+    pub fn decade_widths(mut self, widths: NumericValues) -> Self {
+        self.set_decade_widths(widths);
+        self
+    }
+
+    pub(crate) fn set_decade_widths(&mut self, widths: NumericValues) {
+        self.bins.decade_widths = Some(widths);
     }
 
     /// Add or replace a supplied density curve.

@@ -2815,6 +2815,34 @@ edge population participate, including zero weights. Recipes declare
 `boundary` in place of `center`), and `histogram_bin_closure = "right"`
 for right-closed bins. Supplied geometry accepts no bin training rule.
 
+Histogram binning uses the original coordinate by default. Selecting
+`BinSpace::Log10 { reference }` specifies z = log10(x/reference), with a
+positive finite reference in the source unit. Validate every source x,
+including zero-weight and out-of-support rows, before grouping. Log
+coordinates require a meaningful ratio scale and positive values. Integer
+centers require data space. Train automatic, count, width and aligned
+rules on z. Explicit edges remain in x. Use the original x intervals to
+assign observations; report Lower, Upper, Center and Width on z, retaining
+row correspondence when a decreasing physical conversion reverses the
+geometry. Edges must be finite and distinct in both spaces. Changing the
+reference translates the reported log positions and leaves unanchored
+physical boundaries, membership and rates unchanged. An explicit anchor
+denotes a coordinate relative to the specified reference.
+
+`BinMeasure::Data` uses the width in the displayed physical variable for
+density and frequency. `BinMeasure::Transformed` uses the width in z and
+requires a transformed bin space. KDEs on the same axis are estimated
+or supplied in x, and converted by multiplying by x ln(10) for rates per
+decade. Changing the display scale alone never changes the statistic.
+Per-decade rate geometry carries its own aligned positive `decade_widths`
+for replay and integration, including after nonlinear display conversion.
+The widths declare the rate measure even without a bin training rule.
+Their unit is Δdecade. Keep a missing position unit distinct from an
+explicit dimensionless position, including the KDE, bandwidth and rug.
+Recipes retain `histogram_bin_space = { log10_reference = 1.0 }` and
+`histogram_bin_measure = "transformed"`; supplied rate widths are an
+optional numeric binding in the supplied bin domain.
+
 Histogram weights are finite, nonnegative, aligned sample masses. Validate
 every row and any additive weight unit before selecting a support. The
 automatic edge estimator uses the original sample, including zero-weight

@@ -1070,7 +1070,21 @@ impl PlotAdapter<'_, kind::HorizontalBar> {
     }
 }
 family_forward!(Histogram, bin_closure(closure: lichtung_plot::stats::BinClosure));
+family_forward!(Histogram, bin_space(space: lichtung_plot::stats::BinSpace));
+family_forward!(Histogram, bin_measure(measure: lichtung_plot::stats::BinMeasure));
 impl PlotAdapter<'_, kind::Histogram> {
+    /// Requested scientific coordinate for binning.
+    #[must_use]
+    pub fn get_bin_space(&self) -> lichtung_plot::stats::BinSpace {
+        self.plot.get_bin_space()
+    }
+
+    /// Width measure of rates, including widths supplied with geometry.
+    #[must_use]
+    pub fn get_bin_measure(&self) -> lichtung_plot::stats::BinMeasure {
+        self.plot.get_bin_measure()
+    }
+
     /// Read the tie rule for interior boundaries.
     #[must_use]
     pub fn get_bin_closure(&self) -> lichtung_plot::stats::BinClosure {

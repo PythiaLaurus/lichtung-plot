@@ -55,6 +55,22 @@ pub(super) fn height_unit(
 }
 
 impl PlotDescription {
+    pub(crate) fn histogram_bin_measure(&self) -> crate::stats::BinMeasure {
+        if self
+            .histogram_geometry_input()
+            .is_some_and(|g| g.get_bins().decade_widths().is_some())
+        {
+            crate::stats::BinMeasure::Transformed
+        } else {
+            self.payload.histogram_measure
+        }
+    }
+
+    pub(super) fn per_decade(&self) -> bool {
+        self.kind() == PlotKind::Histogram
+            && self.histogram_bin_measure() == crate::stats::BinMeasure::Transformed
+    }
+
     /// Unweighted bins count records. A supplied mass or frequency may also
     /// carry the additive unit of a previously weighted histogram.
     pub(super) fn histogram_mass_unit(&self) -> Result<Option<Unit>> {
@@ -70,6 +86,9 @@ impl PlotDescription {
             if let Some(unit) = bins.bin_height().get_unit() {
                 let mass = match bins.bin_stat() {
                     HistogramStat::Count => unit.clone(),
+                    HistogramStat::Frequency if self.per_decade() => {
+                        unit.mul(&Unit::parse("decade")?.difference()?)?
+                    }
                     HistogramStat::Frequency => {
                         let side = self.payload.axis_order.pair([0, 1])[0];
                         let Some(position) = self.source_unit(side) else {
@@ -105,6 +124,9 @@ impl PlotDescription {
             _ => return Ok(None),
         };
         let mass = self.histogram_mass_unit()?;
+        if self.per_decade() {
+            return height_unit(stat, &Unit::parse("decade")?, mass.as_ref()).map(Some);
+        }
         if let Some(unit) = position {
             return height_unit(stat, unit, mass.as_ref()).map(Some);
         }
@@ -150,7 +172,6 @@ pub(crate) struct Measure {
     pub position: Converter,
     pub width: Unit,
     pub bandwidth: Converter,
-    pub author_height: Unit,
     pub height: Converter,
     pub density: bool,
     jacobian: bool,
@@ -171,6 +192,10 @@ impl Measure {
             HistogramStat::Density
         };
         let mass = chart.histogram_mass_unit()?;
+        let decade = chart
+            .per_decade()
+            .then(|| Unit::parse("decade"))
+            .transpose()?;
         let target = if chart.kind() == PlotKind::Density && chart.payload.density_domain.cumulative
         {
             // The ordinate target belongs to probability. The companion
@@ -181,7 +206,7 @@ impl Measure {
                 if chart.histogram_geometry_input().is_none()
                     && !declared.same_representation(&height_unit(
                         stat,
-                        position.source(),
+                        decade.as_ref().unwrap_or(position.source()),
                         mass.as_ref(),
                     )?)
                 {
@@ -192,12 +217,13 @@ impl Measure {
         } else {
             None
         };
-        Self::for_position(
+        Self::for_measure(
             position,
             chart.axis_equivalency([x, y][logical]),
             stat,
             target,
             mass.as_ref(),
+            decade.as_ref(),
         )
         .map(Box::new)
         .map(Some)
@@ -210,6 +236,19 @@ impl Measure {
         target: Option<&Unit>,
         mass: Option<&Unit>,
     ) -> Result<Self> {
+        Self::for_measure(position, relation, stat, target, mass, None)
+    }
+
+    // A fixed integration coordinate (e.g. log10) is independent of the
+    // physical representation chosen for drawing positions and bandwidths.
+    fn for_measure(
+        position: Converter,
+        relation: Option<crate::units::Equivalency>,
+        stat: HistogramStat,
+        target: Option<&Unit>,
+        mass: Option<&Unit>,
+        fixed: Option<&Unit>,
+    ) -> Result<Self> {
         let source_width = position.source().difference()?;
         let width = position.target().difference()?;
         let bandwidth = if position.is_affine() {
@@ -217,9 +256,10 @@ impl Measure {
         } else {
             source_width.converter_to(&source_width)?
         };
-        let density = matches!(stat, HistogramStat::Density | HistogramStat::Frequency);
-        let author_height = height_unit(stat, position.source(), mass)?;
-        let natural = height_unit(stat, position.target(), mass)?;
+        let density =
+            fixed.is_none() && matches!(stat, HistogramStat::Density | HistogramStat::Frequency);
+        let author_height = height_unit(stat, fixed.unwrap_or(position.source()), mass)?;
+        let natural = height_unit(stat, fixed.unwrap_or(position.target()), mass)?;
         let target = target.unwrap_or(&natural);
         // Ordinary inverse units already include the exact affine factor.
         // Physical equivalencies instead change the measure itself first.
@@ -230,7 +270,6 @@ impl Measure {
             position,
             width,
             bandwidth,
-            author_height,
             height,
             density,
             jacobian,

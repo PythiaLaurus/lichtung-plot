@@ -230,6 +230,23 @@ impl PlotAdapter<'_, kind::Histogram> {
         self.plot.get_geometry()
     }
 
+    /// Select the integration widths in the same table as the supplied rates.
+    pub fn decade_widths(mut self, widths: impl NumericInput) -> BindingResult<Self> {
+        let widths = self
+            .capture()
+            .bind(widths, 1, |v, s| v.bind_numeric(s, "decade_widths"))?;
+        if let Some(bins) = self.get_geometry().map(HistogramGeometry::get_bins) {
+            length(
+                "decade_widths",
+                widths.name(),
+                bins.bin_lower().len(),
+                widths.len(),
+            )?;
+        }
+        self.plot = self.plot.decade_widths(widths)?;
+        Ok(self)
+    }
+
     /// Add or replace the given KDE using direct columns in its own domain.
     pub fn kde(
         self,

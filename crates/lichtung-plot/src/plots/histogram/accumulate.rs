@@ -25,6 +25,7 @@ pub(super) fn integrate(
     bins: &mut [Bin],
     stat: HistogramStat,
     direction: Cumulative,
+    widths: Option<&crate::NumericValues>,
 ) -> Result<()> {
     let rate = matches!(stat, HistogramStat::Density | HistogramStat::Frequency);
     let scale = BigUint::from(1_u8) << if rate { 2148_usize } else { 1074 };
@@ -34,7 +35,18 @@ pub(super) fn integrate(
         let bin = &mut bins[i];
         let mut contribution = units(bin.height)?.into_parts().1;
         if rate {
-            contribution *= (units(bin.upper)? - units(bin.lower)?).into_parts().1;
+            contribution *= if let Some(widths) = widths {
+                units(
+                    widths
+                        .get(i)
+                        .flatten()
+                        .ok_or_else(|| Error::Data("histogram: missing decade width".into()))?,
+                )?
+                .into_parts()
+                .1
+            } else {
+                (units(bin.upper)? - units(bin.lower)?).into_parts().1
+            };
         }
         running += contribution;
         bin.height = signed_ratio(running.clone().into(), scale.clone()).map_err(|_| {
@@ -100,7 +112,12 @@ mod tests {
                 height: 0.25,
             },
         ];
-        integrate(&mut bins, HistogramStat::Frequency, Cumulative::Reverse)?;
+        integrate(
+            &mut bins,
+            HistogramStat::Frequency,
+            Cumulative::Reverse,
+            None,
+        )?;
         assert_eq!(
             bins.map(|bin| bin.height.to_bits()),
             [1e200, 6.5, 0.5].map(f64::to_bits)

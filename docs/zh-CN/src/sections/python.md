@@ -168,8 +168,15 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 `[1., 5/6]`，最右箱包含自身的质量。改用 `.cumulative(True)`，高度为
 `[1/6, 1.]`。两个方向都按实际箱宽积分，`.cumulative(False)` 恢复密度高度。
 
+用 `.bin_space("log10", reference=1.).bins(width=1., boundary=0.)`
+可按 10 的幂对正值分箱，参考值使用样本原单位。
+加上 `.stat("density").bin_measure("transformed")` 可得到每个数量级的概率密度。
+统计字段给出对数坐标，`result.geometry.get_bins()` 给出实际显示的箱界和高度。
+
 给定直方图使用
 `histogram(data, bin_lower=..., bin_upper=..., bin_height=..., bin_stat="density")`。
+给定每个数量级的密度时，在同表传入 `decade_widths`。例如高度 0.4、0.3，
+宽度 1、2，积分得到两箱的概率分别为 0.4、0.6。
 可选的核密度和 rug 组件分别使用自己的 `kde_data` 与 `rug_data` 来源；不提供
 来源时只接受直接值。`get_geometry()` 返回原始分箱值、统计量、科学维名称以及
 提供的辅助组件。

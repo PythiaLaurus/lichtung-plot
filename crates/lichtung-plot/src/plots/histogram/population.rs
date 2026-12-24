@@ -1,6 +1,6 @@
 //! Learn edges and normalization from separate partitions of the source.
 //! This stage never evaluates a kernel or selects a bandwidth.
-use super::{mass::Total, prepare_edges};
+use super::{mass::Total, space::Edges};
 use crate::{
     builder::PlotDescription,
     data::source::{collect_source, push_source, reserve_source},
@@ -13,13 +13,15 @@ use crate::{
 
 pub(crate) struct Plan {
     rows: Vec<(usize, usize)>,
-    edges: Vec<Vec<f64>>,
+    edges: Vec<Edges>,
+    per_transformed: bool,
     pools: Vec<Total>,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Population<'a> {
-    pub edges: &'a [f64],
+    pub edges: &'a Edges,
+    pub per_transformed: bool,
     pub denominator: &'a Total,
 }
 
@@ -31,10 +33,12 @@ impl Plan {
         let Some(values) = input.samples_input() else {
             return Ok(None);
         };
+        let space = source.payload.histogram_space;
         let scope = &source.payload.histogram_bin_scope;
         let norm = &source.payload.distribution_normalization;
         if *scope == DistributionScope::Panel
             && *norm == DistributionNormalization::WithinGroup
+            && space == crate::stats::BinSpace::Data
             && source.hue_col().is_none()
             && source.group_col().is_none()
         {
@@ -57,6 +61,17 @@ impl Plan {
         let fit = super::super::kde::WidthFit::axis(source, 0);
         for (slot, x) in values.into_iter().enumerate() {
             crate::operation::check()?;
+            if matches!(space, crate::stats::BinSpace::Log10 { .. }) && x <= 0. {
+                let id = source
+                    .source_row_map()
+                    .map_or_else(|| source.observation_slot(slot), |r| r.as_slice()[slot]);
+                return Err(crate::Error::Data(
+                    format!(
+                        "histogram: log10 requires positive samples; got {x} at source row {id}"
+                    )
+                    .into(),
+                ));
+            }
             let key = keys.row(slot)?;
             let edge = if fixed.is_some() {
                 0
@@ -84,17 +99,24 @@ impl Plan {
             let _ = pools[pool].add(weight)?;
         }
         let edges = if let Some(edges) = fixed {
-            vec![collect_source(edges.iter().copied().map(Ok))?]
+            vec![Edges::explicit(edges, space)?]
         } else {
-            collect_source(members.into_iter().map(|v| prepare_edges(&v, rule)))?
+            collect_source(members.into_iter().map(|v| Edges::train(&v, rule, space)))?
         };
-        Ok(Some(Self { rows, edges, pools }))
+        Ok(Some(Self {
+            rows,
+            edges,
+            pools,
+            per_transformed: source.payload.histogram_measure
+                == crate::stats::BinMeasure::Transformed,
+        }))
     }
 
     pub(super) fn resolve(&self, slot: usize) -> Population<'_> {
         let (edge, pool) = self.rows[slot];
         Population {
             edges: &self.edges[edge],
+            per_transformed: self.per_transformed,
             denominator: &self.pools[pool],
         }
     }

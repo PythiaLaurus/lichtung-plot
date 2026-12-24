@@ -287,6 +287,15 @@ def histogram_bin_policies() -> None:
     assert_type(histogram(samples=[1.], bin_scope="plot", normalization="within_panel").get_bin_scope(), Literal["group","panel","plot"] | tuple[GroupDimension | str, ...])
     assert_type(sample.cumulative("reverse").get_cumulative(), Literal["off", "forward", "reverse"])
     assert_type(histogram(samples=[1.], cumulative=True).stat_result().cumulative, Literal["off", "forward", "reverse"])
+    assert_type(sample.bin_space("log10", reference=1.).bin_measure("transformed"), Histogram)
+    assert_type(sample.get_bin_space(), tuple[Literal["data"], None] | tuple[Literal["log10"], float])
+    assert_type(hist.bin_space, tuple[Literal["data"], None] | tuple[Literal["log10"], float])
+    assert_type(hist.bin_measure, Literal["data", "transformed"])
+    assert_type(hist.geometry.get_bins().decade_widths, NumericValues | None)
+    assert_type(histogram(bin_lower=[1.], bin_upper=[10.], bin_height=[1.],
+                          bin_stat="density", decade_widths=[1.]), Histogram)
+    sample.bin_space("log10")  # type: ignore[call-overload]
+    sample.bin_measure("log10")  # type: ignore[arg-type]
     assert_type(sample.bins(discrete=True), Histogram)
     assert_type(sample.bin_closure("right").get_bin_closure(), Literal["left", "right"])
     assert_type(hist.bin_closure, Literal["left", "right"] | None)

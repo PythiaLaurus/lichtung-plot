@@ -3654,7 +3654,7 @@ owner_api! {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (data=None, *, geometry=None, samples, bin_lower, bin_upper, bin_height, bin_stat,
+    #[pyo3(signature = (data=None, *, geometry=None, samples, bin_lower, bin_upper, bin_height, decade_widths, bin_stat,
         kde_x, kde_y, rug_x, rug_baseline, rug_top, kde_data, rug_data,
         value_dimension, height_dimension, value_label, density_label, unset))]
     #[allow(clippy::too_many_arguments, reason = "supplied bins and optional independent component contexts with real Text labels")]
@@ -3665,6 +3665,7 @@ owner_api! {
         bin_lower: &Bound<'_, PyAny>,
         bin_upper: &Bound<'_, PyAny>,
         bin_height: &Bound<'_, PyAny>,
+        decade_widths: &Bound<'_, PyAny>,
         bin_stat: &Bound<'_, PyAny>,
         kde_x: &Bound<'_, PyAny>,
         kde_y: &Bound<'_, PyAny>,
@@ -3697,7 +3698,7 @@ owner_api! {
             if data.is_some_and(|data| !data.is_none())
                 || kde_data.is_some_and(|data| !data.is_none())
                 || rug_data.is_some_and(|data| !data.is_none())
-                || [samples, bin_lower, bin_upper, bin_height, kde_x, kde_y, rug_x, rug_baseline, rug_top].iter().any(|value| !value.is(unset))
+                || [samples, bin_lower, bin_upper, bin_height, decade_widths, kde_x, kde_y, rug_x, rug_baseline, rug_top].iter().any(|value| !value.is(unset))
                 || bin_stat.is_some() || value_dimension.is_some() || height_dimension.is_some()
             {
                 return Err(PyTypeError::new_err("geometry is exclusive with histogram samples and component inputs"));
@@ -3708,7 +3709,7 @@ owner_api! {
             }
         } else {
             input::histogram(data, input::HistogramArgs {
-                samples, bin_lower, bin_upper, bin_height, bin_stat, value_dimension, height_dimension,
+                samples, bin_lower, bin_upper, bin_height, decade_widths, bin_stat, value_dimension, height_dimension,
                 kde_data, kde_x, kde_y, rug_data, rug_x, rug_baseline, rug_top, unset,
             })?
         };
@@ -4708,6 +4709,54 @@ owner_api! {
             }
             HistogramBins::Edges(e) => Ok(PyTuple::new(py, e.as_slice().iter())?.into_any().unbind()),
         }
+    }
+
+    fn histogram_bin_space(slf: &Bound<'_, Self>, kind: &str, reference: Option<f64>) -> PyResult<()> {
+        use core::stats::BinSpace;
+        let space = match (kind, reference) {
+            ("data", None) => BinSpace::Data,
+            ("log10", Some(reference)) if reference.is_finite() && reference > 0. => BinSpace::Log10 { reference },
+            _ => return Err(PyValueError::new_err("bin_space requires 'data' or 'log10' with a positive finite reference")),
+        };
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.bin_space(space))
+        })
+    }
+
+    fn get_histogram_bin_space(&self) -> PyResult<(&'static str, Option<f64>)> {
+        use core::stats::BinSpace;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin space requires a Histogram"));
+        };
+        Ok(match config.native.get_bin_space() {
+            BinSpace::Data => ("data", None),
+            BinSpace::Log10 { reference } => ("log10", Some(reference)),
+        })
+    }
+
+    fn histogram_bin_measure(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        use core::stats::BinMeasure;
+        let measure = match value {
+            "data" => BinMeasure::Data,
+            "transformed" => BinMeasure::Transformed,
+            _ => return Err(PyValueError::new_err("bin_measure must be data or transformed")),
+        };
+        Self::update(slf, |native| {
+            map_capability!(Histogram, native, plot => plot.bin_measure(measure))
+        })
+    }
+
+    fn get_histogram_bin_measure(&self) -> PyResult<&'static str> {
+        use core::stats::BinMeasure;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("bin measure requires a Histogram"));
+        };
+        Ok(match config.native.get_bin_measure() {
+            BinMeasure::Data => "data",
+            BinMeasure::Transformed => "transformed",
+        })
     }
 
     fn histogram_bin_closure(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {

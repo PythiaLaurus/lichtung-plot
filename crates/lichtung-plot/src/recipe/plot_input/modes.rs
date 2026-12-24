@@ -293,6 +293,7 @@ pub(super) const HISTOGRAM_BINS: &[Field] = &[
     numeric("lower", true),
     numeric("upper", true),
     numeric("height", true),
+    numeric("decade_widths", false),
     optional::<HistogramStat>("stat").example(Example::Literal(r#""count""#)),
 ];
 pub(super) const HISTOGRAM_KDE: &[Field] = &[numeric("x", true), numeric("density", true)];
