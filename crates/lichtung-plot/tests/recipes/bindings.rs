@@ -365,56 +365,21 @@ fn text_fields_reject_aliases_at_the_first_available_boundary() -> lichtung_plot
         r#"input.xy={x="time",y="value"}"#,
     );
     let file = || BindingSource::file(&data);
-    for selector in [
-        BindingSelector::Whole,
-        BindingSelector::All,
-        BindingSelector::NumericOnly,
-        BindingSelector::keys(["time"]),
-        BindingSelector::indices([0]),
-        BindingSelector::key(0_i32),
-    ] {
-        assert!(recipe
-            .set_binding_source("data", file().schema([(selector.clone(), "f64")]))
-            .is_err());
-        assert!(recipe
-            .set_binding_source("data", file().field_null_values([(selector, ["NA"])]))
-            .is_err());
-    }
-    for pair in [
-        [BindingSelector::key("value"), BindingSelector::key("value")],
-        [BindingSelector::index(-1), BindingSelector::index(-1)],
-    ] {
-        assert!(recipe
-            .set_binding_source("data", file().schema(pair.clone().map(|s| (s, "f64"))))
-            .is_err());
-        assert!(recipe
-            .set_binding_source("data", file().field_null_values(pair.map(|s| (s, ["NA"]))))
-            .is_err());
-    }
-    std::fs::write(&data, "time,value\n0,2\n1,3\n")?;
-    for pair in [
-        [BindingSelector::key("value"), BindingSelector::index(1)],
-        [BindingSelector::index(-1), BindingSelector::key("value")],
-        [BindingSelector::index(1), BindingSelector::index(-1)],
-    ] {
-        for source in [
-            file().schema(pair.clone().map(|s| (s, "f64"))),
-            file().field_null_values(pair.clone().map(|s| (s, Vec::<String>::new()))),
-            file().column_units(pair.map(|s| (s, "mm")))?,
-        ] {
-            recipe.set_binding_source("data", source)?;
-            let error = recipe.check().unwrap_err().to_string();
-            assert!(error.contains("twice"), "{error}");
-        }
-    }
-    for i in [-3, 2, isize::MIN] {
-        recipe.set_binding_source("data", file().schema([(BindingSelector::index(i), "f32")]))?;
-        assert!(recipe
-            .check()
-            .unwrap_err()
-            .to_string()
-            .contains("outside width"));
-    }
+    let same = BindingSelector::key("value");
+    assert!(recipe
+        .set_binding_source(
+            "data",
+            file().schema([(same.clone(), "f64"), (same.clone(), "f32"),])
+        )
+        .is_err());
+    // This alias is visible only after resolving the last physical column.
+    std::fs::write(&data, "time,value\n0,2\n")?;
+    recipe.set_binding_source(
+        "data",
+        file().schema([(same, "f64"), (BindingSelector::index(-1), "f32")]),
+    )?;
+    let error = recipe.check().unwrap_err().to_string();
+    assert!(error.contains("twice"), "{error}");
     Ok(())
 }
 

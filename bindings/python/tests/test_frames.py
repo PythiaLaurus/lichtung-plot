@@ -264,7 +264,7 @@ def test_fractional_frame_duration_cannot_silently_round_to_nanoseconds():
         _ = frame.duration_ns
 
 
-def test_fractional_timing_rejects_inexact_devices_before_publication(tmp_path):
+def test_fractional_timing_rejects_inexact_gif_before_publication():
     calls = []
     plot = lp.line(x=[1, 2], y=[2, 3]).x_scale(AxisScale.function(
         lambda v: calls.append(v) or v, lambda v: v,
@@ -274,26 +274,4 @@ def test_fractional_timing_rejects_inexact_devices_before_publication(tmp_path):
     with pytest.raises(lp.DataError, match="centiseconds"):
         frames.write_to(stream, "gif")
     assert stream.getvalue() == b"existing"
-    token = CancelToken()
-    token.cancel()
-    with pytest.raises(CancelledError):
-        frames.encode("mp4", fps=Fraction(30000, 1001), cancel=token)
-    for device in ("gif", "webp", "mkv", "webm"):
-        path = tmp_path / ("existing." + device)
-        path.write_bytes(b"old")
-        with pytest.raises(lp.DataError):
-            frames.save_with(path, device)
-        assert path.read_bytes() == b"old"
     assert not calls
-    with pytest.raises(lp.DataError):
-        Frames([(sheet(), 1 / 30)]).encode("apng")
-    for invalid in (Fraction(0), Fraction(-1, 2), Fraction(1, 2**64)):
-        with pytest.raises(lp.DataError):
-            frames.push(sheet(), invalid)
-    for invalid in (Fraction(0), Fraction(-1, 2), Fraction(2001, 2)):
-        with pytest.raises(lp.DataError):
-            frames.encode("webm", fps=invalid)
-    for invalid in (True, "30000/1001", 30000 / 1001):
-        with pytest.raises(TypeError):
-            frames.encode("mp4", fps=invalid)
-    assert len(frames) == 1

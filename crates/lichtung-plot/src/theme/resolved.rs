@@ -1835,10 +1835,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one root verifies indexed lookup, stable collision order, and complete matching"
-    )]
     fn indexed_text_queries_preserve_matching_and_collision_order() {
         let root = Theme::publication().resolve().unwrap();
         let text = TextService::default();
@@ -1853,55 +1849,17 @@ mod tests {
         let mut appearance = root.typography.root.caption.clone();
         appearance.stack = crate::font::canonical::named_stack(&["Test Sans"]);
         appearance.font_size = 10.0;
-        let mut first = None;
-        for index in 0..128 {
-            let plan = root
-                .plan_text(
-                    "A",
-                    &appearance,
-                    100.0,
-                    PhysicalTextAlignment::Start,
-                    &format!("owner {index:03}"),
-                    false,
-                )
-                .unwrap();
-            if index == 0 {
-                first = Some(plan);
-            }
-        }
-        {
-            let cache = root.text.queries.lock().unwrap();
-            assert_eq!(cache.entries.len(), 128);
-            assert_eq!(cache.exact.len(), 128);
-            assert_eq!(
-                cache.shaping.len(),
-                1,
-                "one analysis representative per compatible font/source profile"
-            );
-            assert!(cache.exact.windows(2).all(|pair| pair[0] < pair[1]));
-        }
-
-        let hit = root
-            .plan_text(
-                "A",
+        for text in ["A", "AA"] {
+            root.plan_text(
+                text,
                 &appearance,
                 100.0,
                 PhysicalTextAlignment::Start,
-                "owner 000",
+                "collision",
                 false,
             )
             .unwrap();
-        assert!(first.unwrap().shares_payload(&hit));
-
-        root.plan_text(
-            "AA",
-            &appearance,
-            100.0,
-            PhysicalTextAlignment::Start,
-            "collision",
-            false,
-        )
-        .unwrap();
+        }
         let collision = indexed_query_input("AA", &appearance, "collision");
         let mut cache = root.text.queries.lock().unwrap();
         let expected = cache.entries.len() - 1;

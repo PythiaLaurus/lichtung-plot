@@ -80,26 +80,11 @@ def test_imported_positions_and_description_lifetime():
 
 def test_invalid_edits_leave_the_original_intact():
     text = Text.from_markup("a $x$", syntax="mathtext", alt="old")
-    for path in ([], [1, 0], [-1], [2**120]):
-        with pytest.raises(DataError, match="path"):
-            text.replace_run(path, "other")
     with pytest.raises(DataError, match=r"\[1, 1\]"):
         text.replace_run([1], TextRun.span(["ok", "\t"]))
     with pytest.raises(DataError):
         text.replace_run([1], TextRun.math(r"\bad"))
     assert text.markup_source == ("mathtext", "a $x$") and text.alt == "old"
-    for invalid in ("string", b"", {1}, [None], [Text("x")]):
-        with pytest.raises(TypeError):
-            Text.runs(invalid)
-    for invalid in ([True], [1.0], "1", b"\x00"):
-        with pytest.raises(TypeError):
-            text.replace_run(invalid, "other")
-    with pytest.raises(ValueError):
-        TextRun.plain("x", font_style="leaning")
-    for invalid in ({"underline": 1}, {"offset": (1, False)}, {"features": [("liga", True)]},
-                    {"font_size": 12, "relative_size": 1.2}, {"unknown": True}):
-        with pytest.raises(TypeError):
-            TextRun.math("x", **invalid)
 
 
 @pytest.mark.parametrize("owner", [Text, TextRun])

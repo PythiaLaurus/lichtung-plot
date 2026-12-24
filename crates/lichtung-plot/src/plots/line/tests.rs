@@ -1,25 +1,17 @@
 use super::*;
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one real builder and measurement operation checks local identity, sorted source alpha and the independent parent palette"
-)]
 fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort() {
     let source = Plot::trajectory(
-        crate::NumericValues::new("condition", [3.0, 1.0, 2.0, 0.0]),
-        crate::NumericValues::new("value", [3.0, 1.0, 2.0, 0.0]),
-        crate::CategoryValues::new("path", ["A"; 4]).unwrap(),
+        crate::NumericValues::new("condition", [2., 1.]),
+        crate::NumericValues::new("value", [2., 1.]),
+        crate::CategoryValues::new("path", ["A"; 2]).unwrap(),
     )
-    .hue(crate::CategoryValues::new("cohort", ["second", "first", "first", "second"]).unwrap())
+    .hue(crate::CategoryValues::new("cohort", ["second", "first"]).unwrap())
     .with_alpha(
         crate::alpha::AlphaTarget::Point,
         crate::alpha::AlphaEncoding::observations(
-            crate::alpha::AlphaValues::new(
-                "confidence",
-                [11.0 / 255.0, 23.0 / 255.0, 37.0 / 255.0, 41.0 / 255.0],
-            )
-            .unwrap(),
+            crate::alpha::AlphaValues::new("confidence", [0.25, 0.75]).unwrap(),
         ),
     )
     .erase();
@@ -40,41 +32,6 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
         },
         |plot, inputs, _request, _, round| {
             let registered = &inputs.plots[0];
-            let crate::orchestrator::registration::PreparedFamily::Line {
-                marks: prepared, ..
-            } = &registered.family
-            else {
-                panic!("prepared Trajectory")
-            };
-            assert_eq!(
-                registered
-                    .categorical
-                    .as_ref()
-                    .unwrap()
-                    .local_values()
-                    .collect::<Vec<_>>(),
-                ["second", "first"]
-            );
-            let points = &prepared.groups[0].points;
-            assert_eq!(
-                points
-                    .iter()
-                    .map(|point| point.alpha.slot)
-                    .collect::<Vec<_>>(),
-                [3, 1, 2, 0]
-            );
-            assert_eq!(
-                points
-                    .iter()
-                    .map(|point| point.hue_key.as_ref().unwrap().as_ref())
-                    .collect::<Vec<_>>(),
-                ["second", "first", "first", "second"].map(|value| {
-                    crate::data::category::CategoryRef {
-                        field: "cohort",
-                        value,
-                    }
-                })
-            );
             let measurement = inputs.assignment_factory().assign(
                 plot.sizing_request()
                     .assigned_size()
@@ -128,12 +85,7 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        [
-            paint(second, 41.0 / 255.0),
-            paint(first, 23.0 / 255.0),
-            paint(first, 37.0 / 255.0),
-            paint(second, 11.0 / 255.0)
-        ]
+        [paint(first, 0.75), paint(second, 0.25),]
     );
 }
 

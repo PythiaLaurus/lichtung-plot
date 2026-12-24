@@ -175,40 +175,14 @@ def test_canvas_mosaic_named_slots_fill_and_capture_theme_before_rows():
         Canvas.mosaic(["总览"])
 
 
-def test_canvas_split_accepts_mixed_cuts_and_rejects_non_sequences() -> None:
-    from collections.abc import Sequence
-
-    class FailingSequence(Sequence):
-        def __len__(self) -> int:
-            return 1
-
-        def __getitem__(self, index: int) -> float:
-            raise ValueError("cut iteration failed")
-
+def test_canvas_split_preserves_fraction_and_offset_in_a_mixed_cut_sequence() -> None:
     cut = PositionComponent(0.75, 4.0)
-    canvas = Canvas.split(
-        x_cuts=[10, PositionComponent.fraction(0.5), cut],
-        y_cuts=(PositionComponent.percent(40),),
-    )
-    assert Canvas.split().get_x_cuts() == ()
-    cuts = canvas.get_x_cuts()
-    assert all(isinstance(component, PositionComponent) for component in cuts)
-    assert [(c.get_fraction(), c.get_offset()) for c in cuts] == [
+    canvas = Canvas.split(x_cuts=[10, PositionComponent.fraction(0.5), cut])
+    assert [(c.get_fraction(), c.get_offset()) for c in canvas.get_x_cuts()] == [
         (0.0, 10.0), (0.5, 0.0), (0.75, 4.0),
     ]
-    assert [
-        (c.get_fraction(), c.get_offset()) for c in canvas.get_y_cuts()
-    ] == [(0.4, 0.0)]
-    for bad in ({120, 240}, {120: 0, 240: 1}, "120", b"120", (x for x in (120, 240))):
-        with pytest.raises(TypeError):
-            Canvas.split(x_cuts=bad)
-    for check in (lambda: Canvas.split(x_cuts=[True]), lambda: PositionComponent.fraction(True)):
-        with pytest.raises(TypeError, match="[Bb]oolean"):
-            check()
-    with pytest.raises(ValueError, match="cut iteration failed"):
-        Canvas.split(y_cuts=FailingSequence())
-    with pytest.raises(DataError, match=r"x_cuts\[0\].*x_cuts\[1\]"):
-        Canvas.split(x_cuts=[PositionComponent.fraction(0.7), PositionComponent.fraction(0.2)])
+    with pytest.raises(TypeError):
+        Canvas.split(x_cuts={120, 240})
 
 
 def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tmp_path):

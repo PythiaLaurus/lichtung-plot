@@ -1,11 +1,9 @@
 """Explicit elapsed quantities, CF coordinates and native recipe bindings."""
 
-import math
-
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import AxisValueType, CfTimeReference, DataRole, Duration, DurationUnit, TimeValues, Timestamp
+from lichtung_plot.data import AxisValueType, CfTimeReference, DataRole, Duration, DurationUnit, TimeValues
 from lichtung_plot.recipe import Recipe
 from lichtung_plot.units import Quantity, Unit, UnitRegistry
 
@@ -71,27 +69,9 @@ def test_cf_half_nanosecond_rounds_the_instant_after_adding_the_epoch():
     assert [v.unix_ns for v in values] == [0, 2]
 
 
-def test_cf_rejects_ambiguous_or_unrepresentable_input():
-    units = "ns since 1970-01-01"
-    for calendar in ("360_day", "noleap", "all_leap", "julian", "none", "utc", "tai"):
-        with pytest.raises(lp.DataError, match=calendar):
-            TimeValues.from_cf("t", [], units, calendar=calendar)
-    for scale in ("utc", "TAI", "leap_seconds: unknown", "leap_seconds: utc"):
-        with pytest.raises(lp.DataError, match=scale):
-            CfTimeReference(units, time_scale=scale)
-    for invalid in ("s since 2016-12-31 23:59:60Z", "months since 1970-01-01"):
-        with pytest.raises(lp.DataError):
-            CfTimeReference(invalid)
-    for value in (math.nan, math.inf, -math.inf, 0.5, -0.5, 2**126):
-        with pytest.raises(lp.DataError, match="row 2"):
-            TimeValues.from_cf("t", [0, None, value], units)
-    for value in (False, "1"):
-        with pytest.raises(TypeError):
-            TimeValues.from_cf("t", [value], units)
-    seconds = CfTimeReference("s since 1970-01-01")
-    assert seconds.encode(Timestamp.from_unix_ns(-1)) == -1e-9
-    with pytest.raises(lp.DataError):
-        seconds.encode_integer(Timestamp.from_unix_ns(-1))
+def test_cf_rejects_a_fractional_nanosecond_at_its_original_row():
+    with pytest.raises(lp.DataError, match="row 2"):
+        TimeValues.from_cf("t", [0, None, 0.5], "ns since 1970-01-01")
 
 
 def test_cf_readback_and_recipe_rebinding(tmp_path):

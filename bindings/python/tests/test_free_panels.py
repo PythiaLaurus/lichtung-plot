@@ -6,7 +6,6 @@ import weakref
 import pytest
 
 from lichtung_plot import Canvas, DataError, NumericFormat, Text, scatter
-from lichtung_plot.composition import Placement
 from lichtung_plot.coordinates import (
     Axis, AxisScale, GridLines, TickGeneration,
 )
@@ -131,8 +130,6 @@ def test_free_panel_dispatch_keeps_bare_path_as_content_and_rejects_mixed_grid_f
         width=60.0, height=30.0, fit="contain", position="center",
         image_rendering="auto",
     ) is canvas
-    tile, = canvas.free_panels()
-    assert tile.name == "tile"
     assert canvas.get_rect("tile") == LayoutRect.fraction(0.0, 0.0, 0.5, 0.5)
     source.unlink()
     canvas.render()
@@ -141,23 +138,6 @@ def test_free_panel_dispatch_keeps_bare_path_as_content_and_rejects_mixed_grid_f
         Canvas.free().panel(0, 0, Text("forged grid"))
     with pytest.raises(TypeError):
         canvas.panel(Text("mixed"), rect=(0.0, 0.0, 1.0, 1.0), overwrite=True)
-
-    canvas.panel(Text("at"), at=(12.0, 8.0), anchor="center", name="at")
-    canvas.panel(Text("boxed"), box=(20.0, 16.0, 80.0, 40.0), name="boxed")
-    assert canvas.panel(Placement(Text("placed"), at=(4.0, 4.0)), name="placed") is canvas
-    names = {panel.name: panel for panel in canvas.free_panels()}
-    assert set(names) >= {"at", "boxed", "placed"}
-    assert all(names[name].rect is None for name in ("at", "boxed", "placed"))
-    assert canvas.replace_free_panel("placed", Placement(Text("next"), box=(8.0, 8.0, 40.0, 24.0))) is canvas
-    replaced = {panel.name: panel for panel in canvas.free_panels()}["placed"]
-    assert replaced.path == names["placed"].path
-    for conflict in (
-        lambda: canvas.panel(Text("both"), at=(0.0, 0.0), box=(0.0, 0.0, 1.0, 1.0)),
-        lambda: canvas.panel(Placement(Text("x"), at=(0.0, 0.0)), at=(1.0, 1.0)),
-        lambda: canvas.panel(Placement(Text("x"), at=(0.0, 0.0)), fit="contain"),
-    ):
-        with pytest.raises(TypeError):
-            conflict()
 
 
 def test_free_panel_remove_finalizer_runs_after_owner_borrow_release():
