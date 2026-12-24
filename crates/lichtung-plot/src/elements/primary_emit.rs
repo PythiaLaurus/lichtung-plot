@@ -820,8 +820,6 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 if let Ok(mut guard) = pick_arc.lock() {
                     guard.reset_panel_primary(
                         &ctx.panel_path,
-                        ctx.projection.clone(),
-                        ctx.root_size.1,
                         source.layer_draw_order_spec().to_vec(),
                     );
                 }

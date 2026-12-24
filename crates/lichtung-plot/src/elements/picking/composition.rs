@@ -1,5 +1,5 @@
 //! Merge source-local owner namespaces only after each winning capture.
-use super::{PanelProjectionRecord, PickCollector, PickFrame, PickOwner, PickScene};
+use super::{PickCollector, PickFrame, PickOwner, PickScene};
 use crate::layout::fit::reserve_growth;
 use crate::{Error, Output, Result};
 
@@ -82,22 +82,6 @@ impl CompositionPicks {
 
     pub(crate) fn finish(mut self, output: Output) -> Result<PickFrame> {
         let plan = output.scene().composition().expect("completed composition");
-        if let Some(registry) = plan.base_drawn_registry() {
-            for panel in registry.panels() {
-                crate::operation::check()?;
-                self.base
-                    .panels
-                    .entry(panel.panel.clone())
-                    .or_default()
-                    .projection
-                    .get_or_insert_with(|| PanelProjectionRecord {
-                        panel: panel.panel.clone(),
-                        projection: panel.projection.0.clone(),
-                        root_height: panel.root_size.1,
-                        metadata: panel.metadata.clone(),
-                    });
-            }
-        }
         let scene = PickScene::compose(plan, self.base.scene.take(), &mut self.placements)?;
         self.base.set_scene(scene);
         self.base.finish(output)

@@ -12,11 +12,11 @@ use crate::{
     coordinates::{AxisRef, DataPosition, Inverse2D},
     data::{InstanceId, SourceRows},
     elements::{
-        picking_scene::PickScene, ElementRef, ElementRole, ElementSide, GeometryKind, LayerSlot,
-        MemberKey,
+        drawn::CapturedPanelProjection, picking_scene::PickScene, ElementRef, ElementRole,
+        ElementSide, GeometryKind, LayerSlot, MemberKey,
     },
     guides::GuideHit,
-    layout::{PanelPath, Projection, Rect},
+    layout::{PanelPath, Rect},
     Error, Output, Result,
 };
 
@@ -445,15 +445,6 @@ pub enum PickAxisKind {
     Categorical,
 }
 
-/// Captured projection for one panel in a [`PickFrame`].
-#[derive(Debug, Clone)]
-pub(crate) struct PanelProjectionRecord {
-    pub(crate) panel: PanelPath,
-    pub(crate) projection: Projection,
-    pub(crate) root_height: f64,
-    pub(crate) metadata: Arc<crate::elements::projection::PanelProjectionMetadata>,
-}
-
 /// Per-render collector stored inside `OperationContext` only during `render_for_picking()`.
 ///
 /// Allocates monotonic `u32` owner IDs across layout-fit trials so every ID referenced inside
@@ -471,7 +462,6 @@ pub(crate) struct PickCollector {
 /// One panel's latest-trial pick owner IDs (reset cleanly on each fit round).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct PanelPickBucket {
-    pub(crate) projection: Option<PanelProjectionRecord>,
     pub(crate) primary_owners: Vec<u32>,
     pub(crate) authored_owners: Vec<u32>,
     pub(crate) layer_order: Vec<LayerSlot>,
@@ -567,41 +557,12 @@ impl PickCollector {
         self.frame_id.clone().unwrap_or_else(FrameId::new)
     }
 
-    pub(crate) fn ensure_panel_projection(
-        &mut self,
-        panel: &PanelPath,
-        projection: Projection,
-        root_height: f64,
-        layer_order: Vec<LayerSlot>,
-    ) {
-        let bucket = self.panels.entry(panel.clone()).or_default();
-        bucket.projection = Some(PanelProjectionRecord {
-            panel: panel.clone(),
-            projection,
-            root_height,
-            metadata: crate::elements::projection::PanelProjectionMetadata::empty(),
-        });
-        bucket.layer_order = layer_order;
+    pub(crate) fn set_panel_order(&mut self, panel: &PanelPath, layer_order: Vec<LayerSlot>) {
+        self.panels.entry(panel.clone()).or_default().layer_order = layer_order;
     }
 
-    pub(crate) fn reset_panel_primary(
-        &mut self,
-        panel: &PanelPath,
-        projection: Projection,
-        root_height: f64,
-        layer_order: Vec<LayerSlot>,
-    ) {
+    pub(crate) fn reset_panel_primary(&mut self, panel: &PanelPath, layer_order: Vec<LayerSlot>) {
         let bucket = self.panels.entry(panel.clone()).or_default();
-        let metadata = bucket.projection.take().map_or_else(
-            crate::elements::projection::PanelProjectionMetadata::empty,
-            |prev| prev.metadata,
-        );
-        bucket.projection = Some(PanelProjectionRecord {
-            panel: panel.clone(),
-            projection,
-            root_height,
-            metadata,
-        });
         bucket.primary_owners.clear();
         bucket.layer_order = layer_order;
     }
@@ -688,37 +649,10 @@ impl PickCollector {
         clippy::too_many_lines,
         reason = "reconciles winning paint order with logical layer order and retains unrendered declarations"
     )]
-    pub(crate) fn finish(mut self, output: Output) -> Result<PickFrame> {
+    pub(crate) fn finish(self, output: Output) -> Result<PickFrame> {
         let frame_id = self.frame_id();
         let scene = self.scene.unwrap_or_default();
         let extents = scene.owner_extents()?;
-        {
-            if let Some(registry) = output.scene().drawn_registry() {
-                for captured in registry.panels() {
-                    // Native Marginal strips paint under a composite owner.
-                    // Their actual winning projections are retained per region.
-                    if matches!(
-                        captured.panel.steps().last(),
-                        Some(crate::layout::PanelStep::Marginal(_))
-                    ) {
-                        let bucket = self.panels.entry(captured.panel.clone()).or_default();
-                        bucket.projection = Some(PanelProjectionRecord {
-                            panel: captured.panel.clone(),
-                            projection: captured.projection.0.clone(),
-                            root_height: captured.root_size.1,
-                            metadata: Arc::clone(&captured.metadata),
-                        });
-                    } else if let Some(projection) = self
-                        .panels
-                        .get_mut(&captured.panel)
-                        .and_then(|bucket| bucket.projection.as_mut())
-                    {
-                        projection.metadata = Arc::clone(&captured.metadata);
-                    }
-                }
-            }
-        }
-        let mut projections = Vec::new();
         let mut panel_keys: Vec<_> = self.panels.into_iter().collect();
         panel_keys.sort_by(|a, b| format!("{:?}", a.0).cmp(&format!("{:?}", b.0)));
 
@@ -728,9 +662,6 @@ impl PickCollector {
         let mut ordered_ids: Vec<u32> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (_panel, bucket) in panel_keys {
-            if let Some(proj) = bucket.projection {
-                projections.push(proj);
-            }
             if bucket.layer_order.is_empty() {
                 for id in bucket
                     .primary_owners
@@ -849,7 +780,6 @@ impl PickCollector {
             elements,
             owners,
             scene,
-            projections,
         })
     }
 }
@@ -862,7 +792,6 @@ pub struct PickFrame {
     elements: Vec<PickedElement>,
     owners: HashMap<u32, PickOwner<usize>>,
     scene: PickScene,
-    projections: Vec<PanelProjectionRecord>,
 }
 
 impl PickFrame {
@@ -925,11 +854,18 @@ impl PickFrame {
         Ok(hits)
     }
 
-    fn resolve_projection(&self, panel: Option<&PanelPath>) -> Result<&PanelProjectionRecord> {
+    fn resolve_projection(&self, panel: Option<&PanelPath>) -> Result<&CapturedPanelProjection> {
+        // Fitting can try several root heights. Use the projection and height
+        // captured together on the winning output, including insets and regions.
+        let projections = self
+            .output
+            .scene()
+            .drawn_registry()
+            .map_or(&[][..], |r| r.panels());
         let Some(target) = panel else {
-            return if self.projections.len() == 1 {
-                Ok(&self.projections[0])
-            } else if self.projections.is_empty() {
+            return if projections.len() == 1 {
+                Ok(&projections[0])
+            } else if projections.is_empty() {
                 Err(Error::Data("this frame has no projected data panel".into()))
             } else {
                 Err(Error::Data(
@@ -937,11 +873,11 @@ impl PickFrame {
                 ))
             };
         };
-        if let Some(record) = self.projections.iter().find(|p| &p.panel == target) {
+        if let Some(record) = projections.iter().find(|p| &p.panel == target) {
             return Ok(record);
         }
         let resolved = self.output.layout_report()?.canonical_panel(target)?;
-        self.projections
+        projections
             .iter()
             .find(|p| p.panel == resolved)
             .ok_or_else(|| {
@@ -986,7 +922,7 @@ impl PickFrame {
     }
 
     fn unproject_side_coord(
-        rec: &PanelProjectionRecord,
+        rec: &CapturedPanelProjection,
         side: usize,
         display: f64,
     ) -> Result<Option<crate::coordinates::DataCoordinate>> {
@@ -1082,7 +1018,7 @@ impl PickFrame {
         Ok(rec
             .projection
             .project_checked(dx, dy)
-            .map(|(px, py_up)| (px + x, (rec.root_height - py_up) + y)))
+            .map(|(px, py_up)| (px + x, (rec.root_size.1 - py_up) + y)))
     }
 
     /// Invert a top-down CSS pixel position back to typed scientific data space
@@ -1120,7 +1056,7 @@ impl PickFrame {
         let (x, y) = self.base_origin();
         let raw = rec
             .projection
-            .unproject_2d(css.0 - x, rec.root_height - (css.1 - y))?;
+            .unproject_2d(css.0 - x, rec.root_size.1 - (css.1 - y))?;
         let convert = |xy: [f64; 2]| -> Result<Option<DataPosition>> {
             let Some(cx) = Self::unproject_side_coord(rec, 0, xy[0])? else {
                 return Ok(None);
