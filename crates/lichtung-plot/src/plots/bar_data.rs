@@ -87,7 +87,7 @@ pub(crate) fn intrinsic_body_minimum(
             "bar intrinsic has no prepared category or segment".into(),
         ));
     }
-    let slots = geometry::slot_geometries(chart, registered, prepared, horizontal)?;
+    let slots = geometry::slot_geometries(chart, registered, prepared, horizontal, None)?;
     let body = theme
         .marks
         .get_fills()

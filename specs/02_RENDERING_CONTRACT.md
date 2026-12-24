@@ -147,7 +147,10 @@ Each occupied subslot has equal width in that space. A supplied body width
 and its padding must fit; report the offending key, width, gap and span if
 they do not. An automatic width uses the subslot less the declared padding.
 When both widths and gaps are physical quantities, place the group in source
-space before converting edges on nonlinear axes. Full recipes preserve the
+space before converting edges on nonlinear axes. When a source difference is
+combined with pixel or slot spacing, center the complete group on the displayed
+category position. Apply each difference at its actual edge; fixed screen dodge
+moves the anchor before a source width is projected. Full recipes preserve the
 declaration; style application keeps the receiver's placement.
 
 Without a fixed span, a complete group with explicit widths and gaps uses the

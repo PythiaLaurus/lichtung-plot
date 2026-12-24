@@ -269,6 +269,7 @@ impl NativePositions {
                 Some(slots),
                 converter,
                 frame,
+                None,
             )?;
             for (bar, geom) in prepared.bars.iter().zip(&geoms) {
                 let Some(&center) = slots.centers.get(bar.category_index) else {

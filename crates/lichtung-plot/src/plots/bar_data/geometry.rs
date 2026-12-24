@@ -1,6 +1,7 @@
 //! Shared bar entity preparation consumed by marks, errors, points, labels,
 //! significance, picking and publication.
 
+mod mixed;
 mod placement;
 
 use crate::builder::PlotDescription;
@@ -386,6 +387,7 @@ impl Packing {
 }
 
 struct Axis<'a> {
+    panel: Option<(&'a Projection, bool)>,
     mapping: Option<CategoryMapping<'a>>,
     keys: &'a [RawKey],
     group_span: f64,
@@ -396,6 +398,35 @@ struct Axis<'a> {
 }
 
 impl Axis<'_> {
+    fn pitch(&self, bar: &bar_data::PreparedBar) -> Option<f64> {
+        let (projection, horizontal) = self.panel?;
+        let local = projection.for_mark_slot(bar.category_index);
+        Some(px_per_slot(
+            &local,
+            bar.category_index as f64 + 0.5,
+            bar.start,
+            horizontal,
+        ))
+    }
+
+    fn locate(
+        &self,
+        mut slot: Subslot,
+        bar: &bar_data::PreparedBar,
+        label: &str,
+    ) -> Result<Subslot> {
+        // A physical width must start from the actual dodged data position.
+        if slot.anchor.pixels != 0.
+            && (matches!(bar.width, Some(ResolvedWidth::Data(_)))
+                || matches!(bar.gap, Some(ResolvedGap::Data(_))))
+        {
+            if let Some(pitch) = self.pitch(bar) {
+                slot.anchor = SlotAffine::fixed(slot.anchor.evaluate(pitch, "dodge", label)?);
+            }
+        }
+        Ok(slot)
+    }
+
     fn native(&self, label: &str) -> Result<&CategoryMapping<'_>> {
         self.mapping.as_ref().ok_or_else(|| error(format!(
             "bar data or duration span for {label} requires native_scale on a measured or temporal position axis"
@@ -576,6 +607,7 @@ pub(crate) fn slot_geometries(
     registered: &PlotRegistration<'_>,
     prepared: &PreparedBars,
     horizontal: bool,
+    panel: Option<&Projection>,
 ) -> Result<Vec<SlotBarGeometry>> {
     let category_side = usize::from(horizontal);
     let groups = registered
@@ -603,6 +635,7 @@ pub(crate) fn slot_geometries(
         native_positions,
         converter,
         temporal,
+        panel.map(|p| (p, horizontal)),
     )
 }
 
@@ -620,9 +653,11 @@ pub(crate) fn resolve_slot_geometries(
     native_positions: Option<&crate::plots::shared_x::positions::SlotMap>,
     converter: Option<crate::units::Converter>,
     temporal: Option<&crate::coordinates::time::PreparedTemporalAxis>,
+    panel: Option<(&Projection, bool)>,
 ) -> Result<Vec<SlotBarGeometry>> {
     let placement = chart.bar_placement()?;
     let axis = Axis {
+        panel,
         placement,
         spacing: chart.bar_spacing_ref(),
         align: chart.bar_align_spec(),
@@ -745,6 +780,7 @@ impl Axis<'_> {
                     series(index)
                 };
                 let slot = packing.place(self, bar, ordinal, count, &label)?;
+                let slot = self.locate(slot, bar, &label)?;
                 let gap = if matches!(packing, Packing::Data { .. }) {
                     None
                 } else {
@@ -775,7 +811,9 @@ impl Axis<'_> {
                     fit_limit: limit,
                 });
             }
-            if matches!(packing, Packing::Projected) {
+            if matches!(packing, Packing::Projected)
+                && !self.pack_mixed(prepared, &group, &mut geometries)?
+            {
                 center_packed(&group, &mut geometries, category);
             }
         }
@@ -845,7 +883,7 @@ pub(crate) fn prepare_entities(
         .groups(usize::from(horizontal))
         .ok_or_else(|| error("bar category groups are missing from the prepared axes"))?;
     let categories = &groups.raw;
-    let slot_geometries = slot_geometries(chart, registered, prepared, horizontal)?;
+    let slot_geometries = slot_geometries(chart, registered, prepared, horizontal, Some(panel))?;
     let mut entities = Vec::with_capacity(prepared.bars.len());
     for (bar, slots) in prepared.bars.iter().zip(&slot_geometries) {
         let token = &categories[bar.category_index];
