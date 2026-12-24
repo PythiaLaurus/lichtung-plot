@@ -657,6 +657,7 @@ impl PlotDescription {
                 axis_ok(x) && axis_ok(y)
             }
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
+            PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Interaction {
                 condition,
                 estimate,

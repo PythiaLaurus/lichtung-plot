@@ -222,6 +222,9 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Density, "curve") => {
+            simple!(DensityCurve, x: Numeric => numeric, density: Numeric => numeric)
+        }
         (PlotKind::Ecdf, "samples") => {
             let mut group = group!()?;
             let values = group.required("values", Numeric)?;
@@ -1152,6 +1155,9 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 put!("samples", "weights", weights, numeric);
             }
             Ok(group_record("samples", fields))
+        }
+        PlotInput::DensityCurve { x, density } => {
+            group!("curve", x: x => numeric, density: density => numeric)
         }
         PlotInput::Qq { values } => {
             group!("samples",values:values=>numeric)

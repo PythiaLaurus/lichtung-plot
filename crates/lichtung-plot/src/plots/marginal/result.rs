@@ -64,12 +64,13 @@ fn region_results(
                 cumulative: None,
                 measure: units.measure.as_ref(),
                 name,
+                density_name: "density",
                 grid,
                 densities: density,
                 bandwidth: Some(group.distribution(side).1),
-                kernel: chart.density_kernel_spec().clone(),
+                kernel: Some(chart.density_kernel_spec().clone()),
                 weight_sum: None,
-                denominator: group.density_slots.len(),
+                denominator: Some(group.density_slots.len()),
                 display: Some(DensityDisplay {
                     values: &display,
                     divisor: Some(divisor),
@@ -80,7 +81,7 @@ fn region_results(
             chart,
             owner,
             &group.identity,
-            &members,
+            crate::plots::density::result::DensityMembers::Group(&members),
         )?;
         crate::data::source::reserve_source(&mut results, 1)?;
         results.push(result);

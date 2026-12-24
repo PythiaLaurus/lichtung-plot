@@ -1467,6 +1467,7 @@ impl SharedPayload {
         self.distribution_normalization
             .clone_from(&src.distribution_normalization);
         self.density_domain = src.density_domain;
+        self.density_sample_options = src.density_sample_options;
         self.ecdf_tail = src.ecdf_tail;
         self.ecdf_complementary = src.ecdf_complementary;
         self.ecdf_stat = src.ecdf_stat;
@@ -1746,6 +1747,41 @@ impl PlotInset {
     }
 }
 
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub(crate) struct SampleDensityOptions: u16 {
+        const KERNEL = 1 << 0;
+        const BANDWIDTH = 1 << 1;
+        const ADJUST = 1 << 2;
+        const SUPPORT = 1 << 3;
+        const BOUNDARY = 1 << 4;
+        const SUPPORT_NORM = 1 << 5;
+        const CUMULATIVE = 1 << 6;
+        const GRID_SCOPE = 1 << 7;
+        const NORMALIZATION = 1 << 8;
+    }
+}
+
+impl SampleDensityOptions {
+    pub(crate) fn names(self) -> String {
+        [
+            (Self::KERNEL, "kernel"),
+            (Self::BANDWIDTH, "bandwidth"),
+            (Self::ADJUST, "adjust"),
+            (Self::SUPPORT, "support"),
+            (Self::BOUNDARY, "boundary"),
+            (Self::SUPPORT_NORM, "support_norm"),
+            (Self::CUMULATIVE, "cumulative"),
+            (Self::GRID_SCOPE, "grid_scope"),
+            (Self::NORMALIZATION, "normalization"),
+        ]
+        .into_iter()
+        .filter_map(|(flag, name)| self.contains(flag).then_some(name))
+        .collect::<Vec<_>>()
+        .join(", ")
+    }
+}
+
 #[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -1805,6 +1841,7 @@ pub(crate) struct SharedPayload {
     pub(crate) density_grid_scope: crate::stats::DistributionScope,
     pub(crate) distribution_normalization: crate::stats::DistributionNormalization,
     pub(crate) density_domain: crate::stats::DensityDomain,
+    pub(crate) density_sample_options: SampleDensityOptions,
     pub(crate) ecdf_tail: Option<crate::spec::EcdfTail>,
     pub(crate) ecdf_complementary: Option<bool>,
     pub(crate) ecdf_stat: crate::spec::EcdfStat,
@@ -2263,6 +2300,7 @@ impl PlotDescription {
                 histogram_bin_scope: crate::stats::DistributionScope::Panel,
                 distribution_normalization: crate::stats::DistributionNormalization::WithinGroup,
                 density_domain: crate::stats::DensityDomain::default(),
+                density_sample_options: SampleDensityOptions::empty(),
                 ecdf_tail: None,
                 ecdf_complementary: None,
                 ecdf_stat: crate::spec::EcdfStat::Proportion,

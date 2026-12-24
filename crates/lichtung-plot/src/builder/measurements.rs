@@ -138,6 +138,7 @@ impl PlotInput {
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
+            | P::DensityCurve { x: values, .. }
             | P::Ecdf { values, .. }
             | P::PointInterval {
                 estimate: values, ..
@@ -169,7 +170,10 @@ impl PlotDescription {
     fn distribution_height_side(&self) -> Option<usize> {
         matches!(
             self.input_ref(),
-            PlotInput::Histogram { .. } | PlotInput::Density { .. } | PlotInput::Ecdf { .. }
+            PlotInput::Histogram { .. }
+                | PlotInput::Density { .. }
+                | PlotInput::DensityCurve { .. }
+                | PlotInput::Ecdf { .. }
         )
         .then(|| self.payload.axis_order.pair([0, 1])[1])
     }
@@ -231,10 +235,10 @@ impl PlotDescription {
             .or_else(|| self.measurement(side)?.get_unit())
             .or_else(|| {
                 if self.distribution_height_side() == Some(side) {
-                    self.histogram_geometry_input()?
-                        .get_bins()
-                        .bin_height()
-                        .get_unit()
+                    self.histogram_geometry_input()
+                        .map(|g| g.get_bins().bin_height())
+                        .or_else(|| self.supplied_density_curve().map(|(_, density)| density))
+                        .and_then(NumericValues::get_unit)
                 } else {
                     None
                 }
@@ -346,6 +350,7 @@ impl PlotDescription {
         let column = if self.distribution_height_side() == Some(side) {
             self.histogram_geometry_input()
                 .map(|g| g.get_bins().bin_height())
+                .or_else(|| self.supplied_density_curve().map(|(_, density)| density))
         } else {
             self.measurement(side)
         };

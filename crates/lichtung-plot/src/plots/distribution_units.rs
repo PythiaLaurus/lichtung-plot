@@ -198,6 +198,7 @@ pub(crate) struct Measure {
     pub position: Converter,
     pub bandwidth: Converter,
     pub height: Converter,
+    source_height: Option<Converter>,
     pub density: bool,
     jacobian: bool,
 }
@@ -229,6 +230,7 @@ impl Measure {
         } else if logical == 0 {
             if let Some(declared) = chart.source_unit(y) {
                 if chart.histogram_geometry_input().is_none()
+                    && !chart.is_supplied_density()
                     && !declared.same_representation(&height_unit(
                         stat,
                         decade.as_ref().unwrap_or(position.source()),
@@ -246,6 +248,14 @@ impl Measure {
         } else {
             None
         };
+        let supplied_height = if logical == 0 && chart.is_supplied_density() {
+            chart
+                .supplied_density_curve()
+                .and_then(|(_, density)| density.get_unit())
+                .or_else(|| chart.source_unit(y))
+        } else {
+            None
+        };
         Self::for_measure(
             position,
             chart.axis_equivalency([x, y][logical]),
@@ -253,6 +263,7 @@ impl Measure {
             target,
             mass.as_ref(),
             decade.as_ref(),
+            supplied_height,
         )
         .map(Box::new)
         .map(Some)
@@ -265,7 +276,7 @@ impl Measure {
         target: Option<&Unit>,
         mass: Option<&Unit>,
     ) -> Result<Self> {
-        Self::for_measure(position, relation, stat, target, mass, None)
+        Self::for_measure(position, relation, stat, target, mass, None, None)
     }
 
     // A fixed integration coordinate (e.g. log10) is independent of the
@@ -277,6 +288,7 @@ impl Measure {
         target: Option<&Unit>,
         mass: Option<&Unit>,
         fixed: Option<&Unit>,
+        supplied_height: Option<&Unit>,
     ) -> Result<Self> {
         let source_width = position.source().difference()?;
         let width = position.target().difference()?;
@@ -290,27 +302,44 @@ impl Measure {
         let author_height = height_unit(stat, fixed.unwrap_or(position.source()), mass)?;
         let natural = height_unit(stat, fixed.unwrap_or(position.target()), mass)?;
         let target = target.unwrap_or(&natural);
+        if let Some(declared) = supplied_height {
+            declared.converter_to(&author_height)?;
+        }
         // Ordinary inverse units already include the exact affine factor.
         // Physical equivalencies instead change the measure itself first.
         let jacobian = density
             && (!position.is_affine() || !position.source().is_compatible(position.target()));
-        let height = if jacobian { &natural } else { &author_height }.converter_to(target)?;
+        let (source_height, height) = if jacobian {
+            let source = supplied_height
+                .filter(|unit| !unit.same_representation(&author_height))
+                .map(|unit| unit.converter_to(&author_height))
+                .transpose()?;
+            (source, natural.converter_to(target)?)
+        } else {
+            let input = supplied_height.unwrap_or(&author_height);
+            (None, input.converter_to(target)?)
+        };
         Ok(Self {
             position,
             bandwidth,
             height,
+            source_height,
             density,
             jacobian,
         })
     }
 
     pub fn ordinate(&self, x: f64, value: f64) -> Result<f64> {
-        let natural = if self.jacobian {
-            self.position.convert_density(x, value)?
+        if self.jacobian {
+            self.position.convert_density_between(
+                x,
+                value,
+                self.source_height.as_ref(),
+                &self.height,
+            )
         } else {
-            value
-        };
-        self.height.convert(natural)
+            self.height.convert(value)
+        }
     }
 
     pub(super) fn convert_bin_height_ratio(

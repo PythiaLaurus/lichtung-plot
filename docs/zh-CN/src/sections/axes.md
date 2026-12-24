@@ -291,6 +291,12 @@ fn main() -> lichtung_plot::Result<()> {
 用 `.grid_scope(DistributionScope::Panel)` 让每个面板内的组共用坐标。
 两种排布都保留原始统计字段和分母。
 
+已有密度曲线使用 `Plot::density_curve(x, density)`（适配器中为
+`Density::curve` / `Density::curve_from_data`）。每组须提供至少两个有限且
+严格递增的 `x` 坐标和有限非负密度。供值曲线直接复用单位换算、非线性
+Jacobian、显示窗口、同网格堆叠与填满比例以及完整/样式配方，不会重新估计
+核密度，并在结果中对核、带宽和分母返回 `None`。
+
 箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。递减变换会
 交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、`density` 和
 `bandwidth` 列读出单位；归一化宽度和散点横向位置无量纲。给定箱、核密度曲线

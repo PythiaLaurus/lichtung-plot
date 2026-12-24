@@ -374,6 +374,42 @@ impl Converter {
         self.convert_density_ratio(at, &ratio)
     }
 
+    /// Convert a nonnegative density in `source_height` through this position's
+    /// Jacobian and into `target_height` in a single certified rounding step.
+    pub(crate) fn convert_density_between(
+        &self,
+        at: f64,
+        density: f64,
+        source_height: Option<&Self>,
+        target_height: &Self,
+    ) -> Result<f64> {
+        if !density.is_finite() || density < 0. {
+            return Err(error(
+                "uncertainty or density must be finite and nonnegative",
+            ));
+        }
+        let ratio = Q::from_float(density).expect("finite density");
+        let mut combined_scale = target_height.0.scale.clone();
+        if let Some(source) = source_height {
+            combined_scale.multiply(&source.0.scale, One::one())?;
+        }
+        calculus::propagate_ratio(&ratio, false, |bits| {
+            use num_traits::Signed;
+            let slope = self.local_slope(at, bits)?;
+            let abs_slope = if slope.1.is_negative() {
+                (-slope.1, -slope.0)
+            } else {
+                slope
+            };
+            if !abs_slope.0.is_positive() {
+                return Err(error("singular physical derivative"));
+            }
+            let inv_slope = calculus::inverse(abs_slope);
+            let scale = combined_scale.bounds(bits)?;
+            Ok((inv_slope.0 * scale.0, inv_slope.1 * scale.1))
+        })
+    }
+
     /// Preserve the mass in a finite bin from an exact rational density.
     /// The two boundaries must remain distinct in the destination.
     pub(crate) fn convert_bin_density_ratio(&self, range: (f64, f64), density: &Q) -> Result<f64> {

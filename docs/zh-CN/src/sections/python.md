@@ -305,6 +305,11 @@ output = profiles.render()
 用 `.position("stack")` 查看各组高度之和，或用 `.position(None)` 恢复重叠。
 总和为零处的份额曲线断开。`.stat_result(group="A")` 保留 A 组自己的密度值。
 
+对于已计算好的密度曲线，使用 `lp.density_curve(x=..., density=...)`，支持
+`hue`、`group`、`position`、分面与物理单位。每组按原顺序保留所供 `(x, density)`
+节点且不重新估计，`stat_result()` 返回 `kernel is None`、`bandwidth is None`、
+`denominator is None` 及逐节点原始成员。
+
 按站点和时段分面、用颜色区分实验臂时，`.grid_scope(by=["site"])` 让同站各
 实验臂、各时段共用评估点。`.normalization(by=["site", "arm"])` 以同站同臂
 所有时段的总质量为分母。用 `.get_grid_scope()` 和 `.get_normalization()` 读回

@@ -77,14 +77,92 @@ pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Resul
     if units.equivalency.is_some() && target.is_none() {
         return Err(invalid("equivalency requires a fixed target_unit"));
     }
-    if let (Some(from), Some(to)) = (&units.source, target) {
-        if let Some(relation) = units.equivalency {
-            from.converter_to_with(to, relation)?;
-        } else {
-            from.converter_to(to)?;
+    spec.units = Some(Box::new(units));
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AxisUnitContext {
+    pub kind: crate::plots::PlotKind,
+    pub axis_order: crate::builder::AxisOrder,
+    pub fills: bool,
+    pub density_cumulative: bool,
+}
+
+pub(super) fn validate_axes(axes: &[AuthoredAxisSpec; 2], context: AxisUnitContext) -> Result<()> {
+    use crate::plots::PlotKind;
+    use crate::units::{Unit, UnitTarget};
+
+    let height_side = matches!(
+        context.kind,
+        PlotKind::Histogram | PlotKind::Density | PlotKind::Ecdf
+    )
+    .then(|| context.axis_order.pair([0, 1])[1]);
+    for (side, (axis, key)) in axes.iter().zip(["x", "y"]).enumerate() {
+        let Some(units) = axis.units.as_deref() else {
+            continue;
+        };
+        let target = units.target.as_ref().and_then(UnitTarget::fixed_unit);
+        let check = |from: &Unit, to: &Unit| -> Result<()> {
+            if let Some(relation) = units.equivalency {
+                from.converter_to_with(to, relation)?;
+            } else {
+                from.converter_to(to)?;
+            }
+            Ok(())
+        };
+        if height_side != Some(side) {
+            if let (Some(from), Some(to)) = (&units.source, target) {
+                check(from, to).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+            }
+            continue;
+        }
+        let pos_units = axes[1 - side].units.as_deref();
+        if context.kind == PlotKind::Density {
+            if let Some(y_src) = &units.source {
+                if context.density_cumulative {
+                    y_src
+                        .converter_to(&Unit::parse("1")?)
+                        .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                } else if let Some(x_src) = pos_units.and_then(|u| u.source.as_ref()) {
+                    let expected = x_src
+                        .difference()
+                        .and_then(|d| d.pow(-1))
+                        .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                    y_src
+                        .converter_to(&expected)
+                        .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                }
+            }
+            if let Some(to) = target {
+                let displayed = if context.fills || context.density_cumulative {
+                    Some(Unit::parse("1")?)
+                } else {
+                    pos_units
+                        .and_then(|u| {
+                            u.target
+                                .as_ref()
+                                .and_then(UnitTarget::fixed_unit)
+                                .or(u.source.as_ref())
+                        })
+                        .map(|u| u.difference().and_then(|d| d.pow(-1)))
+                        .transpose()
+                        .map_err(|e| e.with_prefix(&format!("axes.{key}")))?
+                };
+                if let Some(from) = displayed.as_ref().or(units.source.as_ref()) {
+                    check(from, to).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                }
+            }
+        } else if context.fills {
+            if let Some(to) = target {
+                check(&Unit::parse("1")?, to).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+            }
+        } else if pos_units.is_none_or(|u| u.equivalency.is_none()) {
+            if let (Some(from), Some(to)) = (&units.source, target) {
+                check(from, to).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+            }
         }
     }
-    spec.units = Some(Box::new(units));
     Ok(())
 }
 

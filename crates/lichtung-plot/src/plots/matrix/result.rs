@@ -72,12 +72,13 @@ fn diagonal_results(
                 cumulative: None,
                 measure: density.units.measure.as_ref(),
                 name: variable.values.name(),
+                density_name: "density",
                 grid: &density.positions,
                 densities: &curve.values,
                 bandwidth: Some(group.bandwidths[sample_column].expect("active Matrix diagonal")),
-                kernel: chart.density_kernel_spec().clone(),
+                kernel: Some(chart.density_kernel_spec().clone()),
                 weight_sum: None,
-                denominator: group.alphas.len(),
+                denominator: Some(group.alphas.len()),
                 display: Some(DensityDisplay {
                     values: &display,
                     divisor: None,
@@ -88,7 +89,7 @@ fn diagonal_results(
             chart,
             owner,
             &group.identity,
-            &members,
+            crate::plots::density::result::DensityMembers::Group(&members),
         )
     }))
 }

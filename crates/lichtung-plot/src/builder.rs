@@ -618,6 +618,12 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a density plot from precomputed `(x, density)` coordinates.
+    #[must_use]
+    pub fn density_curve(x: NumericValues, density: NumericValues) -> Plot<crate::kind::Density> {
+        Self::new(PlotInput::DensityCurve { x, density })
+    }
+
     /// Construct a one-dimensional empirical cumulative distribution plot.
     #[must_use]
     pub fn ecdf(values: NumericValues) -> Plot<crate::kind::Ecdf> {

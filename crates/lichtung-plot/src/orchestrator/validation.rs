@@ -683,6 +683,19 @@ impl PlotDescription {
         Ok(())
     }
 
+    pub(crate) fn validate_supplied_density_options(&self) -> Result<(), Error> {
+        if self.is_supplied_density() && !self.payload.density_sample_options.is_empty() {
+            return Err(Error::Data(
+                format!(
+                    "density_curve: supplied density curves do not accept sample option(s): {}",
+                    self.payload.density_sample_options.names()
+                )
+                .into(),
+            ));
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive pre-backend validator covers every typed chart channel"
@@ -727,6 +740,7 @@ impl PlotDescription {
             self.validate_bin_placement()?;
         }
         if kind == PlotKind::Density {
+            self.validate_supplied_density_options()?;
             self.density_placement()?;
         }
         if self.payload.histogram_cumulative != crate::stats::Cumulative::Off

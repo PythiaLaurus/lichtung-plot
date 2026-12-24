@@ -363,6 +363,12 @@ Use `.position("stack")` for the sum of the heights, or
 `.position(None)` for overlapping curves. A filled profile breaks where
 the sum is zero. `.stat_result(group="A")` keeps A's own density values.
 
+For precomputed density curves, use `lp.density_curve(x=..., density=...)`
+with optional `hue`, `group`, `position`, faceting, and physical units.
+Each group keeps its supplied `(x, density)` nodes without re-estimation,
+and `stat_result()` reports `kernel is None`, `bandwidth is None`, and
+`denominator is None` with per-node original members.
+
 For a density faceted by site and time with experimental arm mapped to hue,
 `.grid_scope(by=["site"])` shares evaluation points between arms and times
 at each site. `.normalization(by=["site", "arm"])` then divides each

@@ -392,6 +392,10 @@ pub(crate) enum PlotInput {
         values: NumericValues,
         weights: Option<NumericValues>,
     },
+    DensityCurve {
+        x: NumericValues,
+        density: NumericValues,
+    },
     Ecdf {
         values: NumericValues,
         weights: Option<NumericValues>,
@@ -568,7 +572,9 @@ impl PlotInput {
 
     pub(crate) fn len(&self) -> usize {
         match self {
-            Self::Regression { x, .. } | Self::Marginal { x, .. } => x.len(),
+            Self::Regression { x, .. }
+            | Self::Marginal { x, .. }
+            | Self::DensityCurve { x, .. } => x.len(),
             Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
             Self::Density { values, .. } | Self::Ecdf { values, .. } | Self::Qq { values } => {
                 values.len()
@@ -604,7 +610,9 @@ impl PlotInput {
 
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
-            Self::Regression { x, .. } | Self::Marginal { x, .. } => Some(x.raw_name()),
+            Self::Regression { x, .. }
+            | Self::Marginal { x, .. }
+            | Self::DensityCurve { x, .. } => Some(x.raw_name()),
             Self::Histogram { input } => input.samples_input().map(NumericValues::raw_name),
             Self::Density { values, .. } | Self::Ecdf { values, .. } | Self::Qq { values } => {
                 Some(values.raw_name())
@@ -665,6 +673,7 @@ impl PlotInput {
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
             Self::Regression { y, .. } | Self::Marginal { y, .. } => Some(y.raw_name()),
+            Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
                 Some(category.values().raw_name())
             }

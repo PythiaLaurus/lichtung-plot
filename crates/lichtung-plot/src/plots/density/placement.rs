@@ -47,8 +47,13 @@ impl PreparedDensity {
                             .get(i)
                             .map_or_else(|| "absent".into(), f64::to_string)
                     };
+                    let hint = if chart.is_supplied_density() {
+                        "supply matching x coordinates for stacked or filled density curves"
+                    } else {
+                        "use panel grid_scope or explicit common coordinates"
+                    };
                     return Err(Error::Data(format!(
-                        "density position requires matching original evaluation grids in the panel: node {i} is {} for {} and {} for {}; use panel grid_scope or explicit common coordinates",
+                        "density position requires matching original evaluation grids in the panel: node {i} is {} for {} and {} for {}; {hint}",
                         node(first), first.identity.description(collapsed),
                         node(curve), curve.identity.description(collapsed),
                     ).into()));

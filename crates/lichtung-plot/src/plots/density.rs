@@ -52,10 +52,11 @@ impl DensityCurve {
 
 #[derive(Debug)]
 struct DensityCapture {
-    denominator: population::Mass,
+    denominator: Option<population::Mass>,
     bandwidth: Option<f64>,
-    kernel: Kernel,
+    kernel: Option<Kernel>,
     slots: Vec<usize>,
+    per_node_members: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -316,16 +317,19 @@ impl PreparedDensity {
         shared: Option<&Plan>,
     ) -> Result<Self, Error> {
         data.validate_row_source()?;
-        let column = chart
-            .x_col()
-            .ok_or_else(|| Error::Data("density: value column not set".into()))?;
         let measure = super::distribution_units::Measure::new(chart, 0)?;
         let decreasing = measure.as_ref().is_some_and(|m| m.position.is_decreasing());
         let placement = chart
             .density_placement()?
             .filter(|_| matches!(curves, Curves::All(_)));
-        let mut prepared =
-            prepare_density_for_chart(chart, data, column, curves, decreasing, shared)?;
+        let mut prepared = if chart.is_supplied_density() {
+            prepare_supplied_density_for_chart(chart, data, curves, measure.as_deref())?
+        } else {
+            let column = chart
+                .x_col()
+                .ok_or_else(|| Error::Data("density: value column not set".into()))?;
+            prepare_density_for_chart(chart, data, column, curves, decreasing, shared)?
+        };
         if placement.is_some() {
             prepared.check_grids(chart)?;
         }
@@ -338,6 +342,11 @@ impl PreparedDensity {
                 if decreasing {
                     if let Some(values) = &mut curve.cumulative {
                         values.reverse();
+                    }
+                    if let Some(capture) = &mut curve.capture {
+                        if capture.per_node_members {
+                            capture.slots.reverse();
+                        }
                     }
                 }
                 if let Some(capture) = &mut curve.capture {
@@ -729,6 +738,237 @@ fn grid_coordinates(
     Ok(points)
 }
 
+struct SuppliedGroupBuilder {
+    grid: Vec<f64>,
+    densities: Vec<f64>,
+    slots: Option<Vec<usize>>,
+}
+
+impl SuppliedGroupBuilder {
+    fn new(capture_results: bool) -> Self {
+        Self {
+            grid: Vec::new(),
+            densities: Vec::new(),
+            slots: capture_results.then(Vec::new),
+        }
+    }
+
+    fn push(
+        &mut self,
+        identity: &crate::data::CollectivePair,
+        collapsed: bool,
+        x: f64,
+        y: f64,
+        slot: usize,
+        source_row: impl std::fmt::Display,
+    ) -> Result<(), Error> {
+        if let Some(&previous) = self.grid.last() {
+            if x <= previous {
+                return Err(Error::Data(format!(
+                    "density_curve: {} requires strictly increasing x coordinates, got {} followed by {} at source row {}",
+                    identity.description(collapsed),
+                    previous,
+                    x,
+                    source_row,
+                ).into()));
+            }
+        }
+        if y < 0.0 {
+            return Err(Error::Data(
+                format!(
+                    "density_curve: {} requires non-negative densities, got {} at source row {}",
+                    identity.description(collapsed),
+                    y,
+                    source_row,
+                )
+                .into(),
+            ));
+        }
+        crate::data::source::push_source(&mut self.grid, x)?;
+        crate::data::source::push_source(&mut self.densities, y)?;
+        if let Some(slots) = &mut self.slots {
+            crate::data::source::push_source(slots, slot)?;
+        }
+        Ok(())
+    }
+
+    fn finish(
+        self,
+        identity: &crate::data::CollectivePair,
+        collapsed: bool,
+    ) -> Result<DensityCurve, Error> {
+        if self.grid.len() < 2 {
+            return Err(Error::Data(
+                format!(
+                    "density_curve: {} requires at least 2 points, got {}",
+                    identity.description(collapsed),
+                    self.grid.len(),
+                )
+                .into(),
+            ));
+        }
+        Ok(DensityCurve {
+            identity: crate::data::source::copy_source_pair(identity)?,
+            grid: self.grid,
+            densities: self.densities,
+            cumulative: None,
+            line_alpha: None,
+            fill_alpha: None,
+            bands: Vec::new(),
+            capture: self.slots.map(|slots| DensityCapture {
+                denominator: None,
+                bandwidth: None,
+                kernel: None,
+                slots,
+                per_node_members: true,
+            }),
+        })
+    }
+}
+
+fn collect_supplied_curves(
+    chart: &crate::builder::PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    channels: &crate::data::ObservedCollectives,
+    xs: &[f64],
+    ys: &[f64],
+    curves: Curves<'_>,
+) -> Result<Vec<DensityCurve>, Error> {
+    let capture_results = data.source_resources().captures_results();
+    match curves {
+        Curves::One(owner, group) => {
+            let index =
+                crate::data::group_key::resolve_group(chart, owner, &channels.identities, group)?;
+            let selected = &channels.identities[index];
+            let mut builder = SuppliedGroupBuilder::new(capture_results);
+            for (row, ((pair, &x), &y)) in channels.rows.iter().zip(xs).zip(ys).enumerate() {
+                crate::operation::check()?;
+                if pair != selected {
+                    continue;
+                }
+                builder.push(
+                    selected,
+                    channels.collapsed,
+                    x,
+                    y,
+                    data.row_index(row),
+                    data.source_row(row),
+                )?;
+            }
+            if builder.grid.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(vec![builder.finish(selected, channels.collapsed)?])
+        }
+        Curves::All(parent) => {
+            let local_count = channels.identities.len();
+            let mut local_index = std::collections::HashMap::new();
+            local_index.try_reserve(local_count).map_err(|_| {
+                Error::Render("density_curve: out of memory reserving group index".into())
+            })?;
+            let mut builders = Vec::new();
+            crate::data::source::reserve_source(&mut builders, local_count)?;
+            for (index, identity) in channels.identities.iter().enumerate() {
+                crate::operation::check()?;
+                local_index.insert(identity, index);
+                builders.push(Some(SuppliedGroupBuilder::new(capture_results)));
+            }
+            for (row, ((pair, &x), &y)) in channels.rows.iter().zip(xs).zip(ys).enumerate() {
+                crate::operation::check()?;
+                let &index = local_index.get(pair).expect("observed panel collective");
+                let builder = builders[index].as_mut().expect("allocated panel builder");
+                builder.push(
+                    pair,
+                    channels.collapsed,
+                    x,
+                    y,
+                    data.row_index(row),
+                    data.source_row(row),
+                )?;
+            }
+            let mut curves_out = Vec::new();
+            crate::data::source::reserve_source(&mut curves_out, local_count)?;
+            let ordered = parent.unwrap_or(&channels.identities);
+            for identity in ordered {
+                crate::operation::check()?;
+                let Some(&index) = local_index.get(identity) else {
+                    continue;
+                };
+                let Some(builder) = builders[index].take() else {
+                    continue;
+                };
+                if builder.grid.is_empty() {
+                    continue;
+                }
+                curves_out.push(builder.finish(identity, channels.collapsed)?);
+            }
+            Ok(curves_out)
+        }
+    }
+}
+
+fn prepare_supplied_density_for_chart(
+    chart: &crate::builder::PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    curves: Curves<'_>,
+    measure: Option<&super::distribution_units::Measure>,
+) -> Result<PreparedDensity, Error> {
+    let x_col = chart
+        .x_col()
+        .ok_or_else(|| Error::Data("density_curve: x column not set".into()))?;
+    let y_col = chart
+        .y_col()
+        .ok_or_else(|| Error::Data("density_curve: density column not set".into()))?;
+    let channels = crate::data::observed_collectives(
+        data,
+        chart.group_col(),
+        chart.hue_col(),
+        None,
+        "density_curve",
+    )?;
+    let xs = crate::data::strict_finite_f64(data, x_col, "density_curve")?;
+    let ys = crate::data::strict_finite_f64(data, y_col, "density_curve")?;
+    if channels.rows.len() != xs.len() || xs.len() != ys.len() {
+        return Err(Error::Data(
+            "density_curve: x, density, graphical group, and hue columns must have equal lengths"
+                .into(),
+        ));
+    }
+    let y_side = chart.payload.axis_order.pair([0, 1])[1];
+    let (_, density_col) = chart
+        .supplied_density_curve()
+        .expect("supplied density curve");
+    let declared_y = density_col.get_unit().or_else(|| chart.source_unit(y_side));
+    if measure.is_none()
+        && (declared_y.is_some() || chart.payload.axes[y_side].effective_unit().is_some())
+    {
+        return Err(Error::Data(
+            "density_curve: a measured density requires a position unit".into(),
+        ));
+    }
+
+    let curves_out = collect_supplied_curves(chart, data, &channels, &xs, &ys, curves)?;
+    if curves_out.is_empty() {
+        return Err(Error::Data(
+            "density_curve: x and density columns contain no points".into(),
+        ));
+    }
+    let mut support_low = f64::INFINITY;
+    let mut support_high = f64::NEG_INFINITY;
+    for curve in &curves_out {
+        support_low = support_low.min(curve.grid[0]);
+        support_high = support_high.max(curve.grid[curve.grid.len() - 1]);
+    }
+    Ok(PreparedDensity {
+        order: crate::builder::AxisOrder::Direct,
+        measure: None,
+        probability_unit: None,
+        x_range: (support_low, support_high),
+        maximum: maximum_ordinate(&curves_out),
+        curves: curves_out,
+    })
+}
+
 fn prepare_density_for_chart(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -798,10 +1038,11 @@ impl DensitySample {
             fill_alpha: None,
             bands: Vec::new(),
             capture: slots.map(|slots| DensityCapture {
-                denominator: nodes.denominator,
+                denominator: Some(nodes.denominator),
                 bandwidth: nodes.bandwidth,
-                kernel: policy.kernel.clone(),
+                kernel: Some(policy.kernel.clone()),
                 slots,
+                per_node_members: false,
             }),
         })
     }

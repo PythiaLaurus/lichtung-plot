@@ -1500,6 +1500,11 @@ owner_api! {
             value: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
             group: Option<&Bound<'_, PyAny>>,
         ) => Density, DensityArgs { value, hue, group };
+        #[pyo3(signature = (data=None, *, x, density, hue=None, group=None))]
+        fn density_curve(
+            x: &Bound<'_, PyAny>, density: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => Density, DensityCurveArgs { x, density, hue, group };
         #[pyo3(signature = (data=None, *, samples, hue=None, group=None))]
         fn ecdf(
             samples: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
@@ -3498,6 +3503,11 @@ owner_api! {
             let policy=values::distribution::scope(scope,by)?;
             match native {
                 NativePlot::Density(mut config) => {
+                    if config.native.is_supplied_density() {
+                        return Err(crate::native_error(core::Error::Data(
+                            "density_curve: supplied density curves do not accept sample option 'grid_scope'".into(),
+                        )));
+                    }
                     config.native = config.native.grid_scope(policy);
                     Ok(NativePlot::Density(config))
                 }
@@ -3516,6 +3526,11 @@ owner_api! {
             let policy=values::distribution::normalization(scope,by)?;
             match native {
                 NativePlot::Density(mut config) => {
+                    if config.native.is_supplied_density() {
+                        return Err(crate::native_error(core::Error::Data(
+                            "density_curve: supplied density curves do not accept sample option 'normalization'".into(),
+                        )));
+                    }
                     config.native = config.native.normalization(policy);
                     Ok(NativePlot::Density(config))
                 }
@@ -4811,6 +4826,11 @@ owner_api! {
 
     fn kernel(slf: &Bound<'_, Self>, kernel: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
+            if matches!(native, NativePlot::Density(config) if config.native.is_supplied_density()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'kernel'".into(),
+                )));
+            }
             let (kernel,roots)=values::distribution::kernel(kernel)?;
             let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.kernel(kernel))?;
             Ok((CallbackSlot::Kernel, roots, edited))
@@ -4819,6 +4839,11 @@ owner_api! {
 
     fn bandwidth(slf: &Bound<'_, Self>, bandwidth: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
+            if matches!(native, NativePlot::Density(config) if config.native.is_supplied_density()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'bandwidth'".into(),
+                )));
+            }
             let (bandwidth, roots) = values::bandwidth(bandwidth)?;
             let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.bandwidth(bandwidth))?;
             Ok((CallbackSlot::Bandwidth, roots, edited))
@@ -4830,6 +4855,11 @@ owner_api! {
         #[pyo3(from_py_with = crate::input::numeric_argument)] adjust: f64,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
+            if matches!(&native, NativePlot::Density(config) if config.native.is_supplied_density()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'adjust'".into(),
+                )));
+            }
             kde_kinds!(map_kinds, native, plot => plot.adjust(adjust))
         })
     }
@@ -4840,6 +4870,11 @@ owner_api! {
             let NativePlot::Density(mut config) = native else {
                 return Err(PyTypeError::new_err("density support requires a Density"));
             };
+            if limits.is_some() && config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'support'".into(),
+                )));
+            }
             config.native = if let Some((lo,hi)) = limits {config.native.support(lo,hi)} else {config.native.clear_support()};
             Ok(NativePlot::Density(config))
         })
@@ -4851,6 +4886,11 @@ owner_api! {
             let NativePlot::Density(mut config) = native else {
                 return Err(PyTypeError::new_err("density boundary requires a Density"));
             };
+            if config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'boundary'".into(),
+                )));
+            }
             config.native = config.native.boundary(policy);
             Ok(NativePlot::Density(config))
         })
@@ -4862,6 +4902,11 @@ owner_api! {
             let NativePlot::Density(mut config) = native else {
                 return Err(PyTypeError::new_err("density normalization requires a Density"));
             };
+            if config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'support_norm'".into(),
+                )));
+            }
             config.native = config.native.support_norm(policy);
             Ok(NativePlot::Density(config))
         })
@@ -4872,6 +4917,11 @@ owner_api! {
             let NativePlot::Density(mut config) = native else {
                 return Err(PyTypeError::new_err("cumulative density requires a Density"));
             };
+            if config.native.is_supplied_density() {
+                return Err(crate::native_error(core::Error::Data(
+                    "density_curve: supplied density curves do not accept sample option 'cumulative'".into(),
+                )));
+            }
             config.native = config.native.cumulative(enabled);
             Ok(NativePlot::Density(config))
         })

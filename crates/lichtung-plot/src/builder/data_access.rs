@@ -1075,6 +1075,10 @@ impl<'a> RoleInventory<'a> {
                     self.numeric(Role::Weights, weights);
                 }
             }
+            PlotInput::DensityCurve { x, density } => {
+                self.numeric(Role::X, x);
+                self.numeric(Role::Density, density);
+            }
             PlotInput::Ecdf { values, weights } => {
                 self.numeric(Role::Samples, values);
                 if let Some(weights) = weights {

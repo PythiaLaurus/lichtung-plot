@@ -730,7 +730,14 @@ impl PlotDescription {
         Some(match key {
             X => match self.kind() {
                 PlotKind::Histogram | PlotKind::Ecdf => Role::Samples,
-                PlotKind::Density | PlotKind::Qq | PlotKind::Beeswarm => Role::Value,
+                PlotKind::Density => {
+                    if self.is_supplied_density() {
+                        Role::X
+                    } else {
+                        Role::Value
+                    }
+                }
+                PlotKind::Qq | PlotKind::Beeswarm => Role::Value,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -748,6 +755,7 @@ impl PlotDescription {
             },
             Y => match self.kind() {
                 PlotKind::PointInterval | PlotKind::Beeswarm => Role::Category,
+                PlotKind::Density if self.is_supplied_density() => Role::Density,
                 PlotKind::Forest | PlotKind::Coefficient => Role::Term,
                 PlotKind::Interaction => Role::Estimate,
                 PlotKind::Dumbbell => Role::Left,
@@ -816,6 +824,7 @@ impl PlotDescription {
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
             | PlotInput::Qq { values } => Some(DataColumn::Numeric(values)),
+            PlotInput::DensityCurve { x, .. } => Some(DataColumn::Numeric(x)),
             PlotInput::PointInterval { estimate, .. } | PlotInput::Forest { estimate, .. } => {
                 Some(DataColumn::Numeric(estimate))
             }
@@ -906,6 +915,7 @@ impl PlotDescription {
                 Some(DataColumn::Numeric(input.values()))
             }
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
+            PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
             PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
@@ -1001,6 +1011,9 @@ impl PlotDescription {
                 .chain(weights)
                 .map(DataColumn::Numeric)
                 .collect(),
+            PlotInput::DensityCurve { x, density } => {
+                vec![DataColumn::Numeric(x), DataColumn::Numeric(density)]
+            }
             PlotInput::Qq { values } => vec![DataColumn::Numeric(values)],
             PlotInput::PointInterval {
                 estimate, category, ..
@@ -1527,6 +1540,21 @@ impl PlotDescription {
     pub(crate) fn histogram_geometry_input(&self) -> Option<&HistogramGeometry> {
         match self.payload.input.as_ref() {
             PlotInput::Histogram { input } => input.get_geometry(),
+            _ => None,
+        }
+    }
+
+    /// Whether this plot uses supplied `(x, density)` coordinates rather than samples.
+    #[must_use]
+    pub(crate) fn is_supplied_density(&self) -> bool {
+        matches!(self.payload.input.as_ref(), PlotInput::DensityCurve { .. })
+    }
+
+    pub(crate) fn supplied_density_curve(
+        &self,
+    ) -> Option<(&crate::NumericValues, &crate::NumericValues)> {
+        match self.payload.input.as_ref() {
+            PlotInput::DensityCurve { x, density } => Some((x, density)),
             _ => None,
         }
     }
@@ -2283,6 +2311,7 @@ impl PlotDescription {
                 || y_name,
                 |input| Some((input.data.value_dimension.as_str(), true)),
             ),
+            PlotKind::Density if self.is_supplied_density() => y_name,
             PlotKind::Density if self.payload.density_domain.cumulative => {
                 Some(("Cumulative probability", false))
             }

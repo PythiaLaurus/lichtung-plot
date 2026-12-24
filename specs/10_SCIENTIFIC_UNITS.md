@@ -347,6 +347,13 @@ Density is per additive coordinate interval. For example, dBm and dBW
 share `delta_dB[power]`; amplitude decibels use `delta_dB[amplitude]`.
 A position-only panel needs neither a bandwidth nor a density measure.
 
+Supplied density curves (`Plot::density_curve(x, density)`) convert their
+supplied `x` coordinates and `density` ordinates through the same position and
+Jacobian measure without invoking any kernel estimator. A measured `density`
+column requires a compatible position unit; an affine or nonlinear position
+target converts both `x` and `density`, reversing node order, ordinates, and
+per-node source member slots together on a decreasing map.
+
 ECDF samples keep their original `x` coordinate and unit while each displayed jump
 coordinate converts through the selected target; a decreasing relation
 reverses node order and the step continuity without exchanging the inequality.

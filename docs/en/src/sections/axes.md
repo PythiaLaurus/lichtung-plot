@@ -341,6 +341,14 @@ and 3 occupy the lower quarter and upper three quarters of the axis.
 Choose `.grid_scope(DistributionScope::Panel)` to share coordinates in
 each panel. Both positions keep the original fields and denominators.
 
+Precomputed curves use `Plot::density_curve(x, density)` (or
+`Density::curve` / `Density::curve_from_data` in the adapters). Each group
+must provide at least two finite, strictly increasing `x` coordinates and
+finite, nonnegative densities. Supplied curves reuse unit conversions,
+nonlinear Jacobians, display windows, stacking and filling on matching
+grids, and full/style recipes without running kernel estimation, and
+report `None` for kernel, bandwidth and denominator.
+
 For box plots, violins and rainclouds, set the value axis with `y_unit` and
 `y_target_unit`. A decreasing conversion exchanges the lower and upper
 quartiles. Violin and sample raincloud profiles expose units on `coordinate`,

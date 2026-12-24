@@ -67,6 +67,9 @@ records!(Histogram, new, from_data, samples_input,
     (samples: NumericInput => bind_numeric), (), Plot::histogram(HistogramInput::samples(samples)));
 records!(Density, new, from_data, samples_input,
     (value: NumericInput => bind_numeric), (), Plot::density(value));
+records!(Density, curve, curve_from_data, curve_input,
+    (x: NumericInput => bind_numeric, density: NumericInput => bind_numeric), (),
+    Plot::density_curve(x, density));
 records!(Ecdf, new, from_data, samples_input,
     (samples: NumericInput => bind_numeric), (), Plot::ecdf(samples));
 records!(Qq, new, from_data, samples_input,

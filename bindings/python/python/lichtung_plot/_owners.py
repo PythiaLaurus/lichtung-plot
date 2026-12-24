@@ -4809,6 +4809,18 @@ def density(
     return plot
 
 
+def density_curve(
+    data: _DataSource | None = None, *, x: _NumericInput, density: _NumericInput,
+    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    position: _DensityPosition | None = None,
+) -> Density:
+    plot = Density._from_owner(_native._PlotOwner.density_curve(
+        data, x=x, density=density, hue=hue, group=group,
+    ))
+    plot.position(position)
+    return plot
+
+
 def ecdf(
     data: _DataSource | None = None, *, samples: _NumericInput,
     weights: _NumericInput | None = None,

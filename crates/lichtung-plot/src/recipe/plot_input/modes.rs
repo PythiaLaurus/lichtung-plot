@@ -409,6 +409,8 @@ pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
     optional::<Option<String>>("hue_dimension").example(Example::Literal(r#""group""#)),
 ];
 
+pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
+
 pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
     match kind {
@@ -418,7 +420,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("indexed", INDEXED),
         ],
         K::Regression | K::Marginal => vec![group("xy", XY)],
-        K::Density => vec![group("samples", DENSITY)],
+        K::Density => vec![group("samples", DENSITY), group("curve", DENSITY_CURVE)],
         K::Ecdf => vec![group("samples", HISTOGRAM_SAMPLES)],
         K::Qq => vec![group("samples", SAMPLES)],
         K::Histogram => vec![

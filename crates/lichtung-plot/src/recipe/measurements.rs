@@ -50,6 +50,9 @@ pub(super) struct Measurements {
     // Secondary positions may be authored in a compatible unit of their
     // own. A bare endpoint or contribution inherits its role's reference.
     auxiliary: bool,
+    // Distribution height target may belong to a post-fill share or
+    // post-Jacobian inverse unit rather than the raw supplied density input.
+    derived_target: bool,
     observed: Option<Unit>,
     columns: Vec<(BindingSelector, Unit)>,
 }
@@ -121,14 +124,16 @@ impl Measurements {
             )))?;
             actual.converter_to(previous)?;
         }
-        if let (Some(actual), Some(target)) = (
-            actual,
-            self.target.as_ref().and_then(UnitTarget::fixed_unit),
-        ) {
-            // A replacement has to remain an observation of the captured
-            // physical quantity. Only the separate display conversion may
-            // use the axis's explicit relation.
-            actual.converter_in(target, self.equivalency)?;
+        if !self.derived_target {
+            if let (Some(actual), Some(target)) = (
+                actual,
+                self.target.as_ref().and_then(UnitTarget::fixed_unit),
+            ) {
+                // A replacement has to remain an observation of the captured
+                // physical quantity. Only the separate display conversion may
+                // use the axis's explicit relation.
+                actual.converter_in(target, self.equivalency)?;
+            }
         }
         Ok(())
     }
@@ -252,6 +257,7 @@ impl BindingRequirement {
         if let Some(units) = axis.and_then(|axis| axis.units.as_deref()) {
             let policy = Arc::make_mut(measurements.get_or_insert_with(Arc::default));
             policy.auxiliary = matches!(key, "lower" | "upper" | "right" | "deltas");
+            policy.derived_target = key == "density";
             if key == "deltas" {
                 policy.source = units.source.as_ref().map(Unit::difference).transpose()?;
                 policy.target = match &units.target {
@@ -282,6 +288,7 @@ pub(super) fn input_axis(kind: PlotKind, key: &str) -> Option<usize> {
         | (P::Waterfall, "deltas")
         | (P::Dumbbell, "left" | "right") => Some(0),
         (_, "y")
+        | (P::Density, "density")
         | (P::Bar | P::StackedBar | P::Boxplot | P::Violin, "value" | "lower" | "upper")
         | (P::Interaction, "estimate" | "lower" | "upper")
         | (P::Raincloud | P::Qq, "values") => Some(1),

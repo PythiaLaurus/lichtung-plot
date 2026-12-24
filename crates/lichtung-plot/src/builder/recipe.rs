@@ -991,6 +991,61 @@ impl Blueprint {
         let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
         let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
         let density_adjust = field(fields, "density_adjust", Some(1.0))?;
+        let mut density_sample_options = super::description::SampleDensityOptions::empty();
+        if kind == PlotKind::Density {
+            for (key, flag) in [
+                (
+                    "density_kernel",
+                    super::description::SampleDensityOptions::KERNEL,
+                ),
+                (
+                    "density_bandwidth",
+                    super::description::SampleDensityOptions::BANDWIDTH,
+                ),
+                (
+                    "density_adjust",
+                    super::description::SampleDensityOptions::ADJUST,
+                ),
+                (
+                    "density_support",
+                    super::description::SampleDensityOptions::SUPPORT,
+                ),
+                (
+                    "density_boundary",
+                    super::description::SampleDensityOptions::BOUNDARY,
+                ),
+                (
+                    "density_support_norm",
+                    super::description::SampleDensityOptions::SUPPORT_NORM,
+                ),
+                (
+                    "density_cumulative",
+                    super::description::SampleDensityOptions::CUMULATIVE,
+                ),
+                (
+                    "density_grid_scope",
+                    super::description::SampleDensityOptions::GRID_SCOPE,
+                ),
+                (
+                    "density_normalization",
+                    super::description::SampleDensityOptions::NORMALIZATION,
+                ),
+            ] {
+                if fields.contains_key(key) {
+                    density_sample_options |= flag;
+                }
+            }
+            if root
+                .as_table_like()
+                .is_some_and(|t| t.contains_key("curve"))
+                && !density_sample_options.is_empty()
+            {
+                return Err(invalid(format!(
+                    "{path}: supplied density curves do not accept sample option(s): {}",
+                    density_sample_options.names()
+                )));
+            }
+        }
         let histogram_bin_scope = field(
             fields,
             "histogram_bin_scope",
@@ -1035,6 +1090,15 @@ impl Blueprint {
             norm: field(fields, "density_support_norm", Some(SupportNorm::default()))?,
             cumulative: field(fields, "density_cumulative", Some(false))?,
         };
+        measurements::validate_axes(
+            &axes,
+            measurements::AxisUnitContext {
+                kind,
+                axis_order,
+                fills: position.fills(),
+                density_cumulative: density_domain.cumulative,
+            },
+        )?;
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
         let legend_content = field(
@@ -1233,6 +1297,7 @@ impl Blueprint {
                 payload.distribution_normalization = distribution_normalization;
                 payload.histogram_bin_scope = histogram_bin_scope;
                 payload.density_domain = density_domain;
+                payload.density_sample_options = density_sample_options;
                 payload.ecdf_tail = ecdf_tail;
                 payload.ecdf_complementary = ecdf_complementary;
                 payload.ecdf_stat = ecdf_stat;
@@ -2378,6 +2443,9 @@ impl PlotDescription {
             &payload.histogram_element,
             &crate::spec::HistogramElement::default(),
         );
+        if self.is_supplied_density() {
+            self.validate_supplied_density_options()?;
+        }
         if payload.density_kernel != Kernel::Gaussian {
             fields.insert(
                 "density_kernel",

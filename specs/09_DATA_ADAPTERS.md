@@ -122,7 +122,7 @@ from lengths or a similar upstream plotting signature.
 | --- | --- | --- |
 | Scatter | x, y-or-ys | Actual numeric coordinates; explicit indexed modes. |
 | Histogram | samples | Native samples with optional numeric mass weights; geometry binds supplied bins and optional KDE/rug columns. |
-| Density | value | Native sample density with built-in kernel, bandwidth and adjustment configuration readback. |
+| Density | value (samples) or x, density (curve) | Native sample density with built-in kernel, bandwidth and adjustment readback, or supplied `(x, density)` curves without re-estimation. |
 | Ecdf | samples | Native empirical CDF with optional mass weights; `normalization`, `complementary`, `tail` and `stat` configure the denominator, endpoint convention and vertical statistic, with `get_tail`, `get_complementary`, `get_stat` and `get_normalization` readback. |
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
@@ -710,8 +710,9 @@ methods describe the law and quadrature. Python accepts
 Only the shape is required. Python `get_kernel()` returns the configured
 enum or a `KernelFunction` with the original `shape` and `cdf` callables.
 `DensityResult.kernel` identifies a custom law as `Kernel.FUNCTION` without
-keeping its Python functions alive. Rust `get_kernel()` and `kernel()` on
-the result borrow the declaration. Full recipes reject callable kernels at
+keeping its Python functions alive, and returns `None` for supplied curves.
+Rust `get_kernel()` borrows the declaration and `DensityResult::kernel()`
+returns `Option<&Kernel>`. Full recipes reject callable kernels at
 `density_kernel`; style recipes leave kernel selection alone.
 
 Both Rust adapters forward `support(lower,upper)`, `clear_support()`,
@@ -756,6 +757,12 @@ either role. Full recipes distinguish literal names from role selectors:
 `density_grid_scope = { by = ["site"] }` and
 `density_normalization = { by = ["site", { role = "hue" }] }`. Style recipes
 leave these scientific choices alone.
+
+Supplied density curves use Rust `Plot::density_curve(x, density)`, adapter
+constructors `Density::curve(x, density)` and `Density::curve_from_data(source, x, density)`,
+and Python `density_curve(data=None, *, x, density, hue=None, group=None, position=None)`.
+Full recipes encode supplied curves under `input.curve = { x = ..., density = ... }`
+and reject sample-only estimation fields on `input.curve`.
 
 A density bandwidth function sees aligned input values, optional case
 masses, original slots and explicit row IDs, the source measurement unit

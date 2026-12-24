@@ -1242,6 +1242,7 @@ impl PlotInput {
             | Self::Histogram { .. }
             | Self::Raincloud { .. }
             | Self::Density { .. }
+            | Self::DensityCurve { .. }
             | Self::Ecdf { .. }
             | Self::Boxplot { .. }
             | Self::Violin { .. } => {}

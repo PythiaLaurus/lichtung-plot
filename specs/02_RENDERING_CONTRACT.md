@@ -3691,6 +3691,22 @@ retains `DensityField::Density`; the cumulative field is absent by default.
 Both fields share the curve's original members. A selected group keeps its
 own kernel and normalization.
 
+Supplied density curves (`Plot::density_curve(x, density)`) belong to the same
+native `Density` family while staying distinct from sample KDE. They bind
+`DataRole::X` and `DataRole::Density` with optional graphical group, hue,
+facets, and original source row IDs. Each observed group requires at least two
+finite, strictly increasing `x` coordinates in original row order and finite,
+nonnegative `density` values. Supplied curves are never re-estimated,
+normalized, or interpolated; they reject sample-only options (`kernel`,
+`bandwidth`, `adjust`, `weights`, `grid`, `grid_scope`, `normalization`,
+`support`, `boundary`, `support_norm`, and `cumulative`). Their `DensityResult`
+reports `kernel() == None`, `bandwidth() == None`, `denominator() == None`, no
+`DensityField::Cumulative`, and per-node original `SourceMembers` referencing
+each node's original `(x, density)` slot. Stacking and filling reuse the same
+grid-matching check (diagnosing mismatched original grids before conversion)
+and preserve original group keys on both `ElementRole::DensityCurve` and
+`ElementRole::DensityFill`.
+
 Owned native numeric/category/key columns can be supplied directly to subsequent
 bindings; their actual original values, source selection and raw key identities
 remain available.

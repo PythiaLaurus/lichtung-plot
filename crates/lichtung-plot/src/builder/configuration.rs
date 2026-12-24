@@ -2966,7 +2966,9 @@ impl<K: crate::kind::DistributionSamples> Plot<K> {
     /// Choose the population whose mass normalizes probability statistics.
     #[must_use]
     pub fn normalization(mut self, policy: crate::stats::DistributionNormalization) -> Self {
-        self.description.payload_mut().distribution_normalization = policy;
+        let payload = self.description.payload_mut();
+        payload.distribution_normalization = policy;
+        payload.density_sample_options |= super::description::SampleDensityOptions::NORMALIZATION;
         self
     }
 
@@ -2991,6 +2993,11 @@ impl<K: crate::kind::DistributionSamples> Plot<K> {
                     rows.as_ref(),
                 )?;
                 *weights = Some(column);
+            }
+            PlotInput::DensityCurve { .. } => {
+                return Err(crate::Error::Data(
+                    "density_curve: supplied density curves do not accept sample weights".into(),
+                ));
             }
             PlotInput::Ecdf {
                 values, weights, ..
@@ -3024,6 +3031,7 @@ impl<K: crate::kind::DistributionSamples> Plot<K> {
             PlotInput::Density { weights, .. } | PlotInput::Ecdf { weights, .. } => {
                 *weights = None;
             }
+            PlotInput::DensityCurve { .. } => {}
             _ => unreachable!("sample distribution"),
         }
         self.description.renew_role(DataRole::Weights);
@@ -3079,10 +3087,19 @@ impl Plot<crate::kind::Ecdf> {
 }
 
 impl Plot<crate::kind::Density> {
+    /// Whether this plot holds a supplied `(x, density)` curve rather than samples.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_supplied_density(&self) -> bool {
+        self.description.is_supplied_density()
+    }
+
     /// Choose which groups share evaluation coordinates. Each keeps its own fit.
     #[must_use]
     pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
-        self.description.payload_mut().density_grid_scope = scope;
+        let payload = self.description.payload_mut();
+        payload.density_grid_scope = scope;
+        payload.density_sample_options |= super::description::SampleDensityOptions::GRID_SCOPE;
         self
     }
 
@@ -3094,6 +3111,11 @@ impl Plot<crate::kind::Density> {
 
     /// Evaluate at these exact numeric points, independent of observation rows.
     pub fn grid(mut self, points: impl Into<crate::data::EvaluationGrid>) -> crate::Result<Self> {
+        if self.description.is_supplied_density() {
+            return Err(crate::Error::Data(
+                "density_curve: supplied density curves define their own x coordinates and do not accept an evaluation grid".into(),
+            ));
+        }
         let grid = points.into();
         grid.validate_density()?;
         self.set_evaluation_grid(Some(grid));
@@ -3103,7 +3125,9 @@ impl Plot<crate::kind::Density> {
     /// Restore the automatic bandwidth-resolving grid.
     #[must_use]
     pub fn clear_grid(mut self) -> Self {
-        self.set_evaluation_grid(None);
+        if !self.description.is_supplied_density() {
+            self.set_evaluation_grid(None);
+        }
         self
     }
 
@@ -3121,44 +3145,57 @@ impl Plot<crate::kind::Density> {
     /// Original supplied evaluation coordinates, before unit conversion.
     #[must_use]
     pub fn get_grid(&self) -> Option<&crate::data::EvaluationGrid> {
-        let PlotInput::Density { grid, .. } = self.description.payload.input.as_ref() else {
-            unreachable!("density samples")
-        };
-        grid.as_ref()
+        match self.description.payload.input.as_ref() {
+            PlotInput::Density { grid, .. } => grid.as_ref(),
+            PlotInput::DensityCurve { .. } => None,
+            _ => unreachable!("density plot"),
+        }
     }
 
     /// Evaluate on a finite, increasing interval in the original measurement unit.
     #[must_use]
     pub fn support(mut self, lower: f64, upper: f64) -> Self {
-        self.description.payload_mut().density_domain.support = Some((lower, upper));
+        let payload = self.description.payload_mut();
+        payload.density_domain.support = Some((lower, upper));
+        payload.density_sample_options |= super::description::SampleDensityOptions::SUPPORT;
         self
     }
 
     /// Return to the natural per-group evaluation interval.
     #[must_use]
     pub fn clear_support(mut self) -> Self {
-        self.description.payload_mut().density_domain.support = None;
+        let payload = self.description.payload_mut();
+        payload.density_domain.support = None;
+        payload
+            .density_sample_options
+            .remove(super::description::SampleDensityOptions::SUPPORT);
         self
     }
 
     /// Select truncation or reflection about explicit physical boundaries.
     #[must_use]
     pub fn boundary(mut self, boundary: crate::stats::DensityBoundary) -> Self {
-        self.description.payload_mut().density_domain.boundary = boundary;
+        let payload = self.description.payload_mut();
+        payload.density_domain.boundary = boundary;
+        payload.density_sample_options |= super::description::SampleDensityOptions::BOUNDARY;
         self
     }
 
     /// Choose the mass that normalizes the density and cumulative probability.
     #[must_use]
     pub fn support_norm(mut self, norm: crate::stats::SupportNorm) -> Self {
-        self.description.payload_mut().density_domain.norm = norm;
+        let payload = self.description.payload_mut();
+        payload.density_domain.norm = norm;
+        payload.density_sample_options |= super::description::SampleDensityOptions::SUPPORT_NORM;
         self
     }
 
     /// Draw the probability integral and retain its density in the result.
     #[must_use]
     pub fn cumulative(mut self, enabled: bool) -> Self {
-        self.description.payload_mut().density_domain.cumulative = enabled;
+        let payload = self.description.payload_mut();
+        payload.density_domain.cumulative = enabled;
+        payload.density_sample_options |= super::description::SampleDensityOptions::CUMULATIVE;
         self
     }
 
@@ -3191,21 +3228,27 @@ impl<K: crate::kind::KernelDensity> Plot<K> {
     /// Select a one-dimensional kernel or an author-supplied shape.
     #[must_use]
     pub fn kernel(mut self, kernel: impl Into<Kernel>) -> Self {
-        self.description.payload_mut().density_kernel = kernel.into();
+        let payload = self.description.payload_mut();
+        payload.density_kernel = kernel.into();
+        payload.density_sample_options |= super::description::SampleDensityOptions::KERNEL;
         self
     }
 
     /// Select the bandwidth rule or an explicit bandwidth in source units.
     #[must_use]
     pub fn bandwidth(mut self, bandwidth: Bandwidth) -> Self {
-        self.description.payload_mut().density_bandwidth = bandwidth;
+        let payload = self.description.payload_mut();
+        payload.density_bandwidth = bandwidth;
+        payload.density_sample_options |= super::description::SampleDensityOptions::BANDWIDTH;
         self
     }
 
     /// Scale the selected bandwidth by a positive finite factor before fitting.
     #[must_use]
     pub fn adjust(mut self, adjust: f64) -> Self {
-        self.description.payload_mut().density_adjust = adjust;
+        let payload = self.description.payload_mut();
+        payload.density_adjust = adjust;
+        payload.density_sample_options |= super::description::SampleDensityOptions::ADJUST;
         self
     }
 

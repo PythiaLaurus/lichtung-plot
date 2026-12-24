@@ -38248,6 +38248,34 @@
                         "samples"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "curve": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "density": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "x": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "density"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "curve"
+                      ],
+                      "type": "object"
                     }
                   ]
                 },

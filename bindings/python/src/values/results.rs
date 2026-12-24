@@ -806,8 +806,11 @@ impl PyDensityResult {
     }
 
     #[getter]
-    fn kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        super::kernel_object(py, self.native.kernel())
+    fn kernel(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .kernel()
+            .map(|kernel| super::kernel_object(py, kernel))
+            .transpose()
     }
 
     #[getter]

@@ -15,7 +15,7 @@ use crate::{
 
 /// The actual evaluated density of one scientific group.
 #[derive(Debug, Clone)]
-pub struct DensityResult(Arc<DensityData>, Kernel);
+pub struct DensityResult(Arc<DensityData>, Option<Kernel>);
 
 #[derive(Debug)]
 struct DensityData {
@@ -38,10 +38,28 @@ struct DensityDisplayData {
     domain: DataDomainInfo,
 }
 
+pub(crate) enum DensityMembers<'a> {
+    Group(&'a SourceMembers),
+    Nodes(Vec<Option<SourceMembers>>),
+}
+
 pub(super) fn density_fields(
     owner: &ElementRef,
     keys: &crate::data::group_key::CollectiveKeys,
     members: &SourceMembers,
+    x: crate::NumericValues,
+    density: crate::NumericValues,
+    cumulative: Option<crate::NumericValues>,
+) -> Result<StatResult> {
+    let relations =
+        crate::data::source::collect_source((0..x.len()).map(|_| Ok(Some(members.clone()))))?;
+    density_fields_with_members(owner, keys, relations, x, density, cumulative)
+}
+
+fn density_fields_with_members(
+    owner: &ElementRef,
+    keys: &crate::data::group_key::CollectiveKeys,
+    relations: Vec<Option<SourceMembers>>,
     x: crate::NumericValues,
     density: crate::NumericValues,
     cumulative: Option<crate::NumericValues>,
@@ -66,8 +84,6 @@ pub(super) fn density_fields(
             columns.push((field.into(), key.column(len)?));
         }
     }
-    let relations =
-        crate::data::source::collect_source((0..len).map(|_| Ok(Some(members.clone()))))?;
     StatResult::single_domain(owner, keys.key().as_ref(), columns, relations)
         .map(StatResult::with_density_nodes)
 }
@@ -99,9 +115,9 @@ impl DensityResult {
     pub fn denominator(&self) -> Option<&DistributionMass> {
         self.0.denominator.as_ref()
     }
-    /// The kernel used to evaluate the curve.
-    pub const fn kernel(&self) -> &Kernel {
-        &self.1
+    /// The kernel used to evaluate the curve, absent for supplied curves.
+    pub const fn kernel(&self) -> Option<&Kernel> {
+        self.1.as_ref()
     }
     /// The first and last evaluated coordinates, independent of clipping.
     pub fn support(&self) -> (f64, f64) {
@@ -152,7 +168,7 @@ impl DensityResult {
         chart: &crate::builder::PlotDescription,
         owner: &ElementRef,
         identity: &crate::data::CollectivePair,
-        members: &SourceMembers,
+        members: DensityMembers<'_>,
     ) -> Result<Self> {
         let keys = crate::data::group_key::CollectiveKeys::new(chart, identity)?;
         let x = measured(
@@ -160,14 +176,21 @@ impl DensityResult {
             values.measure.map(|m| m.position.target()),
         )?;
         let density = measured(
-            numeric_column("density", values.densities.iter().copied())?,
+            numeric_column(values.density_name, values.densities.iter().copied())?,
             values.measure.map(|m| m.height.target()),
         )?;
         let cumulative = values
             .cumulative
             .map(|(cdf, unit)| numeric_column("cumulative", cdf.iter().copied())?.unit(unit))
             .transpose()?;
-        let fields = density_fields(owner, &keys, members, x, density, cumulative)?;
+        let fields = match members {
+            DensityMembers::Group(group) => {
+                density_fields(owner, &keys, group, x, density, cumulative)?
+            }
+            DensityMembers::Nodes(nodes) => {
+                density_fields_with_members(owner, &keys, nodes, x, density, cumulative)?
+            }
+        };
         let values_measure = values.measure;
         let display = values
             .display
@@ -210,10 +233,12 @@ impl DensityResult {
                     .clone()
                 }),
                 nonlinear: values.measure.is_some_and(|m| !m.position.is_affine()),
-                denominator: Some(values.weight_sum.map_or_else(
-                    || DistributionMass::Count(values.denominator.into()),
-                    DistributionMass::Weight,
-                )),
+                denominator: values.denominator.map(|count| {
+                    values.weight_sum.map_or_else(
+                        || DistributionMass::Count(count.into()),
+                        DistributionMass::Weight,
+                    )
+                }),
                 support: (
                     *values.grid.first().expect("actual evaluated nodes"),
                     *values.grid.last().expect("actual evaluated nodes"),
@@ -240,12 +265,13 @@ impl DensityResult {
 pub(crate) struct DensityValues<'a> {
     pub(crate) measure: Option<&'a crate::plots::distribution_units::Measure>,
     pub(crate) name: &'a str,
+    pub(crate) density_name: &'a str,
     pub(crate) grid: &'a [f64],
     pub(crate) densities: &'a [f64],
     pub(crate) cumulative: Option<(&'a [f64], &'a crate::units::Unit)>,
     pub(crate) bandwidth: Option<f64>,
-    pub(crate) kernel: Kernel,
-    pub(crate) denominator: usize,
+    pub(crate) kernel: Option<Kernel>,
+    pub(crate) denominator: Option<usize>,
     pub(crate) weight_sum: Option<f64>,
     pub(crate) display: Option<DensityDisplay<'a>>,
 }
@@ -265,6 +291,41 @@ impl super::PreparedDensity {
         owner: &ElementRef,
     ) -> Result<Vec<DensityResult>> {
         let originals = chart.primary_layer_data(&owner.declaration());
+        if chart.is_supplied_density() {
+            let x_source = crate::data::select_value(&originals, DataRole::X.into())?;
+            let density_source = crate::data::select_value(&originals, DataRole::Density.into())?;
+            let name = x_source.info().name().unwrap_or("x");
+            let density_name = density_source.info().name().unwrap_or("density");
+            let inputs = [&x_source, &density_source];
+            return crate::data::source::collect_source(self.curves.iter().map(|curve| {
+                let capture = curve.capture.as_ref().expect("actual result capture");
+                let nodes = crate::data::source::collect_source(
+                    capture
+                        .slots
+                        .iter()
+                        .map(|&slot| Ok(Some(SourceMembers::from_slots(&inputs, [slot])?))),
+                )?;
+                DensityResult::from_curve(
+                    DensityValues {
+                        measure: self.measure.as_deref(),
+                        name,
+                        density_name,
+                        grid: &curve.grid,
+                        densities: &curve.densities,
+                        cumulative: None,
+                        bandwidth: None,
+                        kernel: None,
+                        denominator: None,
+                        weight_sum: None,
+                        display: None,
+                    },
+                    chart,
+                    owner,
+                    &curve.identity,
+                    DensityMembers::Nodes(nodes),
+                )
+            }));
+        }
         let samples = crate::data::select_value(&originals, DataRole::Value.into())?;
         let name = samples.info().name().unwrap_or("value");
         let weights = if matches!(
@@ -290,6 +351,7 @@ impl super::PreparedDensity {
                 DensityValues {
                     measure: self.measure.as_deref(),
                     name,
+                    density_name: "density",
                     grid: &curve.grid,
                     densities: &curve.densities,
                     cumulative: curve
@@ -298,14 +360,14 @@ impl super::PreparedDensity {
                         .zip(self.probability_unit.as_ref()),
                     bandwidth: capture.bandwidth,
                     kernel: capture.kernel.clone(),
-                    denominator: capture.denominator.count,
-                    weight_sum: capture.denominator.weight,
+                    denominator: capture.denominator.map(|d| d.count),
+                    weight_sum: capture.denominator.and_then(|d| d.weight),
                     display: None,
                 },
                 chart,
                 owner,
                 &curve.identity,
-                &members,
+                DensityMembers::Group(&members),
             )
         }))
     }

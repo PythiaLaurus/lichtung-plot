@@ -299,6 +299,18 @@ all groups matching coordinates. Each group keeps its own bandwidth.
 Neither placement changes the denominator or the fields returned by
 `stat_result(group=...)`. Use `.position(None)` to restore overlap.
 
+`density_curve(data=None, *, x, density, hue=None, group=None, position=None)`
+renders precomputed `(x, density)` curves within the same `Density` family.
+Each group requires at least two finite strictly increasing `x` coordinates
+and finite nonnegative `density` values; supplied curves are never re-estimated,
+normalized, or interpolated, and reject sample-only options (`kernel`,
+`bandwidth`, `adjust`, `weights`, `grid`, `grid_scope`, `normalization`,
+`support`, `boundary`, `support_norm`, `cumulative`). `DensityResult` reports
+`kernel=None`, `bandwidth=None`, `denominator=None`, per-node original
+members for `DataRole.X` and `DataRole.DENSITY`, and no `DensityField.CUMULATIVE`.
+Stacking and filling require matching original `x` coordinates across groups
+in each panel.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal

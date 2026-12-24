@@ -27,7 +27,7 @@ pub(super) fn times((a, b): Bounds, x: &Q) -> Bounds {
 fn positive_product((a, b): Bounds, (c, d): Bounds) -> Bounds {
     (a * c, b * d)
 }
-fn inverse((a, b): Bounds) -> Bounds {
+pub(super) fn inverse((a, b): Bounds) -> Bounds {
     (b.recip(), a.recip())
 }
 
