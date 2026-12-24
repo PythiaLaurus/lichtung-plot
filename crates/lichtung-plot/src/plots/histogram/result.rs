@@ -624,7 +624,8 @@ impl Series {
         let originals = source.primary_layer_data(&owner.declaration());
         let keys = CollectiveKeys::new(source, &self.identity)?;
         let (bins, denominator) = self.result_bins(&geometry, &originals, &keys, owner)?;
-        let group = bins.domains()[0].reference().group_key();
+        let group = keys.key();
+        let group = group.as_ref();
         let mut domains = bins.result_domains().clone();
         let supplied = originals
             .iter()

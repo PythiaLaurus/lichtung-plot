@@ -4904,12 +4904,7 @@ fn emit_leaf_captured(
                                         let members = layer
                                             .mapped_result
                                             .as_ref()
-                                            .map(|result| {
-                                                result.members_in(
-                                                    result.domains()[0].reference(),
-                                                    row_idx,
-                                                )
-                                            })
+                                            .map(|domain| domain.members(row_idx))
                                             .transpose()?
                                             .flatten();
                                         let row_sr = if let Some(relation) = &members {
@@ -4926,7 +4921,7 @@ fn emit_leaf_captured(
                                                 let mut key =
                                                     crate::elements::MemberKey::index([row_idx])?;
                                                 if let Some(group) =
-                                                    value.domains()[0].reference().group_key()
+                                                    value.info().reference().group_key()
                                                 {
                                                     key = key.group(group.clone());
                                                 }

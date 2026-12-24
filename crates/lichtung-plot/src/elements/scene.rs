@@ -3590,7 +3590,7 @@ pub(crate) struct AuthoredLayer {
     pub(crate) stat: Option<crate::stats::Stat>,
     // Present only on a transient projection. Retains the actual output
     // domain for picking and translates edits to representative input rows.
-    pub(crate) mapped_result: Option<crate::stats::StatResult>,
+    pub(crate) mapped_result: Option<crate::stats::results::MappedDomain>,
     pub(crate) weights: Option<NumericValues>,
     pub(crate) compare_key: Option<AxisValues>,
     pub(crate) id: InstanceId,

@@ -169,13 +169,13 @@ impl DensityResult {
                 if let Some(unit) = values_measure.map(|m| m.height.target()) {
                     values = values.unit(unit)?;
                 }
-                let domain =
-                    fields.domains()[0]
-                        .clone()
-                        .with_component(DataComponentInfo::scientific(
-                            "get_display_density",
-                            &DataPayload::Numeric(values.clone()),
-                        )?)?;
+                let domain = fields
+                    .field_domain(&DensityField::X.into())?
+                    .clone()
+                    .with_component(DataComponentInfo::scientific(
+                        "get_display_density",
+                        &DataPayload::Numeric(values.clone()),
+                    )?)?;
                 Ok::<_, Error>(DensityDisplayData {
                     values,
                     divisor: display.divisor,
@@ -217,14 +217,13 @@ impl DensityResult {
     }
 
     pub(crate) fn select(results: Vec<Self>, group: Option<&GroupKey>) -> Result<Self> {
-        let matches = crate::data::source::collect_source(
-            results
-                .into_iter()
-                .filter(|result| {
-                    group.is_none() || result.domains()[0].reference().group_key() == group
-                })
-                .map(Ok),
-        )?;
+        let mut matches = Vec::new();
+        for result in results {
+            let domain = result.fields().field_domain(&DensityField::X.into())?;
+            if group.is_none() || domain.reference().group_key() == group {
+                crate::data::source::push_source(&mut matches, result)?;
+            }
+        }
         match matches.as_slice() {
             [result] => Ok(result.clone()),
             [] => Err(Error::Data(
@@ -239,12 +238,13 @@ impl DensityResult {
             _ => Err(Error::Data(
                 Diagnostic::new(
                     DiagnosticKind::Ambiguous {
-                        candidates: matches
-                            .iter()
-                            .map(|result| {
-                                DiagnosticReference::Domain(result.domains()[0].reference().clone())
-                            })
-                            .collect(),
+                        candidates: crate::data::source::collect_source(matches.iter().map(
+                            |result| {
+                                let domain =
+                                    result.fields().field_domain(&DensityField::X.into())?;
+                                Ok(DiagnosticReference::Domain(domain.reference().clone()))
+                            },
+                        ))?,
                     },
                     "density has several scientific groups; select an actual group",
                 )

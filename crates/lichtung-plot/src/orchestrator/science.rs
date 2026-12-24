@@ -72,7 +72,7 @@ pub(crate) fn collect(
                     }
                     let layer = primary(registered, &panel.clone().marginal(region))?;
                     for value in marks.scientific_results(registered.source, &layer, side)? {
-                        let group = value.domains()[0].reference().group_key().cloned();
+                        let group = crate::stats::results::layer_group(&layer, value.domains())?;
                         push_result(
                             &mut results,
                             layer.clone(),
@@ -100,7 +100,7 @@ pub(crate) fn collect(
                             .matrix(variable.key.clone(), variable.key.clone()),
                     )?;
                     for value in marks.scientific_results(registered.source, &layer, column)? {
-                        let group = value.domains()[0].reference().group_key().cloned();
+                        let group = crate::stats::results::layer_group(&layer, value.domains())?;
                         push_result(
                             &mut results,
                             layer.clone(),
@@ -155,7 +155,7 @@ pub(crate) fn collect_family_results(
         PreparedFamily::Histogram(marks) => {
             let data = registered.data(operation)?;
             for value in marks.scientific_results(registered.source, data, layer)? {
-                let group = value.domains()[0].reference().group_key().cloned();
+                let group = crate::stats::results::layer_group(layer, value.domains())?;
                 push_result(
                     results,
                     layer.clone(),
@@ -166,7 +166,7 @@ pub(crate) fn collect_family_results(
         }
         PreparedFamily::Density(marks) => {
             for value in marks.scientific_results(registered.source, layer)? {
-                let group = value.domains()[0].reference().group_key().cloned();
+                let group = crate::stats::results::layer_group(layer, value.domains())?;
                 push_result(
                     results,
                     layer.clone(),

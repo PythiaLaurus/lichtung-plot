@@ -220,7 +220,7 @@ impl AuthoredLayer {
     pub(crate) fn original_record(&self, row: usize) -> Option<usize> {
         match &self.mapped_result {
             None => Some(row),
-            Some(result) => result.representative_slots()?.get(row).copied(),
+            Some(domain) => domain.representative(row),
         }
     }
 
@@ -286,15 +286,30 @@ impl AuthoredLayer {
         element: &Element,
         result: &StatResult,
         first: Option<usize>,
-    ) -> Result<Self> {
+    ) -> Result<Option<Self>> {
+        let stat = self.stat.as_ref().expect("statistical mapping");
+        let roles = element.required_roles()?;
+        let x = element
+            .coordinate(stat, DataRole::X)
+            .expect("validated x mapping");
+        let other = roles
+            .iter()
+            .copied()
+            .filter(|&role| role != DataRole::X)
+            .chain([DataRole::PointSize])
+            .filter_map(|role| element.coordinate(stat, role));
+        let domain = result.mapped_domain(&x, other)?;
+        if domain.info().shape() == [0] {
+            return Ok(None);
+        }
         let mut mapped = self.closed_bindings();
         mapped.name.clone_from(&self.name);
         mapped.stat = None;
-        mapped.mapped_result = Some(result.clone());
         let mut bound = element.try_snapshot()?;
         bound.mappings.clear();
         mapped.elements.push(bound);
-        mapped.source_rows = result.domains()[0].source_rows().cloned();
+        mapped.source_rows = domain.info().source_rows().cloned();
+        mapped.mapped_result = Some(domain);
         mapped.weights = None;
         mapped.compare_key = None;
         mapped.overlay_row_mask = None;
@@ -310,11 +325,10 @@ impl AuthoredLayer {
         mapped.arc_radius = None;
         mapped.arc_start = None;
         mapped.arc_end = None;
-        let stat = self.stat.as_ref().expect("statistical mapping");
-        if !stat.is_function() {
-            mapped.bind_point_keys(result)?;
+        if let Some(slots) = result.point_key_slots() {
+            mapped.bind_point_keys(result, slots)?;
         }
-        for &role in element.required_roles()? {
+        for &role in roles {
             let field = element
                 .coordinate(stat, role)
                 .expect("validated coordinate");
@@ -344,7 +358,7 @@ impl AuthoredLayer {
         }
         mapped.bind_point_size(stat, element, result)?;
         mapped.validate_alignment()?;
-        Ok(mapped)
+        Ok(Some(mapped))
     }
 
     fn validate_numeric_mapping(
@@ -415,8 +429,7 @@ impl AuthoredLayer {
         Ok(())
     }
 
-    fn bind_point_keys(&mut self, result: &StatResult) -> Result<()> {
-        let slots = result.point_key_slots().expect("point cells");
+    fn bind_point_keys(&mut self, result: &StatResult, slots: &[usize]) -> Result<()> {
         // Preserve the original label projection, even when a panel
         // contains only one of several distinct keys with the same text.
         for keys in [&mut self.hue, &mut self.group].into_iter().flatten() {

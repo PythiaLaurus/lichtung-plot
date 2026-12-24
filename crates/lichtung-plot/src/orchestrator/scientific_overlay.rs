@@ -70,7 +70,7 @@ pub(crate) enum ScientificOverlaySlot<'src> {
     /// Authored elements sharing a single statistical preparation.
     Stat {
         slot: usize,
-        prepared: stat::PreparedStat,
+        prepared: Box<stat::PreparedStat>,
     },
     /// Matched zero source rows after `source_view`/`split` filtering in this occurrence.
     Empty { slot: usize },
@@ -2161,11 +2161,11 @@ pub(crate) fn collect_scientific_overlay_results(
             if let ScientificOverlaySlot::Stat { prepared, .. } = slot {
                 crate::data::source::reserve_source(results, prepared.results.len())?;
                 for value in &prepared.results {
-                    let domain = value.domains()[0].reference();
-                    let owner = domain.owner().expect("statistical domain owner");
+                    let group =
+                        crate::stats::results::layer_group(&prepared.owner, value.domains())?;
                     results.push(ScientificResultEntry::new(
-                        owner.clone(),
-                        domain.group_key().cloned(),
+                        prepared.owner.clone(),
+                        group,
                         crate::stats::ScientificResult::Stat(value.clone()),
                     ));
                 }

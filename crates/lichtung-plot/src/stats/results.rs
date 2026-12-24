@@ -211,6 +211,27 @@ pub(crate) struct ResultDomains {
     relations: Vec<Arc<[Option<SourceMembers>]>>,
 }
 
+/// A scientific layer invocation can produce several independent tables.
+/// Every table must belong to this occurrence and the same actual group.
+pub(crate) fn layer_group(
+    owner: &ElementRef,
+    domains: &[DataDomainInfo],
+) -> Result<Option<GroupKey>> {
+    let mut domains = domains.iter().map(DataDomainInfo::reference);
+    let domain = domains
+        .next()
+        .ok_or_else(|| Error::Render("statistical result has no output domains".into()))?;
+    let group = domain.group_key();
+    if domain.owner() != Some(owner)
+        || domains.any(|d| d.owner() != Some(owner) || d.group_key() != group)
+    {
+        return Err(Error::Render(
+            "statistical domains disagree on the producing layer or group".into(),
+        ));
+    }
+    Ok(group.cloned())
+}
+
 impl ResultDomains {
     pub(crate) fn push(
         &mut self,
@@ -350,6 +371,28 @@ struct StatData {
 /// An immutable result of one scientific preparation, with real field domains.
 #[derive(Debug, Clone)]
 pub struct StatResult(Arc<StatData>);
+
+/// One actual row domain selected by the fields of a single mark.
+/// Keep the owning result alive across axis training and picking.
+#[derive(Clone, Debug)]
+pub(crate) struct MappedDomain {
+    result: StatResult,
+    index: usize,
+}
+
+impl MappedDomain {
+    pub(crate) fn info(&self) -> &DataDomainInfo {
+        &self.result.domains()[self.index]
+    }
+
+    pub(crate) fn members(&self, row: usize) -> Result<Option<SourceMembers>> {
+        self.result.members_in(self.info().reference(), row)
+    }
+
+    pub(crate) fn representative(&self, row: usize) -> Option<usize> {
+        self.result.representative_slots()?.get(row).copied()
+    }
+}
 
 pub(crate) struct StatDomainInput {
     pub(crate) columns: Vec<(StatField, DataPayload)>,
@@ -569,6 +612,34 @@ impl StatResult {
             })
     }
 
+    pub(crate) fn field_domain(&self, field: &StatField) -> Result<&DataDomainInfo> {
+        let reference = self.0.fields[self.field_index(field)?].domain();
+        Ok(&self.domains()[self.0.domains.index(reference)?])
+    }
+
+    /// An element consumes one row domain, even when the producer publishes
+    /// multiple tables of the same length. The first coordinate selects the
+    /// domain; all other mapped columns must belong to that same instance.
+    pub(crate) fn mapped_domain(
+        &self,
+        anchor: &StatField,
+        fields: impl Iterator<Item = StatField>,
+    ) -> Result<MappedDomain> {
+        let reference = self.0.fields[self.field_index(anchor)?].domain();
+        for field in fields {
+            let other = &self.0.fields[self.field_index(&field)?];
+            if other.domain() != reference {
+                return Err(Error::Data(format!(
+                    "after_stat: {anchor:?} and {field:?} belong to different result domains; map them on separate elements"
+                ).into()));
+            }
+        }
+        Ok(MappedDomain {
+            result: self.clone(),
+            index: self.0.domains.index(reference)?,
+        })
+    }
+
     /// Read the actual owning native field, without a scientific calculation.
     pub fn values(&self, field: impl Into<StatField>) -> Result<&DataPayload> {
         Ok(&self.0.values[self.field_index(&field.into())?])
@@ -668,5 +739,35 @@ impl RenderWithResults {
     /// Actual scientific results in occurrence order.
     pub fn results(&self) -> &[ScientificResultEntry] {
         &self.results
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_length_columns_keep_their_distinct_result_domains() -> Result<()> {
+        let layer = crate::Layer::new([]);
+        let input = |field: WaterfallField| StatDomainInput {
+            columns: vec![(
+                field.into(),
+                DataPayload::Numeric(crate::NumericValues::new(field.name(), [1., 2.])),
+            )],
+            members: vec![None; 2],
+            group: None,
+            keys: None,
+            rows: None,
+        };
+        let result = StatResult::from_domains(
+            layer.reference(),
+            [input(WaterfallField::Start), input(WaterfallField::End)],
+        )?;
+        let start = StatField::from(WaterfallField::Start);
+        let end = StatField::from(WaterfallField::End);
+        let selected = result.mapped_domain(&end, std::iter::empty())?;
+        assert_eq!(selected.info().reference(), result.fields()[1].domain());
+        assert!(result.mapped_domain(&end, std::iter::once(start)).is_err());
+        Ok(())
     }
 }

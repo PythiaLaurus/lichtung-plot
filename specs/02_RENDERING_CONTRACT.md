@@ -2752,6 +2752,13 @@ when a setter changes a previously bound element. Each plotted coordinate of
 a custom reduction needs an explicit output field. Source row numbers cannot
 be inferred by matching the lengths of an input and a result.
 
+An element selects its row domain through the mapped coordinate fields.
+All its coordinates and any mapped marker size must belong to the same
+actual domain, even when two domains have equal lengths. Separate elements
+may use separate domains of one result. An empty domain suppresses only
+its own marks. Row IDs, member relations and picking use the selected
+domain. All domains of a layer result share the producing layer and group.
+
 The drawing pipeline gathers each observed group once per visible layer and
 panel, after applying that layer's row selection. Each element reads the same
 owning result in its own coordinate mapping. Automatic ranges and drawn marks

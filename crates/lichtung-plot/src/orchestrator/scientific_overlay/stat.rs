@@ -10,6 +10,7 @@ use crate::{
 
 pub(crate) struct PreparedStat {
     pub(super) views: Vec<AuthoredLayer>,
+    pub(super) owner: crate::elements::ElementRef,
     pub(super) results: Vec<StatResult>,
     size_guides: Vec<usize>,
 }
@@ -31,7 +32,7 @@ pub(super) fn prepare_panel(panel: &mut PlotRegistrationBuild<'_>) -> Result<()>
             reserve_source(&mut panel.scientific_overlays, 1)?;
             panel.scientific_overlays.push(ScientificOverlaySlot::Stat {
                 slot: entry.slot,
-                prepared,
+                prepared: Box::new(prepared),
             });
         }
     }
@@ -92,10 +93,9 @@ fn prepare(
         let start = views.len();
         for (first, result) in &groups {
             crate::operation::checkpoint()?;
-            if result.domains()[0].shape() == [0] {
+            let Some(mut view) = layer.mapped_element(element, result, *first)? else {
                 continue;
-            }
-            let mut view = layer.mapped_element(element, result, *first)?;
+            };
             host.convert_stat_coordinates(&mut view)?;
             views.push(view);
         }
@@ -119,6 +119,7 @@ fn prepare(
     let results = collect_source(groups.into_iter().map(|(_, value)| Ok(value)))?;
     Ok(PreparedStat {
         views,
+        owner,
         results,
         size_guides,
     })
