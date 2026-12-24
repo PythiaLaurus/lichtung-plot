@@ -1,4 +1,4 @@
-//! Closed interior boundary. All 26 families consume prepared semantics and
+//! Closed interior boundary. All families consume prepared semantics and
 //! selected payloads. Parent composition adapters remain separately classified.
 //! Native coordinate axes and frames share one orientation-aware producer.
 

@@ -21,7 +21,7 @@ use crate::{
 
 /// Active `0.4.0` semantic roles of declared layers, groups, and scientific mark elements (`02`).
 ///
-/// Only roles actually produced by the 25 published families and `0.4.0` native
+/// Only roles actually produced by scientific families and `0.4.0` native
 /// `Drawing`/`Element` declarations are included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

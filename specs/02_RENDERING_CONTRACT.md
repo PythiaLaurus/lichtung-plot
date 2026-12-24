@@ -1132,7 +1132,8 @@ follow the [guide contract](08_GUIDE_SYSTEM.md#whole-series-keys).
 LegendPolicy is one automatic/hidden/explicit-position choice; placement and
 visibility are not independent switches. LegendComposition selects truthful
 Combined/Separate explanations under the [guide contract](08_GUIDE_SYSTEM.md).
-All 26 exact families are Legend-capable; Any is not. Source-owned key geometry,
+Scientific families and `Drawing` implement `kind::Legend`. `Any` and `Table`
+exclude legend configuration. Source-owned key geometry,
 complete final paints and mapping provenance feed one PreparedGuide. Native
 Heatmap/Beeswarm right tracks and Matrix trailing track place their guides once;
 transport for census/Shared identity must not create an outer duplicate.

@@ -3,7 +3,7 @@
     clippy::too_many_arguments,
     clippy::field_reassign_with_default,
     clippy::type_complexity,
-    reason = "complete 53-field object-model dispatch, 25-family role enumeration, and atomic batch ops"
+    reason = "object-model dispatch, family role enumeration, and atomic batch ops"
 )]
 //! Scientific object-model traversal, metadata (`ElementInfo`), local property
 //! readback (`ElementProperties`), owning snapshots (`read_element`), and atomic

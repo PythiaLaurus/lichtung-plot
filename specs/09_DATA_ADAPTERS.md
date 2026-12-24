@@ -37,7 +37,8 @@ publication.
 
 ## Family Frontends And Ownership
 
-Each adapter adds 26 root family aliases of its actual
+Each adapter exports root aliases for all scientific families, `Table`,
+`MappedMarginal` and `MappedMatrix`. Each alias names its actual
 `PlotAdapter<'source, kind::Family>`. `Family::new(...)` and
 `Family::from_data(source, ...)` return the same exact-family frontend as standard
 `Result<Self, AdapterError>`. `new` snapshots direct inputs without installing an

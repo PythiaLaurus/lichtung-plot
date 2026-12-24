@@ -12,7 +12,7 @@
 )]
 //! Unified runtime consumer for primary scientific role/member `element_overrides`,
 //! `render_for_picking()` hit-shape capture, and `Output::drawn_element()` vector
-//! extraction across all 25 published scientific plot families (`02`).
+//! extraction across scientific plot families (`02`).
 //!
 //! Invariant: when a primary mark has no active `LocalEditRecord` override (and
 //! `primary_visible` is `true` and no stroke gap or second dash paint requires

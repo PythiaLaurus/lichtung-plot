@@ -48,7 +48,7 @@ to [property ownership](04_VISUAL_PROPERTY_OWNERSHIP.md), source/precision to
 
 LegendPolicy is automatic, Hidden or explicitly visible at one typed position.
 LegendComposition is closed Combined(default)/Separate, attached by consuming
-Plot::legend_composition on all 26 exact Legend families or Canvas for Shared.
+Plot::legend_composition on exact `kind::Legend` families or Canvas for Shared.
 LegendContent is attached with the same ownership and exact `kind::Legend`
 family scope (including ndarray and polars adapters) via `Plot::legend_content`
 and `Canvas::legend_content`, with `get_legend_content` readback.

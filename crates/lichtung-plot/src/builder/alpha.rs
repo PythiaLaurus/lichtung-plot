@@ -462,7 +462,7 @@ impl PlotDescription {
     /// selector schema, and present bound keys/supplied bins before committing an edit.
     #[expect(
         clippy::too_many_lines,
-        reason = "validates Observations, Single, Keyed (with bound raw key tuples), and Bins (with supplied edges) across all 25 families"
+        reason = "validates Observations, Single, Keyed (with bound raw key tuples), and Bins (with supplied edges) across supported families"
     )]
     pub(crate) fn validate_alpha_encoding_atomic(
         &self,
