@@ -22,9 +22,3 @@ mod row_facets;
 mod scientific_components;
 mod tables;
 mod text;
-
-fn svg_labels<'a>(doc: &'a roxmltree::Document<'a>) -> impl Iterator<Item = &'a str> + Clone {
-    doc.descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .filter_map(|n| n.text())
-}
