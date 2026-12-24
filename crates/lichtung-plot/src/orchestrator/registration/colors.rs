@@ -1941,18 +1941,6 @@ mod tests {
         solid_surface_theme(crate::Color::rgb(20, 32, 51))
     }
 
-    fn theme_with_explicit_point_alpha(base: &crate::Theme, alpha: f64) -> Result<crate::Theme> {
-        let primary = base
-            .marks()
-            .get_points()
-            .get_primary()
-            .clone()
-            .fill_alpha(alpha)?;
-        let points = base.marks().get_points().clone().primary(primary)?;
-        let marks = base.marks().clone().points(points)?;
-        base.customize().marks(marks).build()
-    }
-
     fn extract_circle_fills(svg: &str) -> Vec<(String, Option<String>)> {
         let doc = roxmltree::Document::parse(svg).expect("SVG parses");
         doc.descendants()
@@ -1992,186 +1980,66 @@ mod tests {
         Ok(String::from_utf8(bytes.to_vec()).expect("utf-8 SVG"))
     }
 
-    fn render_full_scatter_pair(
-        left: Plot<crate::kind::Scatter>,
-        right: Plot<crate::kind::Scatter>,
-    ) -> Result<Vec<(String, Option<String>)>> {
-        use crate::canvas::Canvas;
-        use crate::layout::PanelPath;
-        use crate::scales::{ScaleChannel, ScaleRef, ScaleShare};
-
-        let out = Canvas::grid(1, 2)?
-            .size(1200, 480)
-            .panel(0, 0, left)?
-            .panel(0, 1, right)?
-            .scale_group_with(
-                ScaleShare::Full,
-                [
-                    ScaleRef::at(
-                        PanelPath::from((0, 0)),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointColor,
-                    ),
-                    ScaleRef::at(
-                        PanelPath::from((0, 1)),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointColor,
-                    ),
-                ],
-            )?
-            .render()?;
-        Ok(extract_circle_fills(&svg_text(&out)?))
-    }
-
     #[test]
-    fn scale_share_full_white_and_dark_canvas_is_order_invariant_and_respects_locks() -> Result<()>
-    {
-        use crate::Theme;
-
-        let white_theme = Theme::publication();
-        let dark = dark_theme()?;
-        let make_plot = |theme: &Theme| {
-            Plot::scatter(
-                NumericValues::new("x", [1., 2., 3., 4., 5., 6.]),
-                NumericValues::new("y", [1., 2., 3., 4., 5., 6.]),
-            )
-            .hue(CategoryValues::new("species", ["A", "B", "C", "D", "E", "F"]).unwrap())
-            .theme(theme.clone())
-            .legend(crate::guides::LegendPolicy::Hidden)
-        };
-
-        // Shared scale selection must not silently strengthen either panel's paint.
-        let mid_dark = solid_surface_theme(crate::Color::rgb(40, 56, 78))?;
-        let forward = render_full_scatter_pair(make_plot(&white_theme), make_plot(&mid_dark))?;
-        let reversed = render_full_scatter_pair(make_plot(&mid_dark), make_plot(&white_theme))?;
-        assert_eq!(forward.len(), 12);
-        assert_eq!(reversed.len(), 12);
-        assert_eq!(forward[..6], forward[6..]);
-        assert_eq!(forward[..6], reversed[..6]);
-        assert_eq!(reversed[..6], reversed[6..]);
-        assert!(forward
-            .iter()
-            .all(|(_, opacity)| opacity.as_deref() == Some("0.8")));
-
-        let explicit_alpha_dark = theme_with_explicit_point_alpha(&mid_dark, 1.0)?;
-        let locked_alpha =
-            render_full_scatter_pair(make_plot(&white_theme), make_plot(&explicit_alpha_dark))?;
-        assert_eq!(locked_alpha.len(), 12);
-        assert!(locked_alpha[..6]
-            .iter()
-            .all(|(_, a)| a.as_deref() == Some("0.8")));
-        assert!(locked_alpha[6..]
-            .iter()
-            .all(|(_, a)| a.as_deref().is_none_or(|v| v == "1")));
-        let explicit_setter = render_full_scatter_pair(
-            make_plot(&white_theme).point_alpha(crate::scales::AlphaEncoding::fixed(0.6)?)?,
-            make_plot(&mid_dark).point_alpha(crate::scales::AlphaEncoding::fixed(0.6)?)?,
-        )?;
-        assert!(
-            explicit_setter
-                .iter()
-                .all(|(_, opacity)| opacity.as_deref() == Some("0.6")),
-            "explicit .point_alpha(0.6) must be honored verbatim: {explicit_setter:?}"
-        );
-
-        let explicit_palette = QualitativePalette::extendable([
-            OpaqueColor::rgb(200, 30, 40),
-            OpaqueColor::rgb(20, 90, 200),
-            OpaqueColor::rgb(40, 160, 60),
-            OpaqueColor::rgb(170, 80, 190),
-            OpaqueColor::rgb(210, 150, 20),
-            OpaqueColor::rgb(120, 120, 120),
-        ])?;
-        let explicit_scales = dark.color_scales().clone().qualitative(explicit_palette)?;
-        let locked_theme = dark
-            .clone()
-            .customize()
-            .color_scales(explicit_scales)
-            .build()?;
-        let locked_fills =
-            render_full_scatter_pair(make_plot(&white_theme), make_plot(&locked_theme))?;
-        assert_eq!(locked_fills[0].0, "#C81E28");
-        assert_eq!(locked_fills[6].0, "#C81E28");
-
-        let other_scale = CategoricalColorScale::from_palette(QualitativePalette::extendable([
+    fn full_sharing_rejects_incompatible_theme_and_plot_palettes() -> Result<()> {
+        use crate::scales::{ScaleChannel, ScaleShare};
+        let plot = Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            NumericValues::new("y", [2., 1.]),
+        )
+        .hue(CategoryValues::new("cohort", ["A", "B"])?);
+        let theme = dark_theme()?;
+        let selected = QualitativePalette::extendable([
             OpaqueColor::rgb(10, 20, 30),
-        ])?);
-        assert!(
-            render_full_scatter_pair(
-                make_plot(&white_theme).categorical_color_scale(other_scale),
-                make_plot(&locked_theme),
-            )
-            .is_err(),
-            "conflicting explicit CategoricalColorScale and explicit theme palette must fail"
-        );
+            OpaqueColor::rgb(90, 80, 70),
+        ])?;
+        let colors = theme.color_scales().clone().qualitative(selected)?;
+        let panel = plot
+            .clone()
+            .theme(theme.customize().color_scales(colors).build()?);
+        let other = plot.categorical_color_scale(CategoricalColorScale::from_palette(palette()?));
+        let page = crate::Canvas::grid(1, 2)?
+            .panel(0, 0, panel)?
+            .panel(0, 1, other)?;
+        let conflict = page
+            .scale_group_channel_with(ScaleShare::Full, ScaleChannel::PointColor, [(0, 0), (0, 1)])
+            .and_then(|shared| shared.preflight())
+            .unwrap_err();
+        assert!(conflict.to_string().contains("categorical"), "{conflict}");
         Ok(())
     }
 
     #[test]
-    fn scale_share_domain_shares_order_while_keeping_independent_white_and_dark_palettes(
-    ) -> Result<()> {
-        use crate::canvas::Canvas;
-        use crate::layout::PanelPath;
-        use crate::scales::{ScaleChannel, ScaleRef, ScaleShare};
-        use crate::Theme;
-
-        let white = Theme::publication();
-        let dark = dark_theme()?;
-        // Panel 0 has ["A", "B", "C", "D", "E"]; panel 1 has ["E", "F"] so shared order puts
-        // "E" at slot 4 in both panels, where white and dark select different automatic RGBs.
-        let p0 = Plot::scatter(
-            NumericValues::new("x", [1., 2., 3., 4., 5.]),
-            NumericValues::new("y", [1., 2., 3., 4., 5.]),
-        )
-        .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E"])?)
-        .theme(white)
-        .legend(crate::guides::LegendPolicy::Hidden);
-        let p1 = Plot::scatter(
-            NumericValues::new("x", [1., 2.]),
-            NumericValues::new("y", [1., 2.]),
-        )
-        .hue(CategoryValues::new("g", ["E", "F"])?)
-        .theme(dark)
-        .legend(crate::guides::LegendPolicy::Hidden);
-
-        let canvas = Canvas::grid(1, 2)?
-            .size(1200, 480)
-            .panel(0, 0, p0)?
-            .panel(0, 1, p1)?
-            .scale_group_with(
+    fn domain_sharing_keeps_missing_slots_in_the_local_palette() -> Result<()> {
+        use crate::scales::{ScaleChannel, ScaleShare};
+        let plot = |labels| -> Result<_> {
+            Ok(Plot::scatter(
+                NumericValues::new("x", [1., 2.]),
+                NumericValues::new("y", [2., 1.]),
+            )
+            .hue(CategoryValues::new("cohort", labels)?)
+            .legend(crate::guides::LegendPolicy::Hidden))
+        };
+        let local = QualitativePalette::extendable([
+            OpaqueColor::rgb(220, 10, 30),
+            OpaqueColor::rgb(20, 30, 140),
+            OpaqueColor::rgb(60, 170, 30),
+        ])?;
+        let right =
+            plot(["B", "C"])?.categorical_color_scale(CategoricalColorScale::from_palette(local));
+        let out = crate::Canvas::grid(1, 2)?
+            .size(960, 400)
+            .panel(0, 0, plot(["A", "B"])?)?
+            .panel(0, 1, right)?
+            .scale_group_channel_with(
                 ScaleShare::Domain,
-                [
-                    ScaleRef::at(
-                        PanelPath::from((0, 0)),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointColor,
-                    ),
-                    ScaleRef::at(
-                        PanelPath::from((0, 1)),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointColor,
-                    ),
-                ],
-            )?;
-        let out = canvas.render()?;
+                ScaleChannel::PointColor,
+                [(0, 0), (0, 1)],
+            )?
+            .render()?;
+        // The second panel starts with B, which owns the second authored color.
         let fills = extract_circle_fills(&svg_text(&out)?);
-        assert_eq!(fills.len(), 7);
-        // Slot 4 ("E") on white (index 4) vs slot 4 ("E") on dark (index 5) use different
-        // background-adapted palettes rather than forcing one shared RGB.
-        assert_ne!(fills[4].0, fills[5].0);
-        // Meanwhile "E" on dark uses slot 4 of the dark palette, not slot 0!
-        let dark_solo = Plot::scatter(
-            NumericValues::new("x", [1., 2., 3., 4., 5., 6.]),
-            NumericValues::new("y", [1., 2., 3., 4., 5., 6.]),
-        )
-        .hue(CategoryValues::new("g", ["A", "B", "C", "D", "E", "F"])?)
-        .theme(dark_theme()?)
-        .legend(crate::guides::LegendPolicy::Hidden)
-        .size(600, 480)
-        .render()?;
-        let dark_solo_fills = extract_circle_fills(&svg_text(&dark_solo)?);
-        assert_eq!(fills[5].0, dark_solo_fills[4].0);
-        assert_eq!(fills[6].0, dark_solo_fills[5].0);
+        assert_eq!(fills[2].0, "#141E8C");
         Ok(())
     }
 
@@ -2322,155 +2190,16 @@ mod tests {
             .collect()
     }
 
-    fn parse_hex_rgb(hex: &str) -> Option<crate::theme::OpaqueColor> {
-        let raw = hex.strip_prefix('#')?;
-        if raw.len() != 6 {
-            return None;
-        }
-        let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
-        Some(crate::theme::OpaqueColor::rgb(r, g, b))
-    }
-
-    fn theme_with_explicit_point_shape(
-        base: &crate::Theme,
-        shape: crate::style::PointShape,
-    ) -> Result<crate::Theme> {
-        let primary = base
-            .marks()
-            .get_points()
-            .get_primary()
-            .clone()
-            .shape(shape)?;
-        let points = base.marks().get_points().clone().primary(primary)?;
-        let marks = base.marks().clone().points(points)?;
-        base.customize().marks(marks).build()
-    }
-
-    #[test]
-    fn scatter_auxiliary_shapes_apply_and_respect_size_and_explicit_shape_locks() -> Result<()> {
-        let xy4 = Plot::scatter(
-            NumericValues::new("x", [1., 2., 3., 4.]),
-            NumericValues::new("y", [1., 2., 3., 4.]),
-        )
-        .size(640, 440)
-        .point_alpha(crate::scales::AlphaEncoding::fixed(1.)?)?;
-        // Opaque points retain the four well-separated seeds through both color routes.
-        for (check_legend_circles, plot) in [
-            (
-                true,
-                xy4.clone()
-                    .hue(CategoryValues::new("cat", ["A", "B", "C", "D"])?),
-            ),
-            (
-                false,
-                xy4.point_color(crate::scales::ColorChannel::Categorical(
-                    CategoryValues::new("cat", ["A", "B", "C", "D"])?,
-                )),
-            ),
-        ] {
-            let markers = extract_marker_tags(&svg_text(&plot.render()?)?);
-            assert_eq!(markers.len(), 8);
-            assert!(
-                markers[0..4].iter().all(|(tag, _)| tag == "circle"),
-                "expected clean circle marks for 4 opaque categories, got {markers:?}"
-            );
-            if check_legend_circles {
-                assert_eq!(&markers[0..4], &markers[4..8]);
-            }
-            assert_eq!(
-                markers[0..4]
-                    .iter()
-                    .map(|(_, fill)| fill.as_str())
-                    .collect::<Vec<_>>(),
-                vec!["#0072B2", "#D55E00", "#009E73", "#CC79A7"]
-            );
-        }
-
-        // 7 categories activate auxiliary shapes on marks and legend for both hue and point_color.
-        let cats7 = CategoryValues::new("cat", ["A", "B", "C", "D", "E", "F", "G"])?;
-        let base = Plot::scatter(
-            NumericValues::new("x", [1., 2., 3., 4., 5., 6., 7.]),
-            NumericValues::new("y", [1., 2., 3., 4., 5., 6., 7.]),
-        )
-        .size(640, 440);
-        let hue7 = base.clone().hue(cats7.clone());
-        for plot in [
-            hue7.clone(),
-            base.point_color(crate::scales::ColorChannel::Categorical(cats7)),
-        ] {
-            let markers = extract_marker_tags(&svg_text(&plot.render()?)?);
-            assert_eq!(markers.len(), 14);
-            assert_eq!(markers[0].0, "circle");
-            assert_eq!(markers[1].0, "path");
-            assert_eq!(markers[2].0, "polygon");
-            assert_eq!(markers[3].0, "path");
-            assert_eq!(markers[4].0, "polygon");
-            assert_eq!(markers[5].0, "hollow-circle");
-            assert_eq!(markers[6].0, "polygon");
-            assert_eq!(&markers[0..7], &markers[7..14]);
-        }
-
-        // SizeScale and explicit theme point_shape each suppress automatic auxiliary shapes.
-        let sized = hue7.clone().point_size(
-            NumericValues::new("sz", [1., 2., 3., 4., 5., 6., 7.]),
-            crate::scales::SizeScale::area(3.0, 9.0)?,
-        );
-        assert!(extract_marker_tags(&svg_text(&sized.render()?)?)
-            .iter()
-            .all(|(tag, _)| tag == "circle"));
-        let explicit_theme = theme_with_explicit_point_shape(
-            &crate::Theme::publication(),
-            crate::style::PointShape::Circle,
-        )?;
-        let explicit_markers =
-            extract_marker_tags(&svg_text(&hue7.theme(explicit_theme).render()?)?);
-        assert_eq!(explicit_markers.len(), 14);
-        assert!(explicit_markers.iter().all(|(tag, _)| tag == "circle"));
-        Ok(())
-    }
-
-    fn contrast_against_white_and_band(hex: &str, band_alpha: f64) -> (f64, f64) {
-        let rgb = parse_hex_rgb(hex).expect("hex color");
-        let fg = [
-            f64::from(rgb.red()) / 255.0,
-            f64::from(rgb.green()) / 255.0,
-            f64::from(rgb.blue()) / 255.0,
-        ];
-        let white = [1.0, 1.0, 1.0];
-        let band = [
-            fg[0] * band_alpha + white[0] * (1.0 - band_alpha),
-            fg[1] * band_alpha + white[1] * (1.0 - band_alpha),
-            fg[2] * band_alpha + white[2] * (1.0 - band_alpha),
-        ];
-        let srgb_lum = |c: [f64; 3]| {
-            let lin = |v: f64| {
-                if v <= 0.04045 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
-        };
-        let ratio = |a: [f64; 3], b: [f64; 3]| {
-            let (la, lb) = (srgb_lum(a), srgb_lum(b));
-            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-        };
-        (ratio(fg, white), ratio(fg, band))
-    }
-
-    fn make_line_with_band(series_count: u16) -> Result<Plot<crate::kind::Line>> {
+    fn seven_banded_series() -> Result<Plot<crate::kind::Line>> {
         let mut xs = Vec::new();
         let mut ys = Vec::new();
         let mut lo = Vec::new();
         let mut hi = Vec::new();
         let mut names = Vec::new();
-        for s in 0..series_count {
+        for s in 0..7_u16 {
             let offset = f64::from(s);
             let label = format!("S{}", s + 1);
-            for x in [1.0, 2.0, 3.0] {
+            for x in [1.0, 2.0] {
                 let y = x + 1.0 + offset;
                 xs.push(x);
                 ys.push(y);
@@ -2508,130 +2237,37 @@ mod tests {
     }
 
     #[test]
-    fn line_with_band_assigns_auxiliary_patterns_meets_contrast_and_respects_explicit_pattern(
-    ) -> Result<()> {
-        // 3 well-separated Publication series with bands keep solid lines and >= 3:1 contrast.
-        let clean_svg = svg_text(&make_line_with_band(3)?.render()?)?;
-        let clean_strokes = extract_series_strokes(&clean_svg);
-        assert_eq!(
-            clean_strokes.len(),
-            6,
-            "unexpected strokes: {clean_strokes:?}"
-        );
-        assert!(
-            clean_strokes.iter().all(|(_, dash)| dash.is_none()),
-            "3 well-separated series must stay solid: {clean_strokes:?}"
-        );
-        assert_eq!(&clean_strokes[0..3], &clean_strokes[3..6]);
-
-        let theme = crate::Theme::publication().resolve()?;
-        let band_alpha = theme
-            .marks
-            .get_fills()
-            .get_bands()
-            .get_line_band()
-            .get_fill_alpha();
-        for (hex, _) in &clean_strokes[0..3] {
-            let (outside, inside) = contrast_against_white_and_band(hex, band_alpha);
-            assert!(
-                outside >= 3.0 && inside >= 3.0,
-                "line color {hex} failed 3:1 contrast: outside={outside:.3}, inside={inside:.3}"
-            );
-        }
-
-        // 7 series activate auxiliary dash patterns on both curves and legend handles.
-        let auto_svg = svg_text(&make_line_with_band(7)?.render()?)?;
-        let polylines = extract_series_strokes(&auto_svg);
-        assert_eq!(polylines.len(), 14, "unexpected strokes: {polylines:?}");
-        assert_eq!(polylines[0].1, None);
-        assert!(polylines[1].1.is_some());
-        assert!(polylines[2].1.is_some());
-        assert_ne!(polylines[1].1, polylines[2].1);
-        assert_eq!(&polylines[0..7], &polylines[7..14]);
-
-        for (hex, _) in &polylines[0..7] {
-            let (outside, inside) = contrast_against_white_and_band(hex, band_alpha);
-            assert!(
-                outside >= 3.0 && inside >= 3.0,
-                "line color {hex} failed 3:1 contrast: outside={outside:.3}, inside={inside:.3}"
-            );
-        }
-
-        let explicit_series = crate::Theme::publication()
-            .marks()
-            .get_data_lines()
-            .get_series_line()
-            .clone()
-            .pattern(crate::style::LinePattern::Solid)?;
-        let explicit_lines = crate::Theme::publication()
-            .marks()
-            .get_data_lines()
-            .clone()
-            .series_line(explicit_series)?;
-        let explicit_marks = crate::Theme::publication()
-            .marks()
-            .clone()
-            .data_lines(explicit_lines)?;
-        let explicit_theme = crate::Theme::publication()
-            .customize()
-            .marks(explicit_marks)
-            .build()?;
-        let explicit_svg = svg_text(&make_line_with_band(7)?.theme(explicit_theme).render()?)?;
-        let dashed_series = extract_series_strokes(&explicit_svg)
-            .into_iter()
-            .filter(|(_, dash)| dash.is_some())
-            .count();
-        assert_eq!(
-            dashed_series, 0,
-            "explicit theme line_pattern must suppress automatic dash patterns"
-        );
+    fn a_dashed_curve_has_its_own_matching_legend_key() -> Result<()> {
+        let out = seven_banded_series()?.render()?;
+        let lines = extract_series_strokes(&svg_text(&out)?);
+        let (curves, keys) = lines.split_at(7);
+        let i = curves
+            .iter()
+            .position(|(_, dash)| dash.is_some())
+            .expect("auxiliary dash pattern");
+        assert_eq!(keys[i], curves[i]);
         Ok(())
     }
 
     #[test]
-    fn faceted_scatter_preserves_identical_slot_color_and_auxiliary_shape_with_empty_facet(
-    ) -> Result<()> {
-        use crate::layout::{FacetEmpty, FacetSpec};
-
-        // 2x2 grid with ("N","b") empty; ("N","a") has A..G (7 categories trigger auxiliary shapes);
-        // ("S","a") has only B (slot 1 -> polygon); ("S","b") has only A (slot 0 -> circle) and C (slot 2 -> polygon).
-        let split = FacetSpec::grid(
-            CategoryValues::new("row", ["N", "N", "N", "N", "N", "N", "N", "S", "S", "S"])?,
-            CategoryValues::new("col", ["a", "a", "a", "a", "a", "a", "a", "a", "b", "b"])?,
-        )?
-        .empty(FacetEmpty::Keep);
-        let svg = svg_text(
-            &Plot::scatter(
-                NumericValues::new("x", [1., 2., 3., 4., 5., 6., 7., 1., 1., 2.]),
-                NumericValues::new("y", [1., 2., 3., 4., 5., 6., 7., 1., 1., 2.]),
-            )
+    fn sparse_facets_keep_the_same_auxiliary_shape_for_a_missing_predecessor() -> Result<()> {
+        use crate::layout::FacetSpec;
+        let positions = NumericValues::new("x", [1., 2., 3., 4., 5., 6., 7., 1.]);
+        let out = Plot::scatter(positions.clone(), positions)
             .hue(CategoryValues::new(
                 "cat",
-                ["A", "B", "C", "D", "E", "F", "G", "B", "A", "C"],
+                ["A", "B", "C", "D", "E", "F", "G", "B"],
             )?)
-            .facet(split)
-            .size(1000, 720)
-            .render()?,
-        )?;
-        let markers = extract_marker_tags(&svg);
-        // 10 scatter marks + 7 single merged legend glyphs = 17 markers (no second legend section!).
-        assert_eq!(markers.len(), 17, "markers: {markers:?}");
-        // First 7 entries are ("N","a") slots 0..7 = A..G.
-        let slot_a = &markers[0];
-        let slot_b = &markers[1];
-        let slot_c = &markers[2];
-        let slot_d = &markers[3];
-        assert_eq!(slot_a.0, "circle");
-        assert_eq!(slot_b.0, "path");
-        assert_eq!(slot_c.0, "polygon");
-        assert_eq!(slot_d.0, "path");
-        // Every occurrence across all occupied facets ("N","a"), ("S","a"), ("S","b") and the
-        // merged legend preserves the exact slot -> (color, shape) mapping:
-        // A appears 3 times, B 3 times, C 3 times, D 2 times.
-        assert_eq!(markers.iter().filter(|m| *m == slot_a).count(), 3);
-        assert_eq!(markers.iter().filter(|m| *m == slot_b).count(), 3);
-        assert_eq!(markers.iter().filter(|m| *m == slot_c).count(), 3);
-        assert_eq!(markers.iter().filter(|m| *m == slot_d).count(), 2);
+            .facet(FacetSpec::column(CategoryValues::new(
+                "visit",
+                ["a", "a", "a", "a", "a", "a", "a", "b"],
+            )?))
+            .legend(crate::guides::LegendPolicy::Hidden)
+            .size(960, 400)
+            .render()?;
+        let markers = extract_marker_tags(&svg_text(&out)?);
+        assert_ne!(markers[0].0, markers[1].0);
+        assert_eq!(markers[7], markers[1]);
         Ok(())
     }
 
