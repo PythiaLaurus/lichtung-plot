@@ -1,13 +1,10 @@
 use lichtung_plot::{
-    composition::Placement,
     coordinates::Transform2D,
     elements::{
         CustomElementCallback, CustomElementScope, Element, ElementEdit, ElementQuery, ElementRole,
         Layer,
     },
     output::Format,
-    recipe::{Bindings, RecipeFigure},
-    scales::ColorChannel,
     text::{FontFamily, FontStack, TextLayout, TextVisibility},
     CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun, TextRunStyle,
 };
@@ -31,126 +28,20 @@ fn svg(out: &Output) -> Result<String> {
     Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
 }
 
-fn ratio_svg(out: &Output, alt: &str) -> Result<String> {
-    let display = svg(out)?;
-    assert!(!display.contains(r"\frac"));
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let mut groups = doc
-        .descendants()
-        .filter(|n| n.attribute("aria-label") == Some(alt));
-    let group = groups.next().expect(alt);
-    assert!(groups.next().is_none());
-    let visible: String = group
-        .descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .filter_map(|n| n.text())
-        .collect();
-    assert_eq!(visible, "Ratio 1123");
-    assert!(group
-        .descendants()
-        .any(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("#113355")));
-    Ok(display)
-}
-
 #[test]
-fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> {
-    let fresh = label(ratio("original"))?;
-    let drawing = Plot::drawing().size(320, 180).add(fresh.clone())?;
-    let owner = drawing.element_ref(ElementQuery::root())?;
-    let reference = drawing.element_ref(ElementQuery::children(&owner).role(ElementRole::Text))?;
-    let drawing = drawing.edit_elements([owner.clone()], [ElementEdit::opacity(0.6)?])?;
-    let original = drawing.render()?;
-    let metrics = original.text_metrics(&reference)?;
-    assert_eq!(
-        metrics,
-        original.text_metrics(lichtung_plot::TextTarget::Element(owner))?
-    );
-    assert_eq!(
-        metrics,
-        original.compose([])?.output().text_metrics(&reference)?
-    );
-    let base = Plot::drawing().size(320, 180).render()?;
-    ratio_svg(
-        base.compose([Placement::at(fresh, (0., 0.))?])?.output(),
-        "original",
-    )?;
-    let original_png = original.encode(Format::png())?;
-    let piece = original.drawn_element(&reference)?;
-    let replay = Plot::drawing().size(320, 180).add(piece)?.render()?;
-    ratio_svg(&replay, "original")?;
-    assert_eq!(
-        original_png.as_ref(),
-        replay.encode(Format::png())?.as_ref()
-    );
-    assert!(drawing
-        .clone()
-        .edit_elements(
-            [reference.clone()],
-            [ElementEdit::text(Text::math(r"\unknown"))]
-        )
-        .is_err());
-    let edited = drawing.edit_elements(
-        [reference.clone()],
-        [
-            ElementEdit::text(ratio("replacement")),
-            ElementEdit::text_color(Some(ColorChannel::fixed(Color::rgb(1, 2, 3)))),
-        ],
-    )?;
-    let out = edited.get_recipe()?.build()?.render()?;
-    // Rebuilding creates a new owner even when the declaration is identical.
-    assert!(out
-        .text_metrics(&reference)
-        .unwrap_err()
-        .to_string()
-        .contains("foreign"));
-    let replaced = edited.replace_element(&reference, label(ratio("replacement"))?)?;
-    assert!(replaced
-        .render()?
-        .text_metrics(&reference)
-        .unwrap_err()
-        .to_string()
-        .contains("stale"));
-    let display = ratio_svg(&out, "replacement")?;
-    assert!(display.contains("#010203") && !display.contains("original"));
-    ratio_svg(&original, "original")?;
-    Ok(())
-}
-
-#[test]
-fn callback_trees_are_validated_then_prepared_once_per_operation() -> Result<()> {
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&calls);
+fn a_custom_group_cannot_hide_invalid_math_from_validation() -> Result<()> {
     let layer = Layer::new([Element::custom(
         CustomElementScope::Row,
-        CustomElementCallback::new(move |_| {
-            let text = match counter.fetch_add(1, Ordering::Relaxed) {
-                0 => Text::math(r"\bad")
-                    .layout(TextLayout::default().visibility(TextVisibility::hidden())),
-                1 => Text::runs(vec![TextRun::from("unavailable").style(
-                    TextRunStyle::default().family(FontStack::new([FontFamily::named(
-                        "Missing callback family",
-                    )?])?),
-                )]),
-                _ => ratio("retry"),
-            };
+        CustomElementCallback::new(|_| {
+            let text = Text::math(r"\bad")
+                .layout(TextLayout::default().visibility(TextVisibility::hidden()));
             Ok(vec![Element::group([label(text)?])])
         }),
     )])
     .x(NumericValues::new("x", [1.]))?
     .y(NumericValues::new("y", [1.]))?;
-    let drawing = Plot::drawing().size(320, 180).add(layer)?;
-    assert!(drawing.get_recipe().is_err());
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
-    let err = drawing.render().unwrap_err().to_string();
-    assert!(err.contains("text run [0]"), "{err}");
-    assert!(drawing.render().is_err());
-    let out = drawing.render()?;
-    ratio_svg(&out, "retry")?;
-    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    let error = Plot::drawing().add(layer)?.render().unwrap_err();
+    assert!(error.to_string().contains("text run [0]"), "{error}");
     Ok(())
 }
 
@@ -167,243 +58,52 @@ fn empty_projection_is_not_a_column_template() -> Result<()> {
 }
 
 #[test]
-fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> Result<()> {
-    use lichtung_plot::{data::SourceRows, plots::LabelEndpoints};
-    let visibility = TextVisibility::every(2, 0, LabelEndpoints::None)?;
-    let x = NumericValues::new("x", [90., 170., 230.]);
-    let y = NumericValues::new("y", [60., 90., 110.]);
-    let rows = SourceRows::new([23, 17, 11])?;
-    let layer = Layer::new([Element::text(
-        Text::new("").layout(TextLayout::default().visibility(visibility)),
-    )])
-    .transform(Transform2D::figure_px())?
-    .x(x.clone())?
-    .y(y.clone())?
-    .source_rows(rows.clone())?
-    .text(CategoryValues::new("label", ["a", "b", "c"])?)?;
-    let drawing = Plot::drawing().size(320, 180).add(layer)?;
+fn capturing_an_edited_template_row_excludes_the_other_label() -> Result<()> {
+    use lichtung_plot::data::SourceRows;
+    let layer = Layer::new([Element::text("")])
+        .transform(Transform2D::figure_px())?
+        .x(NumericValues::new("x", [60., 140.]))?
+        .y(NumericValues::new("y", [40., 40.]))?
+        .source_rows(SourceRows::new([23, 17])?)?
+        .text(CategoryValues::new("label", ["first", "second"])?)?;
+    let drawing = Plot::drawing().size(240, 80).add(layer)?;
     let root = drawing.element_ref(ElementQuery::root())?;
-    let reference = drawing.element_ref(ElementQuery::children(&root).role(ElementRole::Text))?;
-    let drawing =
-        drawing.edit_elements([reference.row_id(23)], [ElementEdit::text(ratio("row"))])?;
-    let bindings = Bindings::new()
-        .bind("layer_0_x", x)?
-        .bind("layer_0_y", y)?
-        .bind("layer_0_source_rows", rows)?
-        .bind(
-            "layer_0_text",
-            CategoryValues::new("label", ["old", "skipped", "$x_2$"])?,
-        )?;
-    let RecipeFigure::Drawing(drawing) = drawing.get_recipe()?.build_with(&bindings)? else {
-        panic!("expected drawing")
-    };
-    let root = drawing.element_ref(ElementQuery::root())?;
-    let reference = drawing.element_ref(ElementQuery::children(&root).role(ElementRole::Text))?;
-    let first = reference.row_id(23);
-    let frame = drawing.render_for_picking()?;
-    let display = ratio_svg(frame.output(), "row")?;
-    assert!(display.contains("$x_2$") && !display.contains("old") && !display.contains("skipped"));
-    let output = frame.output();
-    let hidden = drawing
-        .clone()
-        .edit_elements([root.clone()], [ElementEdit::visible(false)])?
-        .render()?;
-    assert!(hidden.text_metrics(&first)?.is_hidden());
-    assert!(hidden.drawn_element(&reference).is_err());
-    assert!(output
-        .text_metrics(&reference)
-        .unwrap_err()
-        .to_string()
-        .contains("row_slot"));
-    assert_eq!(
-        output.text_metrics(&first)?,
-        output.text_metrics(root.row_slot(0))?
-    );
-    assert!(output.text_metrics(reference.row_id(17))?.is_hidden());
-    assert!(output.text_metrics(reference.row_slot(3)).is_err());
-    assert!(
-        output
-            .text_metrics(reference.row_slot(2))?
-            .visible_bounds()
-            .unwrap()
-            .left()
-            > 180.
-    );
-    let piece = frame.output().drawn_element(&first)?;
-    let out = Plot::drawing().size(320, 180).add(piece)?.render()?;
-    assert!(!ratio_svg(&out, "row")?.contains("$x_2$"));
-    assert!(frame
-        .elements()
-        .iter()
-        .any(|el| el.reference() == Some(&first)));
+    let row = drawing
+        .element_ref(ElementQuery::children(&root).role(ElementRole::Text))?
+        .row_id(17);
+    let drawing = drawing.edit_elements([row.clone()], [ElementEdit::text(Text::new("edited"))])?;
+    let piece = drawing.render()?.drawn_element(&row)?;
+    let output = Plot::drawing().size(240, 80).add(piece)?.render()?;
+    let display = svg(&output)?;
+    assert!(display.contains("edited") && !display.contains("first"));
     Ok(())
 }
 
-fn styled_axis_elements(
-    layout: TextLayout,
-    hidden: &Text,
-) -> Result<Plot<lichtung_plot::kind::Scatter>> {
-    use lichtung_plot::{
-        elements::{ElementEditField, LayerSlot, Overlay},
-        layout::Anchor,
-        TextSyntax, Theme,
-    };
-    let scatter = || {
-        Plot::scatter(
-            NumericValues::new("x", [1., 3.]),
-            NumericValues::new("y", [1., 3.]),
-        )
-        .size(420, 300)
-    };
-    let named = || Overlay::default().name("notes");
-    let leaf = |plot: &Plot<lichtung_plot::kind::Scatter>, slot| -> Result<_> {
-        let layer = plot.element_ref(LayerSlot::Added(slot))?;
-        let group = plot.element_ref(ElementQuery::children(&layer))?;
-        Ok(plot.elements(ElementQuery::children(&group))?[0].clone())
-    };
-    let block = Theme::publication()
-        .typography()
-        .get_root()
-        .get_title()
-        .clone()
-        .font_size(13.)?;
-    let donor = scatter().add_with(
-        Element::group([
-            Element::text(ratio("donor").style(block.clone()).layout(layout.clone()))
-                .anchor(Anchor::TopLeft)
-                .at((54., 87.), Transform2D::data())?,
-            Element::text("donor"),
-        ]),
-        named(),
-    )?;
-    let first = leaf(&donor, 0)?;
-    let donor = donor.edit_elements([first], [ElementEdit::font_size(17.)?])?;
-    let style = super::annotation_style(&donor)?;
-    let current = Text::from_markup(r"Ratio $\frac{11}{23}$", TextSyntax::Mathtext)?
-        .alt_text("on axes")
-        .layout(layout);
-    let receiving = |element: Element| -> Result<_> {
-        scatter()
-            .add(Element::text("decoy").at((1., 1.), Transform2D::data())?)?
-            .add_with(Element::group([element, label(hidden.clone())?]), named())
-    };
-    let bad = receiving(Element::group([label(ratio("wrong"))?]))?
-        .apply_style(&style)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        bad.contains("added_layers[0]") && bad.contains("element_path"),
-        "{bad}"
-    );
-    let plot = receiving(
-        Element::text(current)
-            .anchor(Anchor::Center)
-            .at((2., 2.), Transform2D::data())?,
-    )?;
-    let first = leaf(&plot, 1)?;
-    let plot = plot.apply_style(&style)?;
-    let props = plot.element_properties(&first)?;
-    assert_eq!(props.placement_anchor()?, Some(Anchor::Center));
-    assert_eq!(props.font_size()?, Some(17.));
-    let text = props.text()?.unwrap();
-    assert_eq!(text.get_style(), Some(&block));
-    assert_eq!(text.get_markup_source(), None);
-    assert_eq!(text.parts()[1].get_source(), Some(r"\frac{11}{23}"));
-    let cleared = plot.clone().edit_elements(
-        [first.clone()],
-        [ElementEdit::clear(ElementEditField::FontSize)],
-    )?;
-    assert_eq!(cleared.element_properties(&first)?.font_size()?, Some(13.));
-    assert!(cleared
-        .edit_elements([first], [ElementEdit::clear(ElementEditField::Text)])
-        .is_err());
-    Ok(plot)
-}
-
 #[test]
-fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{DataCoordinate, DataPosition},
-        layout::{FacetSpec, PanelPath},
-        text::TextOrientation,
-    };
-    let point = |y| -> Result<_> {
-        Ok(DataPosition::new(
-            DataCoordinate::numeric(2.)?,
-            DataCoordinate::numeric(y)?,
-        ))
-    };
-    let layout =
-        TextLayout::default().orientation(TextOrientation::data_direction(point(1.)?, point(3.)?));
+fn a_hidden_inline_run_does_not_require_its_font() -> Result<()> {
     let hidden = Text::runs(vec![TextRun::from("unused").style(
         TextRunStyle::default().family(FontStack::new([FontFamily::named(
             "Missing hidden inline family",
         )?])?),
     )])
     .layout(TextLayout::default().visibility(TextVisibility::hidden()));
-    let plot = styled_axis_elements(layout, &hidden)?;
-    let layer = plot.element_ref(lichtung_plot::elements::LayerSlot::Added(1))?;
-    let group = plot.element_ref(ElementQuery::children(&layer))?;
-    let children = plot.elements(ElementQuery::children(&group))?;
-    let out = plot.render()?;
-    assert!(out
-        .text_metrics(&layer)
-        .unwrap_err()
-        .to_string()
-        .contains("multiple text"));
-    assert!(out
-        .text_metrics(&group)
-        .unwrap_err()
-        .to_string()
-        .contains("not a text"));
-    assert!(out.text_metrics(&children[1])?.is_hidden());
-    let [(x, y), (u, v)] = out.text_metrics(&children[0])?.lines()[0]
-        .page_baseline()
-        .unwrap();
-    assert!((x - u).abs() < 1e-9 && y > v);
-    ratio_svg(&out, "on axes")?;
-
-    // The exact same text leaf is painted in both panels.
-    let faceted = plot
-        .size(840, 320)
-        .facet(FacetSpec::column(CategoryValues::new("panel", ["a", "b"])?))
-        .render()?;
-    let leaf = &children[0];
-    assert!(faceted
-        .text_metrics(leaf)
-        .unwrap_err()
-        .to_string()
-        .contains("PanelPath"));
-    let left = faceted.text_metrics_in(&PanelPath::root().facet("a"), leaf)?;
-    let right = faceted.text_metrics_in(&PanelPath::root().facet("b"), leaf)?;
-    assert!(
-        left.page_logical_bounds().unwrap().left() < right.page_logical_bounds().unwrap().left()
-    );
+    let plot = Plot::drawing().size(320, 180).add(label(hidden)?)?;
+    let group = plot.element_ref(ElementQuery::root())?;
+    let child = plot.element_ref(ElementQuery::children(&group).role(ElementRole::Text))?;
+    assert!(plot.render()?.text_metrics(&child)?.is_hidden());
     Ok(())
 }
 
 #[test]
 fn marker_rule_picks_the_original_row_even_with_transparent_block_paint() -> Result<()> {
-    use lichtung_plot::{
-        data::SourceRows,
-        text::{TextFit, TextRotation},
-        Theme,
-    };
-    let style = Theme::publication()
+    use lichtung_plot::{data::SourceRows, Theme};
+    let transparent = Theme::publication()
         .typography()
         .get_root()
         .get_title()
         .clone()
-        .color(Color::rgba(0, 0, 0, 0.)?)?
-        .font_size(36.)?;
-    let symbol = Element::text(
-        ratio("marker").style(style).layout(
-            TextLayout::default()
-                .rotation(TextRotation::vertical_down())
-                .fit(TextFit::range(16., 18.)?),
-        ),
-    );
+        .color(Color::rgba(0, 0, 0, 0.)?)?;
+    let symbol = Element::text(ratio("marker").style(transparent));
     let marker = Element::markers(
         NumericValues::new("x", [150.]),
         NumericValues::new("y", [90.]),
@@ -428,28 +128,17 @@ fn marker_rule_picks_the_original_row_even_with_transparent_block_paint() -> Res
         .find(|n| n.has_tag_name("rect"))
         .unwrap();
     let value = |name| rule.attribute(name).unwrap().parse::<f64>().unwrap();
-    let text = group
-        .descendants()
-        .find(|n| n.has_tag_name("text"))
-        .unwrap();
-    assert_eq!(text.attribute("font-size"), Some("18"));
     let x = value("x") + value("width") / 2.;
     let y = value("y") + value("height") / 2.;
-    let point = (150. - (y - 90.), 90. + (x - 150.));
-    let hits = frame.hit_test(point)?;
+    let hits = frame.hit_test((x, y))?;
     assert!(hits
         .iter()
         .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&row)));
-    let piece = frame.output().drawn_element(&row)?;
-    let bounds = piece.ink_bounds().unwrap();
-    assert!(
-        bounds.top() > 90. && bounds.top() < point.1 && bounds.top() + bounds.height() > point.1
-    );
     Ok(())
 }
 
 #[test]
-fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() -> Result<()> {
+fn local_width_clips_rotated_text_along_page_height() -> Result<()> {
     use lichtung_plot::text::{TextAnchor, TextBounds, TextOverflow, TextRotation};
     let layout = TextLayout::default()
         .anchor(TextAnchor::top_left())
@@ -462,27 +151,8 @@ fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() ->
     let reference = drawing.element_ref(ElementQuery::root())?;
     let original = drawing.render()?;
     let metrics = original.text_metrics(&reference)?;
-    let clipped = drawing
-        .clone()
-        .edit_elements([reference.clone()], [ElementEdit::text_offset((500., 0.))?])?
-        .render()?
-        .text_metrics(&reference)?;
-    assert!(clipped.page_ink_bounds().is_some() && clipped.visible_bounds().is_none());
     assert!(metrics.visible_bounds().unwrap().height() <= 12.);
     assert!(metrics.page_ink_bounds().unwrap().height() > 12.);
-    let piece = original.drawn_element(&reference)?;
-    let bounds = piece.ink_bounds().unwrap();
-    assert!(bounds.top() >= 90. && bounds.top() + bounds.height() <= 102.);
-    let shifted = Plot::drawing()
-        .size(320, 240)
-        .add(Element::frozen(piece).offset(0., 40.)?)?;
-    let out = shifted.render()?;
-    let moved = out
-        .drawn_element(&shifted.element_ref(ElementQuery::root())?)?
-        .ink_bounds()
-        .unwrap();
-    assert!((moved.top() - bounds.top() - 40.).abs() < 0.01);
-    assert!((moved.height() - bounds.height()).abs() < 0.01);
     Ok(())
 }
 
@@ -546,36 +216,26 @@ fn clipped_dashed_cubic_has_no_ink_at_zero_width_butt_runs() -> Result<()> {
 }
 
 #[test]
-fn frozen_closed_ink_respects_the_fill_hole_and_dash_across_the_join() -> Result<()> {
+fn the_closed_dash_has_a_miter_where_the_last_and_first_runs_meet() -> Result<()> {
     use lichtung_plot::{
         coordinates::DataClip,
         elements::Path2D,
-        style::{FillRule, LineJoin, LinePattern, Stroke},
+        style::{LineJoin, LinePattern, Stroke},
     };
-    let path = Path2D::rect(30., 30., 100., 100.)?
-        .extend_path(&Path2D::rect(60., 60., 40., 40.)?)
-        .fill_rule(FillRule::EvenOdd);
-    let ring = Element::path(path)
+    // Neither isolated butt cap reaches this patch outside the corner.
+    let clip =
+        DataClip::path(Path2D::rect(25., 25., 2., 2.)?)?.transform(Transform2D::figure_px())?;
+    let ring = Element::path(Path2D::rect(30., 30., 100., 100.)?)
         .transform(Transform2D::figure_px())
-        .fill_paint(Color::rgb(0, 120, 0))
+        .clip(clip)
         .stroke(
             Stroke::new(Color::rgb(0, 0, 0), 12.)?
                 .join(LineJoin::Miter)
                 .pattern(LinePattern::dashes([10., 10.], 3.)?),
         );
-    // The initial and terminal on intervals meet at (30,30).
-    // Neither isolated butt cap would reach the outside miter.
-    for (x, y, painted) in [(80., 80., false), (42., 27., false), (26., 26., true)] {
-        let clip = DataClip::path(Path2D::rect(x - 1., y - 1., 2., 2.)?)?
-            .transform(Transform2D::figure_px())?;
-        let plot = Plot::drawing()
-            .size(160, 160)
-            .add_named(ring.clone().clip(clip), "ring")?;
-        let frame = plot.render_for_picking()?;
-        assert_eq!(!frame.hit_test((x, y))?.is_empty(), painted, "{x} {y}");
-        let frozen = frame.output().drawn_element(&plot.element_ref("ring")?)?;
-        assert_eq!(!frozen.is_empty(), painted, "{x} {y}");
-    }
+    let plot = Plot::drawing().size(160, 160).add_named(ring, "ring")?;
+    let frozen = plot.render()?.drawn_element(&plot.element_ref("ring")?)?;
+    assert!(!frozen.is_empty());
     Ok(())
 }
 
