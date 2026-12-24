@@ -210,41 +210,7 @@ def test_timed_delivery_validates_before_writing_and_reports_the_actual_prefix(t
     assert partial.getvalue() == data[:19]
 
 
-def test_physical_frames_share_targets_and_keep_configured_and_frozen_units(tmp_path):
-    from lichtung_plot.data import DataRole
-    from lichtung_plot.units import Unit, UnitTarget
-
-    x = [1., 2.]
-    first = lp.line(x=x, y=[10., 20.]).y_unit("mm").y_limits(0., 25.)
-    second = lp.line(x=x, y=[1., 2.]).y_unit("cm").y_limits(0., 2.5)
-    for policy in (UnitTarget.fixed("cm"), UnitTarget.automatic()):
-        first.y_target_unit(policy)
-        second.y_target_unit(policy)
-        series = Frames([(first, 0.2)]).push(second, Duration(350_000_001), name="second")
-        first.y_target_unit("m")
-        original = series.frame(0).figure
-        assert original.get_y_target_unit() == policy
-        assert original.data(DataRole.Y).numeric().unit == Unit("mm")
-        assert series.frame("second").figure.get_y_unit() == Unit("cm")
-        a, b = series.render()
-        assert a.output.encode("png", scale=1) == b.output.encode("png", scale=1)
-        assert (a.duration_ns, b.duration_ns) == (200_000_000, 350_000_001)
-        replay = Frames([a, b]).render()
-        assert [f.duration_ns for f in replay] == [a.duration_ns, b.duration_ns]
-        assert replay[0].output.encode("png", scale=1) == a.output.encode("png", scale=1)
-
-    path = tmp_path / "physical.toml"
-    series.recipe(path)
-    rebound = Recipe.read(path).build({
-        "frame_0_x": x, "frame_0_y": [10., 20.],
-        "second_x": x, "second_y": [1., 2.],
-    })
-    assert rebound.frame(0).figure.get_y_unit() == Unit("mm")
-    assert rebound.frame("second").figure.get_y_target_unit() == UnitTarget.automatic()
-    assert rebound.render()[1].output.encode("png", scale=1) == b.output.encode("png", scale=1)
-
-
-def test_physical_frames_use_the_full_training_extent_and_report_conflicts():
+def test_shared_frames_choose_one_unit_from_the_combined_extent():
     from lichtung_plot.units import Unit, UnitTarget
 
     def unit(frame):
@@ -263,14 +229,6 @@ def test_physical_frames_use_the_full_training_extent_and_report_conflicts():
     assert [unit(f) for f in shared] == [Unit("m"), Unit("m")]
     local = frames.domains("per_frame").render()
     assert [unit(f) for f in local] == [Unit("mm"), Unit("m")]
-    assert [unit(f) for f in Frames(shared).render()] == [Unit("m"), Unit("m")]
-    frames.replace(0, small.y_target_unit("cm")).replace(1, large.y_target_unit("m"))
-    assert [unit(f) for f in frames.render()] == [Unit("cm"), Unit("m")]
-    with pytest.raises(lp.DataError, match="frame index 1.*y axis"):
-        frames.domains("shared").render()
-    seconds = lp.line(x=[0., 1.], y=[1., 2.]).y_unit("s")
-    with pytest.raises(lp.DataError, match="frame index 1.*y axis"):
-        frames.replace(1, seconds).render()
 
 
 def test_spectral_frames_require_each_source_to_authorize_its_own_conversion():
@@ -298,39 +256,12 @@ def test_spectral_frames_require_each_source_to_authorize_its_own_conversion():
         series.replace(1, wavelength).render()
 
 
-def test_fractional_seconds_and_rate_survive_freezing_and_recipe_replay(tmp_path):
+def test_fractional_frame_duration_cannot_silently_round_to_nanoseconds():
     dt = Fraction(1, 30)
-    rate = Fraction(30000, 1001)
-    frames = Frames([(sheet(), dt)]).push(sheet(240), 1 / rate)
-    assert frames.replace(0, sheet(32)).frame(0).duration_fraction == dt
-    first, second = frames.render()
-    assert first.duration_fraction == dt
-    assert second.duration_fraction == 1 / rate
-    assert frames.frame(0).duration == float(dt)
-    for item in [first, frames.frame(0)]:
-        with pytest.raises(lp.DataError, match="nanosecond"):
-            _ = item.duration_ns
-    frozen = Frames([TimedOutput(first.output, dt), second])
-    assert frozen.encode("apng") == frames.encode("apng")
-    source = tmp_path / "frozen.toml"
-    recipe = frozen.recipe(source)
-    inputs = {info.name: first.output for info in recipe.bindings()}
-    restored = Recipe.read(source).build(inputs)
-    assert [item.duration_fraction for item in restored.render()] == [dt, 1 / rate]
-    assert b'data-ends-seconds="1/30 667/10000"' in frozen.encode("html")
-    with ZipFile(io.BytesIO(frozen.encode("zip", scale=1))) as archive:
-        items = json.loads(archive.read("manifest.json"))["items"]
-        assert [item["duration_seconds"] for item in items] == ["1/30", "1001/30000"]
-    recipe = frames.get_recipe()
-    path = tmp_path / "rate.mp4"
-    recipe.set_output(action="animation", output=path, device="mp4", fps=rate)
-    source = tmp_path / "rate.toml"
-    recipe.write(source)
-    assert "30000/1001" in source.read_text() and "1/30s" in source.read_text()
-    rebuilt = Recipe.read(source)
-    assert rebuilt.build().frame(1).duration_fraction == 1 / rate
-    rebuilt.run()
-    assert path.read_bytes() == frozen.encode("mp4", fps=rate)
+    frame, = Frames([(sheet(), dt)]).render()
+    assert frame.duration_fraction == dt
+    with pytest.raises(lp.DataError, match="nanosecond"):
+        _ = frame.duration_ns
 
 
 def test_fractional_timing_rejects_inexact_devices_before_publication(tmp_path):

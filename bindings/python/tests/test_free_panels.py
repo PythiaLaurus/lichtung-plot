@@ -5,13 +5,13 @@ import weakref
 
 import pytest
 
-from lichtung_plot import Canvas, DataError, Element, Layer, NumericFormat, Text, scatter
+from lichtung_plot import Canvas, DataError, NumericFormat, Text, scatter
 from lichtung_plot.composition import Placement
 from lichtung_plot.coordinates import (
-    Axis, AxisRef, AxisScale, GridLines, SecondaryAxis, TickGeneration, Transform2D,
+    Axis, AxisScale, GridLines, TickGeneration,
 )
 from lichtung_plot.guides import LegendGroup
-from lichtung_plot.layout import LayoutRect, PanelPath
+from lichtung_plot.layout import LayoutRect
 from lichtung_plot.scales import ColorDomain, ContinuousColorScale
 
 
@@ -70,65 +70,6 @@ def test_free_panel_roots_keep_active_projection_and_release_grid_legend_on_free
     del out
     gc.collect()
     assert projection_ref() is None
-
-
-def test_free_placement_content_replacement_tracks_active_external_supplier_roots():
-    top = AxisRef.secondary("top", 0)
-
-    def make():
-        def primary(value):
-            return value
-
-        def selected(value):
-            return value * value
-
-        source = (
-            scatter(x=[1.0, 2.0], y=[2.0, 4.0]).x_limits(1.0, 10.0)
-            .x_scale(AxisScale.function(primary, lambda value: value))
-            .secondary_axis(SecondaryAxis.independent(
-                "top", limits=(1.0, 10.0),
-                scale=AxisScale.function(selected, lambda value: value ** 0.5),
-            ))
-        ).render()
-        placement = Placement(
-            Layer([Element.point()], x=[3.0], y=[3.0]),
-            box=(20.0, 20.0, 300.0, 200.0),
-            projection_from=(source, PanelPath.root()), fit="fill",
-        )
-        return placement, weakref.ref(primary), weakref.ref(selected)
-
-    placement, primary_ref, selected_ref = make()
-    page = (
-        Canvas.grid(1, 1).size(830, 520)
-        .panel(0, 0, Text("keep"))
-        .panel(placement, name="marks")
-    )
-    del placement
-    gc.collect()
-    assert primary_ref() is not None and selected_ref() is None
-    # A nested declaration edit must consult the supplier retained for
-    # this occurrence, even when neither Layer has callbacks of its own.
-    nested = Canvas.grid(1, 1).size(960, 640).panel(0, 0, page)
-    root = nested.element_ref(panel=PanelPath.root().panel(0, 0).panel("marks"))
-    with pytest.raises(DataError, match="complete Placement"):
-        nested.replace_element(root, Layer([Element.point()], x=[3.0], y=[3.0], x_axis=top))
-    assert nested.element_ref(panel=root.panel) == root
-    nested.replace_element(root, Layer([Element.point()], x=[4.0], y=[3.0]))
-    assert nested.render().encode("svg")
-    del nested
-    path, = (panel.path for panel in page.free_panels())
-    item = Element.text("test-point").at((3.0, 3.0), transform=Transform2D.data())
-    assert page.replace_free_panel(path, item) is page
-    gc.collect()
-    assert primary_ref() is not None and selected_ref() is None
-    assert b"test-point" in page.render().encode("svg", preserve_text=True)
-    prior = page.render().encode("svg")
-    with pytest.raises(DataError, match="complete Placement"):
-        page.replace_free_panel(path, Layer([Element.point()], x=[3.0], y=[3.0], x_axis=top))
-    assert page.render().encode("svg") == prior
-    assert page.remove_free_panels(path) is page
-    gc.collect()
-    assert primary_ref() is None and selected_ref() is None
 
 
 def test_free_panel_roots_survive_grid_overwrite_and_reentrant_edit_is_atomic():

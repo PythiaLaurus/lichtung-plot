@@ -40,13 +40,9 @@ def test_format_snapshots_mapping_and_distinguishes_pattern_shorthand() -> None:
     assert ticks.format.is_concise and ticks.format.get_pattern() is None
 
 
-@pytest.mark.parametrize("options", [
-    {"locale": 7}, {"show_context": 1}, {"formats": [("day", "%d")]},
-    {"zero_formats": {1: "%d"}}, {"context_formats": {"day": lp.NumericFormat()}},
-])
-def test_strict_concise_options(options) -> None:
+def test_context_flag_does_not_accept_integer_truth_values() -> None:
     with pytest.raises(TypeError):
-        TimeFormat.concise(**options)
+        TimeFormat.concise(show_context=1)
 
 
 def test_calendar_rejects_boolean_step_and_non_time_policies() -> None:

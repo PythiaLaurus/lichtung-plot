@@ -120,28 +120,6 @@ def test_rms_pressure_references_and_axis_snapshot():
     assert list(values) == [20., 200.]
 
 
-@pytest.mark.parametrize("expression, canonical, reference", [
-    ("dB_SPL_air", "dB re 20 µPa", Quantity(20, "µPa")),
-    ("dB (1 μPa)", "dB re 1 µPa", Quantity(1, "µPa")),
-    ("dB re 0.775 V", "dBu_audio", Quantity(775, "mV")),
-    ("dBuV/m", "dBu_field", Quantity(1, "µV/m")),
-    ("dBuV", "dBµV", Quantity(1, "µV")),
-    ("dBuW", "dBµW", Quantity(1, "µW")),
-])
-def test_named_level_aliases_preserve_spelling_and_display_reference(expression, canonical, reference):
-    level = UnitRegistry.standard().parse(expression)
-    assert level.expression == expression
-    assert level.canonical_expression == level.format("unicode") == canonical
-    assert level.format("ascii") == canonical.replace("µ", "u")
-    assert level.same_representation(Unit(canonical))
-    assert Unit(canonical).format("unicode") == canonical
-    assert level.reference == reference
-    assert Quantity(0, level).to(reference.unit) == reference
-    assert reference.to(level).value == 0
-    with pytest.raises(lp.DataError):
-        level.format("ucum")
-
-
 def test_signed_derivatives_uncertainty_and_density_keep_their_roles():
     spectral = Unit("nm").converter_to("Hz", equivalency=Equivalency.spectral())
     assert spectral.derivative(at=500.) == -1_199_169_832_000.

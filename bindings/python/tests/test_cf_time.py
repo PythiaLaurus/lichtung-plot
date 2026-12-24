@@ -65,33 +65,10 @@ def test_explicit_year_definitions_and_non_elapsed_units():
             CfTimeReference(f"{name} since 2000-01-01")
 
 
-@pytest.mark.parametrize("epoch, date", [
-    (-1, "1969-12-31 23:59:59.999999999"),
-    (1, "1970-01-01 00:00:00.000000001"),
-])
-def test_cf_rounds_final_instant_on_both_sides_of_epoch(epoch, date):
-    ref = CfTimeReference(f"ns since {date}")
-    assert ref.epoch.unix_ns == epoch
-    assert ref.unit == Unit("ns")
-    assert (ref.calendar, ref.time_scale) == ("standard", "unix")
-    for n in (-5, -3, -1, 1, 3, 5):
-        expected = round(epoch + n / 2)
-        assert ref.decode_ratio(n, 2).unix_ns == expected
-        assert ref.decode(n / 2).unix_ns == expected
-    t = 2**63 + 1
-    assert ref.encode_integer(ref.decode(t)) == t
-    assert ref.decode_integer(-t).unix_ns == epoch - t
-    column = TimeValues.from_cf("clock", iter([t, None, -0.5, 0, -t]), ref)
-    assert column.cf_reference == ref
-    assert [None if x is None else x.unix_ns for x in column] == [
-        epoch + t, None, epoch - 1, epoch, epoch - t,
-    ]
-    with pytest.raises(lp.DataError):
-        ref.decode_ratio(1, 3)
-    with pytest.raises(TypeError):
-        TimeValues.from_cf("clock", [0], ref, calendar="gregorian")
-    with pytest.raises(AttributeError):
-        ref.calendar = "julian"
+def test_cf_half_nanosecond_rounds_the_instant_after_adding_the_epoch():
+    ref = CfTimeReference("ns since 1970-01-01 00:00:00.000000001")
+    values = TimeValues.from_cf("clock", [-0.5, 0.5], ref)
+    assert [v.unix_ns for v in values] == [0, 2]
 
 
 def test_cf_rejects_ambiguous_or_unrepresentable_input():

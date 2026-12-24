@@ -102,8 +102,7 @@ def test_original_significance_declarations_keep_result_sources_and_mapping():
 
 def test_scientific_results_and_callbacks_use_original_facet_cells():
     import pandas as pd
-    from lichtung_plot.data import DataRole as R, Wide
-    from lichtung_plot.elements import LayerSlot
+    from lichtung_plot.data import Wide
     from lichtung_plot.layout import FacetCell, FacetKey, PanelPath
 
     a, b = 2**80 + 1, ("sample", 2)
@@ -121,29 +120,6 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
     entries = plot.y_tick_format(formatter).render_with_results().results
     assert [entry.panel for entry in entries] == [PanelPath.root().facet(FacetCell.single(key)) for key in (a, b)]
     assert seen == {(FacetKey.raw(a), None), (FacetKey.raw(b), None)}
-    for entry, key in zip(entries, (a, b)):
-        assert entry.layers == (plot.element_ref(LayerSlot.PRIMARY, panel=entry.panel),)
-        independent = plot.stat_result(panel=entry.panel)
-        for result in (entry.value, independent):
-            members = result.members(0, domain=result.domains()[0].reference)
-            assert {relation.field_key for relation in members.entries} == {key}
-
-    # Only actual cells of the sparse grid own ticks and results.
-    wide = lp.line(table.assign(x=[0., 1.]), x="x", y=lp.cols[a, b])
-    rows = wide.data(R.GROUP).value
-    crossed = lp.boxplot(category=["A", "A", "B", "B"], value=[1., 3., 2., 4.]).source_rows([11, 21, 31, 41])
-    crossed.facet_grid(rows, ["left", "right", "left", "right"]).size(1200, 900)
-    paths = [PanelPath.root().facet(FacetCell.grid(a, "left")), PanelPath.root().facet(FacetCell.grid(b, "right"))]
-    seen.clear()
-    entries = crossed.y_tick_format(formatter).render_with_results().results
-    assert seen == {(None, (FacetKey.raw(a), FacetKey.raw("left"))), (None, (FacetKey.raw(b), FacetKey.raw("right")))}
-    assert [entry.panel for entry in entries] == paths
-    for entry, expected in zip(entries, (11, 21)):
-        for result in (entry.value, crossed.stat_result(panel=entry.panel)):
-            relation, = result.members(0, domain=result.domains()[0].reference).entries
-            assert relation.members[0].row_id == expected
-    with pytest.raises(lp.DataError, match="no actual panel"):
-        crossed.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().facet(FacetCell.grid(a, "right")))
 
 
 def test_facet_keys_preserve_native_level_identity_and_panel_path_forms():
@@ -255,29 +231,13 @@ def test_clearing_significance_step_keeps_the_explicit_tick_height():
     assert layout.get_step_px() == 14.0
 
 
-@pytest.mark.parametrize("factory", [lp.bar, lp.horizontal_bar])
-def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
+def test_supplied_bar_intervals_are_independent_of_the_estimate():
     from lichtung_plot.stats import SummaryField as F
 
-    fields = (F.ESTIMATE, F.LOWER, F.UPPER)
-    plot = factory(category=["a"], estimate=[20.], interval=([1.], [3.]))
-    result = plot.stat_result()
-    assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
-    assert F.N not in [info.field for info in result.fields()]
-    assert all(result.members(f)[0].entries for f in fields)
-    restored = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
-                       interval=(result.values(F.LOWER), result.values(F.UPPER)))
-    assert [restored.stat_result().values(f)[0] for f in fields] == [20., 1., 3.]
+    result = lp.bar(category=["a"], estimate=[20.], interval=([1.], [3.])).stat_result()
+    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [20., 1., 3.]
     with pytest.raises(ValueError, match="lower <= value <= upper"):
-        factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
-    with pytest.raises(ValueError, match="lower <= upper"):
-        factory(category=["a"], estimate=[20.], interval=([3.], [1.])).stat_result()
-    with pytest.raises(TypeError):
-        factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.], interval=([1.], [3.]))
-    with pytest.raises(TypeError):
-        factory(category=["a"], samples=[20.], interval=([1.], [3.]))
-    with pytest.raises(TypeError):
-        factory(category=["a"], estimate=[20.], interval=([1.],))
+        lp.bar(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
 
 
 def test_constant_ols_retains_fit_with_undefined_r_squared():

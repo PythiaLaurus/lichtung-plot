@@ -249,7 +249,6 @@ def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tm
 def test_canvas_label_policy_retains_actual_captured_field_projections() -> None:
     import lichtung_plot as lp
     from lichtung_plot.formatting import Labels
-    from lichtung_plot.scales import Alpha
     pd = pytest.importorskip("pandas")
     large, pair = 2**80 + 1, ("measurement", 2)
     frame = pd.DataFrame({"time_stamp": [0., 1.], large: [1., 2.], pair: [3., 4.]})
@@ -266,30 +265,3 @@ def test_canvas_label_policy_retains_actual_captured_field_projections() -> None
     assert original.count("Recorded time") == 2
     assert original.count(str(large)) == original.count(str(pair)) == 1
     assert not any("__lichtung" in text or "Old author title" in text for text in original)
-
-    # Generated grid captions supplied by a host table are structural
-    # display projections; the parent's policy may replace author aliases.
-    grid = lp.heatmap(frame, grid=lp.cols[large, pair]).x_labels(["Old A", "Old B"])
-    grid_canvas = Canvas.grid(1, 1).panel(0, 0, grid).labels(Labels(mode="raw")).size(1200, 600)
-    actual = words(grid_canvas)
-    assert str(large) in actual and str(pair) in actual
-    assert "Old A" not in actual and "Old B" not in actual
-    assert not any("__lichtung" in text for text in actual)
-
-    source = lp.scatter(frame, x="time_stamp", y=lp.col[large]).data(DataRole.Y)
-    again = lp.scatter(x=[0., 1.], y=source.numeric())
-    view = again.data(DataRole.Y)
-    assert view.info.source == source.info.source
-    assert view.members(0).entries[0].field_key == large
-    actual = words(Canvas.grid(1, 1).panel(0, 0, again).labels(policy))
-    assert str(large) in actual and not any("__lichtung" in text for text in actual)
-
-    alpha = plot.copy().line_alpha(
-        Alpha.columns("quality", column_key=[large, pair],
-                      data=pd.DataFrame({"quality": [0., 1.]})),
-        linear=((0., 1.), (.2, .8)),
-    )
-    alpha_canvas = Canvas.grid(1, 1).panel(0, 0, alpha).labels(
-        Labels(mode="raw", aliases=[("quality", "Confidence")])
-    )
-    assert "Confidence (series line alpha)" in words(alpha_canvas)

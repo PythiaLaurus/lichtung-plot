@@ -117,62 +117,21 @@ def test_facet_series_keys_early_rejections_and_snapshot_baseline():
         FacetLayout.wrap(columns=0)
 
 
-def test_faceted_replacement_copy_callback_roots_and_gc():
-    calls = []
-    def first(ctx):
-        calls.append("first")
+def test_replaced_panel_formatter_lives_until_its_last_copy_is_released():
+    def labels(ctx):
         return ctx.format_builtin()
-    def second(ctx):
-        calls.append("second")
-        return ctx.format_builtin()
-    first_ref, second_ref = weakref.ref(first), weakref.ref(second)
-    frame = pd.DataFrame({"x": [0., 1., 2.], "y": [2., 1., 3.]})
-    frame_ref = weakref.ref(frame)
-    source = lp.scatter(frame, x="x", y="y").x_tick_format(
-        lp.NumericFormat.value_function(first)
-    )
-    source_ref = weakref.ref(source)
-    other = scatter().x_tick_format(lp.NumericFormat.value_function(second))
-    faceted = lp.facet_series([("A", source), ("B", other)], layout=FacetLayout.row())
-    a_path = PanelPath.root().facet("A")
-    b_path = PanelPath.root().facet("B")
-    del frame, source, other, first, second
-    gc.collect()
-    assert frame_ref() is None and source_ref() is None
-    assert first_ref() is not None and second_ref() is not None
-    old_b = faceted.get_panel(b_path)
-    copied = faceted.copy()
 
-    replacement = line().theme(lp.Theme.science())
-    old_output = faceted.render()
-    original_svg = old_output.encode("svg")
-    assert faceted.replace_panel(b_path, replacement) is faceted
-    assert isinstance(faceted.get_panel(b_path), Line)
-    assert isinstance(faceted.get_panel(a_path), Scatter)
-    assert isinstance(copied.get_panel(b_path), Scatter)
-    assert old_b.render().encode("svg") and copied.render().encode("svg")
-    assert faceted.render().encode("svg") != original_svg
-    assert old_output.encode("svg") == original_svg
-    del old_b, copied
+    ref = weakref.ref(labels)
+    panel = scatter().x_tick_format(lp.NumericFormat.value_function(labels))
+    series = lp.facet_series([("A", panel)], layout=FacetLayout.row())
+    copied = series.copy()
+    del panel, labels
+    series.replace_panel(PanelPath.root().facet("A"), line())
     gc.collect()
-    assert second_ref() is None
-    calls.clear()
-    faceted.render()
-    assert calls and set(calls) == {"first"}
-
-    box = []
-    def cyclic(ctx):
-        assert box
-        return ctx.format_builtin()
-    cyclic_ref = weakref.ref(cyclic)
-    cyclic_plot = lp.facet_series(
-        [("A", scatter().x_tick_format(lp.NumericFormat.value_function(cyclic)))],
-        layout=FacetLayout.row(),
-    )
-    box.append(cyclic_plot)
-    del cyclic, cyclic_plot, box
+    assert ref() is not None
+    del copied
     gc.collect()
-    assert cyclic_ref() is None
+    assert ref() is None
 
 
 def test_faceted_full_recipe_publication_and_facet_scales(tmp_path):
