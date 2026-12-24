@@ -3,17 +3,17 @@ pub(crate) mod grid;
 use crate::{
     builder::PlotDescription,
     data::{source::collect_source, GroupDimension},
-    stats::{distribution, Bandwidth, PopulationKeys, SampleRows, SampleView, WidthRule},
+    stats::{distribution, Bandwidth, DistributionSource, SampleView, WidthRule},
     units::Unit,
-    Error, NumericValues, Result,
+    Error, Result,
 };
 
 #[derive(Clone, Copy)]
 pub(super) struct WidthFit<'a> {
     pub(super) bandwidth: &'a Bandwidth,
-    pub(super) weights: Option<&'a NumericValues>,
+    pub(super) source: Option<&'a dyn DistributionSource>,
     pub(super) adjust: f64,
-    pub(super) chart: Option<&'a PlotDescription>,
+    pub(super) categorical: Option<&'a PlotDescription>,
     pub(super) unit: Option<&'a Unit>,
 }
 
@@ -21,9 +21,9 @@ impl Default for WidthFit<'_> {
     fn default() -> Self {
         Self {
             bandwidth: &Bandwidth::Scott,
-            weights: None,
+            source: None,
             adjust: 1.,
-            chart: None,
+            categorical: None,
             unit: None,
         }
     }
@@ -32,11 +32,15 @@ impl Default for WidthFit<'_> {
 impl<'a> WidthFit<'a> {
     pub(super) fn new(chart: &'a PlotDescription, unit: Option<&'a Unit>) -> Self {
         Self {
-            chart: Some(chart),
+            source: Some(chart),
+            categorical: matches!(
+                chart.kind(),
+                super::PlotKind::Violin | super::PlotKind::Raincloud
+            )
+            .then_some(chart),
             unit,
             bandwidth: chart.density_bandwidth_spec(),
             adjust: chart.density_adjust_spec(),
-            weights: chart.payload.input.distribution_weights(),
         }
     }
     pub(super) fn axis(chart: &'a PlotDescription, side: usize) -> Self {
@@ -45,15 +49,14 @@ impl<'a> WidthFit<'a> {
             chart.source_unit(chart.payload.axis_order.pair([0, 1])[side]),
         )
     }
-    pub(super) fn weight(self, slot: usize) -> crate::Result<Option<f64>> {
-        self.weights
-            .map(|column| {
-                column.get(slot).flatten().ok_or_else(|| {
-                    Error::Data(format!("distribution weights: missing mass at slot {slot}").into())
-                })
-            })
-            .transpose()
+    pub(super) fn weighted(self) -> bool {
+        self.source.and_then(DistributionSource::weights).is_some()
     }
+
+    pub(super) fn weight(self, slot: usize) -> Result<Option<f64>> {
+        self.source.map_or(Ok(None), |source| source.weight(slot))
+    }
+
     fn rule(self, values: &[f64], slots: impl Iterator<Item = usize>) -> Result<WidthRule> {
         let function = match self.bandwidth {
             Bandwidth::Scott => return Ok(WidthRule::Scott),
@@ -69,17 +72,13 @@ impl<'a> WidthFit<'a> {
             Bandwidth::Function(f) | Bandwidth::FactorFunction(f) => f,
         };
         let slots = collect_source(slots.map(Ok))?;
-        let (Some(chart), Some(&first)) = (self.chart, slots.first()) else {
+        let (Some(source), Some(&first)) = (self.source, slots.first()) else {
             return Err(Error::Render(
                 "density bandwidth callback has no sample".into(),
             ));
         };
-        let mut keys = PopulationKeys::new(chart).roles(first)?;
-        let categorical = matches!(
-            chart.kind(),
-            super::PlotKind::Violin | super::PlotKind::Raincloud
-        );
-        let (category, series) = if categorical {
+        let mut keys = source.keys().roles(first)?;
+        let (category, series) = if let Some(chart) = self.categorical {
             keys.retain(|(r, _)| {
                 matches!(r, GroupDimension::FacetRow | GroupDimension::FacetColumn)
             });
@@ -92,7 +91,7 @@ impl<'a> WidthFit<'a> {
         } else {
             (None, None)
         };
-        let rows = SampleRows::distribution(chart, &slots)?;
+        let rows = source.sample_rows(&slots)?;
         let view = SampleView {
             position: None,
             values,
@@ -129,12 +128,7 @@ impl<'a> WidthFit<'a> {
             let (mass, width) = distribution::mass_bandwidth(values, weights, rule)?;
             (Some(mass), width)
         } else {
-            let allow_constant = self.chart.is_some_and(|chart| {
-                matches!(
-                    chart.kind(),
-                    super::PlotKind::Violin | super::PlotKind::Raincloud
-                )
-            });
+            let allow_constant = self.categorical.is_some();
             let h = match rule {
                 WidthRule::Scott if allow_constant => distribution::kde_bandwidth(values)?,
                 WidthRule::Scott => distribution::strict_scott_bandwidth(values)?,

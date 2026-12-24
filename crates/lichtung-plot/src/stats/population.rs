@@ -124,27 +124,63 @@ impl DistributionNormalization {
     }
 }
 
-impl SampleRows {
-    /// Preserve the input projection even when the callback receives only
-    /// the observations of a single group, bin scope or positive-mass fit.
-    pub(crate) fn distribution(
-        chart: &crate::builder::PlotDescription,
-        slots: &[usize],
-    ) -> Result<Self> {
-        Ok(Self {
-            slots: collect_source(slots.iter().map(|&s| Ok(chart.observation_slot(s))))?,
-            ids: chart
-                .configured_source_rows()?
+/// Aligned observation metadata for one distribution declaration. Keep
+/// the estimator independent of the display owner and of its data columns.
+pub(crate) trait DistributionSource {
+    fn keys(&self) -> PopulationKeys<'_>;
+    fn weights(&self) -> Option<&crate::NumericValues>;
+    fn row_ids(&self) -> Result<Option<&crate::data::SourceRows>>;
+    fn original_slot(&self, slot: usize) -> usize;
+
+    fn weight(&self, slot: usize) -> Result<Option<f64>> {
+        self.weights()
+            .map(|column| {
+                column.get(slot).flatten().ok_or_else(|| {
+                    Error::Data(format!("distribution weights: missing mass at slot {slot}").into())
+                })
+            })
+            .transpose()
+    }
+
+    /// The callback can receive a subset of the observations (for example,
+    /// a single bin population or just the positive-mass rows of a fit).
+    fn sample_rows(&self, slots: &[usize]) -> Result<SampleRows> {
+        Ok(SampleRows {
+            slots: collect_source(slots.iter().map(|&s| Ok(self.original_slot(s))))?,
+            ids: self
+                .row_ids()?
                 .map(|ids| collect_source(slots.iter().map(|&i| Ok(ids.as_slice()[i]))))
                 .transpose()?,
             units: None,
-            weights: chart
-                .payload
-                .input
-                .distribution_weights()
+            weights: self
+                .weights()
                 .map(|w| w.select(slots).map(FitWeights::Numeric))
                 .transpose()?,
         })
+    }
+}
+
+impl DistributionSource for crate::builder::PlotDescription {
+    fn keys(&self) -> PopulationKeys<'_> {
+        let facet = self.facet_spec();
+        PopulationKeys::from_columns(
+            facet.and_then(|f| f.row_values()),
+            facet.and_then(|f| f.column_values().or_else(|| f.wrap_values())),
+            self.legend_group_values(),
+            self.legend_hue_values(),
+        )
+    }
+
+    fn weights(&self) -> Option<&crate::NumericValues> {
+        self.payload.input.distribution_weights()
+    }
+
+    fn row_ids(&self) -> Result<Option<&crate::data::SourceRows>> {
+        self.configured_source_rows()
+    }
+
+    fn original_slot(&self, slot: usize) -> usize {
+        self.observation_slot(slot)
     }
 }
 
@@ -162,9 +198,13 @@ pub(crate) struct PopulationKeys<'a> {
 }
 
 impl<'a> PopulationKeys<'a> {
-    pub(crate) fn new(chart: &'a crate::builder::PlotDescription) -> Self {
+    pub(crate) fn from_columns(
+        row: Option<&'a crate::CategoryValues>,
+        column: Option<&'a crate::CategoryValues>,
+        group: Option<&'a crate::CategoryValues>,
+        hue: Option<&'a crate::CategoryValues>,
+    ) -> Self {
         use GroupDimension::{FacetColumn, FacetRow, Group, Hue};
-        let facet = chart.facet_spec();
         let mut fields = Vec::new();
         let mut add = |role, alias, values: Option<&'a crate::CategoryValues>| {
             if let Some(values) = values {
@@ -176,16 +216,12 @@ impl<'a> PopulationKeys<'a> {
                 });
             }
         };
-        add(FacetRow, None, facet.and_then(|f| f.row_values()));
-        add(
-            FacetColumn,
-            None,
-            facet.and_then(|f| f.column_values().or_else(|| f.wrap_values())),
-        );
-        let collapsed = chart.same_group_hue_field();
-        add(Group, collapsed.then_some(Hue), chart.legend_group_values());
+        add(FacetRow, None, row);
+        add(FacetColumn, None, column);
+        let collapsed = crate::data::group_key::StatisticalGroups::new(group, hue).collapsed();
+        add(Group, collapsed.then_some(Hue), group);
         if !collapsed {
-            add(Hue, None, chart.legend_hue_values());
+            add(Hue, None, hue);
         }
         Self { fields }
     }

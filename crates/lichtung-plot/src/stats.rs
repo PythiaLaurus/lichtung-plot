@@ -16,7 +16,7 @@ mod kernel;
 mod ordered;
 mod points;
 mod population;
-pub(crate) use population::{reserve_key, Partition, PopulationKeys};
+pub(crate) use population::{reserve_key, DistributionSource, Partition};
 pub use population::{DistributionDimensions, DistributionNormalization, DistributionScope};
 /// OLS regression and related fit-line primitives.
 pub mod regression;

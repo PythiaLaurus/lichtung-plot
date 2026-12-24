@@ -5,7 +5,7 @@ use crate::{
     builder::PlotDescription,
     data::source::{collect_source, push_source as push, reserve_source},
     numeric::binary::{signed_ratio, BinarySum},
-    stats::{reserve_key, DistributionNormalization, DistributionScope, Partition, PopulationKeys},
+    stats::{reserve_key, DistributionNormalization, DistributionScope, Partition},
     Error, Result,
 };
 use num_bigint::BigUint;
@@ -214,26 +214,39 @@ impl Plan {
         {
             return Ok(None);
         }
-        let crate::input::PlotInput::Density {
-            values, weights, ..
-        } = payload.input.as_ref()
-        else {
+        let crate::input::PlotInput::Density { values, .. } = payload.input.as_ref() else {
             return Ok(None);
         };
         let grid = supplied_grid(chart)?;
         let policy = DensityPolicy::from_chart(chart, grid.as_deref());
-        let keys = PopulationKeys::new(chart);
-        let mut grid_partition = Partition::new(&keys, &payload.density_grid_scope)?;
-        let mut denominator_partition =
-            Partition::new(&keys, &payload.distribution_normalization.scope())?;
         let values = crate::data::strict_source_f64(values, chart.source_row_map(), "density")?;
+        Self::from_samples(
+            &values,
+            &payload.density_grid_scope,
+            &payload.distribution_normalization,
+            policy,
+            selected_slot,
+        )
+        .map(Some)
+    }
+
+    fn from_samples(
+        values: &[f64],
+        grid_scope: &DistributionScope,
+        normalization: &DistributionNormalization,
+        policy: DensityPolicy<'_>,
+        selected_slot: Option<usize>,
+    ) -> Result<Self> {
+        let keys = policy.fit.source.expect("distribution observations").keys();
+        let mut grid_partition = Partition::new(&keys, grid_scope)?;
+        let mut denominator_partition = Partition::new(&keys, &normalization.scope())?;
         let mut row_groups = Vec::new();
         reserve_source(&mut row_groups, values.len())?;
         let mut groups = Vec::new();
         let mut positions = HashMap::new();
         let mut pools = Vec::new();
         let mut coverage = Vec::new();
-        for (slot, x) in values.into_iter().enumerate() {
+        for (slot, &x) in values.iter().enumerate() {
             crate::operation::check()?;
             let row = keys.row(slot)?;
             let index = if let Some(&existing) = positions.get(&row) {
@@ -256,7 +269,7 @@ impl Plan {
                 push(
                     &mut groups,
                     Group {
-                        sample: DensitySample::new(0, weights.is_some())?,
+                        sample: DensitySample::new(0, policy.fit.weighted())?,
                         requested: selected_slot.is_none(),
                         first: slot,
                         count: 0,
@@ -279,7 +292,7 @@ impl Plan {
                 .include(x, slot, weight, policy.capture_slots())?;
         }
         select(&mut groups, &mut coverage, &mut pools, policy)?;
-        Self::fit(row_groups, &groups, coverage, pools, policy).map(Some)
+        Self::fit(row_groups, &groups, coverage, pools, policy)
     }
 
     fn fit(

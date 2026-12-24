@@ -811,7 +811,7 @@ fn prepare_density_curve(
             // A zero mass still contributes a row to a bin and to the rug.
             // Exclude it from both fitting and evaluation, including callbacks.
             let mut positive;
-            let (sample, weights, rows) = if fit.weights.is_some() {
+            let (sample, weights, rows) = if fit.weighted() {
                 positive = super::kde::DensitySample::new(values.len(), true)?;
                 for (&x, &slot) in values.iter().zip(slots) {
                     crate::operation::check()?;

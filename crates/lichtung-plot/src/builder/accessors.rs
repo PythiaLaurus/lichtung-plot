@@ -2349,9 +2349,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn same_group_hue_field(&self) -> bool {
-        self.legend_group_values()
-            .zip(self.legend_hue_values())
-            .is_some_and(|(group, hue)| group.original_field() == hue.original_field())
+        crate::data::group_key::StatisticalGroups::new(
+            self.legend_group_values(),
+            self.legend_hue_values(),
+        )
+        .collapsed()
     }
 
     pub(crate) fn collective_legend_identity(

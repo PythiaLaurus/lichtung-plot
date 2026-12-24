@@ -118,6 +118,10 @@ impl<'a> StatisticalGroups<'a> {
         }
     }
 
+    pub(crate) const fn collapsed(self) -> bool {
+        self.collapsed
+    }
+
     pub(crate) fn validate_alias(
         self,
         mask: Option<&[bool]>,

@@ -714,12 +714,20 @@ fn supplied_grid(chart: &crate::builder::PlotDescription) -> crate::Result<Optio
     else {
         return Ok(None);
     };
-    let nodes = grid.density_points()?;
     let side = chart.payload.axis_order.pair([0, 1])[0];
+    grid_coordinates(grid, chart.source_unit(side), chart.payload.density_domain).map(Some)
+}
+
+fn grid_coordinates(
+    grid: &crate::data::EvaluationGrid,
+    source_unit: Option<&crate::units::Unit>,
+    domain: crate::stats::DensityDomain,
+) -> crate::Result<Vec<f64>> {
+    let nodes = grid.density_points()?;
     let convert = nodes
         .get_unit()
         .map(|unit| {
-            let sample_unit = chart.source_unit(side).ok_or_else(|| {
+            let sample_unit = source_unit.ok_or_else(|| {
                 Error::Data("density: measured grid requires a sample unit".into())
             })?;
             unit.converter_to(sample_unit)
@@ -734,14 +742,14 @@ fn supplied_grid(chart: &crate::builder::PlotDescription) -> crate::Result<Optio
             "density grid collapses or reverses in sample units".into(),
         ));
     }
-    if let Some((lo, hi)) = chart.payload.density_domain.support {
+    if let Some((lo, hi)) = domain.support {
         if points[0] < lo || points[points.len() - 1] > hi {
             return Err(Error::Data(
                 "density grid points must lie within the declared support".into(),
             ));
         }
     }
-    Ok(Some(points))
+    Ok(points)
 }
 
 fn prepare_density_for_chart(
@@ -924,7 +932,7 @@ fn prepare_density_ordered(
     let mut support_high = f64::NEG_INFINITY;
     let mut curves = Vec::new();
     crate::data::source::reserve_source(&mut curves, ordered_identities.len())?;
-    let mut sample = DensitySample::new(values.len(), policy.fit.weights.is_some())?;
+    let mut sample = DensitySample::new(values.len(), policy.fit.weighted())?;
     for identity in ordered_identities {
         let mut slots = data.source_resources().captures_results().then(Vec::new);
         let Some(first) =

@@ -9,8 +9,8 @@ use crate::{
     },
     input::PlotInput,
     stats::{
-        DistributionNormalization, DistributionScope, HistogramBins, Partition, PopulationKeys,
-        SampleRows, SampleView,
+        DistributionNormalization, DistributionScope, DistributionSource, HistogramBins, Partition,
+        SampleView,
     },
     units::Unit,
     Error, Result,
@@ -43,7 +43,7 @@ struct Demand {
 }
 
 struct EdgeTrainer<'a> {
-    source: &'a PlotDescription,
+    source: &'a dyn DistributionSource,
     values: &'a [f64],
     rule: &'a HistogramBins,
     space: crate::stats::BinSpace,
@@ -87,130 +87,58 @@ impl Plan {
             return Ok(None);
         }
         let values = crate::data::strict_source_f64(values, source.source_row_map(), "histogram")?;
-        let fit = super::super::kde::WidthFit::axis(source, 0);
-        Self::validate_samples(source, &values, &fit, rule, space)?;
-        let fixed_edges = match rule {
+        let side = source.payload.axis_order.pair([0, 1])[0];
+        let trainer = EdgeTrainer {
+            source,
+            values: &values,
+            rule,
+            space,
+            unit: source.source_unit(side),
+        };
+        Self::from_samples(
+            &trainer,
+            scope,
+            norm,
+            source.payload.histogram_measure,
+            required_slots,
+        )
+        .map(Some)
+    }
+
+    fn from_samples(
+        trainer: &EdgeTrainer<'_>,
+        scope: &DistributionScope,
+        norm: &DistributionNormalization,
+        measure: crate::stats::BinMeasure,
+        required_slots: Option<&[usize]>,
+    ) -> Result<Self> {
+        trainer.validate_samples()?;
+        let fixed_edges = match trainer.rule {
             HistogramBins::Edges(edges) => Some(edges.as_slice()),
             _ => None,
         };
-        let partitioned = Self::partition_samples(
-            source,
-            &values,
-            scope,
-            norm,
-            fixed_edges,
-            callback_rule,
-            input.weights().is_some(),
-        )?;
+        let partitioned = trainer.partition_samples(scope, norm, fixed_edges.is_some())?;
         let edge_count = if fixed_edges.is_some() {
             1
         } else {
             partitioned.members.len()
         };
         let demand = Self::demanded_scopes(
-            rule,
+            trainer.rule,
             edge_count,
             &partitioned.rows,
             partitioned.pools.len(),
             required_slots,
         )?;
-        let trainer = EdgeTrainer {
-            source,
-            values: &values,
-            rule,
-            space,
-            unit: fit.unit,
-        };
         let edges = trainer.train_edges(&partitioned, &demand, fixed_edges)?;
         let Partitioned {
             rows, mut pools, ..
         } = partitioned;
-        Self::accumulate_denominators(&values, &fit, rule, &edges, &demand, &rows, &mut pools)?;
-        Ok(Some(Self {
+        trainer.accumulate_denominators(&edges, &demand, &rows, &mut pools)?;
+        Ok(Self {
             rows,
             edges,
-            per_transformed: source.payload.histogram_measure
-                == crate::stats::BinMeasure::Transformed,
-            pools,
-        }))
-    }
-
-    fn validate_samples(
-        source: &PlotDescription,
-        values: &[f64],
-        fit: &super::super::kde::WidthFit<'_>,
-        rule: &HistogramBins,
-        space: crate::stats::BinSpace,
-    ) -> Result<()> {
-        // Validate the complete sample and any weights before grouping or
-        // invoking a width/edge function. Zero-weight rows train edges too.
-        for (slot, &x) in values.iter().enumerate() {
-            crate::operation::check()?;
-            let location = || crate::data::ObservationLocation::from_source(source, slot);
-            if matches!(space, crate::stats::BinSpace::Log10 { .. }) && x <= 0. {
-                return Err(Error::Data(
-                    format!(
-                        "histogram: log10 requires positive samples; got {x} at {}",
-                        location()
-                    )
-                    .into(),
-                ));
-            }
-            if matches!(rule, HistogramBins::Integers) {
-                super::spacing::check_integer(x, location())?;
-            }
-            let _ = fit.weight(slot)?;
-        }
-        Ok(())
-    }
-
-    fn partition_samples(
-        source: &PlotDescription,
-        values: &[f64],
-        scope: &DistributionScope,
-        norm: &DistributionNormalization,
-        fixed_edges: Option<&[f64]>,
-        callback_rule: bool,
-        weighted: bool,
-    ) -> Result<Partitioned> {
-        let keys = PopulationKeys::new(source);
-        let mut bins = Partition::new(&keys, scope)?;
-        let mut denominators = Partition::new(&keys, &norm.scope())?;
-        let mut members = Vec::new();
-        let mut class_dimensions = Vec::new();
-        let mut rows = Vec::new();
-        let mut pools = Vec::new();
-        reserve_source(&mut rows, values.len())?;
-        for slot in 0..values.len() {
-            crate::operation::check()?;
-            let key = keys.row(slot)?;
-            let edge = if fixed_edges.is_some() {
-                0
-            } else {
-                bins.index(&key)?
-            };
-            let pool = denominators.index(&key)?;
-            rows.push((edge, pool));
-            if pool == pools.len() {
-                push_source(&mut pools, Total::new(weighted))?;
-            }
-            if fixed_edges.is_none() {
-                if edge == members.len() {
-                    push_source(&mut members, Vec::new())?;
-                    if callback_rule {
-                        push_source(
-                            &mut class_dimensions,
-                            keys.partition_roles(bins.dimensions().iter().copied(), &key),
-                        )?;
-                    }
-                }
-                push_source(&mut members[edge], slot)?;
-            }
-        }
-        Ok(Partitioned {
-            rows,
-            members,
-            class_dimensions,
+            per_transformed: measure == crate::stats::BinMeasure::Transformed,
             pools,
         })
     }
@@ -252,40 +180,6 @@ impl Plan {
         Ok(Demand { edges, pools })
     }
 
-    fn accumulate_denominators(
-        values: &[f64],
-        fit: &super::super::kde::WidthFit<'_>,
-        rule: &HistogramBins,
-        edges: &[Option<Edges>],
-        demand: &Demand,
-        rows: &[(usize, usize)],
-        pools: &mut [Total],
-    ) -> Result<()> {
-        let excludes_outside = matches!(
-            rule,
-            HistogramBins::Edges(_) | HistogramBins::EdgesFunction(_)
-        );
-        for (slot, &(edge, pool)) in rows.iter().enumerate() {
-            crate::operation::check()?;
-            if !demand.pools[pool] {
-                continue;
-            }
-            let x = values[slot];
-            if excludes_outside {
-                let original = &edges[edge]
-                    .as_ref()
-                    .expect("demanded histogram denominator has trained edges")
-                    .original;
-                if x < original[0] || x > original[original.len() - 1] {
-                    continue;
-                }
-            }
-            let weight = fit.weight(slot)?;
-            let _ = pools[pool].add(weight)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn resolve(&self, slot: usize) -> Population<'_> {
         let (edge, pool) = self.rows[slot];
         Population {
@@ -299,6 +193,112 @@ impl Plan {
 }
 
 impl EdgeTrainer<'_> {
+    fn validate_samples(&self) -> Result<()> {
+        let ids = self.source.row_ids()?;
+        // Validate the complete sample and any weights before grouping or
+        // invoking a width/edge function. Zero-weight rows train edges too.
+        for (slot, &x) in self.values.iter().enumerate() {
+            crate::operation::check()?;
+            let location = || {
+                crate::data::ObservationLocation::new(
+                    self.source.original_slot(slot),
+                    ids.and_then(|v| v.get(slot)),
+                )
+            };
+            if matches!(self.space, crate::stats::BinSpace::Log10 { .. }) && x <= 0. {
+                return Err(Error::Data(
+                    format!(
+                        "histogram: log10 requires positive samples; got {x} at {}",
+                        location()
+                    )
+                    .into(),
+                ));
+            }
+            if matches!(self.rule, HistogramBins::Integers) {
+                super::spacing::check_integer(x, location())?;
+            }
+            let _ = self.source.weight(slot)?;
+        }
+        Ok(())
+    }
+
+    fn partition_samples(
+        &self,
+        scope: &DistributionScope,
+        norm: &DistributionNormalization,
+        fixed: bool,
+    ) -> Result<Partitioned> {
+        let keys = self.source.keys();
+        let weighted = self.source.weights().is_some();
+        let mut bins = Partition::new(&keys, scope)?;
+        let mut denominators = Partition::new(&keys, &norm.scope())?;
+        let mut members = Vec::new();
+        let mut class_dimensions = Vec::new();
+        let mut rows = Vec::new();
+        let mut pools = Vec::new();
+        reserve_source(&mut rows, self.values.len())?;
+        for slot in 0..self.values.len() {
+            crate::operation::check()?;
+            let key = keys.row(slot)?;
+            let edge = if fixed { 0 } else { bins.index(&key)? };
+            let pool = denominators.index(&key)?;
+            rows.push((edge, pool));
+            if pool == pools.len() {
+                push_source(&mut pools, Total::new(weighted))?;
+            }
+            if !fixed {
+                if edge == members.len() {
+                    push_source(&mut members, Vec::new())?;
+                    if self.rule.function_rule() {
+                        push_source(
+                            &mut class_dimensions,
+                            keys.partition_roles(bins.dimensions().iter().copied(), &key),
+                        )?;
+                    }
+                }
+                push_source(&mut members[edge], slot)?;
+            }
+        }
+        Ok(Partitioned {
+            rows,
+            members,
+            class_dimensions,
+            pools,
+        })
+    }
+
+    fn accumulate_denominators(
+        &self,
+        edges: &[Option<Edges>],
+        demand: &Demand,
+        rows: &[(usize, usize)],
+        pools: &mut [Total],
+    ) -> Result<()> {
+        let excludes_outside = matches!(
+            self.rule,
+            HistogramBins::Edges(_) | HistogramBins::EdgesFunction(_)
+        );
+        for (slot, &(edge, pool)) in rows.iter().enumerate() {
+            crate::operation::check()?;
+            if !demand.pools[pool] {
+                continue;
+            }
+            let x = self.values[slot];
+            if excludes_outside {
+                let original = &edges[edge]
+                    .as_ref()
+                    .expect("demanded histogram denominator has trained edges")
+                    .original;
+                if x < original[0] || x > original[original.len() - 1] {
+                    continue;
+                }
+            }
+            let weight = self.source.weight(slot)?;
+            let _ = pools[pool].add(weight)?;
+        }
+        Ok(())
+    }
+
     fn train_edges(
         &self,
         partitioned: &Partitioned,
@@ -336,7 +336,7 @@ impl EdgeTrainer<'_> {
         if !self.rule.function_rule() {
             return Edges::train(&class_values, self.rule, self.space);
         }
-        let rows = SampleRows::distribution(self.source, member_slots)?;
+        let rows = self.source.sample_rows(member_slots)?;
         let view = SampleView {
             values: &class_values,
             rows: &rows,
