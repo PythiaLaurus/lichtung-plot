@@ -709,6 +709,16 @@ validity, including after expansion or selection. Interleaved fields do not
 share a combined null flag. A fully captured named field axis retains its
 original ordered keys. Distinct gathered source rows can carry known explicit
 IDs; repeated cell-to-row relations do not acquire per-cell IDs at the source.
+A single-column projection of a selected rectangle follows that rectangle's
+actual column width back to its original row. A one-to-one projection over the
+complete original row order retains the bound `SourceRows` on its row domain;
+reordered or subset projections keep each selected member's actual bound
+`row_id` without inventing unselected original rows. Keyed rectangles keep
+their real field keys and row slots, while anonymous two-dimensional arrays
+keep their full-rank index addresses; an anonymous single-column projection may
+still carry its explicitly bound row ID on each member. Repeated rows, expanded
+wide cells, generated or grid sources, and unbound inputs retain no row ID, and
+member lookup uses the projection metadata rather than rescanning the source.
 
 `ColumnProjection::numeric_names(&DataFrame)` shares existing discovery through
 `DataType::is_primitive_numeric()`, preserving source order and typed empty/all-null

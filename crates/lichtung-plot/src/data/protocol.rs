@@ -1603,15 +1603,18 @@ impl DataComponentInfo {
         let mut row_id = None;
         let mut rows = None;
         let mut row_identity = None;
-        if coordinate == SourceCoordinate::Rows
+        let row_member = matches!(coordinate, SourceCoordinate::Rows | SourceCoordinate::Array);
+        if row_member
             && relation.source.has_distinct_rows()
             && info.generation().is_none()
-            && info.member_shape().len() == 1
+            && info.grid_axis().is_none()
         {
             row_id = bound.source_rows().and_then(|rows| rows.get(member));
-            if relation.source.is_identity()
-                && relation.length == info.member_shape()[0]
-                && bound.shape() == info.member_shape()
+            if coordinate == SourceCoordinate::Rows
+                && relation.source.preserves_original_row_order()
+                && info.member_shape().first() == Some(&relation.length)
+                && shape.as_slice() == [relation.length]
+                && bound.shape() == shape.as_slice()
             {
                 rows = bound.source_rows().cloned();
             }
@@ -1756,5 +1759,134 @@ pub(crate) fn select_value(values: &[DataValue], selector: DataSelector) -> Resu
                 ),
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NumericValues;
+
+    fn bound_domain(
+        length: usize,
+        rows: Option<&SourceRows>,
+        component: &DataComponentInfo,
+    ) -> DataDomainInfo {
+        DataDomainInfo::bound(
+            DataDomainRef::panel(&crate::layout::PanelPath::root()),
+            length,
+            rows,
+            vec![component.clone()],
+        )
+    }
+
+    fn keyed_info() -> DataSourceInfo {
+        DataSourceInfo::selected(
+            DataSourceRef::capture(),
+            BindingSelector::Indices(vec![2, 1]),
+            Some(vec![RawKey::from("z"), RawKey::from("x")]),
+            vec![2, 1],
+            vec![3, 4],
+            vec![3, 2],
+        )
+    }
+
+    #[test]
+    fn rectangle_column_origin_preserves_bound_row_ids_and_scope() -> Result<()> {
+        let info = keyed_info();
+        let values = NumericValues::new("x", [10., 20., 30.])
+            .with_source_slots(info, vec![1, 3, 5])?
+            .with_field_key(RawKey::from("x"), "x");
+        let component = DataComponentInfo::numeric(vec![], &values);
+        let rows = SourceRows::new([100, 101, 102])?;
+        let full = bound_domain(3, Some(&rows), &component);
+        let entry = component.origin(&full, 1).expect("full column origin");
+        assert_eq!(entry.field_key(), Some(&RawKey::from("x")));
+        assert_eq!(
+            entry.members().unwrap()[0].address(),
+            &MemberAddress::Slot(1)
+        );
+        assert_eq!(entry.members().unwrap()[0].row_id(), Some(101));
+        assert_eq!(entry.domain().shape(), &[3]);
+        assert_eq!(
+            entry.domain().source_rows().unwrap().as_slice(),
+            &[100, 101, 102]
+        );
+
+        let reordered = values.select(&[2, 0])?;
+        let component = DataComponentInfo::numeric(vec![], &reordered);
+        let rows = SourceRows::new([102, 100])?;
+        let bound = bound_domain(2, Some(&rows), &component);
+        for (member, address, row_id) in [
+            (0, MemberAddress::Slot(2), 102),
+            (1, MemberAddress::Slot(0), 100),
+        ] {
+            let entry = component.origin(&bound, member).expect("reordered origin");
+            assert_eq!(entry.members().unwrap()[0].address(), &address);
+            assert_eq!(entry.members().unwrap()[0].row_id(), Some(row_id));
+            assert!(entry.domain().source_rows().is_none());
+        }
+
+        let duplicate = values.select(&[0, 0])?;
+        let component = DataComponentInfo::numeric(vec![], &duplicate);
+        let rows = SourceRows::new([100, 101])?;
+        let bound = bound_domain(2, Some(&rows), &component);
+        let entry = component.origin(&bound, 0).expect("duplicate origin");
+        assert_eq!(entry.members().unwrap()[0].row_id(), None);
+
+        let unbound = bound_domain(3, None, &DataComponentInfo::numeric(vec![], &values));
+        assert_eq!(
+            DataComponentInfo::numeric(vec![], &values)
+                .origin(&unbound, 0)
+                .expect("unbound origin")
+                .members()
+                .unwrap()[0]
+                .row_id(),
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn anonymous_and_projected_rectangles_keep_original_scope() -> Result<()> {
+        let info = keyed_info();
+        let anonymous = NumericValues::new("v", [1., 2., 3.])
+            .with_source_slots(
+                DataSourceInfo::selected(
+                    DataSourceRef::capture(),
+                    BindingSelector::Indices(vec![2, 0]),
+                    None,
+                    vec![2, 0],
+                    vec![3, 4],
+                    vec![3, 2],
+                ),
+                vec![0, 2, 4],
+            )?
+            .with_field_key(RawKey::Integer(2usize.into()), "v");
+        let component = DataComponentInfo::numeric(vec![], &anonymous);
+        let rows = SourceRows::new([100, 101, 102])?;
+        let bound = bound_domain(3, Some(&rows), &component);
+        let entry = component.origin(&bound, 0).expect("anonymous origin");
+        assert_eq!(
+            entry.members().unwrap()[0].address(),
+            &MemberAddress::Index(vec![0, 2])
+        );
+        assert_eq!(entry.members().unwrap()[0].row_id(), Some(100));
+        assert!(entry.domain().source_rows().is_none());
+
+        for source in [
+            info.clone()
+                .generated(BindingGeneration::WideExpansion, vec![3, 2]),
+            info.grid_rows(3, false),
+        ] {
+            let values = NumericValues::new("x", [10., 20., 30.])
+                .with_source_slots(source, vec![1, 3, 5])?;
+            let component = DataComponentInfo::numeric(vec![], &values);
+            let bound = bound_domain(3, Some(&rows), &component);
+            let entry = component.origin(&bound, 0).expect("projected origin");
+            assert_eq!(entry.members().unwrap()[0].row_id(), None);
+            assert!(entry.domain().source_rows().is_none());
+        }
+        Ok(())
     }
 }

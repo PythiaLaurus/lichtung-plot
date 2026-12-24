@@ -676,6 +676,10 @@ impl DataSourceInfo {
             .unwrap_or(&self.0.selected_shape)
     }
 
+    pub(crate) fn has_explicit_relation_shape(&self) -> bool {
+        self.0.relation_shape.is_some()
+    }
+
     fn selected_count(&self) -> Option<usize> {
         self.member_shape()
             .iter()
@@ -705,6 +709,7 @@ struct SourceProjection {
     original_nulls: bool,
     field_nulls: Option<Arc<[bool]>>,
     distinct_rows: bool,
+    ordered_rows: bool,
     field_axis_keys: Option<Arc<super::RawKeyValues>>,
 }
 
@@ -716,6 +721,7 @@ impl Default for SourceProjection {
             original_nulls: false,
             field_nulls: None,
             distinct_rows: true,
+            ordered_rows: true,
             field_axis_keys: None,
         }
     }
@@ -759,6 +765,7 @@ impl VectorSource {
             let projection = source.projection_mut();
             projection.slots = SlotProjection::Repeated(copies);
             projection.distinct_rows = false;
+            projection.ordered_rows = false;
         }
         Ok(source)
     }
@@ -776,6 +783,7 @@ impl VectorSource {
             projection: Some(super::source::source_arc(SourceProjection {
                 slots: SlotProjection::Cycled(count),
                 distinct_rows: false,
+                ordered_rows: false,
                 field_axis_keys,
                 ..SourceProjection::default()
             })?),
@@ -792,13 +800,14 @@ impl VectorSource {
                 "captured source slots must match the actual value domain".into(),
             ));
         }
-        let distinct_rows = info.member_shape().len() == 1 && distinct_slots(&slots)?;
+        let (distinct_rows, ordered_rows) = gathered_row_order(&info, &slots)?;
         let field_axis_keys = complete_field_axis(&info)?;
         Ok(Self {
             info,
             projection: Some(super::source::source_arc(SourceProjection {
                 slots: SlotProjection::Gathered(slots.into()),
                 distinct_rows,
+                ordered_rows,
                 field_axis_keys,
                 ..SourceProjection::default()
             })?),
@@ -865,12 +874,27 @@ impl VectorSource {
             .is_none_or(|entry| matches!(entry.slots, SlotProjection::Identity))
     }
 
+    fn row_order(&self) -> (bool, bool) {
+        // A rectangle itself contains cells. Only a checked gather of a
+        // single column is eligible to carry the observations' row IDs.
+        let Some(projection) = self.projection.as_deref() else {
+            let rows = matches!(self.info.member_shape(), [_]);
+            return (rows, rows);
+        };
+        if !matches!(self.info.member_shape(), [_])
+            && !matches!(projection.slots, SlotProjection::Gathered(_))
+        {
+            return (false, false);
+        }
+        (projection.distinct_rows, projection.ordered_rows)
+    }
+
     pub(crate) fn has_distinct_rows(&self) -> bool {
-        self.info.member_shape().len() == 1
-            && self
-                .projection
-                .as_deref()
-                .is_none_or(|entry| entry.distinct_rows)
+        self.row_order().0
+    }
+
+    pub(crate) fn preserves_original_row_order(&self) -> bool {
+        self.row_order().1
     }
 
     pub(crate) fn field_axis_keys(&self) -> Option<&super::RawKeyValues> {
@@ -942,6 +966,7 @@ impl VectorSource {
             projection.original_nulls = original.original_nulls;
             projection.field_nulls.clone_from(&original.field_nulls);
             projection.distinct_rows &= original.distinct_rows;
+            projection.ordered_rows &= original.ordered_rows;
             projection
                 .field_axis_keys
                 .clone_from(&original.field_axis_keys);
@@ -951,7 +976,11 @@ impl VectorSource {
     pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
         let slots =
             super::source::collect_source(indices.iter().map(|&index| Ok(self.slot(index))))?;
-        let distinct_rows = self.has_distinct_rows() && distinct_slots(&slots)?;
+        let (distinct_rows, ordered_rows) = if self.has_distinct_rows() {
+            gathered_row_order(&self.info, &slots)?
+        } else {
+            (false, false)
+        };
         let mut projection = self.projection.as_deref().cloned().unwrap_or_default();
         // A logical observation can have a repeated or cycling column source.
         // Compose panel membership on logical indices, never on source slots.
@@ -964,11 +993,32 @@ impl VectorSource {
         }
         projection.slots = SlotProjection::Gathered(slots.into());
         projection.distinct_rows = distinct_rows;
+        projection.ordered_rows = ordered_rows;
         Ok(Self {
             info: self.info.clone(),
             projection: Some(super::source::source_arc(projection)?),
         })
     }
+}
+
+/// Check the row mapping once, while the captured slots are available.
+/// For one column, distinct row-major slots imply distinct source rows.
+fn gathered_row_order(info: &DataSourceInfo, slots: &[usize]) -> Result<(bool, bool)> {
+    let (rows, width) = match info.member_shape() {
+        [rows] => (*rows, 1),
+        [rows, width] if *width > 0 && !info.has_explicit_relation_shape() => (*rows, *width),
+        _ => return Ok((false, false)),
+    };
+    let column = slots.first().map_or(0, |s| s % width);
+    let mut ordered = slots.len() == rows;
+    for (i, &slot) in slots.iter().enumerate() {
+        crate::operation::check()?;
+        if slot % width != column {
+            return Ok((false, false));
+        }
+        ordered &= slot / width == i;
+    }
+    Ok((ordered || distinct_slots(slots)?, ordered))
 }
 
 fn complete_field_axis(info: &DataSourceInfo) -> Result<Option<Arc<super::RawKeyValues>>> {
@@ -1212,5 +1262,46 @@ impl CapturedValue for AxisValues {
             Self::Instant(values) => Self::Instant(values.retain(source, copies, field)?),
             Self::Duration(values) => Self::Duration(values.retain(source, copies, field)?),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangle_column_projection_tracks_row_mapping() -> Result<()> {
+        let info = DataSourceInfo::selected(
+            DataSourceRef::capture(),
+            BindingSelector::Indices(vec![0, 1]),
+            Some(vec![RawKey::from("a"), RawKey::from("b")]),
+            vec![0, 1],
+            vec![3, 4],
+            vec![3, 2],
+        );
+        let full = VectorSource::gathered(info.clone(), vec![1, 3, 5], 3)?;
+        assert_eq!(full.row_order(), (true, true));
+        let reordered = full.select(&[2, 0])?;
+        assert_eq!(reordered.row_order(), (true, false));
+        assert_eq!([reordered.slot(0), reordered.slot(1)], [5, 1]);
+        assert_eq!(full.select(&[0, 2])?.row_order(), (true, false));
+        assert_eq!(full.select(&[0, 0])?.row_order(), (false, false));
+        assert_eq!(
+            VectorSource::gathered(info.clone(), vec![0, 3], 2)?.row_order(),
+            (false, false)
+        );
+        let wide = info
+            .clone()
+            .generated(BindingGeneration::WideExpansion, vec![3, 2]);
+        assert_eq!(
+            VectorSource::gathered(wide, vec![1, 3, 5], 3)?.row_order(),
+            (false, false)
+        );
+        let grid = info.grid_rows(3, false);
+        assert_eq!(
+            VectorSource::gathered(grid, vec![1, 3, 5], 3)?.row_order(),
+            (false, false)
+        );
+        Ok(())
     }
 }
