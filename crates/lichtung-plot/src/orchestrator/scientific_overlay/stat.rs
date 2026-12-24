@@ -15,123 +15,145 @@ pub(crate) struct PreparedStat {
     size_guides: Vec<usize>,
 }
 
-/// Distribution fits are local to a single placement and layer slot.
-/// Ranges name the actual registered facets, including empty cells.
-pub(super) struct Populations<'a> {
-    partitions: &'a [std::ops::Range<usize>],
-    plans: std::collections::HashMap<usize, crate::stats::DistributionPlan>,
+/// Result tables for one declaration at one actual destination. `first` is
+/// absent for a whole-panel operation; those tables carry a row projection.
+struct PanelTables<'a> {
+    panel: usize,
+    host: &'a crate::builder::PlotDescription,
+    layer: &'a AuthoredLayer,
+    owner: crate::elements::ElementRef,
+    groups: Vec<(Option<usize>, StatResult)>,
 }
 
-impl<'a> Populations<'a> {
-    pub(super) fn new(partitions: &'a [std::ops::Range<usize>]) -> Self {
-        Self {
-            partitions,
-            plans: std::collections::HashMap::new(),
-        }
-    }
+struct LayerRun<'a> {
+    slot: usize,
+    tables: Vec<PanelTables<'a>>,
+    distribution: Option<crate::stats::DistributionPlan>,
+}
 
-    /// Prepare before pooling temporal axes, once in panel and declaration order.
-    pub(super) fn prepare_panel(
-        &mut self,
-        panels: &mut [PlotRegistrationBuild<'_>],
-        index: usize,
-    ) -> Result<()> {
-        while self
-            .partitions
-            .first()
-            .is_some_and(|range| index >= range.end)
-        {
-            self.plans.clear();
-            self.partitions = &self.partitions[1..];
+/// Isolate each mounting of a declaration, including repeated Canvas slots.
+/// A non-faceted plot occupies exactly one registration.
+pub(super) fn prepare_layers(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    partitions: &[std::ops::Range<usize>],
+) -> Result<()> {
+    let mut start = 0;
+    for range in partitions {
+        for panel in &mut panels[start..range.start] {
+            prepare_occurrence(std::slice::from_mut(panel), false)?;
         }
-        let partition = self
-            .partitions
-            .first()
-            .filter(|range| range.contains(&index));
-        let source = panels[index].source;
-        for entry in source.added_layers_spec() {
-            let Some(layer) = entry.as_authored() else {
-                continue;
-            };
-            let panel = &panels[index];
-            let facet = panel.scope.numeric_owner.original_facet.as_ref();
-            if layer.visible
-                && layer.stat.is_some()
-                && layer.matches_destination(source, facet, &panel.scope.local_panel_path())
-            {
-                let prepared = prepare(
-                    panel,
-                    entry.slot,
-                    layer,
-                    partition.map(|range| &panels[range.clone()]),
-                    &mut self.plans,
-                )
-                .map_err(|e| e.with_prefix(&format!("added layer {}", entry.slot)))?;
-                let overlays = &mut panels[index].scientific_overlays;
-                reserve_source(overlays, 1)?;
-                overlays.push(ScientificOverlaySlot::Stat {
-                    slot: entry.slot,
-                    prepared: Box::new(prepared),
-                });
+        prepare_occurrence(&mut panels[range.clone()], true)?;
+        start = range.end;
+    }
+    for panel in &mut panels[start..] {
+        prepare_occurrence(std::slice::from_mut(panel), false)?;
+    }
+    Ok(())
+}
+
+fn prepare_occurrence(panels: &mut [PlotRegistrationBuild<'_>], faceted: bool) -> Result<()> {
+    let Some(first) = panels.first() else {
+        return Ok(());
+    };
+    // Per-panel measurement plans can give these registrations different
+    // source references. They retain the same declaration slots and order.
+    let mut runs = collect_source(
+        first
+            .source
+            .added_layers_spec()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                let layer = entry.as_authored()?;
+                (layer.visible && layer.stat.is_some()).then(|| {
+                    Ok((
+                        index,
+                        LayerRun {
+                            slot: entry.slot,
+                            tables: Vec::new(),
+                            distribution: None,
+                        },
+                    ))
+                })
+            }),
+    )?;
+    if runs.is_empty() {
+        return Ok(());
+    }
+    // Preserve callback order: panel, layer, then first observed group.
+    for (index, panel) in panels.iter().enumerate() {
+        let source = panel.source;
+        let facet = panel.scope.numeric_owner.original_facet.as_ref();
+        let path = panel.scope.local_panel_path();
+        for (position, run) in &mut runs {
+            let entry = &source.added_layers_spec()[*position];
+            debug_assert_eq!(run.slot, entry.slot);
+            let layer = entry.as_authored().expect("same authored declaration");
+            if layer.matches_destination(source, facet, &path) {
+                let tables = prepare_tables(panel, index, layer, faceted.then_some(panels), run)
+                    .map_err(|e| e.with_prefix(&format!("added layer {}", run.slot)))?;
+                crate::data::source::push_source(&mut run.tables, tables)?;
             }
         }
-        Ok(())
     }
+    // Only now do all groups contributing to a mapped scale exist. No
+    // subsequent axis, guide or mark requests another statistical fit.
+    for (_, run) in runs {
+        let slot = run.slot;
+        drop(run.distribution);
+        for tables in run.tables {
+            let panel = tables.panel;
+            let prepared =
+                project(tables).map_err(|e| e.with_prefix(&format!("added layer {slot}")))?;
+            crate::data::source::push_source(
+                &mut panels[panel].scientific_overlays,
+                ScientificOverlaySlot::Stat {
+                    slot,
+                    prepared: Box::new(prepared),
+                },
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Only rows routed to an actual destination train shared grids and denominators.
-fn shared_distribution<'a>(
+fn shared_distribution(
     panels: &[PlotRegistrationBuild<'_>],
-    slot: usize,
     layer: &AuthoredLayer,
     producer: &crate::stats::Stat,
-    plans: &'a mut std::collections::HashMap<usize, crate::stats::DistributionPlan>,
-) -> Result<&'a crate::stats::DistributionPlan> {
-    use std::collections::hash_map::Entry;
-    plans
-        .try_reserve(1)
-        .map_err(|e| Error::Render(format!("layer distribution populations: {e}").into()))?;
-    match plans.entry(slot) {
-        Entry::Occupied(entry) => Ok(entry.into_mut()),
-        Entry::Vacant(entry) => {
-            let len = layer.row_count().unwrap_or_default();
-            let mut mask = Vec::new();
-            reserve_source(&mut mask, len)?;
-            mask.resize(len, false);
-            for panel in panels {
-                crate::operation::check()?;
-                let facet = panel.scope.numeric_owner.original_facet.as_ref();
-                if !layer.matches_destination(panel.source, facet, &panel.scope.local_panel_path())
-                {
-                    continue;
-                }
-                if let Some(keep) = layer.row_mask(facet) {
-                    for (all, here) in mask.iter_mut().zip(keep) {
-                        *all |= here;
-                    }
-                } else {
-                    mask.fill(true);
-                    break;
-                }
+) -> Result<crate::stats::DistributionPlan> {
+    let len = layer.row_count().unwrap_or_default();
+    let mut mask = Vec::new();
+    reserve_source(&mut mask, len)?;
+    mask.resize(len, false);
+    for panel in panels {
+        crate::operation::check()?;
+        let facet = panel.scope.numeric_owner.original_facet.as_ref();
+        if !layer.matches_destination(panel.source, facet, &panel.scope.local_panel_path()) {
+            continue;
+        }
+        if let Some(keep) = layer.row_mask(facet) {
+            for (all, here) in mask.iter_mut().zip(keep) {
+                *all |= here;
             }
-            let sample = crate::stats::LayerSample::new(
-                layer,
-                panels[0].source.facet_spec(),
-                None,
-                Some(&mask),
-            )?;
-            Ok(entry.insert(producer.train_distribution(sample, None)?))
+        } else {
+            mask.fill(true);
+            break;
         }
     }
+    let sample =
+        crate::stats::LayerSample::new(layer, panels[0].source.facet_spec(), None, Some(&mask))?;
+    producer.train_distribution(sample, None)
 }
 
-fn prepare(
-    panel: &PlotRegistrationBuild<'_>,
-    slot: usize,
-    layer: &AuthoredLayer,
+fn prepare_tables<'a>(
+    panel: &PlotRegistrationBuild<'a>,
+    index: usize,
+    layer: &'a AuthoredLayer,
     siblings: Option<&[PlotRegistrationBuild<'_>]>,
-    plans: &mut std::collections::HashMap<usize, crate::stats::DistributionPlan>,
-) -> Result<PreparedStat> {
+    run: &mut LayerRun<'a>,
+) -> Result<PanelTables<'a>> {
     let host = panel.source;
     let scope = &panel.scope;
     let occurrence = &scope.occurrence;
@@ -142,7 +164,7 @@ fn prepare(
         active_panel: &scope.panel_path(),
         declaring_panel: &occurrence.declaring_panel,
     }
-    .authored_owner(host, LayerSlot::Added(slot), layer);
+    .authored_owner(host, LayerSlot::Added(run.slot), layer);
     let producer = layer.stat.as_ref().expect("statistical layer");
     layer.validate_mappings(true)?;
     if !producer.retains_visual_columns()
@@ -161,9 +183,12 @@ fn prepare(
     let selection = if let Some(siblings) =
         siblings.filter(|_| producer.is_distribution() && layer.split.is_some())
     {
-        crate::stats::StatSelection::Shared(shared_distribution(
-            siblings, slot, layer, producer, plans,
-        )?)
+        if run.distribution.is_none() {
+            run.distribution = Some(shared_distribution(siblings, layer, producer)?);
+        }
+        crate::stats::StatSelection::Shared(
+            run.distribution.as_ref().expect("trained distribution"),
+        )
     } else {
         crate::stats::StatSelection::All
     };
@@ -179,6 +204,23 @@ fn prepare(
         selection,
         |first, value| Ok((first, value)),
     )?;
+    Ok(PanelTables {
+        panel: index,
+        host,
+        layer,
+        owner,
+        groups,
+    })
+}
+
+fn project(tables: PanelTables<'_>) -> Result<PreparedStat> {
+    let PanelTables {
+        host,
+        layer,
+        owner,
+        groups,
+        ..
+    } = tables;
     let mut views = Vec::new();
     let mut size_guides = Vec::new();
     let mut mappings = Vec::new();
