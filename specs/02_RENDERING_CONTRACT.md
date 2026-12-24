@@ -2820,7 +2820,10 @@ Histogram binning uses the original coordinate by default. Selecting
 positive finite reference in the source unit. Validate every source x,
 including zero-weight and out-of-support rows, before grouping. Log
 coordinates require a meaningful ratio scale and positive values. Integer
-centers require data space. Train automatic, count, width and aligned
+centers require data space. For a nonpositive logarithmic sample, fractional
+integer-bin sample or unrepresentable half-edge, identify the original
+observation slot and its row ID when supplied, including in grouped and
+projected inputs. Train automatic, count, width and aligned
 rules on z. Explicit edges remain in x. Use the original x intervals to
 assign observations; report Lower, Upper, Center and Width on z, retaining
 row correspondence when a decreasing physical conversion reverses the

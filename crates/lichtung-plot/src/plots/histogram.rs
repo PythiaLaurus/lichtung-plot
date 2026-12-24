@@ -283,6 +283,17 @@ impl Series {
                     }))
                 })
                 .transpose()?;
+            // The shared plan checks observations before partitioning. A
+            // local grid instead has the original slots of this sample.
+            if plan.is_none() && matches!(source.histogram_bins_spec(), HistogramBins::Integers) {
+                for (&value, &slot) in values.iter().zip(&slots) {
+                    crate::operation::check()?;
+                    spacing::check_integer(
+                        value,
+                        crate::data::ObservationLocation::from_source(source, slot),
+                    )?;
+                }
+            }
             let population = plan
                 .filter(|_| !values.is_empty())
                 .map(|p| p.resolve(slots[0]));
@@ -950,7 +961,7 @@ fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error
 
     let (minimum, maximum) = crate::data::min_max(values.iter().copied(), "histogram")?;
     match bins {
-        HistogramBins::Integers => return spacing::integers(values, minimum, maximum),
+        HistogramBins::Integers => return spacing::integers(minimum, maximum),
         HistogramBins::Anchored { width, anchor } => {
             return spacing::anchored(minimum, maximum, *width, *anchor)
         }

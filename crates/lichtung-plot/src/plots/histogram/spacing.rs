@@ -2,27 +2,39 @@
 //! population. Rounding after translation can otherwise lose the chosen
 //! phase when the anchor is very far from the observations.
 use crate::{
-    data::source::{push_source, reserve_source},
+    data::{
+        source::{push_source, reserve_source},
+        ObservationLocation,
+    },
     numeric::binary::{signed_ratio, units},
     stats::{HistogramAnchor, HistogramBins},
     Error, Result,
 };
 use num_bigint::{BigInt, BigUint, Sign};
 
-pub(super) fn integers(values: &[f64], min: f64, max: f64) -> Result<Vec<f64>> {
-    for (index, &value) in values.iter().enumerate() {
-        crate::operation::check()?;
-        if value.fract() != 0. {
-            return Err(Error::Data(format!("histogram: integer bins require whole values, got {value} at population index {index}").into()));
-        }
-    }
-    let lo = min - 0.5;
-    let hi = max + 0.5;
-    if (min - lo).to_bits() != 0.5_f64.to_bits() || (hi - max).to_bits() != 0.5_f64.to_bits() {
+/// Check the original measurement while its row address is still known.
+/// Both half-edges must be representable, including at the precision limit.
+pub(super) fn check_integer(value: f64, location: ObservationLocation) -> Result<()> {
+    if value.fract() != 0. {
         return Err(Error::Data(
-            "histogram: integer bin half-edges are not representable at this magnitude".into(),
+            format!("histogram: integer bins require whole values, got {value} at {location}")
+                .into(),
         ));
     }
+    let lower = value - 0.5;
+    let upper = value + 0.5;
+    if (value - lower).to_bits() != 0.5_f64.to_bits()
+        || (upper - value).to_bits() != 0.5_f64.to_bits()
+    {
+        return Err(Error::Data(format!(
+            "histogram: integer bin half-edges are not representable for observation {value} at {location}"
+        ).into()));
+    }
+    Ok(())
+}
+
+pub(super) fn integers(min: f64, max: f64) -> Result<Vec<f64>> {
+    let lo = min - 0.5;
     let n = max - min + 1.;
     if n > HistogramBins::MAX_BINS as f64 {
         return Err(too_many());
@@ -110,6 +122,26 @@ pub(super) fn anchored(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integer_errors_locate_the_original_observation() {
+        let row = ObservationLocation::new(3, Some(770));
+        let fractional = check_integer(3.5, row).unwrap_err().to_string();
+        assert!(fractional.contains("3.5"));
+        assert!(fractional.contains("original slot 3"));
+        assert!(fractional.contains("row ID 770"));
+
+        let limit = 1_f64 / f64::EPSILON;
+        let no_id = ObservationLocation::new(4, None);
+        for value in [limit, -limit] {
+            check_integer(value - value.signum(), no_id).unwrap();
+            let message = check_integer(value, no_id).unwrap_err().to_string();
+            assert!(message.contains(&value.to_string()));
+            assert!(message.contains("original slot 4"));
+            assert!(!message.contains("row ID"));
+        }
+    }
+
     #[test]
     fn distant_anchor_preserves_the_original_bin_phase() -> Result<()> {
         // 2^100 is 1 modulo 3, even though subtracting a small observation

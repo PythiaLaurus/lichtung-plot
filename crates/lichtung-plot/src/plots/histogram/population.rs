@@ -61,16 +61,18 @@ impl Plan {
         let fit = super::super::kde::WidthFit::axis(source, 0);
         for (slot, x) in values.into_iter().enumerate() {
             crate::operation::check()?;
+            let location = || crate::data::ObservationLocation::from_source(source, slot);
             if matches!(space, crate::stats::BinSpace::Log10 { .. }) && x <= 0. {
-                let id = source
-                    .source_row_map()
-                    .map_or_else(|| source.observation_slot(slot), |r| r.as_slice()[slot]);
                 return Err(crate::Error::Data(
                     format!(
-                        "histogram: log10 requires positive samples; got {x} at source row {id}"
+                        "histogram: log10 requires positive samples; got {x} at {}",
+                        location()
                     )
                     .into(),
                 ));
+            }
+            if matches!(rule, HistogramBins::Integers) {
+                super::spacing::check_integer(x, location())?;
             }
             let key = keys.row(slot)?;
             let edge = if fixed.is_some() {

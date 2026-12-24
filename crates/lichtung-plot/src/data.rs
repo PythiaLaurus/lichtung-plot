@@ -50,6 +50,7 @@ pub use protocol::{
     SourceMembersEntry,
 };
 pub use roles::DataRole;
+pub(crate) use source::ObservationLocation;
 pub use status::EstimateStatusBinding;
 pub(crate) use temporal::ResolvedZone;
 pub use temporal::{
