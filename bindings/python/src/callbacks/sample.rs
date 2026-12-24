@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use lichtung_plot::{
     data::{GroupDimension, RawKey},
-    stats::{Bandwidth, ErrorBar, SampleView, Summary},
+    stats::{Bandwidth, ErrorBar, HistogramBins, SampleView, Summary},
     units::Unit,
 };
 use pyo3::{
@@ -266,6 +266,48 @@ pub(crate) fn bandwidth_function(
     } else {
         Bandwidth::function(evaluate)
     };
+    Ok((native, roots))
+}
+
+pub(crate) fn histogram_bin_width_function(
+    callback: &Bound<'_, PyAny>,
+) -> PyResult<(HistogramBins, CallbackRoots)> {
+    if !callback.is_callable() {
+        return Err(PyTypeError::new_err(
+            "histogram width function must be callable",
+        ));
+    }
+    let (target, roots) = gc::holder(callback.py(), callback)?;
+    let target = std::panic::AssertUnwindSafe(target);
+    let native = HistogramBins::width_function(move |view: &SampleView<'_>| {
+        invoke(
+            &target,
+            CallbackKind::HistogramBins,
+            CallbackSite::histogram_bins(view),
+            |_, cb| numeric_argument(&call(cb, view)?),
+        )
+    });
+    Ok((native, roots))
+}
+
+pub(crate) fn histogram_bin_edges_function(
+    callback: &Bound<'_, PyAny>,
+) -> PyResult<(HistogramBins, CallbackRoots)> {
+    if !callback.is_callable() {
+        return Err(PyTypeError::new_err(
+            "histogram edges function must be callable",
+        ));
+    }
+    let (target, roots) = gc::holder(callback.py(), callback)?;
+    let target = std::panic::AssertUnwindSafe(target);
+    let native = HistogramBins::edges_function(move |view: &SampleView<'_>| {
+        invoke(
+            &target,
+            CallbackKind::HistogramBins,
+            CallbackSite::histogram_bins(view),
+            |_, cb| crate::input::histogram_edge_values(&call(cb, view)?),
+        )
+    });
     Ok((native, roots))
 }
 

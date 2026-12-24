@@ -3,9 +3,7 @@ pub(crate) mod grid;
 use crate::{
     builder::PlotDescription,
     data::{source::collect_source, GroupDimension},
-    stats::{
-        distribution, Bandwidth, FitWeights, PopulationKeys, SampleRows, SampleView, WidthRule,
-    },
+    stats::{distribution, Bandwidth, PopulationKeys, SampleRows, SampleView, WidthRule},
     units::Unit,
     Error, NumericValues, Result,
 };
@@ -94,18 +92,7 @@ impl<'a> WidthFit<'a> {
         } else {
             (None, None)
         };
-        let rows = SampleRows {
-            slots: collect_source(slots.iter().map(|&s| Ok(chart.observation_slot(s))))?,
-            ids: chart
-                .configured_source_rows()?
-                .map(|ids| collect_source(slots.iter().map(|&i| Ok(ids.as_slice()[i]))))
-                .transpose()?,
-            units: None,
-            weights: self
-                .weights
-                .map(|w| w.select(&slots).map(FitWeights::Numeric))
-                .transpose()?,
-        };
+        let rows = SampleRows::distribution(chart, &slots)?;
         let view = SampleView {
             position: None,
             values,

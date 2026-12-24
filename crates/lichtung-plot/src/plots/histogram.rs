@@ -938,7 +938,10 @@ fn prepare_histogram(
     let reduction = Reduction {
         policy,
         capture,
-        explicit: matches!(bins, HistogramBins::Edges(_)),
+        explicit: matches!(
+            bins,
+            HistogramBins::Edges(_) | HistogramBins::EdgesFunction(_)
+        ),
         pool: population.map(|p| p.denominator),
         rate_widths: population
             .filter(|p| p.per_transformed)
@@ -967,6 +970,14 @@ fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error
     validate_bins(bins)?;
 
     let (minimum, maximum) = crate::data::min_max(values.iter().copied(), "histogram")?;
+    if matches!(
+        bins,
+        HistogramBins::WidthFunction(_) | HistogramBins::EdgesFunction(_)
+    ) {
+        return Err(Error::Render(
+            "histogram bin function requires its sample scope".into(),
+        ));
+    }
     match bins {
         HistogramBins::Integers => return spacing::integers(minimum, maximum),
         HistogramBins::Anchored { width, anchor } => {
@@ -992,8 +1003,12 @@ fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error
         }
         HistogramBins::Count(count) => equal_edges(minimum, maximum, *count),
         HistogramBins::Width(width) => requested_width_edges(minimum, maximum, *width),
-        HistogramBins::Edges(_) | HistogramBins::Integers | HistogramBins::Anchored { .. } => {
-            unreachable!("fixed and aligned edges handled before equal subdivision")
+        HistogramBins::Edges(_)
+        | HistogramBins::EdgesFunction(_)
+        | HistogramBins::WidthFunction(_)
+        | HistogramBins::Integers
+        | HistogramBins::Anchored { .. } => {
+            unreachable!("fixed, callback and aligned edges handled before equal subdivision")
         }
     }
 }
@@ -1013,9 +1028,11 @@ fn validate_bins(bins: &HistogramBins) -> Result<(), Error> {
         HistogramBins::Auto
         | HistogramBins::Count(_)
         | HistogramBins::Width(_)
+        | HistogramBins::WidthFunction(_)
         | HistogramBins::Anchored { .. }
         | HistogramBins::Integers
-        | HistogramBins::Edges(_) => Ok(()),
+        | HistogramBins::Edges(_)
+        | HistogramBins::EdgesFunction(_) => Ok(()),
     }
 }
 
@@ -1049,8 +1066,12 @@ fn constant_edges(value: f64, bins: &HistogramBins) -> Result<Vec<f64>, Error> {
         HistogramBins::Auto => constant_auto_edges(value),
         HistogramBins::Count(count) => constant_count_edges(value, *count),
         HistogramBins::Width(width) => constant_width_edges(value, *width),
-        HistogramBins::Edges(_) | HistogramBins::Integers | HistogramBins::Anchored { .. } => {
-            unreachable!("fixed and aligned edges handled before equal subdivision")
+        HistogramBins::Edges(_)
+        | HistogramBins::EdgesFunction(_)
+        | HistogramBins::WidthFunction(_)
+        | HistogramBins::Integers
+        | HistogramBins::Anchored { .. } => {
+            unreachable!("fixed, callback and aligned edges handled before equal subdivision")
         }
     }
 }

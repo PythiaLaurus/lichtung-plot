@@ -87,6 +87,10 @@ ndarray 只有一种元素类型，所以数值列不会自动变成分类色；
 
 ### 给定分布与摘要
 
+样本直方图的 `.bins(...)` 接受 `HistogramBins::width_function` 或
+`HistogramBins::edges_function`。每个 `bin_scope` 对应的 `SampleView`
+保留原槽位及已绑定的行 ID 和权重。`get_bins()` 只读回规则，不调用函数。
+
 Histogram 的 `geometry(lower, upper, height, stat)` 不需要样本，直接接收给定
 分箱。`geometry_from_data(source, lower, upper, height, stat)` 则从源列选择它们。
 可选的 `kde(x, density)` 与 `rug(x, baseline, top)` 接收直接变量，

@@ -273,9 +273,11 @@ def density_fit_and_support() -> None:
 
 
 def histogram_bin_policies() -> None:
+    from collections.abc import Sequence
     from lichtung_plot import histogram
     from lichtung_plot.data import GroupDimension, GroupKey, NumericValues
     from lichtung_plot.plots import Histogram, HistogramResult
+    from lichtung_plot.stats import SampleView
 
     sample = histogram(samples=[10., 11.])
     hist = sample.stat_result()
@@ -301,7 +303,7 @@ def histogram_bin_policies() -> None:
     assert_type(hist.bin_closure, Literal["left", "right"] | None)
     assert_type(sample.bins(width=1., boundary=0.), Histogram)
     assert_type(sample.bins(width=1., center=0.), Histogram)
-    assert_type(sample.bins(edges=[0., 1., 4.]).get_bins(), Literal["auto", "integers"] | int | float | tuple[float, ...] | tuple[Literal["center", "boundary"], float, float])
+    assert_type(sample.bins(edges=[0., 1., 4.]).get_bins(), Literal["auto", "integers"] | int | float | tuple[float, ...] | tuple[Literal["center", "boundary"], float, float] | Callable[[SampleView], float] | Callable[[SampleView], Sequence[float]])
 
 
 def custom_stat_fields(values: list[float]) -> None:

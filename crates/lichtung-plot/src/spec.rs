@@ -93,6 +93,10 @@ pub enum HistogramBins {
     /// does not exceed the 1,000,000-bin safety limit. Constant data uses one
     /// bin centered on the value and rejects widths that are not representable.
     Width(f64),
+    /// Select a positive width through a process-local function of one bin
+    /// scope's observations. The width is in the sample unit in data space,
+    /// and follows fixed-width semantics in decades for `BinSpace::Log10`.
+    WidthFunction(crate::stats::HistogramWidthFunction),
     /// One unit-wide bin per integer, including unobserved intervening integers.
     Integers,
     /// Equal-width bins aligned to a chosen center or boundary.
@@ -104,6 +108,9 @@ pub enum HistogramBins {
     },
     /// Fixed increasing edges, in the sample unit. See [`HistogramBins::edges`].
     Edges(HistogramEdges),
+    /// Select original-unit increasing edges through a process-local function
+    /// of one bin scope's observations.
+    EdgesFunction(crate::stats::HistogramEdgesFunction),
 }
 
 /// Alignment of an equal-width histogram lattice.
@@ -151,6 +158,32 @@ impl From<HistogramWidth> for HistogramBins {
     }
 }
 
+/// Validate the shared edge admission used by static and callback rules.
+pub(crate) fn validate_histogram_edges(edges: &[f64]) -> crate::Result<()> {
+    if !(2..=HistogramBins::MAX_BINS + 1).contains(&edges.len()) {
+        return Err(crate::Error::Data(
+            format!(
+                "histogram: expected between 2 and {} edges, got {}",
+                HistogramBins::MAX_BINS + 1,
+                edges.len()
+            )
+            .into(),
+        ));
+    }
+    for (i, pair) in edges.windows(2).enumerate() {
+        if !pair[0].is_finite() || !pair[1].is_finite() || pair[0] >= pair[1] {
+            return Err(crate::Error::Data(
+                format!(
+                    "histogram: edges must be finite and strictly increasing; bin {i} has endpoints {} and {}",
+                    pair[0], pair[1]
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Validated numeric edges in the original sample unit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistogramEdges(std::sync::Arc<Vec<f64>>);
@@ -182,29 +215,48 @@ impl HistogramBins {
     /// Fixed bin edges in the original unit. The last bin includes its
     /// upper endpoint. Samples outside these limits do not contribute.
     pub fn edges(edges: Vec<f64>) -> crate::Result<Self> {
-        if !(2..=Self::MAX_BINS + 1).contains(&edges.len()) {
-            return Err(crate::Error::Data(
-                format!(
-                    "histogram: expected between 2 and {} edges, got {}",
-                    Self::MAX_BINS + 1,
-                    edges.len()
-                )
-                .into(),
-            ));
-        }
-        for (i, pair) in edges.windows(2).enumerate() {
-            if !pair[0].is_finite() || !pair[1].is_finite() || pair[0] >= pair[1] {
-                return Err(crate::Error::Data(
-                    format!(
-                        "histogram: edges must be finite and strictly increasing; bin {i} has endpoints {} and {}",
-                        pair[0], pair[1]
-                    ).into(),
-                ));
-            }
-        }
+        validate_histogram_edges(&edges)?;
         Ok(Self::Edges(HistogramEdges(
             crate::data::source::source_arc(edges)?,
         )))
+    }
+
+    /// Select a positive bin width from one actual bin-scope population.
+    ///
+    /// The callback receives the population's observations in original order
+    /// with their true slots, IDs, weights, unit and partition keys. It is
+    /// invoked once per needed scope range, including for zero-weight rows.
+    #[must_use]
+    pub fn width_function<F>(function: F) -> Self
+    where
+        F: Fn(&crate::stats::SampleView<'_>) -> crate::Result<f64>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self::WidthFunction(crate::stats::HistogramWidthFunction::new(function))
+    }
+
+    /// Select original-unit edges from one actual bin-scope population.
+    ///
+    /// The callback returns finite strictly increasing edges subject to the
+    /// same limits as [`HistogramBins::edges`]. Logarithmic bins also require
+    /// positive edges.
+    #[must_use]
+    pub fn edges_function<F>(function: F) -> Self
+    where
+        F: Fn(&crate::stats::SampleView<'_>) -> crate::Result<Vec<f64>>
+            + Send
+            + Sync
+            + std::panic::RefUnwindSafe
+            + 'static,
+    {
+        Self::EdgesFunction(crate::stats::HistogramEdgesFunction::new(function))
+    }
+
+    pub(crate) const fn function_rule(&self) -> bool {
+        matches!(self, Self::WidthFunction(_) | Self::EdgesFunction(_))
     }
 }
 

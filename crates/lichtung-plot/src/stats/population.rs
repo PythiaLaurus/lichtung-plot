@@ -1,6 +1,8 @@
 //! Independent population choices for binning, evaluation and probability mass.
 
+use super::{FitWeights, SampleRows};
 use crate::{
+    data::source::collect_source,
     data::{GroupDimension, GroupDimensionRef, RawKey},
     Error, Result,
 };
@@ -122,6 +124,30 @@ impl DistributionNormalization {
     }
 }
 
+impl SampleRows {
+    /// Preserve the input projection even when the callback receives only
+    /// the observations of a single group, bin scope or positive-mass fit.
+    pub(crate) fn distribution(
+        chart: &crate::builder::PlotDescription,
+        slots: &[usize],
+    ) -> Result<Self> {
+        Ok(Self {
+            slots: collect_source(slots.iter().map(|&s| Ok(chart.observation_slot(s))))?,
+            ids: chart
+                .configured_source_rows()?
+                .map(|ids| collect_source(slots.iter().map(|&i| Ok(ids.as_slice()[i]))))
+                .transpose()?,
+            units: None,
+            weights: chart
+                .payload
+                .input
+                .distribution_weights()
+                .map(|w| w.select(slots).map(FitWeights::Numeric))
+                .transpose()?,
+        })
+    }
+}
+
 /// One dimension per distinct scientific variable. A second role for the same
 /// collective can address it, but cannot make a second copy of the mass.
 struct Dimension<'a> {
@@ -211,14 +237,25 @@ impl<'a> PopulationKeys<'a> {
     }
 
     pub(crate) fn roles(&self, slot: usize) -> Result<Vec<(GroupDimension, RawKey)>> {
+        Ok(self.partition_roles(0..self.fields.len(), &self.row(slot)?))
+    }
+
+    pub(crate) fn partition_roles(
+        &self,
+        dimensions: impl IntoIterator<Item = usize>,
+        row: &[RawKey],
+    ) -> Vec<(GroupDimension, RawKey)> {
         let mut keys = Vec::new();
-        for (d, key) in self.fields.iter().zip(self.row(slot)?) {
-            if let Some(alias) = d.alias {
+        for index in dimensions {
+            // Both the row and the partition were resolved against these fields.
+            let dimension = &self.fields[index];
+            let key = &row[index];
+            if let Some(alias) = dimension.alias {
                 keys.push((alias, key.clone()));
             }
-            keys.push((d.role, key));
+            keys.push((dimension.role, key.clone()));
         }
-        Ok(keys)
+        keys
     }
 
     pub(crate) fn row(&self, slot: usize) -> Result<Vec<RawKey>> {
@@ -260,5 +297,56 @@ impl Partition {
         let key = self.dimensions.iter().map(|&i| row[i].clone()).collect();
         let next = self.classes.len();
         Ok(*self.classes.entry(key).or_insert(next))
+    }
+
+    pub(crate) fn dimensions(&self) -> &[usize] {
+        &self.dimensions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CategoryValues;
+
+    #[test]
+    fn partition_roles_preserve_selected_order_and_first_seen_scope_indices() -> Result<()> {
+        let hue = CategoryValues::new("hue", ["a", "b", "a"])?;
+        let site = CategoryValues::new("site", ["S1", "S2", "S1"])?;
+        let keys = PopulationKeys {
+            fields: vec![
+                Dimension {
+                    role: GroupDimension::Group,
+                    alias: Some(GroupDimension::Hue),
+                    name: RawKey::from("hue"),
+                    values: &hue,
+                },
+                Dimension {
+                    role: GroupDimension::FacetColumn,
+                    alias: None,
+                    name: RawKey::from("site"),
+                    values: &site,
+                },
+            ],
+        };
+        let first = keys.row(0)?;
+        assert_eq!(
+            keys.partition_roles([1, 0], &first),
+            vec![
+                (GroupDimension::FacetColumn, RawKey::from("S1")),
+                (GroupDimension::Hue, RawKey::from("a")),
+                (GroupDimension::Group, RawKey::from("a")),
+            ]
+        );
+        let mut partition = Partition {
+            classes: HashMap::new(),
+            dimensions: vec![1, 0],
+        };
+        assert_eq!(partition.dimensions(), &[1, 0]);
+        assert_eq!(partition.index(&first)?, 0);
+        let second = keys.row(1)?;
+        assert_eq!(partition.index(&second)?, 1);
+        assert_eq!(partition.index(&first)?, 0);
+        Ok(())
     }
 }

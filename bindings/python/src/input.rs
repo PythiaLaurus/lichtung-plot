@@ -569,6 +569,22 @@ pub(crate) fn numeric_argument<'a, 'py, T: FromPyObject<'a, 'py>>(
     value.extract().map_err(Into::into)
 }
 
+pub(crate) fn histogram_edge_values(value: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    let mut edges = Vec::new();
+    for edge in value.try_iter()? {
+        if edges.len() > lichtung_plot::stats::HistogramBins::MAX_BINS {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "histogram has too many bin edges",
+            ));
+        }
+        edges
+            .try_reserve(1)
+            .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+        edges.push(numeric_argument(&edge?)?);
+    }
+    Ok(edges)
+}
+
 fn nd_error(error: lichtung_plot_ndarray::AdapterError) -> PyErr {
     use lichtung_plot_ndarray::AdapterError;
     let message = error.to_string();

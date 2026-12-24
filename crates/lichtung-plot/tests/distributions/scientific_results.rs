@@ -543,3 +543,85 @@ fn narrow_marginal_peaks_survive_composition_and_frozen_publication() -> lichtun
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     Ok(())
 }
+
+#[test]
+fn published_histogram_uses_each_panels_selected_edges_in_the_shared_mass(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{GroupDimension, RawKey},
+        elements::{DrawnSelector, ElementRole, MemberKey},
+        output::Format,
+    };
+    use std::sync::{Arc, Mutex};
+
+    // Both panels contain a distant reading. Each callback excludes it at
+    // its local limit before the two panels share a probability denominator.
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let chart = Plot::histogram(HistogramInput::samples(NumericValues::new(
+        "reading",
+        [1., 11., 2., 12., 80., 13., 90.],
+    )))
+    .source_rows(SourceRows::new([17, 26, 38, 41, 51, 63, 75])?)
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["a", "b", "a", "b", "a", "b", "b"],
+    )?))
+    .bins(HistogramBins::edges_function(move |sample| {
+        observed
+            .lock()
+            .unwrap()
+            .push(sample.row_ids().unwrap().to_vec());
+        Ok(match sample.dimension(GroupDimension::FacetColumn) {
+            Some(RawKey::String(site)) if site == "a" => vec![0., 2., 4.],
+            Some(RawKey::String(site)) if site == "b" => vec![10., 12., 14.],
+            _ => panic!("missing site"),
+        })
+    }))
+    .normalization(DistributionNormalization::Pooled)
+    .stat(HistogramStat::Probability);
+    let page = Canvas::grid(1, 1)?.panel(0, 0, chart)?;
+    let run = page.render_with_results()?;
+    drop(page);
+    let panel = PanelPath::root().panel(0, 0).facet("b");
+    let entry = run
+        .results()
+        .iter()
+        .find(|entry| entry.panel() == &panel)
+        .unwrap();
+    let ScientificResult::Histogram(result) = entry.value() else {
+        panic!("site histogram")
+    };
+    assert_eq!(
+        result.denominator(),
+        Some(&DistributionMass::Count(5usize.into()))
+    );
+    let heights = result.geometry().get_bins().bin_height();
+    assert_eq!(heights.iter().flatten().collect::<Vec<_>>(), [0.2, 0.4]);
+    let members = result.bins().get_members(BinField::Count)?[1]
+        .as_ref()
+        .unwrap();
+    let ids = members.entries()[0]
+        .members()
+        .unwrap()
+        .iter()
+        .filter_map(lichtung_plot::data::SourceMember::row_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [41, 63]);
+    let column = |lo: f64, hi: f64| {
+        run.output().select_drawn(
+            &DrawnSelector::new()
+                .panel(panel.clone())
+                .role(ElementRole::Bin)
+                .member(MemberKey::bin(lo, hi)?),
+        )
+    };
+    assert!(column(12., 14.)?.height() > column(10., 12.)?.height());
+    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
+    assert!(!run.output().encode(Format::svg())?.is_empty());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [vec![17, 38, 51], vec![26, 41, 63, 75]]
+    );
+    Ok(())
+}

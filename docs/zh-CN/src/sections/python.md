@@ -148,6 +148,12 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 整数样本可用 `.bins(discrete=True)`，范围内每个整数各为一箱的中心。
 要在偶数处设箱界，可选 `.bins(width=2., center=1.)` 或 `.bins(width=2., boundary=0.)`。
 
+若要按样本量选择箱宽，可用 `.bins(width=lambda s: 0.5 if len(s) >= 100 else 1.0)`。
+每个需要分箱的 `bin_scope` 总体对应一次调用，参数为 `SampleView`。
+用 `.bins(edges=f)` 可让 `f` 按原单位选择箱界。各组共用分母时，
+每组也只计入自身箱界内的观测。`get_bins()` 返回原函数。
+要保存完整配方，须先将函数替换为固定规则。
+
 为上面的样本直方图添加 `weights=[100., 1., 2., 1., 2., 100.]`，
 两箱质量变为 1 和 5。`.stat("density")` 给出高度 1/6 和 5/18，
 两箱面积之和为 1。`.stat("frequency")` 给出每单位测量值上的质量 1 和 5/3。

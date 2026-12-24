@@ -92,6 +92,10 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 独立曲线列也可分别包装。[换单位后的分布](#distribution-units)介绍目标单位、箱宽、
 密度与换算后的几何。
 
+样本直方图的 `.bins(...)` 接受 `HistogramBins::width_function` 或
+`HistogramBins::edges_function`。每个 `bin_scope` 对应的 `SampleView`
+保留原槽位及已绑定的行 ID 和权重。`get_bins()` 只读回规则，不调用函数。
+
 Histogram 的 `geometry(lower, upper, height, stat)` 直接接收给定分箱，
 `geometry_from_data(source, lower, upper, height, stat)` 则从源列选择它们。可按需
 添加直接传入的 `kde(x, density)` 与 `rug(x, baseline, top)`，或用

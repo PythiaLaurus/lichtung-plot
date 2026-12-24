@@ -96,8 +96,9 @@ own names. Without a name the color key shows just the unit, if any.
 
 Sample histograms accept `.bins(count=5)`, `.bins(width=2.)` or
 `.bins(edges=[0., 1., 4.])`. Call `.bins()` to restore automatic selection.
-`get_bins()` returns an integer, float, tuple of edges or `"auto"` for these
-choices. `.bins(discrete=True)` uses integer centers with half-integer edges
+For these choices `get_bins()` returns the count, width, tuple of edges or
+`"auto"`, respectively.
+`.bins(discrete=True)` uses integer centers with half-integer edges
 and reads back as `"integers"`. A fixed width accepts either `center` or
 `boundary` for alignment. For example, `.bins(width=2., center=1.)` reads
 back as `("center", 2., 1.)`. The boundary form returns `("boundary", width, b)`.
@@ -109,6 +110,20 @@ Both rules include the outer endpoints. `get_bin_closure()` reads back
 the rule, independently of `.bins()`. The frozen result records it in
 `result.bin_closure`, which is `None` for supplied heights. `x_limits` only
 clips the view.
+
+Use `.bins(width=f)` or `.bins(edges=f)` to choose bins from the data. Each
+call to `f` receives the `SampleView` for one `bin_scope` population, in
+source order, including zero-weight rows. The view exposes original slots,
+optional row IDs and weights, the sample unit and the keys defining that
+population. The width must be positive and finite, in sample units or in
+decades for log10 bins. Returned edges follow the explicit-edge rules above.
+With a shared denominator, each population contributes only the observations
+inside its own edges.
+
+A preparation calls `f` once per required population in first-seen order.
+`get_bins()` returns `f` itself. Replacing the rule releases that reference.
+Callback exceptions propagate unchanged. Full recipes cannot store functions.
+Exporting a frozen result reuses the computed edges.
 
 `.bin_space("log10", reference=1.)` trains bins on log10(x/reference).
 Give the positive reference in the original sample unit. All samples must

@@ -204,6 +204,21 @@ unobserved integers between the extremes. For a fixed width of 2,
 `get_bins()` returns the requested rule; `result.geometry().get_bins()`
 returns the evaluated bins in display units.
 
+To choose a finer width for larger samples, use
+`HistogramBins::width_function(|s| Ok(if s.values().len() >= 100 { 0.5 } else { 1.0 }))`.
+The width must be positive and finite. Use the sample unit for ordinary bins
+and decades for `BinSpace::Log10`. `HistogramBins::edges_function` takes a
+function returning 2 to 1,000,001 finite, strictly increasing edges in the
+original unit. Logarithmic bins require positive edges.
+
+Each preparation calls the function once for each required `bin_scope`
+population, in first-seen order. The `SampleView` preserves observation
+order, including zero-weight rows, original slots, optional IDs and weights,
+the source unit and the keys defining the population. Each population
+contributes only observations inside its own edges to a shared denominator,
+the internal KDE and the rug. `get_bins()` borrows the rule. Full recipes
+cannot store functions; frozen output reuses the evaluated edges.
+
 For multiplicative spacing, use `.bin_space(BinSpace::Log10 { reference: 1. })`.
 The reference is in the sample unit. With `.bins(HistogramBins::Count(2))`
 and observations 1, 2, 10, 100, the edges are 1, 10, 100. The statistical

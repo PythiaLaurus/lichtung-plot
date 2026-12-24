@@ -488,7 +488,7 @@ fn builtin_summary(value: &Bound<'_, PyAny>) -> PyResult<core::stats::Summary> {
     Ok(core::stats::Summary::Quantile(q))
 }
 
-fn function_value(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyResult<Py<PyAny>> {
+pub(crate) fn function_value(py: Python<'_>, roots: &[Py<CallbackHolder>]) -> PyResult<Py<PyAny>> {
     let [holder] = roots else {
         return Err(pyo3::exceptions::PyRuntimeError::new_err(
             "sample callback is unavailable",

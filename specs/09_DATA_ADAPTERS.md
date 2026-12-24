@@ -579,6 +579,19 @@ configuration with `kind`, `h` and `callback`. Reading a rule never calls
 it. Full recipe capture rejects `density_bandwidth` with a live function.
 A style recipe leaves the target bandwidth intact.
 
+Both Rust adapters forward `HistogramBins::width_function` and
+`HistogramBins::edges_function` through `.bins(...)` and `get_bins()`.
+Their callbacks receive the same aligned `SampleView` with source values,
+optional masses, original slots and row IDs, source unit and selected
+`bin_scope` partition keys. Python accepts callables for `.bins(width=...)`
+and `.bins(edges=...)`; `get_bins()` returns the original callable for a
+function rule without evaluating it, and replacing the rule replaces or
+clears that callback root. Callback exceptions retain their original Python
+identity and traceback behavior. Full recipe capture rejects live bin
+functions at `histogram_bins`; a style recipe leaves the rule alone. Static
+rules, supplied geometry, readback and repeated frozen publication never
+invoke a bin callback.
+
 ## Foreign Input Grammar
 
 | Role | Polars | ndarray |

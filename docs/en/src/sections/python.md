@@ -179,6 +179,14 @@ with two observations each. For integer observations, `.bins(discrete=True)`
 centers a bin on every integer in the range. Use `.bins(width=2., center=1.)`
 or `.bins(width=2., boundary=0.)` to place boundaries at even values.
 
+For a width that depends on sample size, try
+`.bins(width=lambda s: 0.5 if len(s) >= 100 else 1.0)`. The function
+receives a `SampleView` for each required `bin_scope` population.
+`.bins(edges=f)` lets `f` choose the edges in the original unit. Even
+when groups share a denominator, each contributes only observations inside
+its own edges. `get_bins()` returns the callable. To save a full recipe,
+replace the function with a fixed rule.
+
 Add `weights=[100., 1., 2., 1., 2., 100.]` to that sample histogram.
 The two bins now have masses 1 and 5. `.stat("density")` gives heights
 1/6 and 5/18, with areas summing to one. `.stat("frequency")` gives the

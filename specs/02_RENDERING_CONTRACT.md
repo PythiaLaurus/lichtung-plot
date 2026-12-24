@@ -2885,6 +2885,28 @@ edge population participate, including zero weights. Recipes declare
 `boundary` in place of `center`), and `histogram_bin_closure = "right"`
 for right-closed bins. Supplied geometry accepts no bin training rule.
 
+`HistogramBins::width_function` and `HistogramBins::edges_function` are
+process-local bin selectors evaluated with a short-lived `SampleView` of the
+actual `bin_scope` population. The view keeps original observation order,
+source slots, explicit row IDs, aligned optional masses including zero-weight
+rows, the source measurement unit, and the selected partition keys via
+`dimension`. Each required scope range is invoked once in first-seen source
+order, including across facets, groups, shared normalization pools and
+selected results; static rules and supplied geometry never invoke them. A
+width function returns a finite positive width in the source unit in data
+space. Under `BinSpace::Log10` it follows static fixed-width semantics and
+returns a finite positive width in decades. An edge function returns finite
+strictly increasing original-unit edges with length in `2..=1,000,001`;
+under `BinSpace::Log10` the edges must be positive and remain distinct in
+both coordinates. Returned edges behave as explicit fixed edges for the
+scope: observations outside them do not enter masses, members, denominator
+pools (including cross-group pools), the internal KDE or the rug, while
+`BinClosure` still assigns admitted interior ties and both outer endpoints
+remain included. Callback errors propagate unchanged. Width functions always
+enclose all admitted observations; functions are not evaluated by recipe
+capture, which rejects live functions in `histogram_bins`. Frozen results
+and repeated publication reuse prepared edges without invoking callbacks.
+
 Histogram binning uses the original coordinate by default. Selecting
 `BinSpace::Log10 { reference }` specifies z = log10(x/reference), with a
 positive finite reference in the source unit. Validate every source x,

@@ -50,7 +50,7 @@ impl HistogramSemantics {
         owner: &Theme,
         plan: Option<&Plan>,
     ) -> Result<(Self, [(f64, f64); 2])> {
-        let marks = Self::prepare(source, data, owner, plan, Selection::All)?;
+        let marks = Self::prepare(source, data, owner, plan)?;
         source.validate_categorical_colors(marks.hue_levels())?;
         let order = source.payload.axis_order;
         let windows = order.pair([0, 1].map(|side| {
@@ -66,16 +66,14 @@ impl HistogramSemantics {
         Ok((marks, ranges))
     }
 
-    pub(super) fn prepare(
+    fn prepare(
         source: &PlotDescription,
         data: PlotData<'_, '_>,
         owner: &Theme,
         plan: Option<&Plan>,
-        selection: Selection<'_>,
     ) -> Result<Self> {
-        data.validate_row_source()?;
+        let samples = partition(source, data, Selection::All)?;
         let mut series = Vec::new();
-        let samples = partition(source, data, selection)?;
         reserve_source(&mut series, samples.len())?;
         for group in samples {
             let item = Series::new(source, data, owner, plan, group)?;
@@ -83,21 +81,7 @@ impl HistogramSemantics {
         }
         let mut source_ranges = series
             .first()
-            .ok_or_else(|| {
-                let key = match selection {
-                    Selection::Group(group) => {
-                        Some(crate::data::RawKey::Tuple(group.keys().to_vec()))
-                    }
-                    _ => None,
-                };
-                Error::Data(
-                    Diagnostic::new(
-                        DiagnosticKind::UnknownKey { key },
-                        "histogram has no result for the selected group",
-                    )
-                    .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
-                )
-            })?
+            .ok_or_else(|| selection_missing(Selection::All))?
             .source_ranges;
         for item in &series[1..] {
             for (range, (lo, hi)) in source_ranges.iter_mut().zip(item.source_ranges) {
@@ -116,11 +100,26 @@ impl HistogramSemantics {
     }
 }
 
-fn partition(
+pub(super) fn selection_missing(selection: Selection<'_>) -> Error {
+    let key = match selection {
+        Selection::Group(group) => Some(crate::data::RawKey::Tuple(group.keys().to_vec())),
+        Selection::All | Selection::Unique(_) => None,
+    };
+    Error::Data(
+        Diagnostic::new(
+            DiagnosticKind::UnknownKey { key },
+            "histogram has no result for the selected group",
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+    )
+}
+
+pub(super) fn partition(
     source: &PlotDescription,
     data: PlotData<'_, '_>,
     selection: Selection<'_>,
 ) -> Result<Vec<Sample>> {
+    data.validate_row_source()?;
     let ungrouped = || {
         sample(CollectivePair {
             group: None,

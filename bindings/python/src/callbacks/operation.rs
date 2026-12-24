@@ -42,6 +42,7 @@ pub(super) enum CallbackKind {
     SampleInterval,
     Bandwidth,
     Kernel,
+    HistogramBins,
 }
 
 pub(super) struct CallbackSite(String);
@@ -67,6 +68,17 @@ impl CallbackSite {
             "sample category {:?}, series {:?}",
             view.category(),
             view.series()
+        ))
+    }
+
+    pub(super) fn histogram_bins(view: &core::stats::SampleView<'_>) -> Self {
+        use core::data::GroupDimension::{FacetColumn, FacetRow, Group, Hue};
+        Self(format!(
+            "histogram bin selector at facets ({:?}, {:?}), group {:?}, hue {:?}",
+            view.dimension(FacetRow),
+            view.dimension(FacetColumn),
+            view.dimension(Group),
+            view.dimension(Hue)
         ))
     }
     pub(super) fn stat(key: Option<&core::data::GroupKey>) -> Self {

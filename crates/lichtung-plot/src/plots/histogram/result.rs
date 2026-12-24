@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use super::{groups::Selection, HistogramSemantics, Plan, Series};
+use super::{
+    groups::{self, Selection},
+    HistogramSemantics, Plan, Series,
+};
 use crate::data::{group_key::CollectiveKeys, GroupKey};
 use crate::plots::distribution_units::measured;
 use crate::{
@@ -728,10 +731,19 @@ impl HistogramSemantics {
         layer: &ElementRef,
         selection: Selection<'_>,
     ) -> Result<HistogramResult> {
-        let plan = Plan::train(source)?;
+        let [sample] = groups::partition(source, data, selection)?
+            .try_into()
+            .map_err(|samples: Vec<groups::Sample>| {
+                if samples.is_empty() {
+                    groups::selection_missing(selection)
+                } else {
+                    Error::Render("histogram selection produced multiple samples".into())
+                }
+            })?;
+        let plan = Plan::train_selected(source, &sample.slots)?;
         let theme = source.resolve_theme()?;
-        let marks = Self::prepare(source, data, &theme, plan.as_ref(), selection)?;
-        marks.series[0].scientific_result(source, data, layer)
+        Series::new(source, data, &theme, plan.as_ref(), sample)?
+            .scientific_result(source, data, layer)
     }
 }
 

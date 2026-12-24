@@ -212,16 +212,21 @@ const BINS_FIELDS: &[grammar::Field] = &[
     }),
 ];
 
-impl Encode for HistogramBins {
-    fn encode(&self) -> Value {
+impl TryEncode for HistogramBins {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         match self {
-            Self::Auto => return Value::from("auto"),
+            Self::Auto => return Ok(Value::from("auto")),
             Self::Count(value) => {
                 fields.insert("count", crate::data::ExactInteger::from(*value).encode())
             }
             Self::Width(value) => fields.insert("width", value.encode()),
-            Self::Integers => return Value::from("integers"),
+            Self::WidthFunction(_) => {
+                return Err(invalid(
+                    "a histogram bin width function cannot be exported to a recipe",
+                ))
+            }
+            Self::Integers => return Ok(Value::from("integers")),
             Self::Anchored { width, anchor } => {
                 fields.insert("width", width.encode());
                 let key = match anchor {
@@ -234,8 +239,13 @@ impl Encode for HistogramBins {
                 "edges",
                 Value::Array(edges.as_slice().iter().map(Encode::encode).collect()),
             ),
+            Self::EdgesFunction(_) => {
+                return Err(invalid(
+                    "a histogram bin edges function cannot be exported to a recipe",
+                ))
+            }
         };
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -2180,12 +2190,14 @@ impl PlotDescription {
             &payload.bar_spacing,
             &BarSpacing::default(),
         );
-        authored(
-            &mut fields,
-            "histogram_bins",
-            &payload.histogram_bins,
-            &HistogramBins::default(),
-        );
+        if payload.histogram_bins != HistogramBins::default() {
+            fields.insert(
+                "histogram_bins",
+                payload
+                    .histogram_bins
+                    .encode_field(None, "histogram_bins")?,
+            );
+        }
         authored(
             &mut fields,
             "histogram_cumulative",

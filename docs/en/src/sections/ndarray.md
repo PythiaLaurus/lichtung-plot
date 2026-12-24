@@ -141,6 +141,11 @@ to restore equal mass.
 
 ### Supplied distributions and summaries
 
+For a sample histogram, pass `HistogramBins::width_function` or
+`HistogramBins::edges_function` to `.bins(...)`. The `SampleView` preserves
+the original slots and any row IDs and weights for each `bin_scope`.
+`get_bins()` borrows the rule without running it.
+
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins with no
 samples. Use `geometry_from_data(source, lower, upper, height, stat)` for source
 columns. Add optional `kde(x, density)` and `rug(x, baseline, top)` from direct

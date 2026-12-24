@@ -382,6 +382,14 @@ _BarStatistic: TypeAlias = (
 _KernelName: TypeAlias = Literal["gaussian", "epanechnikov", "triangular", "uniform"]
 _KernelInput: TypeAlias = _KernelName | Kernel | KernelFunction
 _BandwidthInput: TypeAlias = Literal["scott", "silverman"] | float | Bandwidth | Callable[[SampleView], float]
+_BinWidthInput: TypeAlias = float | Callable[[SampleView], float]
+_BinEdgesInput: TypeAlias = Sequence[float] | Callable[[SampleView], Sequence[float]]
+_BinRuleReadback: TypeAlias = (
+    Literal["auto", "integers"] | int | float | tuple[float, ...]
+    | tuple[Literal["center", "boundary"], float, float]
+    | Callable[[SampleView], float]
+    | Callable[[SampleView], Sequence[float]]
+)
 _EstimateStatus: TypeAlias = Literal["estimated"] | Literal["not_estimable"]
 _StatusMapping: TypeAlias = (
     Mapping[str, _EstimateStatus]
@@ -3315,24 +3323,27 @@ class Histogram(
     def bins(self, *, width: float, center: float = ...) -> Histogram: ...
 
     @overload
+    def bins(self, *, width: Callable[[SampleView], float]) -> Histogram: ...
+
+    @overload
     def bins(self, *, width: float, boundary: float) -> Histogram: ...
 
     @overload
-    def bins(self, *, edges: Sequence[float]) -> Histogram: ...
+    def bins(self, *, edges: _BinEdgesInput) -> Histogram: ...
 
     def bins(
         self, *, count: int = cast(int, _UNSET),
-        width: float = cast(float, _UNSET),
-        edges: Sequence[float] = cast(Sequence[float], _UNSET),
+        width: _BinWidthInput = cast(_BinWidthInput, _UNSET),
+        edges: _BinEdgesInput = cast(_BinEdgesInput, _UNSET),
         discrete: bool = False, center: float = cast(float, _UNSET),
         boundary: float = cast(float, _UNSET),
     ) -> Histogram:
-        """Choose integer bins, count, width with optional alignment, or edges."""
+        """Choose integer bins, count, width with optional alignment, edges, or process-local functions."""
         self._owner.bins(count, width, edges, discrete, center, boundary, _UNSET)
         return self
 
-    def get_bins(self) -> Literal["auto", "integers"] | int | float | tuple[float, ...] | tuple[Literal["center", "boundary"], float, float]:
-        """Return the bin rule. Aligned widths read back as (kind, width, anchor)."""
+    def get_bins(self) -> _BinRuleReadback:
+        """Return the bin rule or its process-local selector for function rules."""
         return self._owner.get_histogram_bins()
 
     def stat(self, stat: Literal["count", "frequency", "probability", "percent", "density"]) -> Histogram:

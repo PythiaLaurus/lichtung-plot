@@ -4655,37 +4655,53 @@ owner_api! {
         if (!center.is(unset) || !boundary.is(unset)) && width.is(unset) {
             return Err(PyTypeError::new_err("histogram center or boundary requires width"));
         }
-        let bins = match (!count.is(unset), !width.is(unset), !edges.is(unset), discrete) {
-            (false, false, false, false) => HistogramBins::Auto,
-            (false, false, false, true) => HistogramBins::integers(),
-            (true, false, false, false) => HistogramBins::Count(crate::input::numeric_argument(count)?),
+        let install = |bins: HistogramBins, roots: CallbackRoots| -> PyResult<()> {
+            Self::update_callback(slf, move |native| {
+                let edited = map_capability!(Histogram, native.clone(), plot => plot.bins(bins))?;
+                Ok((CallbackSlot::HistogramBins, roots, edited))
+            })
+        };
+        match (!count.is(unset), !width.is(unset), !edges.is(unset), discrete) {
+            (false, false, false, false) => install(HistogramBins::Auto, Vec::new()),
+            (false, false, false, true) => install(HistogramBins::integers(), Vec::new()),
+            (true, false, false, false) => install(
+                HistogramBins::Count(crate::input::numeric_argument(count)?),
+                Vec::new(),
+            ),
             (false, true, false, false) => {
+                if width.is_callable() {
+                    if !center.is(unset) || !boundary.is(unset) {
+                        return Err(PyTypeError::new_err(
+                            "histogram center or boundary require a fixed numeric width",
+                        ));
+                    }
+                    let (bins, roots) = callbacks::sample::histogram_bin_width_function(width)?;
+                    return install(bins, roots);
+                }
                 let bins = HistogramBins::width(crate::input::numeric_argument(width)?);
-                match (!center.is(unset), !boundary.is(unset)) {
+                let bins = match (!center.is(unset), !boundary.is(unset)) {
                     (true, false) => bins.center(crate::input::numeric_argument(center)?),
                     (false, true) => bins.boundary(crate::input::numeric_argument(boundary)?),
                     (false, false) => bins.into(),
                     _ => return Err(PyTypeError::new_err("histogram center and boundary are mutually exclusive")),
-                }
+                };
+                install(bins, Vec::new())
             }
             (false, false, true, false) => {
-                let mut points = Vec::new();
-                for point in edges.try_iter()? {
-                    if points.len() > HistogramBins::MAX_BINS {
-                        return Err(PyValueError::new_err("histogram has too many bin edges"));
-                    }
-                    points.try_reserve(1).map_err(|e| PyMemoryError::new_err(e.to_string()))?;
-                    points.push(crate::input::numeric_argument(&point?)?);
+                if edges.is_callable() {
+                    let (bins, roots) = callbacks::sample::histogram_bin_edges_function(edges)?;
+                    return install(bins, roots);
                 }
-                HistogramBins::edges(points).map_err(crate::native_error)?
+                let points = crate::input::histogram_edge_values(edges)?;
+                install(
+                    HistogramBins::edges(points).map_err(crate::native_error)?,
+                    Vec::new(),
+                )
             }
-            _ => return Err(PyTypeError::new_err(
+            _ => Err(PyTypeError::new_err(
                 "histogram count, width, discrete and edges are mutually exclusive",
             )),
-        };
-        Self::update(slf, |native| {
-            map_capability!(Histogram, native, plot => plot.bins(bins))
-        })
+        }
     }
 
     fn get_histogram_bins(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -4699,6 +4715,12 @@ owner_api! {
             HistogramBins::Auto => "auto".into_py_any(py),
             HistogramBins::Count(n) => (*n).into_py_any(py),
             HistogramBins::Width(w) => (*w).into_py_any(py),
+            HistogramBins::WidthFunction(_) | HistogramBins::EdgesFunction(_) => {
+                crate::values::function_value(
+                    py,
+                    self.roots.for_slot(&CallbackSlot::HistogramBins),
+                )
+            }
             HistogramBins::Integers => "integers".into_py_any(py),
             HistogramBins::Anchored { width, anchor } => {
                 use core::stats::HistogramAnchor;

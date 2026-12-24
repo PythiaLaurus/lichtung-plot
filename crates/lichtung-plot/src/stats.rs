@@ -3,7 +3,9 @@
 use statrs::distribution::{ContinuousCDF, StudentsT};
 
 mod axis;
+mod bins;
 pub(crate) mod cell;
+pub use bins::{HistogramEdgesFunction, HistogramWidthFunction};
 /// KDE, quantiles, and other distribution primitives.
 pub mod distribution;
 mod field;

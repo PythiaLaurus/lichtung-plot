@@ -181,6 +181,18 @@ Rust 样本直方图及 ndarray、Polars 适配器均可用
 `get_bins()` 读回所选规则，
 `result.geometry().get_bins()` 返回按显示单位换算后的实际分箱。
 
+要在样本较多时缩小箱宽，可以使用
+`HistogramBins::width_function(|s| Ok(if s.values().len() >= 100 { 0.5 } else { 1.0 }))`。
+箱宽须为有限正数，普通分箱用样本单位，`BinSpace::Log10` 用十进对数的间隔。
+`HistogramBins::edges_function` 接收返回箱界的函数。箱界用原单位表示，
+须有 2 至 1,000,001 个有限值，严格递增；对数分箱还要求箱界为正。
+
+每次计算按首次出现的顺序，对每个所需的 `bin_scope` 总体调用一次函数。
+`SampleView` 保留原始观测顺序和零权行，可读原槽位、可选的行 ID 和权重、
+样本单位及划分该总体的原键。各总体只有落在自身箱界内的观测才计入共享分母、
+内部核密度估计和 rug。`get_bins()` 借用原规则。完整配方不能保存函数；
+从定稿导出时复用已算出的箱界。
+
 用 `.bin_space(BinSpace::Log10 { reference: 1. })` 在对数坐标中定箱，参考值使用样本原单位。
 对 1、2、10、100 指定 `.bins(HistogramBins::Count(2))`，得到箱界 1、10、100，
 统计表中的对数坐标是 0、1、2。两箱质量相同，每原单位的密度分别为 1/18 和 1/180。

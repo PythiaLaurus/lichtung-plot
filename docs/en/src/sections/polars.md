@@ -146,6 +146,11 @@ Use `.weights("mass")?` to bind nonnegative probability masses aligned
 with the samples, `.get_weights()` to inspect them, and `.clear_weights()`
 to restore equal mass.
 
+For a sample histogram, pass `HistogramBins::width_function` or
+`HistogramBins::edges_function` to `.bins(...)`. The `SampleView` preserves
+the original slots and any row IDs and weights for each `bin_scope`.
+`get_bins()` borrows the rule without running it.
+
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins;
 `geometry_from_data(source, lower, upper, height, stat)` selects source
 columns. Add optional `kde(x, density)` and `rug(x, baseline, top)` from direct
