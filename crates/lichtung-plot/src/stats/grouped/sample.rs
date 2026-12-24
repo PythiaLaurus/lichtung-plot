@@ -68,7 +68,7 @@ impl Group<'_> {
                 format!("summary: non-finite y at {location}").into(),
             ));
         }
-        let valid_weight = match &self.weights {
+        let valid_weight = match self.weights {
             None => Some(true),
             Some(FitWeights::Numeric(v)) => v.get(slot).flatten().map(|w| w.is_finite() && w >= 0.),
             Some(FitWeights::Frequency(v)) => v.get(slot).flatten().map(|w| !w.is_negative()),
@@ -78,14 +78,24 @@ impl Group<'_> {
                 format!("summary: expected a finite nonnegative weight at {location}").into(),
             ));
         }
-        if self
-            .sampling_units
-            .as_ref()
-            .is_some_and(|v| v.key_at(slot).is_none())
-        {
-            return Err(Error::Data(
-                format!("summary: missing sampling unit at {location}").into(),
-            ));
+        if let Some(units) = self.sampling_units {
+            match units.key_at(slot) {
+                None => {
+                    return Err(Error::Data(
+                        format!("summary: missing sampling unit at {location}").into(),
+                    ))
+                }
+                Some(RawKey::Unavailable(reason)) => {
+                    return Err(Error::Data(
+                        format!(
+                            "summary: unknown sampling unit at {location}: {}",
+                            reason.reason()
+                        )
+                        .into(),
+                    ))
+                }
+                Some(_) => {}
+            }
         }
         let Some(position) = position else {
             if spec.omit_null && !matches!(x, AxisValues::Category(_) | AxisValues::Keys(_)) {
@@ -175,7 +185,6 @@ impl Group<'_> {
         let rows = self.layer.source_rows.as_ref();
         let units = self
             .sampling_units
-            .as_ref()
             .map(|keys| {
                 collect_source(cell.slots.iter().map(|&slot| {
                     keys.key_at(slot).ok_or_else(|| {
@@ -188,11 +197,7 @@ impl Group<'_> {
                 }))
             })
             .transpose()?;
-        let weights = self
-            .weights
-            .as_ref()
-            .map(|w| w.select(&cell.slots))
-            .transpose()?;
+        let weights = self.weights.map(|w| w.select(&cell.slots)).transpose()?;
         Ok(SampleRows {
             weights,
             units,

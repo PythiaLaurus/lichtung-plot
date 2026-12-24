@@ -119,6 +119,7 @@ impl Reduction {
                     Type::Numeric,
                     layer
                         .and_then(|l| l.weights.as_ref())
+                        .and_then(super::FitWeights::get_numeric)
                         .and_then(NumericValues::get_unit),
                 ),
                 Info::builtin(Field::Prop.into(), Type::Numeric, None),
@@ -225,6 +226,11 @@ impl Reduction {
         if self != Self::Unique && layer.compare_key.is_some() {
             return Err(Error::Data("compare_key requires unique_rows".into()));
         }
+        let weights = layer.mass_weights(if self == Self::Unique {
+            "unique_rows"
+        } else {
+            "count_points"
+        })?;
         let mut columns = collect_source(inputs.iter().map(|v| {
             Ok((
                 v.info()
@@ -265,7 +271,7 @@ impl Reduction {
                 .map(|rows| rows.select(slots))
                 .transpose()?
         } else {
-            let (masses, shares) = cells.mass(layer)?;
+            let (masses, shares) = cells.mass(layer, weights)?;
             let counts = IntegerValues::new("count", cells.members.iter().map(|m| m.len().into()))?;
             output.extend([
                 (Field::Count.into(), DataPayload::Integer(counts)),
@@ -296,8 +302,12 @@ impl Reduction {
 }
 
 impl Partition {
-    fn mass(&self, layer: &AuthoredLayer) -> Result<(NumericValues, NumericValues)> {
-        let unit = layer.weights.as_ref().and_then(NumericValues::get_unit);
+    fn mass(
+        &self,
+        layer: &AuthoredLayer,
+        weights: Option<&NumericValues>,
+    ) -> Result<(NumericValues, NumericValues)> {
+        let unit = weights.and_then(NumericValues::get_unit);
         if unit.is_some_and(|u| u.is_log_position() || u.may_be_temperature_point()) {
             return Err(Error::Data("weights must have additive units".into()));
         }
@@ -309,12 +319,8 @@ impl Partition {
             reserve_source(&mut scratch, members.len())?;
             for &row in members {
                 operation::check()?;
-                scratch.push(
-                    layer
-                        .weights
-                        .as_ref()
-                        .map_or(1., |w| w.get(row).flatten().expect("validated weight")),
-                );
+                scratch
+                    .push(weights.map_or(1., |w| w.get(row).flatten().expect("validated weight")));
             }
             let weight = stable_sum(&scratch)?;
             let key = group.and_then(|keys| keys.key_at(members[0]));
@@ -402,7 +408,7 @@ mod tests {
     #[test]
     fn explicit_groups_share_mass_across_hues_and_zero_total_has_no_share() -> Result<()> {
         let mut layer = AuthoredLayer::new(Vec::new());
-        layer.weights = Some(NumericValues::new("mass", [1., 3., 2., 1., 0., 1.]).unit("g")?);
+        let weights = NumericValues::new("mass", [1., 3., 2., 1., 0., 1.]).unit("g")?;
         layer.hue = Some(crate::CategoryValues::new(
             "method",
             ["red", "red", "blue", "red", "red", "red"],
@@ -428,13 +434,13 @@ mod tests {
                 DataRole::Group,
                 AxisValues::Category(layer.group.clone().unwrap()),
             ),
-            (DataRole::Weights, layer.weights.clone().unwrap().into()),
+            (DataRole::Weights, weights.clone().into()),
         ];
         let cells =
             Reduction::Count { omit_null: false }.partition(&columns, 6, None, None, None)?;
         assert_eq!(cells.representatives, [0, 2, 3, 4, 5]);
         assert_eq!(cells.members[0], [0, 1]);
-        let (masses, shares) = cells.mass(&layer)?;
+        let (masses, shares) = cells.mass(&layer, Some(&weights))?;
         assert_eq!(
             masses.iter().flatten().collect::<Vec<_>>(),
             [4., 2., 1., 0., 1.]
@@ -444,8 +450,7 @@ mod tests {
             shares.iter().collect::<Vec<_>>(),
             [Some(0.5), Some(0.25), Some(0.125), None, Some(0.125)]
         );
-        layer.weights = None;
-        assert_eq!(cells.mass(&layer)?.1.get(0), Some(Some(0.4)));
+        assert_eq!(cells.mass(&layer, None)?.1.get(0), Some(Some(0.4)));
         Ok(())
     }
 

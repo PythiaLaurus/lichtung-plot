@@ -385,11 +385,14 @@ impl Stat {
         if let Producer::Points(op) = &self.producer {
             if matches!(selection, StatSelection::One(Some(_))) {
                 return Err(Error::Data(
-                        "count_points and unique_rows produce one whole scientific table; explicit group selection is unavailable".into(),
-                    ));
+                    "count_points and unique_rows produce one whole scientific table; explicit group selection is unavailable".into(),
+                ));
             }
             let result = op.compute(layer, owner, &inputs, rows, mask.as_deref())?;
             return Ok(vec![consume(None, result)?]);
+        }
+        if matches!(self.producer, Producer::Function(_)) {
+            validate_sample_inputs(layer, rows)?;
         }
         if let Some(spec) = self.summary_spec() {
             spec.validate(layer)?;
@@ -434,12 +437,8 @@ impl Stat {
                     layer,
                     owner,
                     inputs: &sources,
-                    weights: layer.weights.clone().map(super::FitWeights::from),
-                    sampling_units: sources
-                        .iter()
-                        .find(|v| v.info().role() == Some(DataRole::SamplingUnits))
-                        .map(DataValue::category)
-                        .transpose()?,
+                    weights: layer.weights.as_ref(),
+                    sampling_units: layer.sampling_units.as_ref(),
                     slots: &slots,
                     key: key.as_ref(),
                     facet,
@@ -494,6 +493,24 @@ impl Stat {
             )
         })?;
         Ok(only)
+    }
+}
+
+impl AuthoredLayer {
+    /// A mass-only producer cannot interpret exact multiplicities or clusters.
+    pub(super) fn mass_weights(&self, operation: &str) -> Result<Option<&NumericValues>> {
+        if self.sampling_units.is_some() {
+            return Err(Error::Data(
+                format!("{operation} does not support sampling_units").into(),
+            ));
+        }
+        match &self.weights {
+            Some(super::FitWeights::Frequency(_)) => Err(Error::Data(
+                format!("{operation} does not support explicit frequency weights").into(),
+            )),
+            Some(super::FitWeights::Numeric(v)) => Ok(Some(v)),
+            None => Ok(None),
+        }
     }
 }
 
@@ -584,6 +601,46 @@ fn select_groups(
             Ok(vec![selected])
         }
     }
+}
+
+fn validate_sample_inputs(layer: &AuthoredLayer, rows: usize) -> Result<()> {
+    if let Some(w @ super::FitWeights::Frequency(_)) = &layer.weights {
+        w.validate_rows(
+            super::WeightKind::Frequency,
+            rows,
+            layer.source_rows.as_ref(),
+        )?;
+    }
+    if let Some(units) = &layer.sampling_units {
+        for slot in 0..rows {
+            operation::check()?;
+            let location = || {
+                crate::data::ObservationLocation::new(
+                    slot,
+                    layer.source_rows.as_ref().and_then(|r| r.get(slot)),
+                )
+            };
+            match units.key_at(slot) {
+                None => {
+                    return Err(Error::Data(
+                        format!("sampling_units: missing original key at {}", location()).into(),
+                    ))
+                }
+                Some(crate::data::RawKey::Unavailable(reason)) => {
+                    return Err(Error::Data(
+                        format!(
+                            "sampling_units: unknown original key at {}: {}",
+                            location(),
+                            reason.reason()
+                        )
+                        .into(),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 fn partition(
@@ -690,6 +747,10 @@ impl StatGroup {
     /// Numeric inputs, retaining nulls and physical measurements.
     pub fn numeric(&self, role: DataRole) -> Result<NumericValues> {
         self.input(role)?.numeric()?.select(&self.slots)
+    }
+    /// Exact integer inputs, retaining arbitrary precision and validity.
+    pub fn integer(&self, role: DataRole) -> Result<IntegerValues> {
+        self.input(role)?.integer()?.select(&self.slots)
     }
     /// Categorical inputs, retaining original keys and display labels.
     pub fn category(&self, role: DataRole) -> Result<CategoryValues> {

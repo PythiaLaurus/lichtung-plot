@@ -844,7 +844,7 @@ impl Capture {
         }
     }
 
-    pub(super) fn integer(
+    pub(crate) fn integer(
         &mut self,
         values: &crate::data::IntegerValues,
         role: &str,

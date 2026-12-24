@@ -176,7 +176,12 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 
 用 `.weights(2usize)?.stat(Stat::count_points())?` 统计重合点的权重。
 按坐标和质控标志共同去重时用 `.compare_key((qc.view(), present.view()))?.stat(Stat::unique_rows())?`。
-代表行的槽号按输入的逻辑行序确定。
+代表行的槽号按输入的逻辑行序确定。数值 `.weights(...)` 仍表示 case 质量；精确
+频数用 `.frequency_weights(2usize)?`，它在任何浮点转换前选择整数列。独立重抽样
+键用 `.sampling_units(3usize)?` 绑定；`get_weights()`、`get_weight_kind()` 与
+`get_sampling_units()` 读取原绑定。自定义 `Stat::function` 通过
+`group.integer(DataRole::Weights)` 读取精确频数，通过
+`group.axis(DataRole::SamplingUnits)` 读取键。
 
 ### 分面、边际图、矩阵与插图
 

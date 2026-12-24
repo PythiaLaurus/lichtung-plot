@@ -423,12 +423,15 @@ impl PyStatGroup {
         let role_name = data::enum_value(role, "lichtung_plot.data", "DataRole")?;
         let selected = DataRole::from_name(&role_name)
             .ok_or_else(|| PyTypeError::new_err("unsupported statistical role"))?;
-        let column = self
-            .group
-            .live(role.py())?
-            .axis(selected)
-            .map_err(native_error)?;
-        axis_object(role.py(), &column)
+        let py = role.py();
+        let group = self.group.live(py)?;
+        match group.axis(selected) {
+            Ok(column) => axis_object(py, &column),
+            Err(axis_error) => match group.integer(selected) {
+                Ok(native) => Ok(Py::new(py, PyIntegerValues { native })?.into_any()),
+                Err(_) => Err(native_error(axis_error)),
+            },
+        }
     }
     fn take(&self, indices: &Bound<'_, PyAny>) -> PyResult<PySourceMembers> {
         let group = self.group.live(indices.py())?;

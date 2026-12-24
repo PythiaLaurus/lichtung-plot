@@ -306,6 +306,39 @@ Read `result.interval_method` and `result.intervals_nested` to check how the
 bounds were computed and whether they nest. Use `result.members(I.LOWER)`
 to trace each endpoint to its observations.
 
+### Exact frequencies and sampling units on a layer
+
+With `weight_kind="frequency"`, each weight gives the exact number of times
+the measurement occurred. The two counts here differ by one. The weighted
+median is 8 because the larger observation occurs more often.
+
+```python
+from lichtung_plot import Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.stats import Stat, SummaryField as F
+
+layer = Layer(Element.point(), stat=Stat.summary("median"),
+              x=[1., 1.], y=[0., 8.], weights=[2**53, 2**53 + 1],
+              weight_kind="frequency")
+result = layer.stat_result()
+assert list(result.values(F.ESTIMATE)) == [8.]
+assert list(result.values(F.WEIGHT_SUM)) == [2**54 + 1]
+assert list(layer.integer(DataRole.WEIGHTS)) == [2**53, 2**53 + 1]
+```
+
+`Layer` and `Drawing.add` default to numeric case weights, including when
+all entries are integers. For a cluster bootstrap, pass the original
+participant or site keys in `sampling_units=`. A custom `Stat.function`
+reads either weight representation with `group.values(DataRole.WEIGHTS)`
+and the cluster keys with `group.values(DataRole.SAMPLING_UNITS)`.
+Full recipes for built-in summaries keep both bindings when replacing data.
+
+In Rust, pass `IntegerValues` to `Layer::weights` for frequencies or
+`NumericValues` for case weights. Use `Layer::sampling_units` for cluster
+keys. The ndarray and Polars adapters use `frequency_weights`, `weights`
+and `sampling_units`, respectively. Density and point reductions accept
+numeric weights only and reject cluster keys.
+
 ### Evaluate a density at chosen positions
 
 Here the observations at 1 and 3 carry one quarter and three quarters of
@@ -334,6 +367,7 @@ Use `fit.grid(None)` to return to automatic positions. For grouped data,
 equal to its share of the total mass under whole-density normalization.
 These methods return a new declaration. Use `layer.get_stat()` to inspect
 the version bound to a layer.
+
 
 ### Count coincident points or keep one observation
 

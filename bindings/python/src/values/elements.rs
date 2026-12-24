@@ -472,6 +472,32 @@ pub(crate) fn bind_layer_numeric(
     )
 }
 
+pub(crate) fn bind_layer_frequency(
+    data: Option<&Bound<'_, PyAny>>,
+    mapping_ref: Option<&core::data::DataSourceRef>,
+    spec: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<core::data::IntegerValues> {
+    use crate::values::data::PyIntegerValues;
+    if let Ok(values) = spec.extract::<PyRef<'_, PyIntegerValues>>() {
+        return Ok(values.native.clone());
+    }
+    let (name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
+    if let Ok(values) = col.extract::<PyRef<'_, PyIntegerValues>>() {
+        let len = values.native.len();
+        return retain_mapping_selection(values.native.clone(), len, mapping_ref, selection);
+    }
+    if col.extract::<PyRef<'_, PyNumericValues>>().is_ok() {
+        return Err(PyTypeError::new_err(format!(
+            "{role}: frequency weights require exact integer values, not NumericValues"
+        )));
+    }
+    let items = iter_items(&col, role)?;
+    let len = items.len();
+    let built = crate::input::integer_cells(items, &name, role)?;
+    retain_mapping_selection(built, len, mapping_ref, selection)
+}
+
 pub(crate) fn bind_layer_category(
     data: Option<&Bound<'_, PyAny>>,
     mapping_ref: Option<&core::data::DataSourceRef>,
@@ -494,7 +520,7 @@ pub(crate) fn bind_layer_category(
             .map_err(native_error);
     }
     let items = iter_items(&col, role)?;
-    if matches!(role, "group" | "hue")
+    if matches!(role, "group" | "hue" | "sampling_units")
         && items
             .iter()
             .any(|v| !v.is_none() && !v.is_instance_of::<PyString>())

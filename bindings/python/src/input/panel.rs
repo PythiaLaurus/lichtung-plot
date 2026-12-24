@@ -935,7 +935,7 @@ fn selected_field<'a, 'py>(
     }
 }
 
-fn capture_id(
+pub(in crate::input) fn capture_id(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     alias: &str,
@@ -961,23 +961,7 @@ fn capture_id(
     }
     if super::native_sequence(value) {
         let cells = super::entries(value, role)?;
-        let mut values = Vec::with_capacity(cells.len());
-        for (slot, cell) in cells.into_iter().enumerate() {
-            if cell.is_none() {
-                values.push(None);
-            } else {
-                match crate::values::data::capture_key(&cell)? {
-                    RawKey::Integer(value) => values.push(Some(value)),
-                    _ => {
-                        return Err(PyTypeError::new_err(format!(
-                            "{role} requires exact integer values; got {} at slot {slot}",
-                            cell.repr()?
-                        )));
-                    }
-                }
-            }
-        }
-        return IntegerValues::nullable(alias, values).map_err(crate::native_error);
+        return super::integer_cells(cells, alias, role);
     }
     let mut direct = Direct::new(value, Role::Ids, alias, roots, aliases)?;
     if direct.rank != 1 {

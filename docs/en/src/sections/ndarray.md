@@ -211,7 +211,14 @@ values used for the marks.
 For coincident points, bind `.weights(2usize)?.stat(Stat::count_points())?`.
 To keep the first record for each distinct combination of coordinates and
 quality flag, use `.compare_key((qc.view(), present.view()))?.stat(Stat::unique_rows())?`.
-The representative slots follow the logical row order.
+The representative slots follow the logical row order. Numeric `.weights(...)`
+remains case mass; for exact frequency counts use
+`.frequency_weights(2usize)?`, which selects the integer column before any
+floating-point conversion. Bind independent resampling keys with
+`.sampling_units(3usize)?`; `get_weights()`, `get_weight_kind()` and
+`get_sampling_units()` inspect the original binding. A custom `Stat::function`
+receives exact frequencies through `group.integer(DataRole::Weights)` and keys
+through `group.axis(DataRole::SamplingUnits)`.
 
 ### Facets, marginals, matrices and insets
 

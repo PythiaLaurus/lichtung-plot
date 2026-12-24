@@ -4884,6 +4884,8 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
             ("elements", grammar::array(element_schema(ctx))),
             ("stat", statistical::declaration_schema(ctx)),
             ("weights", vec_ref.clone()),
+            ("weight_kind", grammar::choices(&["case", "frequency"])),
+            ("sampling_units", vec_ref.clone()),
             ("compare_key", vec_ref.clone()),
             ("compare_key_type", axis_type_schema()),
             (
@@ -4985,6 +4987,10 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
         ],
         &["slot", "elements"],
     );
+    let authored = grammar::with(
+        authored,
+        serde_json::json!({"dependentRequired":{"weight_kind":["weights"]}}),
+    );
     [sci, authored]
 }
 
@@ -5065,6 +5071,8 @@ const AUTHORED_LAYER_FIELDS: &[&str] = &[
     "elements",
     "stat",
     "weights",
+    "weight_kind",
+    "sampling_units",
     "compare_key",
     "compare_key_type",
     "compare_key_cf_time",
@@ -5150,6 +5158,8 @@ struct PendingAuthoredLayer {
     stat: Option<crate::stats::Stat>,
     grid: Option<BindingRequirement>,
     weights: Option<BindingRequirement>,
+    weight_kind: crate::stats::WeightKind,
+    sampling_units: Option<BindingRequirement>,
     compare_key: Option<PendingAxis>,
     x: Option<PendingAxis>,
     y: Option<PendingAxis>,
@@ -5205,6 +5215,8 @@ impl PendingAddedLayer {
                     stat,
                     grid,
                     weights,
+                    weight_kind,
+                    sampling_units,
                     compare_key,
                     x,
                     y,
@@ -5253,7 +5265,19 @@ impl PendingAddedLayer {
                     layer.hue = hue.map(|req| req.category(res)).transpose()?;
                     layer.group = group.map(|req| req.category(res)).transpose()?;
                     layer.source_rows = source_rows.map(|req| req.source_rows(res)).transpose()?;
-                    layer.weights = weights.map(|req| req.numeric(res)).transpose()?;
+                    layer.weights = match weights {
+                        None => None,
+                        Some(req) if weight_kind == crate::stats::WeightKind::Frequency => {
+                            Some(crate::stats::FitWeights::Frequency(
+                                res.integer(&req.reference)
+                                    .map_err(|error| req.context(error))?,
+                            ))
+                        }
+                        Some(req) => Some(crate::stats::FitWeights::Numeric(req.numeric(res)?)),
+                    };
+                    layer.sampling_units = sampling_units
+                        .map(|req| req.key_category(res))
+                        .transpose()?;
                     layer.compare_key = compare_key.map(|axis| axis.resolve(res)).transpose()?;
                     layer.x0 = x0.map(|axis| axis.resolve(res)).transpose()?;
                     layer.y0 = y0.map(|axis| axis.resolve(res)).transpose()?;
@@ -5487,7 +5511,32 @@ fn encode_added_layer(
             }
             t.insert("elements", Value::from(els));
             if let Some(v) = &l.weights {
-                t.insert("weights", cap.numeric(v, "weights", &format!("{path}.weights"))?);
+                match v {
+                    crate::stats::FitWeights::Numeric(v) => {
+                        t.insert(
+                            "weights",
+                            cap.numeric(v, "weights", &format!("{path}.weights"))?,
+                        );
+                        t.insert("weight_kind", Value::from("case"));
+                    }
+                    crate::stats::FitWeights::Frequency(v) => {
+                        t.insert(
+                            "weights",
+                            cap.integer(v, "weights", &format!("{path}.weights"))?,
+                        );
+                        t.insert("weight_kind", Value::from("frequency"));
+                    }
+                }
+            }
+            if let Some(units) = &l.sampling_units {
+                t.insert(
+                    "sampling_units",
+                    cap.keys(
+                        &units.key_values(),
+                        "sampling_units",
+                        &format!("{path}.sampling_units"),
+                    )?,
+                );
             }
             if let Some(v) = &l.compare_key {
                 crate::recipe::plot_input::capture_axis_at(
@@ -5866,7 +5915,23 @@ fn decode_added_layer(
     let t = layer_group.fields;
     let name: Option<String> = t.get("name").map(|v| String::decode(v, None)).transpose()?;
     let stat = t.get("stat").map(statistical::decode).transpose()?;
-    let weights = layer_group.optional("weights", BindingValueType::Numeric)?;
+    let weight_kind = match optional_str_field(t, "weight_kind")?.unwrap_or("case") {
+        "case" => crate::stats::WeightKind::Case,
+        "frequency" => crate::stats::WeightKind::Frequency,
+        _ => return Err(invalid("added_layer weight_kind must be case or frequency")),
+    };
+    let weights = layer_group.optional(
+        "weights",
+        if weight_kind == crate::stats::WeightKind::Frequency {
+            BindingValueType::Frequency
+        } else {
+            BindingValueType::Numeric
+        },
+    )?;
+    if weights.is_none() && t.contains_key("weight_kind") {
+        return Err(invalid("added_layer weight_kind requires weights"));
+    }
+    let sampling_units = layer_group.optional("sampling_units", BindingValueType::Key)?;
     let compare_key = PendingAxis::read_optional(
         &mut layer_group,
         "compare_key",
@@ -6062,6 +6127,8 @@ fn decode_added_layer(
             stat,
             grid,
             weights,
+            weight_kind,
+            sampling_units,
             compare_key,
             x,
             y,

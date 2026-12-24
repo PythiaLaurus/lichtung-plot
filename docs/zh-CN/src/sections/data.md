@@ -250,6 +250,36 @@ assert list(result.values(I.LOWER)) == [2, 4, 0, 3]
 可能重叠而不嵌套。读取 `result.interval_method` 和 `result.intervals_nested`
 可核实计算方法及嵌套情况。用 `result.members(I.LOWER)` 可追溯每个端点的原观测。
 
+### 图层的精确频数与抽样单位
+
+`weight_kind="frequency"` 表示每个观测值出现的确切次数。下面两行的
+频数只差一。因为 8 比 0 多出现一次，带权中位数是 8。
+
+```python
+from lichtung_plot import Element, Layer
+from lichtung_plot.data import DataRole
+from lichtung_plot.stats import Stat, SummaryField as F
+
+layer = Layer(Element.point(), stat=Stat.summary("median"),
+              x=[1., 1.], y=[0., 8.], weights=[2**53, 2**53 + 1],
+              weight_kind="frequency")
+result = layer.stat_result()
+assert list(result.values(F.ESTIMATE)) == [8.]
+assert list(result.values(F.WEIGHT_SUM)) == [2**54 + 1]
+assert list(layer.integer(DataRole.WEIGHTS)) == [2**53, 2**53 + 1]
+```
+
+`Layer` 和 `Drawing.add` 默认使用数值型个案权重，即使输入全为整数。
+按独立单位做 bootstrap 时，用 `sampling_units=` 传入受试者或站点的原键。
+自定义 `Stat.function` 用 `group.values(DataRole.WEIGHTS)` 读取实际类型的
+权重，用 `group.values(DataRole.SAMPLING_UNITS)` 读取抽样单位原键。
+内置汇总的完整配方在换源时保留这两种绑定。
+
+Rust 的 `Layer::weights` 接收 `IntegerValues` 频数或 `NumericValues`
+个案权重，`Layer::sampling_units` 绑定抽样单位。ndarray 和 Polars
+适配器分别用 `frequency_weights`、`weights` 和 `sampling_units`。
+密度和点归约只接受数值权重，传入抽样单位会报错。
+
 ### 在指定位置求密度
 
 下面两个观测值 1 和 3 的权重分别占总量的四分之一和四分之三。
@@ -274,6 +304,7 @@ plot = Drawing(axes=("x", "y")).add(layer)
 对分组数据，`fit.grid_scope("plot")` 让各组共用求值位置；
 `fit.normalization("pooled")` 让每组在整个分布上的密度积分等于该组的权重占比。
 这些方法返回新的统计声明。用 `layer.get_stat()` 读取已绑定到图层的声明。
+
 
 ### 统计重合点或保留首次观测
 

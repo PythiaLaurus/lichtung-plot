@@ -993,6 +993,8 @@ impl PyLayer {
         *,
         stat=None,
         weights=None,
+        weight_kind="case",
+        sampling_units=None,
         compare_key=None,
         data=None,
         x=None,
@@ -1030,6 +1032,8 @@ impl PyLayer {
         elements: &Bound<'_, PyAny>,
         stat: Option<&Bound<'_, PyStat>>,
         weights: Option<&Bound<'_, PyAny>>,
+        weight_kind: &str,
+        sampling_units: Option<&Bound<'_, PyAny>>,
         compare_key: Option<&Bound<'_, PyAny>>,
         data: Option<&Bound<'_, PyAny>>,
         x: Option<&Bound<'_, PyAny>>,
@@ -1063,11 +1067,25 @@ impl PyLayer {
         visible: bool,
     ) -> PyResult<Self> {
         use crate::values::elements::{
-            bind_layer_axis, bind_layer_category, bind_layer_numeric, bind_layer_source_rows,
-            extract_clip, extract_transform,
+            bind_layer_axis, bind_layer_category, bind_layer_frequency, bind_layer_numeric,
+            bind_layer_source_rows, extract_clip, extract_transform,
         };
         use crate::values::numeric::coords::extract_axis_ref;
 
+        let frequency = match weight_kind {
+            "case" => false,
+            "frequency" => true,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "layer weight_kind must be 'case' or 'frequency'",
+                ))
+            }
+        };
+        if frequency && weights.is_none() {
+            return Err(PyTypeError::new_err(
+                "frequency weights require exact integer values",
+            ));
+        }
         let (els, mut roots) = collect_elements(py, elements)?;
         let mut layer = Layer::new(els);
         if let Some(stat) = stat {
@@ -1122,9 +1140,27 @@ impl PyLayer {
             layer = layer.y(l_axis!(v, "y")).map_err(crate::native_error)?;
         }
         if let Some(w) = weights {
-            layer = layer
-                .weights(l_num!(w, "weights"))
-                .map_err(crate::native_error)?;
+            let values = if frequency {
+                lichtung_plot::stats::FitWeights::Frequency(match &mut table_binder {
+                    Some(binder) => binder.frequency(w, "weights")?,
+                    None => bind_layer_frequency(data, mapping_ref.as_ref(), w, "weights")?,
+                })
+            } else {
+                if w.is_instance_of::<crate::values::data::PyIntegerValues>() {
+                    return Err(PyTypeError::new_err(
+                        "weights: case weights require NumericValues; use weight_kind='frequency' for IntegerValues",
+                    ));
+                }
+                lichtung_plot::stats::FitWeights::Numeric(l_num!(w, "weights"))
+            };
+            layer = layer.weights(values).map_err(crate::native_error)?;
+        }
+        if let Some(u) = sampling_units {
+            let values = match &mut table_binder {
+                Some(binder) => binder.sampling_units(u, "sampling_units")?,
+                None => bind_layer_category(data, mapping_ref.as_ref(), u, "sampling_units")?,
+            };
+            layer = layer.sampling_units(values).map_err(crate::native_error)?;
         }
         if let Some(k) = compare_key {
             layer = layer
@@ -1506,6 +1542,9 @@ impl PyLayer {
     }
     fn numeric(&self, value: &Bound<'_, PyAny>) -> PyResult<PyNumericValues> {
         self.values(value)?.numeric()
+    }
+    fn integer(&self, value: &Bound<'_, PyAny>) -> PyResult<PyIntegerValues> {
+        self.values(value)?.integer()
     }
     fn category(&self, value: &Bound<'_, PyAny>) -> PyResult<PyCategoryValues> {
         self.values(value)?.category()
@@ -2342,6 +2381,11 @@ impl PyDataValue {
     fn numeric(&self) -> PyResult<PyNumericValues> {
         Ok(PyNumericValues {
             native: self.native.numeric().map_err(crate::native_error)?,
+        })
+    }
+    fn integer(&self) -> PyResult<PyIntegerValues> {
+        Ok(PyIntegerValues {
+            native: self.native.integer().map_err(crate::native_error)?,
         })
     }
     fn category(&self) -> PyResult<PyCategoryValues> {

@@ -2721,7 +2721,21 @@ Two roles bound to one original field must agree on all selected rows and
 contribute one group key. Ordinary line connection keys retain their own order.
 It calls the function once per nonempty group, preserving input order,
 validity, native measurements and optional record IDs. Missing partition keys
-fail before any invocation. The callback builds its result through
+fail before any invocation. An authored layer may bind weights as numeric case
+weights or as explicit exact frequencies (`Layer::weights(IntegerValues)` ->
+`FitWeights::Frequency`), and independent sampling units with
+`Layer::sampling_units(CategoryValues)`. Both roles retain original keys,
+validity, slots, IDs, source identity and units through cloning, faceting,
+rebinding and `data_roles`/`values` readback. The group view exposes exact
+integer weights separately from numeric values (`StatGroup::integer`;
+Python `g.values(DataRole.WEIGHTS)` returns the native `IntegerValues`),
+sampling units as their original categorical/raw keys, and `StatGroup::axis`
+never packs integers into `AxisValues`. Invalid frequency rows (missing or
+negative counts) and missing or unavailable sampling-unit keys fail before
+the callback with the role, original slot and bound row ID when available.
+Column lengths must match. Numeric case weights keep their original
+validity; the generic function does not silently drop or reinterpret them.
+The callback builds its result through
 `StatGroup::result`. It supplies each declared field once and one explicit
 member relation per output row. `take` selects group-local positions and
 retains the underlying source addresses and record IDs. Reading a field
@@ -2793,10 +2807,15 @@ each actual group, preserving input order within cells. Numeric and temporal
 positions are ordered by their original values, using exact instant or duration
 ticks. Category positions retain first-observed order. A null numeric input is
 omitted jointly only under `omit_null`. Non-finite inputs and missing category
-or sampling-unit keys are errors. The `SampleView` exposes the original
-position, dimensions, measurement unit, aligned weights, units of resampling,
-slots and optional IDs. An interval callback also sees the observed estimate.
-Only built-in estimates inherit the input unit; a custom output unit is explicit.
+or sampling-unit keys are errors; unavailable sampling keys are rejected at
+their original slot. The layer's own exact frequency or numeric case weights
+and independent `sampling_units` keys are read without secondary lookup, and
+are preserved on original slots, IDs, members and bootstrap draws. Built-in
+summary recipes are portable together with those bindings. The `SampleView`
+exposes the original position, dimensions, measurement unit, aligned weights,
+units of resampling, slots and optional IDs. An interval callback also sees the
+observed estimate. Only built-in estimates inherit the input unit; a custom
+output unit is explicit.
 
 Before computing, `StatFieldInfo::key_fields()` describes the row key
 within a group: `[SummaryField::X]` or `[IntervalField::X,IntervalField::Level]`.
@@ -2846,7 +2865,9 @@ cell order. Both operations retain each cell's source relations in input
 order and return one whole scientific table from `Layer::stat_result`; an
 explicit group query fails because these tables have no per-group split. A
 `Drawing` with one unambiguous statistical result can compute it through
-`stat_result` without a rendering operation.
+`stat_result` without a rendering operation. Point reductions accept numeric
+mass. Explicit frequency weights and sampling units produce an error naming
+the unsupported role. The output declarations omit those columns.
 
 A count excludes the weight role from the key. `CountPointsField::Count`
 is an exact integer including zero-weight rows. `WeightSum` adds finite
@@ -2876,6 +2897,14 @@ Full recipes preserve these built-in producers, the source selectors and
 ordered element mappings. Each `after_stat` selection names its producer
 family and exactly one dedicated `field` or retained input `role`. A size
 mapping includes its scale. Rebinding computes fresh cells and membership.
+Full recipes preserve authored-layer weights and independent sampling units:
+`weights` uses the sample-bar `weight_kind` choice (`case` default, or exact
+`frequency` integers with no floating-point conversion), and `sampling_units`
+retains original category/raw keys. Reading and source replacement restore the
+selectors and recompute results and memberships from the replacement rows.
+Omitting `weight_kind` selects case weights. Style application
+leaves the receiver's data bindings untouched. Process-local function
+producers still fail export.
 
 Fixed histogram edges are finite, strictly increasing coordinates in the
 sample unit. The default intervals are left-closed and right-open, with the

@@ -584,6 +584,19 @@ pub(crate) fn authored_layer_data(
     }
     roles.authored_sources = sources;
     visit_auxiliary_columns(layer, |role, column| roles.axis(role, &column));
+    // These observation roles are available to sample callbacks and
+    // summaries, but cannot be passed through by point reductions.
+    if let Some(crate::stats::FitWeights::Frequency(values)) = &layer.weights {
+        roles.simple(
+            Role::Weights,
+            DataPayload::Integer(values.clone()),
+            DataComponentInfo::integer(vec![], values),
+            values.len(),
+        );
+    }
+    if let Some(units) = &layer.sampling_units {
+        roles.category(Role::SamplingUnits, units);
+    }
     if let Some(grid) = layer
         .stat
         .as_ref()
@@ -594,7 +607,7 @@ pub(crate) fn authored_layer_data(
     roles.values
 }
 
-/// The statistical schema and the input inventory must traverse the same
+/// The point-reduction schema and the input inventory must traverse the same
 /// bindings in the same order. The primary pair has a marker fallback above.
 pub(crate) fn visit_auxiliary_columns(
     layer: &crate::elements::AuthoredLayer,
@@ -641,7 +654,7 @@ pub(crate) fn visit_auxiliary_columns(
             AxisValues::Numeric(e.clone()),
         );
     }
-    if let Some(weights) = &layer.weights {
+    if let Some(crate::stats::FitWeights::Numeric(weights)) = &layer.weights {
         visit(Role::Weights, AxisValues::Numeric(weights.clone()));
     }
     if let Some(key) = &layer.compare_key {

@@ -330,6 +330,7 @@ impl AuthoredLayer {
         mapped.source_rows = domain.info().source_rows().cloned();
         mapped.mapped_result = Some(domain);
         mapped.weights = None;
+        mapped.sampling_units = None;
         mapped.compare_key = None;
         mapped.overlay_row_mask = None;
         mapped.x = None;

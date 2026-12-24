@@ -88,7 +88,7 @@ impl Group<'_> {
                 estimates.iter().map(|v| v.n.into()),
             )?),
         ));
-        if let Some(weights) = &self.weights {
+        if let Some(weights) = self.weights {
             let sums = match weights {
                 FitWeights::Numeric(_) => DataPayload::Numeric(numeric_column(
                     "weight_sum",

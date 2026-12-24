@@ -1001,6 +1001,14 @@ impl DataValue {
         }
     }
 
+    /// Read an exact integer vector, preserving arbitrary precision.
+    pub fn integer(&self) -> Result<super::IntegerValues> {
+        match self.value() {
+            DataPayload::Integer(values) => Ok(values.clone()),
+            _ => Err(self.incompatible(DataValueType::Integer)),
+        }
+    }
+
     /// Read an actual unique string category vector.
     pub fn category(&self) -> Result<CategoryValues> {
         match self.value() {

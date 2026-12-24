@@ -1111,7 +1111,7 @@ impl<'a> Resolver<'a> {
         self.project_rows(reference, values)
     }
 
-    pub(super) fn integer(
+    pub(crate) fn integer(
         &mut self,
         reference: &DataReference,
     ) -> Result<crate::data::IntegerValues> {

@@ -536,13 +536,57 @@ impl<'source> LayerAdapter<'source> {
         Ok(self)
     }
 
-    /// Bind the mass contribution of each observation.
+    /// Bind the numeric mass contribution of each observation.
     pub fn weights(mut self, input: impl NumericInput) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source, self.source_ref.as_ref());
         let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer weights"))?;
         self.source_ref = cap.reference();
         self.layer = self.layer.weights(vals)?;
         Ok(self)
+    }
+
+    /// Bind exact integer frequency counts before any floating-point conversion.
+    pub fn frequency_weights(
+        mut self,
+        input: impl crate::binding::WeightInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| {
+            crate::binding::WeightInput::frequency(i, s)
+        })?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.weights(vals)?;
+        Ok(self)
+    }
+
+    /// Bind aligned independent sampling-unit keys.
+    pub fn sampling_units(
+        mut self,
+        input: impl CategoryInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer sampling_units"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.sampling_units(vals)?;
+        Ok(self)
+    }
+
+    /// Borrow the bound weight column, if any.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+        self.layer.get_weights()
+    }
+
+    /// Interpretation of the bound weights, if any.
+    #[must_use]
+    pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+        self.layer.get_weight_kind()
+    }
+
+    /// Borrow the aligned sampling-unit keys, if any.
+    #[must_use]
+    pub fn get_sampling_units(&self) -> Option<&crate::CategoryValues> {
+        self.layer.get_sampling_units()
     }
 
     /// Bind categorical hue keys.
@@ -848,6 +892,14 @@ impl<'source> LayerAdapter<'source> {
         selector: impl Into<crate::data::DataSelector>,
     ) -> crate::Result<NumericValues> {
         self.layer.numeric(selector)
+    }
+
+    /// Read a bound exact integer role column by selector.
+    pub fn integer(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> crate::Result<crate::data::IntegerValues> {
+        self.layer.integer(selector)
     }
 
     /// Read a bound category role column by selector.

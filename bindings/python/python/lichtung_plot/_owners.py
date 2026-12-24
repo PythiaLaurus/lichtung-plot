@@ -1598,6 +1598,8 @@ class Plot(_Handle):
         *,
         stat: Stat | None = None,
         weights: object | None = None,
+        weight_kind: Literal["case", "frequency"] = "case",
+        sampling_units: object | None = None,
         compare_key: object | None = None,
         data: object | None = None,
         x: object | None = None,
@@ -1623,11 +1625,16 @@ class Plot(_Handle):
     ) -> _H:
         """Append one layer. Elements supplied together share their data and computation."""
         def prepare() -> Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement:
-            supplied = any(v is not None for v in (stat, data, x, y, group, hue, source_rows, weights, compare_key))
+            supplied = (
+                any(v is not None for v in (stat, data, x, y, group, hue, source_rows, weights, sampling_units, compare_key))
+                or weight_kind != "case"
+            )
             if isinstance(content, Sequence) or (isinstance(content, Element) and supplied):
                 return Layer(
                     content, stat=stat, data=data, x=x, y=y, group=group,
-                    hue=hue, source_rows=source_rows, weights=weights, compare_key=compare_key,
+                    hue=hue, source_rows=source_rows, weights=weights,
+                    weight_kind=weight_kind, sampling_units=sampling_units,
+                    compare_key=compare_key,
                 )
             if supplied:
                 raise TypeError("add() data and stat keywords require an Element or a sequence of Elements")

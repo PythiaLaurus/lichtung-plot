@@ -631,6 +631,31 @@ fn pl_error(error: lichtung_plot_polars::AdapterError) -> PyErr {
     }
 }
 
+pub(crate) fn integer_cells(
+    cells: Vec<Bound<'_, PyAny>>,
+    alias: &str,
+    role: &str,
+) -> PyResult<lichtung_plot::data::IntegerValues> {
+    use lichtung_plot::data::IntegerValues;
+    let mut values = Vec::with_capacity(cells.len());
+    for (slot, cell) in cells.into_iter().enumerate() {
+        if cell.is_none() {
+            values.push(None);
+        } else {
+            match crate::values::data::capture_key(&cell)? {
+                RawKey::Integer(value) => values.push(Some(value)),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "{role} requires exact integer values; got {} at slot {slot}",
+                        cell.repr()?
+                    )));
+                }
+            }
+        }
+    }
+    IntegerValues::nullable(alias, values).map_err(crate::native_error)
+}
+
 /// Retain the actual sequence entries before conversions can run Python code.
 pub(crate) fn entries<'py>(
     value: &Bound<'py, PyAny>,

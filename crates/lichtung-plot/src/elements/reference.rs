@@ -1016,13 +1016,50 @@ impl Layer {
         Ok(self)
     }
 
-    /// Per-row mass. Coincident counts sum weights; unique records compare them.
-    pub fn weights(mut self, values: crate::NumericValues) -> Result<Self> {
+    /// Per-row numeric mass or exact nonnegative frequency.
+    /// Use [`crate::data::IntegerValues`] for multiplicities in summaries and
+    /// custom statistics. Density and point reductions accept numeric mass only.
+    pub fn weights(mut self, values: impl Into<crate::stats::FitWeights>) -> Result<Self> {
+        let values = values.into();
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "weights")?;
         layer.weights = Some(values);
         layer.bump_role(crate::data::DataRole::Weights);
         Ok(self)
+    }
+
+    /// Bind aligned independent sampling-unit keys for multilevel resampling.
+    pub fn sampling_units(mut self, values: crate::CategoryValues) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), values.len(), "sampling_units")?;
+        layer.sampling_units = Some(values);
+        layer.bump_role(crate::data::DataRole::SamplingUnits);
+        Ok(self)
+    }
+
+    /// Borrow the bound weight column without evaluating any statistic.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+        match &self.declaration {
+            LayerDeclaration::Authored(layer) => layer.weights.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Interpret the bound weights, if any.
+    #[must_use]
+    pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+        self.get_weights()
+            .map(crate::stats::FitWeights::sample_kind)
+    }
+
+    /// Borrow the aligned sampling-unit key column, if any.
+    #[must_use]
+    pub fn get_sampling_units(&self) -> Option<&crate::CategoryValues> {
+        match &self.declaration {
+            LayerDeclaration::Authored(layer) => layer.sampling_units.as_ref(),
+            _ => None,
+        }
     }
 
     /// Additional comparison column for unique rows, independent of display style.
@@ -1500,6 +1537,11 @@ impl Layer {
         self.values(selector)?.numeric()
     }
 
+    /// Read an exact integer vector.
+    pub fn integer(&self, selector: impl Into<DataSelector>) -> Result<crate::data::IntegerValues> {
+        self.values(selector)?.integer()
+    }
+
     /// Read an actual unique string-category vector.
     pub fn category(&self, selector: impl Into<DataSelector>) -> Result<crate::CategoryValues> {
         self.values(selector)?.category()
@@ -1700,6 +1742,11 @@ impl ElementSnapshot {
     /// Read an actual unique numeric vector.
     pub fn numeric(&self, selector: impl Into<DataSelector>) -> Result<crate::NumericValues> {
         self.values(selector)?.numeric()
+    }
+
+    /// Read an exact integer vector.
+    pub fn integer(&self, selector: impl Into<DataSelector>) -> Result<crate::data::IntegerValues> {
+        self.values(selector)?.integer()
     }
 
     /// Read an actual unique string-category vector.

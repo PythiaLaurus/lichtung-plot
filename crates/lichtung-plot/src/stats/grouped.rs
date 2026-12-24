@@ -76,7 +76,7 @@ impl SummarySpec {
             }
         }
         fields.push(StatFieldInfo::builtin(S::N.into(), Type::Integer, None));
-        if let Some(weights) = layer.and_then(|l| l.weights.clone().map(FitWeights::from)) {
+        if let Some(weights) = layer.and_then(|l| l.weights.as_ref()) {
             let ty = match weights {
                 FitWeights::Frequency(_) => Type::Integer,
                 FitWeights::Numeric(_) => Type::Numeric,
@@ -142,21 +142,18 @@ impl SummarySpec {
         }
         if layer
             .weights
-            .clone()
-            .map(FitWeights::from)
             .as_ref()
             .and_then(FitWeights::get_numeric)
             .is_some_and(|w| w.get_unit().is_some())
         {
             return Err(Error::Data("summary weights must be dimensionless".into()));
         }
-        if matches!(
-            layer.weights.clone().map(FitWeights::from),
-            Some(FitWeights::Numeric(_))
-        ) && matches!(
-            self.interval,
-            DisplayInterval::SD(_) | DisplayInterval::SE(_)
-        ) {
+        if matches!(layer.weights, Some(FitWeights::Numeric(_)))
+            && matches!(
+                self.interval,
+                DisplayInterval::SD(_) | DisplayInterval::SE(_)
+            )
+        {
             return Err(Error::Data("case weights have no sample degrees of freedom; choose frequency weights or a resampling interval".into()));
         }
         self.interval.policy(&self.statistic)?;
@@ -168,8 +165,8 @@ pub(super) struct Group<'a> {
     pub(super) layer: &'a AuthoredLayer,
     pub(super) owner: &'a ElementRef,
     pub(super) inputs: &'a [DataValue],
-    pub(super) weights: Option<FitWeights>,
-    pub(super) sampling_units: Option<crate::CategoryValues>,
+    pub(super) weights: Option<&'a FitWeights>,
+    pub(super) sampling_units: Option<&'a crate::CategoryValues>,
     pub(super) slots: &'a [usize],
     pub(super) key: Option<&'a GroupKey>,
     pub(super) facet: Option<(&'a crate::layout::FacetCell, &'a crate::layout::FacetSpec)>,

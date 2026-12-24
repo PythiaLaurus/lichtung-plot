@@ -27657,6 +27657,15 @@
               },
               {
                 "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "weight_kind": [
+                        "weights"
+                      ]
+                    }
+                  }
+                ],
                 "properties": {
                   "arc_end": {
                     "$ref": "#/$defs/VectorReference"
@@ -27900,6 +27909,9 @@
                     ],
                     "type": "object"
                   },
+                  "sampling_units": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
                   "slot": {
                     "minimum": 0,
                     "type": "integer"
@@ -28066,6 +28078,12 @@
                   },
                   "visible": {
                     "type": "boolean"
+                  },
+                  "weight_kind": {
+                    "enum": [
+                      "case",
+                      "frequency"
+                    ]
                   },
                   "weights": {
                     "$ref": "#/$defs/VectorReference"
@@ -56920,6 +56938,15 @@
               },
               {
                 "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "weight_kind": [
+                        "weights"
+                      ]
+                    }
+                  }
+                ],
                 "properties": {
                   "arc_end": {
                     "$ref": "#/$defs/VectorReference"
@@ -57163,6 +57190,9 @@
                     ],
                     "type": "object"
                   },
+                  "sampling_units": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
                   "slot": {
                     "minimum": 0,
                     "type": "integer"
@@ -57329,6 +57359,12 @@
                   },
                   "visible": {
                     "type": "boolean"
+                  },
+                  "weight_kind": {
+                    "enum": [
+                      "case",
+                      "frequency"
+                    ]
                   },
                   "weights": {
                     "$ref": "#/$defs/VectorReference"
@@ -76893,6 +76929,15 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "allOf": [
+            {
+              "dependentRequired": {
+                "weight_kind": [
+                  "weights"
+                ]
+              }
+            }
+          ],
           "properties": {
             "arc_end": {
               "$ref": "#/$defs/VectorReference"
@@ -77242,6 +77287,9 @@
               ],
               "type": "object"
             },
+            "sampling_units": {
+              "$ref": "#/$defs/VectorReference"
+            },
             "source_filters": {
               "items": {
                 "additionalProperties": false,
@@ -77404,6 +77452,12 @@
             },
             "visible": {
               "type": "boolean"
+            },
+            "weight_kind": {
+              "enum": [
+                "case",
+                "frequency"
+              ]
             },
             "weights": {
               "$ref": "#/$defs/VectorReference"

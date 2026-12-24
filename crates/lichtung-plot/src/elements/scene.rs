@@ -3598,7 +3598,8 @@ pub(crate) struct AuthoredLayer {
     // Present only on a transient projection. Retains the actual output
     // domain for picking and translates edits to representative input rows.
     pub(crate) mapped_result: Option<crate::stats::results::MappedDomain>,
-    pub(crate) weights: Option<NumericValues>,
+    pub(crate) weights: Option<crate::stats::FitWeights>,
+    pub(crate) sampling_units: Option<CategoryValues>,
     pub(crate) compare_key: Option<AxisValues>,
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
@@ -3719,6 +3720,7 @@ impl AuthoredLayer {
             stat: None,
             mapped_result: None,
             weights: None,
+            sampling_units: None,
             compare_key: None,
             id: InstanceId::new(),
             name: None,
@@ -3769,6 +3771,7 @@ impl AuthoredLayer {
             stat: self.stat.clone(),
             mapped_result: self.mapped_result.clone(),
             weights: self.weights.clone(),
+            sampling_units: self.sampling_units.clone(),
             compare_key: self.compare_key.clone(),
             id: self.id.clone(),
             name: None,
@@ -3869,6 +3872,7 @@ impl AuthoredLayer {
     /// from inline-coordinate record counts on standalone bare elements).
     pub(crate) fn has_column_bindings(&self) -> bool {
         self.weights.is_some()
+            || self.sampling_units.is_some()
             || self.compare_key.is_some()
             || self.x.is_some()
             || self.y.is_some()
@@ -3912,7 +3916,8 @@ impl AuthoredLayer {
             .or_else(|| self.upper.as_ref().map(NumericValues::len))
             .or_else(|| self.hue.as_ref().map(CategoryValues::len))
             .or_else(|| self.group.as_ref().map(CategoryValues::len))
-            .or_else(|| self.weights.as_ref().map(NumericValues::len))
+            .or_else(|| self.weights.as_ref().map(crate::stats::FitWeights::len))
+            .or_else(|| self.sampling_units.as_ref().map(CategoryValues::len))
             .or_else(|| self.compare_key.as_ref().map(AxisValues::len))
             .or_else(|| self.text.as_ref().map(CategoryValues::len))
             .or_else(|| self.split.as_ref().map(CategoryValues::len))
@@ -4174,7 +4179,14 @@ impl AuthoredLayer {
             ("y", self.y.as_ref().map(AxisValues::len)),
             ("hue", self.hue.as_ref().map(CategoryValues::len)),
             ("group", self.group.as_ref().map(CategoryValues::len)),
-            ("weights", self.weights.as_ref().map(NumericValues::len)),
+            (
+                "weights",
+                self.weights.as_ref().map(crate::stats::FitWeights::len),
+            ),
+            (
+                "sampling_units",
+                self.sampling_units.as_ref().map(CategoryValues::len),
+            ),
             (
                 "compare_key",
                 self.compare_key.as_ref().map(AxisValues::len),

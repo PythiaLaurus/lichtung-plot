@@ -1113,6 +1113,21 @@ impl<'py> LayerBinder<'py> {
         scalar.numeric_on_route(role, 1, self.polars)
     }
 
+    pub(crate) fn frequency(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::data::IntegerValues> {
+        crate::input::panel::capture_id(
+            Some(&self.source),
+            value,
+            role,
+            role,
+            &mut self.roots,
+            &mut self.aliases,
+        )
+    }
+
     pub(crate) fn category(
         &mut self,
         value: &Bound<'py, PyAny>,
@@ -1128,6 +1143,47 @@ impl<'py> LayerBinder<'py> {
             &mut self.aliases,
         )?;
         scalar.category_on_route(role, 1, self.polars)
+    }
+
+    pub(crate) fn sampling_units(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::CategoryValues> {
+        use crate::values::data::{PyCategoryValues, PyRawKeyValues};
+        if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+            return Ok(values.native.clone());
+        }
+        if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+            return values
+                .native
+                .clone()
+                .to_categories()
+                .map_err(crate::native_error);
+        }
+        let selected = self.source.resolve(value)?;
+        let keys = super::columns::key_values_with_source(
+            value,
+            role,
+            selected,
+            Some(&self.source),
+            &mut self.roots,
+            &mut self.aliases,
+        )?;
+        match keys {
+            core::data::KeyValues::Strings(values) => Ok(values),
+            core::data::KeyValues::Raw(values) => {
+                let field = values.get_source().field(0);
+                let categories = values.to_categories().map_err(crate::native_error)?;
+                Ok(match field {
+                    Some((key, name)) => categories.with_field_key(key, name),
+                    None => categories,
+                })
+            }
+            _ => Err(PyTypeError::new_err(format!(
+                "{role}: unsupported sampling-unit key representation"
+            ))),
+        }
     }
 
     pub(crate) fn axis(

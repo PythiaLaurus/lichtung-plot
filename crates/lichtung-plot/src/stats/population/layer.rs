@@ -89,7 +89,7 @@ impl LayerSample {
         let fixed = fixed_facets(facet.zip(cell).filter(|_| layer.split.is_none()))?;
         let group = take(layer.group.as_ref())?;
         let hue = take(layer.hue.as_ref())?;
-        let mut weights = layer.weights.clone();
+        let mut weights = layer.mass_weights("a distribution statistic")?.cloned();
         let mut ids = layer.source_rows.clone();
         if let Some(indices) = original.as_deref() {
             weights = weights.map(|v| v.select(indices)).transpose()?;

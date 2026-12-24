@@ -757,6 +757,30 @@ adapter before splitting again so its policy caches stay synchronized.
   and require finite nonnegative relative masses. A full sample recipe keeps
   `weights` and `weight_kind` together. Omission of the kind means case weights.
   Style application leaves weights on the destination.
+- Explicit authored-layer frequency weights use the same protocol. The core
+  `Layer::weights` accepts numeric masses or native `IntegerValues`
+  (`FitWeights::Frequency`); the ndarray and Polars `LayerAdapter` keep numeric
+  `.weights(...)` selectors and add `.frequency_weights(WeightInput)` which
+  chooses and reads exact integer columns before any f64 conversion, plus
+  `.sampling_units(CategoryInput)`. Python `Layer` and `Drawing.add` accept
+  `weights=`, `weight_kind="case"|"frequency"` and `sampling_units=`; the
+  default `case` never guesses frequency from integer appearance. Native
+  `DataRole::Weights` readback is `DataPayload::Integer`/`IntegerValues` for
+  frequency and `DataPayload::Numeric`/`NumericValues` for case mass;
+  `DataRole::SamplingUnits` retains category/raw keys. `Layer::values`,
+  `Layer::integer`, `DataRoleInfo.source` and statistics callbacks all see the
+  same original source, slots, row IDs and validity. The layer checks alignment;
+  invalid frequency rows and missing or unavailable sampling keys identify the
+  role and original row. Full recipes retain the `weight_kind`
+  choice, exact integer `weights` request and `sampling_units` keys with their
+  original selectors; built-in `Stat::summary` recipes round-trip and rebind
+  replacement sources with exact frequencies, original sampling keys, slots,
+  IDs and membership. Missing `weight_kind` still reads as case weights, old
+  numeric recipes remain compatible, and style application leaves receiver
+  data bindings untouched. Process-local function recipes still fail export,
+  while explicitly unsupported point reductions report their role and do not
+  advertise frequency outputs. Reading layer roles exposes all actual bound
+  values, including frequency weights and sampling units.
 - String keys remain exact. Native categories use first-observed non-null levels;
   explicit Labels/CategoryOrder remain native presentation policies. No implicit
   numeric-to-category formatting or continuous hue is introduced.
