@@ -98,7 +98,8 @@ Rust 中把 `BindingSelector::index(-1)` 传给 `BindingSource::schema` 和
   `Summary::function` 可自定义中心。返回 `None`（Rust 为 `Ok(None)`）表示该单元没有区间，两端相等表示零宽。
 - 回调按输入顺序读取本单元的观测。Python 的 `SampleView` 是数值序列，可读
   `values`、原槽 `slots`、可选的 `row_ids` 和 `sampling_units`、类别 `category`、
-  系列 `series` 及输入单位 `unit`。区间函数还可读同次中心 `estimate`。需要留用的值
+  系列 `series`、经 `dimension(GroupDimension.FACET_ROW/FACET_COLUMN)` 读取的
+  原始分面键，以及输入单位 `unit`。区间函数还可读同次中心 `estimate`。需要留用的值
   应在本次调用中复制。bootstrap 每轮都用抽到的观测重新计算中心，重复抽到的行保留
   对应身份。自定义函数可能改变量的种类，请用 `y_unit`（水平柱用 `x_unit`）声明输出单位。
   `get_statistic()` 和 `get_error_bar()` 可直接读取策略，无须执行函数。

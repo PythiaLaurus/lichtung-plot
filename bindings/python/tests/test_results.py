@@ -200,7 +200,7 @@ def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_l
 
 def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     pd = pytest.importorskip("pandas")
-    from lichtung_plot.data import DataRole as R
+    from lichtung_plot.data import DataRole as R, GroupDimension as D
     from lichtung_plot.stats import SummaryField as F
 
     field = ("subject", 2**80 + 1)
@@ -248,6 +248,8 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
 
     def read_draw(sample):
         assert sample.category == "A" and sample.estimate is None
+        assert sample.dimension(D.FACET_ROW) == "one"
+        assert sample.dimension(D.FACET_COLUMN) is None
         assert sample.row_ids == tuple(ids[i] for i in sample.slots)
         assert sample.sampling_units == tuple(units[field][i] for i in sample.slots)
         assert sample.values == tuple(table["samples"][i] for i in sample.slots)

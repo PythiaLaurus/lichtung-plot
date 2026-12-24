@@ -321,6 +321,10 @@ statistic on every resample, including sampling-unit bootstrap. A `sum` statisti
 uses the same additive-unit validation as stacked bars, rejecting temperature
 points and logarithmic levels. Supplied estimates and intervals reject
 `statistic=`. Sample `stat_result()` fields report the selected estimate.
+Custom summary and interval callables receive a `SampleView` whose
+`dimension(GroupDimension.FACET_ROW)` and
+`dimension(GroupDimension.FACET_COLUMN)` return original facet keys, or
+`None` for an absent role, including in each bootstrap draw.
 
 ### Supplied bar intervals
 

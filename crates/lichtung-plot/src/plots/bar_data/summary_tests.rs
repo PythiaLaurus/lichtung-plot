@@ -65,6 +65,7 @@ fn interval_policy_rejects_mean_only_errors_before_singleton_handling() -> Resul
                 units: None,
                 input: &input,
                 facet_identity: &FacetIdentity(vec![]),
+                dimensions: &[],
                 category: &category,
                 series: None,
             },
@@ -98,6 +99,7 @@ fn observation_intervals_retain_the_sample_spread_for_non_mean_estimates() -> Re
         units: None,
         input: &input,
         facet_identity: &FacetIdentity(vec![]),
+        dimensions: &[],
         category: &category,
         series: None,
     };
@@ -200,11 +202,24 @@ fn recipe_round_trip_reads_and_encodes_summary_statistics() -> Result<(), Error>
 fn custom_interval_reads_the_one_observed_center_and_preserves_zero_width() -> Result<(), Error> {
     let category = CategoryValues::new("arm", ["a", "b", "a"])?;
     let values = NumericValues::new("mass", [1., 5., 7.]).unit("g")?;
+    let dimensions = [
+        (GroupDimension::FacetRow, RawKey::from("north")),
+        (GroupDimension::FacetColumn, RawKey::from("dry")),
+    ];
     let input = BarInput::samples(values)
         .statistic(Summary::function(|g| {
             assert_eq!(g.estimate(), None);
             assert_eq!(g.get_unit().unwrap().expression(), "g");
             assert_eq!(g.category(), Some(&RawKey::from("a")));
+            assert_eq!(
+                g.dimension(GroupDimension::FacetRow),
+                Some(&RawKey::from("north"))
+            );
+            assert_eq!(
+                g.dimension(GroupDimension::FacetColumn),
+                Some(&RawKey::from("dry"))
+            );
+            assert_eq!(g.dimension(GroupDimension::Hue), None);
             assert_eq!(g.slots(), &[11, 18]);
             assert_eq!(g.row_ids(), Some([90, 7].as_slice()));
             assert_eq!(g.values(), [1., 7.]);
@@ -212,6 +227,15 @@ fn custom_interval_reads_the_one_observed_center_and_preserves_zero_width() -> R
         }))
         .error_bar(ErrorBar::function(|g| {
             assert_eq!(g.estimate(), Some(6.));
+            assert_eq!(
+                g.dimension(GroupDimension::FacetRow),
+                Some(&RawKey::from("north"))
+            );
+            assert_eq!(
+                g.dimension(GroupDimension::FacetColumn),
+                Some(&RawKey::from("dry"))
+            );
+            assert_eq!(g.dimension(GroupDimension::Hue), None);
             Ok(Some((4., 4.)))
         }))
         .into();
@@ -227,6 +251,7 @@ fn custom_interval_reads_the_one_observed_center_and_preserves_zero_width() -> R
         units: None,
         input: &input,
         facet_identity: &FacetIdentity(vec![]),
+        dimensions: &dimensions,
         category: &category,
         series: None,
     };
@@ -258,10 +283,14 @@ fn resampled_observations_keep_their_actual_slots_units_and_ids() -> Result<(), 
         ids: Some(vec![41, 7, 90, 12]),
         units: Some(vec!["b".into(), "a".into(), "b".into(), "b".into()]),
     };
+    let dimensions = [
+        (GroupDimension::FacetRow, RawKey::from("north")),
+        (GroupDimension::FacetColumn, RawKey::from("east")),
+    ];
     let sample = SampleView {
         values: &values,
         category: Some(&RawKey::from("a")),
-        dimensions: &[],
+        dimensions: &dimensions,
         series: None,
         estimate: None,
         unit: None,
@@ -271,6 +300,15 @@ fn resampled_observations_keep_their_actual_slots_units_and_ids() -> Result<(), 
     let events = Arc::clone(&calls);
     let statistic = Summary::function(move |g| {
         events.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(
+            g.dimension(GroupDimension::FacetRow),
+            Some(&RawKey::from("north"))
+        );
+        assert_eq!(
+            g.dimension(GroupDimension::FacetColumn),
+            Some(&RawKey::from("east"))
+        );
+        assert_eq!(g.dimension(GroupDimension::Group), None);
         let ids = g.row_ids().unwrap();
         let units = g.sampling_units().unwrap();
         for (i, &slot) in g.slots().iter().enumerate() {

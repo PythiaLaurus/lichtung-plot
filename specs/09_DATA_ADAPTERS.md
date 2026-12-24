@@ -163,10 +163,12 @@ use `estimates_with_intervals(category, estimate, lower, upper)` or
 The endpoints must be ordered and can both lie on the same side of the estimate.
 Python selects this mode with `estimate=..., interval=(lower, upper)`. The
 `lower=..., upper=...` pair selects enclosing error bars and cannot be mixed with
-`interval`. There is no post-construction input/error-bar replay
-setter. Histogram/Raincloud geometry constructors preserve native geometry order
-and preflight restrictions, including unsupported faceting and supplied Raincloud
-series/significance combinations.
+`interval`. Custom sample summary and interval callbacks read original facet
+keys through `SampleView::dimension`, including during bootstrap. There is no
+post-construction input/error-bar replay setter. Histogram/Raincloud geometry
+constructors preserve native geometry order and preflight restrictions,
+including unsupported faceting and supplied Raincloud series/significance
+combinations.
 
 `interval_selection` and `get_interval_selection` retain the native rule.
 Both Rust adapters expose `interval_selection_mask` on eligible families. It

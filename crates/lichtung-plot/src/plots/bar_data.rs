@@ -9,7 +9,7 @@ use crate::alpha::{
 use crate::data::{
     category::CategoryKey,
     source::{sort_numeric_source, sort_source_by},
-    PlotData, RawKey,
+    GroupDimension, PlotData, RawKey,
 };
 use crate::Error;
 
@@ -1152,6 +1152,7 @@ struct BarSummaryInput<'a> {
     units: Option<&'a [Vec<u8>]>,
     input: &'a BarInput,
     facet_identity: &'a FacetIdentity,
+    dimensions: &'a [(GroupDimension, RawKey)],
     category: &'a crate::CategoryValues,
     series: Option<&'a crate::CategoryValues>,
 }
@@ -1316,7 +1317,7 @@ fn prepare_core(
             "bar: category column is not categorical".into(),
         ));
     };
-    let facet_identity = facet_identity(chart, data)?;
+    let (facet_identity, dimensions) = facet_identity(chart, data)?;
     let callback_rows = callback_rows(chart, data)?;
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
@@ -1329,6 +1330,7 @@ fn prepare_core(
                 .bar_input()
                 .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?,
             facet_identity: &facet_identity,
+            dimensions: &dimensions,
             category,
             series: chart.legend_group_values(),
         })
@@ -1490,10 +1492,18 @@ fn sampling_unit_keys(data: PlotData<'_, '_>, column: &str) -> Result<Vec<Vec<u8
 fn facet_identity(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
-) -> Result<FacetIdentity, Error> {
+) -> Result<(FacetIdentity, Vec<(GroupDimension, RawKey)>), Error> {
     let (row, column, wrap, _) = chart.facet_columns();
     let mut identity = Vec::new();
-    for facet_column in [row, column, wrap].into_iter().flatten() {
+    let mut dimensions = Vec::new();
+    for (facet_column, role) in [
+        (row, GroupDimension::FacetRow),
+        (column, GroupDimension::FacetColumn),
+        (wrap, GroupDimension::FacetColumn),
+    ] {
+        let Some(facet_column) = facet_column else {
+            continue;
+        };
         let values = crate::data::strict_strings(data, facet_column, "bar facet identity")?;
         let level = values
             .first()
@@ -1511,9 +1521,11 @@ fn facet_identity(
             .key_for_level(level)
             .ok_or_else(|| Error::Data("bar facet level has no original key".into()))?;
         crate::data::source::reserve_source(&mut identity, 1)?;
-        identity.push((source.original_field(), key));
+        identity.push((source.original_field(), key.clone()));
+        crate::data::source::reserve_source(&mut dimensions, 1)?;
+        dimensions.push((role, key));
     }
-    Ok(FacetIdentity(identity))
+    Ok((FacetIdentity(identity), dimensions))
 }
 
 fn apply_attached_significance<'a>(
@@ -2546,7 +2558,7 @@ fn summarize(
                 values,
                 rows,
                 category: Some(&category),
-                dimensions: &[],
+                dimensions: summary.dimensions,
                 series: series.as_ref(),
                 estimate: None,
                 unit: summary.input.values().get_unit(),
