@@ -1697,6 +1697,7 @@ pub(crate) struct PlotDescription {
     pub(crate) regression_band: RegressionBand,
     /// None preserves the original per-family position training policy.
     pub(crate) facet_shrink: Option<bool>,
+    pub(crate) stack: crate::plots::stackplot::StackOptions,
     pub(super) line_path_style: LinePathStyle,
     pub(crate) line_connection: Option<Box<crate::plots::ConnectionTemplate>>,
     pub(crate) interaction_connectors: Option<bool>,
@@ -2257,6 +2258,7 @@ impl PlotDescription {
             raw_overlay: RawOverlay::default(),
             regression_band: RegressionBand::default(),
             facet_shrink: None,
+            stack: crate::plots::stackplot::StackOptions::default(),
             line_path_style: LinePathStyle::default(),
             line_connection: None,
             interaction_connectors: None,
@@ -3548,6 +3550,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
+        | PlotKind::Stackplot
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
         | PlotKind::Drawing

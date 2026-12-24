@@ -846,6 +846,10 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         return domains;
     }
     match desc.input_ref() {
+        PlotInput::Stackplot(input) => [
+            AxisDomainKind::from_axis_values(&input.x),
+            AxisDomainKind::Numeric,
+        ],
         PlotInput::Scatter { x, y }
         | PlotInput::Line { x, y }
         | PlotInput::Trajectory { x, y, .. }

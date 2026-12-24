@@ -60,6 +60,7 @@ records!(Histogram,new,from_data,samples_input,(samples:NumericInput=>bind_numer
 records!(Density,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::density(value));
 records!(Density,curve,curve_from_data,curve_input,(x:NumericInput=>bind_numeric,density:NumericInput=>bind_numeric),(),Plot::density_curve(x,density));
 records!(Ecdf,new,from_data,samples_input,(samples:NumericInput=>bind_numeric),(),Plot::ecdf(samples));
+records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::qq(value));
 records!(PointInterval,new,from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));
 records!(Trajectory,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
@@ -588,5 +589,72 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         }
         let adapter = Self::bound(Plot::matrix(values), source, Some(rows), reference);
         Ok(Self::finish_matrix(adapter, keys, aliases))
+    }
+}
+
+impl PlotAdapter<'_, kind::Stackplot, kind::Stackplot> {
+    /// Bind independent quantitative vectors in declared series order.
+    pub fn series<K: Into<RawKey>, X: AxisInput, V: NumericInput>(
+        series: impl IntoIterator<Item = (K, X, V)>,
+    ) -> BindingResult<Self> {
+        let parts = series
+            .into_iter()
+            .map(|(key, x, v)| {
+                Ok((
+                    key.into(),
+                    x.bind_axis(None, "x")?,
+                    v.bind_numeric(None, "value")?,
+                ))
+            })
+            .collect::<BindingResult<Vec<_>>>()?;
+        Self::stack_parts(parts)
+    }
+    /// Resolve each x/value pair against its own source and retain the original fields.
+    pub fn series_from_data<K: Into<RawKey>, X: AxisInput, V: NumericInput, S: ArraySource>(
+        series: impl IntoIterator<Item = (K, S, X, V)>,
+    ) -> BindingResult<Self> {
+        let mut parts = Vec::new();
+        for (key, data, x, v) in series {
+            let data = context(data)?;
+            let capture = Capture::new(data.as_deref());
+            let x = capture.bind(x, 1, |input, source| input.bind_axis(source, "x"))?;
+            let v = capture.bind(v, 1, |input, source| input.bind_numeric(source, "value"))?;
+            parts.push((key.into(), x, v));
+        }
+        Self::stack_parts(parts)
+    }
+    fn stack_parts(parts: Vec<(RawKey, AxisValues, NumericValues)>) -> BindingResult<Self> {
+        let n = parts.iter().map(|(_, x, _)| x.len()).sum();
+        Ok(Self::bound(
+            Plot::stackplot_series(parts)?,
+            None,
+            Some(n),
+            None,
+        ))
+    }
+    /// Bind one thickness row per series and one column per shared abscissa.
+    pub fn matrix<K: Into<RawKey>>(
+        x: impl AxisInput,
+        keys: impl IntoIterator<Item = K>,
+        thickness: impl ArraySource,
+    ) -> BindingResult<Self> {
+        thickness.validate()?;
+        let (rows, n) = thickness.shape();
+        let columns = (0..n)
+            .map(|i| thickness.numeric_column(i, "thickness"))
+            .collect::<BindingResult<Vec<_>>>()?;
+        let values = NumericValues::nullable(
+            "thickness",
+            (0..rows).flat_map(|i| columns.iter().map(move |col| col[i])),
+        )
+        .with_source(DataSourceInfo::direct(vec![rows, n]))?;
+        let values = if let Some(units) = thickness.unit_map() {
+            values.with_column_units((0..n).map(|i| units.get(&i).cloned()).collect())?
+        } else {
+            values
+        };
+        let size = values.len();
+        let plot = Plot::captured_stackplot_matrix(x.bind_axis(None, "x")?, keys, values, false)?;
+        Ok(Self::bound(plot, None, Some(size), None))
     }
 }

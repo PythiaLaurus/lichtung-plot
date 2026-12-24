@@ -142,6 +142,15 @@ distinct, additive difference quantity for a stack. Sample bars selecting
 `Summary::Sum` apply the same additive-unit validation, rejecting logarithm
 levels and temperature points rather than summing those coordinates.
 
+Stackplot uses the same additive-unit rule for each contribution, including
+the operands of `Total` and `Sign`. Resolve source declarations and inherited
+units on the contribution axis. Check independent series and matrix fields
+before conversion can hide their original roles. A temperature of unknown
+role requires an explicit difference declaration on its original scale.
+Neither normalization nor a conversion that maps zero to zero establishes
+additivity. An unnormalized stack also requires an additive display unit
+and a zero-preserving linear conversion. The abscissa may be a position.
+
 ## Logarithmic coordinate differences and densities
 
 For a logarithmic coordinate `z = factor · log_base(r)`, `difference()`

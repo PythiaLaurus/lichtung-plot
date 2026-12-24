@@ -20,6 +20,7 @@
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
 | `trajectory` | 按显式分组保持分离的重复轨迹 | [有序过程](#ordered-processes) |
+| `stackplot` | 共同或独立采样的 x 轴上各系列的贡献量 | [叠面积](#stackplot) |
 | `line_path` | 按输入顺序连接的数值路径 | [有序过程](#ordered-processes) |
 | `interaction` | 分类条件上的剖面，以及分组估计和边界 | [有序过程](#ordered-processes) |
 | `coefficient` | 具名加性对比或估计，可带可用性状态、详情和数值标签 | [估计比较](#estimate-comparisons) |
@@ -53,3 +54,46 @@
 
 [Python 接口](#python)同样以精确类提供这 26 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
+
+<a id="stackplot"></a>
+### 在不同采样位置叠面积
+
+两台仪器隔日交替报告速率。要保留两份记录各自的完整时间范围，可分别传入系列，
+选择 `union_support`：
+
+```python
+import lichtung_plot as lp
+
+p = lp.stackplot(
+    series=[("A", [1, 3, 5], [2, 5, 1]), ("B", [2, 4, 6], [3, 6, 7])],
+    alignment="union_support",
+)
+run = p.render_with_results()
+result = run.results[0].value
+```
+
+第 5 天 B 的厚度为 6.5。随着 A 结束，B 的底从 1 跳到 0。
+`result.spans` 的最后两段保留了两侧的值。显式缺值会断开支撑；
+同一 x 上的多条记录按输入次序表达跳跃。`interpolate` 只保留所有系列的共同连续
+支撑。默认的 `exact` 只连接相邻采样列，缺格留空。
+
+单张表可用 `lp.stackplot(d, x="day", value="rate", series="arm")`。
+用 `.group(segment_ids)` 为每条观测指定段键，各系列在段内按 x 排序。
+同一系列的两段不能覆盖同一开区间。
+已有共同网格时，传入 `x`、`series_keys` 和每行一个系列的 `thickness`。
+Rust 提供 `Plot::stackplot`、`Plot::stackplot_series` 和 `Plot::stackplot_matrix`。
+ndarray 与 Polars 适配器提供 `Stackplot::new`、`from_data`、`series`、
+`series_from_data` 和 `matrix`。
+
+默认零基线分别累加正负贡献。`normalization="sign"` 把各非空侧的绝对总量
+分别归一到 1；`"total"` 要求各值非负且总和为正。非负数据还可选
+`baseline="sym"`、`"wiggle"` 或 `"weighted_wiggle"`。
+
+即使显示百分比，原始贡献也必须能够相加。温度变化量可用 `Δ°C` 或 `Δ°F`，
+温度读数（如 20 °C）不能直接堆叠。温标角色未知时，须按原刻度明确声明为差量。
+独立功率若以 dBm 记录，先换算成 mW 再传入；显示未归一的厚度时也要用线性功率单位。
+
+两种归一方式都可用 `.y_unit("kg").y_target_unit("%")` 声明输入为千克，
+按百分比显示份额。贡献量为 1 kg 和 3 kg 时，两层厚度为 25 和 75，
+结果中的 `value` 仍以千克计。插值和过零点按原 x 坐标计算，
+把波长换算成频率后，结果仍按原波长顺序保留两端。

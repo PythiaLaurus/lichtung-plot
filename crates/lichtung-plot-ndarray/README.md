@@ -64,9 +64,13 @@ marks a missing value with a cross and highlights two late responses.
 | --- | --- |
 | Two vectors of paired measurements | `Scatter::new(x.view(), y.view())` |
 | Time in column 0 and two responses | `Line::from_data(table.view(), 0, [1, 2])` |
+| Independent rate measurements | `Stackplot::series([("A", xa.view(), ya.view()), ("B", xb.view(), yb.view())])?.alignment(StackAlignment::UnionSupport)` |
+| One thickness row per series on a common x grid | `Stackplot::matrix(x.view(), ["A", "B"], thickness.view())` |
 | One value per row and column | `Heatmap::new(grid.view())` |
 | Several variables to compare pairwise | `Matrix::new(table.view())` |
 | One column per category, cells are samples | `Boxplot::columns(table.view())` |
+
+Import `StackAlignment` from `plots`. The `Stackplot::series` constructor takes independent input vectors.
 
 Every family has `new(...)` for direct views and `from_data(view, ...)` for
 source-column bindings. `new` snapshots the supplied values; `from_data` keeps

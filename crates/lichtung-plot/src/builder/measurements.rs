@@ -131,6 +131,7 @@ impl PlotInput {
     fn measurements(&self) -> [Option<&NumericValues>; 2] {
         use PlotInput as P;
         match self {
+            P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
             P::Scatter { x, y }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
@@ -196,7 +197,21 @@ impl PlotDescription {
         }
     }
 
+    fn stack_share_side(&self) -> Option<usize> {
+        (self.kind() == crate::plots::PlotKind::Stackplot
+            && self.stack.normalization != crate::plots::StackNorm::None)
+            .then(|| self.payload.axis_order.pair([0, 1])[1])
+    }
+
     pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {
+        // The contribution column is not an observation of the share axis.
+        if self.stack_share_side() == Some(side) {
+            return None;
+        }
+        self.input_measurement(side)
+    }
+
+    fn input_measurement(&self, side: usize) -> Option<&NumericValues> {
         if let Some((values, logical)) = self.native_positions() {
             if self.payload.axis_order.pair([0, 1])[logical] == side {
                 return values.as_numeric();
@@ -226,13 +241,25 @@ impl PlotDescription {
     }
 
     pub(crate) fn source_unit(&self, side: usize) -> Option<&Unit> {
+        if self.stack_share_side() == Some(side) {
+            return Some(crate::plots::stack::share_unit());
+        }
+        self.input_unit(side)
+    }
+
+    fn declared_input_unit(&self, side: usize) -> Option<&Unit> {
         self.mounted_axis_edits(side)
             .find(|edit| edit.get_unit().is_some() || edit.patch.unit_clear)
             .map_or_else(
                 || self.payload.axes[side].units.as_ref()?.source.as_ref(),
                 crate::coordinates::AxisOptions::get_unit,
             )
-            .or_else(|| self.measurement(side)?.get_unit())
+    }
+
+    /// Original operand, independent of any derived vertical coordinate.
+    pub(crate) fn input_unit(&self, side: usize) -> Option<&Unit> {
+        self.declared_input_unit(side)
+            .or_else(|| self.input_measurement(side)?.get_unit())
             .or_else(|| {
                 if self.distribution_height_side() == Some(side) {
                     self.histogram_geometry_input()
@@ -347,15 +374,20 @@ impl PlotDescription {
     /// an estimator can restore a measured input to an otherwise derived axis.
     pub(super) fn validate_measurement_declaration(&self, side: usize) -> Result<()> {
         let axis = ["x", "y"][side];
+        if let (PlotInput::Stackplot(input), Some(declared)) =
+            (self.input_ref(), self.declared_input_unit(side))
+        {
+            input.validate_declaration(self.payload.axis_order.pair([0, 1])[side], declared)?;
+        }
         let column = if self.distribution_height_side() == Some(side) {
             self.histogram_geometry_input()
                 .map(|g| g.get_bins().bin_height())
                 .or_else(|| self.supplied_density_curve().map(|(_, density)| density))
         } else {
-            self.measurement(side)
+            self.input_measurement(side)
         };
         if let (Some(declared), Some(column)) = (
-            self.source_unit(side),
+            self.input_unit(side),
             column.and_then(NumericValues::get_unit),
         ) {
             if matches!(self.input_ref(), PlotInput::Waterfall { .. }) {
@@ -371,17 +403,19 @@ impl PlotDescription {
             derived.as_ref().or_else(|| self.source_unit(side)),
             self.target_unit(side).and_then(UnitTarget::fixed_unit),
         ) {
-            if let Some(relation) = self.axis_equivalency(side) {
+            if self.stack_share_side() == Some(side) {
+                crate::plots::stack::share_converter(target, self.axis_equivalency(side))?;
+            } else if let Some(relation) = self.axis_equivalency(side) {
                 source.converter_to_with(target, relation)?;
             } else {
                 source.converter_to(target)?;
             }
         }
         if let Some(column) = self
-            .measurement(side)
+            .input_measurement(side)
             .and_then(NumericValues::variable_units)
         {
-            if let Some(declared) = self.source_unit(side) {
+            if let Some(declared) = self.input_unit(side) {
                 for field in column.columns() {
                     if field
                         .get_unit()
@@ -439,7 +473,7 @@ macro_rules! measure_axis {
         /// Source unit, including a column's own measurement metadata.
         #[must_use]
         pub fn $get(&self) -> Option<&Unit> {
-            self.description.source_unit($side)
+            self.description.input_unit($side)
         }
 
         /// Explicit physical relation selected on this axis.

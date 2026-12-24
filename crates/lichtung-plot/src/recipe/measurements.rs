@@ -289,6 +289,7 @@ pub(super) fn input_axis(kind: PlotKind, key: &str) -> Option<usize> {
         | (P::Dumbbell, "left" | "right") => Some(0),
         (_, "y")
         | (P::Density, "density")
+        | (P::Stackplot, "value" | "thickness")
         | (P::Bar | P::StackedBar | P::Boxplot | P::Violin, "value" | "lower" | "upper")
         | (P::Interaction, "estimate" | "lower" | "upper")
         | (P::Raincloud | P::Qq, "values") => Some(1),

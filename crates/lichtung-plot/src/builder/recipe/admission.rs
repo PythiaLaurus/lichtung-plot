@@ -324,6 +324,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
                 "density_normalization",
             ],
         ),
+        (
+            kind == PlotKind::Stackplot,
+            &["alignment", "normalization", "stack_baseline"],
+        ),
         (kind == PlotKind::Qq, &["qq_line"]),
         (
             kind.admits_pairwise_significance(),

@@ -29,6 +29,7 @@ from ._native import (
     DensityProfiles as _DensityProfiles,
     DensityResult as _DensityResult,
     EcdfResult as _EcdfResult,
+    StackplotResult as _StackplotResult,
     ProbabilityPlotResult as _ProbabilityPlotResult,
     NumericValues as _NumericValues,
     Fit,
@@ -157,7 +158,7 @@ class Kernel(_Enum):
 
 StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | EcdfField | RankField | FitField | SummaryField | IntervalField | PercentileField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
-ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
+ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | _StackplotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
 
 __all__ = [

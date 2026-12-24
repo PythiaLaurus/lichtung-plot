@@ -540,6 +540,7 @@ and Single. A dash means no setter capability; it does not synthesize a componen
 | Forest | R available estimates | R present uncertainty | — |
 | Line | R visible primary markers | K group/hue path | K complete configured band |
 | Trajectory | R condition markers | K graphical-group path | — |
+| Stackplot | — | — | — |
 | LinePath | R visible markers | K group/hue under Hue, group under Neutral | — |
 | Interaction | R condition estimates | K group/hue trace connector/uncertainty | — |
 | Dumbbell | R paired endpoint fills | R pair connector | — |

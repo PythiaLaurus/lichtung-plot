@@ -2660,3 +2660,26 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.render_for_picking_with_operation(options)
     }
 }
+
+stat_result!(Stackplot, crate::plots::StackplotResult);
+family_forward!(Stackplot,alignment(mode:crate::plots::StackAlignment));
+impl PlotAdapter<'_, kind::Stackplot> {
+    /// Read the declared stack alignment.
+    pub fn get_alignment(&self) -> crate::plots::StackAlignment {
+        self.plot.get_alignment()
+    }
+}
+family_forward!(Stackplot,normalization(mode:crate::plots::StackNorm));
+impl PlotAdapter<'_, kind::Stackplot> {
+    /// Read the declared stack normalization.
+    pub fn get_normalization(&self) -> crate::plots::StackNorm {
+        self.plot.get_normalization()
+    }
+}
+family_forward!(Stackplot,baseline(mode:crate::plots::StackBaseline));
+impl PlotAdapter<'_, kind::Stackplot> {
+    /// Read the declared stack baseline.
+    pub fn get_baseline(&self) -> crate::plots::StackBaseline {
+        self.plot.get_baseline()
+    }
+}

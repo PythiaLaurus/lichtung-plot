@@ -28,6 +28,7 @@ use super::{
 mod cf_time;
 mod collection;
 pub(crate) mod position;
+mod stackplot;
 use position::Position;
 pub(super) mod modes;
 pub(crate) use collection::{mode as collection_mode, CollectionMode};
@@ -343,6 +344,9 @@ pub(crate) fn read(
                     PlotInput::Line { x, y }
                 })
             }))
+        }
+        (PlotKind::Stackplot, _) => {
+            stackplot::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
         }
         (PlotKind::LinePath, "xy") => {
             let mut group = group!()?;
@@ -1334,6 +1338,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record("xy", fields))
         }
+        PlotInput::Stackplot(input) => stackplot::capture(input, context, path),
         PlotInput::LinePath { x, y, group } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;

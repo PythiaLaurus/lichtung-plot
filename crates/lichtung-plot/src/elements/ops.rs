@@ -155,6 +155,7 @@ pub(crate) fn active_primary_children_in(
             out.push((R::DensityFill, None, 0));
         }
         PlotKind::Ecdf => out.push((R::Line, None, 0)),
+        PlotKind::Stackplot => out.push((R::Area, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
             if p.qq_line != QqLine::Hidden {
@@ -559,6 +560,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Cell
         | R::Rectangle
         | R::Polygon
+        | R::Area
         | R::Band
         | R::DensityFill
         | R::ReferenceBand => {
@@ -798,7 +800,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
-        R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
+        R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
         R::ScaleBar => vec![G::Segment, G::Text],
@@ -812,6 +814,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
     use ElementRole as R;
     use MemberKind as M;
     match (kind, role) {
+        (PlotKind::Stackplot, R::Area) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (

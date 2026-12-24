@@ -20,6 +20,8 @@ pub enum AccessibilityStatistic {
     Density,
     /// Empirical cumulative distribution with its actual statistic and tail.
     Ecdf(EcdfStat, EcdfTail),
+    /// Stacked area intervals.
+    Stackplot,
     /// Probability plot quantiles.
     ProbabilityPlot,
     /// Fitted model.
@@ -103,6 +105,7 @@ impl Tree {
                 R::Histogram(v) => (S::Histogram(v.bin_stat()), v.domains()),
                 R::Density(v) => (S::Density, v.domains()),
                 R::Ecdf(v) => (S::Ecdf(v.stat(), v.tail()), v.domains()),
+                R::Stackplot(v) => (S::Stackplot, v.domains()),
                 R::ProbabilityPlot(v) => (S::ProbabilityPlot, v.domains()),
                 R::Fit(v) => (S::Fit, v.domains()),
                 R::Stat(v) => (S::Stat, v.domains()),

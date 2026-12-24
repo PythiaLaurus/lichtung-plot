@@ -54,7 +54,9 @@ pub enum ElementRole {
     Image,
     /// Preparation-time custom builder declaration (`Element::custom`).
     Custom,
-    /// Continuous confidence/interval ribbon or band.
+    /// Stacked area of one supported series.
+    Area,
+    /// A supplied or estimated band.
     Band,
     /// Histogram bin rectangle/bar.
     Bin,
@@ -133,6 +135,7 @@ impl ElementRole {
             Self::PathText => "path_text",
             Self::Image => "image",
             Self::Custom => "custom",
+            Self::Area => "area",
             Self::Band => "band",
             Self::Bin => "bin",
             Self::DensityCurve => "density_curve",
@@ -185,6 +188,7 @@ impl ElementRole {
             "path_text" => Self::PathText,
             "image" => Self::Image,
             "custom" => Self::Custom,
+            "area" => Self::Area,
             "band" => Self::Band,
             "bin" => Self::Bin,
             "density_curve" => Self::DensityCurve,
@@ -2220,6 +2224,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::StatusLabel, None, 0),
         ],
+        K::Stackplot => &[(R::Area, None, 0)],
         K::Line => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
         K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
         K::Interaction => &[

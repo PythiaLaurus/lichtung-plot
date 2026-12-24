@@ -239,7 +239,11 @@ impl PlotDescription {
         self.prepared_temporal_axis(1)?;
         if matches!(
             kind,
-            PlotKind::Scatter | PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+            PlotKind::Stackplot
+                | PlotKind::Scatter
+                | PlotKind::Line
+                | PlotKind::Trajectory
+                | PlotKind::LinePath
         ) {
             if let Some(crate::data::DataColumn::Category(values)) =
                 self.y_col().and_then(|col| self.data_column(col))
@@ -254,7 +258,7 @@ impl PlotDescription {
             }
             if matches!(
                 kind,
-                PlotKind::Scatter | PlotKind::LinePath | PlotKind::Line
+                PlotKind::Stackplot | PlotKind::Scatter | PlotKind::LinePath | PlotKind::Line
             ) {
                 if let Some(crate::data::DataColumn::Category(values)) =
                     self.x_col().and_then(|col| self.data_column(col))
@@ -916,6 +920,7 @@ impl PlotDescription {
                 | PlotKind::Ecdf
                 | PlotKind::Line
                 | PlotKind::Trajectory
+                | PlotKind::Stackplot
                 | PlotKind::LinePath
                 | PlotKind::Interaction
                 | PlotKind::Bar
@@ -938,6 +943,7 @@ impl PlotDescription {
             PlotKind::Scatter
                 | PlotKind::Line
                 | PlotKind::Trajectory
+                | PlotKind::Stackplot
                 | PlotKind::LinePath
                 | PlotKind::Interaction
                 | PlotKind::Histogram

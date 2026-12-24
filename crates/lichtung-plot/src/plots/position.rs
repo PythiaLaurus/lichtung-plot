@@ -9,7 +9,6 @@ pub use function::{
     PositionSpace,
 };
 mod prepare;
-pub(crate) mod stack;
 pub(crate) use prepare::{Anchor, Moves};
 
 use crate::{

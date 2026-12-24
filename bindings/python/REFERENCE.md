@@ -61,6 +61,88 @@ repeated x coordinates. For independent paths supply the actual `group=`
 variable. Ordinary `line` keeps its increasing-x and unique-x-per-series
 rules. Use `show_markers(False)` to hide the existing path or line markers.
 
+### Stack independently sampled rates
+
+`stackplot(frame, x="day", value="rate", series="arm")` expects one row per
+observation. Use `RawKeyValues` for typed series keys such as the number
+`1` and the string `"1"` in the same column. For separate sources supply
+`(key, x, value)` or `(key, table, x_selector, value_selector)` per series.
+To retain the parts of each record outside the other series' time range:
+
+```python
+from lichtung_plot import stackplot
+
+p = stackplot(
+    series=[("A", [1, 3, 5], [2, 5, 1]), ("B", [2, 4, 6], [3, 6, 7])],
+    alignment="union_support",
+)
+run = p.render_with_results()
+result = run.results[0].value
+before, after = result.spans[-2:]
+assert before.right.start == 1 and after.left.start == 0
+assert before.right.thickness == after.left.thickness == 6.5
+```
+
+`span.members` indexes `result.observations`; `result.members(i)` traces
+span `i` back to the two recorded endpoints. The default `exact` leaves
+missing cells open. `interpolate` uses only common continuous support.
+Use `.group(segment_ids)` to separate continuous runs
+within each series. Supply keys in observation order, concatenating independent
+series in declaration order and reading a matrix row by row. Two runs of
+the same series must have disjoint interiors.
+
+Interpolation and zero crossings use the source x coordinate. Converting
+wavelength to frequency reverses the displayed x values. `span.left` and
+`span.right` still follow increasing wavelength, and the member pair keeps
+that order.
+
+When the grid is already shared, `stackplot(x=x, series_keys=keys, thickness=t)`
+reads `t[series, x]` in logical order. Choose `normalization="sign"` for
+separate positive and negative shares, or `"total"` for a positive total
+of nonnegative contributions. The centered `sym`, `wiggle` and
+`weighted_wiggle` baselines require nonnegative thicknesses.
+
+Stack only quantities that can be added, even when displaying percentages.
+Use temperature **differences** (`"Δ°C"` or `"Δ°F"`). For a column whose
+temperature role is unknown, declare the difference in its original scale.
+Temperature readings (`"K"`, `"degC"`) and logarithmic positions (`"dBm"`,
+`"dB_SPL_20uPa"`, logarithmic ratios) cannot supply thicknesses. Convert
+independent power levels to linear power before passing them to `stackplot`.
+The raw thickness axis must also use an additive unit.
+
+For normalized stacks, `y_unit` declares the input unit. `y_target_unit`
+controls the share scale. Here the lower layer contributes 1 kg and occupies
+25% of the stack:
+
+```python
+amounts = stackplot(
+    x=[0, 1], series_keys=["A", "B"], thickness=[[1, 1], [3, 3]],
+    normalization="total",
+).y_unit("kg").y_target_unit("%")
+node = amounts.stat_result().spans[0].left
+assert (node.value, node.thickness, node.end) == (1, 25, 25)
+```
+
+To replace a table later, supply it with its column names when constructing
+the plot. Here `a` has `day` and `rate` columns, and `b` and `b_next` have
+`t` and `flow` columns:
+
+```python
+p = stackplot(
+    series=[("A", a, "day", "rate"), ("B", b, "t", "flow")],
+    alignment="union_support",
+)
+frozen = p.render_with_results()
+recipe = p.get_recipe()
+first, second = recipe.bindings()
+updated = recipe.build({first.name: a, second.name: b_next})
+```
+
+The new plot uses the time range of `b_next`. `frozen` retains the earlier
+result and output. If a replacement column is missing, the exception's
+`diagnostic.message` identifies its binding and role, such as
+`plot.input.series[1].value`.
+
 ### If a column fails to bind
 
 Numeric coordinates admit supported primitive numeric data and nulls, not bools.

@@ -280,6 +280,7 @@ impl PlotDescription {
                 | K::StackedHorizontalBar
                 | K::Waterfall
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
@@ -307,6 +308,7 @@ impl PlotDescription {
                 | K::Beeswarm
                 | K::Waterfall
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Fill => match self.kind {
@@ -335,6 +337,7 @@ impl PlotDescription {
                 | K::Dumbbell
                 | K::Beeswarm
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => AlphaRoleOwnership::None,
             },
         }
@@ -407,6 +410,7 @@ impl PlotDescription {
                 | K::Beeswarm
                 | K::Waterfall
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => None,
             },
             AlphaTarget::Fill => match self.kind {
@@ -435,6 +439,7 @@ impl PlotDescription {
                 | K::Dumbbell
                 | K::Beeswarm
                 | K::Drawing
+                | K::Stackplot
                 | K::Table => None,
             },
         }

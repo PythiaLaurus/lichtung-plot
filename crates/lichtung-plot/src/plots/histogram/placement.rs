@@ -11,7 +11,7 @@ use crate::{
     },
     numeric::binary::lerp,
     plots::{
-        position::stack::{share_target, Column},
+        stack::{share_target, Column},
         Position, PositionKind, PositionOffset,
     },
     stats::{Partition, PopulationKeys},

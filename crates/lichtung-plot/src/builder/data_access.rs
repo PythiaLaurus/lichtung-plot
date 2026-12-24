@@ -999,6 +999,107 @@ impl<'a> RoleInventory<'a> {
         }
     }
 
+    fn stack_inputs(&mut self, input: &crate::plots::stackplot::StackInput) {
+        use crate::plots::stackplot::Origin;
+        // Independent operands and matrix rows have their own domains. Keep
+        // each measured unit, applying declarations only to bare inputs.
+        let plot = self.description.expect("stackplot input");
+        let [x_side, y_side] = plot.payload.axis_order.pair([0, 1]);
+        let coordinate = |x: &AxisValues| match (x, plot.input_unit(x_side)) {
+            (AxisValues::Numeric(n), Some(u)) => AxisValues::Numeric(n.with_default_unit(u)),
+            _ => x.clone(),
+        };
+        let value = |v: &NumericValues| match plot.input_unit(y_side) {
+            Some(u) => v.with_default_unit(u),
+            None => v.clone(),
+        };
+        if self.for_panel || matches!(input.origin, Origin::Long) {
+            self.axis(Role::X, &coordinate(&input.x));
+            self.numeric(Role::Value, &value(&input.value));
+            self.category(Role::Series, &input.series);
+            return;
+        }
+        match &input.origin {
+            Origin::Long => unreachable!(),
+            Origin::Matrix(x, keys, t, _) => {
+                let x_component =
+                    DataComponentInfo::captured("x", &DataPayload::Axis(coordinate(x)))
+                        .expect("quantitative stack axis");
+                let x_domain =
+                    self.domain(DomainSlot::Variable(Role::X, 0), x.len(), vec![x_component]);
+                self.push(
+                    Role::X,
+                    DataPayload::Axis(coordinate(x)),
+                    Some(vec![x.len()]),
+                    Some(x.name()),
+                    vec![x_domain],
+                );
+                let key_domain = self
+                    .domain(
+                        DomainSlot::Variable(Role::Series, 0),
+                        keys.len(),
+                        vec![DataComponentInfo::raw_keys(vec![], keys, None)],
+                    )
+                    .with_keys(keys);
+                self.push(
+                    Role::Series,
+                    DataPayload::RawKeys(keys.clone()),
+                    Some(vec![keys.len()]),
+                    Some(keys.name()),
+                    vec![key_domain],
+                );
+                let cells = self
+                    .domain(
+                        DomainSlot::Cells(Role::Value),
+                        t.len(),
+                        vec![DataComponentInfo::numeric(vec![], &value(&input.value))],
+                    )
+                    .rectangular(t.shape());
+                self.push(
+                    Role::Value,
+                    DataPayload::Array(data::ArrayValues::F64D2(t.clone())),
+                    Some(t.shape().to_vec()),
+                    Some(input.value.name()),
+                    vec![cells],
+                );
+            }
+            Origin::Series(parts) => {
+                let mut axes = Vec::new();
+                let mut values = Vec::new();
+                for (i, (key, x, v)) in parts.iter().enumerate() {
+                    let path = vec![ComponentPathPart::Key(key.clone())];
+                    let xc = DataComponentInfo::captured_at(
+                        path.clone(),
+                        &DataPayload::Axis(coordinate(x)),
+                    )
+                    .expect("quantitative stack axis");
+                    let vc = DataComponentInfo::numeric(path, &value(v));
+                    axes.push(self.domain(DomainSlot::Variable(Role::X, i), x.len(), vec![xc]));
+                    values.push(self.domain(
+                        DomainSlot::Variable(Role::Value, i),
+                        v.len(),
+                        vec![vc],
+                    ));
+                }
+                self.push(
+                    Role::X,
+                    DataPayload::Axis(coordinate(&input.x)),
+                    None,
+                    Some(input.x.name()),
+                    axes,
+                );
+                self.push(
+                    Role::Value,
+                    DataPayload::Numeric(value(&input.value)),
+                    None,
+                    Some(input.value.name()),
+                    values,
+                );
+                self.category(Role::Series, &input.series);
+            }
+        }
+    }
+
     fn bounds(&mut self, bounds: &data::Bounds) {
         self.numeric(Role::Lower, bounds.lower());
         self.numeric(Role::Upper, bounds.upper());
@@ -1116,6 +1217,7 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::Y, y);
                 self.category(Role::Group, group);
             }
+            PlotInput::Stackplot(input) => self.stack_inputs(input),
             PlotInput::LinePath { x, y, group } => {
                 self.axis(Role::X, x);
                 self.axis(Role::Y, y);

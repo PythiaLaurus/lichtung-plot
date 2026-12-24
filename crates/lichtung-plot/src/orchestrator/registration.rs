@@ -1730,6 +1730,7 @@ pub(crate) enum PreparedFamily {
     Histogram(crate::plots::histogram::HistogramSemantics),
     Density(crate::plots::density::PreparedDensity),
     Ecdf(crate::plots::ecdf::PreparedEcdf),
+    Stackplot(crate::plots::stackplot::PreparedStack),
     Qq(crate::plots::qq::PreparedQq),
     Regression(crate::plots::regression::PreparedRegression),
     Bars {
@@ -1766,6 +1767,7 @@ impl PreparedFamily {
             Self::Histogram(marks) => Some(marks.source_ranges[side]),
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
             Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
+            Self::Stackplot(marks) => Some(marks.ranges[side]),
             Self::Qq(marks) => Some(marks.mark_ranges()[side]),
             Self::Regression(marks) => Some(marks.mark_ranges[side]),
             Self::Bars { kind, marks, .. } => {
@@ -1789,6 +1791,7 @@ impl PreparedFamily {
             Self::Histogram(marks) => FamilyRef::Histogram(marks),
             Self::Density(marks) => FamilyRef::Density(marks),
             Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
+            Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
             Self::Regression(marks) => FamilyRef::Regression(marks),
             Self::Bars { kind, marks, .. } => FamilyRef::Bars { kind: *kind, marks },
@@ -1820,6 +1823,7 @@ pub(crate) enum FamilyRef<'v> {
     Histogram(&'v crate::plots::histogram::HistogramSemantics),
     Density(&'v crate::plots::density::PreparedDensity),
     Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
+    Stackplot(&'v crate::plots::stackplot::PreparedStack),
     Qq(&'v crate::plots::qq::PreparedQq),
     Regression(&'v crate::plots::regression::PreparedRegression),
     Bars {
@@ -1858,6 +1862,7 @@ impl<'v> FamilyRef<'v> {
             Self::Histogram(_) => crate::plots::PlotKind::Histogram,
             Self::Density(_) => crate::plots::PlotKind::Density,
             Self::Ecdf(_) => crate::plots::PlotKind::Ecdf,
+            Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,
             Self::Qq(_) => crate::plots::PlotKind::Qq,
             Self::Regression(_) => crate::plots::PlotKind::Regression,
             Self::Line { kind, .. }

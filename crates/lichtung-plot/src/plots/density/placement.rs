@@ -5,7 +5,7 @@ use crate::{
     builder::PlotDescription,
     data::source::reserve_source,
     plots::{
-        position::stack::{share_target, Column},
+        stack::{share_target, Column},
         PositionKind,
     },
     Error, Result,

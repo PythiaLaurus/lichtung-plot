@@ -58,6 +58,7 @@ impl PlotDescription {
 
     pub(super) fn has_measured_axes(&self) -> bool {
         self.has_secondary_measurements()
+            || self.stack_share_side().is_some()
             || self
                 .added_layers_spec()
                 .iter()
@@ -132,6 +133,9 @@ impl PlotDescription {
             .into_iter()
             .chain(self.measured_layers(side, key))
         {
+            if plot.stack_share_side() == Some(side) {
+                visit(plot.source_unit(side), "stackplot share")?;
+            }
             if plot.custom_bar_axis(side) {
                 visit(plot.source_unit(side).or(host), "custom bar estimate")?;
             }
@@ -902,11 +906,34 @@ impl PlotDescription {
         Ok(copy)
     }
 
+    fn conversion_units(
+        &self,
+        side: usize,
+        inherited: Option<&Unit>,
+    ) -> Result<(Option<Unit>, Option<Unit>)> {
+        // A recipe, a later policy change or an inherited target can reach
+        // preparation without passing through the unit setters.
+        if matches!(self.input_ref(), PlotInput::Stackplot(_)) {
+            self.validate_measurement_declaration(side)?;
+        }
+        let source = self.source_unit(side).or(inherited).cloned();
+        let reference = self
+            .configuration_unit(side)
+            .cloned()
+            .or_else(|| source.clone())
+            .or(self.distribution_axis_unit(side)?);
+        Ok((source, reference))
+    }
+
     pub(super) fn apply_targets(
         &mut self,
         inherited: [Option<&Unit>; 2],
         targets: [Option<&Unit>; 2],
     ) -> Result<()> {
+        if let PlotInput::Stackplot(input) = self.input_ref() {
+            let side = self.payload.axis_order.pair([0, 1])[1];
+            input.validate_addends(self.input_unit(side).or(inherited[side]))?;
+        }
         self.prepare_authored(inherited, targets)?;
         for (side, target) in targets.into_iter().enumerate() {
             let Some(target) = target else { continue };
@@ -916,16 +943,11 @@ impl PlotDescription {
             {
                 continue;
             }
+            let stack = matches!(self.input_ref(), PlotInput::Stackplot(_));
+            let shares = self.stack_share_side() == Some(side);
             let derived = self.distribution_height_side() == Some(side);
-            let source = self
-                .source_unit(side)
-                .or(inherited[side].filter(|_| !derived))
-                .cloned();
-            let reference = self
-                .configuration_unit(side)
-                .cloned()
-                .or_else(|| source.clone())
-                .or(self.distribution_axis_unit(side)?);
+            let (source, reference) =
+                self.conversion_units(side, inherited[side].filter(|_| !derived))?;
             let distribution = self.distribution_height_side().is_some()
                 || matches!(
                     self.input_ref(),
@@ -953,7 +975,7 @@ impl PlotDescription {
                 spec.capture_pending(reference);
             }
             if let Some(source) = &source {
-                if native || (distribution && !derived) {
+                if native || (distribution && !derived) || (stack && !shares) {
                     spec.units_mut().source = Some(source.clone());
                 }
             }
@@ -962,7 +984,7 @@ impl PlotDescription {
             if let Some(source) = &source {
                 // The estimator groups in the authored representation. Convert
                 // only the finished anchors, independently of the response.
-                if !native {
+                if !native && !stack {
                     let input = Arc::make_mut(&mut payload.input);
                     if !payload.position.steps().is_empty()
                         || matches!(
@@ -1284,9 +1306,9 @@ impl PlotInput {
                 let difference = source.difference()?;
                 convert(deltas, &difference, &difference, None)?;
             }
-            // Distribution input and statistical parameters stay in the
-            // authored space. The prepared producer maps its finished fields.
-            Self::Drawing
+            // The prepared producer maps its finished fields.
+            Self::Stackplot(_)
+            | Self::Drawing
             | Self::Marginal { .. }
             | Self::Histogram { .. }
             | Self::Raincloud { .. }

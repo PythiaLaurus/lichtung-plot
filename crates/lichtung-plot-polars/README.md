@@ -65,12 +65,18 @@ at the remaining concentrations.
 - **How do two signals change over time?** Use
   `Line::from_data(&frame, "time", ["control", "treated"])` to keep the recorded
   times on the x-axis.
+- **How do rates from separate tables add up?** Use
+  `Stackplot::series_from_data([("A", &a, "day", "rate"), ("B", &b, "t", "flow")])?.alignment(StackAlignment::UnionSupport)`.
+  Each pair of fields is read from its own table. With a common grid use
+  `Stackplot::matrix(&x, ["A", "B"], [&row_a, &row_b])?`.
 - **Which variables move together?** Select columns for a heatmap with
   `Heatmap::from_data(&frame, ["a", "b"])` or compare them in a scatter matrix
   with `Matrix::from_data(&frame, ["b", "a"])?`.
 - **What changed in the next batch?** Use
   `plot.get_recipe()?.build_with([("data", &next_frame)])?` to reuse selections
   and styling with new data.
+
+Import `StackAlignment` from `plots`. The `Stackplot::series` constructor takes independent input vectors.
 
 Collect lazy queries before plotting. Nulls stay distinct from NaNs, and
 categories use their string labels in first-observed order. The adapter preserves

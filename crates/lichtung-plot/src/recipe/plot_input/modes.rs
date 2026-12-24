@@ -168,6 +168,30 @@ const TRAJECTORY: &[Field] = &[
     }),
     category("group", true),
 ];
+const STACK_LONG: &[Field] = &[
+    SCATTER_XY[0],
+    SCATTER_XY[2],
+    SCATTER_XY[4],
+    SCATTER_XY[5],
+    numeric("value", true),
+    category("series", true),
+];
+const STACK_SERIES: &[Field] = &[
+    STACK_LONG[0],
+    STACK_LONG[1],
+    STACK_LONG[2],
+    STACK_LONG[3],
+    STACK_LONG[4],
+    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#)),
+];
+const STACK_MATRIX: &[Field] = &[
+    STACK_LONG[0],
+    STACK_LONG[1],
+    STACK_LONG[2],
+    STACK_LONG[3],
+    mandatory::<Vec<crate::data::RawKey>>("series_keys").example(Example::Literal(r#"["A","B"]"#)),
+    collection("thickness"),
+];
 const LINE_PATH: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -514,6 +538,11 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("indexed", INDEXED),
         ],
         K::Trajectory => vec![group("xy", TRAJECTORY)],
+        K::Stackplot => vec![
+            group("long", STACK_LONG),
+            group("series", STACK_SERIES),
+            group("matrix", STACK_MATRIX),
+        ],
         K::LinePath => vec![group("xy", LINE_PATH)],
         K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
         K::Coefficient => vec![
@@ -584,6 +613,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         }
         if kind==PlotKind::Beeswarm {
             shape=grammar::with(shape,json!({"not":{"required":["color","fixed_color"],"properties":{"fixed_color":{"not":{"const":false}}}}}));
+        }
+        if kind == PlotKind::Stackplot && mode.name == "series" {
+            shape = grammar::with(grammar::array(shape), json!({"minItems":1}));
         }
         grammar::object([(mode.name,shape)],&[mode.name])
     }))

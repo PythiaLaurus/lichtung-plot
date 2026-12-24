@@ -653,6 +653,60 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Stack contributions in first-observed series order.
+    #[must_use]
+    pub fn stackplot(
+        x: impl crate::data::QuantitativeAxis,
+        value: NumericValues,
+        series: CategoryValues,
+    ) -> Plot<crate::kind::Stackplot> {
+        Self::new(PlotInput::Stackplot(Box::new(
+            crate::plots::stackplot::StackInput::long(x.into(), value, series),
+        )))
+    }
+
+    /// Stack independently sampled series in declaration order.
+    pub fn stackplot_series<K: Into<crate::data::RawKey>, X: crate::data::QuantitativeAxis>(
+        series: impl IntoIterator<Item = (K, X, NumericValues)>,
+    ) -> crate::Result<Plot<crate::kind::Stackplot>> {
+        let input = crate::plots::stackplot::StackInput::independent(
+            series.into_iter().map(|(k, x, v)| (k.into(), x.into(), v)),
+        )?;
+        Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
+    }
+
+    /// Stack one thickness row per original series, with one column per shared x.
+    pub fn stackplot_matrix<K: Into<crate::data::RawKey>>(
+        x: impl crate::data::QuantitativeAxis,
+        keys: impl IntoIterator<Item = K>,
+        thickness: crate::data::NdArray<f64, 2>,
+    ) -> crate::Result<Plot<crate::kind::Stackplot>> {
+        let input = crate::plots::stackplot::StackInput::matrix(
+            x.into(),
+            keys.into_iter().map(Into::into).collect(),
+            thickness,
+            Box::default(),
+        )?;
+        Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
+    }
+
+    /// Retain measured matrix bindings supplied by adapters.
+    #[doc(hidden)]
+    pub fn captured_stackplot_matrix<K: Into<crate::data::RawKey>>(
+        x: impl crate::data::QuantitativeAxis,
+        keys: impl IntoIterator<Item = K>,
+        thickness: NumericValues,
+        series_columns: bool,
+    ) -> crate::Result<Plot<crate::kind::Stackplot>> {
+        let input = crate::plots::stackplot::StackInput::captured_matrix(
+            x.into(),
+            keys.into_iter().map(Into::into).collect(),
+            thickness,
+            series_columns,
+        )?;
+        Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
+    }
+
     /// Construct an ordered line plot accepting numeric or exact temporal axes.
     #[must_use]
     pub fn line(

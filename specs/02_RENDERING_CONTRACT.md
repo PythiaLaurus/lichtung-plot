@@ -643,6 +643,54 @@ explicit author Stroke or Paint pass keeps its own outward expansion as authored
 Semantic geometry, picking, frozen extraction, SVG and every other output device
 consume that same ring geometry.
 
+### Stackplot
+
+`Stackplot` consumes supplied contributions. The declaration owns one long
+table, ordered independent `(level, x, value)` series, or a common x axis and
+a `[series, x]` thickness matrix. Independent series and matrix rows stack
+in declaration order. A full recipe retains these
+operands, their keys and the `alignment`, `normalization` and `stack_baseline`
+options. The stack baseline selects the position of the entire stack.
+Style transfer leaves all three options on the destination.
+
+Within each panel, stack long-table series in local first-occurrence order.
+Sort each series stably by x within each optional `group`. The group keys
+partition one series into runs with disjoint interiors. An explicit missing
+contribution breaks support. `Exact` connects adjacent observed columns,
+`Interpolate` requires simultaneous support, and `UnionSupport` sweeps all
+supported open intervals. In union mode a tied x uses the first record on
+the left and the last on the right. Keep intermediate records. Split at internal zeros before
+projection and stack positive and negative sides independently. An inactive
+series contributes no observation, interpolation, denominator or area.
+A span retains its original endpoint indices and each one-sided value retains
+its interpolation fraction. Order, support, interpolation and zero crossings
+use the source coordinate. Map finished nodes to the display unit; a decreasing
+map preserves source order and both endpoint identities. Clip and subdivide
+the original linear edges through the unit and axis projections.
+An area hit belongs to the two endpoints of the
+picked series. The area member is keyed by that series and the ordered
+pair of original slots or IDs. A fixed element edit affects all visible
+pieces of the source segment.
+
+Apply the [additive-unit rule](10_SCIENTIFIC_UNITS.md) to the original
+contributions before computing prefixes or denominators. Recheck replacement
+inputs and follow the contribution axis through transposition. In raw mode
+the displayed thickness must also be additive.
+
+`StackNorm::None` preserves raw thickness. `Total` divides exact prefixes by
+the positive total of nonnegative values. `Sign` divides by each side's
+absolute total where present. A source declaration still checks the supplied
+contributions. In either normalized mode the vertical axis represents a
+dimensionless share. A positive ratio target such as `%` scales thickness,
+baseline, start and end without changing `value` or its measurement unit.
+Round only after division and display scaling. `Zero` admits signed
+layers. For nonnegative layers `Sym` centers the total, `Wiggle` centers
+the mean of layer midpoints, and `WeightedWiggle` integrates changes in
+thickness weighted by the layer midpoint's displacement from the stack
+center divided by total thickness. Restart after a gap and skip division
+at zero total. Drawing clips the prepared faces to visible axis segments;
+display windows leave the source observations and scientific spans intact.
+
 ### Facets And Composition
 
 FacetSpec owns one complete row, column, grid or wrap layout plus axis sharing.

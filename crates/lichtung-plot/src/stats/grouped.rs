@@ -116,9 +116,7 @@ impl SummarySpec {
         if layer.compare_key.is_some() {
             return Err(Error::Data("compare_key requires unique_rows".into()));
         }
-        if matches!(self.statistic, Summary::Sum)
-            && y.get_unit()
-                .is_some_and(|u| u.is_log_position() || u.may_be_temperature_point())
+        if matches!(self.statistic, Summary::Sum) && y.get_unit().is_some_and(|u| !u.is_additive())
         {
             return Err(Error::Data("a sum requires additive observations".into()));
         }

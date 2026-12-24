@@ -163,6 +163,11 @@ impl Unit {
     pub fn kind(&self) -> QuantityKind {
         self.0.form.kind()
     }
+    /// A sum may combine differences and linear quantities, never positions.
+    pub(crate) fn is_additive(&self) -> bool {
+        !self.is_log_position() && !self.may_be_temperature_point()
+    }
+
     /// Whether this unit needs a point or interval decision before addition.
     pub(crate) fn may_be_temperature_point(&self) -> bool {
         matches!(

@@ -22,6 +22,7 @@ source walkthrough in this guide:
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
 | `trajectory` | Repeated trajectories kept separate by an explicit group | [Ordered processes](#ordered-processes) |
+| `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
 | `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
 | `interaction` | Profiles across categorical conditions, with grouped estimates and bounds | [Ordered processes](#ordered-processes) |
 | `coefficient` | Named additive contrasts or estimates, with optional availability status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
@@ -61,3 +62,52 @@ table grouped by rows. See [facets and Canvas](#composition).
 The [Python interface](#python) provides the same 26 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
+
+<a id="stackplot"></a>
+### Stacked areas on different sampling grids
+
+Two instruments report rates on alternate days. To retain the full time span of
+both records, supply each series separately and request `union_support`:
+
+```python
+import lichtung_plot as lp
+
+p = lp.stackplot(
+    series=[("A", [1, 3, 5], [2, 5, 1]), ("B", [2, 4, 6], [3, 6, 7])],
+    alignment="union_support",
+)
+run = p.render_with_results()
+result = run.results[0].value
+```
+
+At day 5, B's thickness is 6.5. The bottom of B drops from 1 to 0 as A
+ends. The last two spans show both limits. A missing value breaks support;
+a repeated x records a jump in input order. `interpolate` restricts the plot
+to continuous shared support. The default `exact` connects adjacent sampled
+columns without filling missing cells.
+
+For a single table use `lp.stackplot(d, x="day", value="rate", series="arm")`.
+Use `.group(segment_ids)` to separate runs within a series. Supply one
+segment key per observation. Each run is sorted independently by x, and
+two runs of the same series cannot cover the same open interval.
+For a shared grid pass `x`, `series_keys` and `thickness` with one row per
+series. Rust provides `Plot::stackplot`, `Plot::stackplot_series` and
+`Plot::stackplot_matrix`. The ndarray and Polars adapters expose `Stackplot::new`,
+`from_data`, `series`, `series_from_data` and `matrix`.
+
+The default zero baseline stacks positive and negative contributions separately.
+`normalization="sign"` scales each populated side to unit magnitude.
+`"total"` requires nonnegative values and a positive sum. For nonnegative
+data try `baseline="sym"`, `"wiggle"` or `"weighted_wiggle"`.
+
+Use additive contributions even for percentages. For instance, supply
+temperature changes in `Δ°C` or `Δ°F`. A reading of 20 °C is a temperature
+point. If the role is unknown, explicitly declare a difference on the same
+scale. Convert independent power levels in dBm to mW before stacking and
+keep the raw thickness axis in linear power units.
+
+With either normalization, `.y_unit("kg").y_target_unit("%")` declares
+kilograms for the input and displays shares as percentages. Contributions
+of 1 kg and 3 kg give thicknesses of 25 and 75. The result keeps `value`
+in kilograms. Interpolation and zero crossings use the original x coordinate,
+so converting wavelength to frequency preserves the source endpoint order.

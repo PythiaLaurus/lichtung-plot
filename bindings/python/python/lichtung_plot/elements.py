@@ -115,6 +115,7 @@ class ElementRole(_Enum):
     PATH_TEXT = "path_text"
     IMAGE = "image"
     CUSTOM = "custom"
+    AREA = "area"
     BAND = "band"
     BIN = "bin"
     DENSITY_CURVE = "density_curve"

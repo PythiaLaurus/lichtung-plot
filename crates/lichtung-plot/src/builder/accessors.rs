@@ -388,6 +388,7 @@ impl PlotDescription {
             }
         }
         let axis = match (self.payload.input.as_ref(), x) {
+            (PlotInput::Stackplot(input), true) => &input.x,
             (
                 PlotInput::Scatter { x, .. }
                 | PlotInput::Line { x, .. }
@@ -1164,7 +1165,8 @@ impl PlotDescription {
                         Role::Estimate
                     }
                 }
-                PlotKind::StackedBar
+                PlotKind::Stackplot
+                | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
                 | PlotKind::Violin
@@ -1218,6 +1220,7 @@ impl PlotDescription {
             | PlotInput::Line { x, .. }
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
+            PlotInput::Stackplot(input) => Self::axis_column(&input.x),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1274,6 +1277,7 @@ impl PlotDescription {
 
     fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
+            PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
             PlotInput::Scatter { y, .. }
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
@@ -1439,6 +1443,13 @@ impl PlotDescription {
                 }
                 columns
             }
+            PlotInput::Stackplot(input) => Self::axis_column(&input.x)
+                .into_iter()
+                .chain([
+                    DataColumn::Numeric(&input.value),
+                    DataColumn::Category(&input.series),
+                ])
+                .collect(),
             PlotInput::LinePath { x, y, group } => {
                 let mut columns: Vec<DataColumn<'_>> = Self::axis_column(x)
                     .into_iter()

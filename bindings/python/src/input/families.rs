@@ -1240,3 +1240,129 @@ pub(crate) fn bar_matrix(
     }
     Ok(super::InitialPlot::from(finish(config, roots, aliases)))
 }
+
+arguments!(StackplotArgs {
+    x: &'a Bound<'py, PyAny>,
+    value: &'a Bound<'py, PyAny>,
+    series: &'a Bound<'py, PyAny>,
+    series_keys: &'a Bound<'py, PyAny>,
+    thickness: &'a Bound<'py, PyAny>,
+});
+
+fn independent_stack(
+    args: StackplotArgs<'_, '_>,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Plot<kind::Stackplot>> {
+    let mut parts = Vec::new();
+    for row in args.series.try_iter()? {
+        let items = super::entries(&row?, "stackplot series")?;
+        let (key, table, x, v) = match items.as_slice() {
+            [key, x, v] => (key, None, x, v),
+            [key, table, x, v] => (key, Some(table), x, v),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "expected (level, x, value) or (level, table, x, value)",
+                ))
+            }
+        };
+        let key = crate::values::data::capture_key(key)?;
+        let (table, mut local) = context(table)?;
+        let x = bind_role!(table.as_ref(), x, &mut local, aliases, x, axis)?;
+        let value = bind_role!(table.as_ref(), v, &mut local, aliases, value, numeric)?;
+        if let Some(table) = table {
+            table.verify()?;
+        }
+        parts.push((key, x, value));
+    }
+    Plot::stackplot_series(parts).map_err(crate::native_error)
+}
+pub(crate) fn stackplot(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StackplotArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Stackplot>> {
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let native = if args.x.is_none()
+        && args.value.is_none()
+        && !args.series.is_none()
+        && args.series_keys.is_none()
+        && args.thickness.is_none()
+        && source.is_none()
+    {
+        independent_stack(args, &mut aliases)?
+    } else {
+        required(&[("x", args.x)])?;
+        let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+        if !args.thickness.is_none()
+            && !args.series_keys.is_none()
+            && args.value.is_none()
+            && args.series.is_none()
+        {
+            let keys = args
+                .series_keys
+                .try_iter()?
+                .map(|k| crate::values::data::capture_key(&k?))
+                .collect::<PyResult<Vec<_>>>()?;
+            let polars = columns::polars_route(source.as_ref(), &[args.thickness])?;
+            let values = binding::prepare_series(
+                source.as_ref(),
+                args.thickness,
+                false,
+                polars,
+                &mut roots,
+                &mut aliases,
+                "thickness",
+            )?;
+            if values.origin().selected_shape().len() != 2 {
+                return Err(PyTypeError::new_err(
+                    "thickness must be a [series, x] matrix",
+                ));
+            }
+            let values = values.native_numeric("thickness")?;
+            Plot::captured_stackplot_matrix(x, keys, values, false).map_err(crate::native_error)?
+        } else if args.thickness.is_none()
+            && args.series_keys.is_none()
+            && !args.value.is_none()
+            && !args.series.is_none()
+        {
+            let value = bind_role!(
+                source.as_ref(),
+                args.value,
+                &mut roots,
+                &mut aliases,
+                value,
+                numeric
+            )?;
+            let series = bind_role!(
+                source.as_ref(),
+                args.series,
+                &mut roots,
+                &mut aliases,
+                series,
+                category
+            )?;
+            if x.len() != value.len() || x.len() != series.len() {
+                return Err(crate::data_error(format!(
+                    "stackplot: x length {}, value length {}, series length {}",
+                    x.len(),
+                    value.len(),
+                    series.len()
+                )));
+            }
+            Plot::stackplot(x, value, series)
+        } else {
+            return Err(PyTypeError::new_err("stackplot requires x, value, series; independent series; or x, series_keys, thickness"));
+        }
+    };
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}

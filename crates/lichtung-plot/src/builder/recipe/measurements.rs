@@ -87,6 +87,7 @@ pub(super) struct AxisUnitContext {
     pub axis_order: crate::builder::AxisOrder,
     pub fills: bool,
     pub density_cumulative: bool,
+    pub share_axis: Option<usize>,
 }
 
 pub(super) fn validate_axes(axes: &[AuthoredAxisSpec; 2], context: AxisUnitContext) -> Result<()> {
@@ -111,6 +112,13 @@ pub(super) fn validate_axes(axes: &[AuthoredAxisSpec; 2], context: AxisUnitConte
             }
             Ok(())
         };
+        if context.share_axis == Some(side) {
+            if let Some(to) = target {
+                crate::plots::stack::share_converter(to, units.equivalency)
+                    .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+            }
+            continue;
+        }
         if height_side != Some(side) {
             if let (Some(from), Some(to)) = (&units.source, target) {
                 check(from, to).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;

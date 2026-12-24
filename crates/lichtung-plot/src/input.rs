@@ -502,6 +502,7 @@ pub(crate) enum PlotInput {
         y: AxisValues,
         group: CategoryValues,
     },
+    Stackplot(Box<crate::plots::stackplot::StackInput>),
     LinePath {
         x: AxisValues,
         y: AxisValues,
@@ -660,6 +661,7 @@ impl PlotInput {
 
     pub(crate) fn len(&self) -> usize {
         match self {
+            Self::Stackplot(input) => input.x.len(),
             Self::Regression { x, .. }
             | Self::Marginal { x, .. }
             | Self::DensityCurve { x, .. } => x.len(),
@@ -698,6 +700,7 @@ impl PlotInput {
 
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
+            Self::Stackplot(input) => Some(input.x.raw_name()),
             Self::Regression { x, .. }
             | Self::Marginal { x, .. }
             | Self::DensityCurve { x, .. } => Some(x.raw_name()),
@@ -760,6 +763,7 @@ impl PlotInput {
             | Self::Line { y, .. }
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
+            Self::Stackplot(input) => Some(input.value.raw_name()),
             Self::Regression { y, .. } | Self::Marginal { y, .. } => Some(y.raw_name()),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
@@ -808,6 +812,7 @@ impl PlotInput {
 
     pub(crate) const fn required_series(&self) -> Option<&CategoryValues> {
         match self {
+            Self::Stackplot(input) => Some(&input.series),
             Self::StackedBar { series, .. } | Self::StackedHorizontalBar { series, .. } => {
                 Some(series)
             }

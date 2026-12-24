@@ -772,6 +772,13 @@ impl DataDomainInfo {
         }
     }
 
+    /// Preserve a captured rectangular role's logical address space.
+    pub(crate) fn rectangular(mut self, shape: [usize; 2]) -> Self {
+        debug_assert_eq!(self.shape[0], shape[0] * shape[1]);
+        self.shape = shape.into();
+        self
+    }
+
     pub(crate) fn with_source_rows(mut self, rows: Option<&SourceRows>) -> Self {
         self.source_rows = rows
             .filter(|rows| self.shape.as_ref() == [rows.len()])

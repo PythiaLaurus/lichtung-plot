@@ -121,6 +121,9 @@ impl Codec for Kernel {
 }
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
+choice!(crate::plots::StackAlignment {Exact=>"exact",Interpolate=>"interpolate",UnionSupport=>"union_support"});
+choice!(crate::plots::StackBaseline {Zero=>"zero",Sym=>"sym",Wiggle=>"wiggle",WeightedWiggle=>"weighted_wiggle"});
+choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 impl Encode for ConnectionTemplate {
     fn encode(&self) -> Value {
@@ -688,6 +691,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
+    grammar::optional::<crate::plots::StackAlignment>("alignment"),
+    grammar::optional::<crate::plots::StackNorm>("normalization"),
+    grammar::optional::<crate::plots::StackBaseline>("stack_baseline"),
     grammar::optional::<LinePathStyle>("line_path_style"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::Positions>("position"),
@@ -866,18 +872,50 @@ impl Blueprint {
             .transpose()?
             .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
         let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
+        let stack = crate::plots::stackplot::StackOptions {
+            alignment: field(
+                fields,
+                "alignment",
+                Some(crate::plots::StackAlignment::default()),
+            )?,
+            baseline: field(
+                fields,
+                "stack_baseline",
+                Some(crate::plots::StackBaseline::default()),
+            )?,
+            normalization: field(
+                fields,
+                "normalization",
+                Some(crate::plots::StackNorm::default()),
+            )?,
+        };
+        let share_axis = (kind == PlotKind::Stackplot
+            && stack.normalization != crate::plots::StackNorm::None)
+            .then(|| axis_order.pair([0, 1])[1]);
         let axes = fields
             .get("axes")
             .map(read_axes)
             .transpose()?
             .unwrap_or_default();
+        // A percentage belongs only to the derived axis. The recipe binding
+        // retains the input declaration and checks the observed quantity.
+        let mut input_axes = axis_order.pair(axes.each_ref());
+        let mut contribution;
+        if share_axis.is_some() {
+            contribution = input_axes[1].clone();
+            if let Some(units) = &mut contribution.units {
+                units.target = None;
+                units.equivalency = None;
+            }
+            input_axes[1] = &contribution;
+        }
         let input = plot_input::read(
             root,
             kind,
             path,
             binding.as_deref(),
             requirements,
-            axis_order.pair(axes.each_ref()),
+            input_axes,
         )?;
         let panel_rows = admission::read_row_slots(fields, kind, path)?;
         let annotation_type =
@@ -1148,6 +1186,7 @@ impl Blueprint {
                 kind,
                 axis_order,
                 fills: position.fills(),
+                share_axis,
                 density_cumulative: density_domain.cumulative,
             },
         )?;
@@ -1281,6 +1320,7 @@ impl Blueprint {
                 description.facet_shrink = facet_shrink;
                 description.raw_overlay = raw_overlay;
                 description.regression_band = regression_band;
+                description.stack = stack;
                 description.line_path_style = line_path_style;
                 description.line_connection = connection.map(Box::new);
                 description.interaction_connectors = interaction_connectors;
@@ -2561,6 +2601,24 @@ impl PlotDescription {
             "density_cumulative",
             &domain.cumulative,
             &false,
+        );
+        authored(
+            &mut fields,
+            "alignment",
+            &self.stack.alignment,
+            &crate::plots::StackAlignment::default(),
+        );
+        authored(
+            &mut fields,
+            "normalization",
+            &self.stack.normalization,
+            &crate::plots::StackNorm::default(),
+        );
+        authored(
+            &mut fields,
+            "stack_baseline",
+            &self.stack.baseline,
+            &crate::plots::StackBaseline::default(),
         );
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
         authored(

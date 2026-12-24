@@ -364,6 +364,13 @@ pub(crate) fn mark_preference(
             )?;
             (marks.primary_mark_count(), line)
         }
+        PlotKind::Stackplot => (
+            standard!("Stackplot", F::Stackplot(marks) => marks)
+                .result
+                .spans()
+                .len() as u128,
+            0.,
+        ),
         PlotKind::Qq => {
             let marks = standard!("Qq", F::Qq(marks) => marks);
             (

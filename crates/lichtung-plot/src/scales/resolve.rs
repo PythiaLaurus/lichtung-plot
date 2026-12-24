@@ -361,6 +361,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Interaction
         | PlotKind::Ecdf => ScaleChannel::LineColor,
         PlotKind::Bar
+        | PlotKind::Stackplot
         | PlotKind::StackedBar
         | PlotKind::HorizontalBar
         | PlotKind::StackedHorizontalBar

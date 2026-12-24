@@ -29,6 +29,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
         "category": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",
     },
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
+    "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
     "line_path": {
         "x": "axis", "y": "axis", "group": "category", "hue": "category",
     },
@@ -200,6 +201,10 @@ def prepare(
         key for key in roles if key in ("x", "y", "value")
         or signature.parameters[key].default is inspect.Parameter.empty
     }
+    if name == "stackplot":
+        # The long-form series column is required even though the shared
+        # constructor signature also accepts a thickness matrix.
+        implicit.add("series")
     if name == "heatmap":
         implicit.add("fill")
     if "samples" in roles and not options.keys() & {"samples", "estimate"}:

@@ -43,6 +43,12 @@ pub use qq::ProbabilityPlotResult;
 pub(crate) mod regression;
 pub(crate) mod scatter;
 pub(crate) mod shared_x;
+pub(crate) mod stack;
+pub(crate) mod stackplot;
+pub use stack::StackNorm;
+pub use stackplot::{
+    StackAlignment, StackBaseline, StackNode, StackObservation, StackSpan, StackplotResult,
+};
 pub(crate) mod table;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,

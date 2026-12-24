@@ -104,6 +104,7 @@ from ._native import (
     HistogramResult,
     DensityResult,
     EcdfResult,
+    StackplotResult,
     ProbabilityPlotResult,
     FitResult,
     StatResult,
@@ -3646,6 +3647,38 @@ class Ecdf(
         return self._owner.get_ecdf_stat()
 
 
+class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _CategoricalScale, Plot):
+    """Stack supplied contributions without extrapolating independent series."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> StackplotResult:
+        """Return supported intervals, one-sided values and their source observations."""
+        return cast(StackplotResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def alignment(self, value: Literal["exact", "interpolate", "union_support"]) -> Stackplot:
+        self._owner.stack_alignment(value)
+        return self
+
+    def get_alignment(self) -> Literal["exact", "interpolate", "union_support"]:
+        return self._owner.get_stack_alignment()
+
+    def normalization(self, value: Literal["none", "total", "sign"]) -> Stackplot:
+        self._owner.stack_normalization(value)
+        return self
+
+    def get_normalization(self) -> Literal["none", "total", "sign"]:
+        return self._owner.get_stack_normalization()
+
+    def baseline(self, value: Literal["zero", "sym", "wiggle", "weighted_wiggle"]) -> Stackplot:
+        self._owner.stack_baseline(value)
+        return self
+
+    def get_baseline(self) -> Literal["zero", "sym", "wiggle", "weighted_wiggle"]:
+        return self._owner.get_stack_baseline()
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -4982,6 +5015,47 @@ def ecdf(
         plot.complementary(complementary)
     plot.stat(stat).normalization(normalization)
     return plot
+
+
+@overload
+def stackplot(
+    data: _DataSource | None = None, *, x: _NumericInput, value: _NumericColumnInput, series: _CategoryInput,
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot: ...
+
+
+@overload
+def stackplot(
+    *, series: Iterable[tuple[RawKey, _NumericInput, _NumericColumnInput] | tuple[RawKey, _DataSource, _NumericInput, _NumericColumnInput]],
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot: ...
+
+
+@overload
+def stackplot(
+    data: _DataSource | None = None, *, x: _NumericInput, series_keys: Iterable[RawKey], thickness: _NumericRectangle,
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot: ...
+
+
+def stackplot(
+    data: _DataSource | None = None, *, x: _NumericInput | None = None, value: _NumericColumnInput | None = None,
+    series: object = None, series_keys: Iterable[RawKey] | None = None, thickness: _NumericRectangle | None = None,
+    alignment: Literal["exact", "interpolate", "union_support"] = "exact",
+    normalization: Literal["none", "total", "sign"] = "none",
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+) -> Stackplot:
+    """Stack a long table, independent series, or a [series, x] thickness matrix."""
+    owner = _native._PlotOwner.stackplot(
+        data, x=x, value=value, series=series, series_keys=series_keys, thickness=thickness,
+    )
+    return Stackplot._from_owner(owner).alignment(alignment).normalization(normalization).baseline(baseline)
 
 
 def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:

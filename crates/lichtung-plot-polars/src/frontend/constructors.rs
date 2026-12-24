@@ -72,6 +72,7 @@ records!(Density, curve, curve_from_data, curve_input,
     Plot::density_curve(x, density));
 records!(Ecdf, new, from_data, samples_input,
     (samples: NumericInput => bind_numeric), (), Plot::ecdf(samples));
+records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq, new, from_data, samples_input,
     (value: NumericInput => bind_numeric), (), Plot::qq(value));
 records!(PointInterval, new, from_data, estimates_input,
@@ -731,5 +732,70 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         }
         let adapter = Self::bound(Plot::matrix(values), source, Some(rows), reference);
         Ok(Self::finish_matrix(adapter, keys, aliases))
+    }
+}
+
+impl PlotAdapter<'_, kind::Stackplot, kind::Stackplot> {
+    /// Bind independent quantitative vectors in declared series order.
+    pub fn series<K: Into<RawKey>, X: AxisInput, V: NumericInput>(
+        series: impl IntoIterator<Item = (K, X, V)>,
+    ) -> BindingResult<Self> {
+        let parts = series
+            .into_iter()
+            .map(|(key, x, v)| {
+                Ok((
+                    key.into(),
+                    x.bind_axis(None, "x")?,
+                    v.bind_numeric(None, "value")?,
+                ))
+            })
+            .collect::<BindingResult<Vec<_>>>()?;
+        Self::stack_parts(parts)
+    }
+    /// Resolve each x/value pair against its own source and retain the original fields.
+    pub fn series_from_data<'source, K: Into<RawKey>, X: AxisInput, V: NumericInput>(
+        series: impl IntoIterator<Item = (K, &'source DataFrame, X, V)>,
+    ) -> BindingResult<Self> {
+        let mut parts = Vec::new();
+        for (key, data, x, v) in series {
+            let capture = Capture::new(Some(data));
+            let x = capture.bind(x, 1, |input, source| input.bind_axis(source, "x"))?;
+            let v = capture.bind(v, 1, |input, source| input.bind_numeric(source, "value"))?;
+            parts.push((key.into(), x, v));
+        }
+        Self::stack_parts(parts)
+    }
+    fn stack_parts(parts: Vec<(RawKey, AxisValues, NumericValues)>) -> BindingResult<Self> {
+        let n = parts.iter().map(|(_, x, _)| x.len()).sum();
+        Ok(Self::bound(
+            Plot::stackplot_series(parts)?,
+            None,
+            Some(n),
+            None,
+        ))
+    }
+    /// Bind one thickness row per series and one column per shared abscissa.
+    pub fn matrix<K: Into<RawKey>, T: NumericInput>(
+        x: impl AxisInput,
+        keys: impl IntoIterator<Item = K>,
+        thickness: impl IntoIterator<Item = T>,
+    ) -> BindingResult<Self> {
+        let rows = thickness
+            .into_iter()
+            .map(|row| row.bind_numeric(None, "thickness"))
+            .collect::<BindingResult<Vec<_>>>()?;
+        let n = rows.first().map_or(0, NumericValues::len);
+        for row in &rows {
+            length("thickness", row.name(), n, row.len())?;
+        }
+        let values = NumericValues::nullable(
+            "thickness",
+            (0..n).flat_map(|j| rows.iter().map(move |row| row.get(j).flatten())),
+        )
+        .with_source(DataSourceInfo::direct(vec![n, rows.len()]))?
+        .with_column_units(rows.iter().map(|row| row.get_unit().cloned()).collect())?;
+        let size = values.len();
+        let plot = Plot::captured_stackplot_matrix(x.bind_axis(None, "x")?, keys, values, true)?;
+        Ok(Self::bound(plot, None, Some(size), None))
     }
 }

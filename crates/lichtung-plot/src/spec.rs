@@ -1170,6 +1170,7 @@ define_plot_kinds! {
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
+    Stackplot => "Stacked areas on ordered quantitative support.",
     LinePath => "Numeric paths in source-row order with optional group keys.",
     Interaction => "Precomputed interaction profiles with explicit bounds and optional closed trace styles.",
     Coefficient => "Named model coefficients with optional drawable bounds.",
@@ -1204,6 +1205,7 @@ impl PlotKind {
             Self::PointInterval => "point_interval",
             Self::Line => "line",
             Self::Trajectory => "trajectory",
+            Self::Stackplot => "stackplot",
             Self::LinePath => "line_path",
             Self::Interaction => "interaction",
             Self::Coefficient => "coefficient",
@@ -1232,6 +1234,7 @@ impl PlotKind {
             self,
             Self::Bar
                 | Self::HorizontalBar
+                | Self::Stackplot
                 | Self::StackedBar
                 | Self::StackedHorizontalBar
                 | Self::Boxplot
@@ -1253,6 +1256,7 @@ impl PlotKind {
             | Self::StackedBar
             | Self::Line
             | Self::Trajectory
+            | Self::Stackplot
             | Self::LinePath
             | Self::Interaction
             | Self::Boxplot

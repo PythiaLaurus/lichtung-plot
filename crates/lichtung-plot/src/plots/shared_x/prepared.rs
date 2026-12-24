@@ -586,6 +586,10 @@ pub(crate) fn prepare_plot_registration(
             &panel.parent_orders,
             None,
         )?)),
+        PlotKind::Stackplot => prepare_stack(
+            panel,
+            crate::plots::stackplot::PreparedStack::new(source, data)?,
+        ),
         PlotKind::Qq => Ok(PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(
             source, data,
         )?)),
@@ -738,6 +742,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Marginal
             | PlotKind::Density
             | PlotKind::Ecdf
+            | PlotKind::Stackplot
             | PlotKind::Qq
             | PlotKind::Regression
             | PlotKind::Dumbbell
@@ -1177,6 +1182,10 @@ pub(crate) fn prepare_registered(
                     &panel.parent_orders,
                     ecdf.as_ref(),
                 )?),
+                PlotKind::Stackplot => prepare_stack(
+                    panel,
+                    crate::plots::stackplot::PreparedStack::new(source, data)?,
+                )?,
                 PlotKind::Qq => {
                     PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(source, data)?)
                 }
@@ -1691,8 +1700,7 @@ fn prepare(
         PlotKind::Density => marks!(family, PreparedFamily::Density(marks) => marks, "Density axes require prepared semantics").ranges(windows)?,
         PlotKind::Ecdf => marks!(family, PreparedFamily::Ecdf(marks) => marks, "Ecdf axes require prepared semantics").ranges(windows)?,
         PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
-            marks!(family, PreparedFamily::Line { marks, .. } => marks, "line axis inputs require prepared semantics");
+        PlotKind::Stackplot | PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
             let axes = prepared_axes.as_mut().expect("prepared line axes");
             categories[0] = axes.sources_mut()[0]
                 .categories
@@ -1975,7 +1983,11 @@ fn prepare(
     if !chart.added_layers_spec().is_empty() {
         let already_extended_numeric = matches!(
             chart.kind(),
-            PlotKind::Scatter | PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+            PlotKind::Stackplot
+                | PlotKind::Scatter
+                | PlotKind::Line
+                | PlotKind::Trajectory
+                | PlotKind::LinePath
         );
         for side in 0..2 {
             if provenance[side] != crate::layout::RangeProvenance::Automatic {
@@ -2412,4 +2424,21 @@ fn collect_added_layer_categories(
         }
     }
     Ok(())
+}
+
+fn prepare_stack(
+    panel: &mut PlotRegistrationBuild<'_>,
+    marks: crate::plots::stackplot::PreparedStack,
+) -> crate::Result<PreparedFamily> {
+    panel
+        .categorical
+        .as_mut()
+        .expect("prepared stack colors")
+        .set_local_keys(marks.levels.clone())?;
+    panel.axes = Some(prepare_pair_axes(
+        panel,
+        marks.ranges.map(Some),
+        [None, None],
+    )?);
+    Ok(PreparedFamily::Stackplot(marks))
 }

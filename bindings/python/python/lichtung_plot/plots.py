@@ -19,6 +19,10 @@ from ._native import (
     HistogramResult,
     DensityResult,
     EcdfResult,
+    StackplotResult,
+    StackObservation,
+    StackNode,
+    StackSpan,
     ProbabilityPlotResult,
     HistogramGeometry,
     HistogramKde,
@@ -44,6 +48,7 @@ from ._owners import (
     HorizontalBar,
     Interaction,
     Line,
+    Stackplot,
     LinePath,
     Marginal,
     Matrix,
@@ -96,6 +101,7 @@ class PlotKind(_Enum):
     POINT_INTERVAL = "point_interval"
     LINE = "line"
     TRAJECTORY = "trajectory"
+    STACKPLOT = "stackplot"
     LINE_PATH = "line_path"
     INTERACTION = "interaction"
     COEFFICIENT = "coefficient"
@@ -149,6 +155,11 @@ __all__ = [
     "HistogramResult",
     "DensityResult",
     "EcdfResult",
+    "StackplotResult",
+    "StackObservation",
+    "StackNode",
+    "StackSpan",
+    "Stackplot",
     "ProbabilityPlotResult",
     "HistogramGeometry",
     "HistogramKde",

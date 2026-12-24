@@ -132,7 +132,8 @@ impl<K: kind::Marker> BindingMetadata<K> {
 /// DataFrame borrow. Conversion to native [`Plot`] releases that lookup context.
 /// Use [`Self::into_parts`] to retain source-free binding metadata as well.
 #[derive(Clone)]
-pub struct PlotAdapter<'source, K: kind::Marker> {
+pub struct PlotAdapter<'source, K: kind::Marker, M = <K as kind::Marker>::SeriesMode> {
+    series_mode: PhantomData<fn() -> M>,
     plot: Plot<K>,
     pub(crate) source: Option<&'source DataFrame>,
     bindings: BindingMetadata<K>,
@@ -160,6 +161,7 @@ families!(
     Histogram,
     Density,
     Ecdf,
+    Stackplot,
     Qq,
     PointInterval,
     Line,
@@ -198,6 +200,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         Self {
             plot,
             source,
+            series_mode: PhantomData,
             bindings: BindingMetadata {
                 len,
                 source_ref,
@@ -219,11 +222,13 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
             plot,
             source,
             bindings,
+            ..
         } = self;
         let plot = map(plot).map_err(AdapterError::from)?;
         Ok(PlotAdapter {
             plot,
             source,
+            series_mode: PhantomData,
             bindings: BindingMetadata {
                 len: bindings.len,
                 source_ref: bindings.source_ref,
@@ -404,6 +409,7 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
         Self {
             plot,
             source: None,
+            series_mode: PhantomData,
             bindings: metadata,
         }
     }
@@ -423,6 +429,7 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
         PlotAdapter {
             plot,
             source: Some(source),
+            series_mode: PhantomData,
             bindings: metadata,
         }
     }
@@ -447,12 +454,11 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot = K::bind_group(self.plot, values)?;
         Ok(self)
     }
+}
 
+impl<K: kind::Series> PlotAdapter<'_, K, ()> {
     /// Bind the series role from a column or categorical vector.
-    pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
-    where
-        K: kind::Series,
-    {
+    pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let values = self.category_rows(values, "series")?;
         self.plot = self.plot.series(values);
         Ok(self)

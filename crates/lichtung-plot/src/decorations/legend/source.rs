@@ -41,6 +41,7 @@ pub(crate) enum FillRole {
     BarBody,
     BoxBody,
     ViolinBody,
+    StackArea,
     LineBand,
     RegressionBand,
     HistogramBin,
@@ -803,7 +804,8 @@ fn bind_alpha(
                     AlphaUnitKind::Aggregate
                 }
                 FillRole::HistogramBin => AlphaUnitKind::Bin,
-                FillRole::LineBand
+                FillRole::StackArea
+                | FillRole::LineBand
                 | FillRole::DensityArea
                 | FillRole::MarginalDensity
                 | FillRole::MatrixDensity => AlphaUnitKind::Series,

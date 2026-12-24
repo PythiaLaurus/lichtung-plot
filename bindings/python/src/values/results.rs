@@ -322,6 +322,13 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
             },
         )?
         .into_any()),
+        ScientificResult::Stackplot(native) => Ok(Py::new(
+            py,
+            PyStackplotResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
         ScientificResult::ProbabilityPlot(native) => Ok(Py::new(
             py,
             PyProbabilityPlotResult {
@@ -1209,6 +1216,10 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyHistogramResult>()?;
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
+    module.add_class::<PyStackplotResult>()?;
+    module.add_class::<PyStackObservation>()?;
+    module.add_class::<PyStackNode>()?;
+    module.add_class::<PyStackSpan>()?;
     module.add_class::<PyProbabilityPlotResult>()?;
     module.add_class::<PyFit>()?;
     module.add_class::<PyFitResult>()?;
@@ -1218,4 +1229,195 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyFitParameters>()?;
     module.add_class::<PyFitCoefficients>()?;
     module.add_class::<PyFitDiagnostics>()
+}
+
+record!(
+    PyStackplotResult,
+    "StackplotResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackplotResult
+);
+#[pymethods]
+impl PyStackplotResult {
+    #[getter]
+    fn observations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .observations()
+                .iter()
+                .cloned()
+                .map(|native| PyStackObservation { native }),
+        )
+    }
+
+    #[getter]
+    fn spans<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .spans()
+                .iter()
+                .cloned()
+                .map(|native| PyStackSpan { native }),
+        )
+    }
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+record!(
+    PyStackObservation,
+    "StackObservation",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackObservation
+);
+#[pymethods]
+impl PyStackObservation {
+    #[getter]
+    fn group(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .group
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_object(py, &self.native.series)
+    }
+
+    #[getter]
+    fn x(&self) -> f64 {
+        self.native.x
+    }
+
+    #[getter]
+    fn temporal(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .temporal
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+
+    #[getter]
+    fn value(&self) -> Option<f64> {
+        self.native.value
+    }
+
+    #[getter]
+    fn slot(&self) -> usize {
+        self.native.slot
+    }
+
+    #[getter]
+    fn id(&self) -> Option<usize> {
+        self.native.id
+    }
+}
+
+record!(
+    PyStackNode,
+    "StackNode",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackNode
+);
+#[pymethods]
+impl PyStackNode {
+    #[getter]
+    fn x(&self) -> f64 {
+        self.native.x
+    }
+
+    #[getter]
+    fn value(&self) -> f64 {
+        self.native.value
+    }
+
+    #[getter]
+    fn thickness(&self) -> f64 {
+        self.native.thickness
+    }
+
+    #[getter]
+    fn baseline(&self) -> f64 {
+        self.native.baseline
+    }
+
+    #[getter]
+    fn start(&self) -> f64 {
+        self.native.start
+    }
+
+    #[getter]
+    fn end(&self) -> f64 {
+        self.native.end
+    }
+
+    #[getter]
+    fn fraction(&self) -> f64 {
+        self.native.fraction
+    }
+
+    #[getter]
+    fn observation(&self) -> Option<usize> {
+        self.native.observation
+    }
+
+    #[getter]
+    fn crossing(&self) -> bool {
+        self.native.crossing
+    }
+}
+
+record!(
+    PyStackSpan,
+    "StackSpan",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StackSpan
+);
+#[pymethods]
+impl PyStackSpan {
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_object(py, &self.native.series)
+    }
+
+    #[getter]
+    fn members(&self) -> (usize, usize) {
+        self.native.members.into()
+    }
+
+    #[getter]
+    fn left(&self) -> PyStackNode {
+        PyStackNode {
+            native: self.native.left.clone(),
+        }
+    }
+
+    #[getter]
+    fn right(&self) -> PyStackNode {
+        PyStackNode {
+            native: self.native.right.clone(),
+        }
+    }
 }

@@ -198,3 +198,20 @@ pub(super) fn size_request(
     }
     Ok(Some(fields.unbind()))
 }
+
+choice!(stack_alignment, core::plots::StackAlignment, {
+    "exact" => core::plots::StackAlignment::Exact,
+    "interpolate" => core::plots::StackAlignment::Interpolate,
+    "union_support" => core::plots::StackAlignment::UnionSupport,
+});
+choice!(stack_baseline, core::plots::StackBaseline, {
+    "zero" => core::plots::StackBaseline::Zero,
+    "sym" => core::plots::StackBaseline::Sym,
+    "wiggle" => core::plots::StackBaseline::Wiggle,
+    "weighted_wiggle" => core::plots::StackBaseline::WeightedWiggle,
+});
+choice!(stack_normalization, core::plots::StackNorm, {
+    "none" => core::plots::StackNorm::None,
+    "total" => core::plots::StackNorm::Total,
+    "sign" => core::plots::StackNorm::Sign,
+});

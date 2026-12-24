@@ -195,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Histogram, Density, Ecdf, Qq, PointInterval, Line, Trajectory, LinePath,
+            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -360,7 +360,7 @@ macro_rules! prepare_capability {
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
@@ -375,7 +375,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
             Line, Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -1510,6 +1510,11 @@ owner_api! {
             samples: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
             group: Option<&Bound<'_, PyAny>>,
         ) => Ecdf, EcdfArgs { samples, hue, group };
+        #[pyo3(signature = (data=None, *, x, value, series, series_keys, thickness))]
+        fn stackplot(
+            x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,
+            series_keys: &Bound<'_, PyAny>, thickness: &Bound<'_, PyAny>,
+        ) => Stackplot, StackplotArgs { x, value, series, series_keys, thickness };
         #[pyo3(signature = (data=None, *, value))]
         fn qq(value: &Bound<'_, PyAny>) => Qq, QqArgs { value };
         #[pyo3(signature = (data=None, *, category, estimate, lower, upper))]
@@ -5057,6 +5062,64 @@ owner_api! {
         })
     }
 
+    fn stack_alignment(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let mode = policy::stack_alignment(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Stackplot, native, plot => plot.alignment(mode))
+        })
+    }
+
+    fn get_stack_alignment(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stackplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Stackplot"));
+        };
+        Ok(match config.native.get_alignment() {
+            core::plots::StackAlignment::Exact => "exact",
+            core::plots::StackAlignment::Interpolate => "interpolate",
+            core::plots::StackAlignment::UnionSupport => "union_support",
+        })
+    }
+
+    fn stack_baseline(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let mode = policy::stack_baseline(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Stackplot, native, plot => plot.baseline(mode))
+        })
+    }
+
+    fn get_stack_baseline(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stackplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Stackplot"));
+        };
+        Ok(match config.native.get_baseline() {
+            core::plots::StackBaseline::Zero => "zero",
+            core::plots::StackBaseline::Sym => "sym",
+            core::plots::StackBaseline::Wiggle => "wiggle",
+            core::plots::StackBaseline::WeightedWiggle => "weighted_wiggle",
+        })
+    }
+
+    fn stack_normalization(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        let mode = policy::stack_normalization(value)?;
+        Self::update(slf, |native| {
+            map_capability!(Stackplot, native, plot => plot.normalization(mode))
+        })
+    }
+
+    fn get_stack_normalization(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stackplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Stackplot"));
+        };
+        Ok(match config.native.get_normalization() {
+            core::plots::StackNorm::None => "none",
+            core::plots::StackNorm::Total => "total",
+            core::plots::StackNorm::Sign => "sign",
+        })
+    }
+
     fn style(slf: &Bound<'_, Self>, style: &str) -> PyResult<()> {
         let style = policy::line_path_style(style)?;
         Self::update(slf, |native| {
@@ -6972,6 +7035,7 @@ owner_api! {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Ecdf),
+                NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
                 NativePlot::Qq(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::ProbabilityPlot),
                 NativePlot::Regression(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Fit),
                 NativePlot::Bar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),

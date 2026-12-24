@@ -52,12 +52,12 @@ pub(crate) use families::{
     bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
     dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
     interaction, line_path, marginal, point_interval, qq, regression, stacked_bar,
-    stacked_horizontal_bar, trajectory, waterfall, BarArgs, BarHeightsArgs, BarMatrixArgs,
-    BarSpansArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, DensityArgs, DensityCurveArgs,
-    DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs,
-    InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs,
-    RaincloudArgs, RegressionArgs, StackedBarArgs, StackedHorizontalBarArgs, TrajectoryArgs,
-    ViolinArgs, WaterfallArgs,
+    stacked_horizontal_bar, stackplot, trajectory, waterfall, BarArgs, BarHeightsArgs,
+    BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, DensityArgs,
+    DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs,
+    HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
+    PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, StackedBarArgs,
+    StackedHorizontalBarArgs, StackplotArgs, TrajectoryArgs, ViolinArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{composite_precomputed_kde, histogram, owned_raincloud, raincloud};
 pub(crate) use layers::{

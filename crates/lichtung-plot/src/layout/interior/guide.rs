@@ -181,7 +181,7 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
-            F::Line { .. } | F::Matrix(_) => {
+            F::Stackplot(_) | F::Line { .. } | F::Matrix(_) => {
                 for value in registered
                     .categorical
                     .as_ref()
@@ -280,6 +280,18 @@ pub(crate) fn guide_sources(
 ) -> Result<Vec<GuideSourceKey>, Error> {
     let kind = chart.kind();
     match kind {
+        PlotKind::Stackplot => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Stackplot(m) => Some(m),
+                _ => None,
+            })?;
+            marks.guides(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+            )
+        }
         PlotKind::Scatter => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Scatter(marks) => Some(marks),
@@ -1078,7 +1090,7 @@ pub(crate) fn alpha_sources(
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
         PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
-        PlotKind::Drawing | PlotKind::Table => {}
+        PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
         PlotKind::Marginal => match family {
             F::Marginal(marks) => Some(marks),
             _ => None,

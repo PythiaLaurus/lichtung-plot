@@ -968,6 +968,8 @@ pub enum ScientificResult {
     Density(crate::plots::DensityResult),
     /// Actual empirical cumulative distribution.
     Ecdf(crate::plots::EcdfResult),
+    /// Aligned stack contributions and boundaries.
+    Stackplot(crate::plots::StackplotResult),
     /// Actual probability-plot quantile pairs.
     ProbabilityPlot(crate::plots::ProbabilityPlotResult),
     /// Actual fitted model parameters, predictions and observation diagnostics.
