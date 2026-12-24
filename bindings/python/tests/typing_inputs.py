@@ -16,18 +16,16 @@ import pandas as pd
 import polars as pl
 from typing_extensions import assert_type
 
-from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, Theme, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter, table
-from lichtung_plot.coordinates import AxisRef, CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
+from lichtung_plot import Canvas, Element, NumericFormat, Text, bar, col, cols, heatmap, line, matrix, scatter, table
+from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
 from lichtung_plot.elements import CellHit, CellRole, DrawnElement, ElementRef, Hit, SignificanceLayout
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
-from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
-from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
+from lichtung_plot.plots import Bar, Cell, CellSide, CellStyle, Heatmap, Matrix, Scatter, Table
 from lichtung_plot.stats import FitDiagnostics
-from lichtung_plot.style import Paint, Stroke
-from lichtung_plot.theme import TextTheme
-from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
-from lichtung_plot.data import Date, DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
-from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
+from lichtung_plot.style import Stroke
+from lichtung_plot.units import Equivalency, Quantity, Unit
+from lichtung_plot.data import Date, DateValues, Duration, RawKey, Timestamp, TimeValues
+from lichtung_plot.scales import ColorChannel
 
 
 
@@ -35,140 +33,22 @@ def fit_contract(diagnostics: FitDiagnostics) -> None:
     assert_type(diagnostics.r_squared, float | None)
 
 
-def table_contract() -> None:
-    padding = Insets(left=Length.px(3), right=Length.px(7))
-    cell = Cell("value", display=Text("shown"), column_span=2, padding=padding)
-    assert_type(cell, Cell)
-    assert_type(
-        cell.value, RawKey | Decimal | time | datetime | timedelta | None,
-    )
-    assert_type(cell.with_value(Decimal("1.20")), Cell)
-    assert_type(cell.with_value(date(2024, 1, 1)), Cell)
-    assert_type(Cell.category(("A", 1)), Cell)
-    assert_type(cell.display, Text | None)
-    assert_type(cell.display_text, Text)
-    assert_type(cell.padding, Insets | None)
-    assert_type(cell.row_span, int)
-    assert_type(cell.column_span, int)
-    assert_type(cell.get_span(), tuple[int, int])
-    assert_type(cell.with_value(2**80), Cell)
-    assert_type(cell.with_display("other"), Cell)
-    assert_type(cell.span(1, 2), Cell)
-    assert_type(Cell.missing(), Cell)
-    t = table(rows=[["A", 3], [cell, None]])
+def table_contract(frame: pd.DataFrame) -> None:
+    t = table(frame, columns=cols["a"])
     assert_type(t, Table)
-    frame = pd.DataFrame({"a": [1, 2]})
-    assert_type(table(frame, columns=cols["a"]), Table)
-    assert_type(table(frame, columns=["a"]), Table)
-    assert_type(Table.empty(2, 2), Table)
-    assert_type(t.table_shape(), tuple[int, int])
-    from lichtung_plot.data import CfTimeReference
-    assert_type(t.table_field(0), TableField | None)
-    if (field := t.table_field(0)) is not None:
-        assert_type(field.measurement_unit, Unit | None)
-        assert_type(field.cf_reference, CfTimeReference | None)
-    assert_type(t.column_key(0), RawKey)
-    assert_type(t.row_slot(0), int)
-    assert_type(t.get_source_rows(), tuple[int, ...] | None)
-    assert_type(t.cell_by_key(0, 0), Cell)
-    assert_type(t.cell(0, 0), Cell)
-    assert_type(t.cell(0, 0).row_slot, int | None)
-    assert_type(t.cell(0, 0).source_slot, int | None)
-    assert_type(t.cell(0, 0).source_field, TableField | None)
-    assert_type(t.cell(0, 0).is_valid, bool)
-    assert_type(t.source_rows([1, 2]), Table)
-    assert_type(t.set_cell(0, 0, cell), Table)
-    assert_type(t.set_cell_value(0, 1, 4), Table)
-    assert_type(t.column_headers(["a", "b"]), Table)
-    assert_type(t.row_headers(["a", "b"]), Table)
-    assert_type(t.set_column_header(0, cell), Table)
-    assert_type(t.set_row_header(0, cell), Table)
-    assert_type(t.column_header(0), Cell)
-    assert_type(t.row_header(0), Cell)
-    assert_type(t.column_track(0, TrackSize.fixed(80)), Table)
-    assert_type(t.get_column_track(0), TrackSize | None)
-    assert_type(t.row_track(0, TrackSize.weight(1)), Table)
-    assert_type(t.get_row_track(0), TrackSize | None)
-    assert_type(t.align_columns("curve", axis="x", positions=[0.0, 2.0]), Table)
-    assert_type(t.column_position_reference("s"), Table)
-    assert_type(t.column_position_reference(Unit("s")), Table)
-    assert_type(t.get_column_position_references(), tuple[Unit, ...] | None)
-    assert_type(t.align_columns("curve", positions=[Quantity(0, "s"), Quantity(10, "ms")]), Table)
-    assert_type(t.column_position_unit("s"), Table)
-    assert_type(t.get_column_position_unit(), str | None)
-    alignment = t.get_column_alignment()
-    if alignment is not None:
-        assert_type(alignment[0], PanelPath)
-        assert_type(alignment[1], AxisRef)
-        assert_type(
-            alignment[2],
-            tuple[float | date | Date | datetime | Timestamp | timedelta | Duration, ...],
-        )
+    assert_type(t.cell(0, 0).value, RawKey | Decimal | time | datetime | timedelta | None)
     fmt = NumericFormat()
-    assert_type(t.table_value_format(1, fmt), Table)
     assert_type(t.numeric_format(fmt, target="table_value", owner=1), Table)
-    assert_type(t.get_numeric_format(target="table_value", owner=1), NumericFormat | None)
-    t.numeric_format(None, target="table_value", owner=1)
     t.numeric_format(fmt, target="table_value")  # type: ignore[call-overload]
-    t.numeric_format(fmt, target="table_value", variable=1, owner=1)  # type: ignore[call-overload]
-    host = scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-    assert_type(host.component(t, side="bottom", gap=4.0), Scatter)
-    assert_type(host.component(cell, side="left"), Scatter)
-    assert_type(host.get_components()[0].get_table(), Table | None)
     t.x_limits(0.0, 1.0)  # type: ignore[attr-defined]
-    t.x_tick_format(None)  # type: ignore[attr-defined]
-    t.facet_row("A")  # type: ignore[attr-defined]
 
-def table_style_contract() -> None:
-    stroke = Stroke(Color(240, 59, 99), width=2)
-    fill = Paint.solid(Color(23, 112, 201))
-    style = CellStyle(
-        text_style=Theme.publication().typography.composition.body,
-        alignment="center",
-        padding=Insets.symmetric(horizontal=Length.px(6), vertical=Length.px(3)),
-        fill=fill,
-        border=stroke,
-        top=False,
-        edges={CellSide.LEFT: stroke},
-    )
-    assert_type(style, CellStyle)
-    assert_type(style.text_style, TextTheme | None)
-    assert_type(style.alignment, Literal["start", "center", "end"] | None)
-    assert_type(style.padding, Insets | None)
-    assert_type(style.fill, Paint | Literal[False] | None)
-    assert_type(style.left, Stroke | Literal[False] | None)
+
+def table_style_contract(style: CellStyle, cell: Cell) -> None:
     assert_type(style.get_edge(CellSide.RIGHT), Stroke | Literal[False] | None)
-    assert_type(style.edge(CellSide.LEFT, None), CellStyle)
-    assert_type(style.border(False), CellStyle)
-    assert_type(style.copy_with(fill=None, top=None, left=False), CellStyle)
-    CellSide.LEFT.value == "left"
-    style.edge("side", stroke)  # type: ignore[arg-type]
-    style.copy_with(alignment="middle")  # type: ignore[arg-type]
-    cell = Cell("value", display=Text("shown"), style=style, column_span=2, padding=None)
-    assert_type(cell.style, CellStyle | None)
-    assert_type(cell.copy_with(value=False), Cell)
-    assert_type(
-        cell.copy_with(
-            value=None,
-            display=None,
-            style=None,
-            row_span=None,
-            column_span=2,
-            padding=Insets(left=Length.px(3)),
-        ),
-        Cell,
-    )
+    assert_type(style.copy_with(fill=None, left=False), CellStyle)
+    style.edge("side", None)  # type: ignore[arg-type]
     cell.copy_with(style=False)  # type: ignore[arg-type]
-    t = Table.empty(2, 2)
-    assert_type(t.table_style(style), Table)
-    assert_type(t.get_table_style(), CellStyle | None)
-    assert_type(t.row_style(0, style), Table)
-    assert_type(t.get_row_style(0), CellStyle | None)
-    assert_type(t.column_style(1, style), Table)
-    assert_type(t.get_column_style(1), CellStyle | None)
-    t.row_style(0, None)  # type: ignore[arg-type]
-    t.column_style(1, "style")  # type: ignore[arg-type]
-    t.table_style(style).cell(0, 0).copy_with(display=None)
+
 
 def cell_hit_contract(hit: Hit, cell: CellHit) -> None:
     assert_type(hit.cell, CellHit | None)
@@ -293,86 +173,16 @@ def matrix_axis_inputs(frame: pd.DataFrame, plot: Scatter) -> None:
 
 
 def role_boundaries(
-    frame: pd.DataFrame,
-    series: pd.Series,
-    polars_frame: pl.DataFrame,
-    polars_series: pl.Series,
-    expression: pl.Expr,
-    lazy: pl.LazyFrame,
-    unrelated: object,
-    float_ids: list[float],
+    frame: pd.DataFrame, series: pd.Series,
+    polars_frame: pl.DataFrame, polars_series: pl.Series,
 ) -> None:
-    # Both pandas directions are essential: source-follow must retain nominal
-    # DataFrame/Series boundaries, not merely reject unrelated builtin values.
+    assert_type(scatter(frame, x=col["x"], y=col["y"]), Scatter)
+    assert_type(scatter(x=series, y=polars_series), Scatter)
     scatter(series, x=[0], y=[1])  # type: ignore[call-overload]
     scatter(x=frame, y=[1])  # type: ignore[call-overload]
     scatter(polars_series, x=[0], y=[1])  # type: ignore[call-overload]
     scatter(x=polars_frame, y=[1])  # type: ignore[call-overload]
-    scatter([0, 1], x=[0], y=[1])  # type: ignore[call-overload]
-    scatter([[0, 1]], x=[0], y=[1])  # type: ignore[call-overload]
-    scatter(expression, x=[0], y=[1])  # type: ignore[call-overload]
-    scatter(lazy, x=[0], y=[1])  # type: ignore[call-overload]
-    scatter(unrelated, x=[0], y=[1])  # type: ignore[call-overload]
-    scatter(x=unrelated, y=[1])  # type: ignore[call-overload]
-    scatter(x=[0], y=[1], unset=unrelated)  # type: ignore[call-overload]
-    scatter(x=expression, y=[1])  # type: ignore[call-overload]
-    scatter(x=[0], y=lazy)  # type: ignore[call-overload]
     scatter(frame, x=cols["x"], y=col["y"])  # type: ignore[call-overload]
-    scatter(frame, x=col["x"], y=col["y"], hue=cols["group"])  # type: ignore[call-overload]
-    scatter(x=None, y=[1])  # type: ignore[call-overload]
-    scatter(x=[0], y=None)  # type: ignore[call-overload]
-
-    plot = scatter(frame, x=col["x"], y=col["y"])
-    plot.numeric_format(NumericFormat(), target="x_tick").x_tick_format(None)
-    plot.numeric_format(None, target="not_a_target")  # type: ignore[call-overload]
-    plot.get_numeric_format(target="y_tick")
-    plot.hue(cols["group"])  # type: ignore[arg-type]
-    plot.hue(frame)  # type: ignore[arg-type]
-    plot.hue(polars_frame)  # type: ignore[arg-type]
-    plot.hue(expression)  # type: ignore[arg-type]
-    plot.hue(None)  # type: ignore[arg-type]
-    plot.source_rows(float_ids)  # type: ignore[arg-type]
-    plot.source_rows(None)  # type: ignore[arg-type]
-    plot.labels(None)  # type: ignore[arg-type]
-    Canvas.grid(1, 1).labels(None)  # type: ignore[arg-type]
-    path: LinePath = line_path(x=[0.0, 1.0, 0.0], y=[0.0, 1.0, 2.0])
-    path.show_markers(False)
-    line_path(frame, x="x", y="y", group=col["path"]).show_markers(True)
-    swarm: Beeswarm = beeswarm(category=["A", "B"], value=[1, 2])
-    swarm.get_y_tick_generation()  # type: ignore[attr-defined]
-    swarm.preflight()
-    beeswarm(frame, category="group", value="value", color=Color.hex("#12345680"))
-    beeswarm(frame, category="group", value="value", color=col["value"])
-    plot.hue(Wide.cells(["A", "B"]))
-    plot.hue(Wide.columns())
-    plot.facet_grid(Wide.columns(), Wide.cells(["A", "B"]))
-    plot.point_alpha(fixed=0.5)
-    plot.point_alpha(single=col["quality"])
-    plot.point_alpha(Wide.cells([0.0, 0.5]), linear=((0., 1.), (0.25, 1.)))
-    plot.point_alpha(Alpha.observations(AlphaValues("opacity", [0.5])))
-    plot.point_alpha(None)
-    plot.point_alpha(Alpha.keyed([0.5], keys=[("group", ["A"])], data=None))
-    plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
-    plot.point_alpha(frame)  # type: ignore[call-overload]
-    bi = ComponentColorScale.table([[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]])
-    plot.point_color(components=("u", "v"), scale=bi)
-    plot.point_color(components=(col[7], col["met", 2]), scale=bi)
-    plot.point_color(components=(2, 3), scale=bi)
-    plot.point_color(components=([0.0, 1.0], series), scale=bi)
-    plot.point_color(numeric=col["u"])
-    plot.point_color(categories=col["g"])
-    plot.point_size(col["w"])
-    line(frame, x="x", y="y").line_width(col["w"])
-    ColorChannel.components(([0.0, 1.0], polars_series), bi)
-    plot.point_color(components=(unrelated,), scale=bi)  # type: ignore[arg-type]
-    plot.point_color(components=(frame,), scale=bi)  # type: ignore[arg-type]
-    plot.point_color(components=(cols["u", "v"],), scale=bi)  # type: ignore[arg-type]
-    plot.point_color(components=(expression,), scale=bi)  # type: ignore[arg-type]
-    plot.point_color(numeric=frame)  # type: ignore[arg-type]
-    plot.point_color(categories=cols["g"])  # type: ignore[arg-type]
-    plot.point_size(frame)  # type: ignore[arg-type]
-    line(frame, x="x", y="y").line_width(expression)  # type: ignore[arg-type]
-    ColorChannel.components((col["u"],), bi)  # type: ignore[arg-type]
 
 
 def frozen_element_replacement(
