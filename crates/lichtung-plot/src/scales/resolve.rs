@@ -359,6 +359,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Step
         | PlotKind::Trajectory
         | PlotKind::LinePath
+        | PlotKind::Stem
         | PlotKind::Interaction
         | PlotKind::Ecdf => ScaleChannel::LineColor,
         PlotKind::Bar

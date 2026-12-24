@@ -243,6 +243,15 @@ pub(crate) fn active_primary_children_in(
             out.push((R::Endpoint, Some(S::Left), 0));
             out.push((R::Endpoint, Some(S::Right), 0));
         }
+        PlotKind::Stem => {
+            out.push((R::Stem, None, 0));
+            if p.stem_head != crate::plots::StemHead::None {
+                out.push((R::StemHead, None, 0));
+            }
+            if p.zero_line {
+                out.push((R::ReferenceLine, None, 0));
+            }
+        }
         PlotKind::Heatmap => {
             out.push((R::Cell, None, 0));
             if p.heatmap_annotations {
@@ -415,7 +424,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
     use ElementEditField as F;
     use ElementRole as R;
     let mut fields = match role {
-        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint => vec![
+        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint | R::StemHead => vec![
             F::PointColor,
             F::PointSize,
             F::PointShape,
@@ -493,7 +502,8 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Median
         | R::ErrorBar
         | R::ErrorCap
-        | R::Connector => vec![
+        | R::Connector
+        | R::Stem => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -741,6 +751,7 @@ pub(crate) fn editable_fields_for_primary_role(
             | ElementRole::StripPoint
             | ElementRole::Outlier
             | ElementRole::Endpoint
+            | ElementRole::StemHead
     ) {
         fields.retain(|f| *f != F::PlacementAnchor);
     }
@@ -791,7 +802,9 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     use ElementRole as R;
     use GeometryKind as G;
     match role {
-        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint => vec![G::Point],
+        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint | R::StemHead => {
+            vec![G::Point]
+        }
         R::Line | R::FitLine | R::DensityCurve => vec![G::Line],
         R::Segment
         | R::Whisker
@@ -801,7 +814,8 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::ErrorCap
         | R::ReferenceLine
         | R::Rug
-        | R::Connector => vec![G::Segment],
+        | R::Connector
+        | R::Stem => vec![G::Segment],
         R::Path | R::MissingMark => vec![G::Path],
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
@@ -4527,6 +4541,54 @@ fn build_closed_primary_child(
             Ok((Element::point(), l))
         }
         (
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            },
+            ElementRole::Stem,
+        ) => {
+            let mut l = observation_layer();
+            match orientation {
+                crate::coordinates::Orientation::Vertical => {
+                    l.x0 = Some(position.clone());
+                    l.x1 = Some(position.clone());
+                    l.y1 = Some(value.clone().into());
+                }
+                crate::coordinates::Orientation::Horizontal => {
+                    l.x1 = Some(value.clone().into());
+                    l.y0 = Some(position.clone());
+                    l.y1 = Some(position.clone());
+                }
+            }
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::segment_template(), l))
+        }
+        (
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            },
+            ElementRole::StemHead,
+        ) => {
+            let mut l = observation_layer();
+            match orientation {
+                crate::coordinates::Orientation::Vertical => {
+                    l.x = Some(position.clone());
+                    l.y = Some(value.clone().into());
+                }
+                crate::coordinates::Orientation::Horizontal => {
+                    l.x = Some(value.clone().into());
+                    l.y = Some(position.clone());
+                }
+            }
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::point(), l))
+        }
+        (
             PlotInput::PointInterval {
                 estimate,
                 category,
@@ -4714,6 +4776,7 @@ pub(crate) fn read_element(
                             | ElementRole::DensityCurve => Element::line(),
                             ElementRole::Segment
                             | ElementRole::Connector
+                            | ElementRole::Stem
                             | ElementRole::Whisker
                             | ElementRole::WhiskerCap
                             | ElementRole::Median
@@ -4820,6 +4883,7 @@ pub(crate) fn read_element(
                             | ElementRole::DensityCurve => Element::line(),
                             ElementRole::Segment
                             | ElementRole::Connector
+                            | ElementRole::Stem
                             | ElementRole::Whisker
                             | ElementRole::WhiskerCap
                             | ElementRole::Median

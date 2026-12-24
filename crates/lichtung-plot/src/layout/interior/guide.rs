@@ -170,6 +170,13 @@ pub(crate) fn observed_color_levels(
         Ok(())
     };
     for registered in panels {
+        let local_values = || {
+            registered
+                .categorical
+                .as_ref()
+                .expect("prepared color binding")
+                .local_values()
+        };
         match registered
             .family
             .as_ref()
@@ -182,34 +189,17 @@ pub(crate) fn observed_color_levels(
                 }
             }
             F::Stackplot(_) | F::Line { .. } | F::Matrix(_) => {
-                for value in registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding")
-                    .local_values()
-                {
+                for value in local_values() {
                     include(value)?;
                 }
             }
             F::Bars { marks, .. } => {
-                for value in marks.observed_hue_levels(
-                    registered
-                        .categorical
-                        .as_ref()
-                        .expect("prepared color binding")
-                        .local_values(),
-                ) {
+                for value in marks.observed_hue_levels(local_values()) {
                     include(value)?;
                 }
             }
             F::Distribution { marks, .. } => {
-                for value in marks.observed_hue_levels(
-                    registered
-                        .categorical
-                        .as_ref()
-                        .expect("prepared color binding")
-                        .local_values(),
-                ) {
+                for value in marks.observed_hue_levels(local_values()) {
                     include(value)?;
                 }
             }
@@ -229,6 +219,11 @@ pub(crate) fn observed_color_levels(
                 }
             }
             F::Interaction(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
+            F::Stem(marks) => {
                 for value in marks.color_keys() {
                     include(value)?;
                 }
@@ -302,6 +297,15 @@ pub(crate) fn guide_sources(
         PlotKind::Scatter => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Scatter(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Stem => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Stem(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -1074,6 +1078,7 @@ pub(crate) fn alpha_sources(
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             standard!(F::Line { marks, .. } => marks);
         }
+        PlotKind::Stem => standard!(F::Stem(marks) => marks),
         PlotKind::Density => standard!(F::Density(marks) => marks),
         PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),

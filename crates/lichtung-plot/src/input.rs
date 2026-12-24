@@ -571,6 +571,11 @@ pub(crate) enum PlotInput {
         y: AxisValues,
         group: Option<CategoryValues>,
     },
+    Stem {
+        position: AxisValues,
+        value: NumericValues,
+        orientation: crate::coordinates::Orientation,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -745,6 +750,7 @@ impl PlotInput {
             | Self::Step { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => x.len(),
+            Self::Stem { position, .. } => position.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -791,6 +797,14 @@ impl PlotInput {
                 Some(condition.name())
             }
             Self::Waterfall { input } => Some(input.category().name()),
+            Self::Stem {
+                position,
+                value,
+                orientation,
+            } => Some(match orientation {
+                crate::coordinates::Orientation::Vertical => position.raw_name(),
+                crate::coordinates::Orientation::Horizontal => value.raw_name(),
+            }),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -841,6 +855,14 @@ impl PlotInput {
             Self::Step { y, .. } | Self::Regression { y, .. } | Self::Marginal { y, .. } => {
                 Some(y.raw_name())
             }
+            Self::Stem {
+                position,
+                value,
+                orientation,
+            } => Some(match orientation {
+                crate::coordinates::Orientation::Vertical => value.raw_name(),
+                crate::coordinates::Orientation::Horizontal => position.raw_name(),
+            }),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {

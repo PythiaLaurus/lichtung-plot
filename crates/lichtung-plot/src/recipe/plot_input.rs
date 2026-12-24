@@ -421,6 +421,22 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Stem, "records") => {
+            let mut group = group!()?;
+            let pos_type: String =
+                field(group.fields, "position_type", Some("numeric".to_owned()))?;
+            let pos_dur = read_duration_unit(group.fields, "position_duration_unit", &pos_type)?;
+            let pos_bt = axis_binding_type(&pos_type, true)?;
+            let position = group.required("position", pos_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Stem {
+                    position: resolve_axis(&position, &pos_type, pos_dur, resolver)?,
+                    value: value.numeric(resolver)?,
+                    orientation: crate::coordinates::Orientation::Vertical,
+                })
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -1477,6 +1493,21 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 put!("xy", "group", group, category);
             }
             Ok(group_record("xy", fields))
+        }
+        PlotInput::Stem {
+            position, value, ..
+        } => {
+            let field_path = format!("{path}.input.records.position");
+            capture_axis_at(
+                position,
+                "position",
+                "position_type",
+                &field_path,
+                &mut fields,
+                context,
+            )?;
+            put!("records", "value", value, numeric);
+            Ok(group_record("records", fields))
         }
         PlotInput::PointInterval {
             category,

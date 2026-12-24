@@ -292,6 +292,20 @@ const VIOLIN_FIELDS: &[&str] = &[
     "violin_quantiles",
 ];
 
+const HISTOGRAM_FIELDS: &[&str] = &[
+    "histogram_bins",
+    "histogram_bin_scope",
+    "histogram_normalization",
+    "histogram_stat",
+    "histogram_cumulative",
+    "histogram_bin_closure",
+    "histogram_bin_space",
+    "histogram_bin_measure",
+    "histogram_composite",
+    "histogram_kde_overlay",
+    "histogram_element",
+];
+
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     let bars = matches!(
@@ -306,23 +320,11 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             bars,
             &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
         ),
-        (bars || kind == PlotKind::Stairs, &["baseline"]),
         (
-            kind == PlotKind::Histogram,
-            &[
-                "histogram_bins",
-                "histogram_bin_scope",
-                "histogram_normalization",
-                "histogram_stat",
-                "histogram_cumulative",
-                "histogram_bin_closure",
-                "histogram_bin_space",
-                "histogram_bin_measure",
-                "histogram_composite",
-                "histogram_kde_overlay",
-                "histogram_element",
-            ],
+            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem),
+            &["baseline"],
         ),
+        (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
         (
             kind == PlotKind::Ecdf,
             &[
@@ -364,6 +366,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
+        (kind == PlotKind::Stem, &["stem_head", "orientation"]),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

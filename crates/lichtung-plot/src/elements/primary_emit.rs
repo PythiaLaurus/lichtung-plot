@@ -1178,6 +1178,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     | ElementRole::StripPoint
                     | ElementRole::Outlier
                     | ElementRole::Endpoint
+                    | ElementRole::StemHead
             ) {
                 if rec.point_shape.is_none() {
                     if let Some(sh) = self.source.point_shape_override_spec() {
@@ -2307,7 +2308,8 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 | ElementRole::Outlier
                 | ElementRole::RawPoint
                 | ElementRole::StripPoint
-                | ElementRole::Endpoint,
+                | ElementRole::Endpoint
+                | ElementRole::StemHead,
             ) => GeometryKind::Point,
             _ if path.fill.is_some() => GeometryKind::Path,
             _ => GeometryKind::Line,

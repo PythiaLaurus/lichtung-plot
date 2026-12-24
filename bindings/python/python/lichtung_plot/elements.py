@@ -137,6 +137,8 @@ class ElementRole(_Enum):
     SCALE_BAR = "scale_bar"
     CONNECTOR = "connector"
     ENDPOINT = "endpoint"
+    STEM = "stem"
+    STEM_HEAD = "stem_head"
     FIT_LINE = "fit_line"
     DATA_LABEL = "data_label"
     STATUS_LABEL = "status_label"

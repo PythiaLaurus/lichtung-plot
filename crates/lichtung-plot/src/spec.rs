@@ -39,6 +39,37 @@ pub use violin::{Side, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
 
+/// Endpoint marker rendered at each stem value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StemHead {
+    /// Render a scientific circular point marker at each value.
+    #[default]
+    Circle,
+    /// Render only the stem segment, without an endpoint marker.
+    None,
+}
+
+impl StemHead {
+    /// Canonical serialized spelling.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Circle => "circle",
+            Self::None => "none",
+        }
+    }
+
+    /// Parse canonical lowercase spelling (`"circle"` or `"none"`).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "circle" => Some(Self::Circle),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
 /// Spacing policy for multiple series within one bar category.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum BarSpacing {
@@ -1259,6 +1290,7 @@ define_plot_kinds! {
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
     Stackplot => "Stacked areas on ordered quantitative support.",
     LinePath => "Numeric paths in source-row order with optional group keys.",
+    Stem => "Two-dimensional stem/lollipop plot with explicit baseline, segment stems, and optional point heads.",
     Interaction => "Precomputed interaction profiles with explicit bounds and optional closed trace styles.",
     Coefficient => "Named model coefficients with optional drawable bounds.",
     Forest => "Complete interval estimates with an explicit scientific null.",
@@ -1296,6 +1328,7 @@ impl PlotKind {
             Self::Trajectory => "trajectory",
             Self::Stackplot => "stackplot",
             Self::LinePath => "line_path",
+            Self::Stem => "stem",
             Self::Interaction => "interaction",
             Self::Coefficient => "coefficient",
             Self::Forest => "forest",
@@ -1348,6 +1381,7 @@ impl PlotKind {
             | Self::Trajectory
             | Self::Stackplot
             | Self::LinePath
+            | Self::Stem
             | Self::Interaction
             | Self::Boxplot
             | Self::Violin

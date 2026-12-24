@@ -76,6 +76,10 @@ pub(crate) struct StairsArgs<'a, 'py> {
     pub(crate) indexed: bool,
     pub(crate) unset: &'a Bound<'py, PyAny>,
 }
+arguments!(StemArgs {
+    position: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -350,6 +354,7 @@ macro_rules! record {
 record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(value), (hue => initial_hue, group => initial_group));
 record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
 record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
+record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
     (category: axis, estimate: numeric, lower: numeric, upper: numeric), (),

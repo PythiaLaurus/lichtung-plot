@@ -195,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Trajectory, LinePath,
+            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -356,11 +356,11 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Step, Trajectory, LinePath,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, Step, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
@@ -376,7 +376,7 @@ macro_rules! prepare_capability {
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
-            Line, Step, Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
+            Line, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
@@ -391,13 +391,13 @@ macro_rules! prepare_capability {
             Boxplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Step, Trajectory, LinePath,
+        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, Step, Stairs, Trajectory,
-            LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
+            LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
@@ -1540,6 +1540,11 @@ owner_api! {
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, group: Option<&Bound<'_, PyAny>>,
             hue: Option<&Bound<'_, PyAny>>,
         ) => LinePath, LinePathArgs { x, y, group, hue };
+        #[pyo3(signature = (data=None, *, position, value, hue=None, group=None))]
+        fn stem(
+            position: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => Stem, StemArgs { position, value, hue, group };
         #[pyo3(signature = (data=None, *, condition, estimate, group, lower, upper, hue=None))]
         fn interaction(
             condition: &Bound<'_, PyAny>, estimate: &Bound<'_, PyAny>,
@@ -7547,7 +7552,7 @@ owner_api! {
     fn baseline(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let (baseline, roots) = input::bar_controls::from_roots_baseline(roots, slf.py(), value)?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem],
                 plot => plot.baseline(baseline))?;
             Ok(PreparedPlot { native, roots })
         })
@@ -7556,7 +7561,7 @@ owner_api! {
     fn clear_baseline(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let roots = roots.stage(slf.py())?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem],
                 plot => plot.clear_baseline())?;
             Ok(PreparedPlot { native, roots })
         })
@@ -7570,6 +7575,7 @@ owner_api! {
             NativePlot::StackedBar(config) => config.native.get_baseline().cloned(),
             NativePlot::StackedHorizontalBar(config) => config.native.get_baseline().cloned(),
             NativePlot::Stairs(config) => config.native.get_baseline().cloned(),
+            NativePlot::Stem(config) => config.native.get_baseline().cloned(),
             _ => return Err(PyTypeError::new_err("this family has no baseline")),
         };
         Ok(baseline.map(|native| crate::values::bar::PyBaseline { native }))
@@ -7651,10 +7657,53 @@ owner_api! {
         let NativePlot::Stairs(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("orientation requires a Stairs"));
         };
-        Ok(match config.native.get_orientation() {
-            core::coordinates::Orientation::Horizontal => "horizontal",
-            core::coordinates::Orientation::Vertical => "vertical",
+        Ok(config.native.get_orientation().name())
+    }
+
+    fn stem_head(slf: &Bound<'_, Self>, head: &str) -> PyResult<()> {
+        let head = core::plots::StemHead::from_name(head).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "stem head must be 'circle' or 'none', got {head:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Stem(mut config) = native else {
+                return Err(PyTypeError::new_err("head requires a Stem"));
+            };
+            config.native = config.native.head(head);
+            Ok(NativePlot::Stem(config))
         })
+    }
+
+    fn get_stem_head(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stem(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("head requires a Stem"));
+        };
+        Ok(config.native.get_head().name())
+    }
+
+    fn stem_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = core::coordinates::Orientation::from_name(orientation).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "stem orientation must be 'vertical' or 'horizontal', got {orientation:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Stem(mut config) = native else {
+                return Err(PyTypeError::new_err("orientation requires a Stem"));
+            };
+            config.native = config.native.orientation(orientation);
+            Ok(NativePlot::Stem(config))
+        })
+    }
+
+    fn get_stem_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stem(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Stem"));
+        };
+        Ok(config.native.get_orientation().name())
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

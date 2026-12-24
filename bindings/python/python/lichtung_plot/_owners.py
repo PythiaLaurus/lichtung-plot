@@ -3681,6 +3681,49 @@ class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _Ca
         return self._owner.get_stack_baseline()
 
 
+class Stem(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet, _SeriesKey,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _ZeroLine, _PointAlpha, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Stem:
+        """Set a constant or per-point baseline on the value axis."""
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Stem:
+        """Restore the default zero baseline."""
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        """Read the authored baseline declaration without preparing the plot."""
+        return self._owner.get_baseline()
+
+    def head(self, head: Literal["circle", "none"]) -> Stem:
+        """Select the stem endpoint head marker (`'circle'` or `'none'`)."""
+        self._owner.stem_head(head)
+        return self
+
+    def get_head(self) -> Literal["circle", "none"]:
+        """Read the authored stem head policy without preparing the plot."""
+        return self._owner.get_stem_head()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Stem:
+        """Select stem orientation (`'vertical'` or `'horizontal'`)."""
+        self._owner.stem_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored stem orientation without preparing the plot."""
+        return self._owner.get_stem_orientation()
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -5269,6 +5312,27 @@ def stackplot(
         data, x=x, value=value, series=series, series_keys=series_keys, thickness=thickness,
     )
     return Stackplot._from_owner(owner).alignment(alignment).normalization(normalization).baseline(baseline)
+
+
+def stem(
+    data: _DataSource | None = None,
+    *,
+    position: _PositionColumn,
+    value: _NumericInput,
+    baseline: _BarBaselineInput | None = None,
+    head: Literal["circle", "none"] = "circle",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Stem:
+    """Construct a two-dimensional stem (lollipop) plot."""
+    plot = Stem._from_owner(
+        _native._PlotOwner.stem(data, position=position, value=value, hue=hue, group=group)
+    )
+    if baseline is not None:
+        plot.baseline(baseline)
+    plot.head(head).orientation(orientation)
+    return plot
 
 
 def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:

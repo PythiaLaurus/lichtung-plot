@@ -401,6 +401,12 @@ impl InteriorRoute {
             Error::Render("native coordinate panel requires root-prepared axes".into())
         })?;
         let valid = match self {
+            Self::StandardCoordinate(StandardCoordinate::Stem) => {
+                let value_side = usize::from(
+                    plot.stem_orientation_spec() == crate::coordinates::Orientation::Vertical,
+                );
+                inputs.categories(value_side).is_none()
+            }
             Self::StandardCoordinate(family) => {
                 !inputs.logarithmic()
                     && inputs.categories(1).is_none()

@@ -693,6 +693,7 @@ impl PlotRegistration<'_> {
             | PlotKind::Step
             | PlotKind::Trajectory
             | PlotKind::LinePath
+            | PlotKind::Stem
             | PlotKind::Interaction
             | PlotKind::Ecdf => ScaleChannel::LineColor,
             _ => ScaleChannel::FillColor,
@@ -713,6 +714,7 @@ impl PlotRegistration<'_> {
             | PlotKind::Step
             | PlotKind::Trajectory
             | PlotKind::LinePath
+            | PlotKind::Stem
             | PlotKind::Interaction => {
                 let a = marks.get_data_lines().get_series_line().get_alpha();
                 (AlphaTarget::Line, a)
@@ -1732,6 +1734,7 @@ pub(crate) enum PreparedFamily {
         kind: crate::plots::PlotKind,
         marks: crate::plots::line::PreparedLine,
     },
+    Stem(crate::plots::stem::PreparedStem),
     Histogram(crate::plots::histogram::HistogramSemantics),
     Density(crate::plots::density::PreparedDensity),
     Ecdf(crate::plots::ecdf::PreparedEcdf),
@@ -1795,6 +1798,7 @@ impl PreparedFamily {
         match self {
             Self::Scatter(marks) => FamilyRef::Scatter(marks),
             Self::Line { kind, marks } => FamilyRef::Line { kind: *kind, marks },
+            Self::Stem(marks) => FamilyRef::Stem(marks),
             Self::Histogram(marks) => FamilyRef::Histogram(marks),
             Self::Density(marks) => FamilyRef::Density(marks),
             Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
@@ -1828,6 +1832,7 @@ pub(crate) enum FamilyRef<'v> {
         kind: crate::plots::PlotKind,
         marks: &'v crate::plots::line::PreparedLine,
     },
+    Stem(&'v crate::plots::stem::PreparedStem),
     Histogram(&'v crate::plots::histogram::HistogramSemantics),
     Density(&'v crate::plots::density::PreparedDensity),
     Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
@@ -1881,6 +1886,7 @@ impl<'v> FamilyRef<'v> {
             | Self::Estimate { kind, .. }
             | Self::Distribution { kind, .. } => kind,
             Self::Dumbbell(_) => crate::plots::PlotKind::Dumbbell,
+            Self::Stem(_) => crate::plots::PlotKind::Stem,
             Self::Interaction(_) => crate::plots::PlotKind::Interaction,
             Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
             Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,

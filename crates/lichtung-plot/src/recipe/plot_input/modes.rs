@@ -93,6 +93,17 @@ const SCATTER_XY: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const STEM_RECORDS: &[Field] = &[
+    scoped_role("position", true).example(Example::Column("one position per observation")),
+    numeric("value", true),
+    custom("position_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("position_cf_time"),
+    custom("position_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const SAMPLES: &[Field] = &[numeric("values", true)];
 const HISTOGRAM_SAMPLES: &[Field] = &[numeric("values", true), numeric("weights", false)];
 pub(super) const EVALUATION_GRID: &[Field] = &[numeric("points", true)];
@@ -703,6 +714,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("matrix", STACK_MATRIX),
         ],
         K::LinePath => vec![group("xy", LINE_PATH)],
+        K::Stem => vec![group("records", STEM_RECORDS)],
         K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
         K::Coefficient => vec![
             group("estimates", COEFFICIENT_ESTIMATES),

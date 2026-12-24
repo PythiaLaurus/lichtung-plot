@@ -52,6 +52,7 @@ pub use stackplot::{
     StackAlignment, StackBaseline, StackNode, StackObservation, StackSpan, StackplotResult,
 };
 pub(crate) mod stairs;
+pub(crate) mod stem;
 pub(crate) mod table;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,
@@ -67,6 +68,6 @@ pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, CoefficientInput, DumbbellEndpoints,
     EcdfStat, EcdfTail, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
     HistogramElement, HistogramKde, InteractionStyle, KdeOverlay, LabelEndpoints, LinePathStyle,
-    MarkWidth, PlotKind, QqLine, RawOverlay, Side, StepWhere, ViolinInner, ViolinNormalization,
-    ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
+    MarkWidth, PlotKind, QqLine, RawOverlay, Side, StemHead, StepWhere, ViolinInner,
+    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

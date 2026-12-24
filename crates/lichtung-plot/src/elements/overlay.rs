@@ -868,6 +868,17 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
                 AxisDomainKind::from_axis_values(edges),
             ],
         },
+        PlotInput::Stem {
+            position,
+            orientation,
+            ..
+        } => {
+            let pos = AxisDomainKind::from_axis_values(position);
+            match orientation {
+                crate::coordinates::Orientation::Vertical => [pos, AxisDomainKind::Numeric],
+                crate::coordinates::Orientation::Horizontal => [AxisDomainKind::Numeric, pos],
+            }
+        }
         PlotInput::Histogram { .. }
         | PlotInput::Density { .. }
         | PlotInput::DensityCurve { .. }

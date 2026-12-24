@@ -1158,6 +1158,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::StackedBar
                 | crate::plots::PlotKind::StackedHorizontalBar
                 | crate::plots::PlotKind::Stairs
+                | crate::plots::PlotKind::Stem
         ) {
             return;
         }
@@ -1229,6 +1230,12 @@ impl<'a> RoleInventory<'a> {
                 if let Some(group) = group {
                     self.category(Role::Group, group);
                 }
+            }
+            PlotInput::Stem {
+                position, value, ..
+            } => {
+                self.axis(Role::Position, position);
+                self.numeric(Role::Value, value);
             }
             PlotInput::Histogram { input } => {
                 if let Some(values) = input.samples_input() {

@@ -997,6 +997,7 @@ impl PlotDescription {
                             PlotInput::Waterfall { .. }
                                 | PlotInput::Bar { .. }
                                 | PlotInput::HorizontalBar { .. }
+                                | PlotInput::Stem { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1291,6 +1292,19 @@ impl PlotInput {
                 } else {
                     y.restrict_measurements(rows)?;
                     Self::retain_samples(y, source);
+                }
+            }
+            Self::Stem {
+                position,
+                value,
+                orientation,
+            } => {
+                let value_side =
+                    usize::from(*orientation == crate::coordinates::Orientation::Vertical);
+                if side == value_side {
+                    convert(value, source, target, relation)?;
+                } else if let AxisValues::Numeric(pos) = position {
+                    convert(pos, source, target, relation)?;
                 }
             }
             Self::Regression { x, y } => {

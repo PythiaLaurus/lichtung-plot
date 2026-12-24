@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, Step, Stairs, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Line, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -181,6 +181,7 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             crate::plots::line::measure_marks(plot, context, request, layout)
         }
+        PlotKind::Stem => crate::plots::stem::measure_marks(plot, context, request, layout),
         PlotKind::Histogram => crate::plots::histogram::measure_marks(context, request, layout),
         PlotKind::Density => crate::plots::density::measure_marks(context, request, layout),
         PlotKind::Ecdf => crate::plots::ecdf::measure_marks(context, request, layout),
@@ -344,6 +345,9 @@ impl PlotDescription {
             PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => Some(
                 crate::plots::line::intrinsic_body_minimum(self, registered, theme)?,
             ),
+            PlotKind::Stem => Some(crate::plots::stem::intrinsic_body_minimum(
+                self, registered, theme,
+            )?),
             PlotKind::Density => Some(crate::plots::density::intrinsic_body_minimum(
                 registered, theme,
             )?),
@@ -709,6 +713,7 @@ pub(crate) enum MarkPayload {
     Dumbbell(crate::plots::dumbbell::DumbbellPayload),
     Scatter(crate::plots::scatter::ScatterPayload),
     Line(crate::plots::line::LinePayload),
+    Stem(crate::plots::stem::StemPayload),
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
     Ecdf(crate::plots::ecdf::EcdfPayload),
@@ -772,6 +777,7 @@ impl SelectedMarkPlan {
             MarkPayload::Estimate(payload) => payload.draw(backend),
             MarkPayload::Dumbbell(payload) => payload.draw(backend),
             MarkPayload::Scatter(payload) => payload.draw(backend),
+            MarkPayload::Stem(payload) => payload.draw(backend),
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Ecdf(payload) => payload.draw(backend),

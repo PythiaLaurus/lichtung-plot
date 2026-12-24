@@ -138,6 +138,14 @@ impl PlotInput {
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
             P::Step { x, y } => [x.as_numeric(), Some(y)],
             P::Stairs { edges, values, .. } => [edges.as_numeric(), Some(values)],
+            P::Stem {
+                position,
+                value,
+                orientation,
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => [position.as_numeric(), Some(value)],
+                crate::coordinates::Orientation::Horizontal => [Some(value), position.as_numeric()],
+            },
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }

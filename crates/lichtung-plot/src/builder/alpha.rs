@@ -270,6 +270,7 @@ impl PlotDescription {
                 },
                 K::Violin => AlphaRoleOwnership::SingleRole(R::RawPoint),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::StripPoint),
+                K::Stem => AlphaRoleOwnership::SingleRole(R::StemHead),
                 K::Dumbbell => AlphaRoleOwnership::JointRoot,
                 K::Histogram
                 | K::Density
@@ -293,6 +294,7 @@ impl PlotDescription {
                 }
                 K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
                 K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
+                K::Stem => AlphaRoleOwnership::SingleRole(R::Stem),
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
@@ -336,6 +338,7 @@ impl PlotDescription {
             | K::Ecdf
             | K::PointInterval
             | K::Step
+            | K::Stem
             | K::Trajectory
             | K::LinePath
             | K::Interaction
@@ -395,7 +398,7 @@ impl PlotDescription {
                 K::Histogram | K::Qq | K::Regression | K::Stairs => {
                     Some((AlphaUnitKind::Single, Vec::new()))
                 }
-                K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell => {
+                K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell | K::Stem => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
                 K::Density | K::Ecdf | K::Line | K::Step | K::Interaction => {
@@ -442,6 +445,7 @@ impl PlotDescription {
                 | K::Step
                 | K::Trajectory
                 | K::LinePath
+                | K::Stem
                 | K::Interaction
                 | K::Coefficient
                 | K::Forest
@@ -671,6 +675,9 @@ impl PlotDescription {
             PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
                 axis_ok(x) && axis_ok(y)
             }
+            PlotInput::Stem {
+                position, value, ..
+            } => axis_ok(position) && num_ok(value),
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),

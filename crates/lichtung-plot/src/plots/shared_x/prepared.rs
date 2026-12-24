@@ -649,6 +649,17 @@ pub(crate) fn prepare_plot_registration(
             )?);
             Ok(PreparedFamily::Dumbbell(marks))
         }
+        PlotKind::Stem => {
+            let (marks, ranges, cats, hues) =
+                crate::plots::stem::PreparedStem::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Stem(marks))
+        }
         PlotKind::Histogram => {
             let (marks, ranges) =
                 crate::plots::histogram::HistogramSemantics::new(source, data, &panel.appearance)?;
@@ -837,6 +848,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Qq
             | PlotKind::Regression
             | PlotKind::Dumbbell
+            | PlotKind::Stem
             | PlotKind::PointInterval
             | PlotKind::Coefficient
             | PlotKind::Forest
@@ -1241,6 +1253,17 @@ pub(crate) fn prepare_registered(
                         kind: source.kind(),
                         marks,
                     }
+                }
+                PlotKind::Stem => {
+                    let (marks, ranges, cats, hues) =
+                        crate::plots::stem::PreparedStem::new(source, data, facet.conditions)?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Stem(marks)
                 }
                 PlotKind::Histogram => {
                     let (marks, ranges) = crate::plots::histogram::HistogramSemantics::with_plan(
@@ -1841,6 +1864,51 @@ fn prepare(
         PlotKind::Marginal => {
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
+        }
+        PlotKind::Stem => {
+            marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
+            let axes = prepared_axes.as_mut().expect("prepared Stem axes");
+            categories[0] = axes.sources_mut()[0]
+                .categories
+                .take()
+                .map(take_host_categories);
+            categories[1] = axes.sources_mut()[1]
+                .categories
+                .take()
+                .map(take_host_categories);
+            let mut ranges = axes.ranges();
+            let temporal_x = axes.sources()[0].temporal.is_some();
+            let temporal_y = axes.sources()[1].temporal.is_some();
+            if categories[0].is_none() && !temporal_x && windows[0].is_none() {
+                extend_range_with_guides(
+                    chart,
+                    true,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[0],
+                )?;
+            }
+            if categories[1].is_none() && !temporal_y && windows[1].is_none() {
+                extend_range_with_guides(
+                    chart,
+                    false,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[1],
+                )?;
+            }
+            [
+                if categories[0].is_some() || temporal_x {
+                    windows[0].unwrap_or(ranges[0])
+                } else {
+                    inputs[0].physical_range(ranges[0], "x-axis")?
+                },
+                if categories[1].is_some() || temporal_y {
+                    windows[1].unwrap_or(ranges[1])
+                } else {
+                    inputs[1].physical_range(ranges[1], "y-axis")?
+                },
+            ]
         }
         PlotKind::Bar
         | PlotKind::StackedBar

@@ -398,6 +398,18 @@ no jitter is added. `complementary` and `tail` cannot both be declared. A
 non-default normalization scope is named on the automatic statistic axis unless
 an explicit `y_label` is supplied.
 
+`stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
+draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
+`DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.
+`position` accepts categorical, raw-key, numeric, date, instant, or duration
+values; duplicate positions are retained without aggregation. `baseline`
+defaults to true zero in the value source unit (converted to the effective
+display unit) or accepts `Baseline.constant(...)` / `Baseline.values(...)`;
+nonlinear value axes (such as `log10`) require an explicit in-domain baseline.
+`head="none"` draws stem segments only (`ElementRole.STEM`) without emitting
+`ElementRole.STEM_HEAD`; `orientation="horizontal"` swaps the displayed axes.
+Use `.get_baseline()`, `.get_head()`, and `.get_orientation()` for readback.
+
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,
 `StackedHorizontalBar`, `Boxplot`, `Violin` and `Raincloud`. Call

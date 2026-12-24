@@ -1844,6 +1844,7 @@ pub(crate) struct SharedPayload {
     pub(crate) stairs_orientation: crate::coordinates::Orientation,
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
+    pub(crate) stem_head: crate::plots::StemHead,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
     pub(crate) histogram_space: crate::stats::BinSpace,
@@ -2098,6 +2099,7 @@ impl PlotDescription {
         dst.significance_layout = src.significance_layout;
         dst.significance.clone_from(&src.significance);
         dst.inherit_interval_settings(src);
+        dst.stem_head = src.stem_head;
         dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
@@ -2322,6 +2324,7 @@ impl PlotDescription {
                 stairs_orientation: crate::coordinates::Orientation::Vertical,
                 stairs_fill: false,
                 stairs_close_chord: false,
+                stem_head: crate::plots::StemHead::default(),
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
                 histogram_cumulative: crate::stats::Cumulative::Off,
@@ -3573,6 +3576,7 @@ pub(crate) const fn primary_single_point_role(
         },
         PlotKind::Violin => Some(R::RawPoint),
         PlotKind::Raincloud => Some(R::StripPoint),
+        PlotKind::Stem => Some(R::StemHead),
         PlotKind::Dumbbell
         | PlotKind::Histogram
         | PlotKind::Density

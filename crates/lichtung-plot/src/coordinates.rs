@@ -54,12 +54,33 @@ impl std::fmt::Debug for ProjectionTransformId {
 }
 
 /// Direction of a component's increasing coordinate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Orientation {
     /// From left to right.
     Horizontal,
     /// From bottom to top.
     Vertical,
+}
+
+impl Orientation {
+    /// Canonical lowercase serialized spelling.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+
+    /// Parse canonical lowercase spelling (`"horizontal"` or `"vertical"`).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "horizontal" => Some(Self::Horizontal),
+            "vertical" => Some(Self::Vertical),
+            _ => None,
+        }
+    }
 }
 
 /// Reference to an actual scientific coordinate axis (primary, secondary, or named floating).

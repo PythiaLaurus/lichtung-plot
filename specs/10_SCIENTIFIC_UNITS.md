@@ -425,3 +425,14 @@ definition when bound. Style transfer preserves the receiver's distance.
 Rebuilds measure again on the receiving axes. Frozen replay retains the
 measured geometry and text, and placement on a frozen projection uses
 that panel's captured effective unit.
+
+## Stem baselines and axis units
+
+`Plot::stem(position, value)` converts numeric `position` measurements on the
+position axis and `value` measurements on the value axis according to
+`orientation` (`Vertical` places `position` on X and `value` on Y;
+`Horizontal` swaps displayed axes). The default zero baseline and any
+`Baseline::constant` value are interpreted in the value axis's source unit and
+converted to the effective target display unit; per-observation
+`Baseline::values` columns with compatible units convert first to the value
+source unit and then to the display unit, rejecting incompatible units.

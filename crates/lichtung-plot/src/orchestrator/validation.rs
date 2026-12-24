@@ -947,6 +947,7 @@ impl PlotDescription {
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
+                | PlotKind::Stem
                 | PlotKind::Interaction
                 | PlotKind::Bar
                 | PlotKind::HorizontalBar
@@ -972,6 +973,7 @@ impl PlotDescription {
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
+                | PlotKind::Stem
                 | PlotKind::Interaction
                 | PlotKind::Histogram
                 | PlotKind::Density

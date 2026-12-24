@@ -229,6 +229,7 @@ pub(super) fn parent_orders(
             | PlotKind::Density
             | PlotKind::Ecdf
             | PlotKind::Line
+            | PlotKind::Stem
             | PlotKind::Interaction
     ) || matches!(kind, PlotKind::LinePath | PlotKind::Step)
         && source.line_path_style_spec() == crate::plots::LinePathStyle::Hue;

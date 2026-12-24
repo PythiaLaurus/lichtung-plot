@@ -226,11 +226,11 @@ impl Owners<'_> {
 fn kind(role: ElementRole, op: &DrawOp) -> Option<GeometryKind> {
     Some(match op {
         DrawOp::Path(_) => match role {
-            ElementRole::Point => GeometryKind::Point,
+            ElementRole::Point | ElementRole::StemHead => GeometryKind::Point,
             ElementRole::Line => GeometryKind::Line,
             ElementRole::Rectangle => GeometryKind::Rectangle,
             ElementRole::Polygon => GeometryKind::Polygon,
-            ElementRole::Segment => GeometryKind::Segment,
+            ElementRole::Segment | ElementRole::Stem => GeometryKind::Segment,
             _ => GeometryKind::Path,
         },
         DrawOp::Text { .. } => GeometryKind::Text,

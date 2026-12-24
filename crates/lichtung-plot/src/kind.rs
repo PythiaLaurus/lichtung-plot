@@ -110,6 +110,7 @@ markers! {
     Trajectory => "Repeated-trajectory family marker.",
     Stackplot => "Stacked areas on ordered quantitative support.",
     LinePath => "Source-ordered line-path family marker.",
+    Stem => "Two-dimensional stem/lollipop family marker.",
     Interaction => "Interaction-profile family marker.",
     Coefficient => "Coefficient-plot family marker.",
     Forest => "Forest-plot family marker.",
@@ -162,7 +163,7 @@ macro_rules! capabilities {
 
 capabilities! {
     SourceRows, "Plots that accept aligned source-row identities." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
         Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
     ];
@@ -171,10 +172,10 @@ capabilities! {
         Density, Histogram, Violin, Raincloud, Marginal, Matrix,
     ];
     Hue, "Plots that accept categorical color identity." => [
-        Scatter, Histogram, Density, Ecdf, Line, Step, Trajectory, LinePath, Interaction, Marginal, Matrix, Drawing,
+        Scatter, Histogram, Density, Ecdf, Line, Step, Trajectory, LinePath, Stem, Interaction, Marginal, Matrix, Drawing,
     ];
     Group, "Plots that accept graphical grouping identity." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Line, Step, Marginal, Matrix, Dumbbell, Drawing,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Line, Step, Stem, Marginal, Matrix, Dumbbell, Drawing,
     ];
     Series<SeriesMode = ()>, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry and legacy delta waterfalls reject it during preflight." => [
         Bar, HorizontalBar, Boxplot, Violin, Raincloud, Waterfall,
@@ -183,26 +184,26 @@ capabilities! {
         Heatmap, Beeswarm, Scatter, Drawing,
     ];
     NumericX, "Plots that can expose a numeric horizontal axis." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Coefficient, Forest, Dumbbell,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Stem, Coefficient, Forest, Dumbbell,
         HorizontalBar, StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall, Drawing,
         Bar, StackedBar, Boxplot, Violin, Raincloud,
     ];
     NumericY, "Plots that can expose a numeric vertical axis." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, Line, Step, Stairs, Trajectory, LinePath, Interaction, Bar, StackedBar,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, Line, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Bar, StackedBar,
         Boxplot, Violin, Raincloud, Regression, Marginal, Drawing,
         HorizontalBar, StackedHorizontalBar, PointInterval, Dumbbell, Beeswarm,
     ];
     CategoricalX, "Plots that can select horizontal categorical labels; Trajectory and Step check their actual axis." => [
-        Step, Trajectory, Interaction, Heatmap, Bar, StackedBar, Boxplot, Violin, Raincloud, Drawing,
+        Step, Trajectory, Stem, Interaction, Heatmap, Bar, StackedBar, Boxplot, Violin, Raincloud, Drawing,
     ];
-    XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter,Histogram,Density,Ecdf, Stackplot,Qq,PointInterval,Line, Step, Stairs,Trajectory,LinePath,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
-    YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter,Histogram,Density,Ecdf, Stackplot,Qq,PointInterval,Line, Step, Stairs,Trajectory,LinePath,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
+    XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter,Histogram,Density,Ecdf, Stackplot,Qq,PointInterval,Line, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
+    YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter,Histogram,Density,Ecdf, Stackplot,Qq,PointInterval,Line, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
     EstimateDetailText,"Estimate families with unavailable-row or adjacent-detail text." => [PointInterval,Coefficient,Forest];
     CategoricalY, "Plots that can select vertical categorical labels." => [
-        PointInterval, Coefficient, Forest, Dumbbell, Heatmap, HorizontalBar, StackedHorizontalBar, Beeswarm, Waterfall, Drawing,
+        Stem, PointInterval, Coefficient, Forest, Dumbbell, Heatmap, HorizontalBar, StackedHorizontalBar, Beeswarm, Waterfall, Drawing,
     ];
     Guides, "Plots with at least one numeric axis that accept explicit guides." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Regression,
         Raincloud, Marginal, Beeswarm, Waterfall, Drawing,
     ];
@@ -216,7 +217,7 @@ capabilities! {
     ];
     SignedBars, "Bar plots that consume sign-based coloring." => [HorizontalBar];
     ZeroLine, "Plots that consume an explicit zero reference line." => [
-        PointInterval, HorizontalBar, StackedHorizontalBar, Beeswarm,
+        Stem, PointInterval, HorizontalBar, StackedHorizontalBar, Beeswarm,
     ];
     IntervalArms, "Plots with selectable discrete interval strokes." => [
         PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar,
@@ -229,36 +230,36 @@ capabilities! {
         Coefficient,
     ];
     CategoricalScale, "Plots that consume a complete caller-owned categorical scale." => [
-        Scatter, Line, Step, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Bar, HorizontalBar, StackedBar,
+        Scatter, Line, Step, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Stackplot, Bar, HorizontalBar, StackedBar,
         StackedHorizontalBar, Boxplot, Interaction, Violin, Raincloud, Marginal, Matrix, Waterfall,
         Drawing,
     ];
     TextAnnotation, "Plots with one standard panel that accept corner text." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
         Raincloud, Regression, Marginal, Beeswarm, Waterfall, Drawing,
     ];
     PointOutline, "Point-rendering families with a configurable outline." => [
-        Scatter, Density, Qq, PointInterval, Line, Step, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Scatter, Density, Qq, PointInterval, Line, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Beeswarm, Drawing,
     ];
     SignificanceStyle, "Plots with configurable significance-mark typography." => [
         Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Coefficient,
     ];
 
-    SeriesKey, "Families with a native whole-series legend symbol." => [Scatter, Line, Step];
+    SeriesKey, "Families with a native whole-series legend symbol." => [Scatter, Line, Step, Stem];
     Legend, "Plot families that can produce a configurable legend." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Interaction,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Stem, Interaction,
         Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,
         StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix,
         Beeswarm, Waterfall, Drawing,
     ];
     PointAlpha, "Plots that accept explicit observation alpha for actual point fills, independently of outlines and supplemental layers." => [
-        Scatter, Qq, PointInterval, Line, Step, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Scatter, Qq, PointInterval, Line, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Beeswarm, Drawing,
     ];
     LineAlpha, "Plots that accept explicit alpha for their admitted scientific strokes, using actual record, Single, series or aggregate units." => [
-        Histogram, Density, Ecdf, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Interaction,
+        Histogram, Density, Ecdf, Qq, PointInterval, Line, Step, Stairs, Trajectory, LinePath, Stem, Interaction,
         Coefficient, Forest, Dumbbell, Bar, HorizontalBar, Boxplot, Violin, Raincloud, Regression, Drawing,
     ];
     FillAlpha, "Plots that accept explicit alpha for admitted area/body/cell fills, independently of outlines and supplemental layers." => [
@@ -269,7 +270,7 @@ capabilities! {
         Boxplot, Violin,
     ];
     Facet, "Plot families supported by generic faceting." => [
-        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
         Raincloud, Regression, Beeswarm, Waterfall, Drawing,
     ];

@@ -3728,6 +3728,60 @@ impl Plot<crate::kind::LinePath> {
     }
 }
 
+impl Plot<crate::kind::Stem> {
+    /// Set a constant or per-point baseline on the value axis.
+    #[must_use]
+    pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
+        self.description.payload_mut().bar_baseline = baseline.into();
+        self
+    }
+
+    /// Read the authored baseline declaration without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&crate::plots::Baseline> {
+        self.description.bar_baseline_spec()
+    }
+
+    /// Restore the default zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().bar_baseline = None;
+        self
+    }
+
+    /// Select the stem endpoint head marker (`Circle` by default, `None` for stems only).
+    #[must_use]
+    pub fn head(mut self, head: crate::plots::StemHead) -> Self {
+        self.description.payload_mut().stem_head = head;
+        self
+    }
+
+    /// Read the authored stem head policy without preparing the plot.
+    #[must_use]
+    pub fn get_head(&self) -> crate::plots::StemHead {
+        self.description.stem_head_spec()
+    }
+
+    /// Select stem orientation (`Vertical` by default, `Horizontal` swaps displayed axes).
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        if let PlotInput::Stem {
+            orientation: current,
+            ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = orientation;
+        }
+        self
+    }
+
+    /// Read the authored stem orientation without preparing the plot.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.stem_orientation_spec()
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]

@@ -3660,6 +3660,37 @@ right-continuous steps for ordinary and strict reverse tails and
 left-continuous steps for the inclusive reverse tail, and records its original
 source members for picking.
 
+### Two-Dimensional Stem (`Plot::stem`)
+
+`Plot::stem(position, value)` constructs a native two-dimensional stem
+(lollipop) plot with authored `DataRole::Position` (`AxisValues`: categorical,
+raw-key, numeric, Gregorian date, exact UTC instant, or exact duration),
+`DataRole::Value` (`NumericValues`), and optional per-observation
+`DataRole::Baseline` when bound via `Baseline::values(...)`. Constant baselines
+(`Baseline::constant(...)`) and the default zero baseline are configuration
+rather than a bound data role.
+
+- **Orientation & Head.** `Orientation::Vertical` (default) maps `position` to
+  the horizontal axis and `value` to the vertical axis; `Orientation::Horizontal`
+  swaps displayed axes without altering data roles. `StemHead::Circle` (default)
+  draws each stem segment (`ElementRole::Stem`, `GeometryKind::Segment`) and
+  scientific circular endpoint (`ElementRole::StemHead`, `GeometryKind::Point`);
+  `StemHead::None` draws only stems and emits no `ElementRole::StemHead`.
+  Open axis breaks cut the stem and reference line into visible pieces.
+  The head belongs only to the actual endpoint, including a retained boundary;
+  cuts never manufacture heads. All retained pieces keep the observation ID.
+- **True Baseline & Nonlinear Domains.** The default baseline is true zero in
+  the value axis's source unit, converted to the effective display unit when a
+  unit transform is active. Automatic value-axis ranges include both values and
+  resolved baselines. Nonlinear value scales (such as `Log10`, `Log`, `Logit`,
+  or custom functions) reject out-of-domain baselines (including default zero on
+  logarithmic axes) rather than silently substituting an axis minimum.
+- **Identity & Shared Capabilities.** Duplicate positions are preserved without
+  aggregation or deduplication. Stems and heads carry exact original
+  `(row_slot, row_id)` and group/hue keys with no pseudo members, and connect to
+  shared picking, local edits, clipping, freezing, faceting, cross-layer
+  overlays, and full recipe roundtrip / source rebinding.
+
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
 A standalone query of Density, a native Matrix diagonal or a native Marginal

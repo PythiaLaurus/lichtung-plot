@@ -331,6 +331,15 @@ output = profiles.render()
 `at_or_above` 左连续，不添加 jitter；`complementary` 与 `tail` 不能同时声明。
 非缺省分母范围会写入自动统计轴标题，显式 `y_label` 优先。
 
+`stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
+绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
+逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻
+或时长位置，并保留重复记录不聚合。`baseline` 默认使用值轴原单位下的真实零点
+（随目标单位换算），也接受 `Baseline.constant(...)` 或 `Baseline.values(...)`；
+对数等非线性值轴必须显式指定域内基线。`head="none"` 仅绘制杆段（`ElementRole.STEM`）
+而不生成 `ElementRole.STEM_HEAD`；`orientation="horizontal"` 交换显示轴方向。
+可通过 `.get_baseline()`、`.get_head()` 与 `.get_orientation()` 读回配置。
+
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
 `Violin` 和 `Raincloud`。调用 `significance_attached` 或

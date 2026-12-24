@@ -103,6 +103,7 @@ impl CategoricalBinding {
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
+                | PlotKind::Stem
                 | PlotKind::Scatter
                 | PlotKind::Histogram
                 | PlotKind::Density

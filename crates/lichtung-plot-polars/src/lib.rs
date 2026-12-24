@@ -50,7 +50,7 @@ pub use frontend::{
     Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Forest, Heatmap, Histogram,
     HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix,
     MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Scatter,
-    StackedBar, StackedHorizontalBar, Stackplot, Stairs, Step, Table, Trajectory, Violin,
+    StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, Table, Trajectory, Violin,
     Waterfall,
 };
 pub use layers::LayerAdapter;

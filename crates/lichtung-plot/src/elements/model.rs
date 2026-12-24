@@ -98,6 +98,10 @@ pub enum ElementRole {
     Connector,
     /// Dumbbell endpoint marker.
     Endpoint,
+    /// Stem segment from baseline to value.
+    Stem,
+    /// Stem endpoint head marker.
+    StemHead,
     /// Regression fitted line.
     FitLine,
     /// Value / estimate / terminal data label.
@@ -157,6 +161,8 @@ impl ElementRole {
             Self::ScaleBar => "scale_bar",
             Self::Connector => "connector",
             Self::Endpoint => "endpoint",
+            Self::Stem => "stem",
+            Self::StemHead => "stem_head",
             Self::FitLine => "fit_line",
             Self::DataLabel => "data_label",
             Self::StatusLabel => "status_label",
@@ -210,6 +216,8 @@ impl ElementRole {
             "scale_bar" => Self::ScaleBar,
             "connector" => Self::Connector,
             "endpoint" => Self::Endpoint,
+            "stem" => Self::Stem,
+            "stem_head" => Self::StemHead,
             "fit_line" => Self::FitLine,
             "data_label" => Self::DataLabel,
             "status_label" => Self::StatusLabel,
@@ -2228,6 +2236,11 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Line => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
         K::Step | K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
         K::Stairs => &[(R::Line, None, 0), (R::Area, None, 0)],
+        K::Stem => &[
+            (R::Stem, None, 0),
+            (R::StemHead, None, 0),
+            (R::ReferenceLine, None, 0),
+        ],
         K::Interaction => &[
             (R::Line, None, 0),
             (R::Point, None, 0),

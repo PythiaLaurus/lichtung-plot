@@ -293,6 +293,23 @@ pub(crate) fn mark_preference(
                 point_ink(theme.marks.get_points().get_radii().get_scatter())?,
             )
         }
+        PlotKind::Stem => {
+            let marks = standard!("Stem", F::Stem(marks) => marks);
+            let stem_w = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_strokes()
+                    .get_connectors()
+                    .get_dumbbell_connector()
+                    .backend_style(),
+            )?;
+            let head_w = if plot.stem_head_spec() == crate::plots::StemHead::None {
+                0.0
+            } else {
+                point_ink(theme.marks.get_points().get_radii().get_scatter())?
+            };
+            (marks.checked_primary_mark_count()?, stem_w.max(head_w))
+        }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = standard!("Line", F::Line { marks, .. } => marks);
             let stroke = if plot.kind() == PlotKind::Line {

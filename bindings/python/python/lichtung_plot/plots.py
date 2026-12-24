@@ -65,6 +65,7 @@ from ._owners import (
     StackedHorizontalBar,
     Step,
     Stairs,
+    Stem,
     Table,
     Trajectory,
     Violin,
@@ -111,6 +112,7 @@ class PlotKind(_Enum):
     TRAJECTORY = "trajectory"
     STACKPLOT = "stackplot"
     LINE_PATH = "line_path"
+    STEM = "stem"
     INTERACTION = "interaction"
     COEFFICIENT = "coefficient"
     FOREST = "forest"
@@ -197,6 +199,7 @@ __all__ = [
     "StackedHorizontalBar",
     "Step",
     "Stairs",
+    "Stem",
     "Table",
     "Trajectory",
     "Violin",

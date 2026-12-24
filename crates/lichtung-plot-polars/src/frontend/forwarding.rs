@@ -1500,6 +1500,63 @@ impl PlotAdapter<'_, kind::Ecdf> {
     }
 }
 
+impl PlotAdapter<'_, kind::Stem> {
+    /// Bind or declare the signed value-axis baseline.
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source,
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Restore the default zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Select the stem endpoint head marker.
+    #[must_use]
+    pub fn head(mut self, head: lichtung_plot::plots::StemHead) -> Self {
+        self.plot = self.plot.head(head);
+        self
+    }
+
+    /// Read the authored stem head policy.
+    #[must_use]
+    pub fn get_head(&self) -> lichtung_plot::plots::StemHead {
+        self.plot.get_head()
+    }
+
+    /// Select the stem orientation (`Vertical` or `Horizontal`).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored stem orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
 impl<K: kind::KernelDensity> PlotAdapter<'_, K> {
     /// Select a width rule or an absolute bandwidth in the sample unit.
     #[must_use]

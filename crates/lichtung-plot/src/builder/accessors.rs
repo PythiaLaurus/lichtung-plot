@@ -434,6 +434,22 @@ impl PlotDescription {
                 | PlotInput::LinePath { y, .. },
                 false,
             ) => y,
+            (
+                PlotInput::Stem {
+                    position,
+                    orientation: crate::coordinates::Orientation::Vertical,
+                    ..
+                },
+                true,
+            )
+            | (
+                PlotInput::Stem {
+                    position,
+                    orientation: crate::coordinates::Orientation::Horizontal,
+                    ..
+                },
+                false,
+            ) => position,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -1160,6 +1176,10 @@ impl PlotDescription {
         Some(match key {
             X => match self.kind() {
                 PlotKind::Histogram | PlotKind::Ecdf => Role::Samples,
+                PlotKind::Stem => match self.stem_orientation_spec() {
+                    crate::coordinates::Orientation::Vertical => Role::Position,
+                    crate::coordinates::Orientation::Horizontal => Role::Value,
+                },
                 PlotKind::Density => {
                     if self.is_supplied_density() {
                         Role::X
@@ -1185,6 +1205,10 @@ impl PlotDescription {
             },
             Y => match self.kind() {
                 PlotKind::PointInterval | PlotKind::Beeswarm => Role::Category,
+                PlotKind::Stem => match self.stem_orientation_spec() {
+                    crate::coordinates::Orientation::Vertical => Role::Value,
+                    crate::coordinates::Orientation::Horizontal => Role::Position,
+                },
                 PlotKind::Density if self.is_supplied_density() => Role::Density,
                 PlotKind::Forest | PlotKind::Coefficient => Role::Term,
                 PlotKind::Interaction => Role::Estimate,
@@ -1266,6 +1290,14 @@ impl PlotDescription {
                 crate::coordinates::Orientation::Vertical => Self::axis_column(edges),
                 crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(values)),
             },
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(position),
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
+            },
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1336,6 +1368,14 @@ impl PlotDescription {
             PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
                 crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(values)),
                 crate::coordinates::Orientation::Horizontal => Self::axis_column(edges),
+            },
+            PlotInput::Stem {
+                position,
+                value,
+                orientation,
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(position),
             },
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
@@ -1408,7 +1448,8 @@ impl PlotDescription {
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory
-                | PlotKind::LinePath => self.x_data_column(),
+                | PlotKind::LinePath
+                | PlotKind::Stem => self.x_data_column(),
                 PlotKind::Violin => {
                     if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
                         None
@@ -1424,7 +1465,8 @@ impl PlotDescription {
                 | PlotKind::Coefficient
                 | PlotKind::Forest
                 | PlotKind::Beeswarm
-                | PlotKind::Heatmap => self.y_data_column(),
+                | PlotKind::Heatmap
+                | PlotKind::Stem => self.y_data_column(),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
@@ -1461,6 +1503,12 @@ impl PlotDescription {
             PlotInput::Scatter { x, y } => Self::axis_column(x)
                 .into_iter()
                 .chain(Self::axis_column(y))
+                .collect(),
+            PlotInput::Stem {
+                position, value, ..
+            } => Self::axis_column(position)
+                .into_iter()
+                .chain(std::iter::once(DataColumn::Numeric(value)))
                 .collect(),
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
@@ -3192,6 +3240,17 @@ impl PlotDescription {
 
     pub(crate) fn explicit_x_ticks(&self) -> Option<&[DisplayTick]> {
         self.payload.axes[0].exact_ticks.as_deref()
+    }
+
+    pub(crate) fn stem_head_spec(&self) -> crate::plots::StemHead {
+        self.payload.stem_head
+    }
+
+    pub(crate) fn stem_orientation_spec(&self) -> crate::coordinates::Orientation {
+        match self.payload.input.as_ref() {
+            PlotInput::Stem { orientation, .. } => *orientation,
+            _ => crate::coordinates::Orientation::Vertical,
+        }
     }
 
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {

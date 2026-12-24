@@ -455,6 +455,21 @@ recipe stores `input.samples.values` and optional `weights`, plus
 `ecdf_tail = "at_or_below" | "above" | "at_or_above"`. Replacing data recomputes
 the jumps and members; a frozen output and its result are not recomputed.
 
+`stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
+constructs a `Stem` plot with `DataRole.POSITION`, `DataRole.VALUE`, and
+optional bound `DataRole.BASELINE` (when using `Baseline.values(...)`).
+`position` accepts categorical, raw-key, numeric, date, instant, or duration
+values; duplicate positions are retained. The default baseline is true zero in
+the value source unit; nonlinear value scales require an explicit in-domain
+baseline. `head="circle"` (default) emits `ElementRole.STEM` and
+`ElementRole.STEM_HEAD`, while `head="none"` draws stems only without
+`ElementRole.STEM_HEAD`. `orientation="vertical" | "horizontal"` swaps the
+displayed axes. `.baseline(...)`, `.clear_baseline()`, `.get_baseline()`,
+`.head(...)`, `.get_head()`, `.orientation(...)`, and `.get_orientation()`
+configure and inspect these settings; full recipes store `input.records`
+(`position`, `value`, optional `position_type`), optional `baseline`,
+`stem_head`, and `orientation`.
+
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the

@@ -23,7 +23,7 @@ use crate::{
     spec::{
         AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
         HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, ValueSort,
+        QqLine, RawOverlay, RegressionBand, StemHead, ValueSort,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -127,6 +127,7 @@ choice!(crate::plots::StackAlignment {Exact=>"exact",Interpolate=>"interpolate",
 choice!(crate::plots::StackBaseline {Zero=>"zero",Sym=>"sym",Wiggle=>"wiggle",WeightedWiggle=>"weighted_wiggle"});
 choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
+choice!(StemHead {Circle=>"circle",None=>"none"});
 impl Encode for ConnectionTemplate {
     fn encode(&self) -> Value {
         if let Some(name) = self.name() {
@@ -744,6 +745,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::plots::StackNorm>("normalization"),
     grammar::optional::<crate::plots::StackBaseline>("stack_baseline"),
     grammar::optional::<LinePathStyle>("line_path_style"),
+    grammar::optional::<StemHead>("stem_head"),
+    grammar::optional::<crate::coordinates::Orientation>("orientation"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
     grammar::optional::<crate::plots::Positions>("position"),
@@ -1085,6 +1088,12 @@ impl Blueprint {
         let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
         let regression_band = field(fields, "regression_band", Some(RegressionBand::default()))?;
         let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+        let stem_head = field(fields, "stem_head", Some(StemHead::default()))?;
+        let stem_orientation = field(
+            fields,
+            "orientation",
+            Some(crate::coordinates::Orientation::Vertical),
+        )?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let step_where = field(
@@ -1450,6 +1459,15 @@ impl Blueprint {
                 }
                 bar_controls.install(description, resolver)?;
                 let payload = description.payload_mut();
+                payload.stem_head = stem_head;
+                if kind == PlotKind::Stem {
+                    let crate::input::PlotInput::Stem { orientation, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a stem input"));
+                    };
+                    *orientation = stem_orientation;
+                }
                 payload.position = position;
                 payload.caption = caption;
                 payload.series_key = series_key;
@@ -2579,6 +2597,20 @@ impl PlotDescription {
             &self.line_path_style,
             &LinePathStyle::default(),
         );
+        if self.kind() == PlotKind::Stem {
+            authored(
+                &mut fields,
+                "stem_head",
+                &self.payload.stem_head,
+                &StemHead::default(),
+            );
+            authored(
+                &mut fields,
+                "orientation",
+                &self.stem_orientation_spec(),
+                &crate::coordinates::Orientation::Vertical,
+            );
+        }
         if !self.payload.position.steps().is_empty() {
             fields.insert(
                 "position",

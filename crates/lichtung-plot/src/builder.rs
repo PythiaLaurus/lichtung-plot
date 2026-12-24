@@ -801,6 +801,16 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a two-dimensional stem (lollipop) plot from positions and values.
+    #[must_use]
+    pub fn stem(position: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Stem> {
+        Self::new(PlotInput::Stem {
+            position: position.into(),
+            value,
+            orientation: crate::coordinates::Orientation::Vertical,
+        })
+    }
+
     /// Construct a precomputed interaction-profile plot.
     #[must_use]
     pub fn interaction(

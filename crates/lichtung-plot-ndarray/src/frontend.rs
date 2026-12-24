@@ -214,6 +214,7 @@ families!(
     Stairs,
     Trajectory,
     LinePath,
+    Stem,
     Interaction,
     Coefficient,
     Forest,
