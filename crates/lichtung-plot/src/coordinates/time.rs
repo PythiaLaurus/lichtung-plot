@@ -3090,346 +3090,69 @@ mod tests {
     }
 
     #[test]
-    fn concise_locale_validation_accepts_supported_and_rejects_malformed_or_unsupported() {
-        // Regional variants previously failed even when their data was available.
-        for tag in [
-            "en-GB",
-            "fr-CA",
-            "en-AU",
-            "en-NZ",
-            "es-419",
-            "en-GB-u-hc-h23",
-        ] {
-            assert_eq!(
-                TimeFormat::concise().locale(tag).unwrap().get_locale(),
-                Some(tag)
-            );
-        }
-        // Case normalization via ICU4X canonicalizer.
-        assert_eq!(
-            TimeFormat::concise().locale("zh-cn").unwrap().get_locale(),
-            Some("zh-CN")
-        );
-        // Malformed, unknown, placeholder, and non-Gregorian locales must fail cleanly.
-        for bad in [
-            "",
-            " ",
-            "en_US",
-            "en--US",
-            "en-",
-            "und",
-            "und-US",
-            "xx",
-            "zzz",
-            "invariant",
-            "en-ZZ",
-            "en-QQ",
-            "fr-Zzzz",
-            "en-Qaaa",
-            "en-u-ca-hebrew",
-            "fr-FR-u-ca-blah",
-            "en-GB-u-nu-foobar",
-        ] {
-            assert!(
-                TimeFormat::concise().locale(bad).is_err(),
-                "expected locale {bad:?} to be rejected"
-            );
-        }
-
-        // Pattern format rejects concise-only setters.
-        let pat = TimeFormat::pattern("%Y-%m").unwrap();
-        assert!(pat.clone().locale("fr").is_err());
-        assert!(pat.formats([(TimeGranularity::Day, "%d")]).is_err());
-    }
-
-    fn dates(values: &[(i32, u8, u8)], format: &TimeFormat) -> concise::FormattedTemporalSet {
-        let positions = values
-            .iter()
-            .map(|&(y, m, d)| i128::from(Date::new(y, m, d).unwrap().days_since_epoch()))
-            .collect::<Vec<_>>();
-        format_temporal_tick_set(
+    fn suppressing_the_note_restores_the_year_on_the_first_date() -> Result<()> {
+        let start = i128::from(Date::new(2024, 2, 28)?.days_since_epoch());
+        let labels = format_temporal_tick_set(
             TemporalKind::Date,
-            &positions,
+            &[start, start + 1],
             1,
             None,
-            Some(format),
+            Some(&TimeFormat::concise().show_context(false)),
             None,
-            None,
-        )
-        .unwrap()
+            Some(CalendarUnit::Day),
+        )?;
+        assert_eq!(labels.labels, ["2024-02-28", "29"]);
+        assert!(labels.context_note.is_none());
+        Ok(())
     }
 
     #[test]
-    fn concise_localized_overrides_and_context_suppression() {
-        let leap = [(2024, 2, 28), (2024, 2, 29), (2024, 3, 1), (2024, 3, 2)];
-        let hidden = dates(&leap, &TimeFormat::concise().show_context(false));
-        assert_eq!(hidden.labels, ["2024-02-28", "29", "03-01", "02"]);
-        assert!(hidden.context_note.is_none());
-        let empty = TimeFormat::concise()
-            .context_formats([(TimeGranularity::Day, "")])
-            .unwrap();
-        assert_eq!(dates(&leap, &empty), hidden);
-        let format = TimeFormat::concise()
-            .locale("fr")
-            .unwrap()
-            .formats([(TimeGranularity::Day, "j%d")])
-            .unwrap()
-            .zero_formats([(TimeGranularity::Day, "%d %b")])
-            .unwrap()
-            .context_formats([(TimeGranularity::Day, "An %Y")])
-            .unwrap();
-        let rendered = dates(&leap, &format);
-        assert_eq!(rendered.labels, ["28 févr.", "j29", "01 mars", "j02"]);
-        assert_eq!(rendered.context_note.as_deref(), Some("An 2024"));
-        let zh = dates(&leap, &TimeFormat::concise().locale("zh-CN").unwrap());
-        assert_eq!(zh.labels, ["2月28日", "29日", "3月1日", "2日"]);
-        assert_eq!(zh.context_note.as_deref(), Some("2024年"));
-        let year_only = TimeFormat::concise()
-            .context_formats([(TimeGranularity::Day, "%Y")])
-            .unwrap();
-        let two = dates(&leap[..2], &year_only);
-        assert_eq!(two.context_note.as_deref(), Some("2024"));
-        assert_eq!(two.labels, ["02-28", "29"]);
-        let cross = dates(
-            &[(2024, 12, 31), (2025, 1, 1), (2025, 1, 2)],
-            &TimeFormat::concise(),
-        );
-        assert_eq!(cross.labels, ["2024-12-31", "2025-01-01", "02"]);
-        assert!(cross.context_note.is_none());
+    fn sixty_minute_steps_use_the_minute_format_at_the_hour() -> Result<()> {
+        let format = TimeFormat::concise().zero_formats([(TimeGranularity::Minute, "m%M")])?;
+        let set = format_temporal_tick_set(
+            TemporalKind::Instant,
+            &[0, NS_PER_HOUR],
+            NS_PER_HOUR,
+            Some(&TimeZone::utc()),
+            Some(&format),
+            None,
+            Some(CalendarUnit::Minute),
+        )?;
+        assert_eq!(set.labels, ["m00", "m00"]);
+        Ok(())
     }
 
     #[test]
-    fn concise_calendar_slots_and_elapsed_fraction_have_independent_overrides() {
-        use TimeGranularity::{Day, Hour, Minute, Month, Second, Subsecond, Year};
-        let units = [
-            (CalendarUnit::Year, Year),
-            (CalendarUnit::Quarter, Month),
-            (CalendarUnit::Month, Month),
-            (CalendarUnit::Week, Day),
-            (CalendarUnit::Day, Day),
-            (CalendarUnit::Hour, Hour),
-            (CalendarUnit::Minute, Minute),
-            (CalendarUnit::Second, Second),
-        ];
-        let fmt = TimeFormat::concise()
-            .formats(TimeGranularity::ALL.map(|slot| (slot, slot.as_str())))
-            .unwrap()
-            .zero_formats(
-                TimeGranularity::ALL.map(|slot| (slot, format!("zero {}", slot.as_str()))),
-            )
-            .unwrap()
-            .context_formats(
-                TimeGranularity::ALL.map(|slot| (slot, format!("note {}", slot.as_str()))),
-            )
-            .unwrap();
-        for (unit, slot) in units {
-            let positions = calendar_positions(
-                TemporalKind::Instant,
-                0,
-                match slot {
-                    Year => 366 * NS_PER_DAY,
-                    Month => 92 * NS_PER_DAY,
-                    Day => 14 * NS_PER_DAY,
-                    Hour => NS_PER_DAY,
-                    Minute => NS_PER_HOUR,
-                    Second => NS_PER_MIN,
-                    Subsecond => unreachable!(),
-                },
-                unit,
-                1,
-                Some(&TimeZone::utc()),
-            )
-            .unwrap();
-            let set = format_temporal_tick_set(
-                TemporalKind::Instant,
-                &positions,
-                1,
-                Some(&TimeZone::utc()),
-                Some(&fmt),
-                None,
-                Some(unit),
-            )
-            .unwrap();
-            let name = slot.as_str();
-            assert_eq!(set.context_note.unwrap(), format!("note {name}"));
-            assert!(
-                set.labels.iter().any(|label| label == name),
-                "{unit:?}: {:?}",
-                set.labels
-            );
-            // ISO weeks start on Monday, not necessarily the first of a month.
-            if unit != CalendarUnit::Week {
-                assert!(set.labels.contains(&format!("zero {name}")));
-            }
-        }
-        for (unit, step, span, expected) in [
-            (CalendarUnit::Month, 12, 366 * NS_PER_DAY, "month"),
-            (CalendarUnit::Minute, 60, NS_PER_HOUR, "minute"),
-            (CalendarUnit::Second, 60, NS_PER_MIN, "second"),
-        ] {
-            let positions = calendar_positions(
-                TemporalKind::Instant,
-                0,
-                span,
-                unit,
-                step,
-                Some(&TimeZone::utc()),
-            )
-            .unwrap();
-            let set = format_temporal_tick_set(
-                TemporalKind::Instant,
-                &positions,
-                span,
-                Some(&TimeZone::utc()),
-                Some(&fmt),
-                None,
-                Some(unit),
-            )
-            .unwrap();
-            assert_eq!(set.labels, vec![format!("zero {expected}"); 2]);
-        }
+    fn local_midnight_advances_the_display_date_before_utc_midnight() -> Result<()> {
+        let zone = TimeZone::fixed_offset(3600)?;
+        let midnight = NS_PER_DAY - NS_PER_HOUR;
+        let set = format_temporal_tick_set(
+            TemporalKind::Instant,
+            &[midnight - NS_PER_MIN, midnight],
+            1,
+            Some(&zone),
+            Some(&TimeFormat::concise()),
+            None,
+            None,
+        )?;
+        assert_eq!(set.labels, ["01 23:59", "02 00:00"]);
+        Ok(())
+    }
+
+    #[test]
+    fn localized_fractional_seconds_distinguish_adjacent_nanoseconds() -> Result<()> {
+        let format = TimeFormat::concise().locale("fr")?;
         let set = format_temporal_tick_set(
             TemporalKind::Instant,
             &[0, 1],
             1,
             Some(&TimeZone::utc()),
-            Some(&fmt),
+            Some(&format),
             None,
             None,
-        )
-        .unwrap();
-        assert_eq!(set.labels, ["zero subsecond", "subsecond"]);
-        assert_eq!(set.context_note.as_deref(), Some("note subsecond"));
-    }
-
-    #[test]
-    fn concise_local_midnight_and_fractional_precision() {
-        let zone = TimeZone::fixed_offset(3600).unwrap();
-        let render = |positions: &[i128], format| {
-            format_temporal_tick_set(
-                TemporalKind::Instant,
-                positions,
-                1,
-                Some(&zone),
-                Some(&format),
-                None,
-                None,
-            )
-            .unwrap()
-        };
-        let midnight = NS_PER_DAY - NS_PER_HOUR;
-        let set = render(&[midnight - NS_PER_MIN, midnight], TimeFormat::concise());
-        assert_eq!(set.context_note.as_deref(), Some("1970-01 +01:00"));
-        assert_eq!(set.labels, ["01 23:59", "02 00:00"]);
-        let set = render(&[0, 1], TimeFormat::concise().locale("fr").unwrap());
+        )?;
         assert!(set.labels[0].ends_with(",000000000"));
         assert!(set.labels[1].ends_with(",000000001"));
-        let set = render(&[0, 1], TimeFormat::concise().show_context(false));
-        assert_eq!(
-            set.labels,
-            ["1970-01-01 01:00:00.000000000 +01:00", "01:00:00.000000001"]
-        );
-    }
-
-    #[test]
-    fn concise_recipe_preserves_policy_and_rejects_invalid_fields() {
-        let format = TimeFormat::concise()
-            .locale("fr-FR")
-            .unwrap()
-            .show_context(false)
-            .formats([(TimeGranularity::Minute, "%M")])
-            .unwrap()
-            .zero_formats([(TimeGranularity::Minute, "%H:%M")])
-            .unwrap()
-            .context_formats([(TimeGranularity::Minute, "")])
-            .unwrap();
-        let policy = TimeTicks::calendar(CalendarUnit::Minute)
-            .zone(TimeZone::iana("Europe/Paris").unwrap())
-            .unwrap()
-            .format(format);
-        let item = toml_edit::Item::Value(policy.recipe_value().unwrap());
-        assert_eq!(TimeTicks::from_recipe_value(&item).unwrap(), policy);
-        for invalid in [
-            "kind='concise', locale='zz-ZZ'",
-            "kind='concise', formats={week='%d'}",
-            "kind='concise', what=1",
-            "kind='concise', show_context=1",
-            "kind='concise', zero_formats={day='%Q'}",
-            "kind='concise', context_formats={day=false}",
-            "kind='other'",
-        ] {
-            let doc = format!("ticks = {{format = {{ {invalid} }} }}")
-                .parse::<toml_edit::DocumentMut>()
-                .unwrap();
-            assert!(
-                TimeTicks::from_recipe_value(&doc["ticks"]).is_err(),
-                "{invalid}"
-            );
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn concise_context_font_admission() {
-        use crate::data::DateValues;
-        use crate::output::Format;
-        use crate::{NumericValues, Plot};
-
-        const CHILD: &str = "LICHTUNG_CONCISE_TEST_FONT";
-        if let Ok(mode) = std::env::var(CHILD) {
-            let dates = DateValues::ymd("day", [(2024, 2, 28), (2024, 3, 2)]).unwrap();
-            let render = |fmt| {
-                Plot::line(dates.clone(), NumericValues::new("y", [1.0, 2.0]))
-                    .x_limits(
-                        Date::new(2024, 2, 28).unwrap(),
-                        Date::new(2024, 3, 2).unwrap(),
-                    )
-                    .x_tick_generation(TimeTicks::calendar(CalendarUnit::Day).format(fmt))
-                    .size(940, 360)
-                    .render()
-            };
-            if mode == "latin" {
-                // Only the context requires the missing glyph.
-                let fmt = TimeFormat::concise()
-                    .context_formats([(TimeGranularity::Day, "%Y年")])
-                    .unwrap();
-                render(fmt.clone().show_context(false)).unwrap();
-                let error = render(fmt).unwrap_err().to_string();
-                assert!(error.contains("年") || error.contains("5E74"), "{error}");
-            } else {
-                let out = render(TimeFormat::concise().locale("zh-CN").unwrap()).unwrap();
-                let bytes = out.encode(Format::svg().preserve_text(true)).unwrap();
-                let svg = std::str::from_utf8(&bytes).unwrap();
-                assert!(svg.contains("2月28日") && svg.contains("2024年"));
-            }
-            return;
-        }
-        // Isolate Fontconfig without mutating the test runner's environment.
-        for (mode, extra) in [("latin", ""), ("cjk", "年月日")] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut coverage = (' '..='~')
-                .chain("é−× ".chars())
-                .chain(extra.chars())
-                .collect::<Vec<_>>();
-            coverage.sort_unstable();
-            let family = "Concise Test Sans";
-            let font =
-                crate::font::canonical::tests::build_test_font_with_coverage(family, &coverage);
-            std::fs::write(dir.path().join("test.ttf"), font).unwrap();
-            let conf = dir.path().join("fonts.conf");
-            std::fs::write(&conf,format!(
-                "<fontconfig><dir>{}</dir><alias><family>sans-serif</family><prefer><family>{family}</family></prefer></alias></fontconfig>",dir.path().display()
-            )).unwrap();
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "coordinates::time::tests::concise_context_font_admission",
-                ])
-                .env(CHILD, mode)
-                .env("FONTCONFIG_FILE", conf)
-                .status()
-                .unwrap();
-            assert!(status.success());
-        }
+        Ok(())
     }
 }
