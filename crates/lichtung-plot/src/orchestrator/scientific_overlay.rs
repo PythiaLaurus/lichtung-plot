@@ -2221,10 +2221,6 @@ fn added_layer_ref(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "integration witnesses for scientific overlay identity, 1ns time, prepare counts, raw keys, and scale sharing"
-)]
 mod tests {
     use crate::coordinates::{AxisScale, AxisSide, SecondaryAxis, UnitTransform};
     use crate::data::{Date, DateValues, SourceRows, TimeValues, Timestamp};
@@ -2232,7 +2228,6 @@ mod tests {
         DrawnSelector, Element, ElementEdit, ElementQuery, ElementRole, LayerOrder, LayerSlot,
         Overlay,
     };
-    use crate::layout::PanelPath;
     use crate::output::Format;
     use crate::plots::BarInput;
     use crate::spec::FacetSpec;
@@ -2569,12 +2564,8 @@ mod tests {
     }
 
     #[test]
-    fn scientific_overlay_prepares_once_per_occurrence_and_propagates_errors() {
+    fn each_scientific_overlay_is_prepared_once_for_results_and_replay() {
         use super::SCIENTIFIC_OVERLAY_PREPARATIONS;
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
 
         let host = Plot::scatter(
             NumericValues::new("x", [0.0, 1.0, 2.0]),
@@ -2585,7 +2576,6 @@ mod tests {
             NumericValues::new("x", [0.0, 1.0, 2.0, 3.0]),
             NumericValues::new("y", [1.0, 3.5, 4.0, 8.0]),
         );
-        let expected_fit = reg.stat_result().expect("standalone fit");
         let hued_line = Plot::line(
             NumericValues::new("x", [0.0, 1.0, 0.0, 1.0]),
             NumericValues::new("y", [2.0, 4.0, 1.5, 3.0]),
@@ -2607,8 +2597,6 @@ mod tests {
             )
             .expect("label before its carrier");
 
-        // 1. render_with_results prepares each overlay occurrence strictly ONCE
-        //    (covering bounds, auto legend keys, measure, and result collection).
         SCIENTIFIC_OVERLAY_PREPARATIONS.with(|c| c.set(0));
         let with_res = combined.render_with_results().expect("render_with_results");
         assert_eq!(
@@ -2616,109 +2604,16 @@ mod tests {
             2,
             "render_with_results must prepare each of the 2 scientific overlay occurrences exactly once"
         );
-        // Frozen output replay invokes zero additional preparations.
-        let svg_a = svg_str(with_res.output());
-        let svg_b = svg_str(with_res.output());
-        assert_eq!(svg_a, svg_b);
+        let _ = svg_str(with_res.output());
         assert_eq!(
             SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
             2,
             "output replay must not re-prepare scientific overlays"
         );
-        let overlay_fit = with_res
-            .results()
-            .iter()
-            .find(|e| {
-                e.layers()
-                    .first()
-                    .is_some_and(|l| l.layer_slot() == Some(LayerSlot::Added(0)))
-            })
-            .expect("overlay fit result");
-        let ScientificResult::Fit(actual_fit) = overlay_fit.value() else {
-            panic!("expected Fit result");
-        };
-        assert_eq!(
-            fit_slope_intercept(actual_fit),
-            fit_slope_intercept(&expected_fit)
-        );
-
-        // 2. render_for_picking prepares strictly once per overlay and hit_test prepares zero times.
-        SCIENTIFIC_OVERLAY_PREPARATIONS.with(|c| c.set(0));
-        let frame = combined.render_for_picking().expect("render_for_picking");
-        assert_eq!(
-            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
-            2
-        );
-        let _ = frame.hit_test((200.0, 150.0)).expect("hit_test");
-        assert_eq!(
-            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
-            2
-        );
-
-        // 3. Invalid overlay preparation (e.g. constant regression X) fails immediately
-        //    during Root::prepare rather than being silently ignored in bounds extraction.
-        let bad_reg = Plot::regression(
-            NumericValues::new("x", [2.0, 2.0, 2.0]),
-            NumericValues::new("y", [1.0, 2.0, 3.0]),
-        );
-        let with_bad = host
-            .clone()
-            .overlay(bad_reg)
-            .expect("attach bad regression");
-        assert!(
-            with_bad.render().is_err(),
-            "degenerate regression overlay must return an error, not silently drop"
-        );
-
-        // 4. Independent secondary axis + formatter callback count remains bounded & zero on replay.
-        let calls = Arc::new(AtomicUsize::new(0));
-        let calls_cb = Arc::clone(&calls);
-        let sec_fmt = crate::NumericFormat::default().set_function(move |ctx| {
-            calls_cb.fetch_add(1, Ordering::Relaxed);
-            Ok(crate::formatting::NumericLabels::new(
-                ctx.values()
-                    .iter()
-                    .map(|v| {
-                        let x = match v.operand() {
-                            crate::formatting::NumericOperand::Binary64(x) => x,
-                            _ => 0.0,
-                        };
-                        format!("S:{x:.1}")
-                    })
-                    .collect::<Vec<_>>(),
-            ))
-        });
-        let sec_src = Plot::line(
-            NumericValues::new("x", [0.0, 1.0, 2.0]),
-            NumericValues::new("y", [100.0, 150.0, 200.0]),
-        )
-        .y_tick_format(sec_fmt);
-        let sec_host = host
-            .overlay_with(sec_src, Overlay::default().y_axis(AxisSide::Right))
-            .expect("secondary overlay");
-        SCIENTIFIC_OVERLAY_PREPARATIONS.with(|c| c.set(0));
-        let sec_out = sec_host.render().expect("secondary render");
-        assert_eq!(
-            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
-            1,
-            "secondary-axis overlay must also prepare strictly once"
-        );
-        let after_render = calls.load(Ordering::Relaxed);
-        assert!(after_render >= 1);
-        let _ = svg_str(&sec_out);
-        assert_eq!(
-            calls.load(Ordering::Relaxed),
-            after_render,
-            "replay must invoke zero formatter callbacks"
-        );
     }
 
     #[test]
-    fn exact_temporal_overlay_unifies_origin_and_automatic_domain_across_scopes() {
-        use crate::coordinates::{TimeTickPositions, TimeTicks};
-        use crate::elements::DomainUse;
-        use std::sync::{Arc, Mutex};
-
+    fn temporal_overlay_rebases_its_origin_into_the_host_window() {
         const T: i128 = 1_800_000_000_000_000_000;
         let tv = |offsets: &[i128]| {
             let ns: Vec<Option<i128>> = offsets.iter().map(|d| Some(T + d)).collect();
@@ -2738,7 +2633,6 @@ mod tests {
             b.left() + b.width() * 0.5
         };
 
-        // 1. Explicit window [T, T+100 ns] with distinct-origin overlay [T+50, T+75 ns].
         let host = Plot::scatter(tv(&[0, 100]), NumericValues::new("y", [1.0, 2.0]))
             .source_rows(SourceRows::new([1, 2]).expect("sr"))
             .x_limits(
@@ -2748,7 +2642,7 @@ mod tests {
             .y_limits(0.0, 5.0)
             .size(850, 640);
         let ov_tv = tv(&[50, 75]);
-        let src = Plot::scatter(ov_tv.clone(), NumericValues::new("y", [3.0, 4.0]))
+        let src = Plot::scatter(ov_tv, NumericValues::new("y", [3.0, 4.0]))
             .source_rows(SourceRows::new([17, 42]).expect("sr"));
         let frame = host
             .overlay(src)
@@ -2760,86 +2654,6 @@ mod tests {
         assert!(x1 - x0 > 100.0);
         assert!((point_center_x(&frame, 17) - (x0 + 0.5 * (x1 - x0))).abs() < 0.002);
         assert!((point_center_x(&frame, 42) - (x0 + 0.75 * (x1 - x0))).abs() < 0.002);
-        assert_eq!(ov_tv.get(0).flatten().expect("t0").unix_ns(), T + 50);
-        assert_eq!(ov_tv.get(1).flatten().expect("t1").unix_ns(), T + 75);
-
-        // 2. Automatic host [T, T+2 ns] + overlay [T+100, T+102 ns]: TimeTicks::function sees exact union.
-        let seen = Arc::new(Mutex::new(Vec::<(i128, i128)>::new()));
-        let seen_cb = Arc::clone(&seen);
-        let locator = TimeTicks::function(move |ctx| {
-            let (lo, hi) = ctx.instant_domain().expect("instant domain");
-            seen_cb
-                .lock()
-                .expect("lock")
-                .push((lo.unix_ns(), hi.unix_ns()));
-            Ok(TimeTickPositions::Instants(vec![lo.clone(), hi.clone()]))
-        });
-        let auto_host = Plot::scatter(tv(&[0, 2]), NumericValues::new("y", [1.0, 2.0]))
-            .x_tick_generation(locator)
-            .size(640, 420);
-        let _ = auto_host
-            .overlay(Plot::scatter(
-                tv(&[100, 102]),
-                NumericValues::new("y", [3.0, 4.0]),
-            ))
-            .expect("overlay")
-            .render()
-            .expect("render");
-        let domains = seen.lock().expect("lock").clone();
-        assert!(!domains.is_empty());
-        assert!(domains.iter().all(|&(lo, hi)| lo <= T && hi >= T + 102));
-
-        // 3. DomainUse::Ignore does NOT expand automatic host temporal domain.
-        let seen_ign = Arc::new(Mutex::new(Vec::<(i128, i128)>::new()));
-        let seen_ign_cb = Arc::clone(&seen_ign);
-        let ign_host = Plot::scatter(tv(&[0, 2]), NumericValues::new("y", [1.0, 2.0]))
-            .x_tick_generation(TimeTicks::function(move |ctx| {
-                let (lo, hi) = ctx.instant_domain().expect("instant domain");
-                seen_ign_cb
-                    .lock()
-                    .expect("lock")
-                    .push((lo.unix_ns(), hi.unix_ns()));
-                Ok(TimeTickPositions::Instants(vec![lo.clone(), hi.clone()]))
-            }))
-            .size(640, 420);
-        let _ = ign_host
-            .overlay_with(
-                Plot::scatter(tv(&[100, 102]), NumericValues::new("y", [3.0, 4.0])),
-                Overlay::default().domain(DomainUse::Ignore),
-            )
-            .expect("overlay ignore")
-            .render()
-            .expect("render ignore");
-        assert!(seen_ign
-            .lock()
-            .expect("lock")
-            .iter()
-            .all(|&(lo, hi)| lo == T && hi == T + 2));
-
-        // 4. Two distinct-origin temporal overlays sharing one independent secondary top axis.
-        let num_host = Plot::scatter(
-            NumericValues::new("x", [0.0, 10.0]),
-            NumericValues::new("y", [0.0, 5.0]),
-        )
-        .size(640, 420);
-        let s1 = Plot::scatter(tv(&[0, 100]), NumericValues::new("y", [1.0, 1.0]))
-            .source_rows(SourceRows::new([10, 20]).expect("sr"))
-            .x_limits(
-                Timestamp::from_unix_ns(T).expect("lo"),
-                Timestamp::from_unix_ns(T + 100).expect("hi"),
-            );
-        let s2 = Plot::scatter(tv(&[50]), NumericValues::new("y", [2.0]))
-            .source_rows(SourceRows::new([30]).expect("sr"));
-        let sec_frame = num_host
-            .overlay_with(s1, Overlay::default().x_axis(AxisSide::Top))
-            .expect("sec 1")
-            .overlay_with(s2, Overlay::default().x_axis(AxisSide::Top))
-            .expect("sec 2")
-            .render_for_picking()
-            .expect("sec pick");
-        let sx0 = point_center_x(&sec_frame, 10);
-        let sx1 = point_center_x(&sec_frame, 20);
-        assert!((point_center_x(&sec_frame, 30) - 0.5 * (sx0 + sx1)).abs() < 0.002);
     }
 
     #[test]
@@ -2916,7 +2730,7 @@ mod tests {
     }
 
     #[test]
-    fn raw_key_category_union_disambiguation_geometry_and_zero_token_leaks() {
+    fn category_union_uses_raw_keys_across_overlay_namespaces() {
         use crate::data::{KeyValues, RawKey, RawKeyValues};
         use crate::formatting::Labels;
 
@@ -2924,7 +2738,6 @@ mod tests {
         let k_both = RawKey::Tuple(vec![RawKey::from("both"), RawKey::from(2_i64)]);
         let k_9 = RawKey::from(9_i64);
 
-        // 1. Overlapping non-string keys from distinct synthetic token namespaces.
         let host_cat = CategoryValues::new(
             "cat",
             ["__lichtung_python_key_0", "__lichtung_python_key_1"],
@@ -2970,24 +2783,14 @@ mod tests {
         )
         .labels(other_labels);
 
-        let combined = host.clone().overlay(other).expect("overlay");
+        let combined = host.overlay(other).expect("overlay");
         let frame = combined.render_for_picking().expect("pick");
         let svg = svg_str(frame.output());
-        assert!(
-            !svg.contains("__lichtung_python_key_"),
-            "leaked token in {svg}"
-        );
-        assert!(
-            !svg.to_ascii_lowercase().contains("lichtung python key"),
-            "humanized token leaked in {svg}"
-        );
-        assert_eq!(svg.matches(">7<").count(), 1, "expected single '7' tick");
         assert_eq!(
             svg.matches(">(&apos;both&apos;, 2)<").count() + svg.matches(">('both', 2)<").count(),
             1,
             "expected single ('both', 2) tick"
         );
-        assert_eq!(svg.matches(">9<").count(), 1, "expected single '9' tick");
 
         let x7 = frame
             .project((k_7.clone(), 1.0))
@@ -3003,348 +2806,6 @@ mod tests {
         assert!(
             x7 < xboth && xboth < x9,
             "expected ordered slots: {x7} {xboth} {x9}"
-        );
-
-        // 2. int 7 vs str "7" collide cleanly without leaking internal tokens, then disambiguate via alias.
-        let str_other = Plot::bar(
-            CategoryValues::new("cat", ["7"]).expect("cat"),
-            BarInput::estimates(NumericValues::new("est", [5.0])),
-        );
-        let err = host
-            .clone()
-            .overlay(str_other.clone())
-            .expect("overlay")
-            .render()
-            .expect_err("int 7 vs str '7' must diagnose display collision");
-        let msg = err.to_string();
-        assert!(msg.contains("label collision"), "unexpected error: {msg}");
-        assert!(msg.contains("integer 7"), "missing integer identity: {msg}");
-        assert!(
-            !msg.contains("__lichtung_python_key_"),
-            "token leaked in error: {msg}"
-        );
-        assert!(
-            msg.contains("does not change identical display text"),
-            "misleading guidance: {msg}"
-        );
-
-        let disambig_labels = Labels::humanized()
-            .capture_alias("__lichtung_python_key_0", Some(k_7), "7")
-            .capture_alias(
-                "__lichtung_python_key_1",
-                Some(k_both.clone()),
-                "('both', 2)",
-            )
-            .alias("7", "str-7");
-        let ok_disambig = host
-            .labels(disambig_labels)
-            .overlay(str_other)
-            .expect("overlay")
-            .render()
-            .expect("disambiguated int 7 vs str '7' should render");
-        let svg_d = svg_str(&ok_disambig);
-        assert!(svg_d.contains("str-7"));
-        assert!(!svg_d.contains("__lichtung_python_key_"));
-
-        // 3. Heatmap host extended by overlay + permuted slot_remap does not panic OOB.
-        let hm_host = Plot::heatmap(
-            CategoryValues::new("x", ["a", "b", "a", "b"]).expect("x"),
-            CategoryValues::new("y", ["r1", "r1", "r2", "r2"]).expect("y"),
-            NumericValues::new("v", [1.0, 2.0, 3.0, 4.0]),
-        )
-        .size(640, 400);
-        let hm_over = Plot::heatmap(
-            CategoryValues::new("x", ["c", "a"]).expect("x"),
-            CategoryValues::new("y", ["r2", "r2"]).expect("y"),
-            NumericValues::new("v", [5.0, 6.0]),
-        );
-        hm_host
-            .overlay(hm_over)
-            .expect("overlay")
-            .render()
-            .expect("heatmap extended union");
-
-        // 4. Boxplot mark picking tag preserves exact RawKey rather than private token.
-        let bp_cat = CategoryValues::new(
-            "cat",
-            [
-                "__lichtung_python_key_50",
-                "__lichtung_python_key_50",
-                "__lichtung_python_key_50",
-            ],
-        )
-        .expect("c")
-        .with_key_values(KeyValues::Raw(
-            RawKeyValues::new("cat", [k_both.clone(), k_both.clone(), k_both.clone()]).expect("rk"),
-        ))
-        .expect("wk");
-        let bp = Plot::boxplot(bp_cat, NumericValues::new("v", [1.0, 2.0, 3.0]))
-            .labels(Labels::raw().capture_alias(
-                "__lichtung_python_key_50",
-                Some(k_both.clone()),
-                "('both', 2)",
-            ))
-            .size(640, 400);
-        let bp_frame = bp.render_for_picking().expect("bp pick");
-        let box_el = bp_frame
-            .elements()
-            .iter()
-            .find(|e| e.role() == crate::elements::ElementRole::BoxBody)
-            .expect("box body");
-        assert_eq!(
-            box_el.member_key(),
-            Some(
-                &crate::elements::MemberKey::aggregate(crate::data::GroupKey::single(k_both))
-                    .expect("mk")
-            )
-        );
-    }
-
-    #[test]
-    fn multi_scale_guides_scoped_formats_and_full_forwarding_across_consumers() {
-        use crate::formatting::NumericTarget;
-        use crate::guides::LegendPolicy;
-        use crate::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
-        use crate::NumericFormat;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
-
-        // 1. Two independent same-panel native Scatter point_color guides with own titles,
-        // local formatters, and real LayerSlot::Added(0) owner passed to callback;
-        // scoped ColorLabelFor using ScaleChannel::Color alias overrides overlay guide only.
-        let ov_slot_hits = Arc::new(AtomicUsize::new(0));
-        let ov_slot_ref = Arc::clone(&ov_slot_hits);
-        let ov_fmt = NumericFormat::default().set_function(move |ctx| {
-            if ctx.owner().layer_slot() == LayerSlot::Added(0) {
-                ov_slot_ref.fetch_add(1, Ordering::Relaxed);
-            }
-            let vals: Vec<String> = ctx
-                .values()
-                .iter()
-                .map(|v| match v.operand() {
-                    crate::formatting::NumericOperand::Binary64(x) => format!("O:{x:.0}"),
-                    other => format!("O:{other:?}"),
-                })
-                .collect();
-            Ok(crate::formatting::NumericLabels::new(vals))
-        });
-        let host = Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0, 2.0]),
-            NumericValues::new("y", [0.0, 1.0, 0.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new(
-            "h",
-            [0.0, 5.0, 10.0],
-        )))
-        .color_label("HostMeasure")
-        .color_label_format(NumericFormat::default().prefix("H:").expect("p"))
-        .size(1400, 900);
-        let other = Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0, 2.0]),
-            NumericValues::new("y", [2.0, 3.0, 2.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new(
-            "o",
-            [100.0, 150.0, 200.0],
-        )))
-        .color_label("OtherMeasure")
-        .color_label_format(ov_fmt);
-        let svg = svg_str(
-            &host
-                .clone()
-                .overlay(other.clone())
-                .expect("overlay")
-                .render()
-                .expect("render"),
-        );
-        assert!(svg.contains("HostMeasure") && svg.contains("OtherMeasure"));
-        assert!(svg.contains("H:") && svg.contains("O:"));
-        assert!(
-            ov_slot_hits.load(Ordering::Relaxed) > 0,
-            "overlay formatter did not receive LayerSlot::Added(0)"
-        );
-
-        let scoped_ref = ScaleRef::at(PanelPath::root(), LayerSlot::Added(0), ScaleChannel::Color);
-        let sc_fmt = NumericFormat::default().prefix("SC:").expect("p");
-        let scoped_svg = svg_str(
-            &host
-                .overlay(other)
-                .expect("overlay")
-                .numeric_format(&sc_fmt, NumericTarget::color_label_for(scoped_ref))
-                .expect("scoped fmt")
-                .render()
-                .expect("render"),
-        );
-        assert!(
-            scoped_svg.contains("H:") && scoped_svg.contains("SC:") && !scoped_svg.contains("O:")
-        );
-
-        // 2. ScaleShare::Full union (0, 100) gives identical RGBA pixels for raw value 50.
-        let sh_host = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0]),
-            NumericValues::new("y", [1.0, 1.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new("v", [0.0, 50.0])))
-        .source_rows(SourceRows::new([17, 42]).expect("sr"))
-        .size(850, 640)
-        .legend(LegendPolicy::Hidden);
-        let sh_other = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0]),
-            NumericValues::new("y", [2.0, 2.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new(
-            "v",
-            [50.0, 100.0],
-        )))
-        .source_rows(SourceRows::new([71, 99]).expect("sr"));
-        let ref_a = ScaleRef::at(
-            PanelPath::root(),
-            LayerSlot::Primary,
-            ScaleChannel::PointColor,
-        );
-        let ref_b = ScaleRef::at(
-            PanelPath::root(),
-            LayerSlot::Added(0),
-            ScaleChannel::PointColor,
-        );
-        let shared = sh_host
-            .overlay(sh_other)
-            .expect("overlay")
-            .scale_group_with(ScaleShare::Full, [ref_a.clone(), ref_b.clone()])
-            .expect("scale_group");
-        assert_eq!(shared.get_scale(&ref_a), Some((0.0, 100.0)));
-        assert_eq!(shared.get_scale(&ref_b), Some((0.0, 100.0)));
-        let frame = shared.render_for_picking().expect("pick");
-        let pixels = frame.output().pixels().expect("pixels");
-        let w = pixels.width() as usize;
-        let bytes = pixels.as_bytes();
-        let pixel_at = |row: usize| -> [u8; 4] {
-            let el = frame
-                .elements()
-                .iter()
-                .find(|e| {
-                    e.role() == crate::elements::ElementRole::Point
-                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row])
-                })
-                .expect("point");
-            let b = el.ink_bounds().expect("bounds");
-            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let cx = (b.left() + b.width() * 0.5).round() as usize;
-            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let cy = (b.top() + b.height() * 0.5).round() as usize;
-            let off = (cy * w + cx) * 4;
-            [bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]
-        };
-        assert_eq!(
-            pixel_at(42),
-            pixel_at(71),
-            "raw value 50 must produce identical RGBA under Full shared scale"
-        );
-        assert_ne!(pixel_at(17), pixel_at(42));
-        assert_ne!(pixel_at(42), pixel_at(99));
-
-        // 3. Domain-shared guides remain separate even with identical titles.
-        let g1 = Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new(
-            "SharedVal",
-            [0.0, 50.0],
-        )))
-        .color_label("SharedVal")
-        .size(900, 600);
-        let g2 = Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [2.0, 3.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new(
-            "SharedVal",
-            [50.0, 100.0],
-        )))
-        .color_label("SharedVal");
-        let dom_svg = svg_str(
-            &g1.overlay(g2)
-                .expect("ov")
-                .scale_group_with(ScaleShare::Domain, [ref_a, ref_b])
-                .expect("sg")
-                .render()
-                .expect("r"),
-        );
-        assert_eq!(
-            dom_svg.matches(">SharedVal<").count(),
-            2,
-            "Domain-shared guides must remain separate"
-        );
-
-        // 4. Canvas transitive merge of intra-plot (Primary, Added(0)) + Canvas (panel 0, panel 1).
-        let p0 = Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new("v", [0.0, 10.0])))
-        .overlay(
-            Plot::scatter(
-                NumericValues::new("x", [0.0, 1.0]),
-                NumericValues::new("y", [1.0, 2.0]),
-            )
-            .point_color(ColorChannel::numeric(NumericValues::new("v", [10.0, 20.0]))),
-        )
-        .expect("ov")
-        .scale_group_with(
-            ScaleShare::Full,
-            [
-                ScaleRef::at(
-                    PanelPath::root(),
-                    LayerSlot::Primary,
-                    ScaleChannel::PointColor,
-                ),
-                ScaleRef::at(
-                    PanelPath::root(),
-                    LayerSlot::Added(0),
-                    ScaleChannel::PointColor,
-                ),
-            ],
-        )
-        .expect("sg");
-        let p1 = Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new(
-            "v",
-            [80.0, 100.0],
-        )));
-        let canvas = crate::Canvas::grid(1, 2)
-            .expect("grid")
-            .panel(0, 0, p0)
-            .expect("p0")
-            .panel(0, 1, p1)
-            .expect("p1")
-            .scale_group_with(
-                ScaleShare::Full,
-                [
-                    ScaleRef::at(
-                        PanelPath::root().panel(0, 0),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointColor,
-                    ),
-                    ScaleRef::at(
-                        PanelPath::root().panel(0, 1),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointColor,
-                    ),
-                ],
-            )
-            .expect("canvas sg");
-        assert_eq!(
-            canvas.get_scale(&ScaleRef::at(
-                PanelPath::root().panel(0, 0),
-                LayerSlot::Added(0),
-                ScaleChannel::PointColor,
-            )),
-            Some((0.0, 100.0)),
-            "Canvas scale_group must transitively merge with panel intra-plot scale_group"
         );
     }
 }

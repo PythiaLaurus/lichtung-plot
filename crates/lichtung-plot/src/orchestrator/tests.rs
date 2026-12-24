@@ -1,6 +1,3 @@
-use std::path::PathBuf;
-use std::sync::atomic::Ordering;
-
 use super::artifacts::TEMP_FILE_COUNTER;
 use super::*;
 use crate::layout::PixelRect;
@@ -412,14 +409,4 @@ impl Backend for RecordingBackend {
             Ok(())
         }
     }
-}
-
-fn test_directory(name: &str) -> PathBuf {
-    let sequence = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "lichtung-plot-{name}-{}-{sequence}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&path).unwrap();
-    path
 }

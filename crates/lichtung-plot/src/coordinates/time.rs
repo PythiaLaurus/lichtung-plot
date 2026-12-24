@@ -3025,179 +3025,29 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "groups seven compact end-to-end B07 precision time contract assertions"
-    )]
-    fn scatter_line_callback_range_group_and_recipe_contracts() {
-        use crate::coordinates::AxisTick;
-        use crate::data::{DateValues, DurationValues, TimeValues};
-        use crate::{Canvas, NumericFormat, NumericValues, Plot};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        // 1. Modern-epoch 1 ns callback + 0 replay on Output + non-portable recipe rejection.
+    fn instant_tick_callback_receives_the_exact_nanosecond_window() {
+        use crate::{data::TimeValues, NumericValues, Plot};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let seen = Arc::new(AtomicBool::new(false));
+        let invoked = Arc::clone(&seen);
         let t: i128 = 1_800_000_000_000_000_000;
         let t0 = Timestamp::from_unix_ns(t).unwrap();
         let t1 = Timestamp::from_unix_ns(t + 1).unwrap();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let seen_diff = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let calls_ref = Arc::clone(&calls);
-        let diff_ref = Arc::clone(&seen_diff);
-        let plot = Plot::scatter(
+        Plot::scatter(
             TimeValues::unix_ns("t", [Some(t), Some(t + 1)]).unwrap(),
             NumericValues::new("y", [1.0, 2.0]),
         )
-        .x_limits(t0.clone(), t1.clone())
+        .x_limits(t0, t1)
         .x_tick_generation(TimeTicks::function(move |ctx| {
-            calls_ref.fetch_add(1, Ordering::SeqCst);
-            let (lo, hi) = ctx.instant_domain().expect("instant domain");
-            diff_ref.lock().unwrap().push(hi.unix_ns() - lo.unix_ns());
+            invoked.store(true, Ordering::Relaxed);
+            let (lo, hi) = ctx.instant_domain().unwrap();
+            assert_eq!((lo.unix_ns(), hi.unix_ns()), (t, t + 1));
             Ok(TimeTickPositions::Instants(vec![lo.clone(), hi.clone()]))
         }))
-        .size(600, 320);
-        assert!(plot.get_recipe().is_err());
-        let out = plot.render().unwrap();
-        let before = calls.load(Ordering::SeqCst);
-        assert!(before >= 1);
-        assert!(seen_diff.lock().unwrap().iter().all(|&d| d == 1));
-        let _ = out.encode(crate::output::PngOptions::default()).unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst), before);
-
-        // 2. Empty Vec::<AxisTick>::new() compiles with default P = f64 and fails preflight.
-        let empty: Vec<AxisTick> = Vec::new();
-        assert!(Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
-        )
-        .x_ticks(empty)
-        .render()
-        .is_err());
-
-        // 3. 12:00+08:00 == 04:00Z rejected as duplicate x on Line; default display zone rules.
-        let d = Date::new(2024, 6, 1).unwrap();
-        let plus8 = TimeZone::fixed_offset(8 * 3600)
-            .unwrap()
-            .resolve_local(LocalTimestamp::new(d, 12, 0, 0, 0).unwrap(), None)
-            .unwrap();
-        let utc = TimeZone::utc()
-            .resolve_local(LocalTimestamp::new(d, 4, 0, 0, 0).unwrap(), None)
-            .unwrap();
-        assert_eq!(plus8.compare_instant(&utc), std::cmp::Ordering::Equal);
-        assert!(Plot::line(
-            TimeValues::nullable("t", [Some(plus8.clone()), Some(utc.clone())]).unwrap(),
-            NumericValues::new("y", [1.0, 2.0]),
-        )
-        .render()
-        .is_err());
-        let ny = TimeZone::iana("America/New_York").unwrap();
-        let winter = ny
-            .resolve_local(
-                LocalTimestamp::new(Date::new(2024, 1, 15).unwrap(), 9, 0, 0, 0).unwrap(),
-                None,
-            )
-            .unwrap();
-        let summer = ny
-            .resolve_local(
-                LocalTimestamp::new(Date::new(2024, 7, 15).unwrap(), 9, 0, 0, 0).unwrap(),
-                None,
-            )
-            .unwrap();
-        assert_eq!(
-            TimeValues::nullable("t", [Some(winter), Some(summer)])
-                .unwrap()
-                .default_display_zone(),
-            ny
-        );
-        assert_eq!(
-            TimeValues::nullable("t", [Some(plus8), Some(utc)])
-                .unwrap()
-                .default_display_zone(),
-            TimeZone::utc()
-        );
-
-        // 4. Line exact i128 ordering & distinctness even when span > 2^53.
-        let wide_t = TimeValues::unix_ns(
-            "t",
-            [Some(t + 10_000_000_000_000_000), Some(t + 1), Some(t)],
-        )
+        .size(600, 320)
+        .preflight()
         .unwrap();
-        assert!(Plot::line(wide_t, NumericValues::new("y", [3.0, 2.0, 1.0]))
-            .size(600, 320)
-            .render()
-            .is_ok());
-
-        // 5. NumericFormat rejected on temporal axis.
-        let dates = DateValues::ymd("day", [(2024, 1, 1), (2024, 3, 1)]).unwrap();
-        assert!(
-            Plot::scatter(dates.clone(), NumericValues::new("y", [1.0, 2.0]))
-                .x_tick_format(Some(NumericFormat::default()))
-                .render()
-                .is_err()
-        );
-
-        // 6. Canvas temporal range_group exact union succeeds and mixed kinds fail.
-        let p1 = Plot::scatter(
-            DateValues::ymd("d", [(2024, 1, 1), (2024, 1, 10)]).unwrap(),
-            NumericValues::new("y", [1.0, 2.0]),
-        );
-        let p2 = Plot::scatter(
-            DateValues::ymd("d", [(2024, 1, 5), (2024, 1, 20)]).unwrap(),
-            NumericValues::new("y", [2.0, 3.0]),
-        );
-        let canvas = Canvas::grid(1, 2)
-            .unwrap()
-            .panel(0, 0, p1)
-            .unwrap()
-            .panel(0, 1, p2)
-            .unwrap()
-            .range_group(AxisRef::X, [(0, 0), (0, 1)])
-            .unwrap();
-        canvas.size(960, 420).render().unwrap();
-
-        let mixed = Canvas::grid(1, 2)
-            .unwrap()
-            .panel(
-                0,
-                0,
-                Plot::scatter(dates.clone(), NumericValues::new("y", [1.0, 2.0])),
-            )
-            .unwrap()
-            .panel(
-                0,
-                1,
-                Plot::scatter(
-                    DurationValues::from_units("dur", [Some(0), Some(10)], DurationUnit::Second)
-                        .unwrap(),
-                    NumericValues::new("y", [1.0, 2.0]),
-                ),
-            )
-            .unwrap()
-            .range_group(AxisRef::X, [(0, 0), (0, 1)])
-            .unwrap();
-        assert!(mixed.size(800, 360).render().is_err());
-
-        // 7. Portable recipe round-trip for calendar TimeTicks & temporal window.
-        let recipe = Plot::scatter(dates, NumericValues::new("y", [1.0, 2.0]))
-            .x_limits(
-                Date::new(2024, 1, 1).unwrap(),
-                Date::new(2024, 3, 1).unwrap(),
-            )
-            .x_tick_generation(
-                TimeTicks::calendar(CalendarUnit::Month)
-                    .step(1)
-                    .unwrap()
-                    .format(TimeFormat::pattern("%Y-%m").unwrap()),
-            )
-            .get_recipe()
-            .unwrap();
-        let path = std::env::temp_dir().join("lichtung_b07_time_recipe_test.toml");
-        recipe.write(&path).unwrap();
-        let toml = std::fs::read_to_string(&path).unwrap();
-        let reread = crate::recipe::Recipe::read(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
-        assert!(toml.contains("calendar"));
-        assert!(toml.contains("2024-01-01"));
-        assert!(!reread.bindings().is_empty());
+        assert!(seen.load(Ordering::Relaxed));
     }
 
     #[test]

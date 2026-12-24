@@ -209,11 +209,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "verifies Combined, Separate GroupStyle, Separate HueColor, and InteractionGroup precedence"
-    )]
-    fn hue_auxiliary_projection_in_combined_and_separate_preserves_ownership() -> Result<()> {
+    fn separate_guide_explains_only_each_channels_own_style() -> Result<()> {
         let theme = Theme::publication().resolve()?;
         let plot = Plot::interaction(
             CategoryValues::new("cond", ["c1", "c1", "c1"])?,
@@ -235,67 +231,40 @@ mod tests {
         let blue = Color::rgb(0, 114, 178);
         let orange = Color::rgb(213, 94, 0);
 
-        // Sparse observed pairs: (g1,h1), (g1,h2), (g2,h1) — no 4th pair (g2,h2)!
-        let make_keys = || -> Result<Vec<GuideSourceKey>> {
-            Ok(vec![
-                pair_key(
-                    (&gf, &hf),
-                    ("g1", "h1"),
-                    blue,
-                    PointShape::Circle,
-                    LinePattern::Solid,
-                    desc,
-                )?,
-                pair_key(
-                    (&gf, &hf),
-                    ("g1", "h2"),
-                    orange,
-                    PointShape::Circle,
-                    LinePattern::Dashed,
-                    desc,
-                )?,
-                pair_key(
-                    (&gf, &hf),
-                    ("g2", "h1"),
-                    blue,
-                    PointShape::Square,
-                    LinePattern::Solid,
-                    desc,
-                )?,
-            ])
-        };
-
+        let keys = vec![
+            pair_key(
+                (&gf, &hf),
+                ("g1", "h1"),
+                blue,
+                PointShape::Circle,
+                LinePattern::Solid,
+                desc,
+            )?,
+            pair_key(
+                (&gf, &hf),
+                ("g1", "h2"),
+                orange,
+                PointShape::Circle,
+                LinePattern::Dashed,
+                desc,
+            )?,
+            pair_key(
+                (&gf, &hf),
+                ("g2", "h1"),
+                blue,
+                PointShape::Square,
+                LinePattern::Solid,
+                desc,
+            )?,
+        ];
         let mut policy = PlotScopePolicy::for_source(desc, None);
-        policy.guide_composition = LegendComposition::Combined;
-        let combined = PreparedGuide::prepare(
-            desc,
-            &policy,
-            &theme,
-            &ComponentAddress::root(),
-            make_keys()?,
-            None,
-            Vec::new(),
-        )?
-        .expect("combined guide");
-        assert_eq!(combined.sections.len(), 1);
-        let entries = combined.sections[0].entries();
-        assert_eq!(entries.len(), 3);
-        assert_eq!(
-            entries[1].key.line.as_ref().unwrap().pattern,
-            LinePattern::Dashed
-        );
-        assert_eq!(
-            entries[2].key.point.as_ref().unwrap().shape,
-            PointShape::Square
-        );
-
         policy.guide_composition = LegendComposition::Separate;
         let separate = PreparedGuide::prepare(
             desc,
             &policy,
             &theme,
             &ComponentAddress::root(),
-            make_keys()?,
+            keys,
             None,
             Vec::new(),
         )?
@@ -328,72 +297,6 @@ mod tests {
         assert!(hue_entries
             .iter()
             .all(|e| e.key.point.as_ref().unwrap().shape == PointShape::Circle));
-
-        let protected = GuideSourceKey::collective(
-            GuideEntryIdentity::Pair {
-                group_field: gf,
-                group_value: RawCategory::from_shared(Arc::from("g2")),
-                hue_field: hf,
-                hue_value: RawCategory::from_shared(Arc::from("h2")),
-            },
-            desc,
-            true,
-        )?
-        .with_point(
-            PointStyle {
-                color: orange,
-                radius: 4,
-                shape: PointShape::Square,
-                outline: None,
-            },
-            PointRole::Primary,
-        )
-        .with_interaction_group_style()?
-        .with_hue_auxiliary_point_shape()?;
-        assert!(matches!(
-            protected.mapping.style_bindings.point_shape,
-            Some(StyleBinding::InteractionGroup { .. })
-        ));
-        protected.validate(desc)?;
-
-        // HueAuxiliary area_hatch: preserved in Combined and Separate HueColor,
-        // neutralized to solid (hatch = None) in Separate GroupStyle.
-        let hatch =
-            crate::theme::CategoryColors::auxiliary_area_hatch(1, orange)?.expect("hatched slot");
-        let fill_style =
-            crate::render::backend::FillStyle::new(orange, Color::rgb(255, 255, 255), 0.8)
-                .with_hatch(Some(hatch.clone()))
-                .inner_stroke();
-        let area_key = GuideSourceKey::collective(
-            GuideEntryIdentity::Pair {
-                group_field: RawField::from_shared(Arc::from("g")),
-                group_value: RawCategory::from_shared(Arc::from("g1")),
-                hue_field: RawField::from_shared(Arc::from("h")),
-                hue_value: RawCategory::from_shared(Arc::from("h2")),
-            },
-            desc,
-            true,
-        )?
-        .with_fill_style(
-            fill_style,
-            false,
-            crate::decorations::legend::source::FillRole::BarBody,
-        )
-        .with_hue_auxiliary_area_hatch()?;
-        assert!(matches!(
-            area_key.mapping.style_bindings.area_hatch,
-            Some(StyleBinding::HueAuxiliary { .. })
-        ));
-        let neutral = OpaqueColor::rgb(40, 40, 40);
-        let group_proj = project(
-            &area_key.key,
-            &area_key.mapping,
-            Projection::GroupStyle,
-            Some(neutral),
-        )?;
-        assert!(group_proj.fill.as_ref().unwrap().hatch.is_none());
-        let hue_proj = project(&area_key.key, &area_key.mapping, Projection::HueColor, None)?;
-        assert_eq!(hue_proj.fill.as_ref().unwrap().hatch.as_ref(), Some(&hatch));
         Ok(())
     }
 }

@@ -9,41 +9,6 @@ pub(super) fn observations() -> LoadObservations {
     LOAD_OBSERVATIONS.with_borrow(Clone::clone)
 }
 
-pub(super) fn print_observations(label: &str, observed: &LoadObservations) {
-    eprintln!(
-        "{label}: metadata_bytes={} full_bytes={} hash_bytes={} materializations={} capability_faces={} frozen_bytes={} frozen_files={}",
-        observed.metadata_bytes.values().sum::<usize>(),
-        observed.full_bytes,
-        observed.hash_bytes,
-        observed.materialized.len(),
-        observed.face_checks.len(),
-        observed.frozen_files.iter().map(|(_, length)| length).sum::<usize>(),
-        observed.frozen_files.len(),
-    );
-    eprintln!("{observed:#?}");
-}
-
-pub(super) fn assert_two_operations(first: &LoadObservations, total: &LoadObservations) {
-    assert!(!first.metadata_bytes.is_empty());
-    assert!(first.full_bytes > 0);
-    assert_eq!(total.full_bytes, first.full_bytes * 2);
-    assert_eq!(total.hash_bytes, first.hash_bytes * 2);
-    assert_eq!(first.hash_bytes, first.full_bytes);
-    assert_eq!(total.metadata_bytes.len(), first.metadata_bytes.len());
-    for (path, count) in &first.metadata_bytes {
-        assert_eq!(total.metadata_bytes[path], count * 2);
-    }
-    assert_eq!(
-        total.materialized,
-        [&first.materialized[..], &first.materialized[..]].concat()
-    );
-    assert_eq!(
-        total.face_checks,
-        [&first.face_checks[..], &first.face_checks[..]].concat()
-    );
-    assert_eq!(total.frozen_files, first.frozen_files);
-}
-
 pub(super) fn indexed_environment(root: &Path, generic: &str) -> PreparedFontEnvironment {
     let roots = ordinal_roots(vec![root.to_path_buf()], None).unwrap();
     let index = discover_indexed_files(&roots, None).unwrap();

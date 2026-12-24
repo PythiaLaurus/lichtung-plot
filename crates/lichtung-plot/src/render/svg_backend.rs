@@ -104,13 +104,6 @@ impl SvgBackend {
     pub(crate) fn into_output(self) -> Option<FinalizedSvgOutput> {
         self.output
     }
-
-    #[cfg(test)]
-    pub(crate) fn into_bytes(self) -> Result<Vec<u8>, Error> {
-        self.into_output()
-            .map(|output| output.bytes.to_vec())
-            .ok_or_else(|| Error::Render("in-memory SVG backend did not finish rendering".into()))
-    }
 }
 
 impl<S: SvgSink> SvgSerializer<S> {

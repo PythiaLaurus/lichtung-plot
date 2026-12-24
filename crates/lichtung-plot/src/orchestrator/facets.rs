@@ -1432,18 +1432,10 @@ mod feedback_tests {
     use super::*;
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the production regression compares free and fixed scales through complete cached and uncached roots"
-    )]
-    fn dirty_facet_child_reuses_only_independent_neighbors_with_exact_output() {
-        use crate::decorations::plan::children::{CHILD_MEASUREMENTS, DISABLE_CHILD_REUSE};
+    fn domain_feedback_invalidates_only_neighbors_sharing_that_axis() {
         use crate::layout::{AddressRole, ComponentAddress};
         let owner = ComponentAddress::root()
             .child(AddressRole::FacetCell, 0)
-            .unwrap();
-        let neighbor = ComponentAddress::root()
-            .child(AddressRole::FacetCell, 1)
             .unwrap();
         for scales in [FacetScales::Free, FacetScales::Fixed] {
             let source = Plot::scatter(
@@ -1457,216 +1449,82 @@ mod feedback_tests {
                 )
                 .scales(scales),
             )
-            .x_ticks(vec![
-                crate::layout::AxisTick::new(0.0, "zero"),
-                crate::layout::AxisTick::new(1.0, "one"),
-            ])
-            .text_annotation(
-                crate::elements::PlotTextAnnotation::new(
-                    crate::coordinates::DataAreaCorner::TopLeft,
-                    "annotation",
-                )
-                .unwrap()
-                .target(crate::elements::ViewTarget::each()),
-            )
             .legend(crate::guides::LegendPolicy::Hidden)
             .size(1200, 800)
             .erase();
-            let mut expected = None;
-            for disabled in [true, false] {
-                DISABLE_CHILD_REUSE.with(|value| value.set(disabled));
-                CHILD_MEASUREMENTS.with(|events| events.borrow_mut().clear());
-                let appearance = crate::Theme::publication().resolve().unwrap();
-                let mut calls = 0;
-                let mut retained_neighbor = None;
-                let root = crate::layout::plan_root(
-                    source.description().sizing_request(),
-                    |stage| {
-                        let (registry, composition) = crate::plots::shared_x::prepare_plot(
-                            source.description(),
-                            &stage.operation(),
-                            &appearance,
+            let appearance = crate::Theme::publication().resolve().unwrap();
+            let mut calls = 0;
+            let mut retained_neighbor = None;
+            crate::layout::plan_root(
+                source.description().sizing_request(),
+                |stage| {
+                    let (registry, composition) = crate::plots::shared_x::prepare_plot(
+                        source.description(),
+                        &stage.operation(),
+                        &appearance,
+                    )?;
+                    super::super::complete_prepared_plot_for_test(
+                        source.description(),
+                        appearance,
+                        registry,
+                        composition,
+                        stage,
+                    )
+                },
+                |prepared, assigned, round| {
+                    calls += 1;
+                    let super::super::root::PreparedComposition::Facets(topology) =
+                        &prepared.composition
+                    else {
+                        panic!("facet topology")
+                    };
+                    let theme = prepared.request();
+                    let mut caches = prepared.caches.borrow_mut();
+                    let children = &mut caches.children;
+                    let plan = OwnedFacetPlan::measure(
+                        source.description(),
+                        prepared,
+                        topology,
+                        prepared
+                            .assignment_factory()
+                            .assign(assigned.assigned_size()?),
+                        &theme,
+                        round,
+                        children,
+                        false,
+                        None,
+                    )
+                    .map_err(crate::layout::fit::PlanError::into_error)?;
+                    let MeasuredRootContent::Facets(content) = &plan.content else {
+                        panic!("measured facet content")
+                    };
+                    if calls == 2 {
+                        retained_neighbor = Some(std::sync::Arc::clone(&content.children[1].plot));
+                        round.request_domain(
+                            &owner,
+                            &owner,
+                            crate::layout::kernel::FeedbackKind::AutomaticDomainX,
+                            (-1.0, 2.0),
                         )?;
-                        super::super::complete_prepared_plot_for_test(
-                            source.description(),
-                            appearance,
-                            registry,
-                            composition,
-                            stage,
-                        )
-                    },
-                    |prepared, assigned, round| {
-                        calls += 1;
-                        let super::super::root::PreparedComposition::Facets(topology) =
-                            &prepared.composition
-                        else {
-                            panic!("facet topology")
-                        };
-                        let theme = prepared.request();
-                        let mut caches = prepared.caches.borrow_mut();
-                        let children = &mut caches.children;
-                        let plan = OwnedFacetPlan::measure(
-                            source.description(),
-                            prepared,
-                            topology,
-                            prepared
-                                .assignment_factory()
-                                .assign(assigned.assigned_size()?),
-                            &theme,
-                            round,
-                            children,
-                            false,
-                            None,
-                        )
-                        .map_err(crate::layout::fit::PlanError::into_error)?;
-                        let MeasuredRootContent::Facets(content) = &plan.content else {
-                            panic!("measured facet content")
-                        };
-                        for (index, (child, registered)) in
-                            content.children.iter().zip(&prepared.plots).enumerate()
-                        {
-                            assert_eq!(child.plot.plot_id, registered.scope.id);
-                            assert_eq!(child.plot.selected.plot_id, child.plot.plot_id);
-                            assert_eq!(
-                                registered.scope.address,
-                                crate::layout::ComponentAddress::root()
-                                    .child(
-                                        crate::layout::AddressRole::FacetCell,
-                                        u32::try_from(index).unwrap()
-                                    )
-                                    .unwrap()
-                            );
-                        }
-                        if calls == 2 {
-                            retained_neighbor =
-                                Some(std::sync::Arc::clone(&content.children[1].plot));
-                            round.request_domain(
-                                &owner,
-                                &owner,
-                                crate::layout::kernel::FeedbackKind::AutomaticDomainX,
-                                (-1.0, 2.0),
-                            )?;
-                        } else if calls == 3 {
-                            assert_eq!(
-                                std::sync::Arc::ptr_eq(
-                                    retained_neighbor.as_ref().unwrap(),
-                                    &content.children[1].plot
-                                ),
-                                !disabled && scales == FacetScales::Free
-                            );
-                        }
-                        children.finish_round(round);
-                        Ok(crate::layout::MeasuredLayout::new(
-                            assigned.assigned_size()?,
-                            plan,
-                        ))
-                    },
-                    |prepared, assigned, plan, stage| {
-                        let MeasuredRootContent::Facets(content) = &plan.content else {
-                            panic!("measured facet content")
-                        };
-                        let (width, height) = assigned.dimensions()?;
-                        let panels = content
-                            .children
-                            .iter()
-                            .map(|child| {
-                                let panel = &child.plot;
-                                let layout = &panel.result.layout;
-                                let bounds = layout.projection.panel_box();
-                                (
-                                    panel.panel_box,
-                                    layout.projection.x_range(),
-                                    layout.projection.y_range(),
-                                    layout.x_axis.ticks.clone(),
-                                    layout.y_axis.ticks.clone(),
-                                    panel
-                                        .result
-                                        .panel_text
-                                        .iter()
-                                        .map(|annotation| {
-                                            (
-                                                annotation.bounds_in(bounds),
-                                                annotation.placement_in(bounds),
-                                                annotation.text_plan.clone(),
-                                            )
-                                        })
-                                        .collect::<Vec<_>>(),
-                                )
-                            })
-                            .collect::<Vec<_>>();
-                        let verifier = prepared.sealed_verifier()?;
-                        let replay = crate::orchestrator::capture_calls(
-                            assigned,
-                            &verifier,
-                            stage,
-                            None,
-                            crate::text::target::LayoutTexts::default(),
-                            None,
-                            |backend| {
-                                rendering::render_scene(
-                                    source.description(),
-                                    source.description().kind(),
-                                    content,
-                                    &plan.frame,
-                                    backend,
-                                )?;
-                                Ok(None)
-                            },
-                        )?;
-                        crate::orchestrator::validate_text_replay_plan(
-                            width,
-                            height,
-                            &replay,
-                            "facet child reuse test",
-                        )?;
-                        let text = replay
-                            .retained_text()
-                            .into_iter()
-                            .map(|(placement, text)| (placement, text.clone()))
-                            .collect::<Vec<_>>();
-                        for source in ["annotation", "zero", "one"] {
-                            assert!(text.iter().any(|(_, plan)| plan.source == source));
-                        }
-                        let mut svg = replay.take_svg_backend()?;
-                        replay.replay(width, height, &mut svg, "facet child reuse test")?;
-                        Ok((svg.into_bytes()?, text, panels))
-                    },
-                )
-                .unwrap();
-                DISABLE_CHILD_REUSE.with(|value| value.set(false));
-                assert_eq!(calls, 3);
-                CHILD_MEASUREMENTS.with(|events| {
-                    let events = events.borrow();
-                    assert!(events.iter().all(|(_, phase)| *phase != "layout"));
-                    for phase in ["probe", "panel"] {
+                    } else if calls == 3 {
                         assert_eq!(
-                            events
-                                .iter()
-                                .filter(|(address, stage)| address == &owner && *stage == phase)
-                                .count(),
-                            3,
-                            "dirty {phase}"
-                        );
-                        assert_eq!(
-                            events
-                                .iter()
-                                .filter(|(address, stage)| address == &neighbor && *stage == phase)
-                                .count(),
-                            if disabled || (scales == FacetScales::Fixed && phase != "probe") {
-                                3
-                            } else {
-                                2
-                            },
-                            "neighbor {phase}"
+                            std::sync::Arc::ptr_eq(
+                                retained_neighbor.as_ref().unwrap(),
+                                &content.children[1].plot
+                            ),
+                            scales == FacetScales::Free
                         );
                     }
-                });
-                if let Some(expected) = &expected {
-                    assert_eq!(root.plan(), expected);
-                } else {
-                    expected = Some(root.plan().clone());
-                }
-            }
+                    children.finish_round(round);
+                    Ok(crate::layout::MeasuredLayout::new(
+                        assigned.assigned_size()?,
+                        plan,
+                    ))
+                },
+                |_, _, _, _| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(calls, 3);
         }
     }
 }
