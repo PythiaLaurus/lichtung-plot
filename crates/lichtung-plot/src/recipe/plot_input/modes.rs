@@ -203,6 +203,18 @@ const STEP: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const STAIRS_EDGES: &[Field] = &[
+    numeric("edges", true),
+    numeric("values", true),
+    custom("edges_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("edges_cf_time"),
+    custom("edges_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const STAIRS_INDEXED: &[Field] = &[numeric("values", true)];
 const LINE_PATH: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -556,6 +568,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("indexed", INDEXED),
         ],
         K::Step => vec![group("xy", STEP)],
+        K::Stairs => vec![
+            group("edges", STAIRS_EDGES),
+            group("indexed", STAIRS_INDEXED),
+        ],
         K::Trajectory => vec![group("xy", TRAJECTORY)],
         K::Stackplot => vec![
             group("long", STACK_LONG),

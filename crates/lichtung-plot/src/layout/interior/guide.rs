@@ -455,6 +455,7 @@ pub(crate) fn guide_sources(
             marks.guide_entries(chart, binding, theme, operation)
         }
         PlotKind::Qq
+        | PlotKind::Stairs
         | PlotKind::PointInterval
         | PlotKind::Coefficient
         | PlotKind::Forest
@@ -1075,6 +1076,7 @@ pub(crate) fn alpha_sources(
         }
         PlotKind::Density => standard!(F::Density(marks) => marks),
         PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
+        PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),
         PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {

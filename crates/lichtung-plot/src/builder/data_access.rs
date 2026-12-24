@@ -1157,6 +1157,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::HorizontalBar
                 | crate::plots::PlotKind::StackedBar
                 | crate::plots::PlotKind::StackedHorizontalBar
+                | crate::plots::PlotKind::Stairs
         ) {
             return;
         }
@@ -1259,6 +1260,10 @@ impl<'a> RoleInventory<'a> {
                 } else if let Some(geometry) = input.get_geometry() {
                     self.histogram(geometry);
                 }
+            }
+            PlotInput::Stairs { edges, values, .. } => {
+                self.axis(Role::Edges, edges);
+                self.numeric(Role::Value, values);
             }
             PlotInput::Density {
                 values,

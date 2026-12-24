@@ -137,6 +137,7 @@ impl PlotInput {
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
             P::Step { x, y } => [x.as_numeric(), Some(y)],
+            P::Stairs { edges, values, .. } => [edges.as_numeric(), Some(values)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
@@ -213,6 +214,13 @@ impl PlotDescription {
     }
 
     fn input_measurement(&self, side: usize) -> Option<&NumericValues> {
+        if let PlotInput::Stairs { edges, values, .. } = self.input_ref() {
+            let pair = match self.payload.stairs_orientation {
+                crate::coordinates::Orientation::Vertical => [edges.as_numeric(), Some(values)],
+                crate::coordinates::Orientation::Horizontal => [Some(values), edges.as_numeric()],
+            };
+            return self.payload.axis_order.pair(pair)[side];
+        }
         if let Some((values, logical)) = self.native_positions() {
             if self.payload.axis_order.pair([0, 1])[logical] == side {
                 return values.as_numeric();

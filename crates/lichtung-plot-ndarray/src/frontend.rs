@@ -211,6 +211,7 @@ families!(
     PointInterval,
     Line,
     Step,
+    Stairs,
     Trajectory,
     LinePath,
     Interaction,

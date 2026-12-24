@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, Step, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Line, Step, Stairs, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -187,6 +187,7 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
         }
+        PlotKind::Stairs => crate::plots::stairs::measure_marks(context, request, layout),
         PlotKind::Qq => crate::plots::qq::measure_marks(plot, context, request, layout),
         PlotKind::Regression => {
             crate::plots::regression::measure_marks(plot, context, request, layout)
@@ -347,6 +348,9 @@ impl PlotDescription {
                 registered, theme,
             )?),
             PlotKind::Ecdf => Some(crate::plots::ecdf::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Stairs => Some(crate::plots::stairs::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Histogram => Some(crate::plots::histogram::intrinsic_body_minimum(
@@ -709,6 +713,7 @@ pub(crate) enum MarkPayload {
     Density(crate::plots::density::DensityPayload),
     Ecdf(crate::plots::ecdf::EcdfPayload),
     Stackplot(crate::plots::stackplot::StackPayload),
+    Stairs(crate::plots::stairs::StairsPayload),
     Qq(crate::plots::qq::QqPayload),
     Regression(crate::plots::regression::RegressionPayload),
 }
@@ -771,6 +776,7 @@ impl SelectedMarkPlan {
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Ecdf(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
+            MarkPayload::Stairs(payload) => payload.draw(backend),
             MarkPayload::Qq(payload) => payload.draw(backend),
             MarkPayload::Regression(payload) => payload.draw(backend),
             MarkPayload::Line(_)

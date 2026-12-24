@@ -392,6 +392,13 @@ impl PlotDescription {
         }
         let axis = match (self.payload.input.as_ref(), x) {
             (PlotInput::Stackplot(input), true) => &input.x,
+            (PlotInput::Stairs { edges, .. }, is_x)
+                if is_x
+                    == (self.payload.stairs_orientation
+                        == crate::coordinates::Orientation::Vertical) =>
+            {
+                edges
+            }
             (
                 PlotInput::Scatter { x, .. }
                 | PlotInput::Line { x, .. }
@@ -1235,6 +1242,10 @@ impl PlotDescription {
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
+            PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(edges),
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(values)),
+            },
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1298,6 +1309,10 @@ impl PlotDescription {
             PlotInput::Step { y, .. }
             | PlotInput::Regression { y, .. }
             | PlotInput::Marginal { y, .. } => Some(DataColumn::Numeric(y)),
+            PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(values)),
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(edges),
+            },
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1428,7 +1443,9 @@ impl PlotDescription {
             PlotInput::DensityCurve { x, density } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(density)]
             }
-            PlotInput::Qq { values } => vec![DataColumn::Numeric(values)],
+            PlotInput::Qq { values } | PlotInput::Stairs { values, .. } => {
+                vec![DataColumn::Numeric(values)]
+            }
             PlotInput::PointInterval {
                 estimate, category, ..
             } => vec![
@@ -3169,6 +3186,18 @@ impl PlotDescription {
 
     pub(crate) fn bar_baseline_spec(&self) -> Option<&crate::plots::Baseline> {
         self.payload.bar_baseline.as_ref()
+    }
+
+    pub(crate) fn stairs_orientation_spec(&self) -> crate::coordinates::Orientation {
+        self.payload.stairs_orientation
+    }
+
+    pub(crate) fn stairs_fill_spec(&self) -> bool {
+        self.payload.stairs_fill
+    }
+
+    pub(crate) fn stairs_close_chord_spec(&self) -> bool {
+        self.payload.stairs_close_chord
     }
 
     pub(crate) fn bar_spacing_ref(&self) -> &BarSpacing {

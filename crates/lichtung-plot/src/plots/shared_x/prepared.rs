@@ -590,6 +590,9 @@ pub(crate) fn prepare_plot_registration(
         PlotKind::Qq => Ok(PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(
             source, data,
         )?)),
+        PlotKind::Stairs => Ok(PreparedFamily::Stairs(
+            crate::plots::stairs::PreparedStairs::new(source, data)?,
+        )),
         PlotKind::Regression => {
             let (marks, ranges) = crate::plots::regression::PreparedRegression::new(source, data)?;
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
@@ -740,6 +743,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Density
             | PlotKind::Ecdf
             | PlotKind::Stackplot
+            | PlotKind::Stairs
             | PlotKind::Qq
             | PlotKind::Regression
             | PlotKind::Dumbbell
@@ -1185,6 +1189,9 @@ pub(crate) fn prepare_registered(
                 )?,
                 PlotKind::Qq => {
                     PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(source, data)?)
+                }
+                PlotKind::Stairs => {
+                    PreparedFamily::Stairs(crate::plots::stairs::PreparedStairs::new(source, data)?)
                 }
                 PlotKind::Regression => {
                     let (marks, ranges) =
@@ -1701,6 +1708,7 @@ fn prepare(
         }
         PlotKind::Density => marks!(family, PreparedFamily::Density(marks) => marks, "Density axes require prepared semantics").ranges(windows)?,
         PlotKind::Ecdf => marks!(family, PreparedFamily::Ecdf(marks) => marks, "Ecdf axes require prepared semantics").ranges(windows)?,
+        PlotKind::Stairs => marks!(family, PreparedFamily::Stairs(marks) => marks, "Stairs axes require prepared semantics").ranges(windows)?,
         PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
         PlotKind::Stackplot | PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let axes = prepared_axes.as_mut().expect("prepared line axes");

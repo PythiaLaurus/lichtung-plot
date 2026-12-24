@@ -49,6 +49,7 @@ pub use stack::StackNorm;
 pub use stackplot::{
     StackAlignment, StackBaseline, StackNode, StackObservation, StackSpan, StackplotResult,
 };
+pub(crate) mod stairs;
 pub(crate) mod table;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,

@@ -3640,6 +3640,67 @@ impl Plot<crate::kind::Step> {
     }
 }
 
+impl Plot<crate::kind::Stairs> {
+    /// Set a constant scalar or per-interval (`n`-length) baseline on the value axis.
+    #[must_use]
+    pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
+        self.description.payload_mut().bar_baseline = baseline.into();
+        self
+    }
+
+    /// Read the authored baseline declaration without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&crate::plots::Baseline> {
+        self.description.bar_baseline_spec()
+    }
+
+    /// Remove the baseline, returning to an open contour.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().bar_baseline = None;
+        self
+    }
+
+    /// Enable or disable filling the stepped interval region.
+    #[must_use]
+    pub fn fill(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().stairs_fill = enabled;
+        self
+    }
+
+    /// Read whether filling is enabled.
+    #[must_use]
+    pub fn get_fill(&self) -> bool {
+        self.description.stairs_fill_spec()
+    }
+
+    /// Explicitly close an open-baseline filled stairs polygon with the chord between endpoints.
+    #[must_use]
+    pub fn close_chord(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().stairs_close_chord = enabled;
+        self
+    }
+
+    /// Read whether explicit endpoint chord closure is enabled.
+    #[must_use]
+    pub fn get_close_chord(&self) -> bool {
+        self.description.stairs_close_chord_spec()
+    }
+
+    /// Swap display orientation between vertical (default) and horizontal without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().stairs_orientation = orientation;
+        self
+    }
+
+    /// Read the display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.stairs_orientation_spec()
+    }
+}
+
 impl Plot<crate::kind::LinePath> {
     /// Set the dual-axis geometry template used between adjacent source-order observations.
     ///

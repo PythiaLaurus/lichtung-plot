@@ -24,6 +24,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "scatter": {"x": "axis", "y": "axis", "hue": "category"},
     "line": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "step": {"x": "axis", "y": "numeric", "hue": "category", "group": "category"},
+    "stairs": {"edges": "axis", "values": "numeric", "baseline": "numeric"},
     "density": {"value": "numeric", "weights": "numeric", "hue": "category", "group": "category"},
     "qq": {"value": "numeric"},
     "point_interval": {

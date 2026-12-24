@@ -182,6 +182,12 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Band, None, 0));
             }
         }
+        PlotKind::Stairs => {
+            out.push((R::Line, None, 0));
+            if p.stairs_fill {
+                out.push((R::Area, None, 0));
+            }
+        }
         PlotKind::Step | PlotKind::LinePath => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
@@ -4714,7 +4720,7 @@ pub(crate) fn read_element(
                             | ElementRole::ErrorCap
                             | ElementRole::ReferenceLine
                             | ElementRole::Rug => Element::segment_template(),
-                            ElementRole::Band | ElementRole::DensityFill => {
+                            ElementRole::Band | ElementRole::Area | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }
                             ElementRole::DataLabel if desc.payload.point_labels.is_some() => {
@@ -4820,7 +4826,7 @@ pub(crate) fn read_element(
                             | ElementRole::ErrorCap
                             | ElementRole::ReferenceLine
                             | ElementRole::Rug => Element::segment_template(),
-                            ElementRole::Band | ElementRole::DensityFill => {
+                            ElementRole::Band | ElementRole::Area | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }
                             ElementRole::DataLabel if sci.source.payload.point_labels.is_some() => {

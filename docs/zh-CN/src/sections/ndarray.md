@@ -47,6 +47,7 @@
 | `Scatter::from_data(table.view(), 0, 2)` | 行是观测，`usize` 选择器指向逻辑列；一次调用可以混用选择器和直接视图。 |
 | `Line::from_data(table.view(), 0, [2, 1])` | 一列真实 x 与按顺序排列的多列 y；保留不等间距的 x 坐标，不用行号替代。直接多 y 输入也可以是二维视图。 |
 | `Line::indexed(view2)` 及 Scatter 对应方法 | 显式使用从零开始的行位置作 x；源绑定形式可选择索引或 `..`。 |
+| `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | 绑定 `n + 1` 条单调边界与 `n` 个高度（或显式生成 `0..=n` 边）；`from_data`／`indexed_from_data` 保留源表以支持 `.baseline(...)`。 |
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | 按逻辑列绑定有符号高度／跨度记录、基线和宽／间隙控制；另有 `heights_from_data`、`spans_from_data`、误差／偏移形式以及 `heights_matrix`／`estimates_matrix`。 |
 | `Heatmap::new(view2)` 或 `records(x, y, fill)` | 明确表示矩形或分类坐标的单元格记录，不隐式分箱。 |

@@ -925,6 +925,10 @@ impl PlotDescription {
         Ok((source, reference))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sequential axis target conversion pass over primary inputs and paired bounds/baselines"
+    )]
     pub(super) fn apply_targets(
         &mut self,
         inherited: [Option<&Unit>; 2],
@@ -999,7 +1003,20 @@ impl PlotDescription {
                         spec.units_mut().source = Some(source.clone());
                     }
                     let rows = payload.measurement_rows[side].as_deref();
-                    input.convert_measurement(logical, source, target, relation, rows)?;
+                    if matches!(input, PlotInput::Stairs { .. }) {
+                        convert_stairs_measurement(
+                            input,
+                            payload.stairs_orientation,
+                            &mut payload.bar_baseline,
+                            logical,
+                            source,
+                            target,
+                            relation,
+                            rows,
+                        )?;
+                    } else {
+                        input.convert_measurement(logical, source, target, relation, rows)?;
+                    }
                     if logical == 1 {
                         if let Some(band) = &mut payload.line_band {
                             convert_bounds(band, source, target, relation, rows)?;
@@ -1155,6 +1172,68 @@ fn convert_delta(
     let source_delta = declared.difference()?;
     let target_delta = target.difference()?;
     *value = value.convert_in(&source_delta, &target_delta, None)?;
+    Ok(())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "forwarded measurement conversion parameters"
+)]
+fn convert_stairs_measurement(
+    input: &mut PlotInput,
+    orientation: crate::coordinates::Orientation,
+    bar_baseline: &mut Option<crate::plots::Baseline>,
+    logical: usize,
+    source: &Unit,
+    target: &Unit,
+    relation: Option<Equivalency>,
+    rows: Option<&[usize]>,
+) -> Result<()> {
+    let PlotInput::Stairs { edges, values, .. } = input else {
+        return Ok(());
+    };
+    let edge_logical = usize::from(orientation == crate::coordinates::Orientation::Horizontal);
+    if logical == edge_logical {
+        if let AxisValues::Numeric(col) = edges {
+            convert(col, source, target, relation)?;
+        }
+    } else {
+        values.restrict_measurements(rows)?;
+        convert(values, source, target, relation)?;
+        if let Some(baseline) = bar_baseline {
+            convert_stairs_baseline(baseline, source, target, relation, rows)?;
+        }
+    }
+    Ok(())
+}
+
+fn convert_stairs_baseline(
+    baseline: &mut crate::plots::Baseline,
+    source: &Unit,
+    target: &Unit,
+    relation: Option<Equivalency>,
+    rows: Option<&[usize]>,
+) -> Result<()> {
+    if let Some(crate::coordinates::AxisValue::Numeric(c)) = baseline.get_constant() {
+        let converted = source.converter_in(target, relation)?.convert(*c)?;
+        *baseline = crate::plots::Baseline::constant(converted);
+        return Ok(());
+    }
+    if let Some(values) = baseline.get_values() {
+        match values {
+            crate::data::QuantityValues::Scalar(crate::coordinates::AxisValue::Numeric(c)) => {
+                let converted = source.converter_in(target, relation)?.convert(*c)?;
+                *baseline = crate::plots::Baseline::constant(converted);
+            }
+            crate::data::QuantityValues::Vector(AxisValues::Numeric(col)) => {
+                let mut converted = col.clone();
+                converted.restrict_measurements(rows)?;
+                convert(&mut converted, source, target, relation)?;
+                *baseline = crate::plots::Baseline::values(converted);
+            }
+            _ => {}
+        }
+    }
     Ok(())
 }
 
@@ -1331,6 +1410,7 @@ impl PlotInput {
             // The prepared producer maps its finished fields.
             Self::Stackplot(_)
             | Self::Drawing
+            | Self::Stairs { .. }
             | Self::Marginal { .. }
             | Self::Histogram { .. }
             | Self::Raincloud { .. }

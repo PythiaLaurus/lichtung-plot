@@ -279,23 +279,19 @@ const WATERFALL_FIELDS: &[&str] = &[
 
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
+    let bars = matches!(
+        kind,
+        PlotKind::Bar
+            | PlotKind::HorizontalBar
+            | PlotKind::StackedBar
+            | PlotKind::StackedHorizontalBar
+    );
     permissions.extend([
         (
-            matches!(
-                kind,
-                PlotKind::Bar
-                    | PlotKind::HorizontalBar
-                    | PlotKind::StackedBar
-                    | PlotKind::StackedHorizontalBar
-            ),
-            &[
-                "bar_spacing",
-                "bar_width",
-                "baseline",
-                "bar_align",
-                "bar_point_layers",
-            ][..],
+            bars,
+            &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
         ),
+        (bars || kind == PlotKind::Stairs, &["baseline"]),
         (
             kind == PlotKind::Histogram,
             &[
@@ -357,6 +353,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["connection"],
         ),
         (kind == PlotKind::Step, &["step_where"]),
+        (
+            kind == PlotKind::Stairs,
+            &["stairs_orientation", "stairs_fill", "stairs_close_chord"],
+        ),
         (
             !matches!(kind, PlotKind::Matrix | PlotKind::Marginal),
             &["connectors"],

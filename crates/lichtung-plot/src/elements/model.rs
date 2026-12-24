@@ -54,7 +54,7 @@ pub enum ElementRole {
     Image,
     /// Preparation-time custom builder declaration (`Element::custom`).
     Custom,
-    /// Stacked area of one supported series.
+    /// Filled area of an interval or a supported series.
     Area,
     /// A supplied or estimated band.
     Band,
@@ -135,8 +135,8 @@ impl ElementRole {
             Self::PathText => "path_text",
             Self::Image => "image",
             Self::Custom => "custom",
-            Self::Area => "area",
             Self::Band => "band",
+            Self::Area => "area",
             Self::Bin => "bin",
             Self::DensityCurve => "density_curve",
             Self::DensityFill => "density_fill",
@@ -188,8 +188,8 @@ impl ElementRole {
             "path_text" => Self::PathText,
             "image" => Self::Image,
             "custom" => Self::Custom,
-            "area" => Self::Area,
             "band" => Self::Band,
+            "area" => Self::Area,
             "bin" => Self::Bin,
             "density_curve" => Self::DensityCurve,
             "density_fill" => Self::DensityFill,
@@ -2227,6 +2227,7 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Stackplot => &[(R::Area, None, 0)],
         K::Line => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
         K::Step | K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
+        K::Stairs => &[(R::Line, None, 0), (R::Area, None, 0)],
         K::Interaction => &[
             (R::Line, None, 0),
             (R::Point, None, 0),

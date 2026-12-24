@@ -65,6 +65,17 @@ pub(crate) struct StepArgs<'a, 'py> {
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
     pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct StairsArgs<'a, 'py> {
+    pub(crate) edges: &'a Bound<'py, PyAny>,
+    pub(crate) values: &'a Bound<'py, PyAny>,
+    pub(crate) baseline: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) fill: bool,
+    pub(crate) close_chord: bool,
+    pub(crate) orientation: core::coordinates::Orientation,
+    pub(crate) indexed: bool,
+    pub(crate) unset: &'a Bound<'py, PyAny>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -394,6 +405,87 @@ pub(crate) fn step(
     )?;
     let config =
         super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn stairs(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StairsArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Stairs>> {
+    required(&[("values", args.values)])?;
+    let has_edges = present(args.edges, args.unset);
+    if args.indexed && has_edges {
+        return Err(PyTypeError::new_err("indexed=True excludes explicit edges"));
+    }
+    if !args.indexed && !has_edges {
+        return Err(PyTypeError::new_err(
+            "stairs requires edges or indexed=True",
+        ));
+    }
+    if has_edges {
+        required(&[("edges", args.edges)])?;
+    }
+    let mut inputs = vec![args.values];
+    if has_edges {
+        inputs.push(args.edges);
+    }
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let values = bind_role!(
+        source.as_ref(),
+        args.values,
+        &mut roots,
+        &mut aliases,
+        values,
+        numeric
+    )?;
+    let mut config = if args.indexed {
+        if native {
+            Config {
+                native: Plot::stairs_indexed(values),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Stairs::indexed(values).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Stairs::indexed(values).map_err(super::nd_error)?)
+        }
+    } else {
+        let edges = bind_role!(
+            source.as_ref(),
+            args.edges,
+            &mut roots,
+            &mut aliases,
+            edges,
+            axis
+        )?;
+        if native {
+            Config {
+                native: Plot::stairs(edges, values),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Stairs::new(edges, values).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Stairs::new(edges, values).map_err(super::nd_error)?)
+        }
+    };
+    if let Some(baseline_obj) = args.baseline.filter(|v| !v.is_none()) {
+        let (baseline, next_roots) =
+            super::bar_controls::from_roots_baseline(&roots, baseline_obj.py(), baseline_obj)?;
+        roots = next_roots;
+        config = config.map_native(|plot| plot.baseline(baseline));
+    }
+    config = config.map_native(|plot| {
+        plot.fill(args.fill)
+            .close_chord(args.close_chord)
+            .orientation(args.orientation)
+    });
     if let Some(source) = &source {
         source.verify()?;
     }

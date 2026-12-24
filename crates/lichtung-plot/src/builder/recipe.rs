@@ -3,6 +3,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
+    coordinates::Orientation,
     elements::LayerKey,
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     plots::ConnectionTemplate,
@@ -733,6 +734,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
     grammar::optional::<crate::plots::Positions>("position"),
+    grammar::optional::<Orientation>("stairs_orientation"),
+    grammar::optional::<bool>("stairs_fill"),
+    grammar::optional::<bool>("stairs_close_chord"),
     grammar::optional::<bool>("interaction_connectors"),
     grammar::optional::<bool>("point_outline_visible"),
     grammar::optional::<LegendPolicy>("legend"),
@@ -1075,6 +1079,9 @@ impl Blueprint {
             "step_where",
             Some(crate::plots::StepWhere::default()),
         )?;
+        let stairs_orientation = field(fields, "stairs_orientation", Some(Orientation::Vertical))?;
+        let stairs_fill = field(fields, "stairs_fill", Some(false))?;
+        let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
         let interaction_connectors = fields
             .get("interaction_connectors")
             .map(|value| bool::decode(value, None))
@@ -1369,6 +1376,9 @@ impl Blueprint {
                 description.line_path_style = line_path_style;
                 description.line_connection = connection.map(Box::new);
                 description.step_where = step_where;
+                description.payload_mut().stairs_orientation = stairs_orientation;
+                description.payload_mut().stairs_fill = stairs_fill;
+                description.payload_mut().stairs_close_chord = stairs_close_chord;
                 description.interaction_connectors = interaction_connectors;
                 description.legend_composition = legend_composition;
                 matrix_numbers::install(description, matrix_tick_formats)?;
@@ -2674,6 +2684,19 @@ impl PlotDescription {
             &crate::plots::StackBaseline::default(),
         );
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
+        authored(
+            &mut fields,
+            "stairs_orientation",
+            &payload.stairs_orientation,
+            &Orientation::Vertical,
+        );
+        authored(&mut fields, "stairs_fill", &payload.stairs_fill, &false);
+        authored(
+            &mut fields,
+            "stairs_close_chord",
+            &payload.stairs_close_chord,
+            &false,
+        );
         authored(
             &mut fields,
             "point_outline_visible",

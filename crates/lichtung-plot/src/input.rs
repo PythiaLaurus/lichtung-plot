@@ -555,6 +555,11 @@ pub(crate) enum PlotInput {
         x: AxisValues,
         y: NumericValues,
     },
+    Stairs {
+        edges: AxisValues,
+        values: NumericValues,
+        indexed: bool,
+    },
     Trajectory {
         x: AxisValues,
         y: AxisValues,
@@ -722,9 +727,10 @@ impl PlotInput {
             | Self::Marginal { x, .. }
             | Self::DensityCurve { x, .. } => x.len(),
             Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
-            Self::Density { values, .. } | Self::Ecdf { values, .. } | Self::Qq { values } => {
-                values.len()
-            }
+            Self::Density { values, .. }
+            | Self::Ecdf { values, .. }
+            | Self::Qq { values }
+            | Self::Stairs { values, .. } => values.len(),
             Self::PointInterval { estimate, .. }
             | Self::Interaction { estimate, .. }
             | Self::Forest { estimate, .. } => estimate.len(),
@@ -774,6 +780,7 @@ impl PlotInput {
             | Self::Step { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => Some(x.raw_name()),
+            Self::Stairs { edges, .. } => Some(edges.raw_name()),
             Self::Interaction { condition, .. } | Self::Heatmap { x: condition, .. } => {
                 Some(condition.name())
             }
@@ -825,6 +832,7 @@ impl PlotInput {
                 Some(y.raw_name())
             }
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
+            Self::Stairs { values, .. } => Some(values.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
                 Some(category.values().raw_name())
             }

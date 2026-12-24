@@ -858,6 +858,16 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::from_axis_values(y),
         ],
         PlotInput::Step { x, .. } => [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric],
+        PlotInput::Stairs { edges, .. } => match desc.stairs_orientation_spec() {
+            crate::coordinates::Orientation::Vertical => [
+                AxisDomainKind::from_axis_values(edges),
+                AxisDomainKind::Numeric,
+            ],
+            crate::coordinates::Orientation::Horizontal => [
+                AxisDomainKind::Numeric,
+                AxisDomainKind::from_axis_values(edges),
+            ],
+        },
         PlotInput::Histogram { .. }
         | PlotInput::Density { .. }
         | PlotInput::DensityCurve { .. }

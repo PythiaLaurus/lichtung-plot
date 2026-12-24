@@ -99,6 +99,10 @@ choice!(step_where, core::plots::StepWhere, {
     "post" => core::plots::StepWhere::Post,
     "mid" => core::plots::StepWhere::Mid,
 });
+choice!(orientation, core::coordinates::Orientation, {
+    "vertical" => core::coordinates::Orientation::Vertical,
+    "horizontal" => core::coordinates::Orientation::Horizontal,
+});
 choice!(endpoints, core::plots::LabelEndpoints, {
     "none" => core::plots::LabelEndpoints::None,
     "first" => core::plots::LabelEndpoints::First,

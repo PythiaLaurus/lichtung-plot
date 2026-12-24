@@ -331,7 +331,19 @@ undergoes unit conversion, Step retains x in its authored source unit during
 ordering, duplicate checking and midpoint interpolation before converting to
 display units, so decreasing or nonlinear unit conversions (such as wavelength
 to frequency) preserve original-data `Pre`/`Post` semantics and exact source
-midpoints. Trajectory requires
+midpoints.
+
+Stairs (`Plot::stairs(edges, values)`
+and `Plot::stairs_indexed(values)`) renders `n` supplied constant-height intervals
+over `n + 1` strictly monotonic numeric or exact temporal edges (preserving odd
+nanosecond distinctions on `i128` clocks) without fabricating samples, statistics,
+or corner points. Stairs defaults to an open contour (`ElementRole::Line`) with no
+lower edge. An optional shared `Baseline` (`Baseline::constant` or `Baseline::values`
+of length `n`) shares the value axis's unit and target conversion; mismatched baseline
+lengths report the required `n` interval count. Filling (`fill(true)`) emits
+`ElementRole::Area` and requires either a baseline or explicit `close_chord(true)`.
+The closing chord is cut at open axis breaks; each retained face belongs to its original interval.
+`coordinates::Orientation::Horizontal` swaps display axes only without altering `DataRole::{Edges, Value, Baseline}`. Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
 conditions may be numeric or categorical. LinePath takes quantitative x/y, optionally
 an explicit group, and preserves source order/repeated x. With neither a group

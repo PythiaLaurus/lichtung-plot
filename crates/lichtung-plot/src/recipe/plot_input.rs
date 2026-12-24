@@ -256,6 +256,43 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
+        (PlotKind::Stairs, "edges") => {
+            let mut group = group!()?;
+            let edges_type: String = field(group.fields, "edges_type", Some("numeric".to_owned()))?;
+            let edges_dur = read_duration_unit(group.fields, "edges_duration_unit", &edges_type)?;
+            let edges_bt = axis_binding_type(&edges_type, false)?;
+            let edges = group.required("edges", edges_bt)?;
+            let values = group.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Stairs {
+                    edges: resolve_axis(&edges, &edges_type, edges_dur, resolver)?,
+                    values: values.numeric(resolver)?,
+                    indexed: false,
+                })
+            }))
+        }
+        (PlotKind::Stairs, "indexed") => {
+            let mut group = group!()?;
+            let values = group.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let values = values.numeric(resolver)?;
+                let n = values.len();
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "indexed stairs edges represent exact interval boundary counts"
+                )]
+                let generated: Vec<f64> = (0..=n).map(|i| i as f64).collect();
+                let origin = crate::data::DataSourceInfo::direct(vec![n + 1])
+                    .generated(crate::data::BindingGeneration::RowPosition, vec![n + 1]);
+                let col = crate::NumericValues::new("edges", generated).with_source(origin)?;
+                let edges = AxisValues::Numeric(col);
+                Ok(PlotInput::Stairs {
+                    edges,
+                    values,
+                    indexed: true,
+                })
+            }))
+        }
         (PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud, "samples") => {
             let mut group = group!()?;
             let positions = Position::read(&mut group, false)?;
@@ -1380,6 +1417,19 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         }
         PlotInput::Qq { values } => {
             group!("samples",values:values=>numeric)
+        }
+        PlotInput::Stairs {
+            edges,
+            values,
+            indexed,
+        } => {
+            if *indexed {
+                group!("indexed",values:values=>numeric)
+            } else {
+                capture_axis(edges, "edges", "edges_type", &mut fields, context, path)?;
+                put!("edges", "values", values, numeric);
+                Ok(group_record("edges", fields))
+            }
         }
         PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
             put_position!("samples", category);

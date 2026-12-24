@@ -130,6 +130,7 @@ from lengths or a similar upstream plotting signature.
 | Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |
 | LinePath | x, y, group | Numeric x and original source-order paths; optional shared connection template between adjacent retained endpoints. |
+| Stairs | edges, values (or `indexed(values)`) | `n + 1` strictly monotonic numeric or exact temporal edges paired with `n` supplied heights, optional shared `Baseline`, `fill`, `close_chord`, and `Orientation`. |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |
 | Coefficient | term, estimate | Point-only; with_intervals chooses supplied bounds. |
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |

@@ -747,7 +747,7 @@ impl PlotRegistration<'_> {
                 };
                 (AlphaTarget::Fill, a)
             }
-            PlotKind::Density => {
+            PlotKind::Density | PlotKind::Stairs => {
                 let a = marks
                     .get_fills()
                     .get_densities()
@@ -1736,6 +1736,7 @@ pub(crate) enum PreparedFamily {
     Density(crate::plots::density::PreparedDensity),
     Ecdf(crate::plots::ecdf::PreparedEcdf),
     Stackplot(crate::plots::stackplot::PreparedStack),
+    Stairs(crate::plots::stairs::PreparedStairs),
     Qq(crate::plots::qq::PreparedQq),
     Regression(crate::plots::regression::PreparedRegression),
     Bars {
@@ -1773,6 +1774,7 @@ impl PreparedFamily {
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
             Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
             Self::Stackplot(marks) => Some(marks.ranges[side]),
+            Self::Stairs(marks) => Some(marks.mark_ranges()[side]),
             Self::Qq(marks) => Some(marks.mark_ranges()[side]),
             Self::Regression(marks) => Some(marks.mark_ranges[side]),
             Self::Bars { kind, marks, .. } => {
@@ -1797,6 +1799,7 @@ impl PreparedFamily {
             Self::Density(marks) => FamilyRef::Density(marks),
             Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
             Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
+            Self::Stairs(marks) => FamilyRef::Stairs(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
             Self::Regression(marks) => FamilyRef::Regression(marks),
             Self::Bars { kind, marks, .. } => FamilyRef::Bars { kind: *kind, marks },
@@ -1829,6 +1832,7 @@ pub(crate) enum FamilyRef<'v> {
     Density(&'v crate::plots::density::PreparedDensity),
     Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
     Stackplot(&'v crate::plots::stackplot::PreparedStack),
+    Stairs(&'v crate::plots::stairs::PreparedStairs),
     Qq(&'v crate::plots::qq::PreparedQq),
     Regression(&'v crate::plots::regression::PreparedRegression),
     Bars {
@@ -1869,6 +1873,7 @@ impl<'v> FamilyRef<'v> {
             Self::Density(_) => crate::plots::PlotKind::Density,
             Self::Ecdf(_) => crate::plots::PlotKind::Ecdf,
             Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,
+            Self::Stairs(_) => crate::plots::PlotKind::Stairs,
             Self::Qq(_) => crate::plots::PlotKind::Qq,
             Self::Regression(_) => crate::plots::PlotKind::Regression,
             Self::Line { kind, .. }

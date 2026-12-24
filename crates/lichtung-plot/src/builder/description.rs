@@ -1447,6 +1447,16 @@ impl PlotGuideDeclaration {
 }
 
 impl SharedPayload {
+    fn inherit_interval_settings(&mut self, src: &Self) {
+        self.bar_spacing = src.bar_spacing.clone();
+        self.bar_width.clone_from(&src.bar_width);
+        self.bar_align = src.bar_align;
+        self.bar_baseline.clone_from(&src.bar_baseline);
+        self.stairs_orientation = src.stairs_orientation;
+        self.stairs_fill = src.stairs_fill;
+        self.stairs_close_chord = src.stairs_close_chord;
+    }
+
     fn inherit_distribution_settings(&mut self, src: &Self) {
         self.histogram_bins.clone_from(&src.histogram_bins);
         self.histogram_stat = src.histogram_stat;
@@ -1830,6 +1840,9 @@ pub(crate) struct SharedPayload {
     pub(crate) bar_width: Option<crate::plots::MarkWidth>,
     pub(crate) bar_align: crate::plots::BarAlign,
     pub(crate) bar_baseline: Option<crate::plots::Baseline>,
+    pub(crate) stairs_orientation: crate::coordinates::Orientation,
+    pub(crate) stairs_fill: bool,
+    pub(crate) stairs_close_chord: bool,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
     pub(crate) histogram_space: crate::stats::BinSpace,
@@ -2082,10 +2095,7 @@ impl PlotDescription {
         dst.alpha.clone_from(&src.alpha);
         dst.significance_layout = src.significance_layout;
         dst.significance.clone_from(&src.significance);
-        dst.bar_spacing = src.bar_spacing.clone();
-        dst.bar_width.clone_from(&src.bar_width);
-        dst.bar_align = src.bar_align;
-        dst.bar_baseline.clone_from(&src.bar_baseline);
+        dst.inherit_interval_settings(src);
         dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
@@ -2307,6 +2317,9 @@ impl PlotDescription {
                 bar_width: None,
                 bar_align: crate::plots::BarAlign::default(),
                 bar_baseline: None,
+                stairs_orientation: crate::coordinates::Orientation::Vertical,
+                stairs_fill: false,
+                stairs_close_chord: false,
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
                 histogram_cumulative: crate::stats::Cumulative::Off,
@@ -3561,6 +3574,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Histogram
         | PlotKind::Density
         | PlotKind::Ecdf
+        | PlotKind::Stairs
         | PlotKind::Heatmap
         | PlotKind::Bar
         | PlotKind::HorizontalBar

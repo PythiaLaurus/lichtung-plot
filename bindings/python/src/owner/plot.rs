@@ -396,12 +396,12 @@ macro_rules! prepare_capability {
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, Step, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, Step, Stairs, Trajectory,
             LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Line, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Line, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall], $config => $body)
     };
@@ -7221,7 +7221,7 @@ owner_api! {
     fn baseline(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let (baseline, roots) = input::bar_controls::from_roots_baseline(roots, slf.py(), value)?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs],
                 plot => plot.baseline(baseline))?;
             Ok(PreparedPlot { native, roots })
         })
@@ -7230,7 +7230,7 @@ owner_api! {
     fn clear_baseline(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let roots = roots.stage(slf.py())?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs],
                 plot => plot.clear_baseline())?;
             Ok(PreparedPlot { native, roots })
         })
@@ -7243,9 +7243,92 @@ owner_api! {
             NativePlot::HorizontalBar(config) => config.native.get_baseline().cloned(),
             NativePlot::StackedBar(config) => config.native.get_baseline().cloned(),
             NativePlot::StackedHorizontalBar(config) => config.native.get_baseline().cloned(),
+            NativePlot::Stairs(config) => config.native.get_baseline().cloned(),
             _ => return Err(PyTypeError::new_err("this family has no baseline")),
         };
         Ok(baseline.map(|native| crate::values::bar::PyBaseline { native }))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, edges, values, baseline=None, fill=false, close_chord=false, orientation="vertical", indexed=false, unset))]
+    #[allow(clippy::too_many_arguments, reason = "complete Stairs roles and options")]
+    fn stairs(
+        data: Option<&Bound<'_, PyAny>>,
+        edges: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        baseline: Option<&Bound<'_, PyAny>>,
+        fill: bool,
+        close_chord: bool,
+        orientation: &str,
+        indexed: bool,
+        unset: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(values.py())?;
+        let orientation = policy::orientation(orientation)?;
+        let prepared = input::stairs(
+            data,
+            input::StairsArgs {
+                edges,
+                values,
+                baseline,
+                fill,
+                close_chord,
+                orientation,
+                indexed,
+                unset,
+            },
+        )?;
+        Ok(Self::from_initial(
+            prepared,
+            NativePlot::Stairs,
+            default_theme,
+        ))
+    }
+
+    fn stairs_fill(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(Stairs, native, plot => plot.fill(enabled))
+        })
+    }
+
+    fn get_stairs_fill(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stairs(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("fill requires a Stairs"));
+        };
+        Ok(config.native.get_fill())
+    }
+
+    fn stairs_close_chord(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(Stairs, native, plot => plot.close_chord(enabled))
+        })
+    }
+
+    fn get_stairs_close_chord(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stairs(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("close_chord requires a Stairs"));
+        };
+        Ok(config.native.get_close_chord())
+    }
+
+    fn stairs_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = policy::orientation(orientation)?;
+        Self::update(slf, |native| {
+            map_capability!(Stairs, native, plot => plot.orientation(orientation))
+        })
+    }
+
+    fn get_stairs_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Stairs(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Stairs"));
+        };
+        Ok(match config.native.get_orientation() {
+            core::coordinates::Orientation::Horizontal => "horizontal",
+            core::coordinates::Orientation::Vertical => "vertical",
+        })
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

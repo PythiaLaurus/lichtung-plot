@@ -70,6 +70,9 @@ const FIELDS: &[&str] = &[
     "line_path_style",
     "connection",
     "step_where",
+    "stairs_orientation",
+    "stairs_fill",
+    "stairs_close_chord",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -153,15 +156,8 @@ fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) -> Res
     Ok(())
 }
 
-fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
+fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
     let payload = &description.payload;
-    payload.legend_content.capture_content_style(fields)?;
-    authored(
-        fields,
-        "raw_overlay",
-        &description.raw_overlay,
-        &RawOverlay::default(),
-    );
     authored(
         fields,
         "line_path_style",
@@ -177,6 +173,54 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &description.step_where,
         &StepWhere::default(),
     );
+    authored(
+        fields,
+        "stairs_orientation",
+        &payload.stairs_orientation,
+        &crate::coordinates::Orientation::Vertical,
+    );
+    authored(fields, "stairs_fill", &payload.stairs_fill, &false);
+    authored(
+        fields,
+        "stairs_close_chord",
+        &payload.stairs_close_chord,
+        &false,
+    );
+}
+
+fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
+    let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
+    let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
+    let step_where = field(fields, "step_where", Some(StepWhere::default()))?;
+    let stairs_orientation = field(
+        fields,
+        "stairs_orientation",
+        Some(crate::coordinates::Orientation::Vertical),
+    )?;
+    let stairs_fill = field(fields, "stairs_fill", Some(false))?;
+    let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
+    Ok(Box::new(move |description| {
+        description.line_path_style = line_path_style;
+        description.line_connection = connection.map(Box::new);
+        description.step_where = step_where;
+        let payload = description.payload_mut();
+        payload.stairs_orientation = stairs_orientation;
+        payload.stairs_fill = stairs_fill;
+        payload.stairs_close_chord = stairs_close_chord;
+        Ok(())
+    }))
+}
+
+fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
+    let payload = &description.payload;
+    payload.legend_content.capture_content_style(fields)?;
+    authored(
+        fields,
+        "raw_overlay",
+        &description.raw_overlay,
+        &RawOverlay::default(),
+    );
+    capture_paths(description, fields);
     if let Some(value) = description.interaction_connectors {
         fields.insert("interaction_connectors", value.encode());
     }
@@ -654,9 +698,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .then(|| crate::recipe::table::read_style(fields))
         .transpose()?;
     let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
-    let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
-    let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
-    let step_where = field(fields, "step_where", Some(StepWhere::default()))?;
+    let paths = read_paths(fields)?;
     let interaction_connectors = fields
         .get("interaction_connectors")
         .map(|item| bool::decode(item, None))
@@ -715,9 +757,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         }
         v04_style(description)?;
         description.raw_overlay = raw_overlay;
-        description.line_path_style = line_path_style;
-        description.line_connection = connection.map(Box::new);
-        description.step_where = step_where;
+        paths(description)?;
         description.interaction_connectors = interaction_connectors;
         description.legend_composition = legend_composition;
         description.significance_mark_style = significance;
@@ -1065,6 +1105,9 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "line_path_style",
             "connection",
             "step_where",
+            "stairs_orientation",
+            "stairs_fill",
+            "stairs_close_chord",
             "interaction_connectors",
             "waterfall_connectors",
             "waterfall_terminal_total",

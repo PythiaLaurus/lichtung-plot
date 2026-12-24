@@ -1305,6 +1305,75 @@ family_forward!(Ecdf, complementary(enabled: bool));
 family_forward!(Ecdf, tail(tail: lichtung_plot::stats::EcdfTail));
 family_forward!(Ecdf, stat(stat: lichtung_plot::stats::EcdfStat));
 family_forward!(Qq, reference_line(line: QqLine));
+impl PlotAdapter<'_, kind::Stairs> {
+    /// Bind or declare the signed value-axis baseline (scalar or `n`-length vector).
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source,
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Remove the baseline, returning to an open contour.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Enable or disable filling the stepped interval region.
+    #[must_use]
+    pub fn fill(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.fill(enabled);
+        self
+    }
+
+    /// Read whether filling is enabled.
+    #[must_use]
+    pub fn get_fill(&self) -> bool {
+        self.plot.get_fill()
+    }
+
+    /// Explicitly close an open-baseline filled stairs polygon with the endpoint chord.
+    #[must_use]
+    pub fn close_chord(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.close_chord(enabled);
+        self
+    }
+
+    /// Read whether explicit endpoint chord closure is enabled.
+    #[must_use]
+    pub fn get_close_chord(&self) -> bool {
+        self.plot.get_close_chord()
+    }
+
+    /// Swap display orientation between vertical (default) and horizontal.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
 family_forward!(Regression, band(band: RegressionBand));
 impl PlotAdapter<'_, kind::Line> {
     /// Set the shared dual-axis geometry template between adjacent sorted observations.

@@ -68,6 +68,12 @@ shows real observations only, never step corners), and preserves original-unit
 ordering and midpoints under unit conversion. Use `show_markers(False)` to hide
 the existing path or line markers.
 
+`stairs(data=None, *, edges=..., values=..., baseline=None, fill=False, close_chord=False, orientation="vertical", indexed=False)`
+renders `n` constant-height intervals over `n + 1` strictly monotonic numeric
+or exact temporal edges (or explicit `indexed=True` for `0..=n` edges),
+with optional scalar or `n`-length `baseline`, explicit `fill`/`close_chord`,
+and display-only `orientation`.
+
 ### Stack independently sampled rates
 
 `stackplot(frame, x="day", value="rate", series="arm")` expects one row per

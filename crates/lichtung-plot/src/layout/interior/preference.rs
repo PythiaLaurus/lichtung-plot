@@ -364,6 +364,17 @@ pub(crate) fn mark_preference(
             )?;
             (marks.primary_mark_count(), line)
         }
+        PlotKind::Stairs => {
+            let marks = standard!("Stairs", F::Stairs(marks) => marks);
+            let line = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_data_lines()
+                    .get_density_line()
+                    .backend_style((0, 0, 0)),
+            )?;
+            (marks.primary_mark_count(), line)
+        }
         PlotKind::Stackplot => (
             standard!("Stackplot", F::Stackplot(marks) => marks)
                 .result

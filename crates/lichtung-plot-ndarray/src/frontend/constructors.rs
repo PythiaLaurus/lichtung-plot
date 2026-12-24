@@ -69,6 +69,69 @@ records!(Trajectory,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:AxisI
 records!(Trajectory,new_numeric_x,from_data_numeric_x,numeric_coordinates,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
 records!(Trajectory,new_categorical_x,from_data_categorical_x,category_coordinates,(x:CategoryInput=>bind_category,y:NumericInput=>bind_numeric,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
 records!(LinePath,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis),(),Plot::line_path(x,y));
+
+impl<'source> PlotAdapter<'source, kind::Stairs> {
+    /// Bind direct `n + 1` monotonic edges and `n` interval values.
+    pub fn new(edges: impl AxisInput, values: impl NumericInput) -> BindingResult<Self> {
+        Self::stairs_input(None, edges, values)
+    }
+
+    /// Bind direct `n + 1` monotonic edges and `n` interval values from `source`.
+    pub fn from_data(
+        source: impl ArraySource + 'source,
+        edges: impl AxisInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::stairs_input(context(source)?, edges, values)
+    }
+
+    /// Bind direct `n` interval values with explicitly generated `0..=n` edges.
+    pub fn indexed(values: impl NumericInput) -> BindingResult<Self> {
+        Self::stairs_indexed_input(None, values)
+    }
+
+    /// Bind `n` interval values from `source` with explicitly generated `0..=n` edges.
+    pub fn indexed_from_data(
+        source: impl ArraySource + 'source,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::stairs_indexed_input(context(source)?, values)
+    }
+
+    fn stairs_input(
+        source: Context<'source>,
+        edges: impl AxisInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let edges = capture.bind(edges, 1, |input, src| input.bind_axis(src, "edges"))?;
+        let values = capture.bind(values, 1, |input, src| input.bind_numeric(src, "values"))?;
+        let len = values.len();
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::stairs(edges, values),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+
+    fn stairs_indexed_input(
+        source: Context<'source>,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let values = capture.bind(values, 1, |input, src| input.bind_numeric(src, "values"))?;
+        let len = values.len();
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::stairs_indexed(values),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+}
 records!(LinePath,grouped,grouped_from_data,grouped_coordinates,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:CategoryInput=>bind_category),(),Plot::line_path_grouped(x,y,group));
 records!(Interaction,new,from_data,estimates_input,(condition:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,group:CategoryInput=>bind_category,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::interaction(condition,estimate,group,Bounds::new(lower,upper)));
 records!(Coefficient,new,from_data,estimates_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates(estimate)));

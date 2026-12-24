@@ -725,6 +725,41 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Step { x: x.into(), y })
     }
 
+    /// Construct a stepped interval plot from `n + 1` monotonic edges and `n` values.
+    #[must_use]
+    pub fn stairs(
+        edges: impl Into<AxisValues>,
+        values: NumericValues,
+    ) -> Plot<crate::kind::Stairs> {
+        Self::new(PlotInput::Stairs {
+            edges: edges.into(),
+            values,
+            indexed: false,
+        })
+    }
+
+    /// Construct a stepped interval plot with explicitly generated `0..=n` edges.
+    #[must_use]
+    pub fn stairs_indexed(values: NumericValues) -> Plot<crate::kind::Stairs> {
+        let n = values.len();
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "indexed stairs edges represent exact interval boundary counts"
+        )]
+        let generated: Vec<f64> = (0..=n).map(|i| i as f64).collect();
+        let origin = crate::data::DataSourceInfo::direct(vec![n + 1])
+            .generated(crate::data::BindingGeneration::RowPosition, vec![n + 1]);
+        let col = NumericValues::new("edges", generated)
+            .with_source(origin)
+            .expect("generated stairs edges shape matches n + 1");
+        let edges = AxisValues::Numeric(col);
+        Self::new(PlotInput::Stairs {
+            edges,
+            values,
+            indexed: true,
+        })
+    }
+
     /// Construct explicit-group repeated trajectories.
     #[must_use]
     pub fn trajectory(

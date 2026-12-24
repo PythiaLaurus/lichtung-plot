@@ -3866,6 +3866,48 @@ class Step(
         return self._owner.get_step_where()
 
 
+class Stairs(
+    _NumericX, _NumericY, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Stairs:
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Stairs:
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        return self._owner.get_baseline()
+
+    def fill(self, enabled: bool = True) -> Stairs:
+        self._owner.stairs_fill(enabled)
+        return self
+
+    def get_fill(self) -> bool:
+        return self._owner.get_stairs_fill()
+
+    def close_chord(self, enabled: bool = True) -> Stairs:
+        self._owner.stairs_close_chord(enabled)
+        return self
+
+    def get_close_chord(self) -> bool:
+        return self._owner.get_stairs_close_chord()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Stairs:
+        self._owner.stairs_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        return self._owner.get_stairs_orientation()
+
+
 class Trajectory(
     _NumericX, _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _PointAlpha, _LineAlpha, Plot,
@@ -5168,6 +5210,23 @@ def step(
 ) -> Step:
     return Step._from_owner(_native._PlotOwner.step(
         data, x=x, y=y, where=where, group=group, hue=hue,
+    ))
+
+
+def stairs(
+    data: _DataSource | None = None, *,
+    edges: _NumericInput | _CategoryInput = _NO_BAR_VALUE,
+    values: _NumericInput,
+    baseline: _BarBaselineInput | None = None,
+    fill: bool = False,
+    close_chord: bool = False,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    indexed: bool = False,
+) -> Stairs:
+    return Stairs._from_owner(_native._PlotOwner.stairs(
+        data, edges=edges, values=values, baseline=baseline,
+        fill=fill, close_chord=close_chord, orientation=orientation,
+        indexed=indexed, unset=_UNSET,
     ))
 
 
