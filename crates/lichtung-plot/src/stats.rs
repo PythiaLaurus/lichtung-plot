@@ -16,8 +16,10 @@ mod kernel;
 mod ordered;
 mod points;
 mod population;
+mod rank;
 pub(crate) use population::{reserve_key, DistributionSource, Partition};
 pub use population::{DistributionDimensions, DistributionNormalization, DistributionScope};
+pub use rank::RankTies;
 /// OLS regression and related fit-line primitives.
 pub mod regression;
 pub(crate) mod results;
@@ -26,7 +28,9 @@ mod summary;
 mod weights;
 pub use field::CustomField;
 pub(crate) use function::{BinSpec, DensitySpec, DistributionPlan, StatSelection};
-pub use function::{BinStat, DensityStat, Stat, StatGroup, StatResultBuilder, SummaryStat};
+pub use function::{
+    BinStat, DensityStat, RankStat, Stat, StatGroup, StatResultBuilder, SummaryStat,
+};
 pub use interval::{DisplayInterval, IntervalLevels, IntervalMethod};
 pub use kernel::{
     Bandwidth, BandwidthFunction, DensityBoundary, Kernel, KernelFunction, SupportNorm,
@@ -34,9 +38,9 @@ pub use kernel::{
 pub(crate) use kernel::{DensityDomain, WidthRule};
 pub(crate) use population::LayerSample;
 pub use results::{
-    BinField, CountPointsField, DensityField, FitField, IntervalField, RenderWithResults,
-    ScientificResult, ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField,
-    WaterfallField,
+    BinField, CountPointsField, DensityField, FitField, IntervalField, RankField,
+    RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
+    StatResult, SummaryField, WaterfallField,
 };
 pub(crate) use summary::{stable_sum, stat_error, SampleRows};
 pub use summary::{IntervalFunction, SampleView, Summary, SummaryFunction};

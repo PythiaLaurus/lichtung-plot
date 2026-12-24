@@ -2750,7 +2750,8 @@ Reading a declaration or an already computed result never invokes the function.
 
 `Layer::stat` binds a producer to the input layer. `Layer::stat_result` and
 `stat_result_with_operation` start a new computation and return one
-`StatResult` for the unique observed group. Several distinct groups fail
+`StatResult` for the unique observed group or the entire panel for a rank
+or point reduction. For a per-group producer, several distinct groups fail
 before invoking a callback and require selecting an original complete group
 key with `Layer::stat_result_group(&GroupKey)` or
 `stat_result_group_with_operation`. Selection validates all partition keys and
@@ -2773,14 +2774,39 @@ may use separate domains of one result. An empty domain suppresses only
 its own marks. Row IDs, member relations and picking use the selected
 domain. All domains of a layer result share the producing layer and group.
 
-The drawing pipeline gathers each observed group once per visible layer and
-panel, after applying that layer's row selection. Each element reads the same
+After applying the visible layer's row selection in each panel, the drawing
+pipeline prepares one result per observed group or one for the entire panel,
+according to the producer. Each element reads the same
 owning result in its own coordinate mapping. Automatic ranges and drawn marks
 use these coordinates; display conversion leaves the callback's observations
 and scientific outputs in their declared units. `render_with_results` retains
-one entry per group with its actual layer and panel. Exporting a process-local
+each result with its actual layer, panel and optional group. Exporting a process-local
 producer to a portable recipe fails without executing it. Frozen output can
 be reused after the producer is dropped.
+
+`Stat::rank` requires X, numeric Y scores and Group. One result per actual
+panel compares every observed group at each X. A separate Hue is retained
+as `DataRole::Hue` for explicit selection. It never partitions the comparison
+or the paths. An explicit group query, weights, sampling units and comparison
+keys are invalid. Each `(X, Group)` identifies one record; duplicates fail
+with both source locations. Numeric signed zeros compare equal and instants
+compare by exact time across display zones. Physical positions sort in
+ascending order; categories and groups follow first appearance in the panel.
+
+The default order is descending. For a tie occupying positions i through j
+(one-based), `RankTies::Min` assigns i, `Dense` counts distinct scores
+through the tie, `Average` assigns (i+j)/2, and `Ordinal` assigns i through
+j in panel group order. Only `Average` uses a numeric column; the other rules
+return exact integers. A missing score fails by default. Explicit `omit_null`
+keeps its record with null score and rank, excludes it from the comparison
+and breaks the corresponding path. Present nonfinite scores always fail.
+
+`RankField::X` and `Group` form the key. `Score` retains the original unit
+and validity, and `Rank` has unit `1`. The ordered table carries the actual
+source slots, IDs and members. Marks default to X and Rank; a line connects
+by Group, also selectable through `LineGrouping::group`. Display reversal
+and member edits leave the computed order and ranks intact. Full recipes
+record the tie rule, direction, missing policy and typed selections.
 
 `Stat::bin` reduces the layer's numeric X observations and optional mass
 weights by the same edge, closure, width, unit and population policies as

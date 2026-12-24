@@ -1138,3 +1138,76 @@ fn published_bin_rates_size_points_by_admitted_record_count() -> Result<()> {
     assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
     Ok(())
 }
+
+#[test]
+fn published_rank_paths_keep_competitors_and_original_score_records() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        data::{DataPayload, GroupKey, SourceRows},
+        elements::{after_stat, DrawnSelector, LineGrouping},
+        layout::PanelPath,
+        stats::{RankField as F, RankTies, ScientificResult, Stat},
+        Canvas,
+    };
+    let line = Element::line()
+        .x(after_stat(F::X))
+        .y(after_stat(F::Rank))
+        .group(after_stat(F::Group));
+    let scores = Layer::new([line, Element::point()])
+        .x(NumericValues::new("round", [2., 1., 3., 1., 2., 3.]))?
+        .y(NumericValues::new("distance", [8., 10., 9., 10., 10., 11.]).unit("m")?)?
+        .group(CategoryValues::new("club", ["b", "a", "a", "b", "a", "b"])?)?
+        .hue(CategoryValues::new(
+            "venue",
+            ["x", "x", "y", "y", "y", "x"],
+        )?)?
+        .source_rows(SourceRows::new([23, 13, 37, 17, 29, 31])?)?
+        .stat(Stat::rank(RankTies::Average))?;
+    let chart = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .y_reversed(true)
+        .add(scores)?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, chart)?;
+    let publication = page.render_with_results()?;
+    drop(page);
+    let [entry] = publication.results() else {
+        panic!("ranking must compare all groups in the panel")
+    };
+    let ScientificResult::Stat(table) = entry.value() else {
+        panic!("rank table")
+    };
+    let DataPayload::Numeric(ranks) = table.values(F::Rank)? else {
+        panic!("average ranks")
+    };
+    let ids = table.domains()[0].source_rows().unwrap().as_slice();
+    let by_id = ids
+        .iter()
+        .copied()
+        .zip(ranks.iter().flatten())
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(
+        by_id.into_iter().collect::<Vec<_>>(),
+        [(13, 1.5), (17, 1.5), (23, 2.), (29, 1.), (31, 1.), (37, 2.)]
+    );
+    let panel = PanelPath::root().panel(0, 0);
+    let output = publication.output();
+    for club in ["a", "b"] {
+        let route = output.select_drawn(
+            &DrawnSelector::new()
+                .panel(panel.clone())
+                .role(ElementRole::Line)
+                .group(GroupKey::single(club)),
+        )?;
+        assert!(route.width() > 0. && route.height() > 0.);
+    }
+    let by_row = output.select_drawn(
+        &DrawnSelector::new()
+            .panel(panel)
+            .role(ElementRole::Point)
+            .row_id(29),
+    )?;
+    assert!(!by_row.is_empty());
+    assert!(output.encode(Format::pdf())?.starts_with(b"%PDF"));
+    assert!(svg(output)?.contains("<svg"));
+    Ok(())
+}

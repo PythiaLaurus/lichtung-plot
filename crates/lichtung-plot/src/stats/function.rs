@@ -14,7 +14,7 @@ use crate::{
     BooleanValues, CategoryValues, Error, Layer, NumericValues, Result,
 };
 
-use super::{grouped::SummarySpec, DisplayInterval, Summary};
+use super::{grouped::SummarySpec, rank::RankSpec, DisplayInterval, RankTies, Summary};
 mod bin;
 pub(crate) use bin::BinSpec;
 pub use bin::BinStat;
@@ -122,6 +122,84 @@ impl Stat {
     }
 }
 
+/// A ranking within each observed X in the panel.
+#[derive(Clone, Debug)]
+pub struct RankStat(Stat);
+
+impl std::ops::Deref for RankStat {
+    type Target = Stat;
+    fn deref(&self) -> &Stat {
+        &self.0
+    }
+}
+impl From<RankStat> for Stat {
+    fn from(value: RankStat) -> Self {
+        value.0
+    }
+}
+
+impl Stat {
+    /// Compare all groups at each X. Higher scores rank first by default.
+    pub fn rank(ties: RankTies) -> RankStat {
+        RankStat::new(RankSpec {
+            ties,
+            descending: true,
+            omit_null: false,
+        })
+    }
+    pub(crate) fn rank_spec(&self) -> Option<RankSpec> {
+        if let Producer::Rank(spec) = self.producer {
+            Some(spec)
+        } else {
+            None
+        }
+    }
+    /// Read or reconfigure an attached ranking declaration.
+    pub fn as_rank(&self) -> Option<RankStat> {
+        self.rank_spec().map(|_| RankStat(self.clone()))
+    }
+}
+
+impl RankStat {
+    fn new(spec: RankSpec) -> Self {
+        Self(Stat {
+            outputs: spec.outputs(None),
+            producer: Producer::Rank(spec),
+        })
+    }
+    fn spec(&self) -> RankSpec {
+        self.0.rank_spec().expect("rank declaration")
+    }
+    /// Select whether the highest score gets rank one.
+    #[must_use]
+    pub fn descending(self, descending: bool) -> Self {
+        Self::new(RankSpec {
+            descending,
+            ..self.spec()
+        })
+    }
+    /// Leave missing scores unranked, retaining the gap in the series.
+    #[must_use]
+    pub fn omit_null(self) -> Self {
+        Self::new(RankSpec {
+            omit_null: true,
+            ..self.spec()
+        })
+    }
+    /// The tie policy within one comparison.
+    pub fn get_ties(&self) -> RankTies {
+        self.spec().ties
+    }
+    /// Whether larger scores precede smaller scores.
+    pub fn get_descending(&self) -> bool {
+        self.spec().descending
+    }
+    /// Whether missing scores are excluded from the comparison.
+    pub fn get_omit_null(&self) -> bool {
+        self.spec().omit_null
+    }
+}
+
 type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync + std::panic::RefUnwindSafe;
 
 #[derive(Clone, Copy)]
@@ -146,6 +224,7 @@ enum Producer {
     Summary(Arc<SummarySpec>),
     Density(Arc<DensitySpec>),
     Bin(Arc<BinSpec>),
+    Rank(RankSpec),
 }
 
 impl PartialEq for Stat {
@@ -153,6 +232,7 @@ impl PartialEq for Stat {
         match (&self.producer, &other.producer) {
             (Producer::Function(a), Producer::Function(b)) => Arc::ptr_eq(a, b),
             (Producer::Points(a), Producer::Points(b)) => a == b,
+            (Producer::Rank(a), Producer::Rank(b)) => a == b,
             (Producer::Summary(a), Producer::Summary(b)) => Arc::ptr_eq(a, b),
             (Producer::Bin(a), Producer::Bin(b)) => Arc::ptr_eq(a, b),
             (Producer::Density(a), Producer::Density(b)) => Arc::ptr_eq(a, b),
@@ -166,6 +246,7 @@ impl std::hash::Hash for Stat {
         match &self.producer {
             Producer::Function(f) => std::ptr::hash(Arc::as_ptr(f).cast::<()>(), state),
             Producer::Points(op) => op.hash(state),
+            Producer::Rank(spec) => spec.hash(state),
             Producer::Summary(s) => std::ptr::hash(Arc::as_ptr(s), state),
             Producer::Bin(s) => std::ptr::hash(Arc::as_ptr(s), state),
             Producer::Density(s) => std::ptr::hash(Arc::as_ptr(s), state),
@@ -225,6 +306,7 @@ impl Stat {
             Producer::Summary(ref s) => (!s.local()).then_some("summary"),
             Producer::Density(ref s) => (!s.local()).then_some("density"),
             Producer::Bin(ref s) => (!s.bins.function_rule()).then_some("bin"),
+            Producer::Rank(_) => Some("rank"),
             Producer::Points(Reduction::Unique) => Some("unique_rows"),
             Producer::Points(Reduction::Count { .. }) => Some("count_points"),
         }
@@ -235,6 +317,7 @@ impl Stat {
             self.producer,
             Producer::Points(Reduction::Count { omit_null: true })
         ) || self.summary_spec().is_some_and(|s| s.omit_null)
+            || self.rank_spec().is_some_and(|s| s.omit_null)
     }
 
     pub(crate) fn is_count(&self) -> bool {
@@ -242,6 +325,9 @@ impl Stat {
     }
 
     pub(crate) fn may_bind(&self, field: &StatField) -> bool {
+        if self.rank_spec().is_some() {
+            return matches!(field, StatField::Original(DataRole::Hue));
+        }
         if self.bin_spec().is_some() {
             return matches!(
                 field,
@@ -283,6 +369,12 @@ impl Stat {
             Producer::Summary(ref s) => s.coordinate(role),
             Producer::Density(ref s) => s.coordinate(role),
             Producer::Bin(ref s) => s.coordinate(role),
+            Producer::Rank(_) => match role {
+                DataRole::X => Some(super::RankField::X.into()),
+                DataRole::Y => Some(super::RankField::Rank.into()),
+                DataRole::Group => Some(super::RankField::Group.into()),
+                _ => None,
+            },
             Producer::Points(reduction) => reduction
                 .field(role)
                 .filter(|field| self.outputs.iter().any(|output| output.field() == *field)),
@@ -292,6 +384,8 @@ impl Stat {
     pub(crate) fn bound_to(mut self, layer: &AuthoredLayer) -> Self {
         if let Producer::Points(reduction) = self.producer {
             self.outputs = reduction.outputs(Some(layer));
+        } else if let Some(spec) = self.rank_spec() {
+            self.outputs = spec.outputs(Some(layer));
         } else if let Some(spec) = self.bin_spec() {
             self.outputs = spec.outputs(Some(layer));
         } else if let Some(spec) = self.density_spec() {
@@ -372,7 +466,8 @@ impl Stat {
     ) -> Result<StatResult> {
         operation::run(options, || {
             let authored = authored_layer(layer)?;
-            if self.summary_spec().is_some() || self.is_distribution() {
+            if self.summary_spec().is_some() || self.is_distribution() || self.rank_spec().is_some()
+            {
                 authored.validate_mappings(true)?;
             }
             self.prepare_one(authored, &layer.reference, layer.data_values(), None, group)
@@ -399,12 +494,17 @@ impl Stat {
         );
         let mask = layer.row_mask(facet.map(|(cell, _)| cell));
         columns.validate_alias(mask.as_deref(), layer.source_rows.as_ref())?;
+        if matches!(self.producer, Producer::Rank(_) | Producer::Points(_))
+            && matches!(selection, StatSelection::One(Some(_)))
+        {
+            let name = self.builtin_name().expect("whole-panel producer");
+            return Err(Error::Data(format!("{name} produces one whole scientific table; explicit group selection is unavailable").into()));
+        }
+        if let Producer::Rank(spec) = self.producer {
+            let result = spec.compute(layer, owner, &inputs, mask.as_deref())?;
+            return Ok(vec![consume(None, result)?]);
+        }
         if let Producer::Points(op) = &self.producer {
-            if matches!(selection, StatSelection::One(Some(_))) {
-                return Err(Error::Data(
-                    "count_points and unique_rows produce one whole scientific table; explicit group selection is unavailable".into(),
-                ));
-            }
             let result = op.compute(layer, owner, &inputs, rows, mask.as_deref())?;
             return Ok(vec![consume(None, result)?]);
         }

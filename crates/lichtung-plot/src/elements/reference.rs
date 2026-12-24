@@ -879,8 +879,8 @@ impl Layer {
 
     /// Compute the attached producer for this standalone layer's unique group.
     ///
-    /// A point table from `Stat::count_points` or `Stat::unique_rows` is
-    /// returned whole. Several observed groups require
+    /// `Stat::count_points`, `Stat::unique_rows` and `Stat::rank` return
+    /// the whole table. For per-group producers, several observed groups require
     /// [`Self::stat_result_group`] with an original key.
     pub fn stat_result(&self) -> Result<crate::stats::StatResult> {
         self.stat_result_with_operation(&crate::operation::OperationOptions::default())

@@ -76,6 +76,15 @@ class DensityField(_Enum):
     HUE = "hue"
 
 
+class RankField(_Enum):
+    """Observed position, group, input score and calculated place."""
+
+    X = "x"
+    GROUP = "group"
+    SCORE = "score"
+    RANK = "rank"
+
+
 class FitField(_Enum):
     X = "x"
     FITTED = "fitted"
@@ -130,7 +139,7 @@ class Kernel(_Enum):
                               atol=atol, rtol=rtol, max_evals=max_evals)
 
 
-StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | FitField | SummaryField | IntervalField | WaterfallField | _DataRole
+StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | RankField | FitField | SummaryField | IntervalField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
 ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
@@ -141,6 +150,7 @@ __all__ = [
     "DisplayInterval",
     "WaterfallField",
     "DensityField",
+    "RankField",
     "FitField",
     "Kernel",
     "KernelFunction",

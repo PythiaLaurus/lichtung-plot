@@ -297,7 +297,7 @@ impl Reduction {
                 rows: ids,
             }],
         )?;
-        Ok(value.with_point_cells(cells.representatives, self == Self::Unique))
+        Ok(value.with_record_projection(cells.representatives, self == Self::Unique))
     }
 }
 

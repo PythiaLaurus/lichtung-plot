@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     data::DataRole,
-    elements::after_stat,
+    elements::{after_stat, LineGrouping},
     stats::{CountPointsField, IntervalField, Stat, StatField, SummaryField},
 };
 
@@ -24,6 +24,18 @@ pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
             &["kind"],
         ),
         grammar::object([("kind", grammar::literal("unique_rows"))], &["kind"]),
+        grammar::object(
+            [
+                ("kind", grammar::literal("rank")),
+                (
+                    "ties",
+                    grammar::choices(&["min", "dense", "average", "ordinal"]),
+                ),
+                ("descending", ctx.reference::<bool>()),
+                ("missing", grammar::choices(&["error", "omit_null"])),
+            ],
+            &["kind", "ties", "descending"],
+        ),
         summary::schema(ctx),
         density::schema(ctx),
         bin::schema(ctx),
@@ -32,6 +44,20 @@ pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
 
 pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
     let selection = grammar::one_of([
+        grammar::object(
+            [
+                ("kind", grammar::literal("rank")),
+                ("field", grammar::choices(&["x", "group", "score", "rank"])),
+            ],
+            &["kind", "field"],
+        ),
+        grammar::object(
+            [
+                ("kind", grammar::literal("rank")),
+                ("role", grammar::literal("hue")),
+            ],
+            &["kind", "role"],
+        ),
         grammar::object(
             [
                 ("kind", grammar::literal("bin")),
@@ -118,7 +144,10 @@ pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::array(grammar::one_of([
         grammar::object(
             [
-                ("target", grammar::choices(&["x", "y", "lower", "upper"])),
+                (
+                    "target",
+                    grammar::choices(&["x", "y", "lower", "upper", "group"]),
+                ),
                 ("after_stat", selection.clone()),
             ],
             &["target", "after_stat"],
@@ -145,6 +174,10 @@ pub(super) fn encode(stat: &Stat, path: &str, capture: &mut super::Capture) -> R
     if stat.omits_null() {
         fields.insert("missing", Value::from("omit_null"));
     }
+    if let Some(rank) = stat.as_rank() {
+        fields.insert("ties", Value::from(rank.get_ties().name()));
+        fields.insert("descending", Value::from(rank.get_descending()));
+    }
     summary::encode(stat, &mut fields)?;
     density::encode(stat, &mut fields, capture, path)?;
     bin::encode(stat, &mut fields)?;
@@ -152,6 +185,21 @@ pub(super) fn encode(stat: &Stat, path: &str, capture: &mut super::Capture) -> R
 }
 
 pub(super) fn decode(item: &Item) -> Result<Stat> {
+    if item.get("kind").and_then(Item::as_str) == Some("rank") {
+        let fields = table(item, &["kind", "ties", "descending", "missing"])?;
+        let ties = crate::stats::RankTies::from_name(str_field(fields, "ties")?)
+            .ok_or_else(|| invalid("unknown rank tie rule"))?;
+        let descending = fields
+            .get("descending")
+            .and_then(Item::as_bool)
+            .ok_or_else(|| invalid("rank.descending requires a boolean"))?;
+        let rank = Stat::rank(ties).descending(descending);
+        return match fields.get("missing").map(Item::as_str) {
+            None | Some(Some("error")) => Ok(rank.into()),
+            Some(Some("omit_null")) => Ok(rank.omit_null().into()),
+            _ => Err(invalid("rank.missing must be error or omit_null")),
+        };
+    }
     if item.get("kind").and_then(Item::as_str) == Some("bin") {
         return bin::decode(item);
     }
@@ -197,6 +245,7 @@ pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Re
             | StatField::Summary(_)
             | StatField::Interval(_)
             | StatField::Density(_)
+            | StatField::Rank(_)
             | StatField::Bin(_) => "field",
             StatField::Original(_) => "role",
             _ => return Err(invalid("incompatible statistical output family")),
@@ -240,6 +289,16 @@ fn output(item: &Item, producer: &str) -> Result<StatField> {
         ));
     }
     match (fields.get("field"), fields.get("role")) {
+        (Some(_), None) if producer == "rank" => {
+            let name = str_field(fields, "field")?;
+            crate::stats::RankField::from_name(name)
+                .map(Into::into)
+                .ok_or_else(|| invalid(format!("unknown rank field {name:?}")))
+        }
+        (None, Some(_)) if producer == "rank" => match str_field(fields, "role")? {
+            "hue" => Ok(DataRole::Hue.into()),
+            _ => Err(invalid("rank retains only the original hue role")),
+        },
         (Some(_), None) if producer == "count_points" => {
             let name = str_field(fields, "field")?;
             CountPointsField::from_name(name)
@@ -276,6 +335,7 @@ pub(super) fn apply(mut element: Element, item: &Item, producer: &str) -> Result
         element = match (target, fields.get("scale")) {
             ("x", None) => element.x(expr),
             ("y", None) => element.y(expr),
+            ("group", None) => element.group(expr),
             ("lower", None) => element.lower(expr),
             ("upper", None) => element.upper(expr),
             ("point_size", Some(scale)) => element.point_size(expr, decode_size_scale(scale)?),

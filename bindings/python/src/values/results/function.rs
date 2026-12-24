@@ -118,6 +118,11 @@ impl PyStat {
         let roots = callbacks::ElementCallbacks::index(py, &self.roots)?.stat(py, &native)?;
         Ok(Self { native, roots })
     }
+    fn rank_config(&self) -> PyResult<lichtung_plot::stats::RankStat> {
+        self.native
+            .as_rank()
+            .ok_or_else(|| PyTypeError::new_err("requires a rank statistic"))
+    }
     fn density_config(&self) -> PyResult<lichtung_plot::stats::DensityStat> {
         self.native
             .as_density()
@@ -444,6 +449,37 @@ impl PyStat {
     }
     fn get_interval(&self, py: Python<'_>) -> PyResult<Option<super::interval::PyDisplayInterval>> {
         super::interval::interval_snapshot(py, self)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(*,ties="min",descending=true,missing="error"))]
+    fn rank(ties: &str, descending: bool, missing: &str) -> PyResult<Self> {
+        use pyo3::exceptions::PyValueError;
+        let ties = lichtung_plot::stats::RankTies::from_name(ties)
+            .ok_or_else(|| PyValueError::new_err("ties must be min, dense, average or ordinal"))?;
+        let rule = Stat::rank(ties).descending(descending);
+        let rule = match missing {
+            "error" => rule,
+            "omit_null" => rule.omit_null(),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "missing must be 'error' or 'omit_null'",
+                ))
+            }
+        };
+        Ok(Self {
+            native: rule.into(),
+            roots: Vec::new(),
+        })
+    }
+    fn get_ties(&self) -> PyResult<&'static str> {
+        Ok(self.rank_config()?.get_ties().name())
+    }
+    fn get_descending(&self) -> PyResult<bool> {
+        Ok(self.rank_config()?.get_descending())
+    }
+    fn get_omit_null(&self) -> PyResult<bool> {
+        Ok(self.rank_config()?.get_omit_null())
     }
 
     #[staticmethod]

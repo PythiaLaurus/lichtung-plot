@@ -926,8 +926,14 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
 
 impl AuthoredLayer {
     pub(crate) fn statistical_groups(&self) -> Option<StatisticalGroups<'_>> {
-        (self.stat.is_some() || self.mapped_result.is_some())
-            .then(|| StatisticalGroups::new(self.group.as_ref(), self.hue.as_ref()))
+        (self.stat.is_some() || self.mapped_result.is_some()).then(|| {
+            let hue = if self.stat.as_ref().is_some_and(|s| s.rank_spec().is_some()) {
+                None
+            } else {
+                self.hue.as_ref()
+            };
+            StatisticalGroups::new(self.group.as_ref(), hue)
+        })
     }
 
     pub(crate) fn authored_group_keys(&self) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {

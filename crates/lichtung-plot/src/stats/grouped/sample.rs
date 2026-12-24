@@ -2,11 +2,12 @@
 use super::{Group, SummarySpec};
 use crate::{
     data::{
-        source::{collect_source, push_source, sort_source_by, ObservationLocation},
+        source::{collect_source, push_source, ObservationLocation},
         AxisValues, GroupDimension, RawKey, SourceMembers,
     },
     operation,
     stats::{
+        axis,
         cell::{self, CellKey, FacetIdentity, Observations},
         ordered::OrderedSample,
         DisplayInterval, ErrorBar, FitWeights, IntervalMethod, SampleRows, SampleView,
@@ -29,17 +30,6 @@ pub(super) struct Estimate {
     pub(super) weight: Option<crate::stats::DistributionMass>,
 }
 
-fn position_key(x: &AxisValues, slot: usize) -> Option<RawKey> {
-    match x {
-        AxisValues::Numeric(v) => v.get(slot).flatten().map(RawKey::Float),
-        AxisValues::Date(v) => v.get(slot).flatten().map(RawKey::Date),
-        AxisValues::Instant(v) => v.get(slot).flatten().cloned().map(RawKey::Instant),
-        AxisValues::Duration(v) => v.get(slot).flatten().map(RawKey::Duration),
-        AxisValues::Category(v) => v.key_at(slot),
-        AxisValues::Keys(v) => v.get(slot).flatten().cloned(),
-    }
-}
-
 impl Group<'_> {
     fn retain(
         &self,
@@ -55,7 +45,7 @@ impl Group<'_> {
                 .as_ref()
                 .and_then(|ids| ids.get(slot)),
         );
-        let position = position_key(x, slot);
+        let position = axis::position_key(x, slot);
         let value = y.get(slot).flatten();
         if matches!((x,&position),(AxisValues::Numeric(_),Some(RawKey::Float(v))) if !v.is_finite())
         {
@@ -117,18 +107,6 @@ impl Group<'_> {
         ))
     }
 
-    // Position equality follows the physical coordinate, while the original
-    // representative (signed zero and zone included) remains visible to users.
-    fn identity(&self, position: &RawKey) -> Result<RawKey> {
-        Ok(match (&self.layer.x, position) {
-            (Some(AxisValues::Numeric(_)), RawKey::Float(v)) if *v == 0. => RawKey::Float(0.),
-            (Some(AxisValues::Instant(_)), RawKey::Instant(t)) => {
-                RawKey::Instant(crate::data::Timestamp::from_unix_ns(t.unix_ns())?)
-            }
-            _ => position.clone(),
-        })
-    }
-
     pub(super) fn partition(
         &self,
         spec: &SummarySpec,
@@ -142,7 +120,7 @@ impl Group<'_> {
             let Some((position, value)) = self.retain(spec, x, y, slot)? else {
                 continue;
             };
-            let key = self.identity(&position)?;
+            let key = axis::identity(x, &position)?;
             let i = if let Some(&i) = index.get(&key) {
                 i
             } else {
@@ -164,19 +142,7 @@ impl Group<'_> {
             push_source(&mut cells[i].slots, slot)?;
             push_source(&mut cells[i].values, value)?;
         }
-        // Use exact time ticks, never floating-point display positions. Category
-        // order follows the observed cells; no unobserved combinations are made.
-        if !matches!(x, AxisValues::Category(_) | AxisValues::Keys(_)) {
-            sort_source_by(&mut cells, |a, b| match (&a.position, &b.position) {
-                (RawKey::Float(a), RawKey::Float(b)) => a.total_cmp(b),
-                (RawKey::Instant(a), RawKey::Instant(b)) => a.unix_ns().cmp(&b.unix_ns()),
-                (RawKey::Duration(a), RawKey::Duration(b)) => a.nanoseconds().cmp(&b.nanoseconds()),
-                (RawKey::Date(a), RawKey::Date(b)) => {
-                    a.days_since_epoch().cmp(&b.days_since_epoch())
-                }
-                _ => unreachable!("one axis type"),
-            })?;
-        }
+        axis::sort_positions(x, &mut cells, |c| &c.position)?;
         Ok(cells)
     }
 
@@ -231,7 +197,7 @@ impl Group<'_> {
         let position = view.position().expect("observed position");
         let normalized;
         let position = if sampling {
-            normalized = self.identity(position)?;
+            normalized = axis::identity(self.layer.x.as_ref().expect("summary x"), position)?;
             &normalized
         } else {
             position

@@ -5,8 +5,8 @@ use lichtung_plot::{
     stats::{
         BinField, CountPointsField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField,
         FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows, FitResponse,
-        FitResult, IntervalField, RenderWithResults, ScientificResult, ScientificResultEntry,
-        StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
+        FitResult, IntervalField, RankField, RenderWithResults, ScientificResult,
+        ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -224,13 +224,16 @@ pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
         return Ok(field.get().native.clone());
     }
     let module = PyModule::import(value.py(), STATS)?;
-    let parsers: [(&str, FieldParser); 7] = [
+    let parsers: [(&str, FieldParser); 8] = [
         ("CountPointsField", |name| {
             CountPointsField::from_name(name).map(Into::into)
         }),
         ("BinField", |name| BinField::from_name(name).map(Into::into)),
         ("DensityField", |name| {
             DensityField::from_name(name).map(Into::into)
+        }),
+        ("RankField", |name| {
+            RankField::from_name(name).map(Into::into)
         }),
         ("FitField", |name| FitField::from_name(name).map(Into::into)),
         ("IntervalField", |name| {
@@ -275,6 +278,7 @@ pub(crate) fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyA
         StatField::CountPoints(field) => enum_member(py, STATS, "CountPointsField", field.name()),
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
+        StatField::Rank(field) => enum_member(py, STATS, "RankField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
         StatField::Interval(field) => enum_member(py, STATS, "IntervalField", field.name()),
         StatField::Summary(field) => enum_member(py, STATS, "SummaryField", field.name()),

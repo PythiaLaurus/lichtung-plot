@@ -2976,9 +2976,27 @@ impl PyElement {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (*, x=None, y=None))]
-    fn line(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
-        if let Some(el) = mapping::template(Element::line(), [x, y])? {
+    #[pyo3(signature = (*, x=None, y=None, group=None))]
+    fn line(
+        x: Option<&Bound<'_, PyAny>>,
+        y: Option<&Bound<'_, PyAny>>,
+        group: Option<&mapping::PyMappingExpression>,
+    ) -> PyResult<Self> {
+        use lichtung_plot::elements::LineGrouping;
+        let template = mapping::template(Element::line(), [x, y])?;
+        if let Some(group) = group {
+            if template.is_none() && (x.is_some() || y.is_some()) {
+                return Err(PyTypeError::new_err(
+                    "cannot combine inline coordinates with a statistical group",
+                ));
+            }
+            return Ok(Self::plain(
+                template
+                    .unwrap_or_else(Element::line)
+                    .group(group.native.clone()),
+            ));
+        }
+        if let Some(el) = template {
             return Ok(Self::plain(el));
         }
         match (x, y) {

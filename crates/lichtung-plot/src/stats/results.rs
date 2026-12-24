@@ -52,6 +52,8 @@ fields!(DensityField {
     X => "x", Density => "density", Cumulative => "cumulative", Group => "group", Hue => "hue",
 });
 
+fields!(RankField { X=>"x", Group=>"group", Score=>"score", Rank=>"rank" });
+
 fields!(FitField {
     X => "x", Fitted => "fitted", Lower => "lower", Upper => "upper",
 });
@@ -78,6 +80,8 @@ pub enum StatField {
     CountPoints(CountPointsField),
     /// Actual one-dimensional density field.
     Density(DensityField),
+    /// One panel-wide ranking record at its original position.
+    Rank(RankField),
     /// Actual prediction field from one fitted model.
     Fit(FitField),
     /// A level-specific field from a summary interval table.
@@ -116,6 +120,12 @@ impl From<DensityField> for StatField {
     }
 }
 
+impl From<RankField> for StatField {
+    fn from(value: RankField) -> Self {
+        Self::Rank(value)
+    }
+}
+
 impl From<FitField> for StatField {
     fn from(value: FitField) -> Self {
         Self::Fit(value)
@@ -147,6 +157,7 @@ impl StatField {
             Self::Bin(field) => field.name(),
             Self::CountPoints(field) => field.name(),
             Self::Density(field) => field.name(),
+            Self::Rank(field) => field.name(),
             Self::Fit(field) => field.name(),
             Self::Summary(field) => field.name(),
             Self::Interval(field) => field.name(),
@@ -225,6 +236,20 @@ impl<D> StatFieldInfo<D> {
             )
         ));
     }
+    pub(super) fn rank_row(&mut self, omit_null: bool) {
+        self.key_fields = &[
+            StatField::Rank(RankField::X),
+            StatField::Rank(RankField::Group),
+        ];
+        self.nullable = Some(
+            omit_null
+                && matches!(
+                    self.field,
+                    StatField::Rank(RankField::Score | RankField::Rank)
+                ),
+        );
+    }
+
     pub(super) fn density_node(&mut self) {
         self.key_fields = &[StatField::Density(DensityField::X)];
         self.nullable = Some(false);
@@ -425,7 +450,7 @@ pub(crate) fn nullable_column(
 }
 
 #[derive(Debug)]
-struct PointCells {
+struct RecordProjection {
     first_slots: Vec<usize>,
     retains_rows: bool,
 }
@@ -439,7 +464,7 @@ struct IntervalReport {
 #[derive(Debug)]
 struct StatData {
     intervals: Option<IntervalReport>,
-    point_cells: Option<PointCells>,
+    record_projection: Option<RecordProjection>,
     fields: Vec<StatFieldInfo>,
     values: Vec<DataPayload>,
     domains: ResultDomains,
@@ -655,6 +680,9 @@ impl StatResult {
                     value_type: value.value_type(),
                     unit: match &value {
                         DataPayload::Numeric(column) => column.get_unit().cloned(),
+                        DataPayload::Integer(_) if field == StatField::Rank(RankField::Rank) => {
+                            Some(crate::units::Unit::parse("1")?)
+                        }
                         DataPayload::Integer(_)
                             if measured_bins
                                 && matches!(
@@ -679,7 +707,7 @@ impl StatResult {
         }
         Ok(Self(crate::data::source::source_arc(StatData {
             intervals: None,
-            point_cells: None,
+            record_projection: None,
             fields,
             values,
             domains,
@@ -727,8 +755,21 @@ impl StatResult {
         self.0.intervals.as_ref().map(|r| r.nested)
     }
 
-    pub(super) fn with_point_cells(mut self, first_slots: Vec<usize>, retains_rows: bool) -> Self {
-        Arc::get_mut(&mut self.0).expect("new result").point_cells = Some(PointCells {
+    pub(super) fn with_rank_rows(mut self, slots: Vec<usize>, omit_null: bool) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new rank table");
+        for field in &mut data.fields {
+            field.rank_row(omit_null);
+        }
+        self.with_record_projection(slots, true)
+    }
+
+    pub(super) fn with_record_projection(
+        mut self,
+        first_slots: Vec<usize>,
+        retains_rows: bool,
+    ) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new result");
+        data.record_projection = Some(RecordProjection {
             first_slots,
             retains_rows,
         });
@@ -737,15 +778,15 @@ impl StatResult {
 
     // All members agree on the original visual keys. Aggregates can
     // project those keys without granting edit rights to the first row.
-    pub(crate) fn point_key_slots(&self) -> Option<&[usize]> {
-        Some(&self.0.point_cells.as_ref()?.first_slots)
+    pub(crate) fn record_slots(&self) -> Option<&[usize]> {
+        Some(&self.0.record_projection.as_ref()?.first_slots)
     }
 
     /// Logical input slots of the retained records, in result order.
     /// Aggregates and generated values have no representative observation.
     pub fn representative_slots(&self) -> Option<&[usize]> {
         self.0
-            .point_cells
+            .record_projection
             .as_ref()
             .filter(|cells| cells.retains_rows)
             .map(|cells| cells.first_slots.as_slice())

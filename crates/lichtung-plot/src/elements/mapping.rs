@@ -64,6 +64,22 @@ macro_rules! setters {
     )+};
 }
 
+/// Select the connection key of a statistical line.
+///
+/// Import this trait for the method form. The associated function
+/// [`Element::group`] constructs a container of child elements.
+pub trait LineGrouping {
+    /// Connect the records of each ranked group across positions.
+    #[must_use]
+    fn group(self, expression: MappingExpression) -> Self;
+}
+
+impl LineGrouping for Element {
+    fn group(self, expression: MappingExpression) -> Self {
+        self.map_role(DataRole::Group, expression, None)
+    }
+}
+
 impl Element {
     setters!(x=>X, y=>Y, lower=>Lower, upper=>Upper);
 
@@ -129,6 +145,17 @@ impl Element {
             let target = mapping.target;
             let size =
                 target == DataRole::PointSize && matches!(self.kind, ElementKind::Point { .. });
+            if target == DataRole::Group {
+                if !matches!(self.kind, ElementKind::Line { .. })
+                    || !matches!(field, StatField::Rank(crate::stats::RankField::Group))
+                    || stat.coordinate(target).as_ref() != Some(field)
+                {
+                    return Err(Error::Data(
+                        "a ranked line connects records by RankField::Group".into(),
+                    ));
+                }
+                continue;
+            }
             if !size && !required.contains(&target) {
                 return Err(Error::Data(
                     format!("{} is not a coordinate of this element", target.as_str()).into(),
@@ -139,26 +166,7 @@ impl Element {
             if !complete && stat.may_bind(field) {
                 continue;
             }
-            let output = stat
-                .outputs()
-                .iter()
-                .find(|info| &info.field() == field)
-                .ok_or_else(|| {
-                    let available = stat
-                        .outputs()
-                        .iter()
-                        .map(crate::stats::StatFieldInfo::name)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    Error::Data(
-                        format!(
-                            "{}: undeclared statistical field {}; declared fields: {available}",
-                            target.as_str(),
-                            field.name()
-                        )
-                        .into(),
-                    )
-                })?;
+            let output = declared_output(stat, target, field)?;
             let numeric = matches!(
                 output.value_type(),
                 DataValueType::Numeric | DataValueType::Integer
@@ -218,6 +226,32 @@ impl Element {
         }
         Ok(())
     }
+}
+
+fn declared_output<'a>(
+    stat: &'a Stat,
+    target: DataRole,
+    field: &StatField,
+) -> Result<&'a crate::stats::StatFieldInfo<()>> {
+    stat.outputs()
+        .iter()
+        .find(|info| &info.field() == field)
+        .ok_or_else(|| {
+            let available = stat
+                .outputs()
+                .iter()
+                .map(crate::stats::StatFieldInfo::name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            Error::Data(
+                format!(
+                    "{}: undeclared statistical field {}; declared fields: {available}",
+                    target.as_str(),
+                    field.name()
+                )
+                .into(),
+            )
+        })
 }
 
 impl AuthoredLayer {
@@ -315,7 +349,7 @@ impl AuthoredLayer {
             .iter()
             .copied()
             .filter(|&role| role != DataRole::X)
-            .chain([DataRole::PointSize])
+            .chain([DataRole::PointSize, DataRole::Group])
             .filter_map(|role| element.coordinate(stat, role));
         let domain = result.mapped_domain(&x, other)?;
         if domain.info().shape() == [0] {
@@ -345,8 +379,22 @@ impl AuthoredLayer {
         mapped.arc_radius = None;
         mapped.arc_start = None;
         mapped.arc_end = None;
-        if let Some(slots) = result.point_key_slots() {
-            mapped.bind_point_keys(result, slots)?;
+        if let Some(slots) = result.record_slots() {
+            if stat.rank_spec().is_some() {
+                // Read the actual grouping key from the same domain as the
+                // coordinates. Hue remains available for explicit color use.
+                let key = element
+                    .coordinate(stat, DataRole::Group)
+                    .expect("rank group");
+                mapped.group = Some(match result.values(key)? {
+                    DataPayload::Category(values) => values.clone(),
+                    DataPayload::RawKeys(values) => values.to_categories()?,
+                    _ => return Err(Error::Data("expected ranked group keys".into())),
+                });
+                mapped.hue = None;
+            } else {
+                mapped.bind_record_keys(result, slots)?;
+            }
         }
         for &role in roles {
             let field = element
@@ -449,7 +497,7 @@ impl AuthoredLayer {
         Ok(())
     }
 
-    fn bind_point_keys(&mut self, result: &StatResult, slots: &[usize]) -> Result<()> {
+    fn bind_record_keys(&mut self, result: &StatResult, slots: &[usize]) -> Result<()> {
         // Preserve the original label projection, even when a panel
         // contains only one of several distinct keys with the same text.
         for keys in [&mut self.hue, &mut self.group].into_iter().flatten() {

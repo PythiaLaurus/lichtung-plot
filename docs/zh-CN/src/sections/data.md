@@ -206,9 +206,10 @@ assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 
 选取同一列时要复用原来的 `StatField`。重新声明的同名字段有独立的身份。
 `group.take` 接收组内位置；已知没有成员时用 `group.take([])`，
 成员未知时用 `None`。读取 `stat.outputs()` 或导出已定稿的 `page.output`
-都不会调用函数。`Stat.compute(layer)` 返回每个实际组一个 `StatResult` 的
-元组。层只有一个实际组（或一张完整点表）时，`layer.stat_result()` 返回这单个
-结果；有多个组时，用 Python 的 `layer.stat_result(group=...)` 或 Rust 的
+都不会调用函数。对自定义函数，`Stat.compute(layer)` 返回一个元组，每个实际组
+对应一个 `StatResult`。只有一个实际组或执行排名等整板计算时，
+`layer.stat_result()` 返回单个结果。若逐组计算且有多个组，用 Python 的
+`layer.stat_result(group=...)` 或 Rust 的
 `layer.stat_result_group(&GroupKey)` 选择原始键。`group` 参数接受
 `GroupKey`、单个非 tuple 原始键，或 group 与 hue 组成的元组。单个 tuple 原键用
 `GroupKey.single((g, h))`；裸元组（或 `GroupKey.tuple((g, h))`）表示独立的
@@ -279,6 +280,39 @@ Rust 的 `Layer::weights` 接收 `IntegerValues` 频数或 `NumericValues`
 个案权重，`Layer::sampling_units` 绑定抽样单位。ndarray 和 Polars
 适配器分别用 `frequency_weights`、`weights` 和 `sampling_units`。
 分箱、密度和点归约只接受数值权重，传入抽样单位会报错。
+
+### 按观测时间比较各组名次
+
+第一轮 A 与 B 同分，占据第一、第二两个名次，平均名次都是 1.5。
+折线与点共用同一张结果表。反转纵轴，第一名就显示在最上方。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import RankField as F, Stat
+
+path = Element.line(x=after_stat(F.X), y=after_stat(F.RANK),
+                    group=after_stat(F.GROUP))
+layer = Layer([path, Element.point()], stat=Stat.rank(ties="average"),
+              x=[1, 1, 1, 2, 2, 2], y=[10, 10, 8, 11, 8, 9],
+              group=["A", "B", "C", "A", "B", "C"])
+plot = Drawing(axes=("x", "y")).add(layer).y_reversed(True)
+run = plot.render_with_results()
+table = run.results[0].value
+assert list(table.values(F.RANK)) == [1.5, 1.5, 3, 1, 3, 2]
+assert list(table.values(F.SCORE)) == [10, 10, 8, 11, 8, 9]
+```
+
+第一轮按默认的 `ties="min"` 排名得到 1、1、3，改用 `"dense"` 得到
+1、1、2。`"ordinal"` 按组在本面板中首次出现的顺序打破并列。
+分数越小越好时用 `descending=False`。各面板在每个 x 处比较全部组，
+单独绑定 `hue` 也不拆分比较范围。每组在每个 x 处只能有一条记录。
+`missing="omit_null"` 在分数缺失处断开连线，其余分数照常排名。
+
+Rust 导入 `lichtung_plot::elements::LineGrouping` 后可写
+`Element::line().group(after_stat(RankField::Group))`。在 `Layer` 或
+两种 `LayerAdapter` 上将分数列绑定到 y，用 `Stat::rank(RankTies::Average)`
+计算名次。若手中已有名次，直接将它作为普通分组折线的 y 即可。
 
 ### 比较分箱计数与密度
 

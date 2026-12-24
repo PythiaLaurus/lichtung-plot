@@ -16,7 +16,7 @@ mod interval;
 pub use interval::{IntervalDomain, IntervalRule, IntervalSelection, IntervalStride};
 mod bracket;
 mod mapping;
-pub use mapping::{after_stat, ElementMapping, MappingExpression};
+pub use mapping::{after_stat, ElementMapping, LineGrouping, MappingExpression};
 pub(crate) mod measurements;
 pub use bracket::{BracketShape, BracketSide, BracketSpec};
 mod connector;

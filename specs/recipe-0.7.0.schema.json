@@ -27985,6 +27985,37 @@
                       {
                         "additionalProperties": false,
                         "properties": {
+                          "descending": {
+                            "$ref": "#/$defs/bool"
+                          },
+                          "kind": {
+                            "const": "rank"
+                          },
+                          "missing": {
+                            "enum": [
+                              "error",
+                              "omit_null"
+                            ]
+                          },
+                          "ties": {
+                            "enum": [
+                              "min",
+                              "dense",
+                              "average",
+                              "ordinal"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "ties",
+                          "descending"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
                           "interval": {
                             "$ref": "#/$defs/DisplayInterval"
                           },
@@ -57300,6 +57331,37 @@
                       {
                         "additionalProperties": false,
                         "properties": {
+                          "descending": {
+                            "$ref": "#/$defs/bool"
+                          },
+                          "kind": {
+                            "const": "rank"
+                          },
+                          "missing": {
+                            "enum": [
+                              "error",
+                              "omit_null"
+                            ]
+                          },
+                          "ties": {
+                            "enum": [
+                              "min",
+                              "dense",
+                              "average",
+                              "ordinal"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "ties",
+                          "descending"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
                           "interval": {
                             "$ref": "#/$defs/DisplayInterval"
                           },
@@ -77427,6 +77489,37 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "descending": {
+                      "$ref": "#/$defs/bool"
+                    },
+                    "kind": {
+                      "const": "rank"
+                    },
+                    "missing": {
+                      "enum": [
+                        "error",
+                        "omit_null"
+                      ]
+                    },
+                    "ties": {
+                      "enum": [
+                        "min",
+                        "dense",
+                        "average",
+                        "ordinal"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "ties",
+                    "descending"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
                     "interval": {
                       "$ref": "#/$defs/DisplayInterval"
                     },
@@ -77954,6 +78047,43 @@
                     "properties": {
                       "field": {
                         "enum": [
+                          "x",
+                          "group",
+                          "score",
+                          "rank"
+                        ]
+                      },
+                      "kind": {
+                        "const": "rank"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "rank"
+                      },
+                      "role": {
+                        "const": "hue"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "role"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
                           "lower",
                           "upper",
                           "center",
@@ -78101,7 +78231,8 @@
                   "x",
                   "y",
                   "lower",
-                  "upper"
+                  "upper",
+                  "group"
                 ]
               }
             },
@@ -78116,6 +78247,43 @@
             "properties": {
               "after_stat": {
                 "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
+                          "group",
+                          "score",
+                          "rank"
+                        ]
+                      },
+                      "kind": {
+                        "const": "rank"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "rank"
+                      },
+                      "role": {
+                        "const": "hue"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "role"
+                    ],
+                    "type": "object"
+                  },
                   {
                     "additionalProperties": false,
                     "properties": {

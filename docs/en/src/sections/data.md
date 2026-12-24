@@ -252,10 +252,11 @@ Reuse each `StatField` declaration wherever you select that column. A new
 field with the same name has its own identity. `group.take` uses positions
 within the current group; use `group.take([])` for a known empty set and
 `None` for unknown membership. Reading `stat.outputs()` or exporting the
-frozen `page.output` does not run the function. `Stat.compute(layer)` returns
-a tuple with one `StatResult` per observed group. `layer.stat_result()`
-returns the single result when the layer has one observed group (or one whole
-point table); if several groups exist, select an original key with
+frozen `page.output` does not run the function. For a custom function,
+`Stat.compute(layer)` returns a tuple with one `StatResult` per observed
+group. `layer.stat_result()` returns a single result for a single group or
+a whole-panel operation such as ranking. For a per-group operation with
+several groups, select an original key with
 `layer.stat_result(group=...)` in Python or
 `layer.stat_result_group(&GroupKey)` in Rust. The `group` argument accepts a
 `GroupKey`, one non-tuple original key, or a tuple of group-and-hue keys. Pass
@@ -338,6 +339,42 @@ In Rust, pass `IntegerValues` to `Layer::weights` for frequencies or
 keys. The ndarray and Polars adapters use `frequency_weights`, `weights`
 and `sampling_units`, respectively. Binning, density and point reductions accept
 numeric weights only and reject cluster keys.
+
+### Rank groups at each observation time
+
+A and B tie for first in round 1. They occupy places 1 and 2, so their
+average rank is 1.5. The line and points use the same table. Reversing
+the vertical axis puts first place at the top.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import RankField as F, Stat
+
+path = Element.line(x=after_stat(F.X), y=after_stat(F.RANK),
+                    group=after_stat(F.GROUP))
+layer = Layer([path, Element.point()], stat=Stat.rank(ties="average"),
+              x=[1, 1, 1, 2, 2, 2], y=[10, 10, 8, 11, 8, 9],
+              group=["A", "B", "C", "A", "B", "C"])
+plot = Drawing(axes=("x", "y")).add(layer).y_reversed(True)
+run = plot.render_with_results()
+table = run.results[0].value
+assert list(table.values(F.RANK)) == [1.5, 1.5, 3, 1, 3, 2]
+assert list(table.values(F.SCORE)) == [10, 10, 8, 11, 8, 9]
+```
+
+`ties="min"` (the default) assigns 1, 1, 3 in round 1. `"dense"` assigns
+1, 1, 2. `"ordinal"` breaks ties in the order groups first appear in the
+panel. Use `descending=False` when the smallest score wins. Each panel
+compares all groups at each x, even when a separate `hue` is bound.
+Supply one score per group and x. `missing="omit_null"` leaves a gap
+where a score is null and ranks the remaining scores.
+
+In Rust, import `lichtung_plot::elements::LineGrouping` to write
+`Element::line().group(after_stat(RankField::Group))`. Bind the score
+column to y and use `Stat::rank(RankTies::Average)` with a `Layer` or
+either `LayerAdapter`. For ranks you have already computed, plot them
+directly as y on an ordinary grouped line.
 
 ### Compare bin counts and density
 
