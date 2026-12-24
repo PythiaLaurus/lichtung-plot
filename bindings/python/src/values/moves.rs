@@ -128,6 +128,16 @@ impl PyPosition {
 #[pymethods]
 impl PyPosition {
     #[staticmethod]
+    fn stack() -> Self {
+        Self(Position::stack().into())
+    }
+
+    #[staticmethod]
+    fn fill() -> Self {
+        Self(Position::fill().into())
+    }
+
+    #[staticmethod]
     fn identity() -> Self {
         Self(Position::identity().into())
     }
@@ -209,6 +219,8 @@ impl PyPosition {
         match self.0.steps() {
             [step] => match step.kind() {
                 PositionKind::Identity => "identity",
+                PositionKind::Stack => "stack",
+                PositionKind::Fill => "fill",
                 PositionKind::Jitter => "jitter",
                 PositionKind::Nudge => "nudge",
                 PositionKind::Dodge => "dodge",

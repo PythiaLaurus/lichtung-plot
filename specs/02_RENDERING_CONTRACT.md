@@ -3299,6 +3299,31 @@ W the local admitted mass. A zero contribution to a positive population
 requires no fit. Each supplied KDE retains its original ordinate.
 Supplied bin geometry cannot train shared bins or denominators.
 
+Histogram positions operate within a panel on completed heights, including
+any cumulative scan and conversion of the position unit. `stack`, `fill`
+and `dodge` require matching original edges. Diagnose the two groups and
+the first differing edge before arranging the bars. A missing series
+reserves its dodge slot unless `compact` is set. Use the declaration's
+observed series order for both stacking and slot allocation, even when a
+panel encounters the same series in another order.
+
+`stack` starts at zero and adds each group's height at the same bin.
+`fill` divides each prefix by the sum of the heights in that stack. A
+zero total produces no ink. Compute each endpoint from the exact prefix of
+the finite heights. Reject overflow or indistinguishable endpoints of a
+positive contribution. The share axis defaults to unit `1` and accepts
+positive ratio conversions such as `%`. The bin result retains its
+statistical unit. A KDE or rug with statistical ordinates cannot use this
+share axis. `stack` and `dodge` leave any such overlays at their original
+coordinates.
+
+`dodge` divides the actual bin on the displayed position scale. Its width
+is the fraction of the bin occupied by the whole set of slots, in `(0, 1]`
+(default 1). A `stack` or `fill` followed by `dodge` accumulates separately
+within each selected dodge key. Draw and pick from the adjusted rectangles;
+the scientific result, member key, group key and original rows still refer
+to the entire source bin of that series.
+
 Histogram accumulation is opt-in. `Cumulative::Forward` includes the current
 bin and all preceding bins in the original coordinate. `Reverse` includes
 the current bin and all following bins. Both directions leave bin members,

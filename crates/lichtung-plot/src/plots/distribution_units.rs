@@ -110,6 +110,14 @@ impl PlotDescription {
         Ok(None)
     }
 
+    /// A filled axis displays shares; its source statistics keep their own units.
+    pub(crate) fn displayed_height_unit(&self, position: Option<&Unit>) -> Result<Option<Unit>> {
+        if self.payload.position.fills() {
+            return Ok(Some(Unit::parse("1")?));
+        }
+        self.distribution_height_unit(position)
+    }
+
     /// Logical ordinate of the scientific result for a given abscissa unit.
     /// Resolve the position first, including axis transposition and inheritance.
     pub(crate) fn distribution_height_unit(&self, position: Option<&Unit>) -> Result<Option<Unit>> {
@@ -215,8 +223,8 @@ impl Measure {
             .transpose()?;
         let target = if chart.kind() == PlotKind::Density && chart.payload.density_domain.cumulative
         {
-            // The ordinate target belongs to probability. The companion
-            // density is still transformed per displayed position unit.
+            // The axis target belongs to probability. The measured
+            // statistic itself follows the displayed position unit.
             None
         } else if logical == 0 {
             if let Some(declared) = chart.source_unit(y) {
@@ -230,7 +238,11 @@ impl Measure {
                     return Err(Error::Data("computed distribution height has a derived unit; use a target to change it".into()));
                 }
             }
-            chart.payload.axes[y].effective_unit()
+            // A fill target converts the share after stacking. Any source
+            // declaration above must still describe the original statistic.
+            chart.payload.axes[y]
+                .effective_unit()
+                .filter(|_| !chart.payload.position.fills())
         } else {
             None
         };

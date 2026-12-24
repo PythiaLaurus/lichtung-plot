@@ -522,7 +522,7 @@ impl PlotDescription {
                 let position = position
                     .or_else(|| layer.configuration_unit(1 - side))
                     .or_else(|| self.configuration_unit(1 - side));
-                if let Some(height) = layer.distribution_height_unit(position)? {
+                if let Some(height) = layer.displayed_height_unit(position)? {
                     visit(&height)?;
                 } else if layer.source_unit(side).is_some() {
                     return Err(Error::Data(

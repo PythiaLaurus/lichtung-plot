@@ -2206,6 +2206,12 @@ impl PlotDescription {
                     .transpose()?
             };
             if authored.is_none() {
+                if self.payload.position.fills() && side == self.payload.axis_order.pair([0, 1])[1]
+                {
+                    if let Some(title) = target {
+                        *title = crate::Text::from(format!("Group share of {}", title.as_str()));
+                    }
+                }
                 if let Some(unit) = self.payload.axes[side]
                     .effective_unit()
                     .filter(|_| !ticks_present_unit(side))

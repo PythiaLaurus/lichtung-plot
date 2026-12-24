@@ -179,6 +179,16 @@ treatment, use `.stat_result_group(&panel, &GroupKey::single("X"))?`.
 original observations. A separate `.group(replicate)` partitions the
 samples further without adding colors.
 
+For histograms with common edges, import `lichtung_plot::plots::Position`.
+`.position(Position::stack())` shows the sum in each bin.
+`.position(Position::fill())` shows shares of that sum. To place bars
+side by side, use `.position(Position::dodge().width(0.8))`: the slots
+occupy the central 80% of each bin on the displayed scale. Missing series
+keep their slots across panels unless you add `.compact(true)`.
+`.position(Position::stack().then(Position::dodge().by(["arm"])?))`
+stacks separately for each bound treatment `arm`. Reading the results
+still gives each series' original heights and units.
+
 For a grid of sites by period, `.bin_scope(DistributionScope::by(["site"])?)`
 trains one set of edges per site. Add `.normalization(DistributionNormalization::Pooled)`
 to report each bin's share of the whole sample with `HistogramStat::Probability`.

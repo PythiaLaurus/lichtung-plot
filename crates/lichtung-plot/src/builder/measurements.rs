@@ -179,7 +179,7 @@ impl PlotDescription {
             return Ok(None);
         }
         let position = 1 - side;
-        self.distribution_height_unit(self.configuration_unit(position))
+        self.displayed_height_unit(self.configuration_unit(position))
     }
 
     fn custom_bar_axis(&self, side: usize) -> bool {

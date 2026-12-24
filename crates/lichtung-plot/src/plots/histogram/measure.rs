@@ -189,7 +189,11 @@ pub(super) fn unmeasured_height_conversion(
             "histogram: declared height conflicts with derived unit".into(),
         ));
     }
-    let target = chart.payload.axes[side].effective_unit().unwrap_or(&height);
+    let target = if chart.payload.position.fills() {
+        &height
+    } else {
+        chart.payload.axes[side].effective_unit().unwrap_or(&height)
+    };
     let converter = height.converter_to(target)?;
     Ok(Some((converter, target.clone())))
 }

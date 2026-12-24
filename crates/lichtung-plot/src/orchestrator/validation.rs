@@ -716,6 +716,7 @@ impl PlotDescription {
         }
         if kind == PlotKind::Histogram {
             self.validate_bin_space()?;
+            self.validate_bin_placement()?;
         }
         if self.payload.histogram_cumulative != crate::stats::Cumulative::Off
             && kde_overlay.is_none()

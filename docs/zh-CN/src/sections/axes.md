@@ -160,6 +160,15 @@ print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 `BinField::Hue` 保留处理组原键；各箱可以追溯到原观测。
 再指定 `.group(replicate)` 可按重复实验细分样本，仍用处理组决定颜色。
 
+直方图共用箱界时，导入 `lichtung_plot::plots::Position`。
+`.position(Position::stack())` 显示每箱内各组箱高之和，
+`.position(Position::fill())` 显示各组占该和的份额。
+用 `.position(Position::dodge().width(0.8))` 将各组并排，
+所有槽位合占每个箱在显示尺度上居中的 80%。
+各面板为缺失系列保留空槽，加上 `.compact(true)` 即可压紧。
+`.position(Position::stack().then(Position::dodge().by(["arm"])?))`
+按已绑定的处理组 `arm` 分别堆叠。读回结果时仍能得到各系列的原始箱高和单位。
+
 按站点和时段分面时，`.bin_scope(DistributionScope::by(["site"])?)` 每站定一套箱界。
 使用 `HistogramStat::Probability` 时，加上 `.normalization(DistributionNormalization::Pooled)`
 可读出每箱占全图入箱质量的比例。ndarray 和 Polars 使用相同声明；

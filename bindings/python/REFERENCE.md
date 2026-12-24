@@ -159,6 +159,18 @@ pass `GroupKey.tuple((group_key, hue_key))`. The optional `BinField.GROUP`
 and `BinField.HUE` columns carry original keys, including in empty bins.
 Each bin's members refer only to that group's observations.
 
+`histogram(..., position="stack")` adds group heights in each bin;
+`"fill"` shows each group's share of that sum. `"dodge"` puts the bars
+side by side. All three need matching bin edges across the panel.
+`Position.dodge(width=0.8, compact=True)` fills the central 80% of each
+bin with the series present in the panel. To stack replicates separately
+within each treatment, use
+`Position.stack().then(Position.dodge(by=["arm"]))` with `arm` bound as
+a grouping field. `get_position()` returns the declaration.
+`.position(None)` restores the default overlap. The original heights,
+units and memberships remain available from `stat_result(group=...)`.
+Use a separate plot for a density curve or rug when showing filled shares.
+
 `.bin_scope("panel")` estimates edges within each panel, the default.
 Use `"plot"` for one set of edges, or `.bin_scope(by=["site"])` to train
 separate edges at each site across all sampling periods. The normalization

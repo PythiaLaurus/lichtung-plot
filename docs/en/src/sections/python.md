@@ -200,6 +200,26 @@ Each color shows one treatment's share of all observations in the panel.
 Use `.stat_result(group="X")` to retrieve the bins for arm X. For a
 distinct graphical group and hue, select `GroupKey.tuple((group, hue))`.
 
+To compare the composition of each bin, use `position="fill"`:
+
+```python
+import lichtung_plot as lp
+
+p = lp.histogram(
+    samples=[0.2, 0.3, 1.2, 1.3], weights=[2., 6., 2., 6.],
+    hue=["X", "Y", "X", "Y"], position="fill",
+).bins(edges=[0., 1., 2.])
+counts = p.render()
+probabilities = p.stat("probability").render()
+```
+
+X contributes 2 of 8 weight units in each bin, so its first share is 1/4.
+Each treatment puts half its weight in each bin. With group probabilities
+the two heights are equal, so X now fills half the bar.
+`.position("stack")` adds the heights and `.position("dodge")` places
+them side by side. Keep the same edges for every group in the panel.
+`.position(None)` restores overlapping bars.
+
 For faceted samples, `.bin_scope("plot")` uses one set of bin edges. The
 default `.bin_scope("panel")` estimates them separately in each panel.
 `.bin_scope(by=["site"]).normalization(by=["period"])` compares sampling

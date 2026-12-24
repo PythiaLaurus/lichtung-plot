@@ -252,6 +252,11 @@ impl Moves {
         for step in positions.steps() {
             crate::operation::check()?;
             step.validate()?;
+            if matches!(step.kind, PositionKind::Stack | PositionKind::Fill) {
+                return Err(Error::Data(
+                    "scatter: stack and fill require a defined contribution and baseline".into(),
+                ));
+            }
             if step.kind == PositionKind::Identity {
                 continue;
             }

@@ -33,6 +33,7 @@ pub(crate) use layer::LayerPlan;
 pub(crate) mod mass;
 mod measure;
 mod overlay;
+mod placement;
 mod population;
 pub(crate) use population::Plan;
 mod result;
@@ -79,6 +80,7 @@ struct Series {
     identity: crate::data::CollectivePair,
     source_ranges: [(f64, f64); 2],
     bins: Vec<Bin>,
+    bodies: Option<Vec<placement::Body>>,
     bin_alphas: Vec<Option<ResolvedAlpha>>,
     curve: Option<Vec<KdePoint>>,
     curve_alpha: Option<ResolvedAlpha>,
@@ -664,6 +666,7 @@ impl Series {
             identity,
             source_ranges: order.pair([range, (0.0, maximum)]),
             bins,
+            bodies: None,
             bin_alphas,
             curve,
             curve_alpha,
@@ -739,13 +742,19 @@ pub(crate) struct HistogramPayload {
 #[derive(Debug)]
 struct ProjectedSeries {
     group: Option<crate::data::GroupKey>,
-    bins: Vec<([Point2D; 4], FillStyle)>,
-    bin_bounds: Vec<(f64, f64)>,
-    bin_rows: Option<BinRows>,
+    bins: Vec<ProjectedBin>,
     curve: Option<Vec<Point2D>>,
     rugs: Vec<ProjectedRug>,
     curve_style: LineStyle,
     rug_style: LineStyle,
+}
+
+#[derive(Debug)]
+struct ProjectedBin {
+    polygon: [Point2D; 4],
+    fill: FillStyle,
+    bounds: (f64, f64),
+    rows: Option<std::sync::Arc<crate::data::SourceRows>>,
 }
 
 impl HistogramPayload {
@@ -755,8 +764,8 @@ impl HistogramPayload {
     ) -> Result<crate::render::geometry::GeometrySnapshot, Error> {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
         for series in &self.series {
-            for (bin, fill) in &series.bins {
-                geometry.polygon(bin, fill, clip)?;
+            for bin in &series.bins {
+                geometry.polygon(&bin.polygon, &bin.fill, clip)?;
             }
             if let Some(curve) = &series.curve {
                 geometry.line(curve, &series.curve_style, clip)?;
@@ -773,11 +782,8 @@ impl HistogramPayload {
         use crate::elements::{ElementRole, MemberKey};
         with_clip(backend, self.clip, |backend| {
             for series in &self.series {
-                for (idx, (bin, fill)) in series.bins.iter().enumerate() {
-                    let member = match series.bin_bounds.get(idx) {
-                        Some(&(lower, upper)) => MemberKey::bin(lower, upper)?,
-                        None => MemberKey::index(vec![idx])?,
-                    };
+                for bin in &series.bins {
+                    let member = MemberKey::bin(bin.bounds.0, bin.bounds.1)?;
                     let member = if let Some(key) = &series.group {
                         member.group(key.clone())
                     } else {
@@ -786,8 +792,8 @@ impl HistogramPayload {
                     let mut tag = PrimaryMarkTag::role(ElementRole::Bin)
                         .with_member(member)
                         .with_group(series.group.clone());
-                    tag.member_rows = series.bin_rows.as_ref().and_then(|rows| rows[idx].clone());
-                    with_mark_tag(backend, &tag, |b| b.draw_polygon(bin, fill))?;
+                    tag.member_rows.clone_from(&bin.rows);
+                    with_mark_tag(backend, &tag, |b| b.draw_polygon(&bin.polygon, &bin.fill))?;
                 }
                 if let Some(curve) = &series.curve {
                     with_mark_tag(
@@ -911,40 +917,40 @@ fn project_series(
             prepared
                 .bins
                 .iter()
-                .zip(&prepared.bin_alphas)
-                .map(|(bin, &alpha)| {
-                    let left = project(bin.lower, 0.0);
-                    let right = project(bin.upper, bin.height);
-                    let (axis, pixels) = order.span(0, &left, &right);
-                    layout.projection.validate_span(
-                        axis,
-                        (bin.lower, bin.upper),
-                        pixels,
-                        bin.lower < bin.upper,
-                        "histogram polygon width",
-                    )?;
-                    let (axis, pixels) = order.span(1, &left, &right);
-                    layout.projection.validate_span(
-                        axis,
-                        (0.0, bin.height),
-                        pixels,
-                        bin.height != 0.0,
-                        "histogram polygon height",
-                    )?;
-                    Ok((
-                        [
+                .enumerate()
+                .filter(|(_, bin)| prepared.bodies.is_none() || bin.height != 0.)
+                .map(|(i, bin)| {
+                    let body = prepared
+                        .bodies
+                        .as_ref()
+                        .map_or_else(|| placement::Body::from(bin), |b| b[i]);
+                    let left = project(body.x.0, body.y.0);
+                    let right = project(body.x.1, body.y.1);
+                    for (logical, range, name) in [
+                        (0, body.x, "histogram polygon width"),
+                        (1, body.y, "histogram polygon height"),
+                    ] {
+                        let (axis, pixels) = order.span(logical, &left, &right);
+                        layout.projection.validate_span(
+                            axis,
+                            range,
+                            pixels,
+                            range.0 < range.1,
+                            name,
+                        )?;
+                    }
+                    Ok(ProjectedBin {
+                        polygon: [
                             left,
                             Point2D::new(right.x, left.y),
                             right,
                             Point2D::new(left.x, right.y),
                         ],
-                        fill_style(alpha, fill.clone()),
-                    ))
+                        fill: fill_style(prepared.bin_alphas[i], fill.clone()),
+                        bounds: (bin.lower, bin.upper),
+                        rows: prepared.bin_rows.as_ref().and_then(|rows| rows[i].clone()),
+                    })
                 }),
-        )?,
-        bin_rows: prepared.bin_rows.clone(),
-        bin_bounds: crate::data::source::collect_source(
-            prepared.bins.iter().map(|bin| Ok((bin.lower, bin.upper))),
         )?,
         curve: prepared
             .curve

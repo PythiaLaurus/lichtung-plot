@@ -316,7 +316,9 @@ as `jitter`; `jitter_fraction` defaults to 0.2 and must lie in [0, 0.5].
 Neither grouping nor the axis chosen for placement changes drawing order.
 
 A Full Recipe stores `position` as an ordered array of steps with `kind`
-(`identity`, `jitter`, `nudge`, `dodge` or `jitter_dodge`). Dodged steps
+(`identity`, `jitter`, `nudge`, `dodge`, `jitter_dodge`, `stack` or `fill`).
+Histograms accept `identity`, one optional `stack` or `fill` and one optional
+subsequent `dodge`. Scatter requires point positions. Dodged steps
 can include `by` and `compact`, and `jitter_dodge` can also set
 `jitter_fraction`. Each optional `x` or `y` has one of
 `data`, `slot`, `duration_ns` or `px`. Durations and jitter seeds use

@@ -166,6 +166,25 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 `.stat_result(group="X")` 读取 X 组的箱表。若 `group` 和 `hue` 来自不同字段，
 使用 `GroupKey.tuple((group, hue))` 选择。
 
+用 `position="fill"` 比较每箱内各组的份额：
+
+```python
+import lichtung_plot as lp
+
+p = lp.histogram(
+    samples=[0.2, 0.3, 1.2, 1.3], weights=[2., 6., 2., 6.],
+    hue=["X", "Y", "X", "Y"], position="fill",
+).bins(edges=[0., 1., 2.])
+counts = p.render()
+probabilities = p.stat("probability").render()
+```
+
+每箱总权重为 8，X 贡献 2，所以第一幅图中 X 占 1/4。
+各处理组都把自身一半的权重分配到每箱。改用组内概率后，
+两组箱高相同，X 占每根柱的一半。`.position("stack")` 将各组箱高相加，
+`.position("dodge")` 将各组柱子并排放置。板内各组须使用相同的箱界。
+`.position(None)` 恢复默认的重叠绘制。
+
 分面时，`.bin_scope("plot")` 让各面板共用箱界；默认的 `.bin_scope("panel")`
 在各面板单独定箱。`.bin_scope(by=["site"]).normalization(by=["period"])`
 按站点共用箱界，按采样时段的总质量计算份额。两项设置相互独立。

@@ -739,8 +739,8 @@ impl PlotAdapter<'static, kind::Scatter> {
         Ok(Self::bound(plot, None, Some(count), None))
     }
 }
-impl PlotAdapter<'_, kind::Scatter> {
-    /// Adjust displayed anchors without changing the observations. Pass
+impl<K: kind::Positioned> PlotAdapter<'_, K> {
+    /// Adjust displayed marks without changing the observations. Pass
     /// `None` to restore the default placement.
     #[must_use]
     pub fn position(mut self, position: impl Into<crate::plots::Positions>) -> Self {
@@ -753,7 +753,9 @@ impl PlotAdapter<'_, kind::Scatter> {
     pub fn get_position(&self) -> Option<&crate::plots::Positions> {
         self.plot.get_position()
     }
+}
 
+impl PlotAdapter<'_, kind::Scatter> {
     /// Bind original strings or typed text in observation order, before filtering.
     pub fn labels_at(
         mut self,

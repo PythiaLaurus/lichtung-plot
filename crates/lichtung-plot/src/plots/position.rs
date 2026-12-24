@@ -3,6 +3,7 @@
 
 mod dodge;
 mod prepare;
+pub(crate) mod stack;
 pub(crate) use prepare::{Anchor, Moves};
 
 use crate::{
@@ -49,6 +50,10 @@ pub enum PositionKind {
     Dodge,
     /// Dodge first, then jitter within each group's slot.
     JitterDodge,
+    /// Accumulate compatible statistical values from their shared baseline.
+    Stack,
+    /// Divide each stacked contribution by the total at its own anchor.
+    Fill,
 }
 
 /// One reusable position adjustment, applied after statistical computation.
@@ -77,6 +82,24 @@ impl Position {
             by: None,
             compact: false,
             jitter_fraction: None,
+        }
+    }
+
+    /// Stack the values computed for each group in series order.
+    #[must_use]
+    pub fn stack() -> Self {
+        Self {
+            kind: PositionKind::Stack,
+            ..Self::identity()
+        }
+    }
+
+    /// Stack shares of the computed values. Empty bins stay empty.
+    #[must_use]
+    pub fn fill() -> Self {
+        Self {
+            kind: PositionKind::Fill,
+            ..Self::identity()
         }
     }
 
@@ -160,6 +183,13 @@ impl Position {
         self.jitter_fraction
     }
 
+    pub(crate) fn dodge_scope(&self) -> crate::stats::DistributionScope {
+        use crate::stats::DistributionScope;
+        self.by
+            .clone()
+            .map_or(DistributionScope::Group, DistributionScope::By)
+    }
+
     fn dodges(&self) -> bool {
         matches!(self.kind, PositionKind::Dodge | PositionKind::JitterDodge)
     }
@@ -217,9 +247,13 @@ impl Position {
 
     /// Validate the declaration independently of the receiving axes.
     pub fn validate(&self) -> Result<()> {
-        if self.kind == PositionKind::Identity && self.offsets != [None; 2] {
+        if matches!(
+            self.kind,
+            PositionKind::Identity | PositionKind::Stack | PositionKind::Fill
+        ) && self.offsets != [None; 2]
+        {
             return Err(Error::Data(
-                "identity position does not accept offsets".into(),
+                "identity, stack and fill positions do not accept offsets".into(),
             ));
         }
         if self.get_seed().is_none() && self.seed != 0 {
@@ -290,6 +324,10 @@ impl Position {
 pub struct Positions(pub(crate) Vec<Position>);
 
 impl Positions {
+    pub(crate) fn fills(&self) -> bool {
+        self.0.iter().any(|s| s.kind == PositionKind::Fill)
+    }
+
     pub(crate) fn needs_original_coordinates(&self) -> bool {
         self.steps().iter().any(|step| {
             step.dodges()

@@ -193,6 +193,7 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::SourceRows, &["source_rows"][..]),
         (Cap::Hue, &["hue"]),
         (Cap::Group, &["group"]),
+        (Cap::Positioned, &["position"]),
         (Cap::Series, &["series"]),
         (Cap::SeriesKey, &["series_key"]),
         (
@@ -322,7 +323,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (
             kind == PlotKind::Scatter,
-            &["labels_at", "point_size_label", "position"],
+            &["labels_at", "point_size_label"],
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),

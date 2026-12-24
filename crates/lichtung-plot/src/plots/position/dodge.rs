@@ -7,7 +7,7 @@ use crate::{
         source::{collect_source, reserve_source, sort_source_by},
         DataColumn, PlotData,
     },
-    stats::{DistributionScope, Partition, PopulationKeys},
+    stats::{Partition, PopulationKeys},
     Error, Result,
 };
 
@@ -53,10 +53,7 @@ impl Dodge {
             chart.legend_group_values(),
             chart.legend_hue_values(),
         );
-        let scope = step
-            .by
-            .clone()
-            .map_or(DistributionScope::Group, DistributionScope::By);
+        let scope = step.dodge_scope();
         let mut groups = Partition::new(&keys, &scope).map_err(|e| e.with_prefix("dodge by"))?;
         if groups.dimensions().is_empty() {
             return Err(Error::Data(

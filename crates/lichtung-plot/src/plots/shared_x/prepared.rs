@@ -936,6 +936,21 @@ pub(crate) fn prepare_registered(
         let density = crate::plots::density::Plan::train(source, None)?;
         let histogram = crate::plots::histogram::Plan::train(source)?;
         let ecdf = crate::plots::ecdf::Plan::train(source)?;
+        // Parent guide order is resolved after scientific ranges. A positioned
+        // histogram already needs the declaration's order for its bin extents.
+        let histogram_order = (source.kind() == PlotKind::Histogram
+            && source
+                .payload
+                .position
+                .steps()
+                .iter()
+                .any(|s| s.kind() != crate::plots::PositionKind::Identity)
+            && (source.group_col().is_some() || source.hue_col().is_some()))
+        .then(|| {
+            crate::data::observed_source_collectives(source, "histogram position")
+                .map(|groups| groups.identities)
+        })
+        .transpose()?;
         let interaction_parent = (source.kind() == PlotKind::Interaction)
             .then(|| crate::data::observed_source_collectives(source, "interaction"))
             .transpose()?;
@@ -1126,6 +1141,7 @@ pub(crate) fn prepare_registered(
                         data,
                         &panel.appearance,
                         histogram.as_ref(),
+                        histogram_order.as_deref(),
                     )?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
                     PreparedFamily::Histogram(marks)

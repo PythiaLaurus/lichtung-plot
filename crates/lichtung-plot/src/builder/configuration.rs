@@ -2644,8 +2644,8 @@ impl super::PlotDescription {
     }
 }
 
-impl Plot<crate::kind::Scatter> {
-    /// Adjust displayed anchors without changing the observations. Pass
+impl<K: crate::kind::Positioned> Plot<K> {
+    /// Adjust displayed marks without changing the observations. Pass
     /// `None` to restore the default placement.
     #[must_use]
     pub fn position(mut self, position: impl Into<crate::plots::Positions>) -> Self {
@@ -2659,7 +2659,9 @@ impl Plot<crate::kind::Scatter> {
         let declaration = &self.description.payload.position;
         (!declaration.steps().is_empty()).then_some(declaration)
     }
+}
 
+impl Plot<crate::kind::Scatter> {
     /// Bind labels to the original scatter observations, before filtering or faceting.
     /// Missing labels leave the corresponding points intact.
     pub fn labels_at(

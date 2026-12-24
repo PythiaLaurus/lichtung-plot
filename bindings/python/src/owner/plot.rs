@@ -4955,7 +4955,7 @@ owner_api! {
     ) -> PyResult<()> {
         let declaration = position.map(|p| p.0.clone()).unwrap_or_default();
         Self::update(slf, |native| {
-            map_kinds!(native, [Scatter], plot => plot.position(declaration))
+            map_kinds!(native, [Scatter, Histogram], plot => plot.position(declaration))
         })
     }
 
@@ -4963,6 +4963,7 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let declared = match native.as_ref() {
             NativePlot::Scatter(config) => config.native.get_position(),
+            NativePlot::Histogram(config) => config.native.get_position(),
             _ => None,
         };
         Ok(declared.cloned().map(crate::values::moves::PyPosition))

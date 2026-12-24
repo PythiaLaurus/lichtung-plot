@@ -71,6 +71,8 @@ impl TryEncode for Position {
         let mut t = InlineTable::new();
         let kind = match self.kind() {
             PositionKind::Identity => "identity",
+            PositionKind::Stack => "stack",
+            PositionKind::Fill => "fill",
             PositionKind::Jitter => "jitter",
             PositionKind::Nudge => "nudge",
             PositionKind::Dodge => "dodge",
@@ -124,6 +126,8 @@ impl Codec for Position {
         };
         grammar::one_of([
             grammar::object([("kind", grammar::literal("identity"))], &["kind"]),
+            grammar::object([("kind", grammar::literal("stack"))], &["kind"]),
+            grammar::object([("kind", grammar::literal("fill"))], &["kind"]),
             dodge("dodge", false),
             dodge("jitter_dodge", true),
             grammar::object(
@@ -156,6 +160,8 @@ impl Codec for Position {
         )?;
         let mut step = match field::<String>(fields, "kind", None)?.as_str() {
             "identity" => Self::identity(),
+            "stack" => Self::stack(),
+            "fill" => Self::fill(),
             "nudge" => Self::nudge(),
             "jitter" => Self::jitter(),
             "dodge" => Self::dodge(),

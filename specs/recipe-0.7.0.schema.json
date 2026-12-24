@@ -35890,7 +35890,6 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
-                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -84166,6 +84165,30 @@
           "properties": {
             "kind": {
               "const": "identity"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "stack"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fill"
             }
           },
           "required": [

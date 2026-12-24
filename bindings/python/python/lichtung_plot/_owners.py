@@ -3330,12 +3330,35 @@ class _DistributionSamples(_Handle):
         return self._owner.get_distribution_weights()
 
 
+_BinPosition: TypeAlias = Position | Literal["identity", "dodge", "stack", "fill"]
+
+
 class Histogram(
     _KernelDensity, _DistributionSamples, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
     _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def position(self, position: _BinPosition | None) -> Histogram:
+        """Arrange completed bin heights. None restores overlapping bars."""
+        if isinstance(position, str):
+            if position == "identity":
+                position = Position.identity()
+            elif position == "stack":
+                position = Position.stack()
+            elif position == "fill":
+                position = Position.fill()
+            elif position == "dodge":
+                position = Position.dodge()
+            else:
+                raise ValueError("histogram position must be identity, dodge, stack or fill")
+        self._owner.position(position)
+        return self
+
+    def get_position(self) -> Position | None:
+        """Return the original position declaration before group layout."""
+        return self._owner.get_position()
 
     def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> HistogramResult:
         """Prepare the actual scientific result without rendering."""
@@ -4630,6 +4653,7 @@ def scatter(
 @overload
 def histogram(
     *, geometry: HistogramGeometry,
+    position: _BinPosition | None = None,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
@@ -4639,6 +4663,7 @@ def histogram(
 @overload
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
+    position: _BinPosition | None = None,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
@@ -4660,6 +4685,7 @@ def histogram(
     rug_x: _NumericInput = ..., rug_baseline: _NumericInput = ..., rug_top: _NumericInput = ...,
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
+    position: _BinPosition | None = None,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
@@ -4684,6 +4710,7 @@ def histogram(
     rug_top: _NumericInput = cast("_NumericInput", _UNSET),
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
+    position: _BinPosition | None = None,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
@@ -4711,6 +4738,7 @@ def histogram(
     plot.bin_scope(bin_scope).normalization(normalization)
     if kde_overlay is not None:
         plot.kde_overlay(kde_overlay)
+    plot.position(position)
     return plot.cumulative(cumulative).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 

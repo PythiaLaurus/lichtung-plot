@@ -41,7 +41,7 @@ impl HistogramSemantics {
         owner: &Theme,
     ) -> Result<(Self, [(f64, f64); 2])> {
         let plan = Plan::train(source)?;
-        Self::with_plan(source, data, owner, plan.as_ref())
+        Self::with_plan(source, data, owner, plan.as_ref(), None)
     }
 
     pub(crate) fn with_plan(
@@ -49,8 +49,11 @@ impl HistogramSemantics {
         data: PlotData<'_, '_>,
         owner: &Theme,
         plan: Option<&Plan>,
+        parent: Option<&[CollectivePair]>,
     ) -> Result<(Self, [(f64, f64); 2])> {
-        let marks = Self::prepare(source, data, owner, plan)?;
+        let placement = source.bin_placement()?;
+        let mut marks = Self::prepare(source, data, owner, plan, &placement)?;
+        placement.apply(&mut marks, source, data, parent)?;
         source.validate_categorical_colors(marks.hue_levels())?;
         let order = source.payload.axis_order;
         let windows = order.pair([0, 1].map(|side| {
@@ -71,8 +74,10 @@ impl HistogramSemantics {
         data: PlotData<'_, '_>,
         owner: &Theme,
         plan: Option<&Plan>,
+        placement: &super::placement::Placement<'_>,
     ) -> Result<Self> {
         let samples = partition(source, data, Selection::All)?;
+        placement.check_edges(&samples, plan, source.same_group_hue_field())?;
         let mut series = Vec::new();
         reserve_source(&mut series, samples.len())?;
         for group in samples {
