@@ -1064,3 +1064,77 @@ fn published_density_layers_share_coordinates_only_within_their_own_plot() -> Re
     assert_eq!(calls.load(Ordering::Relaxed), 4);
     Ok(())
 }
+
+#[test]
+fn published_bin_rates_size_points_by_admitted_record_count() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        data::{DataPayload, SourceRows},
+        elements::{after_stat, DrawnSelector, MemberKey},
+        layout::PanelPath,
+        scales::SizeScale,
+        stats::{BinField as F, HistogramBins, ScientificResult, Stat},
+        Canvas,
+    };
+    let points = Element::point().y(after_stat(F::Density)).point_size(
+        after_stat(F::Count),
+        SizeScale::area(0., 10.)?
+            .domain(0., 3.)?
+            .domain_unit("count")?,
+    );
+    let line = Element::line().y(after_stat(F::Density));
+    let layer = Layer::new([line, points])
+        .stat(Stat::bin(HistogramBins::edges(vec![0., 1., 3.])?))?
+        .x(NumericValues::new("distance", [-1., 0., 1., 2., 3., 4.]).unit("mm")?)?
+        .weights(NumericValues::new("mass", [100., 2., 0., 3., 1., 100.]).unit("g")?)?
+        .source_rows(SourceRows::new([7, 13, 17, 23, 29, 37])?)?;
+    let plot = Plot::drawing().axes([AxisRef::X, AxisRef::Y])?.add(layer)?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, plot)?;
+    let run = page.render_with_results()?;
+    drop(page);
+    let [entry] = run.results() else {
+        panic!("both marks must use one table")
+    };
+    let ScientificResult::Stat(bins) = entry.value() else {
+        panic!("bin table")
+    };
+    let DataPayload::Numeric(density) = bins.values(F::Density)? else {
+        panic!("numeric density")
+    };
+    assert_eq!(
+        density.iter().flatten().collect::<Vec<_>>(),
+        [1. / 3., 1. / 3.]
+    );
+    let DataPayload::Numeric(mass) = bins.values(F::Mass)? else {
+        panic!("weighted masses")
+    };
+    assert_eq!(mass.get_unit().unwrap().expression(), "g");
+    assert_eq!(mass.iter().flatten().collect::<Vec<_>>(), [2., 4.]);
+    let panel = PanelPath::root().panel(0, 0);
+    let point = |lo, hi| {
+        run.output().select_drawn(
+            &DrawnSelector::new()
+                .panel(panel.clone())
+                .role(ElementRole::Point)
+                .member(MemberKey::bin(lo, hi)?),
+        )
+    };
+    let first = point(0., 1.)?;
+    let second = point(1., 3.)?;
+    assert!(!first.is_empty() && second.width() > first.width());
+    let line = run
+        .output()
+        .select_drawn(&DrawnSelector::new().panel(panel).role(ElementRole::Line))?;
+    assert!(!line.is_empty() && line.width() > second.width());
+    let relation = bins.get_members(F::Count)?[1].as_ref().unwrap();
+    let ids = relation.entries()[0]
+        .members()
+        .unwrap()
+        .iter()
+        .map(lichtung_plot::data::SourceMember::row_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [Some(17), Some(23), Some(29)]);
+    assert!(svg(run.output())?.contains("<svg"));
+    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
+    Ok(())
+}

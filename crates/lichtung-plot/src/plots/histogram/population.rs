@@ -105,6 +105,27 @@ impl Plan {
         .map(Some)
     }
 
+    pub(super) fn for_layer(
+        sample: &crate::stats::LayerSample,
+        spec: &crate::stats::BinSpec,
+        selected: Option<usize>,
+    ) -> Result<Self> {
+        let trainer = EdgeTrainer {
+            source: sample,
+            values: &sample.values,
+            rule: &spec.bins,
+            space: spec.space,
+            unit: sample.unit.as_ref(),
+        };
+        Self::from_samples(
+            &trainer,
+            &spec.scope,
+            &spec.normalization,
+            spec.measure,
+            selected.as_ref().map(std::slice::from_ref),
+        )
+    }
+
     fn from_samples(
         trainer: &EdgeTrainer<'_>,
         scope: &DistributionScope,

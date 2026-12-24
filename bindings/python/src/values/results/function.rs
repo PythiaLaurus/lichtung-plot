@@ -108,6 +108,16 @@ pub(crate) struct PyStat {
 }
 
 impl PyStat {
+    fn bin_config(&self) -> PyResult<lichtung_plot::stats::BinStat> {
+        self.native
+            .as_bin()
+            .ok_or_else(|| PyTypeError::new_err("requires a bin statistic"))
+    }
+    fn with_bin(&self, py: Python<'_>, spec: lichtung_plot::stats::BinStat) -> PyResult<Self> {
+        let native = Stat::from(spec);
+        let roots = callbacks::ElementCallbacks::index(py, &self.roots)?.stat(py, &native)?;
+        Ok(Self { native, roots })
+    }
     fn density_config(&self) -> PyResult<lichtung_plot::stats::DensityStat> {
         self.native
             .as_density()
@@ -135,6 +145,116 @@ impl PyStat {
 
 #[pymethods]
 impl PyStat {
+    #[staticmethod]
+    #[pyo3(signature=(bins=None,*,width=None,edges=None,center=None,boundary=None))]
+    fn bin(
+        bins: Option<&Bound<'_, PyAny>>,
+        width: Option<&Bound<'_, PyAny>>,
+        edges: Option<&Bound<'_, PyAny>>,
+        center: Option<&Bound<'_, PyAny>>,
+        boundary: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let (rule, roots) = crate::values::bins::Rules {
+            width,
+            edges,
+            center,
+            boundary,
+            ..Default::default()
+        }
+        .with_bins(bins)?;
+        Ok(Self {
+            native: Stat::bin(rule).into(),
+            roots,
+        })
+    }
+
+    #[pyo3(signature=(bins=None,*,width=None,edges=None,center=None,boundary=None))]
+    fn bins(
+        &self,
+        bins: Option<&Bound<'_, PyAny>>,
+        width: Option<&Bound<'_, PyAny>>,
+        edges: Option<&Bound<'_, PyAny>>,
+        center: Option<&Bound<'_, PyAny>>,
+        boundary: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let spec = self.bin_config()?;
+        let (rule, roots) = crate::values::bins::Rules {
+            width,
+            edges,
+            center,
+            boundary,
+            ..Default::default()
+        }
+        .with_bins(bins)?;
+        Ok(Self {
+            native: spec.bins(rule).into(),
+            roots,
+        })
+    }
+
+    fn get_bins(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        crate::values::bins::read(py, self.bin_config()?.get_bins(), &self.roots)
+    }
+
+    #[pyo3(signature=(scope=None,*,by=None))]
+    fn bin_scope(
+        &self,
+        py: Python<'_>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        self.with_bin(
+            py,
+            self.bin_config()?
+                .bin_scope(distribution::scope(scope, by)?),
+        )
+    }
+    fn get_bin_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        distribution::get_scope(py, self.bin_config()?.get_bin_scope())
+    }
+    #[pyo3(signature=(space,*,reference=None))]
+    fn bin_space(
+        &self,
+        py: Python<'_>,
+        space: &str,
+        reference: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let reference = reference.map(input::numeric_argument).transpose()?;
+        self.with_bin(
+            py,
+            self.bin_config()?
+                .bin_space(crate::values::bins::space(space, reference)?),
+        )
+    }
+    fn get_bin_space(&self) -> PyResult<(&'static str, Option<f64>)> {
+        Ok(crate::values::bins::get_space(
+            self.bin_config()?.get_bin_space(),
+        ))
+    }
+    fn bin_measure(&self, py: Python<'_>, measure: &str) -> PyResult<Self> {
+        self.with_bin(
+            py,
+            self.bin_config()?
+                .bin_measure(crate::values::bins::measure(measure)?),
+        )
+    }
+    fn get_bin_measure(&self) -> PyResult<&'static str> {
+        Ok(crate::values::bins::get_measure(
+            self.bin_config()?.get_bin_measure(),
+        ))
+    }
+    fn bin_closure(&self, py: Python<'_>, closed: &str) -> PyResult<Self> {
+        self.with_bin(
+            py,
+            self.bin_config()?
+                .bin_closure(crate::values::bins::closure(closed)?),
+        )
+    }
+    fn get_bin_closure(&self) -> PyResult<&'static str> {
+        Ok(crate::values::bins::get_closure(
+            self.bin_config()?.get_bin_closure(),
+        ))
+    }
     #[staticmethod]
     fn density(bandwidth: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (width, roots) = crate::values::bandwidth(bandwidth)?;
@@ -184,8 +304,26 @@ impl PyStat {
             &[],
         )
     }
-    fn cumulative(&self, py: Python<'_>, enabled: bool) -> PyResult<Self> {
-        self.with_density(py, self.density_config()?.cumulative(enabled), &[])
+    fn cumulative(&self, enabled: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let py = enabled.py();
+        if let Some(spec) = self.native.as_bin() {
+            let name = if enabled.is_instance_of::<PyBool>() {
+                if enabled.is_truthy()? {
+                    "forward"
+                } else {
+                    "off"
+                }
+            } else {
+                enabled.extract::<&str>()?
+            };
+            self.with_bin(py, spec.cumulative(crate::values::bins::cumulative(name)?))
+        } else {
+            self.with_density(
+                py,
+                self.density_config()?.cumulative(enabled.extract()?),
+                &[],
+            )
+        }
     }
     fn grid(&self, points: &Bound<'_, PyAny>) -> PyResult<Self> {
         let spec = self.density_config()?;
@@ -218,12 +356,12 @@ impl PyStat {
         scope: Option<&str>,
         by: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        self.with_density(
-            py,
-            self.density_config()?
-                .normalization(distribution::normalization(scope, by)?),
-            &[],
-        )
+        let norm = distribution::normalization(scope, by)?;
+        if let Some(spec) = self.native.as_bin() {
+            self.with_bin(py, spec.normalization(norm))
+        } else {
+            self.with_density(py, self.density_config()?.normalization(norm), &[])
+        }
     }
     fn get_bandwidth(&self, py: Python<'_>) -> PyResult<crate::values::PyBandwidth> {
         crate::values::PyBandwidth::from_native(
@@ -255,8 +393,13 @@ impl PyStat {
     fn get_support_norm(&self) -> PyResult<&'static str> {
         distribution::get_support_norm(self.density_config()?.get_support_norm())
     }
-    fn get_cumulative(&self) -> PyResult<bool> {
-        Ok(self.density_config()?.get_cumulative())
+    fn get_cumulative(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use pyo3::IntoPyObjectExt;
+        if let Some(spec) = self.native.as_bin() {
+            spec.get_cumulative().name().into_py_any(py)
+        } else {
+            self.density_config()?.get_cumulative().into_py_any(py)
+        }
     }
     fn get_grid(&self) -> PyResult<Option<data::access::PyEvaluationGrid>> {
         Ok(self
@@ -269,7 +412,11 @@ impl PyStat {
         distribution::get_scope(py, self.density_config()?.get_grid_scope())
     }
     fn get_normalization(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        distribution::get_normalization(py, self.density_config()?.get_normalization())
+        if let Some(spec) = self.native.as_bin() {
+            distribution::get_normalization(py, spec.get_normalization())
+        } else {
+            distribution::get_normalization(py, self.density_config()?.get_normalization())
+        }
     }
     #[staticmethod]
     #[pyo3(signature=(statistic=None,*,interval=None,missing="error",output_unit=None))]

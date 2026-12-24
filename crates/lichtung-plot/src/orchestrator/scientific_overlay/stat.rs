@@ -19,7 +19,7 @@ pub(crate) struct PreparedStat {
 /// Ranges name the actual registered facets, including empty cells.
 pub(super) struct Populations<'a> {
     partitions: &'a [std::ops::Range<usize>],
-    plans: std::collections::HashMap<usize, crate::plots::density::LayerPlan>,
+    plans: std::collections::HashMap<usize, crate::stats::DistributionPlan>,
 }
 
 impl<'a> Populations<'a> {
@@ -80,17 +80,17 @@ impl<'a> Populations<'a> {
 }
 
 /// Only rows routed to an actual destination train shared grids and denominators.
-fn shared_density<'a>(
+fn shared_distribution<'a>(
     panels: &[PlotRegistrationBuild<'_>],
     slot: usize,
     layer: &AuthoredLayer,
-    spec: &crate::stats::DensitySpec,
-    plans: &'a mut std::collections::HashMap<usize, crate::plots::density::LayerPlan>,
-) -> Result<&'a crate::plots::density::LayerPlan> {
+    producer: &crate::stats::Stat,
+    plans: &'a mut std::collections::HashMap<usize, crate::stats::DistributionPlan>,
+) -> Result<&'a crate::stats::DistributionPlan> {
     use std::collections::hash_map::Entry;
     plans
         .try_reserve(1)
-        .map_err(|e| Error::Render(format!("layer density populations: {e}").into()))?;
+        .map_err(|e| Error::Render(format!("layer distribution populations: {e}").into()))?;
     match plans.entry(slot) {
         Entry::Occupied(entry) => Ok(entry.into_mut()),
         Entry::Vacant(entry) => {
@@ -120,7 +120,7 @@ fn shared_density<'a>(
                 None,
                 Some(&mask),
             )?;
-            Ok(entry.insert(spec.train(sample, None)?))
+            Ok(entry.insert(producer.train_distribution(sample, None)?))
         }
     }
 }
@@ -130,7 +130,7 @@ fn prepare(
     slot: usize,
     layer: &AuthoredLayer,
     siblings: Option<&[PlotRegistrationBuild<'_>]>,
-    plans: &mut std::collections::HashMap<usize, crate::plots::density::LayerPlan>,
+    plans: &mut std::collections::HashMap<usize, crate::stats::DistributionPlan>,
 ) -> Result<PreparedStat> {
     let host = panel.source;
     let scope = &panel.scope;
@@ -158,11 +158,11 @@ fn prepare(
         ));
     }
     let inputs = crate::elements::ops::authored_layer_data(layer, &owner, Some(host));
-    let selection = if let (Some(spec), Some(siblings), Some(_)) =
-        (producer.density_spec(), siblings, layer.split.as_ref())
+    let selection = if let Some(siblings) =
+        siblings.filter(|_| producer.is_distribution() && layer.split.is_some())
     {
-        crate::stats::StatSelection::SharedDensity(shared_density(
-            siblings, slot, layer, spec, plans,
+        crate::stats::StatSelection::Shared(shared_distribution(
+            siblings, slot, layer, producer, plans,
         )?)
     } else {
         crate::stats::StatSelection::All

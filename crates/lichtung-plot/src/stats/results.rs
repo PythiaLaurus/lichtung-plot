@@ -7,7 +7,7 @@ use crate::{
         DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataRole, DataValueType,
         GroupKey, MemberAddress, SourceMembers,
     },
-    elements::ElementRef,
+    elements::{ElementRef, MemberKey},
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
     layout::PanelPath,
     Error, Output, Result,
@@ -207,6 +207,24 @@ impl StatFieldInfo<()> {
 impl<D> StatFieldInfo<D> {
     // Other producers (including supplied estimates) can use the same
     // field family with different keys. Only the producer declares a row key.
+    pub(super) fn bin_cell(&mut self) {
+        self.key_fields = &[
+            StatField::Bin(BinField::Lower),
+            StatField::Bin(BinField::Upper),
+        ];
+        self.nullable = Some(matches!(
+            self.field,
+            StatField::Bin(
+                BinField::Width
+                    | BinField::Density
+                    | BinField::Frequency
+                    | BinField::Probability
+                    | BinField::Percent
+                    | BinField::CumulativeProbability
+                    | BinField::CumulativePercent
+            )
+        ));
+    }
     pub(super) fn density_node(&mut self) {
         self.key_fields = &[StatField::Density(DensityField::X)];
         self.nullable = Some(false);
@@ -437,6 +455,7 @@ pub struct StatResult(Arc<StatData>);
 pub(crate) struct MappedDomain {
     result: StatResult,
     index: usize,
+    bin_bounds: Option<[usize; 2]>,
 }
 
 impl MappedDomain {
@@ -446,6 +465,32 @@ impl MappedDomain {
 
     pub(crate) fn members(&self, row: usize) -> Result<Option<SourceMembers>> {
         self.result.members_in(self.info().reference(), row)
+    }
+
+    fn qualified_key(&self, key: MemberKey) -> MemberKey {
+        match self.info().reference().group_key() {
+            Some(group) => key.group(group.clone()),
+            None => key,
+        }
+    }
+
+    pub(crate) fn index_key(&self, row: usize) -> Result<MemberKey> {
+        Ok(self.qualified_key(MemberKey::index([row])?))
+    }
+
+    /// Original statistical edges identify the cell even if the point maps
+    /// different fields or its screen coordinates use another unit.
+    pub(crate) fn bin_key(&self, row: usize) -> Result<Option<MemberKey>> {
+        let Some(bounds) = self.bin_bounds else {
+            return Ok(None);
+        };
+        let [lower, upper] = bounds.map(|index| {
+            let DataPayload::Numeric(values) = &self.result.0.values[index] else {
+                unreachable!("bin bounds are numeric")
+            };
+            values.get(row).flatten().expect("non-null bin bound")
+        });
+        Ok(Some(self.qualified_key(MemberKey::bin(lower, upper)?)))
     }
 
     pub(crate) fn interval_levels(&self) -> Option<&crate::NumericValues> {
@@ -645,6 +690,13 @@ impl StatResult {
         &self.0.domains
     }
 
+    pub(crate) fn with_bin_cells(mut self) -> Self {
+        for field in &mut Arc::get_mut(&mut self.0).expect("new bin table").fields {
+            field.bin_cell();
+        }
+        self
+    }
+
     pub(crate) fn with_density_nodes(mut self) -> Self {
         for field in &mut Arc::get_mut(&mut self.0).expect("new result").fields {
             field.density_node();
@@ -727,6 +779,11 @@ impl StatResult {
             })
     }
 
+    pub(crate) fn column(&self, field: &StatField) -> Result<(&StatFieldInfo, &DataPayload)> {
+        let index = self.field_index(field)?;
+        Ok((&self.0.fields[index], &self.0.values[index]))
+    }
+
     pub(crate) fn field_domain(&self, field: &StatField) -> Result<&DataDomainInfo> {
         let reference = self.0.fields[self.field_index(field)?].domain();
         Ok(&self.domains()[self.0.domains.index(reference)?])
@@ -752,12 +809,20 @@ impl StatResult {
         Ok(MappedDomain {
             result: self.clone(),
             index: self.0.domains.index(reference)?,
+            bin_bounds: if matches!(anchor, StatField::Bin(_)) {
+                Some([
+                    self.field_index(&BinField::Lower.into())?,
+                    self.field_index(&BinField::Upper.into())?,
+                ])
+            } else {
+                None
+            },
         })
     }
 
     /// Read the actual owning native field, without a scientific calculation.
     pub fn values(&self, field: impl Into<StatField>) -> Result<&DataPayload> {
-        Ok(&self.0.values[self.field_index(&field.into())?])
+        Ok(self.column(&field.into())?.1)
     }
 
     /// Per-member source relations of this field's actual output domain.

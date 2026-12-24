@@ -278,7 +278,35 @@ assert list(layer.integer(DataRole.WEIGHTS)) == [2**53, 2**53 + 1]
 Rust 的 `Layer::weights` 接收 `IntegerValues` 频数或 `NumericValues`
 个案权重，`Layer::sampling_units` 绑定抽样单位。ndarray 和 Polars
 适配器分别用 `frequency_weights`、`weights` 和 `sampling_units`。
-密度和点归约只接受数值权重，传入抽样单位会报错。
+分箱、密度和点归约只接受数值权重，传入抽样单位会报错。
+
+### 比较分箱计数与密度
+
+第一箱有一条记录，第二箱有三条，质量分别是 2 和 4。第二箱的宽度
+是第一箱的两倍，所以两箱的概率密度相等。下面用 `F.COUNT` 绘制
+记录数；改用 `F.DENSITY` 可绘制每单位 x 的概率密度。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import BinField as F, Stat
+
+point = Element.point(x=after_stat(F.CENTER), y=after_stat(F.COUNT))
+layer = Layer(point, x=[0., 1., 2., 3.], weights=[2., 0., 3., 1.],
+              stat=Stat.bin(bins=[0., 1., 3.]))
+result = layer.stat_result()
+assert list(result.values(F.COUNT)) == [1, 3]
+assert list(result.values(F.MASS)) == [2., 4.]
+assert list(result.values(F.DENSITY)) == [1 / 3, 1 / 3]
+plot = Drawing(axes=("x", "y")).add(layer)
+```
+
+`Stat.bin` 沿用样本直方图的定箱规则。这里 1 归入第二箱，最右端
+的 3 也计入。`bin_closure("right")` 将恰好位于内部箱界上的观测归入
+左侧箱。跨面板共用箱界时设 `bin_scope("plot")`，共用分母时设
+`normalization("pooled")`。`cumulative("reverse")` 增加从高到低
+累计的字段，并保留每箱原成员。可用 `width=` 或 `edges=` 传入函数，
+按各总体选择箱宽或箱界。`layer.get_stat().get_bins()` 只读回规则。
 
 ### 在指定位置求密度
 

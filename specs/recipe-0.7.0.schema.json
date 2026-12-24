@@ -28066,6 +28066,40 @@
                           "bandwidth"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bin_measure": {
+                            "$ref": "#/$defs/BinMeasure"
+                          },
+                          "bin_scope": {
+                            "$ref": "#/$defs/DistributionScope"
+                          },
+                          "bin_space": {
+                            "$ref": "#/$defs/BinSpace"
+                          },
+                          "bins": {
+                            "$ref": "#/$defs/HistogramBins"
+                          },
+                          "closed": {
+                            "$ref": "#/$defs/BinClosure"
+                          },
+                          "cumulative": {
+                            "$ref": "#/$defs/Cumulative"
+                          },
+                          "kind": {
+                            "const": "bin"
+                          },
+                          "normalization": {
+                            "$ref": "#/$defs/DistributionNormalization"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "bins"
+                        ],
+                        "type": "object"
                       }
                     ]
                   },
@@ -57347,6 +57381,40 @@
                           "bandwidth"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bin_measure": {
+                            "$ref": "#/$defs/BinMeasure"
+                          },
+                          "bin_scope": {
+                            "$ref": "#/$defs/DistributionScope"
+                          },
+                          "bin_space": {
+                            "$ref": "#/$defs/BinSpace"
+                          },
+                          "bins": {
+                            "$ref": "#/$defs/HistogramBins"
+                          },
+                          "closed": {
+                            "$ref": "#/$defs/BinClosure"
+                          },
+                          "cumulative": {
+                            "$ref": "#/$defs/Cumulative"
+                          },
+                          "kind": {
+                            "const": "bin"
+                          },
+                          "normalization": {
+                            "$ref": "#/$defs/DistributionNormalization"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "bins"
+                        ],
+                        "type": "object"
                       }
                     ]
                   },
@@ -77440,6 +77508,40 @@
                     "bandwidth"
                   ],
                   "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bin_measure": {
+                      "$ref": "#/$defs/BinMeasure"
+                    },
+                    "bin_scope": {
+                      "$ref": "#/$defs/DistributionScope"
+                    },
+                    "bin_space": {
+                      "$ref": "#/$defs/BinSpace"
+                    },
+                    "bins": {
+                      "$ref": "#/$defs/HistogramBins"
+                    },
+                    "closed": {
+                      "$ref": "#/$defs/BinClosure"
+                    },
+                    "cumulative": {
+                      "$ref": "#/$defs/Cumulative"
+                    },
+                    "kind": {
+                      "const": "bin"
+                    },
+                    "normalization": {
+                      "$ref": "#/$defs/DistributionNormalization"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "bins"
+                  ],
+                  "type": "object"
                 }
               ]
             },
@@ -77852,6 +77954,38 @@
                     "properties": {
                       "field": {
                         "enum": [
+                          "lower",
+                          "upper",
+                          "center",
+                          "width",
+                          "count",
+                          "mass",
+                          "probability",
+                          "frequency",
+                          "percent",
+                          "density",
+                          "cumulative_mass",
+                          "cumulative_probability",
+                          "cumulative_percent",
+                          "group",
+                          "hue"
+                        ]
+                      },
+                      "kind": {
+                        "const": "bin"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
                           "x",
                           "density",
                           "cumulative",
@@ -77982,6 +78116,38 @@
             "properties": {
               "after_stat": {
                 "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "lower",
+                          "upper",
+                          "center",
+                          "width",
+                          "count",
+                          "mass",
+                          "probability",
+                          "frequency",
+                          "percent",
+                          "density",
+                          "cumulative_mass",
+                          "cumulative_probability",
+                          "cumulative_percent",
+                          "group",
+                          "hue"
+                        ]
+                      },
+                      "kind": {
+                        "const": "bin"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
                   {
                     "additionalProperties": false,
                     "properties": {

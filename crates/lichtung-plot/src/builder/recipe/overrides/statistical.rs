@@ -10,6 +10,7 @@ use crate::{
     stats::{CountPointsField, IntervalField, Stat, StatField, SummaryField},
 };
 
+mod bin;
 mod density;
 mod summary;
 
@@ -25,11 +26,38 @@ pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::object([("kind", grammar::literal("unique_rows"))], &["kind"]),
         summary::schema(ctx),
         density::schema(ctx),
+        bin::schema(ctx),
     ])
 }
 
 pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
     let selection = grammar::one_of([
+        grammar::object(
+            [
+                ("kind", grammar::literal("bin")),
+                (
+                    "field",
+                    grammar::choices(&[
+                        "lower",
+                        "upper",
+                        "center",
+                        "width",
+                        "count",
+                        "mass",
+                        "probability",
+                        "frequency",
+                        "percent",
+                        "density",
+                        "cumulative_mass",
+                        "cumulative_probability",
+                        "cumulative_percent",
+                        "group",
+                        "hue",
+                    ]),
+                ),
+            ],
+            &["kind", "field"],
+        ),
         grammar::object(
             [
                 ("kind", grammar::literal("density")),
@@ -119,10 +147,14 @@ pub(super) fn encode(stat: &Stat, path: &str, capture: &mut super::Capture) -> R
     }
     summary::encode(stat, &mut fields)?;
     density::encode(stat, &mut fields, capture, path)?;
+    bin::encode(stat, &mut fields)?;
     Ok(Value::from(fields))
 }
 
 pub(super) fn decode(item: &Item) -> Result<Stat> {
+    if item.get("kind").and_then(Item::as_str) == Some("bin") {
+        return bin::decode(item);
+    }
     if item.get("kind").and_then(Item::as_str) == Some("density") {
         return density::decode(item);
     }
@@ -164,7 +196,8 @@ pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Re
             StatField::CountPoints(_)
             | StatField::Summary(_)
             | StatField::Interval(_)
-            | StatField::Density(_) => "field",
+            | StatField::Density(_)
+            | StatField::Bin(_) => "field",
             StatField::Original(_) => "role",
             _ => return Err(invalid("incompatible statistical output family")),
         };
@@ -189,23 +222,17 @@ pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Re
 fn output(item: &Item, producer: &str) -> Result<StatField> {
     let fields = table(item, &["kind", "field", "role"])?;
     let family = str_field(fields, "kind")?;
-    if producer == "density" {
+    if matches!(producer, "density" | "bin" | "summary") {
         table(item, &["kind", "field"])?;
         let name = str_field(fields, "field")?;
-        return crate::stats::DensityField::from_name(name)
-            .filter(|_| family == producer)
-            .map(Into::into)
-            .ok_or_else(|| invalid(format!("unknown density selection {family}.{name}")));
-    }
-    if producer == "summary" {
-        table(item, &["kind", "field"])?;
-        let name = str_field(fields, "field")?;
-        return match family {
-            "summary" => SummaryField::from_name(name).map(Into::into),
-            "interval" => IntervalField::from_name(name).map(Into::into),
+        return match (producer, family) {
+            ("density", "density") => crate::stats::DensityField::from_name(name).map(Into::into),
+            ("bin", "bin") => crate::stats::BinField::from_name(name).map(Into::into),
+            ("summary", "summary") => SummaryField::from_name(name).map(Into::into),
+            ("summary", "interval") => IntervalField::from_name(name).map(Into::into),
             _ => None,
         }
-        .ok_or_else(|| invalid(format!("unknown summary selection {family}.{name}")));
+        .ok_or_else(|| invalid(format!("unknown {producer} selection {family}.{name}")));
     }
     if family != producer {
         return Err(invalid(

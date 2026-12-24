@@ -1,6 +1,7 @@
 //! Immutable Python configuration values backed only by complete native values.
 
 mod alpha;
+pub(crate) mod bins;
 pub(crate) mod color_scales;
 pub(crate) mod component;
 pub(crate) mod composition;

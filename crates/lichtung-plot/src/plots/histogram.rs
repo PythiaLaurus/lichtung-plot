@@ -28,6 +28,8 @@ use crate::plots::{distribution_units::Measure, HistogramGeometry};
 mod accumulate;
 mod colors;
 mod groups;
+mod layer;
+pub(crate) use layer::LayerPlan;
 mod mass;
 mod measure;
 mod population;
@@ -35,7 +37,9 @@ pub(crate) use population::Plan;
 mod result;
 mod space;
 mod spacing;
+mod units;
 pub use result::HistogramResult;
+pub(crate) use units::BinUnits;
 
 const MAX_AUTO_BINS: usize = 512;
 const MAX_EXPLICIT_BINS: usize = HistogramBins::MAX_BINS;
@@ -311,12 +315,7 @@ impl Series {
                 population,
             )?;
             if let Some(membership) = &mut prepared.contributions {
-                for bin in &mut membership.members {
-                    for member in bin {
-                        crate::operation::check()?;
-                        *member = slots[*member];
-                    }
-                }
+                membership.restore_slots(&slots)?;
             }
             if let (Some(ids), Some(membership)) = (pick_ids, &prepared.contributions) {
                 // Consume the actual bin reducer's row partition, before display
@@ -787,6 +786,18 @@ struct HistogramContributions {
     members: Vec<Vec<usize>>,
 }
 
+impl HistogramContributions {
+    fn restore_slots(&mut self, slots: &[usize]) -> crate::Result<()> {
+        for bin in &mut self.members {
+            for member in bin {
+                crate::operation::check()?;
+                *member = slots[*member];
+            }
+        }
+        Ok(())
+    }
+}
+
 fn prepare_density_curve(
     chart: &crate::builder::PlotDescription,
     slots: &[usize],
@@ -922,6 +933,14 @@ struct Reduction<'a> {
     pool: Option<&'a mass::Total>,
     rate_widths: Option<&'a [f64]>,
 }
+
+fn explicit_edges(bins: &HistogramBins) -> bool {
+    matches!(
+        bins,
+        HistogramBins::Edges(_) | HistogramBins::EdgesFunction(_)
+    )
+}
+
 fn prepare_histogram(
     values: &[f64],
     weights: Option<&[f64]>,
@@ -938,10 +957,7 @@ fn prepare_histogram(
     let reduction = Reduction {
         policy,
         capture,
-        explicit: matches!(
-            bins,
-            HistogramBins::Edges(_) | HistogramBins::EdgesFunction(_)
-        ),
+        explicit: explicit_edges(bins),
         pool: population.map(|p| p.denominator),
         rate_widths: population
             .filter(|p| p.per_transformed)
@@ -1225,23 +1241,22 @@ fn valid_edges(edges: &[f64]) -> bool {
         && edges.windows(2).all(|window| window[1] > window[0])
 }
 
-fn finish_histogram(
+struct ReducedBins {
+    mass: mass::Masses,
+    members: Option<Vec<Vec<usize>>>,
+}
+
+/// Assign group-local rows once, retaining exact masses even when a
+/// caller requests a scientific table without display heights.
+fn reduce_bins(
     values: &[f64],
     weights: Option<&[f64]>,
-    edges: Vec<f64>,
-    Reduction {
-        policy: BinPolicy {
-            stat,
-            cumulative,
-            closure,
-        },
-        capture,
-        explicit,
-        pool,
-        rate_widths,
-    }: Reduction<'_>,
-) -> Result<PreparedHistogram, Error> {
-    if !valid_edges(&edges) {
+    edges: &[f64],
+    closure: BinClosure,
+    explicit: bool,
+    capture: bool,
+) -> Result<ReducedBins, Error> {
+    if !valid_edges(edges) {
         return Err(Error::Data(
             "histogram: computed bin edges are not distinct and finite".into(),
         ));
@@ -1285,6 +1300,27 @@ fn finish_histogram(
         }
     }
 
+    Ok(ReducedBins { mass, members })
+}
+
+fn finish_histogram(
+    values: &[f64],
+    weights: Option<&[f64]>,
+    edges: Vec<f64>,
+    Reduction {
+        policy: BinPolicy {
+            stat,
+            cumulative,
+            closure,
+        },
+        capture,
+        explicit,
+        pool,
+        rate_widths,
+    }: Reduction<'_>,
+) -> Result<PreparedHistogram, Error> {
+    let ReducedBins { mut mass, members } =
+        reduce_bins(values, weights, &edges, closure, explicit, capture)?;
     let share = mass.normalize(pool)?;
     if !mass.has_mass() && !matches!(stat, HistogramStat::Count | HistogramStat::Frequency) {
         return Err(Error::Data(

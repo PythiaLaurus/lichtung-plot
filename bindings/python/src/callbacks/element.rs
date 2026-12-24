@@ -156,6 +156,17 @@ impl<'a> ElementCallbacks<'a> {
             if let Some(DisplayInterval::Function(f)) = stat.get_interval() {
                 self.pin(py, &ElementCallback::Interval(f.clone()), &mut pins)?;
             }
+        } else if let Some(bin) = stat.as_bin() {
+            use lichtung_plot::stats::HistogramBins;
+            match bin.get_bins() {
+                HistogramBins::WidthFunction(f) => {
+                    self.pin(py, &ElementCallback::BinWidth(f.clone()), &mut pins)?;
+                }
+                HistogramBins::EdgesFunction(f) => {
+                    self.pin(py, &ElementCallback::BinEdges(f.clone()), &mut pins)?;
+                }
+                _ => {}
+            }
         } else if let Some(density) = stat.as_density() {
             use lichtung_plot::stats::{Bandwidth, Kernel};
             if let Bandwidth::Function(f) | Bandwidth::FactorFunction(f) = density.get_bandwidth() {

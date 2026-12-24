@@ -170,7 +170,6 @@ impl PlotDescription {
 #[derive(Debug)]
 pub(crate) struct Measure {
     pub position: Converter,
-    pub width: Unit,
     pub bandwidth: Converter,
     pub height: Converter,
     pub density: bool,
@@ -268,7 +267,6 @@ impl Measure {
         let height = if jacobian { &natural } else { &author_height }.converter_to(target)?;
         Ok(Self {
             position,
-            width,
             bandwidth,
             height,
             density,

@@ -18,6 +18,8 @@ pub(super) enum ElementCallback {
     Stat(core::stats::Stat),
     Summary(core::stats::SummaryFunction),
     Bandwidth(core::stats::BandwidthFunction),
+    BinWidth(core::stats::HistogramWidthFunction),
+    BinEdges(core::stats::HistogramEdgesFunction),
     Kernel(KernelId, usize),
     Interval(core::stats::IntervalFunction),
     Build(core::elements::CustomElementCallback),

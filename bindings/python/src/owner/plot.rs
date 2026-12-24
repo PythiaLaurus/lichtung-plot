@@ -4609,162 +4609,79 @@ owner_api! {
         boundary: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        use core::stats::HistogramBins;
-        if (!center.is(unset) || !boundary.is(unset)) && width.is(unset) {
-            return Err(PyTypeError::new_err("histogram center or boundary requires width"));
-        }
-        let install = |bins: HistogramBins, roots: CallbackRoots| -> PyResult<()> {
-            Self::update_callback(slf, move |native| {
-                let edited = map_capability!(Histogram, native.clone(), plot => plot.bins(bins))?;
-                Ok((CallbackSlot::HistogramBins, roots, edited))
-            })
-        };
-        match (!count.is(unset), !width.is(unset), !edges.is(unset), discrete) {
-            (false, false, false, false) => install(HistogramBins::Auto, Vec::new()),
-            (false, false, false, true) => install(HistogramBins::integers(), Vec::new()),
-            (true, false, false, false) => install(
-                HistogramBins::Count(crate::input::numeric_argument(count)?),
-                Vec::new(),
-            ),
-            (false, true, false, false) => {
-                if width.is_callable() {
-                    if !center.is(unset) || !boundary.is(unset) {
-                        return Err(PyTypeError::new_err(
-                            "histogram center or boundary require a fixed numeric width",
-                        ));
-                    }
-                    let (bins, roots) = callbacks::sample::histogram_bin_width_function(width)?;
-                    return install(bins, roots);
-                }
-                let bins = HistogramBins::width(crate::input::numeric_argument(width)?);
-                let bins = match (!center.is(unset), !boundary.is(unset)) {
-                    (true, false) => bins.center(crate::input::numeric_argument(center)?),
-                    (false, true) => bins.boundary(crate::input::numeric_argument(boundary)?),
-                    (false, false) => bins.into(),
-                    _ => return Err(PyTypeError::new_err("histogram center and boundary are mutually exclusive")),
-                };
-                install(bins, Vec::new())
-            }
-            (false, false, true, false) => {
-                if edges.is_callable() {
-                    let (bins, roots) = callbacks::sample::histogram_bin_edges_function(edges)?;
-                    return install(bins, roots);
-                }
-                let points = crate::input::histogram_edge_values(edges)?;
-                install(
-                    HistogramBins::edges(points).map_err(crate::native_error)?,
-                    Vec::new(),
-                )
-            }
-            _ => Err(PyTypeError::new_err(
-                "histogram count, width, discrete and edges are mutually exclusive",
-            )),
-        }
+        let (bins, roots) = values::bins::Rules {
+            count: (!count.is(unset)).then_some(count),
+            width: (!width.is(unset)).then_some(width),
+            edges: (!edges.is(unset)).then_some(edges),
+            center: (!center.is(unset)).then_some(center),
+            boundary: (!boundary.is(unset)).then_some(boundary),
+            discrete,
+        }.parse()?;
+        Self::update_callback(slf, move |native| {
+            let edited = map_capability!(Histogram, native.clone(), plot => plot.bins(bins))?;
+            Ok((CallbackSlot::HistogramBins, roots, edited))
+        })
     }
 
     fn get_histogram_bins(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        use core::stats::HistogramBins;
-        use pyo3::IntoPyObjectExt;
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Histogram(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("bin selection requires a Histogram"));
         };
-        match config.native.get_bins() {
-            HistogramBins::Auto => "auto".into_py_any(py),
-            HistogramBins::Count(n) => (*n).into_py_any(py),
-            HistogramBins::Width(w) => (*w).into_py_any(py),
-            HistogramBins::WidthFunction(_) | HistogramBins::EdgesFunction(_) => {
-                crate::values::function_value(
-                    py,
-                    self.roots.for_slot(&CallbackSlot::HistogramBins),
-                )
-            }
-            HistogramBins::Integers => "integers".into_py_any(py),
-            HistogramBins::Anchored { width, anchor } => {
-                use core::stats::HistogramAnchor;
-                match anchor {
-                    HistogramAnchor::Center(value) => ("center", *width, *value).into_py_any(py),
-                    HistogramAnchor::Boundary(value) => ("boundary", *width, *value).into_py_any(py),
-                }
-            }
-            HistogramBins::Edges(e) => Ok(PyTuple::new(py, e.as_slice().iter())?.into_any().unbind()),
-        }
+        values::bins::read(
+            py,
+            config.native.get_bins(),
+            self.roots.for_slot(&CallbackSlot::HistogramBins),
+        )
     }
 
     fn histogram_bin_space(slf: &Bound<'_, Self>, kind: &str, reference: Option<f64>) -> PyResult<()> {
-        use core::stats::BinSpace;
-        let space = match (kind, reference) {
-            ("data", None) => BinSpace::Data,
-            ("log10", Some(reference)) if reference.is_finite() && reference > 0. => BinSpace::Log10 { reference },
-            _ => return Err(PyValueError::new_err("bin_space requires 'data' or 'log10' with a positive finite reference")),
-        };
+        let space = values::bins::space(kind, reference)?;
         Self::update(slf, |native| {
             map_capability!(Histogram, native, plot => plot.bin_space(space))
         })
     }
 
     fn get_histogram_bin_space(&self) -> PyResult<(&'static str, Option<f64>)> {
-        use core::stats::BinSpace;
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Histogram(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("bin space requires a Histogram"));
         };
-        Ok(match config.native.get_bin_space() {
-            BinSpace::Data => ("data", None),
-            BinSpace::Log10 { reference } => ("log10", Some(reference)),
-        })
+        Ok(values::bins::get_space(config.native.get_bin_space()))
     }
 
     fn histogram_bin_measure(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
-        use core::stats::BinMeasure;
-        let measure = match value {
-            "data" => BinMeasure::Data,
-            "transformed" => BinMeasure::Transformed,
-            _ => return Err(PyValueError::new_err("bin_measure must be data or transformed")),
-        };
+        let measure = values::bins::measure(value)?;
         Self::update(slf, |native| {
             map_capability!(Histogram, native, plot => plot.bin_measure(measure))
         })
     }
 
     fn get_histogram_bin_measure(&self) -> PyResult<&'static str> {
-        use core::stats::BinMeasure;
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Histogram(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("bin measure requires a Histogram"));
         };
-        Ok(match config.native.get_bin_measure() {
-            BinMeasure::Data => "data",
-            BinMeasure::Transformed => "transformed",
-        })
+        Ok(values::bins::get_measure(config.native.get_bin_measure()))
     }
 
     fn histogram_bin_closure(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
-        use core::stats::BinClosure;
-        let closure = match value {
-            "left" => BinClosure::Left,
-            "right" => BinClosure::Right,
-            _ => return Err(PyValueError::new_err("bin_closure must be left or right")),
-        };
+        let closure = values::bins::closure(value)?;
         Self::update(slf, |native| {
             map_capability!(Histogram, native, plot => plot.bin_closure(closure))
         })
     }
 
     fn get_histogram_bin_closure(&self) -> PyResult<&'static str> {
-        use core::stats::BinClosure;
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Histogram(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("bin closure requires a Histogram"));
         };
-        Ok(match config.native.get_bin_closure() {
-            BinClosure::Left => "left",
-            BinClosure::Right => "right",
-        })
+        Ok(values::bins::get_closure(config.native.get_bin_closure()))
     }
 
     fn histogram_cumulative(slf: &Bound<'_, Self>, direction: &str) -> PyResult<()> {
-        let direction=policy::histogram_cumulative(direction)?;
+        let direction = values::bins::cumulative(direction)?;
         Self::update(slf, |native| {
             map_capability!(Histogram, native, plot => plot.cumulative(direction))
         })

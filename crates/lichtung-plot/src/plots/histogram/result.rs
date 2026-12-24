@@ -117,7 +117,12 @@ fn finite(value: f64) -> Option<f64> {
 fn sample_inputs(originals: &[DataValue]) -> Vec<&DataValue> {
     originals
         .iter()
-        .filter(|v| matches!(v.info().role(), Some(DataRole::Samples | DataRole::Weights)))
+        .filter(|v| {
+            matches!(
+                v.info().role(),
+                Some(DataRole::Samples | DataRole::X | DataRole::Weights)
+            )
+        })
         .collect()
 }
 
@@ -234,7 +239,7 @@ impl Series {
                 && matches!(stat, HistogramStat::Frequency | HistogramStat::Density)
             {
                 geometry.decade_widths(
-                    numeric("decade_widths", self.widths())?
+                    numeric("decade_widths", self.bin_table().widths())?
                         .unit(&crate::units::Unit::parse("decade")?.difference()?)?,
                 )
             } else {
@@ -324,56 +329,88 @@ impl Series {
         Ok(geometry)
     }
 
+    fn bin_table(&self) -> BinTable<'_> {
+        BinTable {
+            bins: Intervals::Drawn(&self.bins),
+            contributions: self.contributions.as_ref(),
+            cumulative: self.cumulative,
+            supplied_original: self.supplied_original.as_ref(),
+            decreasing: self.decreasing(),
+            measured_widths: self.measured_widths.as_deref(),
+            statistical_edges: self.statistical_edges.as_deref(),
+            units: super::BinUnits {
+                position: self.measure.as_ref().map(|m| m.position.target()),
+                mass: self.mass_unit.as_ref(),
+                measure: self.bin_measure,
+                log: self.statistical_edges.is_some(),
+            },
+        }
+    }
+}
+
+/// Estimated layer bins share endpoints. Display bins may have independent
+/// edges after unit conversion or when supplied by a caller.
+#[derive(Clone, Copy)]
+pub(super) enum Intervals<'a> {
+    Drawn(&'a [super::Bin]),
+    Edges(&'a [f64]),
+}
+
+impl Intervals<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::Drawn(bins) => bins.len(),
+            Self::Edges(edges) => edges.len() - 1,
+        }
+    }
+
+    fn bounds(self, i: usize) -> (f64, f64) {
+        match self {
+            Self::Drawn(bins) => (bins[i].lower, bins[i].upper),
+            Self::Edges(edges) => (edges[i], edges[i + 1]),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        (0..self.len()).map(move |i| self.bounds(i))
+    }
+}
+
+/// The scientific inputs common to estimated and supplied bin tables.
+/// Geometry can preserve already-converted displayed heights; a statistical
+/// layer has no displayed height and computes every field from the masses.
+pub(super) struct BinTable<'a> {
+    pub(super) bins: Intervals<'a>,
+    pub(super) contributions: Option<&'a super::HistogramContributions>,
+    pub(super) cumulative: Cumulative,
+    pub(super) supplied_original: Option<&'a (HistogramStat, NumericValues)>,
+    pub(super) decreasing: bool,
+    pub(super) measured_widths: Option<&'a [f64]>,
+    pub(super) statistical_edges: Option<&'a super::space::LogGrid>,
+    pub(super) units: super::BinUnits<'a>,
+}
+
+impl BinTable<'_> {
     fn measure_bin_fields(
         &self,
         columns: &mut [(crate::stats::StatField, DataPayload)],
     ) -> Result<()> {
-        let rate_width = if self.bin_measure == crate::stats::BinMeasure::Transformed {
-            Some(crate::units::Unit::parse("decade")?.difference()?)
-        } else {
-            None
-        };
-        if let Some(width) = rate_width
-            .as_ref()
-            .or_else(|| self.measure.as_ref().map(|units| &units.width))
-        {
-            for (field, payload) in columns {
-                let (crate::stats::StatField::Bin(field), DataPayload::Numeric(value)) =
-                    (field, payload)
-                else {
-                    continue;
-                };
-                if value.get_unit().is_some() {
-                    continue;
+        for (field, payload) in columns {
+            let (crate::stats::StatField::Bin(field), DataPayload::Numeric(value)) =
+                (field, payload)
+            else {
+                continue;
+            };
+            // An undeclared numeric weight has no inferred count unit.
+            if matches!(field, BinField::Mass | BinField::CumulativeMass)
+                && self.contributions.is_some()
+            {
+                continue;
+            }
+            if value.get_unit().is_none() {
+                if let Some(unit) = self.units.field(*field)? {
+                    *value = value.with_default_unit(&unit);
                 }
-                let unit = match field {
-                    BinField::Center | BinField::Lower | BinField::Upper | BinField::Width => {
-                        let Some(m) = &self.measure else { continue };
-                        if *field == BinField::Width {
-                            m.width.clone()
-                        } else {
-                            m.position.target().clone()
-                        }
-                    }
-                    BinField::Count | BinField::Mass | BinField::CumulativeMass => self
-                        .mass_unit
-                        .clone()
-                        .unwrap_or(crate::units::Unit::parse("count")?),
-                    BinField::Probability | BinField::CumulativeProbability => {
-                        crate::units::Unit::parse("1")?
-                    }
-                    BinField::Percent | BinField::CumulativePercent => {
-                        crate::units::Unit::parse("%")?
-                    }
-                    BinField::Frequency => self
-                        .mass_unit
-                        .clone()
-                        .unwrap_or(crate::units::Unit::parse("count")?)
-                        .div(width)?,
-                    BinField::Density => width.pow(-1)?,
-                    BinField::Group | BinField::Hue => continue,
-                };
-                *value = value.with_default_unit(&unit);
             }
         }
         Ok(())
@@ -381,9 +418,9 @@ impl Series {
 
     fn widths(&self) -> impl Iterator<Item = f64> + '_ {
         self.bins.iter().enumerate().map(|(slot, bin)| {
-            if self.bin_measure == crate::stats::BinMeasure::Transformed {
+            if self.units.measure == crate::stats::BinMeasure::Transformed {
                 if let Some(edges) = &self.statistical_edges {
-                    let k = if self.decreasing() {
+                    let k = if self.decreasing {
                         self.bins.len() - 1 - slot
                     } else {
                         slot
@@ -392,8 +429,7 @@ impl Series {
                 }
             }
             self.measured_widths
-                .as_ref()
-                .map_or_else(|| bin.upper - bin.lower, |widths| widths[slot])
+                .map_or_else(|| bin.1 - bin.0, |widths| widths[slot])
         })
     }
 
@@ -407,7 +443,7 @@ impl Series {
         }
         // The per-bin masses are now in ascending display order. Recover
         // the authored direction when the physical equivalency decreases.
-        let direction = match (self.cumulative, self.decreasing()) {
+        let direction = match (self.cumulative, self.decreasing) {
             (Cumulative::Forward, true) => Cumulative::Reverse,
             (Cumulative::Reverse, true) => Cumulative::Forward,
             (d, _) => d,
@@ -421,7 +457,7 @@ impl Series {
         let amount = if mass.weighted() {
             DataPayload::Numeric(measured(
                 column(BinField::CumulativeMass, HistogramStat::Count)?,
-                self.mass_unit.as_ref(),
+                self.units.mass,
             )?)
         } else {
             let counts = mass.scan(direction, |n, _| Ok(ExactInteger::from(n)))?;
@@ -456,18 +492,18 @@ impl Series {
 
     fn coordinate_fields(
         &self,
-        geometry: &HistogramGeometry,
+        geometry: Option<&HistogramGeometry>,
         columns: &mut Vec<(crate::stats::StatField, DataPayload)>,
     ) -> Result<()> {
         let mut push_numeric = |field: BinField, values: NumericValues| {
             columns.push((field.into(), DataPayload::Numeric(values)));
         };
-        if let Some(edges) = self.statistical_edges.as_ref() {
+        if let Some(edges) = self.statistical_edges {
             let position = crate::units::Unit::parse("decade")?;
             let width = position.difference()?;
             let intervals = || {
                 self.bins.iter().enumerate().map(|(i, _)| {
-                    let k = if self.decreasing() {
+                    let k = if self.decreasing {
                         self.bins.len() - 1 - i
                     } else {
                         i
@@ -499,15 +535,23 @@ impl Series {
                 push_numeric(field, values.unit(unit)?);
             }
         } else {
-            let bins = geometry.get_bins();
-            push_numeric(BinField::Lower, bins.bin_lower().clone());
-            push_numeric(BinField::Upper, bins.bin_upper().clone());
+            if let Some(geometry) = geometry {
+                let bins = geometry.get_bins();
+                push_numeric(BinField::Lower, bins.bin_lower().clone());
+                push_numeric(BinField::Upper, bins.bin_upper().clone());
+            } else {
+                push_numeric(
+                    BinField::Lower,
+                    numeric("bin_lower", self.bins.iter().map(|b| b.0))?,
+                );
+                push_numeric(
+                    BinField::Upper,
+                    numeric("bin_upper", self.bins.iter().map(|b| b.1))?,
+                );
+            }
             push_numeric(
                 BinField::Center,
-                numeric(
-                    "center",
-                    self.bins.iter().map(|bin| bin.lower.midpoint(bin.upper)),
-                )?,
+                numeric("center", self.bins.iter().map(|bin| bin.0.midpoint(bin.1)))?,
             );
             push_numeric(
                 BinField::Width,
@@ -517,22 +561,21 @@ impl Series {
         Ok(())
     }
 
-    fn result_bins(
+    pub(super) fn result_bins(
         &self,
-        geometry: &HistogramGeometry,
+        geometry: Option<&HistogramGeometry>,
         originals: &[DataValue],
         keys: &CollectiveKeys,
         owner: &ElementRef,
     ) -> Result<(StatResult, Option<DistributionMass>)> {
-        let bins = geometry.get_bins();
-        let stat = bins.bin_stat();
+        let display = geometry.map(HistogramGeometry::get_bins);
         let mut columns = Vec::new();
         crate::data::source::reserve_source(&mut columns, 15)?;
         self.coordinate_fields(geometry, &mut columns)?;
         let mut push_numeric = |field: BinField, values: NumericValues| {
             columns.push((field.into(), DataPayload::Numeric(values)));
         };
-        let (members, denominator) = if let Some(contributions) = &self.contributions {
+        let (members, denominator) = if let Some(contributions) = self.contributions {
             let inputs = sample_inputs(originals);
             let members =
                 crate::data::source::collect_source(contributions.members.iter().map(|slots| {
@@ -550,19 +593,16 @@ impl Series {
                 HistogramStat::Frequency,
                 HistogramStat::Density,
             ] {
-                let column = if stat == field && self.cumulative == Cumulative::Off {
+                let column = if let Some(bins) =
+                    display.filter(|b| b.bin_stat() == field && self.cumulative == Cumulative::Off)
+                {
                     bins.bin_height().clone()
                 } else {
                     nullable_column(
                         field.name(),
-                        self.widths().enumerate().map(|(i, width)| {
-                            mass.bin_value(
-                                i,
-                                field,
-                                width,
-                                (self.bins[i].lower, self.bins[i].upper),
-                            )
-                        }),
+                        self.widths()
+                            .enumerate()
+                            .map(|(i, width)| mass.bin_value(i, field, width, self.bins.bounds(i))),
                     )?
                 };
                 push_numeric(stat_field(field), column);
@@ -573,7 +613,7 @@ impl Series {
                     "mass",
                     (0..self.bins.len()).map(|i| mass.value(i, HistogramStat::Count, 1.)),
                 )?;
-                DataPayload::Numeric(measured(values, self.mass_unit.as_ref())?)
+                DataPayload::Numeric(measured(values, self.units.mass)?)
             } else {
                 DataPayload::Integer(counts)
             };
@@ -581,10 +621,12 @@ impl Series {
             self.running_fields(mass, &mut columns)?;
             (members, Some(mass.denominator()?))
         } else {
+            let bins = display.expect("supplied bins require geometry");
+            let stat = bins.bin_stat();
             let supplied = crate::data::select_value(originals, DataRole::Geometry.into())?;
             let domain = &supplied.info().domains()[0];
-            let members = supplied_members(domain, self.decreasing())?;
-            if let Some((raw, heights)) = &self.supplied_original {
+            let members = supplied_members(domain, self.decreasing)?;
+            if let Some((raw, heights)) = self.supplied_original {
                 push_numeric(stat_field(*raw), heights.clone());
                 let field = match stat {
                     HistogramStat::Count => BinField::CumulativeMass,
@@ -605,7 +647,8 @@ impl Series {
             denominator,
         ))
     }
-
+}
+impl Series {
     fn scientific_result(
         &self,
         source: &PlotDescription,
@@ -621,7 +664,9 @@ impl Series {
         }
         let originals = source.primary_layer_data(&owner.declaration());
         let keys = CollectiveKeys::new(source, &self.identity)?;
-        let (bins, denominator) = self.result_bins(&geometry, &originals, &keys, owner)?;
+        let (bins, denominator) =
+            self.bin_table()
+                .result_bins(Some(&geometry), &originals, &keys, owner)?;
         let group = keys.key();
         let group = group.as_ref();
         let mut domains = bins.result_domains().clone();

@@ -23,6 +23,13 @@ impl PartialEq for HistogramWidthFunction {
     }
 }
 
+impl Eq for HistogramWidthFunction {}
+impl std::hash::Hash for HistogramWidthFunction {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.0), state);
+    }
+}
+
 impl HistogramWidthFunction {
     pub(crate) fn new<F>(function: F) -> Self
     where
@@ -61,6 +68,13 @@ impl std::fmt::Debug for HistogramEdgesFunction {
 impl PartialEq for HistogramEdgesFunction {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for HistogramEdgesFunction {}
+impl std::hash::Hash for HistogramEdgesFunction {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.0), state);
     }
 }
 

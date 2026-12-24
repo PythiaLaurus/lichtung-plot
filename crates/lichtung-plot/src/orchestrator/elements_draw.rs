@@ -4853,6 +4853,7 @@ fn emit_leaf_captured(
                                     end: re,
                                     slot: rslot,
                                     row_id: rid,
+                                    member,
                                     ..
                                 } in spans
                                 {
@@ -4946,20 +4947,16 @@ fn emit_leaf_captured(
                                                 .map(|id| crate::data::SourceRows::new([id]))
                                                 .transpose()?
                                         };
-                                        let member_key = layer
-                                            .mapped_result
-                                            .as_ref()
-                                            .map(|value| {
-                                                let mut key =
-                                                    crate::elements::MemberKey::index([row_idx])?;
-                                                if let Some(group) =
-                                                    value.info().reference().group_key()
-                                                {
-                                                    key = key.group(group.clone());
-                                                }
-                                                Ok::<_, crate::Error>(key)
-                                            })
-                                            .transpose()?;
+                                        let member_key = match (member, &pick_groups) {
+                                            (Some(id), Some((_, palette))) => {
+                                                Some(palette[id as usize].clone())
+                                            }
+                                            _ => layer
+                                                .mapped_result
+                                                .as_ref()
+                                                .map(|domain| domain.index_key(row_idx))
+                                                .transpose()?,
+                                        };
                                         let picked = crate::elements::PickedElement {
                                             placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
@@ -6074,7 +6071,13 @@ fn emit_leaf_element(
                     base_stroke: row_stroke,
                     fill_rule,
                     member: if x.is_none() && y.is_none() {
-                        authored_row_meta(layer, idx)
+                        let mut meta = authored_row_meta(layer, idx);
+                        if let (Some(point), Some(domain)) =
+                            (&mut meta, layer.and_then(|l| l.mapped_result.as_ref()))
+                        {
+                            point.member_key = domain.bin_key(idx)?;
+                        }
+                        meta
                     } else {
                         Some(crate::elements::drawn_store::ScatterPointMeta::row(
                             idx,

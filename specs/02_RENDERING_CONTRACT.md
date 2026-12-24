@@ -2782,6 +2782,31 @@ one entry per group with its actual layer and panel. Exporting a process-local
 producer to a portable recipe fails without executing it. Frozen output can
 be reused after the producer is dropped.
 
+`Stat::bin` reduces the layer's numeric X observations and optional mass
+weights by the same edge, closure, width, unit and population policies as
+a sample Histogram. A row is identified within its group by the pair
+`[BinField::Lower, BinField::Upper]` in statistical coordinates. The default
+coordinates are `Center` and `Mass`, or `Center` and `CumulativeMass` when
+accumulation is enabled. All marks consume the same table. An integer
+field retains its declared unit when mapped to a coordinate or point size.
+
+Each bin cites its own X and weight contributors in input order, including
+zero-weight records. Frozen and picked points use `MemberKey::bin` with
+the statistical edges and the actual group, independent of the fields
+mapped to X and Y. An empty bin has a known empty membership. `Count` is
+always an exact record count. `Mass` and `CumulativeMass` are exact integers
+without weights; otherwise they use the original mass unit. Normalized
+fields are missing for a zero denominator. A cumulative field leaves the
+local fields and their memberships intact. The optional `Group` and `Hue`
+fields retain the input key representation.
+
+Split layers train edge populations and denominators on routed observations
+within one plot occurrence. A selected group may need other edge populations
+to determine admission to its denominator. The selection itself precedes
+all callbacks. Full recipes use `kind="bin"` and retain the bin rule,
+analysis space, rate measure, closure, cumulative direction, scope and
+normalization. Width and edge callbacks are process-local.
+
 `Stat::density` estimates a one-dimensional distribution from the layer's
 finite numeric X observations and optional nonnegative relative weights.
 The density and any cumulative probabilities use the same estimator,

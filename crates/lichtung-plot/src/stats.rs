@@ -25,8 +25,8 @@ pub(crate) mod results;
 mod summary;
 mod weights;
 pub use field::CustomField;
-pub(crate) use function::{DensitySpec, StatSelection};
-pub use function::{DensityStat, Stat, StatGroup, StatResultBuilder, SummaryStat};
+pub(crate) use function::{BinSpec, DensitySpec, DistributionPlan, StatSelection};
+pub use function::{BinStat, DensityStat, Stat, StatGroup, StatResultBuilder, SummaryStat};
 pub use interval::{DisplayInterval, IntervalLevels, IntervalMethod};
 pub use kernel::{
     Bandwidth, BandwidthFunction, DensityBoundary, Kernel, KernelFunction, SupportNorm,

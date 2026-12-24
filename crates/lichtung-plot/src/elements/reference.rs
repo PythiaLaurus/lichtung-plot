@@ -1018,7 +1018,7 @@ impl Layer {
 
     /// Per-row numeric mass or exact nonnegative frequency.
     /// Use [`crate::data::IntegerValues`] for multiplicities in summaries and
-    /// custom statistics. Density and point reductions accept numeric mass only.
+    /// custom statistics. Bin, density and point reductions accept numeric mass only.
     pub fn weights(mut self, values: impl Into<crate::stats::FitWeights>) -> Result<Self> {
         let values = values.into();
         let layer = self.authored_mut()?;

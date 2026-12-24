@@ -352,7 +352,7 @@ impl AuthoredLayer {
             let field = element
                 .coordinate(stat, role)
                 .expect("validated coordinate");
-            let col = axis_value(result.values(&field)?)?;
+            let col = axis_value(result, &field)?;
             if field == StatField::CountPoints(crate::stats::CountPointsField::Prop) {
                 mapped.validate_numeric_mapping(
                     role,
@@ -420,7 +420,7 @@ impl AuthoredLayer {
             .find(|m| m.target == DataRole::PointSize)
         {
             let field = mapping.stat_field().expect("size selection");
-            let numbers = axis_value(result.values(field)?)?;
+            let numbers = axis_value(result, field)?;
             let data = numbers
                 .as_numeric()
                 .ok_or_else(|| Error::Data("point_size requires numeric data".into()))?;
@@ -494,7 +494,8 @@ fn numeric_result(result: &StatResult, role: DataRole) -> Result<crate::NumericV
     }
 }
 
-fn axis_value(payload: &DataPayload) -> Result<AxisValues> {
+fn axis_value(result: &StatResult, field: &StatField) -> Result<AxisValues> {
+    let (info, payload) = result.column(field)?;
     Ok(match payload {
         DataPayload::Axis(values) => values.clone(),
         DataPayload::Numeric(values) => AxisValues::Numeric(values.clone()),
@@ -520,7 +521,11 @@ fn axis_value(payload: &DataPayload) -> Result<AxisValues> {
                     })
                     .transpose()
             }))?;
-            AxisValues::Numeric(crate::NumericValues::nullable(values.name(), numbers))
+            let values = crate::NumericValues::nullable(values.name(), numbers);
+            AxisValues::Numeric(match info.get_unit() {
+                Some(unit) => values.unit(unit)?,
+                None => values,
+            })
         }
         _ => {
             return Err(Error::Data(

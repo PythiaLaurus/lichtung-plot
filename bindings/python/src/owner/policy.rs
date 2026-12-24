@@ -74,11 +74,6 @@ choice!(spacing, core::plots::BarSpacing, {
     "comfort" => core::plots::BarSpacing::Comfort,
     "compact" => core::plots::BarSpacing::Compact,
 });
-choice!(histogram_cumulative, core::stats::Cumulative, {
-    "off" => core::stats::Cumulative::Off,
-    "forward" => core::stats::Cumulative::Forward,
-    "reverse" => core::stats::Cumulative::Reverse,
-});
 choice!(histogram_stat, core::stats::HistogramStat, {
     "count" => core::stats::HistogramStat::Count,
     "frequency" => core::stats::HistogramStat::Frequency,

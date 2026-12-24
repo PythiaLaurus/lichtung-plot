@@ -336,8 +336,39 @@ Full recipes for built-in summaries keep both bindings when replacing data.
 In Rust, pass `IntegerValues` to `Layer::weights` for frequencies or
 `NumericValues` for case weights. Use `Layer::sampling_units` for cluster
 keys. The ndarray and Polars adapters use `frequency_weights`, `weights`
-and `sampling_units`, respectively. Density and point reductions accept
+and `sampling_units`, respectively. Binning, density and point reductions accept
 numeric weights only and reject cluster keys.
+
+### Compare bin counts and density
+
+The first bin has one record and the second has three. Their masses are
+2 and 4. The second bin is twice as wide, so their probability densities
+are equal. Use `F.COUNT` to plot record counts or `F.DENSITY` to plot
+probability per unit of x.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import BinField as F, Stat
+
+point = Element.point(x=after_stat(F.CENTER), y=after_stat(F.COUNT))
+layer = Layer(point, x=[0., 1., 2., 3.], weights=[2., 0., 3., 1.],
+              stat=Stat.bin(bins=[0., 1., 3.]))
+result = layer.stat_result()
+assert list(result.values(F.COUNT)) == [1, 3]
+assert list(result.values(F.MASS)) == [2., 4.]
+assert list(result.values(F.DENSITY)) == [1 / 3, 1 / 3]
+plot = Drawing(axes=("x", "y")).add(layer)
+```
+
+`Stat.bin` uses the sample histogram rules. Here 1 belongs to the second
+bin and 3 is included at the outer edge. `bin_closure("right")` moves an
+interior tie to the lower bin. Use `bin_scope("plot")` for common edges
+and `normalization("pooled")` for a common denominator across panels.
+`cumulative("reverse")` adds upper-tail fields while preserving each
+bin's original contributors. Pass a function as `width=` or `edges=` to
+select bins from each population. `layer.get_stat().get_bins()` reads
+the rule without running it.
 
 ### Evaluate a density at chosen positions
 

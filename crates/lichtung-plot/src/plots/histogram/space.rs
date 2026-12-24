@@ -150,44 +150,57 @@ fn unscale(z: f64, reference: f64) -> Result<f64> {
 
 impl crate::builder::PlotDescription {
     pub(crate) fn validate_bin_space(&self) -> Result<()> {
-        use crate::stats::BinMeasure;
-        match self.payload.histogram_space {
-            BinSpace::Data
-                if self.payload.histogram_measure == BinMeasure::Transformed
-                    && self
-                        .histogram_geometry_input()
-                        .is_none_or(|g| g.get_bins().decade_widths().is_none()) =>
-            {
-                Err(Error::Data(
-                    "histogram: transformed rates require a transformed bin space".into(),
-                ))
+        let geometry = self.histogram_geometry_input();
+        validate_space(
+            self.payload.histogram_space,
+            self.payload.histogram_measure,
+            self.histogram_bins_spec(),
+            self.source_unit(self.payload.axis_order.pair([0, 1])[0]),
+            geometry,
+        )
+    }
+}
+
+pub(super) fn validate_space(
+    space: BinSpace,
+    measure: crate::stats::BinMeasure,
+    rule: &HistogramBins,
+    unit: Option<&crate::units::Unit>,
+    geometry: Option<&crate::plots::HistogramGeometry>,
+) -> Result<()> {
+    match space {
+        BinSpace::Data
+            if measure == crate::stats::BinMeasure::Transformed
+                && geometry.is_none_or(|g| g.get_bins().decade_widths().is_none()) =>
+        {
+            Err(Error::Data(
+                "histogram: transformed rates require a transformed bin space".into(),
+            ))
+        }
+        BinSpace::Data => Ok(()),
+        BinSpace::Log10 { reference } => {
+            if reference <= 0. || !reference.is_finite() {
+                return Err(Error::Data(
+                    "histogram: log10 reference must be finite and positive".into(),
+                ));
             }
-            BinSpace::Data => Ok(()),
-            BinSpace::Log10 { reference } => {
-                if reference <= 0. || !reference.is_finite() {
-                    return Err(Error::Data(
-                        "histogram: log10 reference must be finite and positive".into(),
-                    ));
-                }
-                if self.histogram_geometry_input().is_some() {
-                    return Err(Error::Data(
-                        "histogram: supplied heights cannot train a bin coordinate".into(),
-                    ));
-                }
-                if matches!(self.histogram_bins_spec(), HistogramBins::Integers) {
-                    return Err(Error::Data(
-                        "histogram: integer centers require data space".into(),
-                    ));
-                }
-                let axis = self.payload.axis_order.pair([0, 1])[0];
-                if self
-                    .source_unit(axis)
-                    .is_some_and(|u| u.is_log_position() || u.may_be_temperature_point())
-                {
-                    return Err(Error::Data("histogram: log10 ratios require a linear sample unit with a meaningful zero".into()));
-                }
-                Ok(())
+            if geometry.is_some() {
+                return Err(Error::Data(
+                    "histogram: supplied heights cannot train a bin coordinate".into(),
+                ));
             }
+            if matches!(rule, HistogramBins::Integers) {
+                return Err(Error::Data(
+                    "histogram: integer centers require data space".into(),
+                ));
+            }
+            if unit.is_some_and(|u| u.is_log_position() || u.may_be_temperature_point()) {
+                return Err(Error::Data(
+                    "histogram: log10 ratios require a linear sample unit with a meaningful zero"
+                        .into(),
+                ));
+            }
+            Ok(())
         }
     }
 }

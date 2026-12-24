@@ -307,6 +307,11 @@ pub(crate) fn histogram_bin_width_function(
             |_, cb| numeric_argument(&call(cb, view)?),
         )
     });
+    if let HistogramBins::WidthFunction(f) = &native {
+        roots[0]
+            .try_borrow(callback.py())?
+            .bind_element(gc::ElementCallback::BinWidth(f.clone()));
+    }
     Ok((native, roots))
 }
 
@@ -328,6 +333,11 @@ pub(crate) fn histogram_bin_edges_function(
             |_, cb| crate::input::histogram_edge_values(&call(cb, view)?),
         )
     });
+    if let HistogramBins::EdgesFunction(f) = &native {
+        roots[0]
+            .try_borrow(callback.py())?
+            .bind_element(gc::ElementCallback::BinEdges(f.clone()));
+    }
     Ok((native, roots))
 }
 
