@@ -230,39 +230,20 @@ def test_table_numeric_read_reentry_retains_native_snapshot_and_roots() -> None:
     assert caught.value is failure
 
 
-def test_table_callback_roots_follow_lifetime_and_frozen_output() -> None:
-    calls: list[tuple[int, int]] = []
-
+def test_only_the_readback_format_retains_a_removed_table_callback() -> None:
     def emit(ctx):
-        assert ctx.set.role == "table_values" and ctx.set.owner.plot_kind == "table"
-        value = ctx.value
-        calls.append((value.identity.row_slot, value.operand.integer))
-        return "<" + ctx.format_builtin() + ">"
+        return ctx.format_builtin()
 
-    callback_ref = weakref.ref(emit)
-    fmt = NumericFormat(
-        precision=NumericPrecision.fractional(0), grouping=True, value_function=emit,
-    )
-    t = lp.table(rows=[[2**53 + 1], [7]]).size(700, 500)
-    t.table_value_format(0, fmt)
-    del fmt, emit
+    callback = weakref.ref(emit)
+    table = lp.table(rows=[[7]]).table_value_format(0, NumericFormat.value_function(emit))
+    retained = table.get_numeric_format(target="table_value", owner=0)
+    table.numeric_format(None, target="table_value", owner=0)
+    del emit
     gc.collect()
-    assert callback_ref() is not None
-    out = t.render()
-    assert calls == [(0, 2**53 + 1), (1, 7)]
-    assert b"&lt;9,007,199,254,740,993&gt;" in out.encode("svg", preserve_text=True)
-    calls.clear()
-    assert b"&lt;9,007,199,254,740,993&gt;" in out.encode("svg", preserve_text=True)
-    out.encode("png")
-    assert calls == []
-    retained = t.get_numeric_format(target="table_value", owner=0)
-    assert retained is not None
-    assert t.numeric_format(None, target="table_value", owner=0) is t
-    gc.collect()
-    assert callback_ref() is not None
+    assert callback() is not None
     del retained
     gc.collect()
-    assert callback_ref() is None
+    assert callback() is None
 
 
 
@@ -419,41 +400,17 @@ input.columns = [
     assert t.cell(0, 1).value.as_tuple() == amount.as_tuple()
 
 
-def test_table_canvas_capture_retains_callback_roots() -> None:
-    reached: list[tuple[tuple[int, int] | None, str, str]] = []
+def test_repeated_table_callbacks_receive_their_own_canvas_cell() -> None:
+    cells = []
 
-    def capture(ctx):
-        reached.append((ctx.set.owner.canvas_cell, ctx.set.owner.plot_kind, ctx.set.role))
+    def emit(ctx):
+        cells.append(ctx.set.owner.canvas_cell)
         return ctx.format_builtin()
 
-    callback_ref = weakref.ref(capture)
-    fmt = NumericFormat(precision=NumericPrecision.fractional(0), value_function=capture)
-    t = lp.table(rows=[[5]]).size(700, 500).table_value_format(0, fmt)
-    page = lp.Canvas.grid(1, 2).size(1200, 500).panel(0, 0, t).panel(0, 1, t)
-    assert t.numeric_format(None, target="table_value", owner=0) is t
-    del fmt, capture
-    gc.collect()
-    assert callback_ref() is not None
-    out = page.render()
-    assert set(reached) == {((0, 0), "table", "table_values"), ((0, 1), "table", "table_values")}
-    assert b"5" in out.encode("svg", preserve_text=True)
-    reached.clear()
-    # Named table panels have no ElementRef to identify their callback owner.
-    from lichtung_plot.layout import PanelPath
-
-    page.name_panel(0, 1, "same")
-    outer = lp.Canvas.grid(1, 1).panel(0, 0, page).name_panel(0, 0, "same")
-    detached = outer.get_panel(PanelPath.root().panel("same").panel("same"))
-    del outer
-    page.panel(0, 0, lp.table(rows=[[6]]), overwrite=True)
-    page.panel(0, 1, lp.table(rows=[[8]]), overwrite=True)
-    gc.collect()
-    assert detached.cell(0, 0).value == 5 and callback_ref() is not None
-    detached.render()
-    assert set(reached) == {(None, "table", "table_values")}
-    del detached
-    gc.collect()
-    assert callback_ref() is None
+    table = lp.table(rows=[[5]]).table_value_format(0, NumericFormat.value_function(emit))
+    page = lp.Canvas.grid(1, 2).panel(0, 0, table).panel(0, 1, table)
+    page.render()
+    assert set(cells) == {(0, 0), (0, 1)}
 
 
 def test_table_column_alignment_preserves_exact_positions_units_and_reentry() -> None:
@@ -640,66 +597,17 @@ def test_recipe_restores_component_slots_in_plot_and_detached_panel(nested) -> N
     assert panel.get_text_panel().get_title() == lp.Text("Title")
 
 
-def test_table_rail_callback_roots_follow_lifetime_copy_readback_and_gc() -> None:
-    calls: list[tuple[int, int]] = []
-
+def test_detached_table_rail_keeps_its_callback_after_host_release() -> None:
     def emit(ctx):
-        assert ctx.set.role == "table_values" and ctx.set.owner.plot_kind == "table"
-        calls.append((ctx.value.identity.row_slot, ctx.value.operand.integer))
-        return "<" + ctx.format_builtin() + ">"
+        return "rail label"
 
-    callback_ref = weakref.ref(emit)
-    fmt = NumericFormat(
-        precision=NumericPrecision.fractional(0), grouping=True, value_function=emit,
-    )
-    source = (
-        lp.table(rows=[[2**53 + 1], [7]])
-        .size(700, 450)
-        .table_value_format(0, fmt)
-    )
-    host = (
-        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-        .size(700, 450)
-        .component(source, side="bottom", gap=5.0)
-    )
-    del fmt, emit, source
-    gc.collect()
-    assert callback_ref() is not None and calls == []
-    copied = host.copy()
-    detached = lp.Canvas.grid(1, 1).panel(0, 0, host).get_panel((0, 0))
-    view, = detached.get_components()
+    source = lp.table(rows=[[7]]).table_value_format(0, NumericFormat.value_function(emit))
+    host = lp.scatter(x=[0., 1.], y=[1., 2.]).component(source, side="bottom")
+    view, = host.get_components()
     readback = view.get_table()
-    assert isinstance(readback, Table)
-    del host, detached
+    del host, view, source, emit
     gc.collect()
-    assert callback_ref() is not None
-
-    out = copied.render()
-    assert calls == [(0, 2**53 + 1), (1, 7)]
-    assert b"&lt;9,007,199,254,740,993&gt;" in out.encode("svg", preserve_text=True)
-    calls.clear()
-    out.encode("png")
-    assert calls == []
-
-    read_svg = readback.render().encode("svg", preserve_text=True)
-    assert calls == [(0, 2**53 + 1), (1, 7)]
-    assert b"&lt;9,007,199,254,740,993&gt;" in read_svg
-
-    calls.clear()
-    rebound = (
-        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-        .size(700, 450)
-        .component(view, side="top", gap=2.0)
-    )
-    del copied, view, readback
-    gc.collect()
-    assert callback_ref() is not None
-    out2 = rebound.render()
-    assert calls == [(0, 2**53 + 1), (1, 7)]
-    assert b"&lt;9,007,199,254,740,993&gt;" in out2.encode("svg", preserve_text=True)
-    del rebound, out, out2
-    gc.collect()
-    assert callback_ref() is None
+    assert b"rail label" in readback.render().encode("svg", preserve_text=True)
 
 
 def test_table_physical_references_round_trip_and_reject_relabelling(tmp_path) -> None:

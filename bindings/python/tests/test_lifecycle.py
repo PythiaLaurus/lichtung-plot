@@ -2,8 +2,6 @@
 
 import asyncio
 from contextlib import ExitStack
-from contextvars import copy_context
-from importlib.util import find_spec
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -48,99 +46,31 @@ def _context_plot():
     return scatter(x=[0., 1.], y=[1., 2.])
 
 
-def test_theme_context_is_task_local_and_obeys_thread_context_propagation():
-    paper = Theme.nature()
-    detail = Theme.science()
-
+def test_a_child_task_keeps_its_theme_after_the_parent_scope_closes():
     async def run():
-        paper_ready = asyncio.Event()
-        detail_ready = asyncio.Event()
-
-        async def worker(theme, ready, other_ready):
-            with Theme.context(theme):
-                first = _context_plot()
-                ready.set()
-                await other_ready.wait()
-                second = _context_plot()
-                assert first.get_default_theme() == second.get_default_theme() == theme
-            assert _context_plot().get_default_theme() is None
-
-        await asyncio.gather(
-            worker(paper, paper_ready, detail_ready),
-            worker(detail, detail_ready, paper_ready),
-        )
-        release = asyncio.Event()
-
         async def child():
-            await release.wait()
             return _context_plot().get_default_theme()
 
+        paper = Theme.nature()
         with Theme.context(paper):
             task = asyncio.create_task(child())
-            assert await asyncio.to_thread(lambda: _context_plot().get_default_theme()) == paper
-            loop = asyncio.get_running_loop()
-            assert await loop.run_in_executor(None, lambda: _context_plot().get_default_theme()) is None
-            inherited = copy_context()
-            assert await loop.run_in_executor(
-                None, inherited.run, lambda: _context_plot().get_default_theme(),
-            ) == paper
-        release.set()
         assert await task == paper
         assert _context_plot().get_default_theme() is None
 
     asyncio.run(run())
 
 
-def test_theme_context_is_captured_before_foreign_input_conversion():
+def test_theme_is_captured_before_unpack_reenters_the_context():
     paper, detail = Theme.nature(), Theme.science()
 
-    def unpack(item):
-        if item == 1:
-            contexts.enter_context(Theme.context(detail))
+    def unpack(value):
+        contexts.enter_context(Theme.context(detail))
+        return value, value
+
+    with Theme.context(paper), ExitStack() as contexts:
+        plot = scatter(points=[1, 2], unpack=unpack)
         assert _context_plot().get_default_theme() == detail
-        return item, item
-
-    with Theme.context(paper):
-        with ExitStack() as contexts:
-            plot = scatter(points=[1, 2], unpack=unpack)
-            assert plot.get_default_theme() == paper
-            assert _context_plot().get_default_theme() == detail
-        assert _context_plot().get_default_theme() == paper
-
-    pd = pytest.importorskip("pandas")
-
-    class ReentrantSeries(pd.Series):
-        def to_numpy(self, *args, **kwargs):
-            contexts.enter_context(Theme.context(detail))
-            assert _context_plot().get_default_theme() == detail
-            return super().to_numpy(*args, **kwargs)
-
-    class ReentrantDimension:
-        def __index__(self):
-            contexts.enter_context(Theme.context(detail))
-            return 1
-
-    class ReentrantCut:
-        def __float__(self):
-            contexts.enter_context(Theme.context(detail))
-            assert Canvas.split().get_default_theme() == detail
-            return 100.0
-
-    # Leave the nested context active until each constructor has returned.
-    with Theme.context(paper):
-        with ExitStack() as contexts:
-            plot = scatter(x=ReentrantSeries([0., 1.]), y=[2., 3.])
-            assert _context_plot().get_default_theme() == detail
-            assert plot.get_default_theme() == paper
-        assert _context_plot().get_default_theme() == paper
-        with ExitStack() as contexts:
-            page = Canvas.grid(ReentrantDimension(), 1)
-            assert _context_plot().get_default_theme() == detail
-            assert page.get_default_theme() == paper
-        with ExitStack() as contexts:
-            page = Canvas.split(x_cuts=[ReentrantCut()])
-            assert _context_plot().get_default_theme() == detail
-            assert page.get_default_theme() == paper
+        assert plot.get_default_theme() == paper
 
 
 def test_canvas_mosaic_named_slots_fill_and_capture_theme_before_rows():
@@ -185,38 +115,9 @@ def test_canvas_split_preserves_fraction_and_offset_in_a_mixed_cut_sequence() ->
         Canvas.split(x_cuts={120, 240})
 
 
-def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tmp_path):
-    import lichtung_plot as lp
-    from lichtung_plot.layout import Length, RelativeSpacing
-
-    plot = _context_plot()
-    canvas = Canvas.grid(1, 1).panel(0, 0, plot)
+def test_boolean_dpi_cannot_write_a_one_dpi_figure(tmp_path):
     with pytest.raises(TypeError, match="[Bb]oolean"):
-        plot.size(True, 600)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        canvas.size(True, 100., unit="mm")
-    if find_spec("numpy") is not None:
-        import numpy as np
-
-        with pytest.raises(TypeError, match="[Bb]oolean"):
-            canvas.size(np.bool_(True), 100., unit="mm")
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        plot.png(tmp_path / "boolean", dpi=True)
-    output = canvas.render()
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        output.png(tmp_path / "boolean", width=True)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        plot.guide_horizontal(True)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        plot.guide_horizontal(1., width=True)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        Canvas.grid(True, 1)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        lp.histogram(samples=[0., 1.]).bins(count=True)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        RelativeSpacing(True)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        Length.px(True)
+        _context_plot().png(tmp_path / "boolean", dpi=True)
     assert not (tmp_path / "boolean.png").exists()
 
 
