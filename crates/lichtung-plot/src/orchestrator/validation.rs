@@ -718,6 +718,9 @@ impl PlotDescription {
             self.validate_bin_space()?;
             self.validate_bin_placement()?;
         }
+        if kind == PlotKind::Density {
+            self.density_placement()?;
+        }
         if self.payload.histogram_cumulative != crate::stats::Cumulative::Off
             && kde_overlay.is_none()
             && (self.histogram_composite_spec().is_enabled()

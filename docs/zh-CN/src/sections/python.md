@@ -280,6 +280,24 @@ support=(-1., 1.), cumulative=True)` 保留全分布口径，
 grid=[-1., 0., 1.], cumulative=True)` 在给定三点的密度是 `[.25, .5, .25]`，
 累计概率是 `[.125, .5, .875]`。`.get_grid()` 读回原始坐标，`.grid(None)` 恢复自动布点。
 
+比较各组在不同测量位置的份额时，先让各组在相同坐标上求值。
+这里两组分布相同，质量比为 1:3。A 组占下方四分之一。
+如果改用默认的组内分母，两组将各占一半。
+
+```python
+import lichtung_plot as lp
+
+profiles = lp.density(
+    value=[0., 0.], hue=["A", "B"], weights=[1., 3.],
+    bandwidth=1., grid_scope="panel",
+    normalization="within_panel", position="fill",
+)
+output = profiles.render()
+```
+
+用 `.position("stack")` 查看各组高度之和，或用 `.position(None)` 恢复重叠。
+总和为零处的份额曲线断开。`.stat_result(group="A")` 保留 A 组自己的密度值。
+
 按站点和时段分面、用颜色区分实验臂时，`.grid_scope(by=["site"])` 让同站各
 实验臂、各时段共用评估点。`.normalization(by=["site", "arm"])` 以同站同臂
 所有时段的总质量为分母。用 `.get_grid_scope()` 和 `.get_normalization()` 读回

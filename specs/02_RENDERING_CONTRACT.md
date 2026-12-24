@@ -3602,6 +3602,25 @@ members and no coordinates were given, use the outer endpoints of the
 participating denominator populations. Empty combinations produce no curves.
 Matrix and Marginal keep their respective display scaling policies.
 
+A standalone Density defaults to overlapping profiles. `identity` preserves
+that placement; at most one `stack` or `fill` may follow or precede identity
+steps. Compare every original evaluation coordinate in the panel before
+conversion. Reject unequal grids with the first different node and both
+group identities. Do not interpolate, pool bandwidths or change the grid or
+denominator policy to obtain a match.
+
+Stack the evaluated density (or the cumulative field when requested) at each
+node, in the order of observed groups in the entire declaration. Each area
+extends from its local prefix to the next prefix; the line follows the upper
+edge. `fill` divides both prefixes by the full total there. Its axis is a
+group share, dimensionless by default, with a positive ratio unit such as
+percent allowed. The source fields, units, memberships and group selection
+remain independent of this display calculation. Missing groups add no marks.
+A zero total breaks all filled profiles at that node. Clip each connected
+piece to the viewport, without joining across breaks or closing upper
+profiles down to zero. A tail too small to alter a rounded local endpoint
+still contributes to the exact prefix and retains its scientific value.
+
 Standalone sample Density accepts one optional row-aligned numeric mass
 column. Validate all weights as finite, nonnegative and free of physical units.
 All sample values must still be finite. A zero-weight observation retains its

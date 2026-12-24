@@ -152,7 +152,7 @@ capabilities! {
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
         Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
     ];
-    Positioned, "Plots that support position adjustments on prepared marks." => [Scatter, Histogram];
+    Positioned, "Plots that support position adjustments on prepared marks." => [Scatter, Histogram, Density];
     KernelDensity, "Plots with native one-dimensional sample density estimation." => [
         Density, Histogram, Violin, Raincloud, Marginal, Matrix,
     ];

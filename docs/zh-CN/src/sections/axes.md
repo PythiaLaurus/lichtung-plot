@@ -285,6 +285,12 @@ fn main() -> lichtung_plot::Result<()> {
 时，十个观测中有两个属于某组，该组贡献总概率的五分之一。仅共享坐标时，
 每组完整曲线的积分仍为一。只在同一站内共享网格可用 `DistributionScope::by(["site"])?`。
 
+网格相同时，`.position(Position::stack())` 在每个坐标累加各组已求得的高度。
+`.position(Position::fill())` 再除以该处高度总和，总和为零处断开。
+例如，密度为 1 和 3 的两组分别占下方四分之一和上方四分之三。
+用 `.grid_scope(DistributionScope::Panel)` 让每个面板内的组共用坐标。
+两种排布都保留原始统计字段和分母。
+
 箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。递减变换会
 交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、`density` 和
 `bandwidth` 列读出单位；归一化宽度和散点横向位置无量纲。给定箱、核密度曲线

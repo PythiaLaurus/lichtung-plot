@@ -278,6 +278,14 @@ its own bandwidth and members. The result's `denominator` reports the
 population mass. Both density and cumulative probability include the
 group's share of that mass.
 
+`density(..., position="stack")` adds the evaluated heights at each
+coordinate. `"fill"` shows each group's fraction of that total, leaving
+gaps where the total is zero. With `cumulative=True`, the heights are
+cumulative probabilities. Use `grid_scope="panel"` or set `grid` to give
+all groups matching coordinates. Each group keeps its own bandwidth.
+Neither placement changes the denominator or the fields returned by
+`stat_result(group=...)`. Use `.position(None)` to restore overlap.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal

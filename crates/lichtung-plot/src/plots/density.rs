@@ -24,7 +24,9 @@ use crate::Plot;
 use super::kde::grid::{density_grid, SUPPORT_BANDWIDTHS};
 mod layer;
 pub(crate) use layer::LayerPlan;
+mod placement;
 mod population;
+mod projection;
 pub(crate) use population::Plan;
 pub(crate) mod result;
 pub use result::DensityResult;
@@ -38,6 +40,8 @@ struct DensityCurve {
     line_alpha: Option<ResolvedAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
     capture: Option<DensityCapture>,
+    // Empty for independent curves; None denotes an undefined group share.
+    bands: Vec<Option<(f64, f64)>>,
 }
 
 impl DensityCurve {
@@ -299,15 +303,10 @@ impl PreparedDensity {
     pub(crate) fn new(
         chart: &crate::builder::PlotDescription,
         data: PlotData<'_, '_>,
-        parent: &crate::orchestrator::registration::ParentOrders,
+        parent: Option<&[crate::data::CollectivePair]>,
         shared: Option<&Plan>,
     ) -> Result<Self, Error> {
-        Self::new_selected(
-            chart,
-            data,
-            Curves::All(parent.collectives.as_deref().map(Vec::as_slice)),
-            shared,
-        )
+        Self::new_selected(chart, data, Curves::All(parent), shared)
     }
 
     fn new_selected(
@@ -322,8 +321,14 @@ impl PreparedDensity {
             .ok_or_else(|| Error::Data("density: value column not set".into()))?;
         let measure = super::distribution_units::Measure::new(chart, 0)?;
         let decreasing = measure.as_ref().is_some_and(|m| m.position.is_decreasing());
+        let placement = chart
+            .density_placement()?
+            .filter(|_| matches!(curves, Curves::All(_)));
         let mut prepared =
             prepare_density_for_chart(chart, data, column, curves, decreasing, shared)?;
+        if placement.is_some() {
+            prepared.check_grids(chart)?;
+        }
         prepared.measure = measure;
         if let Some(units) = prepared.measure.as_deref() {
             prepared.x_range = units.position.convert_interval(prepared.x_range)?;
@@ -358,6 +363,7 @@ impl PreparedDensity {
             }
             let unit = chart.payload.axes[side]
                 .effective_unit()
+                .filter(|_| !chart.payload.position.fills())
                 .unwrap_or(&probability);
             let converter = probability.converter_to(unit)?;
             for curve in &mut prepared.curves {
@@ -370,7 +376,9 @@ impl PreparedDensity {
             }
             prepared.probability_unit = Some(unit.clone());
         }
-        if prepared.measure.is_some() || prepared.probability_unit.is_some() {
+        if let Some(mode) = placement {
+            prepared.stack_curves(chart, mode)?;
+        } else if prepared.measure.is_some() || prepared.probability_unit.is_some() {
             prepared.maximum = maximum_ordinate(&prepared.curves);
         }
         let alpha = chart.prepare_collective_alpha(
@@ -418,7 +426,7 @@ pub(crate) struct DensityPayload {
 
 #[derive(Debug)]
 pub(crate) struct DensityCurvePayload {
-    pub(crate) fill: Vec<Point2D>,
+    fills: Vec<Vec<Point2D>>,
     segments: Vec<Vec<Point2D>>,
     pub(crate) fill_style: FillStyle,
     line_style: LineStyle,
@@ -431,12 +439,12 @@ impl DensityPayload {
         use crate::elements::ElementRole;
         with_clip(backend, self.clip, |backend| {
             for curve in &self.curves {
-                if curve.fill.len() >= 3 {
+                for fill in &curve.fills {
                     with_mark_tag(
                         backend,
                         &PrimaryMarkTag::role(ElementRole::DensityFill)
                             .with_group(curve.group_key.clone()),
-                        |b| b.draw_polygon(&curve.fill, &curve.fill_style),
+                        |b| b.draw_polygon(fill, &curve.fill_style),
                     )?;
                 }
                 with_mark_tag(
@@ -482,8 +490,8 @@ pub(crate) fn measure_marks(
     };
     let mut area = crate::render::geometry::GeometrySnapshot::new();
     for curve in &payload.curves {
-        if curve.fill.len() >= 3 {
-            area.polygon(&curve.fill, &curve.fill_style, None)?;
+        for fill in &curve.fills {
+            area.polygon(fill, &curve.fill_style, None)?;
         }
         for segment in &curve.segments {
             area.line(segment, &curve.line_style, None)?;
@@ -540,33 +548,16 @@ pub(crate) fn project(
         data.source_resources(),
     )?;
 
-    let [value, density] = prepared
-        .order
-        .pair([layout.projection.x_range(), layout.projection.y_range()]);
     for &(_, index) in &order {
         let curve = &prepared.curves[index];
-        let visible = visible_curve(curve, value)?;
-        if visible.len() < 2 {
-            continue;
-        }
         let color = PreparedDensity::curve_color(curve, &colors, &accent)?;
-        let mut fill = Vec::new();
-        crate::data::source::reserve_source(&mut fill, visible.len() + 2)?;
-        fill.push((visible[0].0, 0.0));
-        fill.extend(visible.iter().copied());
-        fill.push((visible[visible.len() - 1].0, 0.0));
-        let fill = clip_polygon_y(fill, density)?;
         let group_key = crate::data::group_key::CollectiveKeys::new(
             context.registered.source,
             &curve.identity,
         )?
         .key();
         let mut projected = DensityCurvePayload {
-            fill: if fill.len() >= 3 {
-                project_points(&fill, layout, prepared.order, true)?
-            } else {
-                Vec::new()
-            },
+            fills: Vec::new(),
             segments: Vec::new(),
             fill_style: fill_style(
                 curve.fill_alpha,
@@ -587,13 +578,9 @@ pub(crate) fn project(
             ),
             group_key,
         };
-        crate::data::source::reserve_source(&mut projected.segments, visible.len() - 1)?;
-        for pair in visible.windows(2) {
-            if let Some(segment) = clip_line_y(pair[0], pair[1], density) {
-                projected
-                    .segments
-                    .push(project_points(&segment, layout, prepared.order, false)?);
-            }
+        projected.project(curve, layout, prepared.order)?;
+        if projected.fills.is_empty() && projected.segments.is_empty() {
+            continue;
         }
         payload.curves.push(projected);
     }
@@ -601,7 +588,9 @@ pub(crate) fn project(
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     let clip = Some(crate::render::backend::validate_clip_region(payload.clip)?.panel());
     for curve in &payload.curves {
-        geometry.polygon(&curve.fill, &curve.fill_style, clip)?;
+        for fill in &curve.fills {
+            geometry.polygon(fill, &curve.fill_style, clip)?;
+        }
         for segment in &curve.segments {
             geometry.line(segment, &curve.line_style, clip)?;
         }
@@ -807,6 +796,7 @@ impl DensitySample {
             cumulative: nodes.cumulative,
             line_alpha: None,
             fill_alpha: None,
+            bands: Vec::new(),
             capture: slots.map(|slots| DensityCapture {
                 denominator: nodes.denominator,
                 bandwidth: nodes.bandwidth,
@@ -972,117 +962,6 @@ fn prepare_density_ordered(
     })
 }
 
-fn visible_curve(curve: &DensityCurve, x_range: (f64, f64)) -> Result<Vec<(f64, f64)>, Error> {
-    let first = curve.grid[0];
-    let last = curve.grid[curve.grid.len() - 1];
-    if x_range.1 < first || x_range.0 > last {
-        return Ok(Vec::new());
-    }
-    let low = x_range.0.max(first);
-    let high = x_range.1.min(last);
-    let mut visible = Vec::new();
-    crate::data::source::reserve_source(&mut visible, curve.grid.len() + 2)?;
-
-    visible.push((low, density_at(curve, low)));
-    visible.extend(
-        curve
-            .grid
-            .iter()
-            .copied()
-            .zip(curve.ordinates().iter().copied())
-            .filter(|(x, _)| *x > low && *x < high),
-    );
-    if high > low {
-        visible.push((high, density_at(curve, high)));
-    }
-    Ok(visible)
-}
-
-fn density_at(curve: &DensityCurve, x: f64) -> f64 {
-    match curve
-        .grid
-        .binary_search_by(|coordinate| coordinate.total_cmp(&x))
-    {
-        Ok(index) => curve.ordinates()[index],
-        Err(index) => {
-            let left = index.saturating_sub(1);
-            let right = index.min(curve.grid.len() - 1);
-            let fraction = scaled_fraction(x, curve.grid[left], curve.grid[right]);
-            scaled_lerp(curve.ordinates()[left], curve.ordinates()[right], fraction)
-        }
-    }
-}
-
-fn clip_line_y(
-    first: (f64, f64),
-    second: (f64, f64),
-    y_range: (f64, f64),
-) -> Option<[(f64, f64); 2]> {
-    if (first.1 < y_range.0 && second.1 < y_range.0)
-        || (first.1 > y_range.1 && second.1 > y_range.1)
-    {
-        return None;
-    }
-    let mut clipped = [first, second];
-    if clipped[0].1 < y_range.0 || clipped[0].1 > y_range.1 {
-        let boundary = clipped[0].1.clamp(y_range.0, y_range.1);
-        let fraction = scaled_fraction(boundary, first.1, second.1);
-        clipped[0] = (scaled_lerp(first.0, second.0, fraction), boundary);
-    }
-    if clipped[1].1 < y_range.0 || clipped[1].1 > y_range.1 {
-        let boundary = clipped[1].1.clamp(y_range.0, y_range.1);
-        let fraction = scaled_fraction(boundary, first.1, second.1);
-        clipped[1] = (scaled_lerp(first.0, second.0, fraction), boundary);
-    }
-    Some(clipped)
-}
-
-fn clip_polygon_y(
-    mut polygon: Vec<(f64, f64)>,
-    y_range: (f64, f64),
-) -> Result<Vec<(f64, f64)>, Error> {
-    polygon = clip_polygon_boundary(polygon, y_range.0, true)?;
-    clip_polygon_boundary(polygon, y_range.1, false)
-}
-
-fn clip_polygon_boundary(
-    polygon: Vec<(f64, f64)>,
-    boundary: f64,
-    keep_above: bool,
-) -> Result<Vec<(f64, f64)>, Error> {
-    let Some(mut previous) = polygon.last().copied() else {
-        return Ok(polygon);
-    };
-    let mut output = Vec::new();
-    let count = polygon
-        .len()
-        .checked_mul(2)
-        .ok_or_else(|| Error::Render("density clip storage overflow".into()))?;
-    crate::data::source::reserve_source(&mut output, count)?;
-
-    for current in polygon {
-        let previous_inside = if keep_above {
-            previous.1 >= boundary
-        } else {
-            previous.1 <= boundary
-        };
-        let current_inside = if keep_above {
-            current.1 >= boundary
-        } else {
-            current.1 <= boundary
-        };
-        if previous_inside != current_inside {
-            let fraction = scaled_fraction(boundary, previous.1, current.1);
-            output.push((scaled_lerp(previous.0, current.0, fraction), boundary));
-        }
-        if current_inside {
-            output.push(current);
-        }
-        previous = current;
-    }
-    Ok(output)
-}
-
 fn project_points(
     points: &[(f64, f64)],
     layout: &Layout,
@@ -1132,26 +1011,6 @@ fn project_points(
         }
     }
     Ok(points)
-}
-
-fn scaled_fraction(value: f64, first: f64, second: f64) -> f64 {
-    let scale = value
-        .abs()
-        .max(first.abs())
-        .max(second.abs())
-        .max(f64::MIN_POSITIVE);
-    (value / scale - first / scale) / (second / scale - first / scale)
-}
-
-fn scaled_lerp(first: f64, second: f64, fraction: f64) -> f64 {
-    if fraction <= 0. {
-        return first;
-    }
-    if fraction >= 1. {
-        return second;
-    }
-    let scale = first.abs().max(second.abs()).max(f64::MIN_POSITIVE);
-    ((first / scale) * (1.0 - fraction) + (second / scale) * fraction) * scale
 }
 
 #[cfg(test)]

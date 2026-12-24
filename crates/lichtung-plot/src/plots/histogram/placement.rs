@@ -10,9 +10,11 @@ use crate::{
         CollectivePair, PlotData,
     },
     numeric::binary::lerp,
-    plots::{position::stack::Column, Position, PositionKind, PositionOffset},
+    plots::{
+        position::stack::{share_target, Column},
+        Position, PositionKind, PositionOffset,
+    },
     stats::{Partition, PopulationKeys},
-    units::{Converter, Unit},
     Error, Result,
 };
 
@@ -241,25 +243,6 @@ impl Placement<'_> {
         }
         Ok(lanes)
     }
-}
-
-fn share_target(target: Option<&Unit>) -> Result<Option<Converter>> {
-    let unit = Unit::parse("1")?;
-    target
-        .filter(|u| !u.same_representation(&unit))
-        .map(|u| {
-            let converter = unit.converter_to(u)?;
-            if !converter.is_affine()
-                || converter.convert(0.)? != 0.
-                || converter.convert(1.)? <= 0.
-            {
-                return Err(Error::Data(
-                    "histogram fill requires a positive ratio unit".into(),
-                ));
-            }
-            Ok(converter)
-        })
-        .transpose()
 }
 
 fn subslot(

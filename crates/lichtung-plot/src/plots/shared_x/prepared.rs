@@ -569,7 +569,16 @@ pub(crate) fn prepare_plot_registration(
             Ok(PreparedFamily::Histogram(marks))
         }
         PlotKind::Density => Ok(PreparedFamily::Density(
-            crate::plots::density::PreparedDensity::new(source, data, &panel.parent_orders, None)?,
+            crate::plots::density::PreparedDensity::new(
+                source,
+                data,
+                panel
+                    .parent_orders
+                    .collectives
+                    .as_deref()
+                    .map(Vec::as_slice),
+                None,
+            )?,
         )),
         PlotKind::Ecdf => Ok(PreparedFamily::Ecdf(crate::plots::ecdf::PreparedEcdf::new(
             source,
@@ -937,8 +946,8 @@ pub(crate) fn prepare_registered(
         let histogram = crate::plots::histogram::Plan::train(source)?;
         let ecdf = crate::plots::ecdf::Plan::train(source)?;
         // Parent guide order is resolved after scientific ranges. A positioned
-        // histogram already needs the declaration's order for its bin extents.
-        let histogram_order = (source.kind() == PlotKind::Histogram
+        // distribution already needs the declaration's order for its extents.
+        let distribution_order = (matches!(source.kind(), PlotKind::Histogram | PlotKind::Density)
             && source
                 .payload
                 .position
@@ -947,7 +956,7 @@ pub(crate) fn prepare_registered(
                 .any(|s| s.kind() != crate::plots::PositionKind::Identity)
             && (source.group_col().is_some() || source.hue_col().is_some()))
         .then(|| {
-            crate::data::observed_source_collectives(source, "histogram position")
+            crate::data::observed_source_collectives(source, "distribution position")
                 .map(|groups| groups.identities)
         })
         .transpose()?;
@@ -1141,7 +1150,7 @@ pub(crate) fn prepare_registered(
                         data,
                         &panel.appearance,
                         histogram.as_ref(),
-                        histogram_order.as_deref(),
+                        distribution_order.as_deref(),
                     )?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
                     PreparedFamily::Histogram(marks)
@@ -1150,7 +1159,13 @@ pub(crate) fn prepare_registered(
                     PreparedFamily::Density(crate::plots::density::PreparedDensity::new(
                         source,
                         data,
-                        &panel.parent_orders,
+                        distribution_order.as_deref().or_else(|| {
+                            panel
+                                .parent_orders
+                                .collectives
+                                .as_deref()
+                                .map(Vec::as_slice)
+                        }),
                         density.as_ref(),
                     )?)
                 }

@@ -335,6 +335,26 @@ grid=[-1., 0., 1.], cumulative=True)` the density is `[.25, .5, .25]`
 and the cumulative probabilities are `[.125, .5, .875]`. Use `.get_grid()`
 to inspect the original points or `.grid(None)` to restore automatic placement.
 
+To compare group shares along the measurement axis, evaluate the groups
+at matching coordinates. Here both groups have the same distribution and
+their masses are in a 1:3 ratio. Group A occupies the lower quarter of
+the band. With the default group denominators, each would occupy half.
+
+```python
+import lichtung_plot as lp
+
+profiles = lp.density(
+    value=[0., 0.], hue=["A", "B"], weights=[1., 3.],
+    bandwidth=1., grid_scope="panel",
+    normalization="within_panel", position="fill",
+)
+output = profiles.render()
+```
+
+Use `.position("stack")` for the sum of the heights, or
+`.position(None)` for overlapping curves. A filled profile breaks where
+the sum is zero. `.stat_result(group="A")` keeps A's own density values.
+
 For a density faceted by site and time with experimental arm mapped to hue,
 `.grid_scope(by=["site"])` shares evaluation points between arms and times
 at each site. `.normalization(by=["site", "arm"])` then divides each

@@ -334,6 +334,13 @@ ten observations contributes one fifth of the total probability. Sharing
 coordinates alone leaves the integral of each full curve at one. Use
 `DistributionScope::by(["site"])?` to share nodes only within each site.
 
+On matching grids, `.position(Position::stack())` adds the evaluated
+heights at each coordinate. `.position(Position::fill())` divides by their
+sum, leaving a gap wherever the sum is zero. For example, densities of 1
+and 3 occupy the lower quarter and upper three quarters of the axis.
+Choose `.grid_scope(DistributionScope::Panel)` to share coordinates in
+each panel. Both positions keep the original fields and denominators.
+
 For box plots, violins and rainclouds, set the value axis with `y_unit` and
 `y_target_unit`. A decreasing conversion exchanges the lower and upper
 quartiles. Violin and sample raincloud profiles expose units on `coordinate`,

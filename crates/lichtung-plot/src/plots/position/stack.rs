@@ -2,7 +2,7 @@
 //! obtained from the exact prefix, without summing already rounded shares.
 use crate::{
     numeric::binary::{signed_ratio, units},
-    units::Converter,
+    units::{Converter, Unit},
     Error, Result,
 };
 use num_bigint::{BigInt, BigUint};
@@ -40,6 +40,22 @@ impl<'a> Column<'a> {
     }
 
     pub(crate) fn push(&mut self, height: f64) -> Result<(f64, f64)> {
+        let (start, end) = self.push_continuous(height)?;
+        if height > 0. && end <= start {
+            return Err(Error::Data(
+                "positive stack contribution collapses to zero thickness".into(),
+            ));
+        }
+        Ok((start, end))
+    }
+
+    pub(crate) fn undefined(&self) -> bool {
+        self.denominator.bits() == 0
+    }
+
+    // A continuous profile can taper below one ulp of its local baseline.
+    // Preserve the exact prefix for subsequent curves, even at that node.
+    pub(crate) fn push_continuous(&mut self, height: f64) -> Result<(f64, f64)> {
         crate::operation::check()?;
         let start = self.end;
         if height == 0. {
@@ -66,11 +82,23 @@ impl<'a> Column<'a> {
                 },
             )?
         };
-        if self.end <= start {
-            return Err(Error::Data(
-                "positive stack contribution collapses to zero thickness".into(),
-            ));
-        }
         Ok((start, self.end))
     }
+}
+
+pub(crate) fn share_target(target: Option<&Unit>) -> Result<Option<Converter>> {
+    let unit = Unit::parse("1")?;
+    target
+        .filter(|u| !u.same_representation(&unit))
+        .map(|u| {
+            let converter = unit.converter_to(u)?;
+            if !converter.is_affine()
+                || converter.convert(0.)? != 0.
+                || converter.convert(1.)? <= 0.
+            {
+                return Err(Error::Data("fill requires a positive ratio unit".into()));
+            }
+            Ok(converter)
+        })
+        .transpose()
 }

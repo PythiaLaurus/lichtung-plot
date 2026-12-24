@@ -3330,7 +3330,24 @@ class _DistributionSamples(_Handle):
         return self._owner.get_distribution_weights()
 
 
-_BinPosition: TypeAlias = Position | Literal["identity", "dodge", "stack", "fill"]
+_DensityPosition: TypeAlias = Position | Literal["identity", "stack", "fill"]
+_BinPosition: TypeAlias = _DensityPosition | Literal["dodge"]
+
+
+def _distribution_position(position: _BinPosition | None, *, bins: bool = False) -> Position | None:
+    if isinstance(position, str):
+        if position == "identity":
+            return Position.identity()
+        if position == "stack":
+            return Position.stack()
+        if position == "fill":
+            return Position.fill()
+        if bins:
+            if position == "dodge":
+                return Position.dodge()
+            raise ValueError("histogram position must be identity, dodge, stack or fill")
+        raise ValueError("density position must be identity, stack or fill")
+    return position
 
 
 class Histogram(
@@ -3342,18 +3359,7 @@ class Histogram(
 
     def position(self, position: _BinPosition | None) -> Histogram:
         """Arrange completed bin heights. None restores overlapping bars."""
-        if isinstance(position, str):
-            if position == "identity":
-                position = Position.identity()
-            elif position == "stack":
-                position = Position.stack()
-            elif position == "fill":
-                position = Position.fill()
-            elif position == "dodge":
-                position = Position.dodge()
-            else:
-                raise ValueError("histogram position must be identity, dodge, stack or fill")
-        self._owner.position(position)
+        self._owner.position(_distribution_position(position, bins=True))
         return self
 
     def get_position(self) -> Position | None:
@@ -3512,6 +3518,15 @@ class Density(
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def position(self, position: _DensityPosition | None) -> Density:
+        """Arrange evaluated curves at matching nodes. None restores overlap."""
+        self._owner.position(_distribution_position(position))
+        return self
+
+    def get_position(self) -> Position | None:
+        """Return the declared curve placement."""
+        return self._owner.get_position()
 
     def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> DensityResult:
         """Prepare the actual scientific result without rendering."""
@@ -4747,6 +4762,7 @@ def density(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     grid: _DirectNumericColumn | _native.EvaluationGrid | None = None,
     grid_scope: Literal["group", "panel", "plot"] = "group",
+    position: _DensityPosition | None = None,
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian",
@@ -4774,6 +4790,7 @@ def density(
     plot.boundary(boundary)
     plot.support_norm(support_norm)
     plot.cumulative(cumulative)
+    plot.position(position)
     return plot
 
 
