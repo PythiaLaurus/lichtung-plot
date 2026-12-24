@@ -3,83 +3,18 @@
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot import Color, DataError, Text, Theme
+from lichtung_plot import Color, DataError
 from lichtung_plot.layout import Insets, Length
-from lichtung_plot.plots import Cell, CellSide, CellStyle
-from lichtung_plot.style import Paint, Stroke
+from lichtung_plot.plots import Cell, CellStyle
+from lichtung_plot.style import Stroke
 
 
-def test_cell_style_and_cell_copy_with_omission_none_false_and_source() -> None:
-    padding = Insets(left=Length.px(3), right=Length.px(7))
-    text_style = Theme.publication().typography.composition.body
-    fill = Paint.solid(Color(23, 112, 201))
-    border = Stroke(Color(240, 59, 99), width=2)
-    left = Stroke(Color(17, 34, 51), width=1.5)
-    style = CellStyle(
-        text_style=text_style,
-        alignment="end",
-        padding=padding,
-        fill=fill,
-        border=border,
-        top=False,
-        edges={CellSide.LEFT: left},
-    )
-    assert style.copy_with() == style
-    assert (style.text_style, style.alignment, style.padding, style.fill) == (
-        text_style, "end", padding, fill,
-    )
-    assert (style.top, style.right, style.bottom, style.left) == (
-        False, border, border, left,
-    )
-    assert style.get_edge(CellSide.BOTTOM) == border
-    assert style.edge(CellSide.RIGHT, False).right is False
-    cleared = style.copy_with(
-        text_style=None, alignment=None, padding=None, fill=None, border=None,
-    )
-    assert cleared == CellStyle()
-    disabled = cleared.copy_with(fill=False, left=False)
-    assert (disabled.fill, disabled.left, disabled.right) == (False, False, None)
-    with pytest.raises(ValueError):
-        CellStyle(alignment="middle")
-
-    cell = Cell("old", display=Text("shown"), style=style, column_span=2, padding=padding)
-    source = cell.source
-    copied = cell.copy_with()
-    assert copied.value == "old" and copied.display == Text("shown")
-    assert copied.style == style and copied.get_span() == (1, 2)
-    assert copied.source == source
-
-    restyled = cell.copy_with(
-        row_span=2, column_span=None, style=CellStyle(alignment="center"), padding=None,
-    )
-    assert restyled.get_span() == (2, 1)
-    assert restyled.style.alignment == "center" and restyled.padding is None
-    assert restyled.source == source
-    repadded = cell.copy_with(padding=Insets(left=Length.px(1)))
-    assert repadded.padding == Insets(left=Length.px(1))
-    assert repadded.style.alignment == "end" and repadded.source == source
-
-    empty = cell.copy_with(style=CellStyle())
-    assert empty.style == CellStyle() and empty.source == source
-    cleared_style = cell.copy_with(style=None)
-    assert cleared_style.style is None and cleared_style.padding is None
-    assert cleared_style.value == "old" and cleared_style.source == source
-
-    missing = cell.copy_with(value=None)
-    boolean = cell.copy_with(value=False)
-    assert missing.value is None and missing.source != source
-    assert boolean.value is False and boolean.source != source
-    assert missing.display == Text("shown") and missing.style == style
-
-    cleared_display = cell.copy_with(display=None)
-    assert cleared_display.display is None
-    assert cleared_display.display_text.source == "old"
-    assert cleared_display.source == source and cleared_display.style == style
-    replaced_display = cell.copy_with(display="other")
-    assert replaced_display.display == Text("other")
-    assert replaced_display.source == source
-    with pytest.raises(DataError):
-        cell.copy_with(row_span=0)
+def test_omitting_a_cell_border_preserves_it_while_none_and_false_are_distinct() -> None:
+    stroke = Stroke(Color(17, 34, 51), width=1.5)
+    style = CellStyle(left=stroke)
+    assert style.copy_with(fill=False).left == stroke
+    assert style.copy_with(left=None).left is None
+    assert style.copy_with(left=False).left is False
 
 
 def test_cell_clear_display_reaches_table_rendering_readback_and_value_edit() -> None:

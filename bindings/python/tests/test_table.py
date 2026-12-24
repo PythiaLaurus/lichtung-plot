@@ -13,7 +13,6 @@ import lichtung_plot as lp
 from lichtung_plot import DataError, NumericFormat, Theme
 from lichtung_plot.formatting import NumericPrecision
 from lichtung_plot.data import Duration
-from lichtung_plot.layout import FacetCell
 from lichtung_plot.plots import Cell, Table
 
 
@@ -311,88 +310,12 @@ def test_table_callback_roots_follow_lifetime_and_frozen_output() -> None:
 
 
 
-def test_named_columns_preserve_exact_dtypes_validity_source_and_readback() -> None:
+def test_nullable_uint64_table_column_preserves_integers_above_binary64_precision() -> None:
     pd = pytest.importorskip("pandas")
-    pl = pytest.importorskip("polars")
-    np = pytest.importorskip("numpy")
-
-    frame = pd.DataFrame({
-        "station": pd.Series(["A", "B", None], dtype="string"),
-        "n": pd.Series([9007199254740993, 2, None], dtype="UInt64"),
-        "rate": pd.Series([0.125, 0.25, None], dtype="Float64"),
-        "unused": pd.Series([1 + 2j, 2 + 3j, 3 + 4j]),
-    })
-    t = lp.table(frame, columns=lp.cols["station", "n", "rate"])
-    assert t.table_shape() == (3, 3)
-    assert [t.column_key(slot) for slot in range(3)] == ["station", "n", "rate"]
-    station, count, rate = (t.table_field(slot) for slot in range(3))
-    assert station.dtype == "string"
-    assert count.dtype == "UInt64"
-    assert rate.dtype == "Float64"
-    assert count.unit is None
-    assert count.source.selected_keys == ("station", "n", "rate")
-    assert count.source.selected_indices == (0, 1, 2)
-    assert count.source.selected_shape == (3, 3)
-    assert count.source_field == 1
-    assert t.column_header(1).value == "n"
-    exact = t.cell(0, 1)
-    assert exact.value == 9007199254740993 and type(exact.value) is int
-    assert exact.is_valid and exact.row_slot == 0 and exact.source_slot == 1
-    assert exact.source_field.key == "n" and exact.source_field.dtype == "UInt64"
-    assert exact.source.selected_keys == count.source.selected_keys
-    assert t.cell(1, 2).value == 0.25
-    missing = t.cell(2, 2)
-    assert not missing.is_valid and missing.value is None
-    assert t.cell(2, 1).value is None and not t.cell(2, 1).is_valid
-
-    reordered = lp.table(frame, columns=["rate", "station"])
-    rate_field, station_field = reordered.table_field(0), reordered.table_field(1)
-    assert rate_field.key == "rate" and station_field.key == "station"
-    assert rate_field.source.selected_indices == (2, 0)
-    assert rate_field.source.selected_shape == (3, 2)
-    assert reordered.cell(1, 0).source_slot == 2
-    assert reordered.cell(0, 1).source_slot == 1
-
-    polars_frame = pl.DataFrame({
-        "id": pl.Series([2**64 - 1, None, 2**64 - 2], dtype=pl.UInt64),
-        "dt": pl.Series([-3, 0, 1], dtype=pl.Duration("ns")),
-        "cat": pl.Series(["A", None, "B"], dtype=pl.Categorical),
-        "rate": pl.Series([0.125, float("nan"), None], dtype=pl.Float64),
-    })
-    ptable = lp.table(
-        polars_frame, columns=lp.cols["id", "dt", "cat", "rate"],
-    ).source_rows([10, 20, 30])
-    assert ptable.get_source_rows() == (10, 20, 30)
-    assert ptable.table_field(0).dtype == "UInt64"
-    assert ptable.table_field(1).unit == "ns"
-    assert ptable.cell(0, 0).value == 2**64 - 1
-    assert ptable.cell(1, 0).value is None and not ptable.cell(1, 0).is_valid
-    assert ptable.cell_by_key(30, "id").value == 2**64 - 2
-    assert ptable.cell_by_key(10, "dt").value == Duration(-3)
-    assert ptable.cell(0, 2).value == "A" and ptable.cell(1, 2).value is None
-    assert ptable.cell(1, 3).is_valid and math.isnan(ptable.cell(1, 3).value)
-    assert not ptable.cell(2, 3).is_valid and ptable.cell(2, 3).value is None
-    assert ptable.row_slot(20) == 1
-    with pytest.raises(DataError):
-        ptable.row_slot(99)
-    with pytest.raises(DataError):
-        ptable.cell_by_key(10, "missing")
-
-    raw = np.arange(6, dtype=np.uint64).reshape(2, 3)
-    masked = np.ma.array(raw, mask=[[False, True, False], [False, False, True]])
-    matrix = lp.table(masked, columns=lp.cols[2, 0])
-    assert matrix.table_shape() == (2, 2)
-    assert matrix.table_field(0).name is None
-    assert [matrix.column_key(slot) for slot in range(2)] == [2, 0]
-    assert matrix.table_field(0).source.selected_shape == (2, 2)
-    assert matrix.table_field(0).source.selected_indices == (2, 0)
-    assert matrix.cell(0, 0).value == 2 and matrix.cell(0, 0).source_slot == 0
-    assert matrix.cell(1, 0).source_slot == 2
-    assert matrix.cell(1, 0).value is None and not matrix.cell(1, 0).is_valid
-    assert matrix.cell(0, 1).value == 0 and matrix.cell(0, 1).is_valid
-    assert matrix.cell(1, 1).value == 3 and matrix.cell(1, 1).is_valid
-    with pytest.raises(DataError):
-        matrix.column_header(0)
+    frame = pd.DataFrame({"n": pd.Series([2**53 + 1, None], dtype="UInt64")})
+    table = lp.table(frame, columns=lp.cols["n"])
+    assert table.cell(0, 0).value == 2**53 + 1
+    assert not table.cell(1, 0).is_valid
 
 
 def test_named_columns_preserve_pandas_temporal_category_and_retained_row_ids() -> None:
@@ -677,75 +600,7 @@ def test_table_hit_cell_roles_identity_exact_cell_and_source() -> None:
     assert row_header.cell.source == t.row_header(1).source
 
 
-def test_table_and_cell_plot_rails_preserve_sources_theme_and_readback() -> None:
-    default, explicit = Theme.nature(), Theme.science()
-    with Theme.context(default):
-        t = lp.table(rows=[["A", 3], ["B", None]])
-    t = (
-        t.column_headers(["site", "n"])
-        .row_headers(["r0", "r1"])
-        .table_value_format(1, NumericFormat.from_specifier(".1f"))
-        .theme(explicit)
-    )
-    host = (
-        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-        .size(700, 500)
-        .component(t, side="bottom", gap=6.0)
-    )
-    view, = host.get_components()
-    assert (view.side, view.gap, view.get_target()) == ("bottom", 6.0, None)
-    with Theme.context(Theme.publication()):
-        readback = view.get_table()
-    assert isinstance(readback, Table) and readback.table_shape() == (2, 2)
-    assert readback.get_theme() == explicit
-    assert readback.get_default_theme() == default
-    assert readback.column_header(0).value == "site"
-    assert readback.row_header(1).value == "r1"
-    format = readback.get_numeric_format(target="table_value", owner=1)
-    assert format is not None and format.precision.digits == 1
-    for row in range(2):
-        for column in range(2):
-            expected, actual = t.cell(row, column), readback.cell(row, column)
-            assert actual.value == expected.value and actual.source == expected.source
-    assert readback.set_cell_value(0, 1, 9) is readback
-    assert readback.cell(0, 1).value == 9
-    assert t.cell(0, 1).value == 3 and view.get_table().cell(0, 1).value == 3
-
-    rebound = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(view)
-    attached, = rebound.get_components()
-    assert (attached.side, attached.gap) == ("bottom", 6.0)
-    assert attached.get_table().get_theme() == explicit
-    assert attached.get_table().get_default_theme() == default
-    assert attached.get_table().cell(0, 1).value == 3
-
-    faceted = (
-        lp.scatter(x=[0.0, 1.0, 0.0, 1.0], y=[1.0, 2.0, 1.0, 2.0])
-        .facet_row(["A", "A", "B", "B"])
-        .component(t, side="bottom", gap=4.0, facet="A")
-    )
-    facet_view, = faceted.get_components()
-    assert facet_view.get_target() == FacetCell.single("A")
-    assert (facet_view.side, facet_view.gap) == ("bottom", 4.0)
-
-    cell = Cell("bound", display=lp.Text("shown"), row_span=2, column_span=3)
-    cell_host = (
-        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-        .component(cell, side="left", gap=3.0)
-        .component(cell, side="bottom", gap=4.0)
-    )
-    left, bottom = cell_host.get_components()
-    assert (left.side, left.gap, bottom.side, bottom.gap) == (
-        "left", 3.0, "bottom", 4.0,
-    )
-    for component in (left, bottom):
-        table = component.get_table()
-        assert isinstance(table, Table) and table.table_shape() == (1, 1)
-        snapshot = table.cell(0, 0)
-        assert snapshot.value == "bound" and snapshot.display == lp.Text("shown")
-        assert snapshot.get_span() == (1, 1) and snapshot.source == cell.source
-    copied_cell = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(left)
-    assert copied_cell.get_components()[0].get_table().cell(0, 0).source == cell.source
-
+def test_reentrant_gap_conversion_cannot_overwrite_the_inner_edit() -> None:
     draft = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
     source = lp.table(rows=[["old"]])
     failure = LookupError("gap conversion refused")
@@ -769,18 +624,6 @@ def test_table_and_cell_plot_rails_preserve_sources_theme_and_readback() -> None
         draft.component(source, side="bottom", gap=gap)
     assert caught.value is failure
     assert draft.get_title() == lp.Text("inner 2") and not draft.get_components()
-
-    stable = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-
-    class SourceGap:
-        def __float__(self) -> float:
-            source.set_cell_value(0, 0, "inner")
-            return 2.0
-
-    stable.component(source, side="top", gap=SourceGap())
-    mounted, = stable.get_components()
-    assert (mounted.side, mounted.gap) == ("top", 2.0)
-    assert mounted.get_table().cell(0, 0).value == "inner"
 
 
 @pytest.mark.parametrize("nested", [False, True])

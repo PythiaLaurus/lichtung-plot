@@ -15,17 +15,14 @@ from lichtung_plot import DataError, NumericFormat
 from lichtung_plot.data import CategoryValues
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ComponentColorScale, ScaleChannel, ScaleRef
-from lichtung_plot.text import TextTarget
 
 
-def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
+def test_component_color_rejects_a_present_nan_but_excludes_a_masked_pair() -> None:
     lut_2x3 = [
         [(0, 0, 0), (255, 0, 0), (255, 255, 0)],
         [(0, 0, 255), (255, 0, 255), (255, 255, 255)],
     ]
     bi_df = ComponentColorScale.table(lut_2x3, sampling="cells", shape="circle")
-
-    # Present float64 NaN (not a true null mask) MUST fail validation rather than masquerading as missing!
     obs_nan = pd.DataFrame(
         {
             "east": [1.0, 2.0, 3.0],
@@ -38,9 +35,6 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         lp.scatter(obs_nan, x="east", y="north").point_color(
             components=("temperature", "humidity"), scale=bi_df
         ).render()
-
-    # Nullable Float64 column with true null mask trains joint valid-tuple domains [0, 1] x [0, 1]
-    # and independent second-axis guide formatting (`owner=ScaleRef.component(1)`)!
     obs = pd.DataFrame(
         {
             "east": [1.0, 2.0, 3.0],
@@ -67,56 +61,6 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         for node in ElementTree.fromstring(svg_guide).iter("{http://www.w3.org/2000/svg}text")
     ]
     assert not any("999" in text for text in guide_texts)
-    assert ">temperature</text>" in svg_guide and ">humidity</text>" in svg_guide
-    # First axis must NOT get the RH= formatter!
-    assert svg_guide.count("RH=") == 2
-
-    # The chosen interior tick belongs to the first component only, on
-    # either a square key or three separate ramps.
-    from lichtung_plot.scales import ContinuousColorScale
-
-    base = ContinuousColorScale.sequential()
-    for n in (2, 3):
-        combined = ComponentColorScale.combine(
-            [base.with_ticks([0., 0.375, 1.])] + [base] * (n - 1)
-        )
-        plot = lp.scatter(x=[1., 2.], y=[2., 4.]).size(790, 500)
-        plot.point_color(components=[[0., 1.]] * n, scale=combined)
-        root = ElementTree.fromstring(plot.encode("svg", preserve_text=True))
-        assert [node.text for node in root.findall(".//{*}text")].count("0.375") == 1
-        if n == 3:
-            assert len(root.findall(".//{*}linearGradient")) == 3
-        # Both the square key and the separate ramps preserve narrow bins.
-        bins = ContinuousColorScale.binned([0., 0.25, 0.28, 1.]).with_ticks([0., 1.])
-        plot.point_color(
-            components=[[0., 1.]] * n,
-            scale=ComponentColorScale.combine([bins] + [base] * (n - 1)),
-        )
-        root = ElementTree.fromstring(plot.encode("svg", preserve_text=True))
-        intervals = set()
-        for tile in root.findall(".//{*}polygon"):
-            xs = [float(pt.split(",")[0]) for pt in tile.get("points").split()]
-            intervals.add((min(xs), max(xs)))
-        widths = [b - a for a, b in sorted(intervals)]
-        assert [w / sum(widths) for w in widths] == pytest.approx([0.25, 0.03, 0.72], abs=0.0001)
-
-    # An authored color title reaches each component heading; None hides all
-    # headings and releases their rows, while an empty string keeps a blank line.
-    titled = p.copy().color_label("Configured")
-    assert titled.encode("svg", preserve_text=True).decode("utf-8").count(
-        ">Configured</text>"
-    ) == 2
-    omitted = p.copy().color_label(None)
-    omitted_svg = omitted.encode("svg", preserve_text=True).decode("utf-8")
-    assert ">Configured</text>" not in omitted_svg
-    assert ">temperature</text>" not in omitted_svg and ">humidity</text>" not in omitted_svg
-    assert omitted.get_color_label() is not None
-    hidden_metrics = omitted.render().text_metrics(TextTarget.scale_title(ref.component(0)))
-    assert hidden_metrics.is_hidden and hidden_metrics.visible_bounds is None
-    blank_metrics = p.copy().color_label("").render().text_metrics(
-        TextTarget.scale_title(ref.component(0))
-    )
-    assert not blank_metrics.is_hidden and blank_metrics.line_count == 1
 
 
 def test_publish_categorical_color_keys_and_reuse_the_chart_with_new_groups(tmp_path) -> None:

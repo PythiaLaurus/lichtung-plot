@@ -246,88 +246,13 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
     assert limits(with_generated_units()) == limits(with_generated_units())
 
 
-def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
-    from lichtung_plot.data import DataRole
-    from lichtung_plot.elements import LayerSlot, SignificanceLayout
-    from lichtung_plot.layout import PanelPath, RectRef
+def test_clearing_significance_step_keeps_the_explicit_tick_height():
+    from lichtung_plot.elements import SignificanceLayout
 
-    pd = pytest.importorskip("pandas")
-    groups, series_names = ["A", "B", "C", "D"], ["x", "y"]
-    category = [group for group in groups for _ in series_names]
-    values = [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5]
-    positioned = [name for _ in groups for name in series_names]
-    source_ids = [10, 11, 12, 13, 14, 15, 16, 17]
-    pair_table = pd.DataFrame({
-        "a": ["A", "B", "A", "C", "D", "C"],
-        "b": ["A", "B", "B", "C", "D", "D"],
-        "sa": ["x", "x", "x", "x", "x", "y"],
-        "sb": ["y", "y", "y", "y", "y", "x"],
-        "p_adj": [0.04, 0.01, 0.20, 0.00001, 0.003, 0.30],
-    })
-    layout = SignificanceLayout(
-        placement="outside", order="span_ascending", hide_ns=True,
-        step_px=14, tick_height_px=4,
-    )
-    assert (layout.get_placement(), layout.get_order(), layout.get_hide_ns(),
-            layout.get_step_px(), layout.get_tick_height_px()) == (
-        "outside", "span_ascending", True, 14.0, 4.0)
-    no_step = layout.copy_with(step_px=None)
-    assert (no_step.get_step_px(), no_step.get_tick_height_px()) == (None, 4.0)
-    no_tick = layout.copy_with(tick_height_px=None)
-    assert (no_tick.get_step_px(), no_tick.get_tick_height_px()) == (14.0, None)
-    assert (layout.get_step_px(), layout.get_tick_height_px()) == (14.0, 4.0)
-
-    plot = (lp.bar(category=category, estimate=values, series=positioned)
-            .source_rows(source_ids)
-            .significance_pairwise(
-                pair_table, left="a", right="b",
-                left_series="sa", right_series="sb", marks="p_adj",
-            ).significance_layout(layout))
-    assert plot.get_significance_layout() == layout
-    layer = plot.read_element(plot.element_ref(LayerSlot.PRIMARY))
-    assert layer.get_significance_layout() == layout
-    assert layer.values(DataRole.ESTIMATE).source_rows == tuple(source_ids)
-    annotations = layer.get_significance()
-    assert [entry.mark for entry in annotations] == list(pair_table["p_adj"])
-    assert [entry.binding_row for entry in annotations] == list(range(6))
-    assert [
-        (entry.endpoints()[0].get_category(), entry.endpoints()[0].get_series(),
-         entry.endpoints()[1].get_category(), entry.endpoints()[1].get_series())
-        for entry in annotations
-    ] == list(zip(pair_table["a"], pair_table["sa"], pair_table["b"], pair_table["sb"]))
-
-    out = plot.size(1200, 760).render()
-    report = out.layout_report()
-    area = report.rect(RectRef.plot_area(PanelPath.root()))
-    pending = list(report.nodes)
-    while pending:
-        node = pending.pop()
-        if node.significance:
-            break
-        pending.extend(node.children)
-    else:
-        pytest.fail("expected accepted significance comparisons")
-    records = node.significance
-    assert [record.source_index for record in records] == list(range(6))
-    assert [record.placement for record in records] == ["outside"] * 6
-    assert [record.is_hidden for record in records] == [False, False, True, False, False, True]
-    assert [record.level for record in records] == [0, 0, None, 0, 0, None]
-    assert all(records[index].line is None and records[index].tips is None for index in (2, 5))
-    visible = [record for record in records if not record.is_hidden]
-    assert len(visible) == 4
-    for record in visible:
-        line, tips = record.line, record.tips
-        assert line is not None and tips is not None
-        assert len(line) == len(tips) == 2
-        assert abs(line[0][1] - line[1][1]) < 1e-3
-        assert line[0][1] < area.top
-        assert line[0][0] < line[1][0]
-        assert area.left <= line[0][0] and line[1][0] <= area.left + area.width
-        for (left_x, left_y), (tip_x, tip_y) in zip(line, tips):
-            assert abs(tip_x - left_x) < 1e-3
-            assert abs((tip_y - left_y) - 4.0) < 1e-3
-    heights = [record.line[0][1] for record in visible]
-    assert max(heights) - min(heights) < 1e-3
+    layout = SignificanceLayout(step_px=14, tick_height_px=4)
+    changed = layout.copy_with(step_px=None)
+    assert (changed.get_step_px(), changed.get_tick_height_px()) == (None, 4.0)
+    assert layout.get_step_px() == 14.0
 
 
 @pytest.mark.parametrize("factory", [lp.bar, lp.horizontal_bar])

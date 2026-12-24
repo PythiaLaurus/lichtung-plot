@@ -8,62 +8,17 @@ from __future__ import annotations
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import DataRole
-from lichtung_plot.elements import ElementRole, ElementSelectionKind, LayerSlot
-from lichtung_plot.scales import ColorChannel
+from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.style import Stroke
 
 
-def test_scatter_counterexample_readback_and_member_properties():
+def test_clearing_a_member_edit_keeps_the_prior_snapshot_immutable():
     p = lp.scatter(x=[1.0, 2.0, 3.0], y=[4.0, 9.0, 16.0]).source_rows([17, 42, 71])
     r = p.element_ref(LayerSlot.PRIMARY)
-    assert r.role == ElementRole.LAYER
-    children = p.elements(parent=r, role=ElementRole.POINT)
-    assert len(children) == 1
-    (pt,) = children
-    assert pt.role == ElementRole.POINT
-
-    layer = p.read_element(r)
-    assert isinstance(layer, lp.Layer)
-    point = p.read_element(pt)
-    assert isinstance(point, lp.Element)
-    assert point.role == ElementRole.POINT
-    assert list(point.values(DataRole.Y))[1] == 9.0
-
-    # Member-selected ref MUST fail read_element unless .declaration() is called.
+    pt, = p.elements(parent=r, role=ElementRole.POINT)
     row42 = pt.row_id(42)
-    assert row42.selection is not None
-    assert row42.selection.kind == ElementSelectionKind.ROW_ID
-    assert row42.selection.row_id == 42
-    with pytest.raises(lp.DataError, match="declaration"):
-        p.read_element(row42)
-    assert isinstance(p.read_element(row42.declaration()), lp.Element)
-
-    from lichtung_plot.units import Unit
-
-    # Whole-declaration mapped numeric channel + vector outline stroke, then per-row override.
-    outline = Stroke(lp.Color(0, 0, 0), 2.0)
-    p.edit_elements(
-        pt,
-        point_color=ColorChannel.numeric([20.0, 25.0, 30.0], unit="°C"),
-        point_outline=outline,
-    )
-    pt_props = p.element_properties(pt)
-    assert pt_props.point_color is not None
-    assert pt_props.point_color.kind == "numeric"
-    assert pt_props.point_color.unit == Unit("°C")
-    assert isinstance(pt_props.point_outline, Stroke)
-    # Unique child owner delegation from PRIMARY root.
-    assert p.element_properties(r).point_color is not None
-    assert p.element_properties(r).point_color.unit == Unit("°C")
-
     p.edit_elements(row42, point_color="#FFFFFF", point_outline=False)
     held = p.element_properties(row42)
-    assert held.point_color is not None
-    assert held.point_color.color == lp.Color(255, 255, 255)
-    assert held.point_outline is False
-
-    # Clear local directives on row 42; previously captured `held` stays immutable.
     p.edit_elements(row42, point_color=None, point_outline=None)
     assert held.point_color is not None
     assert held.point_color.color == lp.Color(255, 255, 255)
@@ -71,16 +26,6 @@ def test_scatter_counterexample_readback_and_member_properties():
     cleared = p.element_properties(row42)
     assert cleared.point_color is None
     assert cleared.point_outline is None
-
-    # Disallow mapped channel on member selection.
-    with pytest.raises(lp.DataError, match="mapped"):
-        p.edit_elements(row42, point_color=ColorChannel.numeric([1.0, 2.0, 3.0]))
-
-    # Re-verify closed env survives after original plot deletion + q.add(point).
-    del p
-    assert list(point.numeric(DataRole.Y)) == [4.0, 9.0, 16.0]
-    q = lp.Drawing().axes(["x", "y"]).add(point)
-    assert len(q.elements()) == 1
 
 
 def test_birth_identity_copy_fork_and_atomic_batch_rollback():

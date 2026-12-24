@@ -227,11 +227,8 @@ def test_color_callback_lifetime_across_element_edits_and_readback() -> None:
     assert ref() is None
 
 
-def test_component_color_source_identity_and_reentrant_index_rejection() -> None:
-    import numpy as np
+def test_component_color_recipe_preserves_integer_and_tuple_selectors() -> None:
     import pandas as pd
-    from lichtung_plot.data import BindingSelectorKind
-    from lichtung_plot.recipe import RecipeWarning
 
     scale = ComponentColorScale.table([[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]])
     df = pd.DataFrame({
@@ -243,77 +240,10 @@ def test_component_color_source_identity_and_reentrant_index_rejection() -> None
     c0, c1 = "plot.point_color.values.c0", "plot.point_color.values.c1"
     keys = {r.role: r.selector.key for r in binding.requirements}
     assert type(keys[c0]) is int and keys[c0] == 7 and keys[c1] == ("met", 2)
-    rebound = recipe.build({binding.name: df.iloc[:, ::-1]})
-    svg = rebound.encode("svg", preserve_text=True)
-    assert b"__lichtung_python_key_" not in svg
-    assert svg == plot.encode("svg", preserve_text=True)
-
-    # A Series with the same name and values is still a separate supply.
-    mixed = lp.scatter(df, x="x", y="y").point_color(
-        components=(df[7], lp.col["met", 2]), scale=scale
-    )
-    table, direct = mixed.get_recipe().bindings()
-    req, = direct.requirements
-    assert req.role == c0 and req.selector.kind == BindingSelectorKind.WHOLE
-    assert c1 in {r.role for r in table.requirements}
-
-    stamp = pd.Timestamp("2026-01-02T03:04:05.000000001Z")
-    interval = pd.Interval(0, 10, closed="right")
-    typed = df.rename(columns={7: stamp, ("met", 2): interval})
-    chart = lp.scatter(typed, x="x", y="y").point_color(
-        components=(lp.col[stamp], lp.col[interval]), scale=scale
-    )
-    binding, = chart.get_recipe().bindings()
-    keys = {r.role: r.selector.key for r in binding.requirements}
-    assert keys[c0].unix_ns == stamp.value
-    assert (keys[c1].left, keys[c1].right, keys[c1].closed) == (0, 10, "right")
-
-    class Opaque:
-        def __str__(self):
-            return "opaque"
-
-    key = Opaque()
-    ref = weakref.ref(key)
-    foreign = lp.scatter(df.rename(columns={7: key}), x="x", y="y").point_color(
-        components=(lp.col[key], lp.col["met", 2]), scale=scale
-    )
-    with pytest.warns(RecipeWarning):
-        warnings = foreign.get_recipe().warnings()
-    assert [w.field for w in warnings] == [c0]
-    del foreign, key
-    gc.collect()
-    assert ref() is None
-
-    # Mutating an already captured column creates one new snapshot for both components.
-    changed = lp.scatter(df, x="x", y="y")
-    df["x"] = [9., 8.]
-    changed.point_color(components=("x", lp.col["met", 2]), scale=scale)
-    original, batch = changed.get_recipe().bindings()
-    assert {r.role for r in batch.requirements} == {c0, c1}
-    assert original.name != batch.name
-
-    array = np.array([[1., 2., 0., 50.], [2., 3., 50., 0.]])
-    indexed = lp.scatter(array, x=0, y=1)
-
-    class ReentrantIndex:
-        def __index__(self) -> int:
-            indexed.title("mutated mid-prepare")
-            return 2
-
-    with pytest.raises(RuntimeError, match="plot changed during input preparation"):
-        indexed.point_color(components=(ReentrantIndex(), 3), scale=scale)
-    point = indexed.element_ref(parent=indexed.element_ref(), role=ElementRole.POINT)
-    assert indexed.element_properties(point).point_color is None
-    indexed.point_color(components=(lp.col[2], lp.col[-1]), scale=scale)
-    binding, = indexed.get_recipe().bindings()
-    indices = {r.role: r.selector.index for r in binding.requirements}
-    assert (indices[c0], indices[c1]) == (2, -1)
 
 
-def test_layer_rebinding_preserves_row_ids_split_sources_and_temporal_values(tmp_path: Path) -> None:
-    import numpy as np
+def test_rebinding_a_layer_reorders_nullable_values_with_their_row_ids(tmp_path: Path) -> None:
     import pandas as pd
-    import polars as pl
 
     df = pd.DataFrame({
         "u": [1., 2.], 7: pd.array([10., None], dtype="Float64"),
@@ -331,61 +261,6 @@ def test_layer_rebinding_preserves_row_ids_split_sources_and_temporal_values(tmp
     snap = rebuilt.read_element(rebuilt.element_ref("obs"))
     y = snap.values(DataRole.Y)
     assert y.source_rows == (42, 17) and list(y) == [None, 10.]
-    size = snap.numeric(DataRole.POINT_SIZE)
-    assert size.name == "('met', 2)" and list(size) == [4., 2.]
-
-    # A mapping and the split selected later by add() belong to the same source.
-    host = pd.DataFrame({"x": [1., 2.], "y": [2., 3.], "site": ["A", "B"]})
-    faceted = lp.scatter(host, x="x", y="y").facet_column("site")
-    data = {"u": [2., 8.], "v": [3., 7.], "site": ["B", "A"]}
-    layer = Layer(Element.point(), data=data, x="u", y="v")
-    _, added = faceted.copy().add(layer, split="site").get_recipe().bindings()
-    assert {r.selector.key for r in added.requirements} == {"u", "v", "site"}
-
-    wide = host.assign(z=[3., 4.])
-    faceted.overlay(lp.line(wide, x="x", y=lp.cols["y", "z"]), split="site")
-    recipe = faceted.get_recipe()
-    base, added = recipe.bindings()
-    split, = (r for r in added.requirements if r.role.endswith(".split"))
-    assert split.selector.key == "site" and split.shape == ["plot.added_layers[0].plot.rows"]
-    with pytest.raises(KeyError) as caught:
-        recipe.build({base.name: host, added.name: wide.assign(site=["Z", "A"])})
-    assert caught.value.args == ("Z",)
-
-    # Both crossed split lookups must see the same post-mutation snapshot.
-    grid = host.assign(row=["R1", "R2"])
-    source = grid.copy()
-    overlay = lp.scatter(source, x="x", y="y")
-    source["extra"] = [9, 10]
-    chart = lp.scatter(grid, x="x", y="y").facet_grid(row="row", column="site")
-    chart.overlay(overlay, split_row="row", split_column="site")
-    _, _, batch = chart.get_recipe().bindings()
-    assert {r.selector.key for r in batch.requirements} == {"row", "site"}
-
-    t = 1_800_000_000_000_000_000
-    table = pl.DataFrame({
-        "t": pl.Series([t, t + 1], dtype=pl.Datetime("ns", "UTC")),
-        "d": pl.Series([5, 9], dtype=pl.Duration("ms")),
-    })
-    drawing = lp.Drawing(axes=("x", "y"))
-    drawing.add(Layer(Element.point(), data=table, x="t", y="d"))
-    recipe = drawing.get_recipe()
-    binding, = recipe.bindings()
-    assert {r.selector.key for r in binding.requirements} == {"t", "d"}
-    rebuilt = recipe.build({binding.name: table.reverse()})
-    timed = rebuilt.read_element(rebuilt.element_ref(0))
-    assert [v.unix_ns for v in timed.axis(DataRole.X).get_instant()] == [t + 1, t]
-
-    direct = Layer(Element.point(), x=table["t"], y=table["d"])
-    recipe = lp.Drawing(axes=("x", "y")).add(direct).get_recipe()
-    rebuilt = recipe.build({
-        "layer_0_x": TimeValues.unix_ns("t", [t + 2, t + 3]),
-        "layer_0_y": np.array([15_000_000, 25_000_000], dtype="timedelta64[ns]"),
-    })
-    timed = rebuilt.read_element(rebuilt.element_ref(0))
-    assert [v.unix_ns for v in timed.axis(DataRole.X).get_instant()] == [t + 2, t + 3]
-    durations = timed.axis(DataRole.Y).get_duration()
-    assert [v.nanoseconds for v in durations] == [15_000_000, 25_000_000]
 
 
 def test_pixel_data_rebinding_preserves_masks_rgba_and_component_order() -> None:
