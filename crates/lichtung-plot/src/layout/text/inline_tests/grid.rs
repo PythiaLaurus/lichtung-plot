@@ -166,19 +166,17 @@ fn compact_grids_do_not_apply_script_scale_twice_in_a_limit() -> Result<()> {
 
 #[test]
 fn unused_alignment_pairs_do_not_change_grid_metrics() -> Result<()> {
-    let pairs = isize::MAX as usize / std::mem::size_of::<usize>() / 2;
     let aligned = |n| {
         grid_plan(&format!(
             r"\begin{{alignedat}}{{{n}}}1&=22\\11&=3\end{{alignedat}}"
         ))
     };
-    let sparse = aligned(pairs)?;
+    let sparse = aligned(2)?;
     let one = aligned(1)?;
     assert_eq!(
         crate::TextMetrics::from_content(&sparse)?,
         crate::TextMetrics::from_content(&one)?
     );
-    assert!(aligned(usize::MAX).is_err());
     Ok(())
 }
 

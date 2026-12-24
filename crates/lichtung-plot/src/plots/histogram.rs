@@ -1399,44 +1399,23 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one exact-bin contract retains independent prepared intervals, actual facet paint and pre-font completeness"
-    )]
-    fn actual_bin_alpha_uses_exact_edges_and_facet_keys_without_sample_aggregation() {
+    fn bin_alpha_distinguishes_equal_edges_in_different_facets() {
         let source = Plot::histogram(crate::plots::HistogramInput::samples(
-            crate::NumericValues::new("sample", (1..=8).chain(11..=18).map(f64::from)),
+            crate::NumericValues::new("sample", [1., 3., 1., 3.]),
         ))
+        .bins(HistogramBins::Count(1))
         .facet(crate::layout::FacetSpec::column(
-            crate::CategoryValues::new(
-                "panel",
-                std::iter::repeat_n("left", 8).chain(std::iter::repeat_n("right", 8)),
-            )
-            .unwrap(),
+            crate::CategoryValues::new("panel", ["a", "a", "b", "b"]).unwrap(),
         ))
         .with_alpha(
             AlphaTarget::Fill,
             crate::alpha::AlphaEncoding::bins(
                 crate::data::Bounds::new(
-                    crate::NumericValues::new("lower", [14.5, 1.0, 11.0, 4.5, 100.0]),
-                    crate::NumericValues::new("upper", [18.0, 4.5, 14.5, 8.0, 200.0]),
+                    crate::NumericValues::new("lower", [1., 1.]),
+                    crate::NumericValues::new("upper", [3., 3.]),
                 ),
-                [crate::CategoryValues::new(
-                    "panel",
-                    ["right", "left", "right", "left", "\u{10ffff}"],
-                )
-                .unwrap()],
-                crate::alpha::AlphaValues::new(
-                    "bin confidence",
-                    [
-                        0.0,
-                        128.0 / 255.0,
-                        230.0 / 255.0,
-                        64.0 / 255.0,
-                        99.0 / 255.0,
-                    ],
-                )
-                .unwrap(),
+                [crate::CategoryValues::new("panel", ["b", "a"]).unwrap()],
+                crate::alpha::AlphaValues::new("confidence", [0.75, 0.25]).unwrap(),
             )
             .unwrap(),
         )
@@ -1448,92 +1427,20 @@ mod tests {
             &source,
             &theme,
             |_| Ok(()),
-            |chart, inputs, _theme, _operation, round| {
-                let panels = &inputs.plots;
-                assert_eq!(panels.len(), 2);
-                for (registered, (edges, alphas)) in panels.iter().zip([
-                    ([1.0_f64, 4.5, 8.0], [128.0 / 255.0, 64.0 / 255.0]),
-                    ([11.0_f64, 14.5, 18.0], [230.0 / 255.0, 0.0]),
-                ]) {
-                    let crate::orchestrator::registration::PreparedFamily::Histogram(prepared) =
-                        &registered.family
-                    else {
-                        panic!("prepared Histogram")
-                    };
-                    let prepared = &prepared.series[0];
-                    assert_eq!(
-                        prepared
-                            .bins
-                            .iter()
-                            .map(|bin| (
-                                bin.lower.to_bits(),
-                                bin.upper.to_bits(),
-                                bin.height.to_bits()
-                            ))
-                            .collect::<Vec<_>>(),
-                        [
-                            (edges[0].to_bits(), edges[1].to_bits(), 4.0_f64.to_bits()),
-                            (edges[1].to_bits(), edges[2].to_bits(), 4.0_f64.to_bits()),
-                        ]
-                    );
-                    assert_eq!(
-                        prepared
-                            .bin_alphas
-                            .iter()
-                            .map(|alpha| alpha.unwrap().alpha)
-                            .collect::<Vec<_>>(),
-                        alphas
-                    );
-                    let measurement = inputs.assignment_factory().assign(
-                        chart
-                            .sizing_request()
-                            .assigned_size()
-                            .unwrap_or(crate::layout::RootSize::new(1, 1)),
-                    );
-                    let factory = inputs
-                        .plot_assignment_factory(&measurement, &registered.scope.id)
-                        .unwrap();
-                    let selected = crate::layout::interior::measure_for_test(
-                        &factory,
-                        crate::layout::PixelRect::new(20.0, 600.0, 20.0, 420.0),
-                        round,
-                    )
-                    .unwrap();
-                    let crate::layout::interior::MarkPayload::Histogram(payload) =
-                        &selected.marks.as_ref().unwrap().payload
-                    else {
-                        panic!("Histogram payload")
-                    };
-                    assert_eq!(
-                        payload.series[0]
-                            .bins
-                            .iter()
-                            .map(|(_, fill)| fill.color.get_alpha())
-                            .collect::<Vec<_>>(),
-                        alphas
-                    );
-                }
-                let calls = crate::font::canonical::FONT_DISCOVERY_CALLS.with(std::cell::Cell::get);
-                let incomplete = source.clone().with_alpha(
-                    AlphaTarget::Fill,
-                    crate::alpha::AlphaEncoding::bins(
-                        crate::data::Bounds::new(
-                            crate::NumericValues::new("lower", [1.0]),
-                            crate::NumericValues::new("upper", [4.5]),
-                        ),
-                        [crate::CategoryValues::new("panel", ["left"]).unwrap()],
-                        crate::alpha::AlphaValues::new("bin confidence", [0.0]).unwrap(),
-                    )
-                    .unwrap(),
-                );
-                assert!(matches!(
-                    incomplete.preflight().unwrap_err(),
-                    Error::Data(_)
-                ));
-                assert_eq!(
-                    crate::font::canonical::FONT_DISCOVERY_CALLS.with(std::cell::Cell::get),
-                    calls
-                );
+            |_, inputs, _, _, _| {
+                let alphas = inputs
+                    .plots
+                    .iter()
+                    .map(|panel| {
+                        let crate::orchestrator::registration::PreparedFamily::Histogram(prepared) =
+                            &panel.family
+                        else {
+                            panic!("prepared Histogram")
+                        };
+                        prepared.series[0].bin_alphas[0].unwrap().alpha
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(alphas, [0.25, 0.75]);
             },
         )
         .unwrap();

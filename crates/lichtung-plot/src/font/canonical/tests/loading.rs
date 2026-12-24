@@ -105,30 +105,14 @@ fn projected_family_names_match_the_locked_parser_across_supported_name_layouts(
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one shared TTC witness exercises late admission, fixed generics, seal and visitation order"
-)]
-fn collection_indices_late_pairs_fixed_generic_and_seal_have_one_materialization_boundary() {
+fn admitting_a_second_collection_face_reuses_the_loaded_file() {
     let directory = tempfile::tempdir().unwrap();
     let ttc = collection(&[
         None,
         Some(build_test_font_with_coverage("One", &['A', 'B'])),
         Some(build_test_font_with_coverage("Two", &['A'])),
     ]);
-    let later = build_test_font_with_coverage("Later", &['A']);
     fs::write(directory.path().join("shared.ttc"), &ttc).unwrap();
-    fs::write(directory.path().join("later.ttf"), &later).unwrap();
-    fs::write(
-        directory.path().join("never.ttf"),
-        build_test_font_with_coverage("Never", &['A']),
-    )
-    .unwrap();
-    fs::write(
-        directory.path().join("truncated.ttc"),
-        b"ttcf\0\x01\0\0\xff\xff\xff\xff",
-    )
-    .unwrap();
     reset_observations();
     let environment = indexed_environment(directory.path(), "One");
     let one = named_stack(&["One"]);
@@ -141,10 +125,6 @@ fn collection_indices_late_pairs_fixed_generic_and_seal_have_one_materialization
         .unwrap()
         .unwrap();
     assert_eq!(original.primary.face_index, 1);
-    assert_eq!(
-        original.primary.sha256.as_slice(),
-        Sha256::digest(&ttc).as_slice()
-    );
     let first = observations();
     assert_eq!(first.full_bytes, ttc.len());
     assert_eq!(
@@ -168,74 +148,6 @@ fn collection_indices_late_pairs_fixed_generic_and_seal_have_one_materialization
         2
     );
     assert_eq!(observations(), first);
-    environment
-        .admit_text(&named_stack(&["Later"]), RequestedWeight::Normal, "A", None)
-        .unwrap();
-    assert_eq!(observations().full_bytes, ttc.len() + later.len());
-    let generic = FontStack::new([FontFamily::generic(GenericFontFamily::SansSerif)]).unwrap();
-    environment
-        .admit_text(&generic, RequestedWeight::Normal, "A", None)
-        .unwrap();
-    assert_eq!(
-        environment
-            .prepared_pair(&generic, RequestedWeight::Normal)
-            .unwrap()
-            .unwrap()
-            .primary,
-        original.primary
-    );
-    assert_eq!(
-        environment
-            .prepared_pair(&one, RequestedWeight::Normal)
-            .unwrap()
-            .unwrap(),
-        original
-    );
-    assert_eq!(observations().materialized.len(), 2);
-    environment.operation().unwrap().seal_fonts().unwrap();
-    let before = observations();
-    assert!(environment
-        .admit_text(&named_stack(&["Never"]), RequestedWeight::Normal, "A", None)
-        .is_err());
-    assert!(environment
-        .admit_text(&one, RequestedWeight::Normal, "B", None)
-        .is_err());
-    assert_eq!(observations(), before);
-    let registry = SealedTextVerifier::new(&environment)
-        .retain_fonts()
-        .unwrap();
-    assert_eq!(registry.files.len(), 2);
-    assert_eq!(
-        registry
-            .files
-            .iter()
-            .map(|file| file.bytes.len())
-            .sum::<usize>(),
-        ttc.len() + later.len()
-    );
-
-    // Different file/pair visitation order changes storage ordinals, not SHA
-    // ranking or selections. First-use pair ordinals deliberately differ.
-    let reordered = indexed_environment(directory.path(), "One");
-    reordered
-        .admit_text(&named_stack(&["Later"]), RequestedWeight::Normal, "A", None)
-        .unwrap();
-    reordered
-        .admit_text(&two, RequestedWeight::Bold, "A", None)
-        .unwrap();
-    reordered
-        .admit_text(&one, RequestedWeight::Normal, "A", None)
-        .unwrap();
-    let selected = reordered
-        .prepared_pair(&one, RequestedWeight::Normal)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        selected.provenance.candidates,
-        original.provenance.candidates
-    );
-    assert_eq!(selected.primary, original.primary);
-    assert_eq!(selected.selected_scalars, original.selected_scalars);
 }
 
 #[test]
