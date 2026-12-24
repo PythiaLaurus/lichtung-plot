@@ -708,6 +708,17 @@ pub(crate) enum MarkPayload {
     Regression(crate::plots::regression::RegressionPayload),
 }
 
+impl MarkPayload {
+    pub(crate) fn legend_draw(&self) -> Option<&crate::decorations::legend::LegendDrawPlan> {
+        match self {
+            Self::Matrix(payload) => payload.legend_draw(),
+            Self::Heatmap(payload) => payload.legend_draw(),
+            Self::Beeswarm(payload) => payload.legend_draw(),
+            _ => None,
+        }
+    }
+}
+
 impl SelectedMarkPlan {
     pub(crate) fn draw(
         &self,

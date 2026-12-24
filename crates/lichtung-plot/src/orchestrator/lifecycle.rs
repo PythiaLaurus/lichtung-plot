@@ -1551,21 +1551,12 @@ pub(crate) fn complete_single(
             let mut geometry = crate::render::geometry::GeometrySnapshot::new();
             draw.geometry(&mut geometry)?;
             geometry.observe_feedback(round)?;
-            let scope = crate::layout::fit::FitScope::root()
-                .child(crate::layout::AddressRole::PlotBody, 0)?
-                .child(
-                    crate::decorations::legend::address_role(source.legend_position_spec()),
-                    0,
-                )?;
-            let (width, height) = size.layout_dimensions()?;
-            if geometry.bounds().iter().any(|ink| {
-                ink.left < 0.0 || ink.right > width || ink.bottom < 0.0 || ink.top > height
-            }) {
-                round.record_failure(scope.failure(
-                    crate::layout::fit::FitKind::LegendOrGuide,
-                    "selected standalone legend ink exceeds the exact root",
-                ))?;
-            }
+            check_guide_bounds(
+                &geometry,
+                size,
+                crate::decorations::legend::address_role(source.legend_position_spec()),
+                round,
+            )?;
             let mut layer = String::new();
             let length = super::registration::render_name(Some(registered))
                 .map_or(Some(6), |scope| scope.len().checked_add(7))
@@ -1579,6 +1570,23 @@ pub(crate) fn complete_single(
             Ok::<_, Error>((layer, draw))
         })
         .transpose()?;
+    // These guides are already measured as part of the marks. Validate their
+    // ink against the completed page without reporting geometry a second time.
+    if let Some(draw) = panel_plan
+        .result
+        .marks
+        .as_ref()
+        .and_then(|m| m.payload.legend_draw())
+    {
+        let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+        draw.geometry(&mut geometry)?;
+        check_guide_bounds(
+            &geometry,
+            size,
+            crate::layout::AddressRole::OutsideGuideRight,
+            round,
+        )?;
+    }
     Ok(MeasuredOwnedPlan {
         measurement,
         size,
@@ -1591,6 +1599,29 @@ pub(crate) fn complete_single(
         inset_levels: Vec::new(),
         inset_roots: crate::orchestrator::insets::InsetRootIndex::default(),
     })
+}
+
+fn check_guide_bounds(
+    geometry: &crate::render::geometry::GeometrySnapshot,
+    size: crate::layout::RootSize,
+    role: crate::layout::AddressRole,
+    round: &mut crate::layout::kernel::FeedbackRound,
+) -> Result<(), Error> {
+    let (width, height) = size.layout_dimensions()?;
+    if geometry
+        .bounds()
+        .iter()
+        .any(|ink| ink.left < 0.0 || ink.right > width || ink.bottom < 0.0 || ink.top > height)
+    {
+        let scope = crate::layout::fit::FitScope::root()
+            .child(crate::layout::AddressRole::PlotBody, 0)?
+            .child(role, 0)?;
+        round.record_failure(scope.failure(
+            crate::layout::fit::FitKind::LegendOrGuide,
+            "selected guide ink exceeds the exact root",
+        ))?;
+    }
+    Ok(())
 }
 
 #[expect(

@@ -938,12 +938,13 @@ pub(crate) fn completion_frame(
                 | crate::plots::PlotKind::Matrix
         )
     {
-        PixelRect::new(
-            frame.x0,
-            frame.x1,
-            frame.y0,
-            result.layout.projection.panel_box().y1 + selected.insets.assigned_gutters()[3],
-        )
+        let top = result.layout.projection.panel_box().y1 + selected.insets.assigned_gutters()[3];
+        let top = result
+            .marks
+            .as_ref()
+            .and_then(|marks| marks.payload.legend_draw())
+            .map_or(top, |guide| top.max(guide.allocation_top()));
+        PixelRect::new(frame.x0, frame.x1, frame.y0, top)
     } else {
         frame
     }

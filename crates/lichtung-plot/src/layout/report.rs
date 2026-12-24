@@ -776,13 +776,7 @@ impl LayoutNode {
                 root_height,
             )?),
         }
-        let guide = match &marks.payload {
-            MarkPayload::Matrix(payload) => payload.legend_draw(),
-            MarkPayload::Heatmap(payload) => payload.legend_draw(),
-            MarkPayload::Beeswarm(payload) => payload.legend_draw(),
-            _ => None,
-        };
-        if let Some(guide) = guide {
+        if let Some(guide) = marks.payload.legend_draw() {
             node.children
                 .push(guide.report_node(&owner, root_height, false)?);
         }

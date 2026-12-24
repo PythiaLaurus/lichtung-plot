@@ -211,9 +211,14 @@ impl LegendCall {
 pub(crate) struct LegendDrawPlan {
     pub(crate) calls: Vec<LegendCall>,
     bounds: LegendBox,
+    allocation_top: f64,
 }
 
 impl LegendDrawPlan {
+    pub(crate) const fn allocation_top(&self) -> f64 {
+        self.allocation_top
+    }
+
     pub(crate) fn report_node(
         &self,
         owner: &crate::layout::PanelPath,
@@ -1275,7 +1280,17 @@ impl Legend {
             Ok(())
         })?;
         debug_assert_eq!(calls.len(), count);
-        Ok(LegendDrawPlan { calls, bounds })
+        let allocation_top = self
+            .metrics
+            .exact
+            .outside_inset
+            .top
+            .after_pixels(bounds.top)?;
+        Ok(LegendDrawPlan {
+            calls,
+            bounds,
+            allocation_top,
+        })
     }
 
     fn visit_calls(
