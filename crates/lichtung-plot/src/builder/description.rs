@@ -1970,6 +1970,13 @@ impl SharedPayload {
         }
     }
 
+    fn inherit_waterfall_settings(&mut self, src: &Self) {
+        self.waterfall_display = src.waterfall_display;
+        self.waterfall_invalid_base_column = src.waterfall_invalid_base_column;
+        self.waterfall_labels.clone_from(&src.waterfall_labels);
+        self.total_format.clone_from(&src.total_format);
+    }
+
     fn inherit_primary_bindings(&mut self, src: &Self) {
         self.binding_revisions.clone_from(&src.binding_revisions);
         self.domain_revisions.clone_from(&src.domain_revisions);
@@ -2055,6 +2062,7 @@ impl PlotDescription {
         primary.line_path_style = self.line_path_style;
         primary.line_connection.clone_from(&self.line_connection);
         primary.step_where = self.step_where;
+        primary.stack = self.stack;
         primary.interaction_connectors = self.interaction_connectors;
         primary.inherit_panel_projection(self);
 
@@ -2118,8 +2126,7 @@ impl PlotDescription {
         dst.interaction_styles.clone_from(&src.interaction_styles);
         dst.categorical_color_scale
             .clone_from(&src.categorical_color_scale);
-        dst.waterfall_labels.clone_from(&src.waterfall_labels);
-        dst.total_format.clone_from(&src.total_format);
+        dst.inherit_waterfall_settings(src);
         dst.series_key.clone_from(&src.series_key);
         dst.position.clone_from(&src.position);
         dst.point_labels.clone_from(&src.point_labels);
