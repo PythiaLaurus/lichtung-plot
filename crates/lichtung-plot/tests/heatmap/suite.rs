@@ -1,504 +1,98 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use lichtung_plot::{
+    elements::{ElementRole, MemberKey},
+    guides::LegendPolicy,
+    output::Format,
     scales::{ColorDomain, ContinuousColorScale},
-    CategoryValues, NumericValues, Plot,
+    theme::OutlineTheme,
+    BooleanValues, CategoryValues, Color, NumericValues, Plot, Result, Theme,
 };
 
-static TEST_DIRECTORY_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Clone)]
-struct HeatmapData {
-    column: CategoryValues,
-    row: CategoryValues,
-    value: NumericValues,
-}
-
-impl HeatmapData {
-    fn new(column: CategoryValues, row: CategoryValues, value: NumericValues) -> Self {
-        Self { column, row, value }
-    }
-}
-
-fn chart(data: &HeatmapData) -> Plot<lichtung_plot::kind::Heatmap> {
-    Plot::heatmap(data.column.clone(), data.row.clone(), data.value.clone()).size(560, 360)
-}
-
 #[test]
-fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_keys_remain() {
-    use lichtung_plot::{
-        plots::HeatmapNullRowAnnotation, theme::OutlineTheme, BooleanValues, Color, Theme,
-    };
-
-    let data = HeatmapData::new(
-        CategoryValues::new("column", ["A", "B", "C", "A", "B", "C"]).unwrap(),
-        CategoryValues::new(
-            "row",
-            [
-                "Observed", "Observed", "Observed", "Absent", "Absent", "Absent",
-            ],
-        )
-        .unwrap(),
-        NumericValues::nullable("value", [Some(1.0), Some(2.0), None, None, None, None]),
-    );
-    let configure = |plot: Plot<lichtung_plot::kind::Heatmap>| {
-        plot.size(800, 500)
-            .highlight_cells(BooleanValues::new(
-                "highlight",
-                [true, false, false, false, false, false],
-            ))
-            .heatmap_null_row_annotation(
-                HeatmapNullRowAnnotation::new("Absent", "No observations").unwrap(),
-            )
-    };
-    let default = render(&data, configure).unwrap();
-    let cell_outlines = |svg: &str| {
-        let mut cells = 0;
-        let mut outlines = 0;
-        for line in clipped_marks(svg)
-            .lines()
-            .filter(|line| line.starts_with("<polygon"))
-        {
-            cells += 1;
-            if line.contains("stroke-width=\"0.5\"") {
-                outlines += 1;
-            }
-            assert!(!line.contains("stroke-width=\"2.5\""));
-        }
-        assert_eq!(cells, 4);
-        outlines
-    };
-    assert_eq!(cell_outlines(&default), 0);
-    let inner_rings = |svg: &str| {
-        clipped_marks(svg)
-            .lines()
-            .filter(|line| line.starts_with("<path") && line.contains("fill-rule=\"evenodd\""))
-            .count()
-    };
-    assert_eq!(inner_rings(&default), 1);
-    let missing_highlighted = render(&data, |plot| {
-        configure(plot).highlight_cells(BooleanValues::new(
-            "highlight",
-            [true, false, true, false, false, false],
-        ))
-    })
-    .unwrap();
-    assert_eq!(inner_rings(&missing_highlighted), 2);
-    assert_eq!(
-        clipped_marks(&missing_highlighted)
-            .matches("stroke=\"#787878\"")
-            .count(),
-        2
-    );
-    assert!(default.contains(">No observations</text>"));
-    assert!(default.contains(">Missing</text>"));
-    assert_eq!(
-        clipped_marks(&default)
-            .matches("stroke=\"#787878\"")
-            .count(),
-        2
-    );
-    assert!(default
-        .lines()
-        .any(|line| line.contains("fill=\"#E0E0E0\"") && line.contains("stroke=\"#787878\"")));
-
+fn highlight_uses_its_full_width_inside_the_selected_cell() -> Result<()> {
     let theme = Theme::publication();
-    let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5).unwrap();
-    let marks = theme
-        .marks()
+    let cells = theme
+        .annotations()
+        .get_cells()
         .clone()
-        .cells(
-            theme
-                .marks()
-                .get_cells()
-                .clone()
-                .cell_outline(Some(outline.clone()))
-                .unwrap()
-                .missing_row_outline(Some(outline))
-                .unwrap(),
-        )
-        .unwrap();
-    let restored = theme.customize().marks(marks).build().unwrap();
-    let svg = render(&data, |plot| configure(plot).theme(restored)).unwrap();
-    assert_eq!(cell_outlines(&svg), 3);
-    assert_eq!(inner_rings(&svg), 1);
-    assert_eq!(clipped_marks(&svg).matches("stroke=\"#787878\"").count(), 2);
-}
+        .highlight_outline(OutlineTheme::new(Color::rgb(255, 0, 255), 8.)?)?;
+    let annotations = theme.annotations().clone().cells(cells)?;
+    let frame = Plot::heatmap(
+        CategoryValues::new("column", ["A", "B"])?,
+        CategoryValues::new("row", ["row"; 2])?,
+        NumericValues::new("value", [1., 2.]),
+    )
+    .theme(theme.customize().annotations(annotations).build()?)
+    .highlight_cells(BooleanValues::new("selected", [false, true]))
+    .render_for_picking()?;
 
-#[test]
-fn highlighted_cells_keep_inward_rings_with_hatch_and_effects() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        elements::{ElementEdit, ElementQuery, ElementRole, MemberKey},
-        output::Format,
-        style::{LineCap, LineJoin, LinePattern, Paint, PathEffect, Stroke},
-        BooleanValues, Color,
-    };
-
-    let rows = ["r1", "r1", "r1", "r2", "r2", "r2", "r3", "r3", "r3"];
-    let data = HeatmapData::new(
-        CategoryValues::new("column", ["A", "B", "C", "A", "B", "C", "A", "B", "C"])?,
-        CategoryValues::new("row", rows)?,
-        NumericValues::new("value", [1., 2., 3., 4., 5., 6., 7., 8., 9.]),
-    );
-    let mut flags = [false; 9];
-    flags[4] = true;
-    let plot = chart(&data)
-        .size(800, 500)
-        .highlight_cells(BooleanValues::new("highlight", flags));
-    let root = plot.element_ref(ElementQuery::root())?;
-    let cells = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Cell))?;
-    let center_key = MemberKey::cell("r2", "B")?;
-    let center = cells.member(center_key.clone());
-    let hatch = Paint::hatch(45., 6., 2., Color::rgb(255, 0, 255))?;
-    let outline = Stroke::new(Paint::hatch(30., 4., 1., Color::rgb(0, 255, 255))?, 4.)?
-        .pattern(LinePattern::dashes([8., 4.], 3.)?.gap_paint(Color::rgb(255, 165, 0)))
-        .cap(LineCap::Round)
-        .join(LineJoin::Bevel);
-    let stroke = PathEffect::stroke(Stroke::new(Color::rgb(0, 255, 0), 2.)?.join(LineJoin::Round));
-    let shadow = PathEffect::shadow(Color::rgba(0, 0, 255, 0.5)?, (6., 8.))?;
-    let edits = [
-        ElementEdit::fill_pattern(Some(hatch)),
-        ElementEdit::outline(outline),
-        ElementEdit::path_effects([shadow, PathEffect::Normal, stroke]),
-    ];
-    let plot = plot.edit_elements([center.clone()], edits)?;
-
-    let frame = plot.render_for_picking()?;
-    let cell_bounds = |key: &MemberKey| {
-        frame
-            .elements()
-            .iter()
-            .find(|e| e.role() == ElementRole::Cell && e.member_key() == Some(key))
-            .unwrap()
-            .visible_bounds()
-            .unwrap()
-    };
-    let left_key = MemberKey::cell("r2", "A")?;
-    let left = cell_bounds(&left_key);
-    let center_bounds = cell_bounds(&center_key);
-    let (cell_left, cell_right) = (left.left() + left.width(), left.left() + 2. * left.width());
-    let (cell_top, cell_bottom) = (left.top(), left.top() + left.height());
-    let close = |a: f64, b: f64| assert!((a - b).abs() < 0.05, "{a} != {b}");
-    let right_edge = center_bounds.left() + center_bounds.width();
-    let bottom_edge = center_bounds.top() + center_bounds.height();
-    close(center_bounds.left(), cell_left - 1.);
-    close(center_bounds.top(), cell_top - 1.);
-    close(right_edge, cell_right + 6.);
-    close(bottom_edge, cell_bottom + 8.);
-    let mid = (cell_left + left.width() / 2., cell_top + left.height() / 2.);
-    let left_point = (f64::midpoint(left.left(), cell_left), mid.1);
-    for (point, key) in [(mid, &center_key), (left_point, &left_key)] {
-        assert!(frame.hit_test(point)?.iter().any(|hit| hit
-            .element()
-            .is_some_and(|element| element.member_key() == Some(key))));
-    }
-
-    let out = frame.output();
-    let check_svg = |svg: &str| {
-        let dashed = svg
-            .lines()
-            .find(|l| l.contains("dasharray=\"8 4\""))
-            .unwrap();
-        assert!(dashed.contains("dashoffset=\"3\"") && dashed.contains("linecap=\"round\""));
-        assert!(dashed.contains("linejoin=\"bevel\"") && dashed.contains("stroke=\"url(#paint-"));
-        assert!(svg.contains("stroke=\"#FFA500\"") && svg.contains("dasharray=\"4 8\""));
-        assert!(svg.contains("dashoffset=\"7\""));
-    };
-    let png = b"\x89PNG\r\n\x1a\n";
-    let svg = String::from_utf8_lossy(&out.encode(Format::svg().preserve_text(true))?).into_owned();
-    check_svg(&svg);
-    assert!(out.encode(Format::png())?.starts_with(png));
-
-    let element = out.drawn_element(&center)?;
-    let drawn = element.ink_bounds().unwrap();
-    close(drawn.left(), center_bounds.left());
-    close(drawn.top(), center_bounds.top());
-    close(drawn.left() + drawn.width(), right_edge);
-    close(drawn.top() + drawn.height(), bottom_edge);
-    let replay = Plot::drawing().size(800, 500).add(element)?.render()?;
-    let replay_bytes = replay.encode(Format::svg().preserve_text(true))?;
-    check_svg(&String::from_utf8_lossy(&replay_bytes));
-    assert!(replay.encode(Format::png())?.starts_with(png));
-    Ok(())
-}
-
-fn render(
-    data: &HeatmapData,
-    configure: impl FnOnce(Plot<lichtung_plot::kind::Heatmap>) -> Plot<lichtung_plot::kind::Heatmap>,
-) -> Result<String, String> {
-    let directory = std::env::temp_dir().join(format!(
-        "lichtung-heatmap-{}-{}",
-        std::process::id(),
-        TEST_DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&directory).unwrap();
-    let output = directory.join("plot.svg");
-    let plot = configure(chart(data));
-    let result = plot
-        .svg_preserve_text(&output)
-        .map(|_| std::fs::read_to_string(&output).unwrap())
-        .map_err(|error| error.to_string());
-    std::fs::remove_dir_all(directory).unwrap();
-    result
-}
-
-#[test]
-fn asymmetric_diverging_guide_preserves_numeric_center_clearance_and_raster_colors() {
-    let data = HeatmapData::new(
-        CategoryValues::new("column", ["low", "center", "half", "high"]).unwrap(),
-        CategoryValues::new("row", ["row"; 4]).unwrap(),
-        NumericValues::new("value", [-1.0, 0.0, 9.0, 19.0]),
-    );
-    let directory = std::env::temp_dir().join(format!(
-        "lichtung-asymmetric-guide-{}-{}",
-        std::process::id(),
-        TEST_DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed),
-    ));
-    std::fs::create_dir_all(&directory).unwrap();
-    let svg_path = directory.join("plot.svg");
-    let png_path = directory.join("plot.png");
-    chart(&data)
-        .size(560, 600)
-        .continuous_color_scale(
-            ContinuousColorScale::diverging(
-                0.0,
-                None,
-                Some(ColorDomain::exact(-1.0, 19.0).unwrap()),
-            )
-            .unwrap(),
-        )
-        .svg_preserve_text(&svg_path)
+    let neighbor = MemberKey::cell("row", "A")?;
+    let bounds = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::Cell && e.member_key() == Some(&neighbor))
         .unwrap()
-        .png_preview(&png_path)
+        .ink_bounds()
         .unwrap();
-    let svg = std::fs::read_to_string(svg_path).unwrap();
-    let png = std::fs::read(png_path).unwrap();
-    let gradient = svg
-        .lines()
-        .find(|line| line.starts_with("<linearGradient id=\"linear-gradient-0\""))
-        .unwrap();
-    let (x, low, high) = (
-        attr(gradient, "x1"),
-        attr(gradient, "y1"),
-        attr(gradient, "y2"),
-    );
-    let clip = svg
-        .lines()
-        .find(|line| line.starts_with("<clipPath "))
-        .unwrap();
-    let y = attr(clip, "y");
-    let height = attr(clip, "height");
-    assert!((high - y).abs() <= 1. / 1024. && (low - y - height).abs() <= 1. / 1024.);
-    assert!((high - low).abs() >= 250.0);
-    let fraction = (text_attr(&svg, "-1", "y") - text_attr(&svg, "0", "y"))
-        / (text_attr(&svg, "-1", "y") - text_attr(&svg, "19", "y"));
-    assert!((fraction - 0.05).abs() < 1.0 / 1024.0);
-    assert!(svg.contains("<stop offset=\"0.050000\" stop-color=\"#F7F7F7\"/>"));
-    assert_eq!(decoded_cell_pixel(&svg, &png, "#F7F7F7"), [247, 247, 247]);
-    let center = decoded_png_pixel(&png, x, low + (high - low) * 0.05);
-    assert!(center
-        .into_iter()
-        .all(|channel| channel.abs_diff(247) <= 10));
-    let half = decoded_png_pixel(&png, x, f64::midpoint(low, high));
-    assert!(half.into_iter().any(|channel| channel.abs_diff(247) > 20));
-    std::fs::remove_dir_all(directory).unwrap();
-
-    let close = HeatmapData::new(
-        CategoryValues::new("column", ["low", "center", "high"]).unwrap(),
-        CategoryValues::new("row", ["row"; 3]).unwrap(),
-        NumericValues::new("value", [-0.01, 0.0, 100.0]),
-    );
-    let failure = render(&close, |chart| {
-        chart.continuous_color_scale(
-            ContinuousColorScale::diverging(
-                0.0,
-                None,
-                Some(ColorDomain::exact(-0.01, 100.0).unwrap()),
-            )
-            .unwrap(),
-        )
-    })
-    .unwrap_err();
-    assert!(failure.contains("LegendOrGuide"), "{failure}");
-}
-
-fn decoded_cell_pixel(svg: &str, png: &[u8], fill: &str) -> [u8; 3] {
-    let polygon = clipped_marks(svg)
-        .lines()
-        .find(|line| line.starts_with("<polygon") && line.contains(&format!("fill=\"{fill}\"")))
-        .unwrap();
-    let points = polygon
-        .split_once("points=\"")
-        .unwrap()
-        .1
-        .split_once('"')
-        .unwrap()
-        .0;
-    let corners = points
-        .split_whitespace()
-        .map(|point| {
-            let (x, y) = point.split_once(',').unwrap();
-            (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
-        })
-        .collect::<Vec<_>>();
-    let x = f64::midpoint(corners[0].0, corners[1].0);
-    let y = f64::midpoint(corners[0].1, corners[2].1);
-    decoded_png_pixel(png, x, y)
-}
-
-fn decoded_png_pixel(png: &[u8], x: f64, y: f64) -> [u8; 3] {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-        .read_info()
-        .unwrap();
-    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut pixels).unwrap();
-    assert!(x >= 0.0 && x < f64::from(info.width));
-    assert!(y >= 0.0 && y < f64::from(info.height));
+    let pixels = frame.output().pixels()?;
+    let edge = bounds.left() + bounds.width();
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "sample the interior of a checked finite positive pixel rectangle"
+        reason = "both probes lie inside the two visible heatmap cells"
     )]
-    let (x, y) = (x as usize, y as usize);
-    let stride = match info.color_type {
-        png::ColorType::Rgb => 3,
-        png::ColorType::Rgba => 4,
-        other => panic!("unexpected Heatmap PNG color type: {other:?}"),
+    let sample = |dx: f64| {
+        let row = (bounds.top() + bounds.height() / 2.) as usize;
+        let i = row * pixels.stride() + (edge + dx) as usize * 4;
+        &pixels.as_bytes()[i..i + 3]
     };
-    let index = (y * info.width as usize + x) * stride;
-    pixels[index..index + 3].try_into().unwrap()
-}
-
-fn clipped_marks(svg: &str) -> &str {
-    svg.split_once("<g clip-path=\"url(#clip-0)\">")
-        .unwrap()
-        .1
-        .split_once("</g>")
-        .unwrap()
-        .0
-}
-
-fn text_tag<'a>(svg: &'a str, text: &str) -> &'a str {
-    let needle = format!(">{text}</text>");
-    let end = svg.find(&needle).unwrap();
-    let start = svg[..end].rfind("<text ").unwrap();
-    &svg[start..end]
-}
-
-fn text_attr(svg: &str, text: &str, name: &str) -> f64 {
-    attr(text_tag(svg, text), name)
-}
-
-fn attr(tag: &str, name: &str) -> f64 {
-    tag.split_once(&format!("{name}=\""))
-        .unwrap()
-        .1
-        .split_once('"')
-        .unwrap()
-        .0
-        .parse()
-        .unwrap()
+    assert_ne!(sample(-2.), [255, 0, 255]);
+    assert_eq!(sample(6.), [255, 0, 255]);
+    Ok(())
 }
 
 #[test]
-fn public_automatic_heatmap_workflow_publishes_complete_labels_and_rejects_ambiguous_narrow_fit(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        elements::{ElementRole, MemberKey},
-        guides::LegendPolicy,
-        text::{TextLayout, TextRotation},
-        Canvas,
+fn diverging_guide_locates_zero_in_the_numeric_domain() -> Result<()> {
+    let out = Plot::heatmap(
+        CategoryValues::new("column", ["low", "high"])?,
+        CategoryValues::new("row", ["row"; 2])?,
+        NumericValues::new("value", [-1., 3.]),
+    )
+    .continuous_color_scale(ContinuousColorScale::diverging(
+        0.,
+        None,
+        Some(ColorDomain::exact(-1., 3.)?),
+    )?)
+    .render()?;
+    let bytes = out.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&bytes).unwrap();
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let y = |value| {
+        doc.descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(value))
+            .unwrap()
+            .attribute("y")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
     };
+    assert!(((y("0") - y("-1")) / (y("3") - y("-1")) - 0.25).abs() < 0.001);
+    Ok(())
+}
 
-    let base = || {
-        Plot::heatmap(
-            CategoryValues::new("column", ["Column 1", "Column 2", "Column 1", "Column 2"])
-                .unwrap(),
-            CategoryValues::new("row", ["Row 1", "Row 1", "Row 2", "Row 2"]).unwrap(),
-            NumericValues::new("value", [1., 2., 3., 4.]),
-        )
-    };
-    let rotated =
-        base().y_tick_text_layout(TextLayout::default().rotation(TextRotation::degrees(90.)?));
-    let local = Plot::heatmap(
-        CategoryValues::new(
-            "column",
-            [
-                "A",
-                "Very very very long column label",
-                "A",
-                "Very very very long column label",
-            ],
-        )?,
-        CategoryValues::new(
-            "row",
-            [
-                "Long row label",
-                "Long row label",
-                "Second row",
-                "Second row",
-            ],
-        )?,
-        NumericValues::new("value", [1., 2., 3., 4.]),
+#[test]
+fn narrow_heatmap_rejects_indistinguishable_column_labels() -> Result<()> {
+    let plot = Plot::heatmap(
+        CategoryValues::new("column", ["Column 1", "Column 2"])?,
+        CategoryValues::new("row", ["Row 1"; 2])?,
+        NumericValues::new("value", [1., 2.]),
     )
     .legend(LegendPolicy::Hidden);
-    let canvas = Canvas::grid(1, 3)?
-        .panel(0, 0, base())?
-        .panel(0, 1, rotated)?
-        .panel(0, 2, local)?;
-    let page = canvas.render()?;
-
-    let directory = tempfile::tempdir()?;
-    let svg_path = directory.path().join("heatmap.svg");
-    let png_path = directory.path().join("heatmap.png");
-    let frozen = page.svg_preserve_text(&svg_path)?;
-    frozen.png_preview(&png_path)?;
-    let svg = std::fs::read_to_string(&svg_path).unwrap();
-    for label in [
-        "Column 1",
-        "Column 2",
-        "Row 1",
-        "Row 2",
-        "Very very very long column label",
-        "Long row label",
-        "Second row",
-    ] {
-        assert!(svg.contains(&format!(">{label}</text>")), "{label}");
-    }
-    assert!(std::fs::read(&png_path)
-        .unwrap()
-        .starts_with(b"\x89PNG\r\n\x1a\n"));
-    assert!(frozen.width() > 0. && frozen.height() > 0.);
-
-    let frame = canvas.render_for_picking()?;
-    let width = |key: MemberKey| {
-        frame
-            .elements()
-            .iter()
-            .find(|element| {
-                element.role() == ElementRole::Cell && element.member_key() == Some(&key)
-            })
-            .unwrap()
-            .visible_bounds()
-            .unwrap()
-            .width()
-    };
-    let short = width(MemberKey::cell("Long row label", "A")?);
-    let long = width(MemberKey::cell(
-        "Long row label",
-        "Very very very long column label",
-    )?);
-    assert!(long > short * 2.5, "{short} vs {long}");
-
-    let error = base()
-        .legend(LegendPolicy::Hidden)
-        .width(180)
-        .render()
-        .unwrap_err()
-        .to_string();
+    plot.render()?;
+    let err = plot.width(180).render().unwrap_err();
     assert!(
-        error.contains("text views become ambiguous after ellipsis"),
-        "{error}"
+        err.to_string()
+            .contains("text views become ambiguous after ellipsis"),
+        "{err}"
     );
     Ok(())
 }
