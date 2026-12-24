@@ -392,6 +392,10 @@ pub(crate) enum PlotInput {
         values: NumericValues,
         weights: Option<NumericValues>,
     },
+    Ecdf {
+        values: NumericValues,
+        weights: Option<NumericValues>,
+    },
     Qq {
         values: NumericValues,
     },
@@ -518,7 +522,7 @@ impl PlotInput {
 
     pub(crate) fn distribution_weights(&self) -> Option<&NumericValues> {
         match self {
-            Self::Density { weights, .. } => weights.as_ref(),
+            Self::Density { weights, .. } | Self::Ecdf { weights, .. } => weights.as_ref(),
             Self::Histogram { input } => input.weights(),
             _ => None,
         }
@@ -538,6 +542,7 @@ impl PlotInput {
                 Some(if logical == 0 { x } else { y })
             }
             Self::Density { values, .. }
+            | Self::Ecdf { values, .. }
             | Self::Qq { values }
             | Self::Boxplot { value: values, .. }
             | Self::Violin { value: values, .. }
@@ -565,7 +570,9 @@ impl PlotInput {
         match self {
             Self::Regression { x, .. } | Self::Marginal { x, .. } => x.len(),
             Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
-            Self::Density { values, .. } | Self::Qq { values } => values.len(),
+            Self::Density { values, .. } | Self::Ecdf { values, .. } | Self::Qq { values } => {
+                values.len()
+            }
             Self::PointInterval { estimate, .. }
             | Self::Interaction { estimate, .. }
             | Self::Forest { estimate, .. } => estimate.len(),
@@ -599,7 +606,9 @@ impl PlotInput {
         match self {
             Self::Regression { x, .. } | Self::Marginal { x, .. } => Some(x.raw_name()),
             Self::Histogram { input } => input.samples_input().map(NumericValues::raw_name),
-            Self::Density { values, .. } | Self::Qq { values } => Some(values.raw_name()),
+            Self::Density { values, .. } | Self::Ecdf { values, .. } | Self::Qq { values } => {
+                Some(values.raw_name())
+            }
             Self::PointInterval { estimate, .. } | Self::Forest { estimate, .. } => {
                 Some(estimate.raw_name())
             }
@@ -686,6 +695,7 @@ impl PlotInput {
             Self::Heatmap { y, .. } => Some(y.name()),
             Self::Histogram { .. }
             | Self::Density { .. }
+            | Self::Ecdf { .. }
             | Self::Qq { .. }
             | Self::Matrix { .. }
             | Self::Drawing

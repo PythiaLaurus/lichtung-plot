@@ -28,6 +28,7 @@ from ._native import (
     RaincloudGeometry as _RaincloudGeometry,
     DensityProfiles as _DensityProfiles,
     DensityResult as _DensityResult,
+    EcdfResult as _EcdfResult,
     ProbabilityPlotResult as _ProbabilityPlotResult,
     NumericValues as _NumericValues,
     Fit,
@@ -72,6 +73,14 @@ class DensityField(_Enum):
     X = "x"
     DENSITY = "density"
     CUMULATIVE = "cumulative"
+    GROUP = "group"
+    HUE = "hue"
+
+
+class EcdfField(_Enum):
+    X = "x"
+    MASS = "mass"
+    VALUES = "values"
     GROUP = "group"
     HUE = "hue"
 
@@ -146,9 +155,9 @@ class Kernel(_Enum):
                               atol=atol, rtol=rtol, max_evals=max_evals)
 
 
-StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | RankField | FitField | SummaryField | IntervalField | PercentileField | WaterfallField | _DataRole
+StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | EcdfField | RankField | FitField | SummaryField | IntervalField | PercentileField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
-ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
+ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
 
 __all__ = [
@@ -158,6 +167,7 @@ __all__ = [
     "DisplayInterval",
     "WaterfallField",
     "DensityField",
+    "EcdfField",
     "RankField",
     "FitField",
     "Kernel",

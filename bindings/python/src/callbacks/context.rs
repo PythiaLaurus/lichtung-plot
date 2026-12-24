@@ -140,6 +140,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Scatter => "scatter",
         core::plots::PlotKind::Histogram => "histogram",
         core::plots::PlotKind::Density => "density",
+        core::plots::PlotKind::Ecdf => "ecdf",
         core::plots::PlotKind::Qq => "qq",
         core::plots::PlotKind::PointInterval => "point_interval",
         core::plots::PlotKind::Line => "line",

@@ -195,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath,
+            Scatter, Histogram, Density, Ecdf, Qq, PointInterval, Line, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -356,17 +356,17 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Line, Trajectory, LinePath,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Trajectory, LinePath,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
     };
     (DistributionSamples, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density], $config => $body)
+        prepare_kinds!($native, [Histogram, Density, Ecdf], $config => $body)
     };
     (SampleWeights, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar], $config => $body)
@@ -375,7 +375,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Qq, PointInterval,
             Line, Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -396,7 +396,7 @@ macro_rules! prepare_capability {
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Qq, PointInterval, Line, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, Trajectory,
             LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Violin, Raincloud, Regression], $config => $body)
     };
@@ -1500,6 +1500,11 @@ owner_api! {
             value: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
             group: Option<&Bound<'_, PyAny>>,
         ) => Density, DensityArgs { value, hue, group };
+        #[pyo3(signature = (data=None, *, samples, hue=None, group=None))]
+        fn ecdf(
+            samples: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
+            group: Option<&Bound<'_, PyAny>>,
+        ) => Ecdf, EcdfArgs { samples, hue, group };
         #[pyo3(signature = (data=None, *, value))]
         fn qq(value: &Bound<'_, PyAny>) => Qq, QqArgs { value };
         #[pyo3(signature = (data=None, *, category, estimate, lower, upper))]
@@ -3435,6 +3440,7 @@ owner_api! {
         let weights = match native.as_ref() {
             NativePlot::Density(config) => config.native.get_weights(),
             NativePlot::Histogram(config) => config.native.get_weights(),
+            NativePlot::Ecdf(config) => config.native.get_weights(),
             _ => return Err(PyTypeError::new_err("weights require a sample distribution")),
         };
         Ok(weights.cloned().map(|native| values::data::PyNumericValues {native}))
@@ -3480,6 +3486,7 @@ owner_api! {
         let policy = match native.as_ref() {
             NativePlot::Density(config) => config.native.get_normalization(),
             NativePlot::Histogram(config) => config.native.get_normalization(),
+            NativePlot::Ecdf(config) => config.native.get_normalization(),
             _ => return Err(PyTypeError::new_err("normalization requires a sample distribution")),
         };
         values::distribution::get_normalization(py,policy)
@@ -3515,6 +3522,10 @@ owner_api! {
                 NativePlot::Histogram(mut config) => {
                     config.native = config.native.normalization(policy);
                     Ok(NativePlot::Histogram(config))
+                }
+                NativePlot::Ecdf(mut config) => {
+                    config.native = config.native.normalization(policy);
+                    Ok(NativePlot::Ecdf(config))
                 }
                 _ => Err(PyTypeError::new_err("normalization requires a sample distribution")),
             }
@@ -4836,6 +4847,76 @@ owner_api! {
             config.native = config.native.cumulative(enabled);
             Ok(NativePlot::Density(config))
         })
+    }
+
+    fn ecdf_complementary(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Ecdf(mut config) = native else {
+                return Err(PyTypeError::new_err("complementary requires an Ecdf"));
+            };
+            config.native = config.native.complementary(enabled);
+            Ok(NativePlot::Ecdf(config))
+        })
+    }
+
+    fn ecdf_tail(slf: &Bound<'_, Self>, tail: &str) -> PyResult<()> {
+        let tail = match tail {
+            "at_or_below" => lichtung_plot::stats::EcdfTail::AtOrBelow,
+            "above" => lichtung_plot::stats::EcdfTail::Above,
+            "at_or_above" => lichtung_plot::stats::EcdfTail::AtOrAbove,
+            _ => return Err(PyValueError::new_err(
+                "tail must be 'at_or_below', 'above' or 'at_or_above'",
+            )),
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Ecdf(mut config) = native else {
+                return Err(PyTypeError::new_err("tail requires an Ecdf"));
+            };
+            config.native = config.native.tail(tail);
+            Ok(NativePlot::Ecdf(config))
+        })
+    }
+
+    fn ecdf_stat(slf: &Bound<'_, Self>, stat: &str) -> PyResult<()> {
+        let stat = match stat {
+            "proportion" => lichtung_plot::stats::EcdfStat::Proportion,
+            "count" => lichtung_plot::stats::EcdfStat::Count,
+            "percent" => lichtung_plot::stats::EcdfStat::Percent,
+            _ => return Err(PyValueError::new_err(
+                "stat must be 'proportion', 'count' or 'percent'",
+            )),
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Ecdf(mut config) = native else {
+                return Err(PyTypeError::new_err("stat requires an Ecdf"));
+            };
+            config.native = config.native.stat(stat);
+            Ok(NativePlot::Ecdf(config))
+        })
+    }
+
+    fn get_ecdf_tail(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ecdf(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("tail requires an Ecdf"));
+        };
+        Ok(config.native.get_tail().name())
+    }
+
+    fn get_ecdf_complementary(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ecdf(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("complementary requires an Ecdf"));
+        };
+        Ok(config.native.get_complementary())
+    }
+
+    fn get_ecdf_stat(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ecdf(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("stat requires an Ecdf"));
+        };
+        Ok(config.native.get_stat().name())
     }
 
     fn qq_reference_line(slf: &Bound<'_, Self>, line: &str) -> PyResult<()> {
@@ -6762,6 +6843,10 @@ owner_api! {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Histogram),
+                NativePlot::Ecdf(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Ecdf),
                 NativePlot::Qq(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::ProbabilityPlot),
                 NativePlot::Regression(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Fit),
                 NativePlot::Bar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),

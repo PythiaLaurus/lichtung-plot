@@ -30,7 +30,7 @@ mod colors;
 mod groups;
 mod layer;
 pub(crate) use layer::LayerPlan;
-mod mass;
+pub(crate) mod mass;
 mod measure;
 mod overlay;
 mod population;

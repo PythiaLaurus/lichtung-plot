@@ -159,6 +159,7 @@ families!(
     Scatter,
     Histogram,
     Density,
+    Ecdf,
     Qq,
     PointInterval,
     Line,

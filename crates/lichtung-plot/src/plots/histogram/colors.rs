@@ -2,10 +2,7 @@
 use super::HistogramSemantics;
 use crate::{
     builder::PlotDescription,
-    data::{
-        source::{collect_source, reserve_source, sort_source_by},
-        CollectivePair,
-    },
+    data::{source::reserve_source, CollectivePair},
     decorations::legend::{source::FillRole, GuideSourceKey},
     font::canonical::OperationContext,
     orchestrator::registration::CategoricalBinding,
@@ -46,14 +43,7 @@ impl HistogramSemantics {
         &self,
         collectives: Option<&[CollectivePair]>,
     ) -> Result<Vec<(usize, usize)>> {
-        let mut order = collect_source(self.series.iter().enumerate().map(|(index, group)| {
-            let ordinal = collectives
-                .and_then(|pairs| pairs.iter().position(|pair| *pair == group.identity))
-                .unwrap_or(index);
-            Ok((ordinal, index))
-        }))?;
-        sort_source_by(&mut order, Ord::cmp)?;
-        Ok(order)
+        crate::data::CollectivePair::order(self.series.iter().map(|s| &s.identity), collectives)
     }
 
     pub(crate) fn guide_entries_in_order(

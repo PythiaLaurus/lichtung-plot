@@ -32,6 +32,12 @@
 每个面板都把样本绑定到对应的图族。换成自己的数据时，分组视图替换三组样本数据，
 Q-Q 面板替换 Warm hold 样本。
 
+一维经验累计分布使用 `Plot::ecdf(samples)`，可带有限非负权重，并选择
+`EcdfTail::{AtOrBelow, Above, AtOrAbove}`、`EcdfStat::{Proportion, Count, Percent}`
+和明确的 `DistributionNormalization` 总体。相同值合并为一次跳跃并保留全部来源成员；
+共享分母的互补值始终按本组总量 `W` 用 `(W - C) / D` 计算。对应选项和结果字段见
+[Python 一节](#python)。
+
 运行 `cargo run --locked --offline -p lichtung-plot --example 18_distribution_diagnostics`。
 [完整源码](examples/lichtung-plot/18_distribution_diagnostics.rs) ·
 [原尺寸 SVG](gallery/distribution-diagnostics/distribution_diagnostics.svg) ·

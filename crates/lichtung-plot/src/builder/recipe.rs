@@ -20,9 +20,9 @@ use crate::{
         RecipeFigure,
     },
     spec::{
-        AxisScale, BarSpacing, CategoryOrder, HeatmapLayout, HistogramBins, HistogramStat,
-        LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind, QqLine,
-        RawOverlay, RegressionBand, ValueSort,
+        AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
+        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
+        QqLine, RawOverlay, RegressionBand, ValueSort,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -632,6 +632,10 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<DistributionScope>("histogram_bin_scope"),
     grammar::optional::<DistributionNormalization>("histogram_normalization"),
     grammar::optional::<DistributionNormalization>("density_normalization"),
+    grammar::optional::<DistributionNormalization>("ecdf_normalization"),
+    grammar::optional::<bool>("ecdf_complementary"),
+    grammar::optional::<EcdfTail>("ecdf_tail"),
+    grammar::optional::<EcdfStat>("ecdf_stat"),
     grammar::optional::<bool>("density_cumulative"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
@@ -989,13 +993,27 @@ impl Blueprint {
             field(fields, "density_grid_scope", Some(DistributionScope::Group))?;
         let distribution_normalization = field(
             fields,
-            if kind == PlotKind::Histogram {
-                "histogram_normalization"
-            } else {
-                "density_normalization"
+            match kind {
+                PlotKind::Histogram => "histogram_normalization",
+                PlotKind::Ecdf => "ecdf_normalization",
+                _ => "density_normalization",
             },
             Some(DistributionNormalization::WithinGroup),
         )?;
+        let ecdf_complementary = fields
+            .get("ecdf_complementary")
+            .map(|item| bool::decode(item, None))
+            .transpose()?;
+        let ecdf_tail = fields
+            .get("ecdf_tail")
+            .map(|item| EcdfTail::decode(item, None))
+            .transpose()?;
+        if ecdf_complementary.is_some() && ecdf_tail.is_some() {
+            return Err(invalid(
+                "ecdf_complementary and ecdf_tail are mutually exclusive tail declarations",
+            ));
+        }
+        let ecdf_stat = field(fields, "ecdf_stat", Some(EcdfStat::Proportion))?;
         let density_domain = DensityDomain {
             support: fields
                 .get("density_support")
@@ -1207,6 +1225,9 @@ impl Blueprint {
                 payload.distribution_normalization = distribution_normalization;
                 payload.histogram_bin_scope = histogram_bin_scope;
                 payload.density_domain = density_domain;
+                payload.ecdf_tail = ecdf_tail;
+                payload.ecdf_complementary = ecdf_complementary;
+                payload.ecdf_stat = ecdf_stat;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
                 payload.legend_policy = legend_policy;
@@ -2368,14 +2389,28 @@ impl PlotDescription {
         );
         authored(
             &mut fields,
-            if self.kind() == PlotKind::Histogram {
-                "histogram_normalization"
-            } else {
-                "density_normalization"
+            match self.kind() {
+                PlotKind::Histogram => "histogram_normalization",
+                PlotKind::Ecdf => "ecdf_normalization",
+                _ => "density_normalization",
             },
             &payload.distribution_normalization,
             &DistributionNormalization::WithinGroup,
         );
+        if self.kind() == PlotKind::Ecdf {
+            self.ecdf_tail_spec()?;
+            if let Some(enabled) = payload.ecdf_complementary {
+                fields.insert("ecdf_complementary", enabled.encode());
+            } else if let Some(tail) = payload.ecdf_tail {
+                fields.insert("ecdf_tail", tail.encode());
+            }
+            authored(
+                &mut fields,
+                "ecdf_stat",
+                &payload.ecdf_stat,
+                &EcdfStat::Proportion,
+            );
+        }
         let domain = payload.density_domain;
         if let Some((lo, hi)) = domain.support {
             fields.insert("density_support", array(&[lo, hi]));

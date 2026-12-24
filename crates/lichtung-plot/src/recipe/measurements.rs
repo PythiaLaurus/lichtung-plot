@@ -276,7 +276,7 @@ pub(super) fn input_axis(kind: PlotKind, key: &str) -> Option<usize> {
     use PlotKind as P;
     match (kind, key) {
         (_, "x")
-        | (P::Density | P::Histogram, "values")
+        | (P::Density | P::Ecdf | P::Histogram, "values")
         | (P::PointInterval | P::Forest | P::Coefficient, "estimate" | "lower" | "upper")
         | (P::HorizontalBar | P::StackedHorizontalBar | P::Beeswarm, "value" | "lower" | "upper")
         | (P::Waterfall, "deltas")

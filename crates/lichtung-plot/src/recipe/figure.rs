@@ -384,7 +384,7 @@ pub(crate) fn check_floats(
 }
 
 families! {
-    Scatter=>"scatter", Histogram=>"histogram", Density=>"density", Qq=>"qq",
+    Scatter=>"scatter", Histogram=>"histogram", Density=>"density", Ecdf=>"ecdf", Qq=>"qq",
     PointInterval=>"point_interval", Line=>"line", Trajectory=>"trajectory", LinePath=>"line_path",
     Interaction=>"interaction", Coefficient=>"coefficient", Forest=>"forest", Dumbbell=>"dumbbell",
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",

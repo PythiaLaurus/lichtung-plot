@@ -240,19 +240,7 @@ impl PreparedDensity {
         &self,
         collectives: Option<&[crate::data::CollectivePair]>,
     ) -> Result<Vec<(usize, usize)>, Error> {
-        let mut order = crate::data::source::collect_source(self.curves.iter().enumerate().map(
-            |(index, curve)| {
-                let pairs = collectives.unwrap_or(&[]);
-
-                let key = pairs
-                    .iter()
-                    .position(|pair| pair == &curve.identity)
-                    .unwrap_or(index);
-                Ok((key, index))
-            },
-        ))?;
-        crate::data::source::sort_source_by(&mut order, |a, b| (a.0, a.1).cmp(&(b.0, b.1)))?;
-        Ok(order)
+        crate::data::CollectivePair::order(self.curves.iter().map(|s| &s.identity), collectives)
     }
 
     pub(crate) fn guide_entries_in_order(
@@ -770,7 +758,8 @@ fn prepare_density_for_chart(
     let (order, slot) = match curves {
         Curves::All(parent) => (parent.unwrap_or(&channels.identities), None),
         Curves::One(owner, group) => {
-            let index = result::resolve_group(chart, owner, &channels.identities, group)?;
+            let index =
+                crate::data::group_key::resolve_group(chart, owner, &channels.identities, group)?;
             let identity = &channels.identities[index];
             let first = crate::data::source::source_position(&channels.rows, |row| row == identity)
                 .expect("a selected density group was observed in this panel");

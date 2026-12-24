@@ -37,7 +37,7 @@ publication.
 
 ## Family Frontends And Ownership
 
-Each adapter adds 25 root family aliases of its actual
+Each adapter adds 26 root family aliases of its actual
 `PlotAdapter<'source, kind::Family>`. `Family::new(...)` and
 `Family::from_data(source, ...)` return the same exact-family frontend as standard
 `Result<Self, AdapterError>`. `new` snapshots direct inputs without installing an
@@ -123,6 +123,7 @@ from lengths or a similar upstream plotting signature.
 | Scatter | x, y-or-ys | Actual numeric coordinates; explicit indexed modes. |
 | Histogram | samples | Native samples with optional numeric mass weights; geometry binds supplied bins and optional KDE/rug columns. |
 | Density | value | Native sample density with built-in kernel, bandwidth and adjustment configuration readback. |
+| Ecdf | samples | Native empirical CDF with optional mass weights; `normalization`, `complementary`, `tail` and `stat` configure the denominator, endpoint convention and vertical statistic, with `get_tail`, `get_complementary`, `get_stat` and `get_normalization` readback. |
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
 | Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper), independent PointLayer, and optional shared connection template between adjacent retained endpoints. |

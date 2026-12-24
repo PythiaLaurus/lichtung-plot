@@ -223,6 +223,11 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Ecdf(marks) => {
+                for value in marks.hue_levels() {
+                    include(value)?;
+                }
+            }
             F::Interaction(marks) => {
                 for value in marks.color_keys() {
                     include(value)?;
@@ -354,6 +359,21 @@ pub(crate) fn guide_sources(
         PlotKind::Density => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Density(marks) => Some(marks),
+                _ => None,
+            })?;
+            let order =
+                marks.group_order(parent_orders.collectives.as_deref().map(Vec::as_slice))?;
+            marks.guide_entries_in_order(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+                &order,
+            )
+        }
+        PlotKind::Ecdf => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Ecdf(marks) => Some(marks),
                 _ => None,
             })?;
             let order =
@@ -723,6 +743,7 @@ fn append_added_layer_guide_keys(
                     | PlotKind::Regression
                     | PlotKind::Histogram
                     | PlotKind::Density
+                    | PlotKind::Ecdf
             ),
             AddedLayerContent::Authored(layer) => layer.elements.iter().any(|el| {
                 matches!(
@@ -1024,6 +1045,7 @@ pub(crate) fn alpha_sources(
             standard!(F::Line { marks, .. } => marks);
         }
         PlotKind::Density => standard!(F::Density(marks) => marks),
+        PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),
         PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {

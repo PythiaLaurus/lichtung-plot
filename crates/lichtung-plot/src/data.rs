@@ -1007,6 +1007,34 @@ pub(crate) struct CollectivePair {
 }
 
 impl CollectivePair {
+    /// Match each local series to its declaration ordinal once, even if the
+    /// panel omits groups or encounters them in a different order.
+    pub(crate) fn order<'a>(
+        local: impl ExactSizeIterator<Item = &'a Self>,
+        parent: Option<&[Self]>,
+    ) -> crate::Result<Vec<(usize, usize)>> {
+        let mut order = source::collect_source((0..local.len()).map(|i| Ok((i, i))))?;
+        let Some(parent) = parent else {
+            return Ok(order);
+        };
+        let mut indices = std::collections::HashMap::new();
+        indices
+            .try_reserve(local.len())
+            .map_err(|error| crate::Error::Render(format!("series order: {error}").into()))?;
+        for (i, pair) in local.enumerate() {
+            crate::operation::check()?;
+            indices.insert(pair, i);
+        }
+        for (ordinal, pair) in parent.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(&i) = indices.get(pair) {
+                order[i].0 = ordinal;
+            }
+        }
+        source::sort_source_by(&mut order, Ord::cmp)?;
+        Ok(order)
+    }
+
     /// Distinct color levels in observation order. A hue may occur in
     /// several statistical groups, but owns only one categorical color.
     pub(crate) fn hue_levels<'a>(

@@ -48,13 +48,13 @@ pub(crate) use facets::{
     facet_wrap_cells,
 };
 pub(crate) use families::{
-    bar, beeswarm, coefficient, density, dumbbell, forest, horizontal_bar, interaction, line_path,
-    marginal, point_interval, qq, regression, stacked_bar, stacked_horizontal_bar, trajectory,
-    waterfall, BarArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, DensityArgs, DumbbellArgs,
-    ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs,
-    LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs,
-    RegressionArgs, StackedBarArgs, StackedHorizontalBarArgs, TrajectoryArgs, ViolinArgs,
-    WaterfallArgs,
+    bar, beeswarm, coefficient, density, dumbbell, ecdf, forest, horizontal_bar, interaction,
+    line_path, marginal, point_interval, qq, regression, stacked_bar, stacked_horizontal_bar,
+    trajectory, waterfall, BarArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, DensityArgs,
+    DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs,
+    InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs,
+    RaincloudArgs, RegressionArgs, StackedBarArgs, StackedHorizontalBarArgs, TrajectoryArgs,
+    ViolinArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{composite_precomputed_kde, histogram, owned_raincloud, raincloud};
 pub(crate) use layers::{

@@ -2207,6 +2207,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Rug, None, 0),
         ],
         K::Density => &[(R::DensityCurve, None, 0), (R::DensityFill, None, 0)],
+        K::Ecdf => &[(R::Line, None, 0)],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),

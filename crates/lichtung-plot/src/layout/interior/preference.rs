@@ -335,6 +335,17 @@ pub(crate) fn mark_preference(
             )?;
             (marks.primary_mark_count(), line.max(x).max(y))
         }
+        PlotKind::Ecdf => {
+            let marks = standard!("Ecdf", F::Ecdf(marks) => marks);
+            let line = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_data_lines()
+                    .get_density_line()
+                    .backend_style((0, 0, 0)),
+            )?;
+            (marks.primary_mark_count(), line)
+        }
         PlotKind::Qq => {
             let marks = standard!("Qq", F::Qq(marks) => marks);
             (

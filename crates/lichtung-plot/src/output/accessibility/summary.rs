@@ -4,7 +4,7 @@ use super::{capture::Plan, AccessibilityRole as Role, Tree};
 use crate::{
     data::GroupKey,
     elements::LayerSlot,
-    stats::{HistogramStat, ScientificResult},
+    stats::{EcdfStat, EcdfTail, HistogramStat, ScientificResult},
     Result,
 };
 use std::collections::HashMap;
@@ -18,6 +18,8 @@ pub enum AccessibilityStatistic {
     Histogram(HistogramStat),
     /// Evaluated density.
     Density,
+    /// Empirical cumulative distribution with its actual statistic and tail.
+    Ecdf(EcdfStat, EcdfTail),
     /// Probability plot quantiles.
     ProbabilityPlot,
     /// Fitted model.
@@ -100,6 +102,7 @@ impl Tree {
             let (statistic, domains) = match entry.value() {
                 R::Histogram(v) => (S::Histogram(v.bin_stat()), v.domains()),
                 R::Density(v) => (S::Density, v.domains()),
+                R::Ecdf(v) => (S::Ecdf(v.stat(), v.tail()), v.domains()),
                 R::ProbabilityPlot(v) => (S::ProbabilityPlot, v.domains()),
                 R::Fit(v) => (S::Fit, v.domains()),
                 R::Stat(v) => (S::Stat, v.domains()),

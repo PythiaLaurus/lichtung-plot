@@ -1466,6 +1466,9 @@ impl SharedPayload {
         self.distribution_normalization
             .clone_from(&src.distribution_normalization);
         self.density_domain = src.density_domain;
+        self.ecdf_tail = src.ecdf_tail;
+        self.ecdf_complementary = src.ecdf_complementary;
+        self.ecdf_stat = src.ecdf_stat;
     }
 
     // Dense slots are the common case. Imports, point additions and deletions
@@ -1800,6 +1803,9 @@ pub(crate) struct SharedPayload {
     pub(crate) density_grid_scope: crate::stats::DistributionScope,
     pub(crate) distribution_normalization: crate::stats::DistributionNormalization,
     pub(crate) density_domain: crate::stats::DensityDomain,
+    pub(crate) ecdf_tail: Option<crate::spec::EcdfTail>,
+    pub(crate) ecdf_complementary: Option<bool>,
+    pub(crate) ecdf_stat: crate::spec::EcdfStat,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
     pub(super) legend_policy: LegendPolicy,
@@ -2254,6 +2260,9 @@ impl PlotDescription {
                 histogram_bin_scope: crate::stats::DistributionScope::Panel,
                 distribution_normalization: crate::stats::DistributionNormalization::WithinGroup,
                 density_domain: crate::stats::DensityDomain::default(),
+                ecdf_tail: None,
+                ecdf_complementary: None,
+                ecdf_stat: crate::spec::EcdfStat::Proportion,
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
                 legend_policy: LegendPolicy::Automatic,
@@ -3426,6 +3435,31 @@ impl PlotDescription {
     pub(crate) fn input_ref(&self) -> &PlotInput {
         &self.payload.input
     }
+
+    pub(crate) fn ecdf_tail_spec(&self) -> crate::Result<crate::spec::EcdfTail> {
+        let payload = &self.payload;
+        if payload.ecdf_tail.is_some() && payload.ecdf_complementary.is_some() {
+            return Err(crate::Error::Data(
+                "ecdf: complementary and tail are mutually exclusive tail declarations; specify one"
+                    .into(),
+            ));
+        }
+        Ok(self.ecdf_tail_readback())
+    }
+
+    pub(crate) fn ecdf_tail_readback(&self) -> crate::spec::EcdfTail {
+        self.payload
+            .ecdf_tail
+            .unwrap_or(if self.payload.ecdf_complementary == Some(true) {
+                crate::spec::EcdfTail::Above
+            } else {
+                crate::spec::EcdfTail::AtOrBelow
+            })
+    }
+
+    pub(crate) fn ecdf_stat_spec(&self) -> crate::spec::EcdfStat {
+        self.payload.ecdf_stat
+    }
 }
 
 /// Unique primary point-mark role directly owned by single-point scientific families.
@@ -3459,6 +3493,7 @@ pub(crate) const fn primary_single_point_role(
         PlotKind::Dumbbell
         | PlotKind::Histogram
         | PlotKind::Density
+        | PlotKind::Ecdf
         | PlotKind::Heatmap
         | PlotKind::Bar
         | PlotKind::HorizontalBar

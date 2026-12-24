@@ -266,6 +266,55 @@ its own bandwidth and members. The result's `denominator` reports the
 population mass. Both density and cumulative probability include the
 group's share of that mass.
 
+### Empirical cumulative distributions
+
+`ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal
+values are merged into one jump in a stable sort, and all source rows of a tie
+remain members of that jump. `tail="at_or_below"` (default) is the right-continuous
+`X <= x` cumulative share; `complementary=True` or `tail="above"` is the strict
+right-continuous `X > x` reverse tail; `tail="at_or_above"` is the inclusive
+`X >= x` left-continuous reverse tail. `complementary` and `tail` are mutually
+exclusive declarations. Use `.get_tail()`, `.get_complementary()` and
+`.get_stat()` to read the configuration. `stat="proportion"` (default),
+`"count"` and `"percent"` select the vertical statistic.
+
+`weights=` or `.weights(values)` supplies finite nonnegative mass; inspect it
+with `.get_weights()` and restore equal mass with `.weights(None)`. For mass `m`
+at a jump, cumulative mass `C`, group total `W` and selected population
+denominator `D`, ordinary values are `C/D` (or `C` for count), complementary
+values are `(W-C)/D`, and `at_or_above` values are `(W-C_previous)/D`; `percent`
+multiplies by 100. The complement is always computed from the group's own `W`,
+never as `1 - F` against a shared denominator. `.normalization("within_group" |
+"within_panel" | "pooled")` and `.normalization(by=[...])` choose `D`. A
+positive required denominator must exist; a zero-mass observed group contributes
+zero to a positive pooled denominator, while a zero required denominator fails
+with its group and option. A non-default normalization scope is named on the
+automatic statistic axis unless an explicit `y_label` is supplied.
+
+`result = plot.stat_result()` returns an `EcdfResult` with `.x`, `.mass`,
+`.values`, `.tail`, `.stat`, `.denominator`, `.fields`, `.domains()` and
+`.members(at, domain=...)`. Unweighted mass is exact integer counts; weighted
+mass is numeric with the weight unit. Count remains an exact integer payload
+without weights (with a `count` field unit when the x axis is measured);
+proportion has unit `1` and percent has unit `%`. `EcdfField.X`, `MASS` and `VALUES`
+name the fields, with `GROUP` and `HUE` for grouped and colored curves;
+`.fields.values(EcdfField.VALUES)` reads the payload and
+`.fields.members(EcdfField.VALUES)` reads each jump's original members. A
+grouped or faceted ECDF uses `.stat_result(group=...)` or `render_with_results()`;
+`result.denominator` reports the selected count or weight sum.
+
+The line preserves the original x coordinate and converts x display targets with
+`x_unit`/`x_target_unit` without swapping the inequality; a decreasing target
+reverses the displayed jump order and continuity without changing members.
+`y_unit` and `y_target_unit` follow the count mass unit or the dimensionless
+probability unit (including `%`); target conversion uses the exact mass ratio
+and rounds only the final binary64 value, including strict-tail baselines and
+weighted counts. `hide` and style edits affect the line appearance only. A full
+recipe stores `input.samples.values` and optional `weights`, plus
+`ecdf_normalization`, `ecdf_stat`, and, when set, either a Boolean `ecdf_complementary` or
+`ecdf_tail = "at_or_below" | "above" | "at_or_above"`. Replacing data recomputes
+the jumps and members; a frozen output and its result are not recomputed.
+
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the

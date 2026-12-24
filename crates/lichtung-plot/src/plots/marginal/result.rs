@@ -7,7 +7,7 @@ use crate::{
     layout::{MarginalRegion, PanelPath, PanelStep},
     operation::OperationOptions,
     plots::{
-        density::result::{resolve_group, DensityDisplay, DensityValues},
+        density::result::{DensityDisplay, DensityValues},
         DensityResult,
     },
     Result,
@@ -96,7 +96,8 @@ fn prepare_result(
     selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
     let paired = super::paired_rows(chart, data)?;
-    let index = resolve_group(chart, owner, &paired.channels.identities, selected)?;
+    let index =
+        crate::data::group_key::resolve_group(chart, owner, &paired.channels.identities, selected)?;
     // The display divisor is the maximum across all curves on this strip.
     let (mut groups, _) = super::build_groups(chart, data, paired, [side == 0, side == 1])?;
     let measure = super::measurements::StripMeasure::prepare(

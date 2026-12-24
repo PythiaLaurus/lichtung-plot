@@ -11,6 +11,8 @@ pub use categorical_distribution::result::BoxSummary;
 pub use violin::result::{DensityProfiles, ProfileCounts};
 pub(crate) mod density;
 pub use density::DensityResult;
+pub(crate) mod ecdf;
+pub use ecdf::result::EcdfResult;
 pub(crate) mod distribution_sample;
 mod distribution_units;
 pub(crate) mod drawing;
@@ -50,7 +52,7 @@ pub use crate::geometry::{
 };
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
-    BarInput, BarSamples, BarSpacing, CoefficientInput, DumbbellEndpoints, HeatmapLayout,
-    HeatmapNullRowAnnotation, HistogramComposite, HistogramKde, InteractionStyle, KdeOverlay,
-    LabelEndpoints, LinePathStyle, PlotKind, QqLine, RawOverlay, WaterfallLabels,
+    BarInput, BarSamples, BarSpacing, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail,
+    HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, HistogramKde, InteractionStyle,
+    KdeOverlay, LabelEndpoints, LinePathStyle, PlotKind, QqLine, RawOverlay, WaterfallLabels,
 };

@@ -1172,6 +1172,10 @@ family_forward!(Histogram, bin_scope(scope: lichtung_plot::stats::DistributionSc
 family_forward!(Histogram, normalization(policy: lichtung_plot::stats::DistributionNormalization));
 family_forward!(Density, grid_scope(scope: lichtung_plot::stats::DistributionScope));
 family_forward!(Density, normalization(policy: lichtung_plot::stats::DistributionNormalization));
+family_forward!(Ecdf, normalization(policy: lichtung_plot::stats::DistributionNormalization));
+family_forward!(Ecdf, complementary(enabled: bool));
+family_forward!(Ecdf, tail(tail: lichtung_plot::stats::EcdfTail));
+family_forward!(Ecdf, stat(stat: lichtung_plot::stats::EcdfStat));
 family_forward!(Qq, reference_line(line: QqLine));
 family_forward!(Regression, band(band: RegressionBand));
 impl PlotAdapter<'_, kind::Line> {
@@ -1244,6 +1248,29 @@ impl PlotAdapter<'_, kind::Density> {
     #[must_use]
     pub fn get_cumulative(&self) -> bool {
         self.plot.get_cumulative()
+    }
+}
+
+impl PlotAdapter<'_, kind::Ecdf> {
+    /// Read the configured empirical tail direction.
+    #[must_use]
+    pub fn get_tail(&self) -> lichtung_plot::stats::EcdfTail {
+        self.plot.get_tail()
+    }
+    /// Whether the tail is the strict complementary `X > x`.
+    #[must_use]
+    pub fn get_complementary(&self) -> bool {
+        self.plot.get_complementary()
+    }
+    /// Read the configured vertical statistic.
+    #[must_use]
+    pub fn get_stat(&self) -> lichtung_plot::stats::EcdfStat {
+        self.plot.get_stat()
+    }
+    /// Read the population used to normalize the statistic.
+    #[must_use]
+    pub fn get_normalization(&self) -> &lichtung_plot::stats::DistributionNormalization {
+        self.plot.get_normalization()
     }
 }
 
@@ -1949,6 +1976,7 @@ macro_rules! stat_result {
 stat_result!(Drawing, crate::stats::StatResult);
 stat_result!(Histogram, crate::plots::HistogramResult);
 stat_result!(Density, crate::plots::DensityResult);
+stat_result!(Ecdf, crate::plots::EcdfResult);
 stat_result!(Qq, crate::plots::ProbabilityPlotResult);
 stat_result!(Regression, crate::stats::FitResult);
 stat_result!(Bar, crate::stats::StatResult);
@@ -1995,6 +2023,7 @@ distribution_group_result!(Matrix, DensityResult);
 distribution_group_result!(MappedMatrix, DensityResult);
 distribution_group_result!(MappedMarginal, DensityResult);
 distribution_group_result!(Histogram, HistogramResult);
+distribution_group_result!(Ecdf, EcdfResult);
 
 macro_rules! regional_density_result {
     ($kind:ident) => {

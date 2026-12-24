@@ -855,6 +855,7 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         ],
         PlotInput::Histogram { .. }
         | PlotInput::Density { .. }
+        | PlotInput::Ecdf { .. }
         | PlotInput::Qq { .. }
         | PlotInput::Regression { .. }
         | PlotInput::Marginal { .. }

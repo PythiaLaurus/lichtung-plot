@@ -101,6 +101,7 @@ from ._native import (
     DensityProfiles,
     HistogramResult,
     DensityResult,
+    EcdfResult,
     ProbabilityPlotResult,
     FitResult,
     StatResult,
@@ -3548,6 +3549,43 @@ class Density(
         return self._owner.get_density_cumulative()
 
 
+class Ecdf(
+    _DistributionSamples, _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> EcdfResult:
+        """Prepare the actual empirical jumps without rendering."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(EcdfResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
+
+    def complementary(self, enabled: bool = True) -> Ecdf:
+        """Use the strict complementary `X > x` tail instead of `X <= x`."""
+        self._owner.ecdf_complementary(enabled)
+        return self
+
+    def tail(self, tail: Literal["at_or_below", "above", "at_or_above"]) -> Ecdf:
+        """Select the endpoint-inclusive or strict empirical tail direction."""
+        self._owner.ecdf_tail(tail)
+        return self
+
+    def stat(self, stat: Literal["proportion", "count", "percent"]) -> Ecdf:
+        """Select the vertical cumulative statistic."""
+        self._owner.ecdf_stat(stat)
+        return self
+
+    def get_tail(self) -> Literal["at_or_below", "above", "at_or_above"]:
+        return self._owner.get_ecdf_tail()
+
+    def get_complementary(self) -> bool:
+        return self._owner.get_ecdf_complementary()
+
+    def get_stat(self) -> Literal["proportion", "count", "percent"]:
+        return self._owner.get_ecdf_stat()
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -4708,6 +4746,31 @@ def density(
     plot.boundary(boundary)
     plot.support_norm(support_norm)
     plot.cumulative(cumulative)
+    return plot
+
+
+def ecdf(
+    data: _DataSource | None = None, *, samples: _NumericInput,
+    weights: _NumericInput | None = None,
+    complementary: bool = cast(bool, _UNSET),
+    tail: Literal["at_or_below", "above", "at_or_above"] | None = None,
+    stat: Literal["proportion", "count", "percent"] = "proportion",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Ecdf:
+    if complementary is not _UNSET and tail is not None:
+        raise ValueError("complementary and tail are mutually exclusive tail declarations")
+    plot = Ecdf._from_owner(
+        _native._PlotOwner.ecdf(data, samples=samples, hue=hue, group=group)
+    )
+    if weights is not None:
+        plot.weights(weights)
+    if tail is not None:
+        plot.tail(tail)
+    if complementary is not _UNSET:
+        plot.complementary(complementary)
+    plot.stat(stat).normalization(normalization)
     return plot
 
 

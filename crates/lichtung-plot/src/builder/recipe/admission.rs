@@ -291,6 +291,15 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             ],
         ),
         (
+            kind == PlotKind::Ecdf,
+            &[
+                "ecdf_complementary",
+                "ecdf_tail",
+                "ecdf_stat",
+                "ecdf_normalization",
+            ],
+        ),
+        (
             kind == PlotKind::Density,
             &[
                 "density_support",

@@ -138,6 +138,7 @@ impl PlotInput {
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
+            | P::Ecdf { values, .. }
             | P::PointInterval {
                 estimate: values, ..
             }
@@ -168,7 +169,7 @@ impl PlotDescription {
     fn distribution_height_side(&self) -> Option<usize> {
         matches!(
             self.input_ref(),
-            PlotInput::Histogram { .. } | PlotInput::Density { .. }
+            PlotInput::Histogram { .. } | PlotInput::Density { .. } | PlotInput::Ecdf { .. }
         )
         .then(|| self.payload.axis_order.pair([0, 1])[1])
     }

@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [25 families](#families), add labels and export it. The same plot can serve
+the [26 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -321,6 +321,28 @@ at each site. `.normalization(by=["site", "arm"])` then divides each
 curve by its site and arm population across time. Inspect the rules with
 `.get_grid_scope()` and `.get_normalization()`. For the mass of the entire
 sample declaration use `.normalization("pooled")`.
+
+`ecdf(samples=v)` draws the empirical cumulative distribution. Equal values
+are merged into one jump in a stable sort; `tail="at_or_below"` (the default)
+is `X <= x`, `tail="above"` or `complementary=True` is `X > x`, and
+`tail="at_or_above"` is `X >= x`. `stat="proportion"` (default), `"count"`
+and `"percent"` select the vertical statistic; `count` keeps exact integer
+counts without weights. Use `.weights(w)` for nonnegative masses and
+`.normalization("within_group" | "within_panel" | "pooled")` to choose the
+denominator explicitly. Shared denominators always compute `(W - C) / D`
+from the group's own total `W`; never derive the complement as `1 - F`.
+`result.x`, `result.mass`, `result.values`, `result.tail`, `result.stat`,
+`result.denominator`, `result.members(...)` and `result.fields` expose the
+actual jumps and original members. `EcdfField` names `X`, `MASS` and `VALUES`,
+plus `GROUP` and `HUE` for grouped and colored curves.
+The line uses the original x unit and converts display targets; `y_unit` and
+`y_target_unit` follow the count or probability unit. Target-unit conversion
+rounds the exact mass ratio only at the final binary64 value, including the
+strict-tail baseline and weighted counts. The ordinary and strict reverse tails
+are right-continuous, while `at_or_above` is left-continuous;
+no jitter is added. `complementary` and `tail` cannot both be declared. A
+non-default normalization scope is named on the automatic statistic axis unless
+an explicit `y_label` is supplied.
 
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,

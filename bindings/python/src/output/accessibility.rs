@@ -206,6 +206,7 @@ impl AccessibilitySummary {
         match self.0.statistic() {
             Statistic::Histogram(_) => "histogram",
             Statistic::Density => "density",
+            Statistic::Ecdf(_, _) => "ecdf",
             Statistic::ProbabilityPlot => "probability_plot",
             Statistic::Fit => "fit",
             Statistic::Stat => "stat",
@@ -220,6 +221,22 @@ impl AccessibilitySummary {
     fn bin_stat(&self) -> Option<&'static str> {
         match self.0.statistic() {
             Statistic::Histogram(stat) => Some(stat.name()),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn ecdf_stat(&self) -> Option<&'static str> {
+        match self.0.statistic() {
+            Statistic::Ecdf(stat, _) => Some(stat.name()),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn ecdf_tail(&self) -> Option<&'static str> {
+        match self.0.statistic() {
+            Statistic::Ecdf(_, tail) => Some(tail.name()),
             _ => None,
         }
     }

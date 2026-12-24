@@ -15,6 +15,7 @@ from ._native import (
     HistogramBinsData,
     HistogramResult,
     DensityResult,
+    EcdfResult,
     ProbabilityPlotResult,
     HistogramGeometry,
     HistogramKde,
@@ -30,6 +31,7 @@ from ._owners import (
     Coefficient,
     Density,
     Dumbbell,
+    Ecdf,
     Forest,
     Heatmap,
     Histogram,
@@ -65,6 +67,7 @@ class PlotKind(_Enum):
     SCATTER = "scatter"
     HISTOGRAM = "histogram"
     DENSITY = "density"
+    ECDF = "ecdf"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
     LINE = "line"
@@ -109,12 +112,14 @@ __all__ = [
     "Coefficient",
     "Density",
     "Dumbbell",
+    "Ecdf",
     "Forest",
     "Heatmap",
     "Histogram",
     "HistogramBinsData",
     "HistogramResult",
     "DensityResult",
+    "EcdfResult",
     "ProbabilityPlotResult",
     "HistogramGeometry",
     "HistogramKde",

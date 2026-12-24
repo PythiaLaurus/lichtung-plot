@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[25 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[26 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -265,6 +265,22 @@ grid=[-1., 0., 1.], cumulative=True)` 在给定三点的密度是 `[.25, .5, .25
 实验臂、各时段共用评估点。`.normalization(by=["site", "arm"])` 以同站同臂
 所有时段的总质量为分母。用 `.get_grid_scope()` 和 `.get_normalization()` 读回
 规则。整个样本共用分母时，用 `.normalization("pooled")`。
+
+`ecdf(samples=v)` 绘制经验累计分布。相同值经稳定排序后合并为一次跳跃；
+`tail="at_or_below"`（默认）表示 `X <= x`，`tail="above"` 或
+`complementary=True` 表示 `X > x`，`tail="at_or_above"` 表示 `X >= x`。
+`stat="proportion"`（默认）、`"count"` 和 `"percent"` 选择纵轴统计量；
+无权时 `count` 保留精确整数。用 `.weights(w)` 提供非负质量，并用
+`.normalization("within_group" | "within_panel" | "pooled")` 明确选择分母。
+共享分母的互补值始终用本组总质量 `W` 和累计质量 `C` 计算 `(W - C) / D`，
+不能用 `1 - F` 从累计比例反推。`result.x`、`result.mass`、`result.values`、
+`result.tail`、`result.stat`、`result.denominator`、`result.members(...)` 和
+`result.fields` 返回实际跳跃、来源成员与字段；`EcdfField` 提供 `X`、
+`MASS`、`VALUES`，分组和着色曲线还提供 `GROUP` 与 `HUE`。曲线使用原 x 单位并可转换显示目标；`y_unit` 与
+`y_target_unit` 按统计量使用质量或无量纲概率单位，目标转换只在最终 binary64
+值上对精确质量比舍入（包括严格尾基线和加权 count）。普通尾与严格反向尾右连续，
+`at_or_above` 左连续，不添加 jitter；`complementary` 与 `tail` 不能同时声明。
+非缺省分母范围会写入自动统计轴标题，显式 `y_label` 优先。
 
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、

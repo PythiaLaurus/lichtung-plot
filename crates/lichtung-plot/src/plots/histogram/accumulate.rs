@@ -61,7 +61,7 @@ pub(super) fn integrate(
 impl Masses {
     // The same scan produces both the heights and the owned result fields.
     // Keep only the current exact prefix, even for a million nearly empty bins.
-    pub(super) fn scan<T>(
+    pub(crate) fn scan<T>(
         &self,
         direction: Cumulative,
         mut f: impl FnMut(usize, &BigUint) -> Result<T>,

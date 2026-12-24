@@ -17,13 +17,19 @@ const PRODUCT_UNIT_BITS: usize = 2148;
 /// A denominator is trained independently of the groups sharing edges.
 /// Preserve its integer representation through every per-bin ratio.
 #[derive(Debug, Clone)]
-pub(super) struct Total {
+pub(crate) struct Total {
     pub count: usize,
     weight: Option<BigUint>,
 }
 
 impl Total {
-    pub(super) fn new(weighted: bool) -> Self {
+    pub(crate) fn is_positive(&self) -> bool {
+        self.weight
+            .as_ref()
+            .map_or(self.count > 0, |weight| weight.bits() > 0)
+    }
+
+    pub(crate) fn new(weighted: bool) -> Self {
         Self {
             count: 0,
             weight: weighted.then_some(BigUint::ZERO),
@@ -37,7 +43,7 @@ impl Total {
             .unwrap_or_else(|| BigUint::from(self.count) << BINARY_UNIT_BITS)
     }
 
-    pub(super) fn add(&mut self, weight: Option<f64>) -> Result<Option<BigUint>> {
+    pub(crate) fn add(&mut self, weight: Option<f64>) -> Result<Option<BigUint>> {
         self.count += 1;
         if let Some(total) = &mut self.weight {
             let amount = units(weight.expect("validated sample mass"))?
@@ -53,9 +59,9 @@ impl Total {
         self.weight
             .as_ref()
             .map(|w| {
-                signed_ratio(w.clone().into(), BigUint::from(1_u8) << 1074).map_err(|_| {
-                    Error::Data("histogram: weight sum exceeds finite binary64".into())
-                })
+                signed_ratio(w.clone().into(), BigUint::from(1_u8) << BINARY_UNIT_BITS).map_err(
+                    |_| Error::Data("histogram: weight sum exceeds finite binary64".into()),
+                )
             })
             .transpose()
     }
@@ -63,7 +69,7 @@ impl Total {
         Ok(self.sum()?.unwrap_or(self.count as f64))
     }
 
-    fn denominator(&self) -> Result<DistributionMass> {
+    pub(crate) fn denominator(&self) -> Result<DistributionMass> {
         Ok(match self.sum()? {
             Some(w) => DistributionMass::Weight(w),
             None => DistributionMass::Count(ExactInteger::from(self.count)),
@@ -262,13 +268,13 @@ pub(super) fn supplied_expected_base(
 }
 
 #[derive(Debug)]
-pub(super) struct Masses {
+pub(crate) struct Masses {
     pub(super) counts: Vec<usize>,
     pub(super) total: Total,
     weights: Option<Vec<BigUint>>,
 }
 impl Masses {
-    pub(super) fn new(len: usize, weighted: bool) -> Result<Self> {
+    pub(crate) fn new(len: usize, weighted: bool) -> Result<Self> {
         let mut counts = Vec::new();
         reserve_source(&mut counts, len)?;
         counts.resize(len, 0);
@@ -286,7 +292,7 @@ impl Masses {
             weights,
         })
     }
-    pub(super) fn add(&mut self, index: usize, weight: Option<f64>) -> Result<()> {
+    pub(crate) fn add(&mut self, index: usize, weight: Option<f64>) -> Result<()> {
         self.counts[index] += 1;
         if let Some(added) = self.total.add(weight)? {
             self.weights.as_mut().expect("weighted bins")[index] += added;
@@ -296,7 +302,7 @@ impl Masses {
 
     /// Keep the actual group numerator for the internal conditional KDE.
     /// Source counts, mass columns and members continue to belong to the group.
-    pub(super) fn normalize(&mut self, pool: Option<&Total>) -> Result<Option<(f64, f64)>> {
+    pub(crate) fn normalize(&mut self, pool: Option<&Total>) -> Result<Option<(f64, f64)>> {
         let group = self.total.value()?;
         if let Some(pool) = pool {
             self.total.clone_from(pool);
@@ -362,7 +368,7 @@ impl Masses {
 
     /// Undefined proportions and unrepresentable companion fields are null.
     /// The selected statistic must instead yield a finite plotting height.
-    pub(super) fn value(&self, i: usize, stat: HistogramStat, width: f64) -> Option<f64> {
+    pub(crate) fn value(&self, i: usize, stat: HistogramStat, width: f64) -> Option<f64> {
         self.amount(
             self.counts[i],
             self.weight(i).unwrap_or(&BigUint::ZERO),
@@ -375,7 +381,71 @@ impl Masses {
         self.weights.as_ref().map(|w| &w[index])
     }
 
-    pub(super) fn amount(
+    pub(crate) fn into_counts(self) -> Vec<usize> {
+        self.counts
+    }
+
+    fn weighted_parts(
+        &self,
+        m: &BigUint,
+        stat: HistogramStat,
+        width: f64,
+    ) -> Option<(BigInt, BigUint)> {
+        use HistogramStat::{Count, Density, Frequency, Percent, Probability};
+        let w = self.total.weight.as_ref()?;
+        if matches!(stat, Probability | Percent | Density) && w.bits() == 0 {
+            return None;
+        }
+        if m.bits() == 0 {
+            return Some((BigInt::from(0), BigUint::from(1_u8)));
+        }
+        let d = || units(width).ok().map(|v| v.into_parts().1);
+        Some(match stat {
+            Count => (m.clone().into(), BigUint::from(1_u8) << BINARY_UNIT_BITS),
+            Probability => (m.clone().into(), w.clone()),
+            Percent => ((m * 100_u8).into(), w.clone()),
+            Frequency => (m.clone().into(), d()?),
+            Density => ((m << BINARY_UNIT_BITS).into(), w * d()?),
+        })
+    }
+
+    /// Exact rational for one statistic contribution, before binary64 rounding.
+    pub(crate) fn exact_ratio(
+        &self,
+        count: usize,
+        m: &BigUint,
+        stat: HistogramStat,
+        width: f64,
+    ) -> Option<BigRational> {
+        use HistogramStat::{Count, Density, Frequency, Percent, Probability};
+        if self.total.weight.is_some() {
+            let (top, bottom) = self.weighted_parts(m, stat, width)?;
+            return Some(BigRational::new(top, bottom.into()));
+        }
+        let n = self.total.count;
+        match stat {
+            Count => Some(BigRational::from_integer(count.into())),
+            Probability => (n > 0).then(|| BigRational::new(count.into(), n.into())),
+            Percent => (n > 0).then(|| BigRational::new(BigInt::from(count) * 100_u8, n.into())),
+            Frequency | Density => {
+                let width = BigRational::from_float(width)?;
+                if width.is_zero() {
+                    return None;
+                }
+                let amount = if stat == Density {
+                    if n == 0 {
+                        return None;
+                    }
+                    BigRational::new(count.into(), n.into())
+                } else {
+                    BigRational::from_integer(count.into())
+                };
+                Some(amount / width)
+            }
+        }
+    }
+
+    pub(crate) fn amount(
         &self,
         count: usize,
         m: &BigUint,
@@ -383,22 +453,9 @@ impl Masses {
         width: f64,
     ) -> Option<f64> {
         use HistogramStat::{Count, Density, Frequency, Percent, Probability};
-        if let Some(w) = &self.total.weight {
-            if matches!(stat, Probability | Percent | Density) && w.bits() == 0 {
-                return None;
-            }
-            if m.bits() == 0 {
-                return Some(0.);
-            }
-            let d = || units(width).ok().map(|v| v.into_parts().1);
-            let (top, bottom) = match stat {
-                Count => (m.clone(), BigUint::from(1_u8) << 1074),
-                Probability => (m.clone(), w.clone()),
-                Percent => (m * 100_u8, w.clone()),
-                Frequency => (m.clone(), d()?),
-                Density => (m << 1074_usize, w * d()?),
-            };
-            return signed_ratio(top.into(), bottom).ok();
+        if self.total.weight.is_some() {
+            let (top, bottom) = self.weighted_parts(m, stat, width)?;
+            return signed_ratio(top, bottom).ok();
         }
         let m = count as f64;
         let n = self.total.count as f64;

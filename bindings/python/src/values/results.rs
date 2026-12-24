@@ -1,12 +1,13 @@
 //! Typed owning scientific results; all field values are the actual native payloads.
 
 use lichtung_plot::{
-    plots::{DensityResult, HistogramResult, ProbabilityPlotResult},
+    plots::{DensityResult, EcdfResult, HistogramResult, ProbabilityPlotResult},
     stats::{
-        BinField, CountPointsField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField,
-        FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows, FitResponse,
-        FitResult, IntervalField, PercentileField, RankField, RenderWithResults, ScientificResult,
-        ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
+        BinField, CountPointsField, DensityField, EcdfField, Fit, FitCoefficients, FitDiagnostics,
+        FitField, FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows,
+        FitResponse, FitResult, IntervalField, PercentileField, RankField, RenderWithResults,
+        ScientificResult, ScientificResultEntry, StatField, StatFieldInfo, StatResult,
+        SummaryField, WaterfallField,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -224,13 +225,16 @@ pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
         return Ok(field.get().native.clone());
     }
     let module = PyModule::import(value.py(), STATS)?;
-    let parsers: [(&str, FieldParser); 9] = [
+    let parsers: [(&str, FieldParser); 10] = [
         ("CountPointsField", |name| {
             CountPointsField::from_name(name).map(Into::into)
         }),
         ("BinField", |name| BinField::from_name(name).map(Into::into)),
         ("DensityField", |name| {
             DensityField::from_name(name).map(Into::into)
+        }),
+        ("EcdfField", |name| {
+            EcdfField::from_name(name).map(Into::into)
         }),
         ("RankField", |name| {
             RankField::from_name(name).map(Into::into)
@@ -281,6 +285,7 @@ pub(crate) fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyA
         StatField::CountPoints(field) => enum_member(py, STATS, "CountPointsField", field.name()),
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
+        StatField::Ecdf(field) => enum_member(py, STATS, "EcdfField", field.name()),
         StatField::Rank(field) => enum_member(py, STATS, "RankField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
         StatField::Interval(field) => enum_member(py, STATS, "IntervalField", field.name()),
@@ -306,6 +311,13 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Density(native) => Ok(Py::new(
             py,
             PyDensityResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Ecdf(native) => Ok(Py::new(
+            py,
+            PyEcdfResult {
                 native: native.clone(),
             },
         )?
@@ -668,6 +680,12 @@ record!(
     "DensityResult",
     "lichtung_plot.plots",
     DensityResult
+);
+record!(
+    PyEcdfResult,
+    "EcdfResult",
+    "lichtung_plot.plots",
+    EcdfResult
 );
 record!(
     PyProbabilityPlotResult,
@@ -1113,6 +1131,68 @@ impl PyFitDiagnostics {
     }
 }
 
+#[pymethods]
+impl PyEcdfResult {
+    #[getter]
+    fn fields(&self) -> PyStatResult {
+        PyStatResult {
+            native: self.native.fields().clone(),
+        }
+    }
+
+    #[getter]
+    fn x(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.x().clone(),
+        }
+    }
+
+    #[getter]
+    fn mass(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        payload_object(py, self.native.mass())
+    }
+
+    #[getter]
+    fn values(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        payload_object(py, self.native.values())
+    }
+
+    #[getter]
+    fn tail(&self) -> &'static str {
+        self.native.tail().name()
+    }
+
+    #[getter]
+    fn stat(&self) -> &'static str {
+        self.native.stat().name()
+    }
+
+    #[getter]
+    fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        distribution_mass(self.native.denominator(), py)
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRenderWithResults>()?;
     module.add_class::<PyScientificResultEntry>()?;
@@ -1125,6 +1205,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStatFieldInfo>()?;
     module.add_class::<PyHistogramResult>()?;
     module.add_class::<PyDensityResult>()?;
+    module.add_class::<PyEcdfResult>()?;
     module.add_class::<PyProbabilityPlotResult>()?;
     module.add_class::<PyFit>()?;
     module.add_class::<PyFitResult>()?;

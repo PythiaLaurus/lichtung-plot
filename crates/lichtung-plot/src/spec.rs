@@ -344,6 +344,52 @@ impl KdeOverlay {
     }
 }
 
+/// Empirical cumulative distribution step direction and endpoint inclusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EcdfTail {
+    /// Ordinary cumulative share through the current observation (`X <= x`).
+    #[default]
+    AtOrBelow,
+    /// Strict reverse tail above the current observation (`X > x`).
+    Above,
+    /// Inclusive reverse tail at or above the current observation (`X >= x`).
+    AtOrAbove,
+}
+
+impl EcdfTail {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AtOrBelow => "at_or_below",
+            Self::Above => "above",
+            Self::AtOrAbove => "at_or_above",
+        }
+    }
+}
+
+/// Vertical statistic of an empirical cumulative distribution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EcdfStat {
+    /// Share of the selected population denominator.
+    #[default]
+    Proportion,
+    /// Exact count or sum of supplied weights.
+    Count,
+    /// Share of the selected population denominator times one hundred.
+    Percent,
+}
+
+impl EcdfStat {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Proportion => "proportion",
+            Self::Count => "count",
+            Self::Percent => "percent",
+        }
+    }
+}
+
 /// Density-curve source for an opt-in composite over sample-owned histogram input.
 #[derive(Debug, Clone)]
 pub enum HistogramKde {
@@ -1039,6 +1085,7 @@ define_plot_kinds! {
     Scatter => "Scatter plot.",
     Histogram => "Single-series numeric histogram with an optional KDE-and-rug density composite.",
     Density => "One-dimensional kernel density estimate.",
+    Ecdf => "One-dimensional empirical cumulative distribution function.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
@@ -1072,6 +1119,7 @@ impl PlotKind {
             Self::Scatter => "scatter",
             Self::Histogram => "histogram",
             Self::Density => "density",
+            Self::Ecdf => "ecdf",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
             Self::Line => "line",

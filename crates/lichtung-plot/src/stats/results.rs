@@ -52,6 +52,10 @@ fields!(DensityField {
     X => "x", Density => "density", Cumulative => "cumulative", Group => "group", Hue => "hue",
 });
 
+fields!(EcdfField {
+    X => "x", Mass => "mass", Values => "values", Group => "group", Hue => "hue",
+});
+
 fields!(RankField { X=>"x", Group=>"group", Score=>"score", Rank=>"rank" });
 
 fields!(FitField {
@@ -84,6 +88,8 @@ pub enum StatField {
     CountPoints(CountPointsField),
     /// Actual one-dimensional density field.
     Density(DensityField),
+    /// Actual empirical cumulative distribution field.
+    Ecdf(EcdfField),
     /// One panel-wide ranking record at its original position.
     Rank(RankField),
     /// Actual prediction field from one fitted model.
@@ -123,6 +129,12 @@ impl From<CountPointsField> for StatField {
 impl From<DensityField> for StatField {
     fn from(value: DensityField) -> Self {
         Self::Density(value)
+    }
+}
+
+impl From<EcdfField> for StatField {
+    fn from(value: EcdfField) -> Self {
+        Self::Ecdf(value)
     }
 }
 
@@ -182,6 +194,7 @@ impl StatField {
             Self::Bin(field) => field.name(),
             Self::CountPoints(field) => field.name(),
             Self::Density(field) => field.name(),
+            Self::Ecdf(field) => field.name(),
             Self::Rank(field) => field.name(),
             Self::Fit(field) => field.name(),
             Self::Summary(field) => field.name(),
@@ -278,6 +291,11 @@ impl<D> StatFieldInfo<D> {
 
     pub(super) fn density_node(&mut self) {
         self.key_fields = &[StatField::Density(DensityField::X)];
+        self.nullable = Some(false);
+    }
+
+    pub(super) fn ecdf_jump(&mut self) {
+        self.key_fields = &[StatField::Ecdf(EcdfField::X)];
         self.nullable = Some(false);
     }
 
@@ -702,6 +720,9 @@ impl StatResult {
             let measured_bins = input.columns.iter().any(|(field, value)| {
                 matches!((field, value), (StatField::Bin(BinField::Lower), DataPayload::Numeric(position)) if position.get_unit().is_some())
             });
+            let measured_ecdf = input.columns.iter().any(|(field, value)| {
+                matches!((field, value), (StatField::Ecdf(EcdfField::X), DataPayload::Numeric(position)) if position.get_unit().is_some())
+            });
             for (field, value) in input.columns {
                 fields.push(StatFieldInfo {
                     domain: reference.clone(),
@@ -720,6 +741,15 @@ impl StatResult {
                                     StatField::Bin(
                                         BinField::Count | BinField::Mass | BinField::CumulativeMass
                                     )
+                                ) =>
+                        {
+                            Some(crate::units::Unit::parse("count")?)
+                        }
+                        DataPayload::Integer(_)
+                            if measured_ecdf
+                                && matches!(
+                                    field,
+                                    StatField::Ecdf(EcdfField::Mass | EcdfField::Values)
                                 ) =>
                         {
                             Some(crate::units::Unit::parse("count")?)
@@ -758,6 +788,13 @@ impl StatResult {
     pub(crate) fn with_density_nodes(mut self) -> Self {
         for field in &mut Arc::get_mut(&mut self.0).expect("new result").fields {
             field.density_node();
+        }
+        self
+    }
+
+    pub(crate) fn with_ecdf_jumps(mut self) -> Self {
+        for field in &mut Arc::get_mut(&mut self.0).expect("new result").fields {
+            field.ecdf_jump();
         }
         self
     }
@@ -929,6 +966,8 @@ pub enum ScientificResult {
     Histogram(crate::plots::HistogramResult),
     /// Actual evaluated one-dimensional density.
     Density(crate::plots::DensityResult),
+    /// Actual empirical cumulative distribution.
+    Ecdf(crate::plots::EcdfResult),
     /// Actual probability-plot quantile pairs.
     ProbabilityPlot(crate::plots::ProbabilityPlotResult),
     /// Actual fitted model parameters, predictions and observation diagnostics.

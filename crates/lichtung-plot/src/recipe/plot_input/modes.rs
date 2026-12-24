@@ -419,6 +419,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Regression | K::Marginal => vec![group("xy", XY)],
         K::Density => vec![group("samples", DENSITY)],
+        K::Ecdf => vec![group("samples", HISTOGRAM_SAMPLES)],
         K::Qq => vec![group("samples", SAMPLES)],
         K::Histogram => vec![
             group("samples", HISTOGRAM_SAMPLES),

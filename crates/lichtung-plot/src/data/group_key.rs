@@ -450,3 +450,50 @@ impl GroupKeys {
         )
     }
 }
+
+/// Resolve an explicit original group from observed panel collectives.
+pub(crate) fn resolve_group(
+    chart: &crate::builder::PlotDescription,
+    owner: &crate::elements::ElementRef,
+    identities: &[super::CollectivePair],
+    selected: Option<&GroupKey>,
+) -> crate::Result<usize> {
+    use crate::errors::{
+        Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase,
+    };
+    use crate::Error;
+    let family = chart.kind().name();
+    if let Some(key) = selected {
+        for (index, identity) in identities.iter().enumerate() {
+            crate::operation::check()?;
+            if CollectiveKeys::new(chart, identity)?.key().as_ref() == Some(key) {
+                return Ok(index);
+            }
+        }
+    } else if identities.len() == 1 {
+        return Ok(0);
+    } else if !identities.is_empty() {
+        let candidates = crate::data::source::collect_source(identities.iter().map(|identity| {
+            let key = CollectiveKeys::new(chart, identity)?.key().ok_or_else(|| {
+                Error::Render(format!("grouped {family} has an unkeyed group").into())
+            })?;
+            Ok(DiagnosticReference::Element(owner.group(key)))
+        }))?;
+        return Err(Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::Ambiguous { candidates },
+                format!("{family} has several scientific groups; select an actual group"),
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+        ));
+    }
+    Err(Error::Data(
+        Diagnostic::new(
+            DiagnosticKind::UnknownKey {
+                key: selected.map(|group| crate::data::RawKey::Tuple(group.keys().to_vec())),
+            },
+            format!("{family} has no result for the selected group"),
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+    ))
+}

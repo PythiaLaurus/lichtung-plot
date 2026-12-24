@@ -7,7 +7,7 @@ use crate::{
     layout::{PanelPath, PanelStep},
     operation::OperationOptions,
     plots::{
-        density::result::{resolve_group, DensityDisplay, DensityValues},
+        density::result::{DensityDisplay, DensityValues},
         DensityResult,
     },
     Result,
@@ -130,7 +130,8 @@ fn prepare_result(
     let variable = &entry.values;
     let name = variable.name();
     let channels = super::observed_groups(chart, data)?;
-    let index = resolve_group(chart, owner, &channels.identities, selected)?;
+    let index =
+        crate::data::group_key::resolve_group(chart, owner, &channels.identities, selected)?;
     let (mut groups, _) =
         super::build_groups(chart, &[Some(variable)], data, channels, None, |_| {
             Some(column)

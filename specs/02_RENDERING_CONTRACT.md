@@ -991,7 +991,7 @@ follow the [guide contract](08_GUIDE_SYSTEM.md#whole-series-keys).
 LegendPolicy is one automatic/hidden/explicit-position choice; placement and
 visibility are not independent switches. LegendComposition selects truthful
 Combined/Separate explanations under the [guide contract](08_GUIDE_SYSTEM.md).
-All 25 exact families are Legend-capable; Any is not. Source-owned key geometry,
+All 26 exact families are Legend-capable; Any is not. Source-owned key geometry,
 complete final paints and mapping provenance feed one PreparedGuide. Native
 Heatmap/Beeswarm right tracks and Matrix trailing track place their guides once;
 transport for census/Shared identity must not create an outer duplicate.
@@ -3415,6 +3415,37 @@ original members, not the derived expected-bin centers. Full recipes store
 the geometry component or statistic changes the scientific inputs without
 synthesizing samples. Overlay scaling does not stack or fill histogram bars;
 those are shared position operations.
+
+Standalone one-dimensional ECDF consumes finite numeric samples and an optional
+row-aligned finite nonnegative mass column. Additive weight units are retained
+for count values; proportion and percent are dimensionless or percentage
+values. Sorting is stable and merges equal finite values (including signed
+zeros) into one jump while retaining every original member, including
+zero-weight rows. `EcdfTail::AtOrBelow` is the ordinary right-continuous
+`X <= x` cumulative share, `Above` is the strict `X > x` complement, and
+`AtOrAbove` is the inclusive `X >= x` reverse tail. `complementary` and an
+explicit `tail` are mutually exclusive declarations. A full recipe preserves
+even an explicit `false` or `at_or_below` so rebinding keeps the same
+validation for later edits. Normalization uses the
+declared `DistributionNormalization` population; the shared-denominator
+complement is always computed exactly as `(W - C) / D` from the group's own
+total `W`, never by subtracting a group share from one. A zero-mass observed
+group contributes zero under a positive pooled denominator; a required
+nonpositive denominator fails with the group and option. An `EcdfResult`
+carries the actual display `x`, each jump's original mass,
+selected tail values, tail, statistic, denominator, Group/Hue keys and member
+relations in `EcdfField::{X,Mass,Values,Group,Hue}`; a frozen output and its
+result are not recomputed. Coordinates convert to display targets without
+swapping the inequality or changing members; a strictly decreasing target
+reverses the displayed jump order and flips the step continuity, while
+collapsing distinct jump coordinates fails. Every actual jump is drawn from
+its preceding baseline: ordinary curves begin at zero, strict reverse curves
+begin at the group's total statistic, and the inclusive reverse curve drops to
+zero after its final jump; automatic ordinate ranges include those baselines.
+In original coordinate order the drawn line has no jitter, uses
+right-continuous steps for ordinary and strict reverse tails and
+left-continuous steps for the inclusive reverse tail, and records its original
+source members for picking.
 
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.

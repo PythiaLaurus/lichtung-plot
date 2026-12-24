@@ -40,6 +40,8 @@ use BindingValueType::{Category, Numeric, NumericVariables};
 choice!(crate::stats::BinClosure {Left=>"left",Right=>"right"});
 choice!(Cumulative {Off=>"off", Forward=>"forward", Reverse=>"reverse"});
 choice!(HistogramStat {Count=>"count",Frequency=>"frequency",Probability=>"probability",Percent=>"percent",Density=>"density"});
+choice!(crate::spec::EcdfStat {Proportion=>"proportion",Count=>"count",Percent=>"percent"});
+choice!(crate::spec::EcdfTail {AtOrBelow=>"at_or_below",Above=>"above",AtOrAbove=>"at_or_above"});
 
 fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a Item> {
     item.get(name)
@@ -218,6 +220,35 @@ pub(crate) fn read(
                     weights,
                     grid,
                 })
+            }))
+        }
+        (PlotKind::Ecdf, "samples") => {
+            let mut group = group!()?;
+            let values = group.required("values", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let values = values.numeric(resolver)?;
+                let weights = weights.map(|w| w.numeric(resolver)).transpose()?;
+                if let Some(w) = &weights {
+                    if w.len() != values.len() {
+                        return Err(invalid(format!(
+                            "ecdf: expected {} weights, got {}",
+                            values.len(),
+                            w.len()
+                        )));
+                    }
+                    if w.get_unit().is_some_and(|unit| {
+                        unit.is_log_position() || unit.may_be_temperature_point()
+                    }) {
+                        return Err(invalid("ecdf: weights must have additive units"));
+                    }
+                    crate::stats::FitWeights::Numeric(w.clone()).validate_rows(
+                        crate::stats::WeightKind::Case,
+                        values.len(),
+                        None,
+                    )?;
+                }
+                Ok(PlotInput::Ecdf { values, weights })
             }))
         }
         (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
@@ -1097,6 +1128,13 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         }
         PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
             group!("xy",x:x=>numeric,y:y=>numeric)
+        }
+        PlotInput::Ecdf { values, weights } => {
+            put!("samples", "values", values, numeric);
+            if let Some(weights) = weights {
+                put!("samples", "weights", weights, numeric);
+            }
+            Ok(group_record("samples", fields))
         }
         PlotInput::Density {
             values,

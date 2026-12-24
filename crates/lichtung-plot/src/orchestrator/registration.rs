@@ -689,9 +689,11 @@ impl PlotRegistration<'_> {
         use crate::scales::ScaleChannel;
         match kind {
             PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => ScaleChannel::PointColor,
-            PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
-                ScaleChannel::LineColor
-            }
+            PlotKind::Line
+            | PlotKind::Trajectory
+            | PlotKind::LinePath
+            | PlotKind::Interaction
+            | PlotKind::Ecdf => ScaleChannel::LineColor,
             _ => ScaleChannel::FillColor,
         }
     }
@@ -741,6 +743,10 @@ impl PlotRegistration<'_> {
                     .get_density_area()
                     .get_fill_alpha();
                 (AlphaTarget::Fill, a)
+            }
+            PlotKind::Ecdf => {
+                let a = marks.get_data_lines().get_density_line().get_alpha();
+                (AlphaTarget::Line, a)
             }
             _ => {
                 let a = marks
@@ -1717,6 +1723,7 @@ pub(crate) enum PreparedFamily {
     },
     Histogram(crate::plots::histogram::HistogramSemantics),
     Density(crate::plots::density::PreparedDensity),
+    Ecdf(crate::plots::ecdf::PreparedEcdf),
     Qq(crate::plots::qq::PreparedQq),
     Regression(crate::plots::regression::PreparedRegression),
     Bars {
@@ -1752,6 +1759,7 @@ impl PreparedFamily {
         match self {
             Self::Histogram(marks) => Some(marks.source_ranges[side]),
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
+            Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
             Self::Qq(marks) => Some(marks.mark_ranges()[side]),
             Self::Regression(marks) => Some(marks.mark_ranges[side]),
             Self::Bars { kind, marks, .. } => {
@@ -1774,6 +1782,7 @@ impl PreparedFamily {
             Self::Line { kind, marks } => FamilyRef::Line { kind: *kind, marks },
             Self::Histogram(marks) => FamilyRef::Histogram(marks),
             Self::Density(marks) => FamilyRef::Density(marks),
+            Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
             Self::Regression(marks) => FamilyRef::Regression(marks),
             Self::Bars { kind, mode, marks } => FamilyRef::Bars {
@@ -1808,6 +1817,7 @@ pub(crate) enum FamilyRef<'v> {
     },
     Histogram(&'v crate::plots::histogram::HistogramSemantics),
     Density(&'v crate::plots::density::PreparedDensity),
+    Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
     Qq(&'v crate::plots::qq::PreparedQq),
     Regression(&'v crate::plots::regression::PreparedRegression),
     Bars {
@@ -1846,6 +1856,7 @@ impl<'v> FamilyRef<'v> {
             Self::Scatter(_) => crate::plots::PlotKind::Scatter,
             Self::Histogram(_) => crate::plots::PlotKind::Histogram,
             Self::Density(_) => crate::plots::PlotKind::Density,
+            Self::Ecdf(_) => crate::plots::PlotKind::Ecdf,
             Self::Qq(_) => crate::plots::PlotKind::Qq,
             Self::Regression(_) => crate::plots::PlotKind::Regression,
             Self::Line { kind, .. }

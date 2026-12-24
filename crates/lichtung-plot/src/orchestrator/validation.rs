@@ -711,6 +711,9 @@ impl PlotDescription {
         {
             return Err(Error::Data(format!("{kind:?}: supplied geometry cannot be combined with sample kernel or bandwidth options").into()));
         }
+        if kind == PlotKind::Ecdf {
+            let _ = self.ecdf_tail_spec()?;
+        }
         if kind == PlotKind::Histogram {
             self.validate_bin_space()?;
         }
@@ -881,6 +884,7 @@ impl PlotDescription {
             PlotKind::Scatter
                 | PlotKind::Histogram
                 | PlotKind::Density
+                | PlotKind::Ecdf
                 | PlotKind::Line
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
@@ -909,6 +913,7 @@ impl PlotDescription {
                 | PlotKind::Interaction
                 | PlotKind::Histogram
                 | PlotKind::Density
+                | PlotKind::Ecdf
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar

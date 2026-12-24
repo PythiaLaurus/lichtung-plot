@@ -122,6 +122,23 @@ impl PlotDescription {
                 return Ok(Some(Unit::parse("1")?))
             }
             PlotKind::Density => HistogramStat::Density,
+            PlotKind::Ecdf => {
+                return match self.ecdf_stat_spec() {
+                    crate::spec::EcdfStat::Proportion => Ok(Some(Unit::parse("1")?)),
+                    crate::spec::EcdfStat::Percent => Ok(Some(Unit::parse("%")?)),
+                    crate::spec::EcdfStat::Count => {
+                        if let Some(weights) = self.payload.input.distribution_weights() {
+                            Ok(Some(weights.get_unit().cloned().unwrap_or_else(|| {
+                                Unit::parse("1").expect("dimensionless unit")
+                            })))
+                        } else if position.is_some() {
+                            Ok(Some(Unit::parse("count")?))
+                        } else {
+                            Ok(None)
+                        }
+                    }
+                };
+            }
             _ => return Ok(None),
         };
         let mass = self.histogram_mass_unit()?;

@@ -129,3 +129,4 @@ macro_rules! distribution {
 }
 distribution!(Density);
 distribution!(Histogram);
+distribution!(Ecdf);

@@ -347,6 +347,19 @@ Density is per additive coordinate interval. For example, dBm and dBW
 share `delta_dB[power]`; amplitude decibels use `delta_dB[amplitude]`.
 A position-only panel needs neither a bandwidth nor a density measure.
 
+ECDF samples keep their original `x` coordinate and unit while each displayed jump
+coordinate converts through the selected target; a decreasing relation
+reverses node order and the step continuity without exchanging the inequality.
+Unweighted count keeps an exact integer payload; its field unit is `count`
+when the sample x axis has a unit and absent otherwise. Weighted count retains
+the additive weight unit; proportion has unit `1` and percent has unit `%`.
+When a target statistic unit is selected, its conversion applies to the exact
+mass ratio (including strict-tail total baselines and weighted counts) before
+the final binary64 rounding; the unconverted branch keeps its original
+rounding path. The required normalization denominator is the population mass in
+that original weight sense. A full recipe retains the source and target
+declarations for replay.
+
 ## Local x scale bars
 
 `Plot::scale_bar(length)` adds one `ElementRole::ScaleBar` guide in an

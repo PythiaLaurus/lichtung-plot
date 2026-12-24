@@ -43,9 +43,9 @@ pub use kernel::{
 pub(crate) use kernel::{DensityDomain, WidthRule};
 pub(crate) use population::LayerSample;
 pub use results::{
-    BinField, CountPointsField, DensityField, FitField, IntervalField, PercentileField, RankField,
-    RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
-    StatResult, SummaryField, WaterfallField,
+    BinField, CountPointsField, DensityField, EcdfField, FitField, IntervalField, PercentileField,
+    RankField, RenderWithResults, ScientificResult, ScientificResultEntry, StatField,
+    StatFieldInfo, StatResult, SummaryField, WaterfallField,
 };
 pub(crate) use summary::{stable_sum, stat_error, SampleRows};
 pub use summary::{IntervalFunction, SampleView, Summary, SummaryFunction};
@@ -94,9 +94,10 @@ pub(crate) fn student_t_critical(
 }
 
 pub use crate::spec::{
-    BinClosure, BinMeasure, BinSpace, Bootstrap, ConfidenceInterval, Cumulative, ErrorBar,
-    ErrorBarKind, HistogramAnchor, HistogramBins, HistogramEdges, HistogramStat, HistogramWidth,
-    PercentileInterval, RegressionBand, StandardDeviation, StandardError,
+    BinClosure, BinMeasure, BinSpace, Bootstrap, ConfidenceInterval, Cumulative, EcdfStat,
+    EcdfTail, ErrorBar, ErrorBarKind, HistogramAnchor, HistogramBins, HistogramEdges,
+    HistogramStat, HistogramWidth, PercentileInterval, RegressionBand, StandardDeviation,
+    StandardError,
 };
 
 pub use crate::plots::regression::result::{

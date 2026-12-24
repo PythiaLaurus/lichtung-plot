@@ -1,4 +1,4 @@
-//! Closed interior boundary. All 25 families consume prepared semantics and
+//! Closed interior boundary. All 26 families consume prepared semantics and
 //! selected payloads. Parent composition adapters remain separately classified.
 //! Native coordinate axes and frames share one orientation-aware producer.
 
@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, Trajectory, LinePath, Histogram, Density, Qq, Regression },
+    StandardCoordinate { Scatter, Line, Trajectory, LinePath, Histogram, Density, Ecdf, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -183,6 +183,7 @@ pub(crate) fn measure_selected_interior(
         }
         PlotKind::Histogram => crate::plots::histogram::measure_marks(context, request, layout),
         PlotKind::Density => crate::plots::density::measure_marks(context, request, layout),
+        PlotKind::Ecdf => crate::plots::ecdf::measure_marks(context, request, layout),
         PlotKind::Qq => crate::plots::qq::measure_marks(plot, context, request, layout),
         PlotKind::Regression => {
             crate::plots::regression::measure_marks(plot, context, request, layout)
@@ -339,6 +340,9 @@ impl PlotDescription {
                 crate::plots::line::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Density => Some(crate::plots::density::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Ecdf => Some(crate::plots::ecdf::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Histogram => Some(crate::plots::histogram::intrinsic_body_minimum(
@@ -699,6 +703,7 @@ pub(crate) enum MarkPayload {
     Line(crate::plots::line::LinePayload),
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
+    Ecdf(crate::plots::ecdf::EcdfPayload),
     Qq(crate::plots::qq::QqPayload),
     Regression(crate::plots::regression::RegressionPayload),
 }
@@ -748,6 +753,7 @@ impl SelectedMarkPlan {
             MarkPayload::Scatter(payload) => payload.draw(backend),
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
+            MarkPayload::Ecdf(payload) => payload.draw(backend),
             MarkPayload::Qq(payload) => payload.draw(backend),
             MarkPayload::Regression(payload) => payload.draw(backend),
             MarkPayload::Line(_)

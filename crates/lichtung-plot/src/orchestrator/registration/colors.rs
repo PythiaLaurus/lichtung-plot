@@ -104,6 +104,7 @@ impl CategoricalBinding {
                 | PlotKind::Scatter
                 | PlotKind::Histogram
                 | PlotKind::Density
+                | PlotKind::Ecdf
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
@@ -432,6 +433,7 @@ fn should_prepare_binding(panel: &PlotRegistrationBuild<'_>, binding: &Categoric
                 PreparedFamily::Scatter(_)
                     | PreparedFamily::Histogram(_)
                     | PreparedFamily::Density(_)
+                    | PreparedFamily::Ecdf(_)
                     | PreparedFamily::Interaction(_)
             )
         })
@@ -485,6 +487,9 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Density(marks)) => {
+            values.extend(marks.hue_levels().map(str::to_owned));
+        }
+        Some(PreparedFamily::Ecdf(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Interaction(marks)) => {

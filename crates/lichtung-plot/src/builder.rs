@@ -618,6 +618,15 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a one-dimensional empirical cumulative distribution plot.
+    #[must_use]
+    pub fn ecdf(values: NumericValues) -> Plot<crate::kind::Ecdf> {
+        Self::new(PlotInput::Ecdf {
+            values,
+            weights: None,
+        })
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

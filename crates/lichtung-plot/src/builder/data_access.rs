@@ -1075,6 +1075,12 @@ impl<'a> RoleInventory<'a> {
                     self.numeric(Role::Weights, weights);
                 }
             }
+            PlotInput::Ecdf { values, weights } => {
+                self.numeric(Role::Samples, values);
+                if let Some(weights) = weights {
+                    self.numeric(Role::Weights, weights);
+                }
+            }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,

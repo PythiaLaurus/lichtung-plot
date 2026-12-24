@@ -2990,6 +2990,24 @@ impl<K: crate::kind::DistributionSamples> Plot<K> {
                 )?;
                 *weights = Some(column);
             }
+            PlotInput::Ecdf {
+                values, weights, ..
+            } => {
+                if column
+                    .get_unit()
+                    .is_some_and(|u| u.is_log_position() || u.may_be_temperature_point())
+                {
+                    return Err(crate::Error::Data(
+                        "ecdf: weights must have additive units".into(),
+                    ));
+                }
+                crate::stats::FitWeights::Numeric(column.clone()).validate_rows(
+                    crate::stats::WeightKind::Case,
+                    values.len(),
+                    rows.as_ref(),
+                )?;
+                *weights = Some(column);
+            }
             _ => unreachable!("sample distribution"),
         }
         self.description.renew_role(DataRole::Weights);
@@ -3001,7 +3019,9 @@ impl<K: crate::kind::DistributionSamples> Plot<K> {
     pub fn clear_weights(mut self) -> Self {
         match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
             PlotInput::Histogram { input } => input.clear_weights(),
-            PlotInput::Density { weights, .. } => *weights = None,
+            PlotInput::Density { weights, .. } | PlotInput::Ecdf { weights, .. } => {
+                *weights = None;
+            }
             _ => unreachable!("sample distribution"),
         }
         self.description.renew_role(DataRole::Weights);
@@ -3012,6 +3032,47 @@ impl<K: crate::kind::DistributionSamples> Plot<K> {
     #[must_use]
     pub fn get_weights(&self) -> Option<&crate::NumericValues> {
         self.description.payload.input.distribution_weights()
+    }
+}
+
+impl Plot<crate::kind::Ecdf> {
+    /// Select the strict reverse tail (`X > x`) when enabled, or `X <= x` otherwise.
+    #[must_use]
+    pub fn complementary(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().ecdf_complementary = Some(enabled);
+        self
+    }
+
+    /// Select the empirical tail direction explicitly.
+    #[must_use]
+    pub fn tail(mut self, tail: crate::spec::EcdfTail) -> Self {
+        self.description.payload_mut().ecdf_tail = Some(tail);
+        self
+    }
+
+    /// Choose the plotted vertical statistic.
+    #[must_use]
+    pub fn stat(mut self, stat: crate::spec::EcdfStat) -> Self {
+        self.description.payload_mut().ecdf_stat = stat;
+        self
+    }
+
+    /// Read the configured empirical tail, defaulting to ordinary `X <= x`.
+    #[must_use]
+    pub fn get_tail(&self) -> crate::spec::EcdfTail {
+        self.description.ecdf_tail_readback()
+    }
+
+    /// Whether the configured tail is the strict complementary `X > x`.
+    #[must_use]
+    pub fn get_complementary(&self) -> bool {
+        self.get_tail() == crate::spec::EcdfTail::Above
+    }
+
+    /// Read the configured vertical statistic.
+    #[must_use]
+    pub fn get_stat(&self) -> crate::spec::EcdfStat {
+        self.description.ecdf_stat_spec()
     }
 }
 

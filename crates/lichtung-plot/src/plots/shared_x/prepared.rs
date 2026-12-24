@@ -571,6 +571,12 @@ pub(crate) fn prepare_plot_registration(
         PlotKind::Density => Ok(PreparedFamily::Density(
             crate::plots::density::PreparedDensity::new(source, data, &panel.parent_orders, None)?,
         )),
+        PlotKind::Ecdf => Ok(PreparedFamily::Ecdf(crate::plots::ecdf::PreparedEcdf::new(
+            source,
+            data,
+            &panel.parent_orders,
+            None,
+        )?)),
         PlotKind::Qq => Ok(PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(
             source, data,
         )?)),
@@ -720,6 +726,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Heatmap
             | PlotKind::Marginal
             | PlotKind::Density
+            | PlotKind::Ecdf
             | PlotKind::Qq
             | PlotKind::Regression
             | PlotKind::Dumbbell
@@ -928,6 +935,7 @@ pub(crate) fn prepare_registered(
         // are called once per observed group within this facet occurrence.
         let density = crate::plots::density::Plan::train(source, None)?;
         let histogram = crate::plots::histogram::Plan::train(source)?;
+        let ecdf = crate::plots::ecdf::Plan::train(source)?;
         let interaction_parent = (source.kind() == PlotKind::Interaction)
             .then(|| crate::data::observed_source_collectives(source, "interaction"))
             .transpose()?;
@@ -1130,6 +1138,12 @@ pub(crate) fn prepare_registered(
                         density.as_ref(),
                     )?)
                 }
+                PlotKind::Ecdf => PreparedFamily::Ecdf(crate::plots::ecdf::PreparedEcdf::new(
+                    source,
+                    data,
+                    &panel.parent_orders,
+                    ecdf.as_ref(),
+                )?),
                 PlotKind::Qq => {
                     PreparedFamily::Qq(crate::plots::qq::PreparedQq::new(source, data)?)
                 }
@@ -1641,6 +1655,7 @@ fn prepare(
             ]
         }
         PlotKind::Density => marks!(family, PreparedFamily::Density(marks) => marks, "Density axes require prepared semantics").ranges(windows)?,
+        PlotKind::Ecdf => marks!(family, PreparedFamily::Ecdf(marks) => marks, "Ecdf axes require prepared semantics").ranges(windows)?,
         PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
         PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
             marks!(family, PreparedFamily::Line { marks, .. } => marks, "line axis inputs require prepared semantics");

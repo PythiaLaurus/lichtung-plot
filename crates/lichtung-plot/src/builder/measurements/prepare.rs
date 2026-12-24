@@ -926,14 +926,13 @@ impl PlotDescription {
                 .cloned()
                 .or_else(|| source.clone())
                 .or(self.distribution_axis_unit(side)?);
-            let distribution = matches!(
-                self.input_ref(),
-                PlotInput::Histogram { .. }
-                    | PlotInput::Density { .. }
-                    | PlotInput::Boxplot { .. }
-                    | PlotInput::Raincloud { .. }
-                    | PlotInput::Violin { .. }
-            );
+            let distribution = self.distribution_height_side().is_some()
+                || matches!(
+                    self.input_ref(),
+                    PlotInput::Boxplot { .. }
+                        | PlotInput::Raincloud { .. }
+                        | PlotInput::Violin { .. }
+                );
             let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
             // column supplies its own converter; the fallback is unused.
@@ -1243,6 +1242,7 @@ impl PlotInput {
             | Self::Histogram { .. }
             | Self::Raincloud { .. }
             | Self::Density { .. }
+            | Self::Ecdf { .. }
             | Self::Boxplot { .. }
             | Self::Violin { .. } => {}
             Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {

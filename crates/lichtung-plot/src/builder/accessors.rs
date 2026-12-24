@@ -729,7 +729,7 @@ impl PlotDescription {
         use crate::plots::PlotKind;
         Some(match key {
             X => match self.kind() {
-                PlotKind::Histogram => Role::Samples,
+                PlotKind::Histogram | PlotKind::Ecdf => Role::Samples,
                 PlotKind::Density | PlotKind::Qq | PlotKind::Beeswarm => Role::Value,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
@@ -813,9 +813,9 @@ impl PlotDescription {
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
-            PlotInput::Density { values, .. } | PlotInput::Qq { values } => {
-                Some(DataColumn::Numeric(values))
-            }
+            PlotInput::Density { values, .. }
+            | PlotInput::Ecdf { values, .. }
+            | PlotInput::Qq { values } => Some(DataColumn::Numeric(values)),
             PlotInput::PointInterval { estimate, .. } | PlotInput::Forest { estimate, .. } => {
                 Some(DataColumn::Numeric(estimate))
             }
@@ -910,6 +910,7 @@ impl PlotDescription {
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
             | PlotInput::Density { .. }
+            | PlotInput::Ecdf { .. }
             | PlotInput::Qq { .. }
             | PlotInput::Matrix { .. } => None,
         }
@@ -992,6 +993,9 @@ impl PlotDescription {
                 .map(DataColumn::Numeric)
                 .collect(),
             PlotInput::Density {
+                values, weights, ..
+            }
+            | PlotInput::Ecdf {
                 values, weights, ..
             } => std::iter::once(values)
                 .chain(weights)
@@ -2181,6 +2185,7 @@ impl PlotDescription {
                                 .resolve(raw)
                                 .map(crate::Text::from)
                         } else if self.kind == PlotKind::Density
+                            || self.kind == PlotKind::Ecdf
                             || (self.kind == PlotKind::Histogram
                                 && matches!(
                                     self.histogram_stat_spec(),
@@ -2272,6 +2277,14 @@ impl PlotDescription {
                 Some(("Cumulative probability", false))
             }
             PlotKind::Density => Some(("Density", false)),
+            PlotKind::Ecdf => Some((
+                match self.ecdf_stat_spec() {
+                    crate::spec::EcdfStat::Proportion => "Proportion",
+                    crate::spec::EcdfStat::Count => "Count",
+                    crate::spec::EcdfStat::Percent => "Percent",
+                },
+                false,
+            )),
             PlotKind::Matrix => None,
             _ => y_name,
         };

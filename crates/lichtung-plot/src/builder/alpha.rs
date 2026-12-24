@@ -272,6 +272,7 @@ impl PlotDescription {
                 K::Dumbbell => AlphaRoleOwnership::JointRoot,
                 K::Histogram
                 | K::Density
+                | K::Ecdf
                 | K::Heatmap
                 | K::Bar
                 | K::HorizontalBar
@@ -284,7 +285,9 @@ impl PlotDescription {
             AlphaTarget::Line => match self.kind {
                 K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
                 K::Qq => AlphaRoleOwnership::SingleRole(R::ReferenceLine),
-                K::Line | K::Trajectory | K::LinePath => AlphaRoleOwnership::SingleRole(R::Line),
+                K::Ecdf | K::Line | K::Trajectory | K::LinePath => {
+                    AlphaRoleOwnership::SingleRole(R::Line)
+                }
                 K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
                 K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
@@ -322,6 +325,7 @@ impl PlotDescription {
                 K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
                 K::Scatter
                 | K::Qq
+                | K::Ecdf
                 | K::PointInterval
                 | K::Trajectory
                 | K::LinePath
@@ -383,7 +387,7 @@ impl PlotDescription {
                 K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
-                K::Density | K::Line | K::Interaction => {
+                K::Density | K::Ecdf | K::Line | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
                 K::Trajectory => Some((AlphaUnitKind::Series, collective(false))),
@@ -421,6 +425,7 @@ impl PlotDescription {
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Qq
+                | K::Ecdf
                 | K::PointInterval
                 | K::Trajectory
                 | K::LinePath
@@ -651,7 +656,7 @@ impl PlotDescription {
             PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
                 axis_ok(x) && axis_ok(y)
             }
-            PlotInput::Density { values, .. } => num_ok(values),
+            PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::Interaction {
                 condition,
                 estimate,

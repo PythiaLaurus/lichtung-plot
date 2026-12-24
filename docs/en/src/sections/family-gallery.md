@@ -41,6 +41,14 @@ Each panel binds its samples to the family it uses. To adapt the figure,
 replace the three groups' data for the grouped views and the Warm-hold sample
 for the Q-Q panel.
 
+One-dimensional empirical cumulative distributions use `Plot::ecdf(samples)`
+with optional finite nonnegative weights, `EcdfTail::{AtOrBelow, Above,
+AtOrAbove}`, `EcdfStat::{Proportion, Count, Percent}` and an explicit
+`DistributionNormalization` population. Equal values merge into one jump while
+retaining every original member, and shared-denominator complements are always
+computed as `(W - C) / D` from each group's own total `W`. The [Python section](#python)
+shows the same options and result fields.
+
 Run `cargo run --locked --offline -p lichtung-plot --example 18_distribution_diagnostics`.
 [Complete source](examples/lichtung-plot/18_distribution_diagnostics.rs) ·
 [Full-size SVG](gallery/distribution-diagnostics/distribution_diagnostics.svg) ·

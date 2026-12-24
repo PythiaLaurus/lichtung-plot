@@ -43,7 +43,7 @@ alongside each guide. Excerpts use semantic source anchors, not another plotting
 `just gallery` executes and assembles without building HTML. `docs/gallery.tsv`
 owns case identities, owning packages, source names, required output files,
 tutorial anchors/API references, showcase/reference placement and peer-language titles/descriptions;
-it contains no plotting configuration. Twelve scientific workflows make all 25
+it contains no plotting configuration. Twelve scientific workflows make all 26
 families discoverable through actual figures and code. Numeric/text workflows,
 both adapter examples and four Python workflows use the same execution path as
 guide references without appearing as showcase cards.

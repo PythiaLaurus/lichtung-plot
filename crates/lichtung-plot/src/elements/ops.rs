@@ -154,6 +154,7 @@ pub(crate) fn active_primary_children_in(
             out.push((R::DensityCurve, None, 0));
             out.push((R::DensityFill, None, 0));
         }
+        PlotKind::Ecdf => out.push((R::Line, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
             if p.qq_line != QqLine::Hidden {
@@ -927,7 +928,7 @@ fn primary_group_columns(
 fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
     matches!(
         desc.kind(),
-        PlotKind::Scatter | PlotKind::Histogram | PlotKind::Density
+        PlotKind::Scatter | PlotKind::Histogram | PlotKind::Density | PlotKind::Ecdf
     )
     .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
 }
