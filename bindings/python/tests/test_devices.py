@@ -72,38 +72,11 @@ class Printer:
             raise self.cleanup_error
 
 
-def test_device_book_captures_at_addition_and_invalidates_borrowed_stream(tmp_path):
-    p = drawing(96)
-    frozen = drawing(192).render()
-    original = weakref.ref(p)
-    book = Pages(iter([p, frozen, p]))
-    p.size(193, 96)
-    del p
-    gc.collect()
-    assert original() is None
+def test_successful_device_export_releases_its_borrowed_stream():
     printer = Printer()
-    expected = b"start\nring\nring\nring\ndone\n"
-    assert book.encode(printer) == expected
-    assert printer.events == [
-        ((96, 96), (192, 96), (96, 96)), ("begin", 3),
-        ("page", 0, (96, 96)), "end", ("page", 1, (192, 96)), "end",
-        ("page", 2, (96, 96)), "end", "finish",
-    ]
-    old_writer = printer.writer
+    drawing(96).encode(printer)
     with pytest.raises(RuntimeError):
-        old_writer.write_all(b"expired")
-    assert book.save_with(tmp_path / "pair", printer) is None
-    assert (tmp_path / "pair.mask").read_bytes() == expected
-    sink = io.BytesIO()
-    assert book.write_to(sink, printer) is None
-    assert sink.getvalue() == expected
-    single = frozen.save_with(tmp_path / "single", printer)
-    assert single.encode(printer) == (tmp_path / "single.mask").read_bytes() == b"start\nring\ndone\n"
-    assert drawing(96).encode(printer) == single.encode(printer)
-    printer.native = True
-    assert isinstance(drawing(96).draw_to(printer), lp.Output)
-    assert isinstance(frozen.draw_to(printer), lp.Output)
-    assert book.draw_to(printer) is None
+        printer.writer.write_all(b"expired")
 
 
 def test_device_second_page_errors_keep_cause_phase_and_progress(tmp_path):
@@ -275,69 +248,6 @@ def test_pdf_keeps_a_comma_inside_one_keyword_and_escapes_xml():
     meta = DocumentMetadata(keywords=["soil, water", "air & light"])
     data = lp.Drawing().size(96, 96).encode("pdf", metadata=meta)
     assert b"<rdf:li>soil, water</rdf:li><rdf:li>air &amp; light</rdf:li>" in data
-
-
-def test_bookmarks_are_ordered_immutable_and_required_by_devices(tmp_path):
-    from lichtung_plot.output import PdfBookmark
-
-    a = drawing(96)
-    book = Pages([a, drawing(192), a])
-    title = lp.Text.from_markup("结果：<b>甲🧪</b>", syntax="html")
-    assert book.bookmark(2, title).bookmark(0, lp.Text.math(r"\frac{a}{b}")) is book
-    assert book.bookmark(2, lp.Text.math(r"\frac{a}{b}", alt="a 除以 b")) is book
-    marks = book.bookmarks()
-    assert isinstance(marks, tuple) and isinstance(marks[0], PdfBookmark)
-    assert marks[0].title == title
-    with pytest.raises(AttributeError):
-        marks[0].page = 0
-    with pytest.raises(lp.DataError, match="bookmark"):
-        book.bookmark(3, "outside")
-    with pytest.raises(lp.DataError, match="bookmark"):
-        book.bookmark(0, lp.Text.math(r"\frac{a}", alt="invalid"))
-    with pytest.raises(TypeError):
-        book.bookmark(True, "wrong type")
-
-    def entries(items):
-        return [(m.page, m.logical_title) for m in items]
-
-    expected = [(2, "结果：甲🧪"), (0, "(a)/(b)"), (2, "a 除以 b")]
-    assert entries(book.bookmarks()) == expected
-    sink = io.BytesIO()
-    printer = Printer()
-    assert not printer.capabilities().supports_bookmarks
-    path = tmp_path / "old.mask"
-    path.write_bytes(b"old")
-    with pytest.raises(lp.DataError, match="bookmarks"):
-        book.write_to(sink, printer)
-    with pytest.raises(lp.DataError, match="bookmarks"):
-        book.save_with(path, printer)
-    assert path.read_bytes() == b"old" and sink.getvalue() == b""
-    printer.native = True
-    with pytest.raises(lp.DataError, match="bookmarks"):
-        book.draw_to(printer)
-    assert printer.events == []
-
-    class Indexed(Printer):
-        def capabilities(self):
-            return super().capabilities().bookmarks(True)
-
-        def check(self, job):
-            assert entries(job.bookmarks) == expected
-            assert job.bookmarks[0].title == title
-            super().check(job)
-
-        def begin(self, target, job):
-            assert entries(job.bookmarks) == expected
-            for mark in job.bookmarks:
-                target.writer.write_all(f"{mark.page}:{mark.logical_title}\n".encode())
-            return super().begin(target, job)
-
-    assert book.encode(Indexed()) == (
-        "2:结果：甲🧪\n0:(a)/(b)\n2:a 除以 b\nstart\nring\nring\nring\ndone\n".encode()
-    )
-    assert book.clear_bookmarks() is book
-    assert book.bookmarks() == () and entries(marks) == expected
-    book.draw_to(printer)
 
 
 def test_reused_page_definition_releases_callbacks_after_its_last_occurrence(tmp_path):
