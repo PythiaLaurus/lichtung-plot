@@ -128,7 +128,13 @@ For measured samples, standard deviation and original-observation percentiles
 require a custom center declared in the observation unit. Bootstrap intervals
 are already in the coordinate system returned by the estimator.
 
-Stacked bars sum additive contributions. Convert readings of independent
+Direct bar heights are signed differences from the resolved baseline: convert
+both endpoint declarations with point conversions and heights/gap widths with
+difference conversions into the target axis unit. Spans convert both absolute
+endpoints independently. Baselines retain their original point value and target
+display value; a nonpositive log baseline reports the actual source/display value.
+Time-axis heights require exact duration deltas and a matching explicit baseline;
+time spans keep exact temporal endpoints. Stacked bars sum additive contributions. Convert readings of independent
 powers to a common linear unit before grouping or stacking them. A change
 of logarithmic reference can be affine while the readings remain levels:
 the zero point in dBm represents 1 mW. Temperature points also require a

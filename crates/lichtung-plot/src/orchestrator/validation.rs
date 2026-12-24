@@ -739,6 +739,9 @@ impl PlotDescription {
             self.validate_bin_space()?;
             self.validate_bin_placement()?;
         }
+        if matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar) {
+            self.validate_bar_placement()?;
+        }
         if kind == PlotKind::Density {
             self.validate_supplied_density_options()?;
             self.density_placement()?;

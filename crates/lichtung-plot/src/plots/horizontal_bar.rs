@@ -13,7 +13,7 @@ use crate::Error;
 use crate::builder::PlotDescription;
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::layout::{Layout, PhysicalTextAlignment, PixelRect, Projection, ResolvedTextPlan};
-use crate::plots::bar_data::{self, BarMode, PreparedBar, PreparedBarSignificance, PreparedBars};
+use crate::plots::bar_data::{self, BarMode, PreparedBarSignificance, PreparedBars};
 use crate::render::backend::{PlacedText, Point2D, TextAnchor};
 use crate::spec::PlotMeasureContext;
 
@@ -41,6 +41,19 @@ pub(crate) fn measure_marks(
         .groups(1)
         .expect("prepared Bar categories")
         .raw;
+    let entities = bar_data::prepare_entities(
+        chart,
+        context.registered,
+        prepared,
+        true,
+        &layout.projection,
+    )?;
+    let centers = bar_data::geometry::measured_centers(prepared, &entities)?;
+    let entity_center = |category, series| centers.get(&(category, series)).copied();
+    let significance_center = |mark: &PreparedBarSignificance| -> f64 {
+        entity_center(mark.category_index, mark.series_index)
+            .unwrap_or(mark.category_index as f64 + 0.5)
+    };
     let (colors, accents) = bar_data::resolved_colors(
         chart,
         &context.registered.axes,
@@ -129,7 +142,7 @@ pub(crate) fn measure_marks(
         categories,
         series,
         &rendered_maxima,
-        theme.marks.get_extents().get_categories().group_span(true),
+        crate::significance::GroupAnchors::Bars(&entity_center),
         base_x_range,
         &layout.projection,
         mode == BarMode::Stacked,
@@ -149,7 +162,10 @@ pub(crate) fn measure_marks(
         context.fit_scope(),
         true,
         domain_expansion.is_some(),
-        |mark, plan| place_bar_significance(&attached, mark, plan, series.len(), layout),
+        |mark, plan| {
+            let center = significance_center(mark);
+            place_bar_significance(&attached, mark, plan, center, layout)
+        },
     )?;
 
     let mut payload = bar_data::BarPayload {
@@ -175,23 +191,31 @@ pub(crate) fn measure_marks(
         let (x, _) = layout.projection.project(0.0, 0.5);
         payload.zero = Some([Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)]);
     }
-    for bar in &prepared.bars {
-        let (y_center, height) = bar_data::category_bar_geometry(
-            bar,
-            series.len(),
-            mode,
-            chart.bar_spacing_spec(),
-            true,
-            theme.marks.get_extents().get_categories(),
-        );
+    for (bar, entity) in prepared.bars.iter().zip(&entities) {
+        let (left, right, center) =
+            if let Some(width) = crate::elements::primary_emit::resolve_bar_width_override(chart) {
+                bar_data::aligned_edges(entity.anchor, width, chart.bar_align_spec())
+            } else {
+                (entity.left, entity.right, entity.center)
+            };
         let (color, slot) =
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
-        let height =
-            crate::elements::primary_emit::resolve_bar_width_override(chart).unwrap_or(height);
         let projection = layout.projection.for_mark_slot(bar.category_index);
-        let polygon = project_bar(&projection, bar, y_center, height)?;
+        let polygon = project_bar(
+            &projection,
+            left,
+            right,
+            entity.start,
+            entity.end,
+            entity.nonzero,
+        )?;
         payload.bars.push(bar_data::BarShape {
+            group: bar
+                .hue_key
+                .as_ref()
+                .map(|key| crate::data::GroupKey::single(key.raw_key().clone())),
             observation: bar.observation(chart, data),
+            data_position: bar_data::bar_pick_data_position(chart, data, bar, entity.end),
             polygon,
             interval_style: crate::alpha::marks::line_style(
                 bar.line_alpha,
@@ -213,14 +237,14 @@ pub(crate) fn measure_marks(
                     theme.known_panel_background(),
                 )?,
             ),
-            interval: bar
-                .drawn_interval()
+            interval: entity
+                .interval
                 .map(|(lower, upper)| {
                     project_error_bar(
                         &projection,
                         lower,
                         upper,
-                        y_center,
+                        center,
                         (polygon[2].y - polygon[0].y).abs(),
                         theme
                             .marks
@@ -235,19 +259,14 @@ pub(crate) fn measure_marks(
     }
     for (mark, text_plan) in prepared.significance.iter().zip(&attached_label_plans) {
         let index = context.registered.policy.significance_indices[mark.source_index];
+        let center = significance_center(mark);
         payload.text.push((
             index,
-            place_bar_significance(&attached, mark, text_plan, series.len(), layout)?,
+            place_bar_significance(&attached, mark, text_plan, center, layout)?,
         ));
     }
     for point in &prepared.points {
-        let y_center = bar_data::category_center(
-            point.category_index,
-            point.series_index,
-            series.len(),
-            mode,
-            theme.marks.get_extents().get_categories().group_span(true),
-        );
+        let y_center = entities[point.entity_index].center;
         let projected = layout
             .projection
             .for_mark_slot(point.category_index)
@@ -307,15 +326,14 @@ fn place_bar_significance(
     attached: &bar_data::BarSignificance,
     mark: &PreparedBarSignificance,
     text_plan: &ResolvedTextPlan,
-    series_count: usize,
+    center: f64,
     layout: &Layout,
 ) -> Result<PlacedText, Error> {
     let gap = attached.appearance.gap_pixels()?;
-    let y = attached.center(mark, series_count);
     let (edge_x, y) = layout
         .projection
         .for_mark_slot(mark.category_index)
-        .project(mark.edge, y);
+        .project(mark.edge, center);
     let (x, anchor) = if mark.positive {
         let x = edge_x + gap;
         (x, TextAnchor::Start)
@@ -333,18 +351,21 @@ fn place_bar_significance(
 
 fn project_bar(
     proj: &Projection,
-    bar: &PreparedBar,
-    y_center: f64,
-    height: f64,
+    lower: f64,
+    upper: f64,
+    start: f64,
+    end: f64,
+    nonzero: bool,
 ) -> Result<[Point2D; 4], Error> {
-    let y = (y_center - height / 2.0, y_center + height / 2.0);
-    let (left, bottom) = proj.project(bar.start, y.0);
-    let (right, top) = proj.project(bar.end, y.1);
+    let height = upper - lower;
+    let y = (lower, upper);
+    let (left, bottom) = proj.project(start, y.0);
+    let (right, top) = proj.project(end, y.1);
     proj.validate_span(
         crate::layout::AxisSide::Bottom,
-        (bar.start, bar.end),
+        (start, end),
         (left, right),
-        bar.nonzero,
+        nonzero,
         "horizontal bar polygon width",
     )?;
     proj.validate_span(

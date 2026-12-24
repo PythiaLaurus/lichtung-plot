@@ -5,7 +5,7 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     data::{AxisValues, VariableValues},
-    input::{HistogramInput, PlotInput, RaincloudInput},
+    input::{bar_matrix_inputs, HistogramInput, PlotInput, Positions, RaincloudInput},
     plots::{
         BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, PlotKind,
         RaincloudGeometry,
@@ -457,6 +457,135 @@ pub(crate) fn read(
                     left: left.numeric(resolver)?,
                     right: right.numeric(resolver)?,
                     endpoints,
+                })
+            }))
+        }
+        (PlotKind::Bar | PlotKind::HorizontalBar, "heights" | "spans") => {
+            let heights = mode == "heights";
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let (first, first_kind, first_dur) =
+                read_axis_role(&mut group, if heights { "height" } else { "start" }, false)?;
+            let (second, second_kind, second_dur) = if heights {
+                (None, String::new(), crate::data::DurationUnit::Nanosecond)
+            } else {
+                let (req, kind, dur) = read_axis_role(&mut group, "end", false)?;
+                (Some(req), kind, dur)
+            };
+            let bounds = optional_bounds(&mut group)?;
+            let minus = group.optional("error_minus", Numeric)?;
+            let plus = group.optional("error_plus", Numeric)?;
+            if minus.is_some() != plus.is_some() {
+                return Err(invalid(
+                    "error_minus and error_plus must be supplied together",
+                ));
+            }
+            if bounds.is_some() && minus.is_some() {
+                return Err(invalid(
+                    "bar errors cannot be both absolute lower/upper and relative error_minus/error_plus",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let start_axis = resolve_axis(&first, &first_kind, first_dur, resolver)?;
+                let error_bounds = bounds
+                    .map(|(lower, upper)| numeric_bounds(&lower, &upper, resolver))
+                    .transpose()?;
+                let offsets = match (minus, plus) {
+                    (Some(minus), Some(plus)) => {
+                        Some((minus.numeric(resolver)?, plus.numeric(resolver)?))
+                    }
+                    _ => None,
+                };
+                let input = if heights {
+                    match (error_bounds, offsets) {
+                        (Some(bounds), None) => {
+                            BarInput::heights_with_error_bars(start_axis, bounds)
+                        }
+                        (None, Some((minus, plus))) => {
+                            BarInput::heights_with_offsets(start_axis, minus, plus)
+                        }
+                        (None, None) => BarInput::heights(start_axis),
+                        _ => unreachable!("checked error branches"),
+                    }
+                } else {
+                    let end_request = second.expect("span end request");
+                    let end = resolve_axis(&end_request, &second_kind, second_dur, resolver)?;
+                    match (error_bounds, offsets) {
+                        (Some(bounds), None) => {
+                            BarInput::spans_with_error_bars(start_axis, end, bounds)
+                        }
+                        (None, Some((minus, plus))) => {
+                            BarInput::spans_with_offsets(start_axis, end, minus, plus)
+                        }
+                        (None, None) => BarInput::spans(start_axis, end),
+                        _ => unreachable!("checked error branches"),
+                    }
+                };
+                let category = category.bind(resolver)?;
+                Ok(if kind == PlotKind::Bar {
+                    PlotInput::Bar { category, input }
+                } else {
+                    PlotInput::HorizontalBar { category, input }
+                })
+            }))
+        }
+        (PlotKind::Bar | PlotKind::HorizontalBar, "heights_matrix" | "estimates_matrix") => {
+            let heights = mode == "heights_matrix";
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let (series, series_kind, series_dur) =
+                read_axis_role(&mut group, "series_keys", true)?;
+            let values = group.required(
+                if heights { "heights" } else { "estimates" },
+                NumericVariables,
+            )?;
+            Ok(Box::new(move |resolver| {
+                let category = category.resolve(resolver)?;
+                let series = resolve_axis(&series, &series_kind, series_dur, resolver)?;
+                let (_, variables) = resolver
+                    .variables(&values, None)
+                    .map_err(|error| values.context(error))?;
+                if variables.len() != series.len() {
+                    return Err(invalid(format!(
+                        "bar matrix expects {} series columns, got {}",
+                        series.len(),
+                        variables.len()
+                    )));
+                }
+                let categories = category.len();
+                let rows = categories.saturating_mul(series.len());
+                let mut flat = Vec::new();
+                flat.try_reserve_exact(rows).map_err(|error| {
+                    crate::Error::Data(format!("bar matrix allocation: {error}").into())
+                })?;
+                for category_index in 0..categories {
+                    for column in &variables {
+                        let value = column
+                            .get(category_index)
+                            .and_then(|value| value)
+                            .ok_or_else(|| {
+                                invalid(format!(
+                                    "bar matrix column {:?} has no finite value at category row {category_index}",
+                                    column.name()
+                                ))
+                            })?;
+                        if !value.is_finite() {
+                            return Err(invalid(format!(
+                                "bar matrix column {:?} has a non-finite value at category row {category_index}",
+                                column.name()
+                            )));
+                        }
+                        flat.push(value);
+                    }
+                }
+                let values = crate::data::NdArray::new([categories, series.len()], flat)?;
+                let (expanded_categories, _, input) =
+                    bar_matrix_inputs(category, series, values, heights);
+                let category = Positions::new(expanded_categories);
+                Ok(if kind == PlotKind::Bar {
+                    PlotInput::Bar { category, input }
+                } else {
+                    PlotInput::HorizontalBar { category, input }
                 })
             }))
         }
@@ -1123,6 +1252,18 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!($mode, "upper", $bounds.upper(), numeric);
         };
     }
+    macro_rules! put_axis {
+        ($mode:expr, $name:literal, $values:expr) => {
+            capture_axis_at(
+                $values,
+                $name,
+                concat!($name, "_type"),
+                &format!("{path}.input.{}.{}", $mode, $name),
+                &mut fields,
+                context,
+            )?
+        };
+    }
     match input {
         PlotInput::Scatter { x, y } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
@@ -1264,17 +1405,109 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             Ok(group_record("endpoints", fields))
         }
         PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
+            if let Some(matrix) = input.matrix() {
+                let mode = if matrix.heights {
+                    "heights_matrix"
+                } else {
+                    "estimates_matrix"
+                };
+                let category_path = format!("{path}.input.{mode}.category");
+                capture_axis_at(
+                    &matrix.categories,
+                    "category",
+                    "category_type",
+                    &category_path,
+                    &mut fields,
+                    context,
+                )?;
+                fields.insert(
+                    "category_type",
+                    Value::from(match &matrix.categories {
+                        AxisValues::Numeric(_) => "numeric",
+                        AxisValues::Category(_) | AxisValues::Keys(_) => "category",
+                        AxisValues::Date(_) => "date",
+                        AxisValues::Instant(_) => "instant",
+                        AxisValues::Duration(_) => "duration",
+                    }),
+                );
+                let series_path = format!("{path}.input.{mode}.series_keys");
+                capture_axis_at(
+                    &matrix.series,
+                    "series_keys",
+                    "series_keys_type",
+                    &series_path,
+                    &mut fields,
+                    context,
+                )?;
+                fields.insert(
+                    "series_keys_type",
+                    Value::from(match &matrix.series {
+                        AxisValues::Numeric(_) => "numeric",
+                        AxisValues::Category(_) | AxisValues::Keys(_) => "category",
+                        AxisValues::Date(_) => "date",
+                        AxisValues::Instant(_) => "instant",
+                        AxisValues::Duration(_) => "duration",
+                    }),
+                );
+                let variables = matrix_variables(matrix)?;
+                let name = if matrix.heights {
+                    "heights"
+                } else {
+                    "estimates"
+                };
+                let value_path = format!("{path}.input.{mode}.{name}");
+                let reference = context.matrix_values_reference(&variables, name, &value_path)?;
+                fields.insert(name, reference);
+                return Ok(group_record(mode, fields));
+            }
             let mode = if input.is_samples() {
                 "samples"
             } else if input.has_independent_intervals() {
                 "estimates_with_intervals"
+            } else if input.is_heights() {
+                "heights"
+            } else if input.is_spans() {
+                "spans"
             } else {
                 "estimates"
             };
             put_position!(mode, category);
-            put!(mode, "value", input.values(), numeric);
-            if let Some(bounds) = input.bounds() {
-                put_bounds!(mode, bounds);
+            match &input.source {
+                crate::spec::BarSource::Heights { values, error } => {
+                    put_axis!(mode, "height", values);
+                    match error {
+                        Some(crate::spec::BarErrorSpec::Bounds(bounds)) => {
+                            put_bounds!(mode, bounds);
+                        }
+                        Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) => {
+                            put!(mode, "error_minus", minus, numeric);
+                            put!(mode, "error_plus", plus, numeric);
+                        }
+                        None => {}
+                    }
+                }
+                crate::spec::BarSource::Spans { start, end, error } => {
+                    put_axis!(mode, "start", start);
+                    put_axis!(mode, "end", end);
+                    match error {
+                        Some(crate::spec::BarErrorSpec::Bounds(bounds)) => {
+                            put_bounds!(mode, bounds);
+                        }
+                        Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) => {
+                            put!(mode, "error_minus", minus, numeric);
+                            put!(mode, "error_plus", plus, numeric);
+                        }
+                        None => {}
+                    }
+                }
+                _ => {
+                    if let Some(values) = input.numeric_values() {
+                        put!(mode, "value", values, numeric);
+                    }
+                    if let Some(bounds) = input.bounds() {
+                        put_bounds!(mode, bounds);
+                    }
+                }
             }
             if let Some(weights) = input.weights() {
                 let kind = match weights {
@@ -1536,6 +1769,32 @@ fn capture_raincloud(
     Ok(group_record("geometry", fields))
 }
 
+fn matrix_variables(matrix: &crate::spec::BarMatrix) -> Result<VariableValues> {
+    let categories = matrix.categories.len();
+    let series = matrix.series.len();
+    let mut columns = Vec::with_capacity(series);
+    for series_index in 0..series {
+        let key = matrix
+            .series
+            .position_key(series_index)
+            .ok_or_else(|| invalid("bar matrix series axis contains a missing key"))?;
+        let name = crate::labels::format_raw_key_display(&key);
+        let mut values = Vec::with_capacity(categories);
+        for category_index in 0..categories {
+            values.push(
+                matrix
+                    .values
+                    .get([category_index, series_index])
+                    .flatten()
+                    .copied(),
+            );
+        }
+        let column = crate::NumericValues::nullable(name.clone(), values).with_field_key(key, name);
+        columns.push(column);
+    }
+    Ok(VariableValues::from_columns(columns))
+}
+
 pub(crate) const DURATION_UNITS: &[&str] = modes::DURATION_UNITS;
 
 pub(crate) fn axis_binding_type(axis_type: &str, allow_category: bool) -> Result<BindingValueType> {
@@ -1562,6 +1821,21 @@ pub(crate) fn read_duration_unit(
     }
 }
 
+fn read_axis_role(
+    group: &mut Group<'_, '_>,
+    name: &str,
+    allow_category: bool,
+) -> Result<(BindingRequirement, String, crate::data::DurationUnit)> {
+    let kind: String = field(
+        group.fields,
+        &format!("{name}_type"),
+        Some("numeric".to_owned()),
+    )?;
+    let duration = read_duration_unit(group.fields, &format!("{name}_duration_unit"), &kind)?;
+    let requirement = group.required(name, axis_binding_type(&kind, allow_category)?)?;
+    Ok((requirement, kind, duration))
+}
+
 pub(crate) fn resolve_axis(
     role: &BindingRequirement,
     axis_type: &str,
@@ -1575,7 +1849,7 @@ pub(crate) fn resolve_axis(
     };
     match axis_type {
         "numeric" => Ok(AxisValues::Numeric(role.numeric(resolver)?)),
-        "category" => Ok(AxisValues::Category(role.category(resolver)?)),
+        "category" => Ok(AxisValues::Category(role.key_category(resolver)?)),
         "date" => {
             let category = role.key_category(resolver)?;
             let name = category.original_name().to_owned();
@@ -1666,8 +1940,16 @@ pub(crate) fn capture_axis_at(
                 );
             }
         }
-        AxisValues::Keys(_) => {
-            return Err(invalid("direct raw-key axis is not a valid native figure"));
+        AxisValues::Keys(values) => {
+            fields.insert(
+                name,
+                context.keys(
+                    &crate::data::KeyValues::Raw(values.clone()),
+                    name,
+                    field_path,
+                )?,
+            );
+            fields.insert(type_field, Value::from("category"));
         }
     }
     Ok(())

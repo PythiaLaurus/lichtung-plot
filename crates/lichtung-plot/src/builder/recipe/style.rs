@@ -75,6 +75,8 @@ const FIELDS: &[&str] = &[
     "legend_composition",
     "bar_spacing",
     "histogram_element",
+    "bar_width",
+    "bar_align",
     "point_outline_visible",
     "markers_visible",
     "color_by_sign",
@@ -180,12 +182,7 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &payload.legend_policy,
         &LegendPolicy::Automatic,
     );
-    authored(
-        fields,
-        "bar_spacing",
-        &payload.bar_spacing,
-        &BarSpacing::default(),
-    );
+    crate::recipe::bar_controls::capture_style(description, fields)?;
     authored(
         fields,
         "histogram_element",
@@ -660,6 +657,15 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         "histogram_element",
         Some(HistogramElement::default()),
     )?;
+    let bar_width = fields
+        .get("bar_width")
+        .map(crate::recipe::bar_controls::decode_static_width)
+        .transpose()?;
+    let bar_align = fields
+        .get("bar_align")
+        .map(crate::recipe::bar_controls::decode_static_align)
+        .transpose()?
+        .unwrap_or_default();
     let outline = field(fields, "point_outline_visible", Some(true))?;
     let markers = field(fields, "markers_visible", Some(true))?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
@@ -703,6 +709,8 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         }
         payload.bar_spacing = bar_spacing;
         payload.histogram_element = histogram_element;
+        payload.bar_width = bar_width;
+        payload.bar_align = bar_align;
         payload.markers_visible = markers;
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
@@ -996,6 +1004,10 @@ fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTa
 }
 
 /// Project only the actual visual declarations; no bound observations are required.
+#[expect(
+    clippy::too_many_lines,
+    reason = "style projection copies the actual visual field subset and validates static bar controls"
+)]
 pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result<Value> {
     use crate::recipe::style::{
         copy_fields, effective_theme, project_existing_style, project_text,
@@ -1035,14 +1047,28 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "interaction_connectors",
             "legend",
             "legend_composition",
-            "bar_spacing",
             "histogram_element",
+            "bar_align",
             "point_outline_visible",
             "markers_visible",
             "color_by_sign",
             "zero_line",
         ],
     )?;
+    if let Some(item) = source.get("bar_spacing") {
+        if crate::recipe::bar_controls::decode_static_spacing(item).is_ok() {
+            if let Some(value) = item.as_value().cloned() {
+                style.insert("bar_spacing", value);
+            }
+        }
+    }
+    if let Some(item) = source.get("bar_width") {
+        if crate::recipe::bar_controls::decode_static_width(item).is_ok() {
+            if let Some(value) = item.as_value().cloned() {
+                style.insert("bar_width", value);
+            }
+        }
+    }
     if let Some(item) = source.get("text_layouts") {
         TextRoles::decode(item, None)?.capture_visual(&mut style)?;
     }

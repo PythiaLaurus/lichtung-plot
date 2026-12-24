@@ -69,6 +69,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | `Line::from_data(&frame, "time", ["b", "a"])` 及 Scatter、样本分布对应形式 | 保留真实的 x 或类别以及所选变量的顺序；列标签用于原生分组、着色或定位系列。直接多 y 调用接受有序借用的 Series／Column 集合。 |
 | `Line::indexed_from_data(&frame, ["a", "b"])` 及 Scatter 对应方法 | 用行位置作 x；`indexed_numeric_from_data` 按模式顺序发现受支持的数值列。 |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])` 及 Violin、Raincloud 对应方法 | 列标签是类别，单元格是样本；`numeric_columns_from_data` 显式发现数值列。 |
+| `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | 按数据框字段绑定有符号高度／跨度、基线和宽／间隙控制；`heights_matrix_from_data(&frame, "cat", ["u", "v"])` 与 `estimates_matrix_from_data` 绑定有序矩阵列。 |
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | 矩形数据加上独立的行显示标签；`records_from_data` 则绑定分类坐标的单元格记录。 |
 | `Matrix::from_data(&frame, ["b", "a"])?.column_labels(["B", "A"])?` | 有序散点矩阵变量及独立显示标签，不从矩形数据推断热图。 |
 

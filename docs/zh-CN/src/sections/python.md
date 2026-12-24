@@ -388,6 +388,19 @@ p.encode("svg")
 p.significance_layout(None)  # 恢复主题间距和锚点顺序
 ```
 
+### 柱实体范围与有向记录
+
+除样本与绝对估计值外，`bar` 还接受 `height`、`start`／`end` 以及矩阵
+`heights`／`estimates` 形式。`height` 是相对 `baseline` 的有符号增量；
+`start`／`end` 是有向绝对端点，不接受基线。链式 `.bar_width(...)`、
+`.baseline(...)`、`.spacing(...)` 与 `.bar_align(...)` 分别声明实体全宽、基线、
+组内间隙和对齐；可用 `.get_bar_width()`、`.get_baseline()`、`.get_spacing()`
+与 `.get_bar_align()` 读回，用 `.clear_bar_width()` 或 `.clear_baseline()`
+恢复缺省。`.spacing(gap=...)` 声明子槽比例；`data=`、`duration=`、`px=` 声明
+原量、精确时长或 CSS 像素净隙。同时明给宽和净隙时，每组按逐项全宽与两侧各自
+半留白围绕原锚分配。绑定向量、矩阵和 `CellValues.keyed` 按键匹配原实体。误差臂、
+附着显著性标签、附加柱点、命中与配方读回共用同一份准备好的中心和端点。
+
 ### 透明度、系列名称与数值策略
 
 透明度是 0 到 1 之间的有限不透明度系数。list、tuple 和外部数值数组都使用同一

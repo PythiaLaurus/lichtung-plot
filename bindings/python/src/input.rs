@@ -3,6 +3,7 @@
 pub(crate) mod alpha;
 mod array;
 mod arrow;
+pub(crate) mod bar_controls;
 mod binding;
 mod external;
 pub(crate) use binding::defaults;
@@ -48,13 +49,15 @@ pub(crate) use facets::{
     facet_wrap_cells,
 };
 pub(crate) use families::{
-    bar, beeswarm, coefficient, density, density_curve, dumbbell, ecdf, forest, horizontal_bar,
+    bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
+    dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
     interaction, line_path, marginal, point_interval, qq, regression, stacked_bar,
-    stacked_horizontal_bar, trajectory, waterfall, BarArgs, BeeswarmArgs, BoxplotArgs,
-    CoefficientArgs, DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs,
-    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
-    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
-    StackedBarArgs, StackedHorizontalBarArgs, TrajectoryArgs, ViolinArgs, WaterfallArgs,
+    stacked_horizontal_bar, trajectory, waterfall, BarArgs, BarHeightsArgs, BarMatrixArgs,
+    BarSpansArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, DensityArgs, DensityCurveArgs,
+    DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs,
+    InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs,
+    RaincloudArgs, RegressionArgs, StackedBarArgs, StackedHorizontalBarArgs, TrajectoryArgs,
+    ViolinArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{composite_precomputed_kde, histogram, owned_raincloud, raincloud};
 pub(crate) use layers::{
@@ -354,7 +357,7 @@ impl InputRoots {
         Ok(())
     }
 
-    fn stage(&self, py: Python<'_>) -> PyResult<Self> {
+    pub(crate) fn stage(&self, py: Python<'_>) -> PyResult<Self> {
         self.stage_capture(py, true)
     }
 

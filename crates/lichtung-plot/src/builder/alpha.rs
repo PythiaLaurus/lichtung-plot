@@ -674,13 +674,25 @@ impl PlotDescription {
                 variables.variables().iter().all(|v| num_ok(&v.values))
             }
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
+                let value_ok = input.numeric_values().map_or_else(
+                    || {
+                        input
+                            .heights_values()
+                            .is_some_and(|values| axis_ok(&values.select_positions(&[row]).unwrap_or_else(|_| values.clone())))
+                            || input.spans_values().is_some_and(|(start, end)| {
+                                matches!(start.select_positions(&[row]), Ok(values) if axis_ok(&values))
+                                    && matches!(end.select_positions(&[row]), Ok(values) if axis_ok(&values))
+                            })
+                    },
+                    &num_ok,
+                );
                 if target == AlphaTarget::Line {
-                    num_ok(input.values())
+                    value_ok
                         && input
                             .bounds()
                             .is_none_or(|b| num_ok(b.lower()) && num_ok(b.upper()))
                 } else {
-                    num_ok(input.values())
+                    value_ok
                 }
             }
             PlotInput::StackedBar { value, .. }

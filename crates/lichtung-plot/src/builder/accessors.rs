@@ -25,6 +25,113 @@ use crate::{
     NumericFormat,
 };
 
+fn temporal_axis_value(
+    value: &crate::coordinates::AxisValue,
+) -> Option<(
+    crate::coordinates::time::TemporalKind,
+    i128,
+    Option<&crate::data::TimeZone>,
+)> {
+    use crate::coordinates::AxisValue;
+    match value {
+        AxisValue::Date(value) => Some((
+            crate::coordinates::time::TemporalKind::Date,
+            i128::from(value.days_since_epoch()),
+            None,
+        )),
+        AxisValue::Instant(value) => Some((
+            crate::coordinates::time::TemporalKind::Instant,
+            value.unix_ns(),
+            value.zone(),
+        )),
+        AxisValue::Duration(value) => Some((
+            crate::coordinates::time::TemporalKind::Duration,
+            value.nanoseconds(),
+            None,
+        )),
+        AxisValue::Numeric(_) => None,
+    }
+}
+
+fn temporal_axis_value_at(
+    values: &AxisValues,
+    index: usize,
+) -> Option<(
+    crate::coordinates::time::TemporalKind,
+    i128,
+    Option<&crate::data::TimeZone>,
+)> {
+    match values {
+        AxisValues::Date(dates) => dates.get(index).flatten().map(|day| {
+            (
+                crate::coordinates::time::TemporalKind::Date,
+                i128::from(day.days_since_epoch()),
+                None,
+            )
+        }),
+        AxisValues::Instant(times) => times.get(index).flatten().map(|instant| {
+            (
+                crate::coordinates::time::TemporalKind::Instant,
+                instant.unix_ns(),
+                instant.zone(),
+            )
+        }),
+        AxisValues::Duration(durations) => durations.get(index).flatten().map(|duration| {
+            (
+                crate::coordinates::time::TemporalKind::Duration,
+                duration.nanoseconds(),
+                None,
+            )
+        }),
+        AxisValues::Numeric(_) | AxisValues::Category(_) | AxisValues::Keys(_) => None,
+    }
+}
+
+fn bar_baseline_temporal_kind(
+    baseline: &crate::plots::Baseline,
+) -> Option<crate::coordinates::time::TemporalKind> {
+    if let Some(value) = baseline.get_constant() {
+        return temporal_axis_value(value).map(|(kind, _, _)| kind);
+    }
+    baseline.get_values().and_then(|values| match values {
+        crate::data::QuantityValues::Scalar(value) => {
+            temporal_axis_value(value).map(|(kind, _, _)| kind)
+        }
+        crate::data::QuantityValues::Vector(values) => values.temporal_kind(),
+        crate::data::QuantityValues::Keyed(cells) => match cells.values() {
+            crate::data::CellValueData::Axis(AxisValues::Date(_)) => {
+                Some(crate::coordinates::time::TemporalKind::Date)
+            }
+            crate::data::CellValueData::Axis(AxisValues::Instant(_)) => {
+                Some(crate::coordinates::time::TemporalKind::Instant)
+            }
+            crate::data::CellValueData::Axis(AxisValues::Duration(_))
+            | crate::data::CellValueData::Duration(_) => {
+                Some(crate::coordinates::time::TemporalKind::Duration)
+            }
+            _ => None,
+        },
+        crate::data::QuantityValues::Matrix(_) => None,
+    })
+}
+
+fn bar_value_column(input: &BarInput) -> Option<DataColumn<'_>> {
+    if let Some(values) = input.numeric_values() {
+        return Some(DataColumn::Numeric(values));
+    }
+    let values = input
+        .heights_values()
+        .or_else(|| input.spans_values().map(|(_, end)| end))?;
+    match values {
+        AxisValues::Numeric(values) => Some(DataColumn::Numeric(values)),
+        AxisValues::Category(values) => Some(DataColumn::Category(values)),
+        AxisValues::Date(values) => Some(DataColumn::Date(values)),
+        AxisValues::Instant(values) => Some(DataColumn::Instant(values)),
+        AxisValues::Duration(values) => Some(DataColumn::Duration(values)),
+        AxisValues::Keys(_) => None,
+    }
+}
+
 impl PlotInput {
     /// Only a complete pair of generated axes establishes a grid. Ordinary
     /// heatmap records can have the same keys without owning a rectangle.
@@ -148,6 +255,13 @@ fn component_color_titles(
     Ok(titles)
 }
 
+enum BarBaselineDomain<'a> {
+    Constant(crate::coordinates::AxisValue),
+    Values(&'a AxisValues),
+    Keyed(&'a crate::CellValues),
+    None,
+}
+
 impl PlotDescription {
     pub(crate) fn text_layouts(&self) -> &crate::text::roles::TextRoles {
         &self.payload.text_layouts
@@ -256,7 +370,22 @@ impl PlotDescription {
 
     pub(crate) fn temporal_axis_values(&self, x: bool) -> Option<&AxisValues> {
         if let Some((axis, side)) = self.native_positions() {
-            return (x == (side == 0) && axis.temporal_kind().is_some()).then_some(axis);
+            if x == (side == 0) && axis.temporal_kind().is_some() {
+                return Some(axis);
+            }
+        }
+        if let PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } =
+            self.payload.input.as_ref()
+        {
+            let value_side = usize::from(!matches!(
+                self.kind(),
+                PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
+            ));
+            if x == (value_side == 0) {
+                if let Some(values) = input.temporal_axis_values() {
+                    return Some(values);
+                }
+            }
         }
         let axis = match (self.payload.input.as_ref(), x) {
             (
@@ -282,6 +411,9 @@ impl PlotDescription {
         &self,
         x: bool,
     ) -> Option<crate::coordinates::time::TemporalKind> {
+        if let Some(kind) = self.bar_temporal_kind(x) {
+            return Some(kind);
+        }
         if let Some(kind) = self
             .temporal_axis_values(x)
             .and_then(AxisValues::temporal_kind)
@@ -352,6 +484,267 @@ impl PlotDescription {
             }
         }
         None
+    }
+
+    fn bar_value_side(&self) -> Option<usize> {
+        matches!(self.kind(), PlotKind::Bar | PlotKind::HorizontalBar).then(|| {
+            usize::from(!matches!(
+                self.kind(),
+                PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
+            ))
+        })
+    }
+
+    fn bar_temporal_kind(&self, x: bool) -> Option<crate::coordinates::time::TemporalKind> {
+        let value_side = self.bar_value_side()?;
+        if x != (value_side == 0) {
+            return None;
+        }
+        let input = self.bar_input()?;
+        match &input.source {
+            crate::spec::BarSource::Spans { start, end, .. } => {
+                start.temporal_kind().or_else(|| end.temporal_kind())
+            }
+            crate::spec::BarSource::Heights { values, .. } => {
+                if let Some(kind) = self
+                    .bar_baseline_spec()
+                    .and_then(bar_baseline_temporal_kind)
+                {
+                    return Some(kind);
+                }
+                values.temporal_kind()
+            }
+            _ => None,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::type_complexity,
+        reason = "temporal bar domain discovery handles constant, vector, keyed and missing baselines in one pass"
+    )]
+    pub(crate) fn observe_bar_temporal_domain(
+        &self,
+        side: usize,
+        selected: Option<&[usize]>,
+        collector: &mut crate::coordinates::time::TemporalDomainCollector,
+        axis_name: &str,
+    ) -> crate::Result<bool> {
+        use crate::coordinates::time::TemporalKind;
+        let Some(value_side) = self.bar_value_side() else {
+            return Ok(false);
+        };
+        if side != value_side {
+            return Ok(false);
+        }
+        let Some(input) = self.bar_input() else {
+            return Ok(false);
+        };
+        match &input.source {
+            crate::spec::BarSource::Spans { start, end, .. } => {
+                let a = collector.observe_axis_values(start, selected, None, true, axis_name)?;
+                let b = collector.observe_axis_values(end, selected, None, true, axis_name)?;
+                Ok(a || b)
+            }
+            crate::spec::BarSource::Heights { values, .. } => {
+                let AxisValues::Duration(durations) = values else {
+                    if self.bar_temporal_kind(side == 0).is_some() {
+                        return Err(Error::Data(
+                            "bar heights on a time value axis require exact duration deltas".into(),
+                        ));
+                    }
+                    return Ok(false);
+                };
+                collector.duration_unit.get_or_insert(durations.unit());
+                let baseline = self.bar_baseline_spec();
+                let domain = match baseline.and_then(|baseline| {
+                    if let Some(value) = baseline.get_constant() {
+                        return Some(BarBaselineDomain::Constant(value.clone()));
+                    }
+                    baseline.get_values().map(|values| match values {
+                        crate::data::QuantityValues::Scalar(value) => {
+                            BarBaselineDomain::Constant(value.clone())
+                        }
+                        crate::data::QuantityValues::Vector(values) => {
+                            BarBaselineDomain::Values(values)
+                        }
+                        crate::data::QuantityValues::Keyed(cells) => {
+                            BarBaselineDomain::Keyed(cells)
+                        }
+                        crate::data::QuantityValues::Matrix(_) => BarBaselineDomain::None,
+                    })
+                }) {
+                    Some(domain) => domain,
+                    None => BarBaselineDomain::None,
+                };
+                let mut observe = |kind: TemporalKind,
+                                   raw: i128,
+                                   zone: Option<&crate::data::TimeZone>|
+                 -> crate::Result<()> {
+                    collector.observe_exact(kind, raw, zone, axis_name)
+                };
+                let day_ns: i128 = 86_400_000_000_000;
+                let add_height = |kind: TemporalKind,
+                                  baseline_raw: i128,
+                                  height_ns: i128,
+                                  observe: &mut dyn FnMut(
+                    TemporalKind,
+                    i128,
+                    Option<&crate::data::TimeZone>,
+                ) -> crate::Result<()>|
+                 -> crate::Result<()> {
+                    match kind {
+                        TemporalKind::Instant | TemporalKind::Duration => {
+                            let end = baseline_raw.checked_add(height_ns).ok_or_else(|| {
+                                Error::Data(
+                                    "bar temporal height endpoint overflows exact range".into(),
+                                )
+                            })?;
+                            observe(kind, end, None)
+                        }
+                        TemporalKind::Date => {
+                            if height_ns % day_ns == 0 {
+                                let days = height_ns / day_ns;
+                                let end = baseline_raw.checked_add(days).ok_or_else(|| {
+                                    Error::Data(
+                                        "bar date height endpoint overflows exact days".into(),
+                                    )
+                                })?;
+                                observe(kind, end, None)
+                            } else {
+                                let floor = height_ns.div_euclid(day_ns);
+                                let ceil = floor + i128::from(height_ns.rem_euclid(day_ns) != 0);
+                                observe(kind, baseline_raw + floor, None)?;
+                                observe(kind, baseline_raw + ceil, None)
+                            }
+                        }
+                    }
+                };
+                let rows: Vec<usize> = match selected {
+                    Some(slots) => slots.to_vec(),
+                    None => (0..durations.len()).collect(),
+                };
+                match domain {
+                    BarBaselineDomain::Constant(value) => {
+                        let (kind, base_raw, zone) =
+                            temporal_axis_value(&value).ok_or_else(|| {
+                                Error::Data(
+                                    "bar heights on a time value axis require a temporal baseline"
+                                        .into(),
+                                )
+                            })?;
+                        observe(kind, base_raw, zone)?;
+                        for index in rows {
+                            let Some(height) = durations.get(index).flatten() else {
+                                continue;
+                            };
+                            add_height(kind, base_raw, height.nanoseconds(), &mut observe)?;
+                        }
+                        Ok(true)
+                    }
+                    BarBaselineDomain::Values(values) => {
+                        let Some(kind) = values.temporal_kind() else {
+                            return Err(Error::Data(
+                                "bar heights on a time value axis require a temporal baseline"
+                                    .into(),
+                            ));
+                        };
+                        if values.len() != durations.len() {
+                            return Err(Error::Data(
+                                "bar temporal baseline/height length mismatch".into(),
+                            ));
+                        }
+                        for index in rows {
+                            let Some((_, base_raw, zone)) = temporal_axis_value_at(values, index)
+                            else {
+                                continue;
+                            };
+                            let Some(height) = durations.get(index).flatten() else {
+                                continue;
+                            };
+                            observe(kind, base_raw, zone)?;
+                            add_height(kind, base_raw, height.nanoseconds(), &mut observe)?;
+                        }
+                        Ok(true)
+                    }
+                    BarBaselineDomain::Keyed(cells) => {
+                        let (kind, raw_values): (
+                            TemporalKind,
+                            Vec<(i128, Option<&crate::data::TimeZone>)>,
+                        ) = match cells.values() {
+                            crate::data::CellValueData::Axis(AxisValues::Date(dates)) => (
+                                TemporalKind::Date,
+                                dates
+                                    .iter()
+                                    .flatten()
+                                    .map(|day| (i128::from(day.days_since_epoch()), None))
+                                    .collect(),
+                            ),
+                            crate::data::CellValueData::Axis(AxisValues::Instant(times)) => (
+                                TemporalKind::Instant,
+                                times
+                                    .iter()
+                                    .flatten()
+                                    .map(|instant| (instant.unix_ns(), instant.zone()))
+                                    .collect(),
+                            ),
+                            crate::data::CellValueData::Axis(AxisValues::Duration(vals)) => (
+                                TemporalKind::Duration,
+                                vals.iter()
+                                    .flatten()
+                                    .map(|duration| (duration.nanoseconds(), None))
+                                    .collect(),
+                            ),
+                            crate::data::CellValueData::Duration(vals) => (
+                                TemporalKind::Duration,
+                                vals.iter()
+                                    .flatten()
+                                    .map(|duration| (duration.nanoseconds(), None))
+                                    .collect(),
+                            ),
+                            _ => {
+                                return Err(Error::Data(
+                                    "bar keyed temporal baseline requires temporal values".into(),
+                                ))
+                            }
+                        };
+                        let mut heights = Vec::new();
+                        for &index in &rows {
+                            if let Some(height) = durations.get(index).flatten() {
+                                heights.push(height.nanoseconds());
+                            }
+                        }
+                        if heights.is_empty() {
+                            return Ok(true);
+                        }
+                        let min_height = *heights.iter().min().expect("nonempty");
+                        let max_height = *heights.iter().max().expect("nonempty");
+                        let (mut min_base, mut max_base) = (i128::MAX, i128::MIN);
+                        for (raw, zone) in raw_values {
+                            observe(kind, raw, zone)?;
+                            min_base = min_base.min(raw);
+                            max_base = max_base.max(raw);
+                        }
+                        if min_base <= max_base {
+                            add_height(kind, min_base, min_height, &mut observe)?;
+                            add_height(kind, max_base, max_height, &mut observe)?;
+                        }
+                        Ok(true)
+                    }
+                    BarBaselineDomain::None => {
+                        observe(TemporalKind::Duration, 0, None)?;
+                        for index in rows {
+                            let Some(height) = durations.get(index).flatten() else {
+                                continue;
+                            };
+                            observe(TemporalKind::Duration, height.nanoseconds(), None)?;
+                        }
+                        Ok(true)
+                    }
+                }
+            }
+            _ => Ok(false),
+        }
     }
 
     pub(crate) fn secondary_axis_temporal_kind(
@@ -545,6 +938,11 @@ impl PlotDescription {
         self.payload
             .input
             .required_series()
+            .or_else(|| {
+                self.bar_input()
+                    .and_then(|input| input.matrix())
+                    .map(|matrix| &matrix.expanded_series)
+            })
             .or(self.payload.series.as_ref())
     }
 
@@ -912,7 +1310,7 @@ impl PlotDescription {
                 .samples_input()
                 .map(|(_, values)| DataColumn::Numeric(values)),
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
-                Some(DataColumn::Numeric(input.values()))
+                bar_value_column(input)
             }
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
             PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
@@ -1075,10 +1473,10 @@ impl PlotDescription {
                 DataColumn::Numeric(fill),
             ],
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
-                let mut columns = vec![
-                    Self::position_column(category)?,
-                    DataColumn::Numeric(input.values()),
-                ];
+                let mut columns = vec![Self::position_column(category)?];
+                if let Some(column) = bar_value_column(input) {
+                    columns.push(column);
+                }
                 if let Some(bounds) = input.bounds() {
                     columns.push(DataColumn::Numeric(bounds.lower()));
                     columns.push(DataColumn::Numeric(bounds.upper()));
@@ -2689,8 +3087,20 @@ impl PlotDescription {
         }
     }
 
-    pub(crate) fn bar_spacing_spec(&self) -> BarSpacing {
-        self.payload.bar_spacing
+    pub(crate) fn bar_width_spec(&self) -> Option<&crate::plots::MarkWidth> {
+        self.payload.bar_width.as_ref()
+    }
+
+    pub(crate) fn bar_align_spec(&self) -> crate::plots::BarAlign {
+        self.payload.bar_align
+    }
+
+    pub(crate) fn bar_baseline_spec(&self) -> Option<&crate::plots::Baseline> {
+        self.payload.bar_baseline.as_ref()
+    }
+
+    pub(crate) fn bar_spacing_ref(&self) -> &BarSpacing {
+        &self.payload.bar_spacing
     }
 
     pub(crate) fn legend_uses_panel_backdrop(&self) -> bool {

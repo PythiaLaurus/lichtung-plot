@@ -55,7 +55,6 @@ fn coordinate(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     scales: Option<&AuthoredLayerScaleContext<'_>>,
-    theme: &ResolvedTheme,
 ) -> Result<f64> {
     let numeric = value.get_numeric_value();
     check_domain(numeric.is_some(), side, tf, frame)?;
@@ -75,7 +74,7 @@ fn coordinate(
     let registered = scales
         .and_then(|ctx| ctx.lines.registered)
         .ok_or_else(|| Error::Data("bracket requires a scientific projection".into()))?;
-    crate::text::position::resolve::data(value, side, registered, theme)
+    crate::text::position::resolve::data(value, side, registered, frame.projection)
 }
 
 #[expect(
@@ -97,7 +96,7 @@ pub(super) fn project(
     let pair = if let Some([start, end]) = &spec.endpoints {
         let point = |p: &crate::coordinates::DataPosition, x, y| -> Result<_> {
             let coord = |value, side, name| {
-                coordinate(value, side, tf, frame, scales, theme).map_err(|e| e.with_prefix(name))
+                coordinate(value, side, tf, frame, scales).map_err(|e| e.with_prefix(name))
             };
             Ok((coord(p.get_x(), 0, x)?, coord(p.get_y(), 1, y)?))
         };

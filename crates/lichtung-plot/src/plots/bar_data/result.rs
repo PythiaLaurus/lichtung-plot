@@ -24,6 +24,12 @@ fn source_roles(originals: &[crate::data::DataValue]) -> Vec<&crate::data::DataV
                         | DataRole::Samples
                         | DataRole::Estimate
                         | DataRole::Value
+                        | DataRole::Height
+                        | DataRole::Start
+                        | DataRole::End
+                        | DataRole::Baseline
+                        | DataRole::BarWidth
+                        | DataRole::Gap
                         | DataRole::Lower
                         | DataRole::Upper
                         | DataRole::Weights
@@ -78,6 +84,101 @@ impl PreparedBars {
 }
 
 impl PreparedBars {
+    fn estimate_column(&self) -> Result<DataPayload> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Kind {
+            Date,
+            Instant,
+            Duration(crate::data::DurationUnit),
+        }
+        let mut kind = None;
+        for bar in &self.bars {
+            let endpoint = bar
+                .scientific
+                .as_ref()
+                .and_then(|scientific| scientific.endpoint.as_ref());
+            let next = match endpoint {
+                Some(super::BarEndpoint::Date(_)) => Some(Kind::Date),
+                Some(super::BarEndpoint::Instant(_)) => Some(Kind::Instant),
+                Some(super::BarEndpoint::Duration(_, unit)) => Some(Kind::Duration(*unit)),
+                None => None,
+            };
+            match (kind, next) {
+                (None, Some(next)) => kind = Some(next),
+                (Some(existing), Some(next)) if existing == next => {}
+                _ => return self.numeric_estimate_column(),
+            }
+        }
+        let Some(kind) = kind else {
+            return self.numeric_estimate_column();
+        };
+        let estimate_name = "estimate";
+        match kind {
+            Kind::Date => {
+                let values = self.bars.iter().map(|bar| {
+                    let Some(super::BarEndpoint::Date(value)) = bar
+                        .scientific
+                        .as_ref()
+                        .and_then(|scientific| scientific.endpoint.as_ref())
+                    else {
+                        unreachable!("validated date endpoint")
+                    };
+                    *value
+                });
+                Ok(DataPayload::Date(crate::data::DateValues::new(
+                    estimate_name,
+                    values,
+                )?))
+            }
+            Kind::Instant => {
+                let values = self.bars.iter().map(|bar| {
+                    let Some(super::BarEndpoint::Instant(value)) = bar
+                        .scientific
+                        .as_ref()
+                        .and_then(|scientific| scientific.endpoint.as_ref())
+                    else {
+                        unreachable!("validated instant endpoint")
+                    };
+                    value.clone()
+                });
+                Ok(DataPayload::Instant(crate::data::TimeValues::new(
+                    estimate_name,
+                    values,
+                )?))
+            }
+            Kind::Duration(unit) => {
+                let mut values = Vec::with_capacity(self.bars.len());
+                for bar in &self.bars {
+                    let Some(super::BarEndpoint::Duration(value, _)) = bar
+                        .scientific
+                        .as_ref()
+                        .and_then(|scientific| scientific.endpoint.as_ref())
+                    else {
+                        unreachable!("validated duration endpoint")
+                    };
+                    values.push(*value);
+                }
+                Ok(DataPayload::Duration(crate::data::DurationValues::new(
+                    estimate_name,
+                    unit,
+                    values,
+                )?))
+            }
+        }
+    }
+
+    fn numeric_estimate_column(&self) -> Result<DataPayload> {
+        Ok(DataPayload::Numeric(numeric_column(
+            "estimate",
+            self.bars.iter().map(|bar| {
+                bar.scientific
+                    .as_ref()
+                    .expect("actual captured reduction")
+                    .value
+            }),
+        )?))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one actual bar result retains the selected fields and original cell relations"
@@ -127,19 +228,12 @@ impl PreparedBars {
             ));
         }
         let source_roles = source_roles(&originals);
-        columns.push((
-            SummaryField::Estimate.into(),
-            DataPayload::Numeric(numeric_column(
-                "estimate",
-                self.bars.iter().map(|bar| {
-                    bar.scientific
-                        .as_ref()
-                        .expect("actual captured reduction")
-                        .value
-                }),
-            )?),
-        ));
+        columns.push((SummaryField::Estimate.into(), self.estimate_column()?));
         let has_bounds = chart.bar_bound_cols().is_some()
+            || chart
+                .bar_input()
+                .and_then(crate::plots::BarInput::error_spec)
+                .is_some()
             || chart
                 .bar_input()
                 .and_then(crate::plots::BarInput::error_bar)

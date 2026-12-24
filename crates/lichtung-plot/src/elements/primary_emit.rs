@@ -113,7 +113,7 @@ fn positioned_observation(source: &PlotDescription, tag: &PrimaryMarkTag) -> Opt
         (
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. },
             ElementRole::Bar,
-        ) if !input.is_samples() => input.values(),
+        ) if !input.is_samples() => input.numeric_values()?,
         (
             PlotInput::Beeswarm { value, .. }
             | PlotInput::PointInterval {
@@ -1457,7 +1457,14 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .as_deref()
             .cloned()
             .or_else(|| tag.row_id.and_then(|id| SourceRows::new([id]).ok()));
-        let data_position = if self.source.native_positions().is_some() {
+        let prepared_bar_position = matches!(
+            self.source.kind(),
+            crate::plots::PlotKind::Bar | crate::plots::PlotKind::HorizontalBar
+        ) && tag.auxiliary_layer.is_none()
+            && tag.data_pos.is_some();
+        let data_position = if prepared_bar_position {
+            tag.data_pos.clone()
+        } else if self.source.native_positions().is_some() {
             positioned_observation(self.source, tag).or_else(|| tag.data_pos.clone())
         } else if tag.auxiliary_layer.is_some() {
             tag.data_pos.clone()

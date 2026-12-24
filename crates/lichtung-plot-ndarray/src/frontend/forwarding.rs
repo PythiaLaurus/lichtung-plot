@@ -13,8 +13,9 @@ use crate::{
     kind,
     output::PngOptions,
     plots::{
-        BarSpacing, ConnectionTemplate, HeatmapLayout, HeatmapNullRowAnnotation,
-        HistogramComposite, InteractionStyle, LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
+        BarAlign, BarSpacing, Baseline, ConnectionTemplate, HeatmapLayout,
+        HeatmapNullRowAnnotation, HistogramComposite, InteractionStyle, LinePathStyle, MarkWidth,
+        QqLine, RawOverlay, WaterfallLabels,
     },
     scales::{CategoricalColorScale, ContinuousColorScale},
     stats::{Bandwidth, ErrorBar, HistogramBins, HistogramStat, Kernel, RegressionBand, Summary},
@@ -1047,6 +1048,124 @@ family_forward!(Heatmap,value_text_layout(layout:TextLayout));
 family_forward!(Heatmap,null_row_text_layout(layout:TextLayout));
 family_forward!(Bar,spacing(spacing:BarSpacing));
 family_forward!(HorizontalBar,spacing(spacing:BarSpacing));
+
+macro_rules! bar_extent_forwarding {
+    ($($kind:ident),+ $(,)?) => {$(
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Bind or declare the full entity width in its explicit unit.
+            pub fn bar_width(
+                mut self,
+                width: impl crate::binding::BarWidthInput,
+            ) -> std::result::Result<Self, crate::AdapterError> {
+                let width = crate::binding::BarWidthInput::bind_bar_width(
+                    width,
+                    self.source.as_deref(),
+                    self.bindings.source_ref.as_ref(),
+                    self.bindings.len,
+                    "bar_width",
+                )?;
+                self.plot = self.plot.bar_width(width);
+                Ok(self)
+            }
+
+            /// Restore the family/theme width rule.
+            #[must_use]
+            pub fn clear_bar_width(mut self) -> Self {
+                self.plot = self.plot.clear_bar_width();
+                self
+            }
+
+            /// Read the authored width declaration.
+            #[must_use]
+            pub fn get_bar_width(&self) -> Option<&MarkWidth> {
+                self.plot.get_bar_width()
+            }
+
+            /// Bind or declare the signed value-axis baseline.
+            pub fn baseline(
+                mut self,
+                baseline: impl crate::binding::BaselineInput,
+            ) -> std::result::Result<Self, crate::AdapterError> {
+                let baseline = crate::binding::BaselineInput::bind_baseline(
+                    baseline,
+                    self.source.as_deref(),
+                    self.bindings.source_ref.as_ref(),
+                    self.bindings.len,
+                    "baseline",
+                )?;
+                self.plot = self.plot.baseline(baseline);
+                Ok(self)
+            }
+
+            /// Restore the family default zero baseline where applicable.
+            #[must_use]
+            pub fn clear_baseline(mut self) -> Self {
+                self.plot = self.plot.clear_baseline();
+                self
+            }
+
+            /// Read the authored baseline declaration.
+            #[must_use]
+            pub fn get_baseline(&self) -> Option<&Baseline> {
+                self.plot.get_baseline()
+            }
+
+            /// Align the body around its category/series anchor.
+            #[must_use]
+            pub fn bar_align(mut self, align: BarAlign) -> Self {
+                self.plot = self.plot.bar_align(align);
+                self
+            }
+
+            /// Read the authored body alignment.
+            #[must_use]
+            pub fn get_bar_align(&self) -> BarAlign {
+                self.plot.get_bar_align()
+            }
+
+            /// Read the authored spacing policy.
+            #[must_use]
+            pub fn get_spacing(&self) -> &BarSpacing {
+                self.plot.get_spacing()
+            }
+        }
+    )+};
+}
+bar_extent_forwarding!(Bar, HorizontalBar, StackedBar, StackedHorizontalBar);
+impl PlotAdapter<'_, kind::Bar> {
+    /// Bind a net intra-group gap with its explicit unit.
+    pub fn spacing_gap(
+        mut self,
+        gap: impl crate::binding::GapInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let spacing = crate::binding::GapInput::bind_gap(
+            gap,
+            self.source.as_deref(),
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "bar_spacing",
+        )?;
+        self.plot = self.plot.spacing(spacing);
+        Ok(self)
+    }
+}
+impl PlotAdapter<'_, kind::HorizontalBar> {
+    /// Bind a net intra-group gap with its explicit unit.
+    pub fn spacing_gap(
+        mut self,
+        gap: impl crate::binding::GapInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let spacing = crate::binding::GapInput::bind_gap(
+            gap,
+            self.source.as_deref(),
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "bar_spacing",
+        )?;
+        self.plot = self.plot.spacing(spacing);
+        Ok(self)
+    }
+}
 
 impl PlotAdapter<'_, kind::Bar> {
     /// Select the summary statistic for raw-sample cells.

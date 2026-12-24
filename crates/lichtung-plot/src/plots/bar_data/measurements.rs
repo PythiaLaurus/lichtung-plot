@@ -1,7 +1,8 @@
 //! Placement follows the scientific reduction. The ordinary baseline is
 //! zero in the declared input space, even when the target has another origin.
 
-use super::{BarMode, PreparedBars};
+use super::{BarMode, PreparedBars, ResolvedBaseline};
+use crate::spec::BarSource;
 use crate::{builder::PlotDescription, plots::PlotKind, Result};
 
 pub(super) fn value_axis(chart: &PlotDescription) -> usize {
@@ -17,45 +18,102 @@ impl PreparedBars {
         chart: &PlotDescription,
         mode: BarMode,
     ) -> Result<()> {
-        let Some(map) = chart.estimate_converter(value_axis(chart))? else {
-            return Ok(());
-        };
-        let baseline = map.convert(0.)?;
-        if chart.bar_input().is_some_and(|input| !input.is_samples()) {
-            // Supplied estimates and bounds already share the target for cell
-            // validation. Only the baseline still needs its position conversion.
+        let map = chart.estimate_converter(value_axis(chart))?;
+        if let Some(input) = chart.bar_input() {
+            match &input.source {
+                BarSource::Heights { .. } | BarSource::Spans { .. } => {
+                    return Ok(());
+                }
+                BarSource::Estimates { .. } | BarSource::Intervals { .. } => {
+                    for bar in &mut self.bars {
+                        crate::operation::check()?;
+                        let baseline = match bar.baseline {
+                            Some(ResolvedBaseline::Numeric { target, .. }) => target,
+                            None => 0.0,
+                            Some(_) => {
+                                return Err(crate::Error::Data(
+                                    "bar estimates require a numeric baseline".into(),
+                                ))
+                            }
+                        };
+                        bar.start = baseline;
+                        bar.nonzero =
+                            bar.end.partial_cmp(&bar.start) != Some(std::cmp::Ordering::Equal);
+                        if let Some(result) = &mut bar.scientific {
+                            result.value = bar.end;
+                        }
+                    }
+                    self.value_range = super::value_range(&self.bars)?;
+                    return Ok(());
+                }
+                BarSource::Samples { .. } => {}
+            }
+        }
+        if mode == BarMode::Stacked && chart.bar_input().is_none() {
             for bar in &mut self.bars {
                 crate::operation::check()?;
-                bar.start = baseline;
-                bar.nonzero = bar.end.partial_cmp(&baseline) != Some(std::cmp::Ordering::Equal);
+                let base = match bar.baseline {
+                    Some(ResolvedBaseline::Numeric { source, .. }) => source,
+                    None => 0.0,
+                    Some(_) => {
+                        return Err(crate::Error::Data(
+                            "stacked bars require a numeric baseline".into(),
+                        ))
+                    }
+                };
+                let source_start = base + bar.start;
+                let source_end = base + bar.end;
+                bar.start = if let Some(map) = &map {
+                    map.convert(source_start)?
+                } else {
+                    source_start
+                };
+                bar.end = if let Some(map) = &map {
+                    map.convert(source_end)?
+                } else {
+                    source_end
+                };
+                bar.nonzero = bar.end.partial_cmp(&bar.start) != Some(std::cmp::Ordering::Equal);
+                if let Some(result) = &mut bar.scientific {
+                    result.value = if let Some(map) = &map {
+                        map.convert(result.value)?
+                    } else {
+                        result.value
+                    };
+                }
             }
             self.value_range = super::value_range(&self.bars)?;
             return Ok(());
         }
-        self.value_range = map.convert_interval(self.value_range)?;
         if let Some(range) = &mut self.sample_range {
-            *range = map.convert_interval(*range)?;
+            if let Some(map) = &map {
+                *range = map.convert_interval(*range)?;
+            }
         }
         for bar in &mut self.bars {
             crate::operation::check()?;
-            bar.start = if mode == BarMode::Stacked {
-                map.convert(bar.start)?
-            } else {
-                baseline
+            let baseline = match bar.baseline {
+                Some(ResolvedBaseline::Numeric { target, .. }) => target,
+                None => map.as_ref().map_or(0.0, |_| 0.0),
+                Some(_) => {
+                    return Err(crate::Error::Data(
+                        "bar samples require a numeric baseline".into(),
+                    ))
+                }
             };
-            bar.end = map.convert(bar.end)?;
-            if let Some(interval) = &mut bar.interval {
-                *interval = map.convert_interval(*interval)?;
+            if let Some(map) = &map {
+                bar.end = map.convert(bar.end)?;
+                if let Some(interval) = &mut bar.interval {
+                    *interval = map.convert_interval(*interval)?;
+                }
             }
+            bar.start = baseline;
+            bar.nonzero = bar.end.partial_cmp(&bar.start) != Some(std::cmp::Ordering::Equal);
             if let Some(result) = &mut bar.scientific {
-                result.value = if mode == BarMode::Stacked {
-                    // Never recover the contribution by subtracting rounded endpoints.
-                    map.convert(result.value)?
-                } else {
-                    bar.end
-                };
+                result.value = bar.end;
             }
         }
+        self.value_range = super::value_range(&self.bars)?;
         Ok(())
     }
 }

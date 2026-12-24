@@ -1,6 +1,7 @@
 //! Immutable Python configuration values backed only by complete native values.
 
 mod alpha;
+pub(crate) mod bar;
 pub(crate) mod bins;
 pub(crate) mod color_scales;
 pub(crate) mod component;
@@ -124,6 +125,7 @@ pub(crate) fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     OMITTED.get_or_try_init(m.py(), || Py::new(m.py(), Omitted))?;
+    bar::register(m)?;
     m.add_class::<PyTheme>()?;
     m.add_class::<PyLabels>()?;
     m.add_class::<PyTextTheme>()?;

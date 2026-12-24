@@ -8,8 +8,8 @@ pub use crate::frontend::{
     cell_values, BindingMetadata, CellAnnotations, CellMask, EvaluationGridInput, WeightInput,
 };
 pub use crate::input::{
-    AnnotationInput, AxisInput, BooleanInput, CategoryInput, ColorSourceInput, ColumnsInput,
-    NumericInput, NumericSeriesInput, SourceRowsInput,
+    AnnotationInput, AxisInput, BarWidthInput, BaselineInput, BooleanInput, CategoryInput,
+    ColorSourceInput, ColumnsInput, GapInput, NumericInput, NumericSeriesInput, SourceRowsInput,
 };
 pub use crate::labels::LabelInput;
 pub use crate::projection::ColumnProjection;

@@ -98,6 +98,19 @@ arguments!(HorizontalBarArgs {
     statistic: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
     unset: &'a Bound<'py, PyAny>,
 });
+arguments!(BarHeightsArgs {
+    category: &'a Bound<'py, PyAny>, height: &'a Bound<'py, PyAny>,
+    lower: &'a Bound<'py, PyAny>, upper: &'a Bound<'py, PyAny>,
+    minus: &'a Bound<'py, PyAny>, plus: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
+});
+arguments!(BarSpansArgs {
+    category: &'a Bound<'py, PyAny>, start: &'a Bound<'py, PyAny>,
+    end: &'a Bound<'py, PyAny>,
+    lower: &'a Bound<'py, PyAny>, upper: &'a Bound<'py, PyAny>,
+    minus: &'a Bound<'py, PyAny>, plus: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
+});
 arguments!(StackedBarArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     series: &'a Bound<'py, PyAny>,
@@ -866,3 +879,364 @@ bar!(
     HorizontalBar,
     horizontal_bar
 );
+
+#[derive(Clone, Copy)]
+pub(crate) struct BarMatrixArgs<'a, 'py> {
+    pub(crate) categories: &'a Bound<'py, PyAny>,
+    pub(crate) series_keys: &'a Bound<'py, PyAny>,
+    pub(crate) values: &'a Bound<'py, PyAny>,
+    pub(crate) estimates: bool,
+    pub(crate) unset: &'a Bound<'py, PyAny>,
+}
+
+struct BarErrors {
+    bounds: Option<(core::NumericValues, core::NumericValues)>,
+    offsets: Option<(core::NumericValues, core::NumericValues)>,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "lower/upper and minus/plus alternatives share one optional error input pass"
+)]
+fn optional_error_inputs(
+    source: Option<&Source<'_>>,
+    lower: &Bound<'_, PyAny>,
+    upper: &Bound<'_, PyAny>,
+    minus: &Bound<'_, PyAny>,
+    plus: &Bound<'_, PyAny>,
+    unset: &Bound<'_, PyAny>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<BarErrors> {
+    let has_bounds = present(lower, unset) || present(upper, unset);
+    let has_offsets = present(minus, unset) || present(plus, unset);
+    if present(lower, unset) != present(upper, unset) {
+        return Err(PyTypeError::new_err(
+            "lower and upper must be supplied together",
+        ));
+    }
+    if present(minus, unset) != present(plus, unset) {
+        return Err(PyTypeError::new_err(
+            "minus and plus must be supplied together",
+        ));
+    }
+    if has_bounds && has_offsets {
+        return Err(PyTypeError::new_err(
+            "bar errors cannot be both lower/upper and minus/plus",
+        ));
+    }
+    let bounds = if has_bounds {
+        Some((
+            Scalar::prepare(
+                source,
+                lower,
+                super::array::Role::Numeric,
+                "lower",
+                roots,
+                aliases,
+            )?
+            .numeric("lower")?,
+            Scalar::prepare(
+                source,
+                upper,
+                super::array::Role::Numeric,
+                "upper",
+                roots,
+                aliases,
+            )?
+            .numeric("upper")?,
+        ))
+    } else {
+        None
+    };
+    let offsets = if has_offsets {
+        Some((
+            Scalar::prepare(
+                source,
+                minus,
+                super::array::Role::Numeric,
+                "minus",
+                roots,
+                aliases,
+            )?
+            .numeric("minus")?,
+            Scalar::prepare(
+                source,
+                plus,
+                super::array::Role::Numeric,
+                "plus",
+                roots,
+                aliases,
+            )?
+            .numeric("plus")?,
+        ))
+    } else {
+        None
+    };
+    Ok(BarErrors { bounds, offsets })
+}
+
+macro_rules! extent_bar {
+    ($heights_fn:ident, $spans_fn:ident, $kind:ident, $native:ident) => {
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "complete supplied height/span bar options"
+        )]
+        pub(crate) fn $heights_fn(
+            data: Option<&Bound<'_, PyAny>>,
+            args: BarHeightsArgs<'_, '_>,
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
+            required(&[("category", args.category), ("height", args.height)])?;
+            let mut inputs = vec![args.category, args.height];
+            if present(args.lower, args.unset) {
+                inputs.push(args.lower);
+                inputs.push(args.upper);
+            }
+            if present(args.minus, args.unset) {
+                inputs.push(args.minus);
+                inputs.push(args.plus);
+            }
+            if let Some(series) = args.series {
+                inputs.push(series);
+            }
+            let native = native_call(data, &inputs)?;
+            let (source, mut roots) = context(data)?;
+            let polars = columns::polars_route(source.as_ref(), &inputs)?;
+            let mut aliases = Vec::new();
+            let category = bind_role!(
+                source.as_ref(),
+                args.category,
+                &mut roots,
+                &mut aliases,
+                category,
+                axis
+            )?;
+            let height = columns::axis(
+                source.as_ref(),
+                args.height,
+                "height",
+                &mut roots,
+                &mut aliases,
+            )?;
+            let errors = optional_error_inputs(
+                source.as_ref(),
+                args.lower,
+                args.upper,
+                args.minus,
+                args.plus,
+                args.unset,
+                &mut roots,
+                &mut aliases,
+            )?;
+            let config = if native {
+                let input = if let Some((lower, upper)) = errors.bounds {
+                    core::plots::BarInput::heights_with_error_bars(
+                        height,
+                        core::data::Bounds::new(lower, upper),
+                    )
+                } else if let Some((minus, plus)) = errors.offsets {
+                    core::plots::BarInput::heights_with_offsets(height, minus, plus)
+                } else {
+                    core::plots::BarInput::heights(height)
+                };
+                Config {
+                    native: Plot::$native(category, input),
+                    origin: Origin::Core,
+                }
+            } else if polars {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    pl::$kind::heights_with_error_bars(category, height, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    pl::$kind::heights_with_offsets(category, height, minus, plus)
+                } else {
+                    pl::$kind::heights(category, height)
+                }
+                .map_err(super::pl_error)?;
+                from_pl(adapted)
+            } else {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    nd::$kind::heights_with_error_bars(category, height, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    nd::$kind::heights_with_offsets(category, height, minus, plus)
+                } else {
+                    nd::$kind::heights(category, height)
+                }
+                .map_err(super::nd_error)?;
+                from_nd(adapted)
+            };
+            let config = super::channels::initial_series(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.series,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+        }
+
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "complete supplied span bar options"
+        )]
+        pub(crate) fn $spans_fn(
+            data: Option<&Bound<'_, PyAny>>,
+            args: BarSpansArgs<'_, '_>,
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
+            required(&[
+                ("category", args.category),
+                ("start", args.start),
+                ("end", args.end),
+            ])?;
+            let mut inputs = vec![args.category, args.start, args.end];
+            if present(args.lower, args.unset) {
+                inputs.push(args.lower);
+                inputs.push(args.upper);
+            }
+            if present(args.minus, args.unset) {
+                inputs.push(args.minus);
+                inputs.push(args.plus);
+            }
+            if let Some(series) = args.series {
+                inputs.push(series);
+            }
+            let native = native_call(data, &inputs)?;
+            let (source, mut roots) = context(data)?;
+            let polars = columns::polars_route(source.as_ref(), &inputs)?;
+            let mut aliases = Vec::new();
+            let category = bind_role!(
+                source.as_ref(),
+                args.category,
+                &mut roots,
+                &mut aliases,
+                category,
+                axis
+            )?;
+            let start = columns::axis(
+                source.as_ref(),
+                args.start,
+                "start",
+                &mut roots,
+                &mut aliases,
+            )?;
+            let end = columns::axis(source.as_ref(), args.end, "end", &mut roots, &mut aliases)?;
+            let errors = optional_error_inputs(
+                source.as_ref(),
+                args.lower,
+                args.upper,
+                args.minus,
+                args.plus,
+                args.unset,
+                &mut roots,
+                &mut aliases,
+            )?;
+            let config = if native {
+                let input = if let Some((lower, upper)) = errors.bounds {
+                    core::plots::BarInput::spans_with_error_bars(
+                        start,
+                        end,
+                        core::data::Bounds::new(lower, upper),
+                    )
+                } else if let Some((minus, plus)) = errors.offsets {
+                    core::plots::BarInput::spans_with_offsets(start, end, minus, plus)
+                } else {
+                    core::plots::BarInput::spans(start, end)
+                };
+                Config {
+                    native: Plot::$native(category, input),
+                    origin: Origin::Core,
+                }
+            } else if polars {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    pl::$kind::spans_with_error_bars(category, start, end, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    pl::$kind::spans_with_offsets(category, start, end, minus, plus)
+                } else {
+                    pl::$kind::spans(category, start, end)
+                }
+                .map_err(super::pl_error)?;
+                from_pl(adapted)
+            } else {
+                let adapted = if let Some((lower, upper)) = errors.bounds {
+                    nd::$kind::spans_with_error_bars(category, start, end, lower, upper)
+                } else if let Some((minus, plus)) = errors.offsets {
+                    nd::$kind::spans_with_offsets(category, start, end, minus, plus)
+                } else {
+                    nd::$kind::spans(category, start, end)
+                }
+                .map_err(super::nd_error)?;
+                from_nd(adapted)
+            };
+            let config = super::channels::initial_series(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.series,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+        }
+    };
+}
+extent_bar!(bar_heights, bar_spans, Bar, bar);
+extent_bar!(
+    horizontal_bar_heights,
+    horizontal_bar_spans,
+    HorizontalBar,
+    horizontal_bar
+);
+
+pub(crate) fn bar_matrix(
+    data: Option<&Bound<'_, PyAny>>,
+    args: BarMatrixArgs<'_, '_>,
+) -> PyResult<super::InitialPlot<kind::Bar>> {
+    required(&[
+        ("categories", args.categories),
+        ("series_keys", args.series_keys),
+        ("heights/estimates", args.values),
+    ])?;
+    let _ = args.unset;
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let categories = columns::matrix_axis(
+        source.as_ref(),
+        args.categories,
+        "categories",
+        true,
+        &mut roots,
+        &mut aliases,
+    )?;
+    categories
+        .validate_unique_keys("categories (category)")
+        .map_err(crate::native_error)?;
+    let series_keys = columns::matrix_axis(
+        source.as_ref(),
+        args.series_keys,
+        "series_keys",
+        false,
+        &mut roots,
+        &mut aliases,
+    )?;
+    series_keys
+        .validate_unique_keys("series_keys (series)")
+        .map_err(crate::native_error)?;
+    let values = crate::input::bar_controls::capture_matrix(args.values, &mut roots, &mut aliases)?;
+    let plot = if args.estimates {
+        Plot::bar_estimates_matrix(categories, series_keys, values)
+    } else {
+        Plot::bar_heights_matrix(categories, series_keys, values)
+    };
+    let config = Config {
+        native: plot,
+        origin: Origin::Core,
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+}

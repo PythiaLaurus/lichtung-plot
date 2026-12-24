@@ -83,6 +83,8 @@ from ._native import (
     AxisInterval,
     AxisRef,
     AxisScale,
+    BarSpacing,
+    Baseline,
     CategoricalColorMap,
     CategoricalColorScale,
     Color,
@@ -110,6 +112,7 @@ from ._native import (
     Position,
     Labels,
     Layer,
+    MarkWidth,
     MinorTicks,
     NumericFormat,
     Output,
@@ -186,7 +189,11 @@ def _pack_edits(entries: Sequence[tuple[str, object]]) -> dict[str, object]:
 def _is_set(value: object) -> bool:
     return value is not _UNSET
 
+AxisValueInput: TypeAlias = float | _date | _native.Date | _datetime | _native.Timestamp | _timedelta | _native.Duration
+
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
     from .plots import Table as _PlotTable
@@ -282,6 +289,11 @@ if TYPE_CHECKING:
     _NumericRectangle: TypeAlias = (
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
     )
+    _BarQuantityInput: TypeAlias = (
+        AxisValueInput | _NumericInput | _NumericRectangle | _native.CellValues
+    )
+    _BarBaselineInput: TypeAlias = Baseline | _BarQuantityInput
+    _BarMatrixInput: TypeAlias = _NumericRectangle
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
     _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
     _LabelInput: TypeAlias = (
@@ -333,7 +345,6 @@ if TYPE_CHECKING:
         ColumnsSelector | _SingleColumn | Sequence[str | int | _np.integer[Any]]
     )
 
-AxisValueInput: TypeAlias = float | _date | _native.Date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
 _LayerKey: TypeAlias = Literal[False] | TextInput | None
@@ -4009,6 +4020,31 @@ class Heatmap(
         return self
 
 
+def _set_bar_spacing(
+    owner: _native._PlotOwner,
+    spacing: Literal["comfort", "compact"] | BarSpacing | None,
+    *,
+    gap: _BarQuantityInput,
+    data: _BarQuantityInput,
+    duration: _BarQuantityInput,
+    px: _BarQuantityInput,
+) -> None:
+    if spacing is not None:
+        if any(value is not _UNSET for value in (gap, data, duration, px)):
+            raise TypeError("spacing accepts either a rule or one gap declaration")
+        if isinstance(spacing, BarSpacing):
+            owner.spacing_value("native", spacing)
+        else:
+            owner.spacing(spacing)
+        return
+    choices = [("fraction", gap), ("data", data), ("duration", duration), ("px", px)]
+    present = [(unit, value) for unit, value in choices if value is not _UNSET]
+    if len(present) != 1:
+        raise TypeError("spacing requires one of gap, data, duration or px")
+    unit, value = present[0]
+    owner.spacing_value(unit, value)
+
+
 class _WeightedSamples(_Handle):
     __slots__ = ()
 
@@ -4039,8 +4075,94 @@ class _WeightedSamples(_Handle):
         return "frequency" if isinstance(weights, _native.IntegerValues) else "case"
 
 
+_NO_BAR_QUANTITY = cast("_BarQuantityInput", _UNSET)
+_NO_BAR_VALUE = cast("_NumericInput", _UNSET)
+_NO_SERIES_KEYS = cast("_PositionColumn", _UNSET)
+_NO_BAR_MATRIX = cast("_BarMatrixInput", _UNSET)
+_NO_BAR_BASELINE = cast("_BarBaselineInput | None", _UNSET)
+
+
+class _BarPlacement(_Handle):
+    __slots__ = ()
+
+    def position(self, position: Position | Literal["identity", "dodge"] | None) -> Self:
+        """Position series at their common anchor or in adjacent slots."""
+        if isinstance(position, str):
+            if position == "identity":
+                position = Position.identity()
+            elif position == "dodge":
+                position = Position.dodge()
+            else:
+                raise ValueError("bar position must be identity or dodge")
+        self._owner.position(position)
+        return self
+
+    def get_position(self) -> Position | None:
+        """Return the declared placement, or None for the family default."""
+        return self._owner.get_position()
+
+
+class _BarExtent(_Handle):
+    __slots__ = ()
+
+    def bar_width(
+        self,
+        width: MarkWidth | None = None,
+        *,
+        slot: _BarQuantityInput = _NO_BAR_QUANTITY,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> Self:
+        if width is not None:
+            if any(value is not _UNSET for value in (slot, data, duration, px)):
+                raise TypeError("bar_width accepts either a MarkWidth or one unit keyword")
+            self._owner.bar_width("native", width)
+            return self
+        choices = [
+            ("slot", slot),
+            ("data", data),
+            ("duration", duration),
+            ("px", px),
+        ]
+        present = [(unit, value) for unit, value in choices if value is not _UNSET]
+        if len(present) != 1:
+            raise TypeError("bar_width requires exactly one of slot, data, duration or px")
+        unit, value = present[0]
+        self._owner.bar_width(unit, value)
+        return self
+
+    def get_bar_width(self) -> MarkWidth | None:
+        return self._owner.get_bar_width()
+
+    def clear_bar_width(self) -> Self:
+        self._owner.clear_bar_width()
+        return self
+
+    def baseline(self, baseline: _BarBaselineInput) -> Self:
+        self._owner.baseline(baseline)
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        return self._owner.get_baseline()
+
+    def clear_baseline(self) -> Self:
+        self._owner.clear_baseline()
+        return self
+
+    def bar_align(self, align: Literal["center", "start", "end"]) -> Self:
+        self._owner.bar_align(align)
+        return self
+
+    def get_bar_align(self) -> Literal["center", "start", "end"]:
+        return cast(Literal["center", "start", "end"], self._owner.get_bar_align())
+
+    def get_spacing(self) -> BarSpacing:
+        return self._owner.get_spacing()
+
+
 class Bar(
-    _IntervalSelection, _StatResult, _WeightedSamples,
+    _BarPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
     _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -4048,8 +4170,16 @@ class Bar(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def spacing(self, spacing: Literal["comfort", "compact"]) -> Bar:
-        self._owner.spacing(spacing)
+    def spacing(
+        self,
+        spacing: Literal["comfort", "compact"] | BarSpacing | None = None,
+        *,
+        gap: _BarQuantityInput = _NO_BAR_QUANTITY,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> Bar:
+        _set_bar_spacing(self._owner, spacing, gap=gap, data=data, duration=duration, px=px)
         return self
 
     def error_bar(self, policy: _ErrorBar) -> Bar:
@@ -4070,7 +4200,7 @@ class Bar(
 
 
 class HorizontalBar(
-    _IntervalSelection, _StatResult, _WeightedSamples,
+    _BarPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
     _NativeScale, _NumericX, _NumericY, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -4078,8 +4208,16 @@ class HorizontalBar(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def spacing(self, spacing: Literal["comfort", "compact"]) -> HorizontalBar:
-        self._owner.spacing(spacing)
+    def spacing(
+        self,
+        spacing: Literal["comfort", "compact"] | BarSpacing | None = None,
+        *,
+        gap: _BarQuantityInput = _NO_BAR_QUANTITY,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> HorizontalBar:
+        _set_bar_spacing(self._owner, spacing, gap=gap, data=data, duration=duration, px=px)
         return self
 
     def error_bar(self, policy: _ErrorBar) -> HorizontalBar:
@@ -4104,7 +4242,7 @@ class HorizontalBar(
 
 
 class StackedBar(
-    _StatResult,
+    _BarExtent, _StatResult,
     _NativeScale, _NumericX, _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -4113,7 +4251,7 @@ class StackedBar(
 
 
 class StackedHorizontalBar(
-    _StatResult,
+    _BarExtent, _StatResult,
     _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _ZeroLine, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -5010,6 +5148,151 @@ def heatmap(
     ))
 
 
+def _construct_bar(
+    plot_type: type[Bar | HorizontalBar],
+    horizontal: bool,
+    data: _DataSource | None,
+    *,
+    category: _PositionColumn | None,
+    categories: _PositionColumn | None,
+    samples: object,
+    estimate: object,
+    height: object,
+    start: object,
+    end: object,
+    lower: object,
+    upper: object,
+    minus: object,
+    plus: object,
+    interval: object,
+    error_bar: object,
+    statistic: object,
+    weights: _SampleWeights | None,
+    weight_kind: Literal["case", "frequency"],
+    series: _CategoryInput | None,
+    series_keys: _PositionColumn | None,
+    heights: _BarMatrixInput | None,
+    estimates: _BarMatrixInput | None,
+    baseline: _BarBaselineInput | None,
+    native_scale: bool,
+) -> Bar | HorizontalBar:
+    def reject_supplied(names: Sequence[str], values: Sequence[object], mode: str) -> None:
+        for name, value in zip(names, values):
+            if value is not _UNSET:
+                raise TypeError(f"{mode} does not accept {name}")
+
+    def reject_sample_only(mode: str) -> None:
+        if error_bar is not _UNSET:
+            raise TypeError("error_bar is sample-only; endpoints and matrices retain their values")
+        if statistic is not _UNSET:
+            raise TypeError("statistic is sample-only; endpoints and matrices retain their values")
+        if weights is not None or weight_kind != "case":
+            raise TypeError(f"weights are sample-only; {mode} does not accept them")
+
+    matrix = heights is not _UNSET or estimates is not _UNSET
+    if matrix:
+        if horizontal:
+            raise TypeError("matrix bar input is only supported by bar")
+        if heights is not _UNSET and estimates is not _UNSET:
+            raise TypeError("heights and estimates are mutually exclusive")
+        if category is not None:
+            raise TypeError("matrix bar requires categories=, not category=")
+        reject_supplied(
+            ("samples", "estimate", "height", "start", "end", "lower", "upper",
+             "minus", "plus", "interval"),
+            (samples, estimate, height, start, end, lower, upper, minus, plus, interval),
+            "matrix bar",
+        )
+        reject_sample_only("matrix bar")
+        if series is not None:
+            raise TypeError("matrix bar accepts series_keys, not series")
+        if categories is None or series_keys is _UNSET or series_keys is None:
+            raise TypeError("matrix bar requires categories and series_keys")
+        values = cast(
+            "_BarMatrixInput",
+            heights if heights is not _UNSET else estimates,
+        )
+        owner = _native._PlotOwner.bar_matrix(
+            data, categories=categories, series_keys=series_keys,
+            values=values, estimates=estimates is not _UNSET, unset=_UNSET,
+        )
+        plot = plot_type._from_owner(owner)
+        if baseline is not _UNSET and baseline is not None:
+            plot.baseline(baseline)
+        return plot.native_scale(native_scale)
+
+    if series_keys is not _UNSET:
+        raise TypeError("series_keys is only accepted with matrix heights= or estimates=")
+    if category is not None and categories is not None:
+        raise TypeError("supply either category or categories, not both")
+    if categories is not None:
+        raise TypeError("long-form bars require category=, not categories=")
+    if category is None:
+        raise TypeError("category is required")
+
+    has_spans = start is not _UNSET or end is not _UNSET
+    if has_spans and (start is _UNSET or end is _UNSET):
+        raise TypeError("start and end must be supplied together")
+    modes = sum([
+        samples is not _UNSET,
+        estimate is not _UNSET,
+        height is not _UNSET,
+        has_spans,
+    ])
+    if modes != 1:
+        raise TypeError("supply exactly one of samples, estimate, height or start/end")
+
+    native = _native._PlotOwner
+    if samples is not _UNSET:
+        reject_supplied(
+            ("lower", "upper", "minus", "plus", "interval"),
+            (lower, upper, minus, plus, interval),
+            "sample bars",
+        )
+        prefix = "horizontal_bar" if horizontal else "bar"
+        owner = getattr(native, prefix)(
+            data, category=category, samples=samples, estimate=estimate, lower=lower,
+            upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
+            series=series, unset=_UNSET,
+        )
+    elif estimate is not _UNSET:
+        if minus is not _UNSET or plus is not _UNSET:
+            raise TypeError("minus/plus errors require height or start/end input")
+        reject_sample_only("estimate bars")
+        prefix = "horizontal_bar" if horizontal else "bar"
+        owner = getattr(native, prefix)(
+            data, category=category, samples=samples, estimate=estimate, lower=lower,
+            upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
+            series=series, unset=_UNSET,
+        )
+    elif height is not _UNSET:
+        if interval is not _UNSET:
+            raise TypeError("interval is estimate-only; height bars accept lower/upper or minus/plus")
+        reject_sample_only("height bars")
+        name = "horizontal_bar_heights" if horizontal else "bar_heights"
+        owner = getattr(native, name)(
+            data, category=category, height=height, lower=lower, upper=upper,
+            minus=minus, plus=plus, series=series, unset=_UNSET,
+        )
+    else:
+        if interval is not _UNSET:
+            raise TypeError("interval is estimate-only; span bars accept lower/upper or minus/plus")
+        if baseline is not _UNSET and baseline is not None:
+            raise TypeError("span bars define both endpoints; baseline is not accepted")
+        reject_sample_only("span bars")
+        name = "horizontal_bar_spans" if horizontal else "bar_spans"
+        owner = getattr(native, name)(
+            data, category=category, start=start, end=end, lower=lower, upper=upper,
+            minus=minus, plus=plus, series=series, unset=_UNSET,
+        )
+    plot = plot_type._from_owner(owner)
+    if samples is not _UNSET and (weights is not None or weight_kind != "case"):
+        plot._owner.sample_weights(weights, weight_kind)
+    if baseline is not _UNSET and baseline is not None:
+        plot.baseline(baseline)
+    return plot.native_scale(native_scale)
+
+
 @overload
 def bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
@@ -5017,6 +5300,7 @@ def bar(
     statistic: _BarStatistic = ...,
     weights: _NumericColumnInput | None = None,
     weight_kind: Literal["case"] = "case",
+    baseline: _BarBaselineInput = ...,
     series: _CategoryInput | None = None,
     native_scale: bool = False,
 ) -> Bar: ...
@@ -5030,6 +5314,7 @@ def bar(
     weights: _Frequencies,
     weight_kind: Literal["frequency"],
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
     native_scale: bool = False,
 ) -> Bar: ...
 
@@ -5038,6 +5323,7 @@ def bar(
 def bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
     native_scale: bool = False,
 ) -> Bar: ...
 
@@ -5047,6 +5333,7 @@ def bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
     native_scale: bool = False,
 ) -> Bar: ...
 
@@ -5056,32 +5343,83 @@ def bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    height: _NumericInput, baseline: _BarBaselineInput = ...,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    start: _NumericInput, end: _NumericInput,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, categories: _PositionColumn,
+    series_keys: _PositionColumn, heights: _BarMatrixInput, baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, categories: _PositionColumn,
+    series_keys: _PositionColumn, estimates: _BarMatrixInput, baseline: _BarBaselineInput = ...,
     native_scale: bool = False,
 ) -> Bar: ...
 
 
 def bar(
-    data: _DataSource | None = None, *, category: _PositionColumn,
-    samples: _NumericInput = cast("_NumericInput", _UNSET),
-    estimate: _NumericInput = cast("_NumericInput", _UNSET),
-    lower: _NumericInput = cast("_NumericInput", _UNSET),
-    upper: _NumericInput = cast("_NumericInput", _UNSET),
+    data: _DataSource | None = None, *,
+    category: _PositionColumn | None = None,
+    categories: _PositionColumn | None = None,
+    samples: _NumericInput = _NO_BAR_VALUE,
+    estimate: _NumericInput = _NO_BAR_VALUE,
+    height: _NumericInput = _NO_BAR_VALUE,
+    start: _NumericInput = _NO_BAR_VALUE,
+    end: _NumericInput = _NO_BAR_VALUE,
+    lower: _NumericInput = _NO_BAR_VALUE,
+    upper: _NumericInput = _NO_BAR_VALUE,
+    minus: _NumericInput = _NO_BAR_VALUE,
+    plus: _NumericInput = _NO_BAR_VALUE,
     interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
     statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
+    series_keys: _PositionColumn = _NO_SERIES_KEYS,
+    heights: _BarMatrixInput = _NO_BAR_MATRIX,
+    estimates: _BarMatrixInput = _NO_BAR_MATRIX,
+    baseline: _BarBaselineInput | None = _NO_BAR_BASELINE,
     native_scale: bool = False,
 ) -> Bar:
-    plot = Bar._from_owner(_native._PlotOwner.bar(
-        data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
-        series=series, unset=_UNSET,
+    return cast(Bar, _construct_bar(
+        Bar, False, data,
+        category=category, categories=categories, samples=samples, estimate=estimate,
+        height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
+        plus=plus, interval=interval,
+        error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,
+        series=series, series_keys=series_keys, heights=heights, estimates=estimates,
+        baseline=baseline, native_scale=native_scale,
     ))
-    if weights is not None or weight_kind != "case":
-        plot._owner.sample_weights(weights, weight_kind)
-    return plot.native_scale(native_scale)
 
 
 @overload
@@ -5091,6 +5429,7 @@ def horizontal_bar(
     statistic: _BarStatistic = ...,
     weights: _NumericColumnInput | None = None,
     weight_kind: Literal["case"] = "case",
+    baseline: _BarBaselineInput = ...,
     series: _CategoryInput | None = None,
     native_scale: bool = False,
 ) -> HorizontalBar: ...
@@ -5104,6 +5443,7 @@ def horizontal_bar(
     weights: _Frequencies,
     weight_kind: Literal["frequency"],
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
     native_scale: bool = False,
 ) -> HorizontalBar: ...
 
@@ -5112,6 +5452,7 @@ def horizontal_bar(
 def horizontal_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
     native_scale: bool = False,
 ) -> HorizontalBar: ...
 
@@ -5121,6 +5462,7 @@ def horizontal_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
     native_scale: bool = False,
 ) -> HorizontalBar: ...
 
@@ -5130,33 +5472,66 @@ def horizontal_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    height: _NumericInput, baseline: _BarBaselineInput = ...,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    start: _NumericInput, end: _NumericInput,
+    lower: _NumericInput = ..., upper: _NumericInput = ...,
+    minus: _NumericInput = ..., plus: _NumericInput = ...,
+    series: _CategoryInput | None = None,
     native_scale: bool = False,
 ) -> HorizontalBar: ...
 
 
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _PositionColumn,
-    samples: _NumericInput = cast("_NumericInput", _UNSET),
-    estimate: _NumericInput = cast("_NumericInput", _UNSET),
-    lower: _NumericInput = cast("_NumericInput", _UNSET),
-    upper: _NumericInput = cast("_NumericInput", _UNSET),
+    data: _DataSource | None = None, *,
+    category: _PositionColumn | None = None,
+    categories: _PositionColumn | None = None,
+    samples: _NumericInput = _NO_BAR_VALUE,
+    estimate: _NumericInput = _NO_BAR_VALUE,
+    height: _NumericInput = _NO_BAR_VALUE,
+    start: _NumericInput = _NO_BAR_VALUE,
+    end: _NumericInput = _NO_BAR_VALUE,
+    lower: _NumericInput = _NO_BAR_VALUE,
+    upper: _NumericInput = _NO_BAR_VALUE,
+    minus: _NumericInput = _NO_BAR_VALUE,
+    plus: _NumericInput = _NO_BAR_VALUE,
     interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
     statistic: _BarStatistic = cast(_BarStatistic, _UNSET),
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] = "case",
     series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput | None = _NO_BAR_BASELINE,
     native_scale: bool = False,
 ) -> HorizontalBar:
-    plot = HorizontalBar._from_owner(_native._PlotOwner.horizontal_bar(
-        data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, interval=interval, error_bar=error_bar, statistic=statistic,
-        series=series, unset=_UNSET,
+    return cast(HorizontalBar, _construct_bar(
+        HorizontalBar, True, data,
+        category=category, categories=categories, samples=samples, estimate=estimate,
+        height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
+        plus=plus, interval=interval,
+        error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,
+        series=series, series_keys=_NO_SERIES_KEYS,
+        heights=_NO_BAR_MATRIX,
+        estimates=_NO_BAR_MATRIX, baseline=baseline,
+        native_scale=native_scale,
     ))
-    if weights is not None or weight_kind != "case":
-        plot._owner.sample_weights(weights, weight_kind)
-    return plot.native_scale(native_scale)
-
 
 def stacked_bar(
     data: _DataSource | None = None, *, category: _PositionColumn,

@@ -341,6 +341,14 @@ pub struct GroupKeys {
     keys: Arc<[GroupKey]>,
 }
 
+impl PartialEq for GroupKeys {
+    fn eq(&self, other: &Self) -> bool {
+        self.dimensions == other.dimensions
+            && self.columns == other.columns
+            && self.keys == other.keys
+    }
+}
+
 impl GroupKeys {
     /// Capture actual aligned group dimensions and their native columns.
     pub fn new(

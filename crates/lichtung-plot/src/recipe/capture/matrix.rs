@@ -114,6 +114,39 @@ impl Capture {
         super::observed_columns(reference, Some(source), columns.iter())
     }
 
+    /// Capture bar-matrix values as an ordered collection. Independent
+    /// matrices use the whole supplied table so list rows and unnamed arrays
+    /// remain valid; the series axis owns their original keys separately.
+    pub(crate) fn matrix_values_reference(
+        &mut self,
+        grid: &VariableValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let values: Vec<_> = grid.variables().iter().collect();
+        let source = axis_source(&values);
+        let verbatim = values
+            .iter()
+            .any(|v| v.values.name() != v.values.raw_name());
+        let reference = if let Some(source) = source.as_ref() {
+            self.reference(
+                source,
+                values
+                    .iter()
+                    .map(|v| Snapshot::whole(SnapshotValues::Numeric(v.values.clone())))
+                    .collect(),
+                "variables",
+                role,
+                field,
+                verbatim,
+            )?
+        } else {
+            let binding = self.name(role);
+            self.selected_reference(binding, BindingSelector::Whole, None, field, verbatim)
+        };
+        super::observed_columns(reference, source.as_ref(), values.iter().map(|v| &v.values))
+    }
+
     pub(crate) fn matrix(&mut self, grid: &VariableValues, path: &str) -> Result<Value> {
         grid.validate().map_err(|error| error.with_prefix(path))?;
         let mode = if grid.is_pairs() { "pairs" } else { "columns" };

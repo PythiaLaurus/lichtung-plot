@@ -1791,11 +1791,7 @@ impl PreparedFamily {
             Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
             Self::Regression(marks) => FamilyRef::Regression(marks),
-            Self::Bars { kind, mode, marks } => FamilyRef::Bars {
-                kind: *kind,
-                mode: *mode,
-                marks,
-            },
+            Self::Bars { kind, marks, .. } => FamilyRef::Bars { kind: *kind, marks },
             Self::Estimate { kind, marks } => FamilyRef::Estimate { kind: *kind, marks },
             Self::Dumbbell(marks) => FamilyRef::Dumbbell(marks),
             Self::Distribution { kind, marks } => FamilyRef::Distribution { kind: *kind, marks },
@@ -1828,7 +1824,6 @@ pub(crate) enum FamilyRef<'v> {
     Regression(&'v crate::plots::regression::PreparedRegression),
     Bars {
         kind: crate::plots::PlotKind,
-        mode: crate::plots::bar_data::BarMode,
         marks: &'v crate::plots::bar_data::PreparedBars,
     },
     Estimate {

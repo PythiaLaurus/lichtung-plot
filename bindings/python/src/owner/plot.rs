@@ -1578,6 +1578,43 @@ owner_api! {
         ) => HorizontalBar, HorizontalBarArgs {
             category, samples, estimate, lower, upper, interval, error_bar, statistic, series, unset
         };
+        #[pyo3(signature = (data=None, *, category, height, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete height-bar alternatives")]
+        fn bar_heights(
+            category: &Bound<'_, PyAny>, height: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => Bar, BarHeightsArgs { category, height, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, category, start, end, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete span-bar alternatives")]
+        fn bar_spans(
+            category: &Bound<'_, PyAny>, start: &Bound<'_, PyAny>, end: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => Bar, BarSpansArgs { category, start, end, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, category, height, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete horizontal height-bar alternatives")]
+        fn horizontal_bar_heights(
+            category: &Bound<'_, PyAny>, height: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => HorizontalBar, BarHeightsArgs { category, height, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, category, start, end, lower, upper, minus, plus, series=None, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete horizontal span-bar alternatives")]
+        fn horizontal_bar_spans(
+            category: &Bound<'_, PyAny>, start: &Bound<'_, PyAny>, end: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
+        ) => HorizontalBar, BarSpansArgs { category, start, end, lower, upper, minus, plus, series, unset };
+        #[pyo3(signature = (data=None, *, categories, series_keys, values, estimates=false, unset))]
+        fn bar_matrix(
+            categories: &Bound<'_, PyAny>, series_keys: &Bound<'_, PyAny>,
+            values: &Bound<'_, PyAny>, estimates: bool, unset: &Bound<'_, PyAny>,
+        ) => Bar, BarMatrixArgs { categories, series_keys, values, estimates, unset };
         #[pyo3(signature = (data=None, *, category, value, series))]
         fn stacked_bar(
             category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,
@@ -5037,7 +5074,7 @@ owner_api! {
             None => Vec::new(),
         };
         Self::update_callback(slf, |native| {
-            let edited = map_kinds!(native.clone(), [Scatter, Histogram, Density], plot => plot.position(declaration))?;
+            let edited = map_kinds!(native.clone(), [Scatter, Histogram, Density, Bar, HorizontalBar], plot => plot.position(declaration))?;
             Ok((CallbackSlot::Position, roots, edited))
         })
     }
@@ -5048,6 +5085,8 @@ owner_api! {
             NativePlot::Scatter(config) => config.native.get_position(),
             NativePlot::Histogram(config) => config.native.get_position(),
             NativePlot::Density(config) => config.native.get_position(),
+            NativePlot::Bar(config) => config.native.get_position(),
+            NativePlot::HorizontalBar(config) => config.native.get_position(),
             _ => None,
         };
         let roots = callbacks::clone_live_roots(py, self.roots.for_slot(&CallbackSlot::Position))?;
@@ -6983,6 +7022,112 @@ owner_api! {
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
         super::publication::save_format(slf.as_any(), path, crate::output::region::format_frame(lichtung_plot::output::Format::png().sizing(lichtung_plot::output::PngSizing::Source), region, pad, transparent, matte)?, operation::options(cancel))
+    }
+
+    fn bar_width(slf: &Bound<'_, Self>, unit: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let (width, roots) = input::bar_controls::from_roots_width(roots, slf.py(), unit, value)?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.bar_width(width))?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn clear_bar_width(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let roots = roots.stage(slf.py())?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.clear_bar_width())?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn get_bar_width(&self) -> PyResult<Option<crate::values::bar::PyMarkWidth>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let width = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_bar_width().cloned(),
+            NativePlot::HorizontalBar(config) => config.native.get_bar_width().cloned(),
+            NativePlot::StackedBar(config) => config.native.get_bar_width().cloned(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_bar_width().cloned(),
+            _ => return Err(PyTypeError::new_err("this family has no bar width")),
+        };
+        Ok(width.map(|native| crate::values::bar::PyMarkWidth { native }))
+    }
+
+    fn baseline(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let (baseline, roots) = input::bar_controls::from_roots_baseline(roots, slf.py(), value)?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.baseline(baseline))?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn clear_baseline(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let roots = roots.stage(slf.py())?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.clear_baseline())?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn get_baseline(&self) -> PyResult<Option<crate::values::bar::PyBaseline>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let baseline = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_baseline().cloned(),
+            NativePlot::HorizontalBar(config) => config.native.get_baseline().cloned(),
+            NativePlot::StackedBar(config) => config.native.get_baseline().cloned(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_baseline().cloned(),
+            _ => return Err(PyTypeError::new_err("this family has no baseline")),
+        };
+        Ok(baseline.map(|native| crate::values::bar::PyBaseline { native }))
+    }
+
+    fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {
+        let align = match align {
+            "center" => core::plots::BarAlign::Center,
+            "start" => core::plots::BarAlign::Start,
+            "end" => core::plots::BarAlign::End,
+            other => return Err(PyTypeError::new_err(format!("bar_align must be center, start or end; got {other:?}"))),
+        };
+        Self::update(slf, |native| {
+            map_kinds!(native, [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.bar_align(align))
+        })
+    }
+
+    fn get_bar_align(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let align = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_bar_align(),
+            NativePlot::HorizontalBar(config) => config.native.get_bar_align(),
+            NativePlot::StackedBar(config) => config.native.get_bar_align(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_bar_align(),
+            _ => return Err(PyTypeError::new_err("this family has no bar alignment")),
+        };
+        Ok(align.name())
+    }
+
+    fn spacing_value(slf: &Bound<'_, Self>, unit: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let (spacing, roots) = input::bar_controls::from_roots_spacing(roots, slf.py(), unit, value)?;
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar],
+                plot => plot.spacing(spacing))?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn get_spacing(&self) -> PyResult<crate::values::bar::PyBarSpacing> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let spacing = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_spacing().clone(),
+            NativePlot::HorizontalBar(config) => config.native.get_spacing().clone(),
+            NativePlot::StackedBar(config) => config.native.get_spacing().clone(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_spacing().clone(),
+            _ => return Err(PyTypeError::new_err("this family has no bar spacing")),
+        };
+        Ok(crate::values::bar::PyBarSpacing { native: spacing })
     }
 
     #[expect(

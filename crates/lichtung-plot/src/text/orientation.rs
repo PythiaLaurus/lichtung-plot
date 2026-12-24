@@ -179,19 +179,14 @@ impl TextReferenceResolver<'_, '_> {
             && other.2[1] == self.layout.y_axis.assigned_cells
             && other.3.as_deref() == self.registered.scope.render_name.as_deref()
     }
-    pub(crate) fn rotation(
-        &self,
-        from: &DataPosition,
-        to: &DataPosition,
-        theme: &crate::theme::ResolvedTheme,
-    ) -> Result<TextRotation> {
+    pub(crate) fn rotation(&self, from: &DataPosition, to: &DataPosition) -> Result<TextRotation> {
         let point = |point: &DataPosition| {
             let position = crate::text::TextPosition::new(
                 crate::text::TextCoordinate::data(point.x.clone()),
                 crate::text::TextCoordinate::data(point.y.clone()),
             );
             Ok::<_, Error>(crate::text::position::resolve::point(
-                crate::text::position::resolve::resolve(&position, self, theme)?,
+                crate::text::position::resolve::resolve(&position, self)?,
                 self.layout.projection.panel_box(),
             ))
         };

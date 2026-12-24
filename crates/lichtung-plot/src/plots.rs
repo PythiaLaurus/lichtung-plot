@@ -55,8 +55,8 @@ pub use crate::geometry::{
 };
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
-    BarInput, BarSamples, BarSpacing, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail,
-    HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde,
-    InteractionStyle, KdeOverlay, LabelEndpoints, LinePathStyle, PlotKind, QqLine, RawOverlay,
-    WaterfallLabels,
+    BarAlign, BarInput, BarSamples, BarSpacing, Baseline, CoefficientInput, DumbbellEndpoints,
+    EcdfStat, EcdfTail, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
+    HistogramElement, HistogramKde, InteractionStyle, KdeOverlay, LabelEndpoints, LinePathStyle,
+    MarkWidth, PlotKind, QqLine, RawOverlay, WaterfallLabels, WidthUnit,
 };

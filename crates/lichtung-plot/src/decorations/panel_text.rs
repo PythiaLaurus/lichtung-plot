@@ -176,7 +176,7 @@ pub(crate) fn measure(
     let coordinates = position
         .as_corner()
         .is_none()
-        .then(|| resolve::resolve(position, reference, theme))
+        .then(|| resolve::resolve(position, reference))
         .transpose()?;
     measure_block(
         element,

@@ -390,16 +390,20 @@ pub(crate) fn collect_primary_temporal_domain(
         source.y_axis_spec()
     };
     let mut collector = TemporalDomainCollector::default();
-    if let Some(values) = source.temporal_axis_values(is_x) {
-        let selected = host_rows.and_then(RowSelection::selected).map(|(s, _)| s);
-        let _ = collector.observe_axis_values(values, selected, None, true, axis_name)?;
-    } else if source.kind() == PlotKind::Drawing {
-        if let Some(win) = &spec.temporal_window {
-            collector.observe_kind(win.kind(), axis_name)?;
-        }
-        if let Some(ticks) = &spec.temporal_exact_ticks {
-            if let Some(k) = ticks.first().and_then(|t| t.position.temporal_kind()) {
-                collector.observe_kind(k, axis_name)?;
+    let selected = host_rows.and_then(RowSelection::selected).map(|(s, _)| s);
+    let bar_temporal =
+        source.observe_bar_temporal_domain(side, selected, &mut collector, axis_name)?;
+    if !bar_temporal {
+        if let Some(values) = source.temporal_axis_values(is_x) {
+            let _ = collector.observe_axis_values(values, selected, None, true, axis_name)?;
+        } else if source.kind() == PlotKind::Drawing {
+            if let Some(win) = &spec.temporal_window {
+                collector.observe_kind(win.kind(), axis_name)?;
+            }
+            if let Some(ticks) = &spec.temporal_exact_ticks {
+                if let Some(k) = ticks.first().and_then(|t| t.position.temporal_kind()) {
+                    collector.observe_kind(k, axis_name)?;
+                }
             }
         }
     }

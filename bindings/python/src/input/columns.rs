@@ -1252,6 +1252,79 @@ pub(crate) fn direct_axis(value: &Bound<'_, PyAny>) -> PyResult<AxisValues> {
     )
 }
 
+fn numeric_from_float_keys(keys: &RawKeyValues) -> PyResult<AxisValues> {
+    let name = keys.name().to_owned();
+    let source = keys.get_source().clone();
+    let field = source.field(0);
+    let values = keys
+        .iter()
+        .map(|key| match key {
+            None => Ok(None),
+            Some(RawKey::Float(value)) => Ok(Some(*value)),
+            Some(_) => unreachable!("all keys are floats"),
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let mut numeric = NumericValues::nullable(name, values)
+        .with_source(source)
+        .map_err(crate::native_error)?;
+    if let Some((key, name)) = field {
+        numeric = numeric.with_field_key(key, name);
+    }
+    Ok(AxisValues::Numeric(numeric))
+}
+
+/// Bind one bar-matrix axis while preserving original keys and exact types.
+pub(super) fn matrix_axis(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    categories: bool,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<AxisValues> {
+    use crate::values::data::{
+        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+    };
+    if let Ok(keys) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return Ok(AxisValues::Keys(keys.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(AxisValues::Category(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(AxisValues::Numeric(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
+        return Ok(values.native.clone());
+    }
+    if let Some(temporal) = try_temporal_axis_scoped(source, value, role, 1, false, roots, aliases)?
+    {
+        return Ok(temporal);
+    }
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    let keys = key_values_with_source(value, role, selected, source, roots, aliases)?;
+    match keys {
+        KeyValues::Strings(values) => Ok(AxisValues::Category(values)),
+        KeyValues::Raw(values) => {
+            let all_floats = values.iter().flatten().next().is_some()
+                && values
+                    .iter()
+                    .all(|key| matches!(key, None | Some(RawKey::Float(_))));
+            if categories && all_floats {
+                numeric_from_float_keys(&values)
+            } else {
+                Ok(AxisValues::Keys(values))
+            }
+        }
+        _ => Err(PyTypeError::new_err(format!(
+            "{role}: unsupported matrix key representation"
+        ))),
+    }
+}
+
 pub(super) fn axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,

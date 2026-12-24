@@ -273,8 +273,20 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     permissions.extend([
         (
-            matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar),
-            &["bar_spacing", "bar_point_layers"][..],
+            matches!(
+                kind,
+                PlotKind::Bar
+                    | PlotKind::HorizontalBar
+                    | PlotKind::StackedBar
+                    | PlotKind::StackedHorizontalBar
+            ),
+            &[
+                "bar_spacing",
+                "bar_width",
+                "baseline",
+                "bar_align",
+                "bar_point_layers",
+            ][..],
         ),
         (
             kind == PlotKind::Histogram,

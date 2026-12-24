@@ -498,6 +498,48 @@ Use the separate `lower=` and `upper=` keywords for error bars that must
 enclose the estimate. Both forms preserve the supplied values and member
 rows in `stat_result()` and omit sample counts.
 
+### Bar extents and directed records
+
+`bar` and `horizontal_bar` accept `height=` (a signed delta from
+`baseline=`) and `start=`/`end=` (directed absolute endpoints that reject a
+baseline), in addition to samples and absolute estimates. `bar` also accepts
+`categories=`, `series_keys=`, and a `heights=` or `estimates=` matrix in
+`[category, series]` order. Width, baseline, intra-group gap and alignment are
+independent declarations:
+
+```python
+from lichtung_plot.plots import BarSpacing, Baseline, GapUnit, MarkWidth, WidthUnit
+from lichtung_plot.data import CellValues
+
+p = bar(frame, category="x", height="h", baseline="b", native_scale=True)
+p.bar_width(data="w")          # or slot=..., duration=..., px=..., MarkWidth...
+p.baseline(Baseline.values([10., -3.]))  # constant(...) or a bound column/table
+p.bar_align("start")           # "center", "start" or "end"
+p.spacing(gap=0.25)            # fraction, data=..., duration=..., px=...
+p.get_bar_width(); p.get_baseline(); p.get_bar_align(); p.get_spacing()
+p.clear_bar_width(); p.clear_baseline()
+```
+
+On ordinary grouped bars, `p.position(Position.dodge(x=4.0))` sets the full
+group span in original units on a native numeric axis. Use `y` for horizontal
+bars, `PositionOffset.slot(0.8)` for a relative span, a `Duration` on a time
+axis, or `PositionOffset.px(40)` for screen space. Missing series reserve
+slots unless `compact=True`. Select the bound series with
+`by=[GroupDimension.SERIES]` or its column name. `p.position("identity")`
+overlays series; `p.position(None)` clears the declaration. Read it with
+`p.get_position()`. With a fixed span, a width and its padding must fit the
+series slot. `spacing("compact")` removes padding.
+
+Scalar controls broadcast; per-cell vectors must be consistent and
+`CellValues.keyed(keys=["station", "dose", "arm"], values="w")` supplies an
+entity table by original facet, position and series keys. Bound controls are
+read back with `plot.data(DataRole.BAR_WIDTH)`, `BASELINE`, and `GAP`
+payloads `MarkWidth`, `Baseline`, and `BarSpacing`. Error bars, attached
+significance, bar point layers, picking and frozen recipes all use the same
+prepared entity center and endpoints. Full recipes preserve the input mode and
+control declarations; style recipes transfer only scalar width, spacing and
+alignment without moving target baselines.
+
 ### Select interval strokes
 
 Use `interval_selection` on point intervals, forest plots, coefficients

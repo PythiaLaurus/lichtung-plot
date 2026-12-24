@@ -48,6 +48,7 @@
 | `Line::from_data(table.view(), 0, [2, 1])` | 一列真实 x 与按顺序排列的多列 y；保留不等间距的 x 坐标，不用行号替代。直接多 y 输入也可以是二维视图。 |
 | `Line::indexed(view2)` 及 Scatter 对应方法 | 显式使用从零开始的行位置作 x；源绑定形式可选择索引或 `..`。 |
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |
+| `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | 按逻辑列绑定有符号高度／跨度记录、基线和宽／间隙控制；另有 `heights_from_data`、`spans_from_data`、误差／偏移形式以及 `heights_matrix`／`estimates_matrix`。 |
 | `Heatmap::new(view2)` 或 `records(x, y, fill)` | 明确表示矩形或分类坐标的单元格记录，不隐式分箱。 |
 | `Matrix::new(view2)` | 列是散点矩阵变量，不是热图单元；`column_labels` 只改变显示文字。 |
 

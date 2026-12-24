@@ -538,7 +538,7 @@ mod independent;
 pub(crate) use grid::{
     build_plot_grid_lines, validate_borrowed_axis_source, validate_local_grid_lines,
 };
-pub(crate) use independent::AxisPanelPlan;
+pub(crate) use independent::{parallel_tick_requirement, AxisPanelPlan};
 
 impl FrozenAxisPlan {
     fn register_context_owner(

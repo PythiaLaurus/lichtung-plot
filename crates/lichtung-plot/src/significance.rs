@@ -254,7 +254,7 @@ fn plan_comparisons_at_with_label<'a>(
     annotations: impl Iterator<Item = &'a SignificanceAnnotation> + Clone,
     categories: &[String],
     rendered_maxima: &[f64],
-    anchor_positions: Option<&[f64]>,
+    anchor_positions: Option<&[(usize, f64)]>,
     anchor_targets: &[SignificanceTarget],
     y_range: (f64, f64),
     categorical_x_override: Option<(f64, f64)>,
@@ -357,9 +357,7 @@ fn plan_comparisons_at_with_label<'a>(
                 })
         };
         let (a, b) = (index(endpoint_a)?, index(endpoint_b)?);
-        if anchor_positions
-            .is_some_and(|positions| positions[a].to_bits() == positions[b].to_bits())
-        {
+        if anchor_positions.is_some_and(|positions| positions[a] == positions[b]) {
             return Err(Error::Data(format!(
                 "significance comparison targets {endpoint_a:?} and {endpoint_b:?} resolve to the same rendered anchor"
             ).into()).into());
@@ -398,9 +396,9 @@ fn plan_comparisons_at_with_label<'a>(
                 (source_index, &eligible),
             ))?;
         let anchor = |index: usize| {
-            let value =
-                anchor_positions.map_or_else(|| index as f64 + 0.5, |positions| positions[index]);
-            projection.try_project_axis(
+            let (owner, value) = anchor_positions
+                .map_or_else(|| (index, index as f64 + 0.5), |positions| positions[index]);
+            projection.for_mark_slot(owner).try_project_axis(
                 if horizontal {
                     crate::layout::AxisSide::Left
                 } else {
@@ -788,6 +786,14 @@ fn label_footprint(
     crate::layout::text::placement::footprint(placement, plan)
 }
 
+/// Series anchors for a categorical family. Bars use their measured centers,
+/// including the per-category pitch and gaps chosen for this panel.
+#[derive(Clone, Copy)]
+pub(crate) enum GroupAnchors<'a> {
+    Uniform(f64),
+    Bars(&'a dyn Fn(usize, Option<usize>) -> Option<f64>),
+}
+
 /// Plan exact grouped dodge anchors for a vertical categorical plot.
 #[expect(
     clippy::too_many_arguments,
@@ -799,7 +805,7 @@ pub(crate) fn plan_grouped<'a>(
     categories: &[String],
     groups: &[String],
     rendered_maxima: &[Vec<f64>],
-    group_width: f64,
+    group_width: GroupAnchors<'_>,
     y_range: (f64, f64),
     projection: &crate::layout::Projection,
     stacked: bool,
@@ -834,7 +840,7 @@ pub(crate) fn plan_horizontal<'a>(
     categories: &[String],
     groups: &[String],
     rendered_maxima: &[Vec<f64>],
-    group_width: f64,
+    group_width: GroupAnchors<'_>,
     x_range: (f64, f64),
     projection: &crate::layout::Projection,
     stacked: bool,
@@ -891,7 +897,7 @@ fn plan_grouped_oriented<'a>(
     categories: &[String],
     groups: &[String],
     rendered_maxima: &[Vec<f64>],
-    group_width: f64,
+    group_width: GroupAnchors<'_>,
     numeric_range: (f64, f64),
     projection: &crate::layout::Projection,
     legend_constraint: LegendAnnotationConstraint,
@@ -927,7 +933,10 @@ fn plan_grouped_oriented<'a>(
                 .copied()
                 .fold(f64::NEG_INFINITY, f64::max),
         );
-        positions.push(category_index as f64 + 0.5);
+        positions.push((category_index, category_index as f64 + 0.5));
+        if stacked {
+            continue;
+        }
         for (group_index, group) in group_keys.iter().enumerate() {
             if !rendered_maxima[category_index][group_index].is_finite() {
                 continue;
@@ -938,14 +947,27 @@ fn plan_grouped_oriented<'a>(
                 group.clone(),
             ));
             maxima.push(rendered_maxima[category_index][group_index]);
-            let center = category_index as f64
-                + 0.5
-                + ((group_index as f64 + 0.5) / group_count as f64 - 0.5) * group_width;
-            positions.push(center);
+            let center = match group_width {
+                GroupAnchors::Uniform(span) => {
+                    category_index as f64
+                        + 0.5
+                        + ((group_index as f64 + 0.5) / group_count as f64 - 0.5) * span
+                }
+                GroupAnchors::Bars(center) => center(category_index, Some(group_index))
+                    .ok_or_else(|| {
+                        render_error("bar significance target has no measured entity")
+                    })?,
+            };
+            positions.push((category_index, center));
         }
     }
     let mut order = (0..labels.len()).collect::<Vec<_>>();
-    order.sort_by(|left, right| positions[*left].total_cmp(&positions[*right]));
+    order.sort_by(|left, right| {
+        positions[*left]
+            .0
+            .cmp(&positions[*right].0)
+            .then_with(|| positions[*left].1.total_cmp(&positions[*right].1))
+    });
     let labels = order
         .iter()
         .map(|index| labels[*index].clone())

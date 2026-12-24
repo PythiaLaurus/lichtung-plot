@@ -318,6 +318,9 @@ class DataValueType(_Enum):
     VARIABLES = "variables"
     KEY_COLUMNS = "key_columns"
     ALPHA_ENCODING = "alpha_encoding"
+    MARK_WIDTH = "mark_width"
+    BASELINE = "baseline"
+    BAR_SPACING = "bar_spacing"
 
 
 class AxisValueType(_Enum):
@@ -397,7 +400,7 @@ DataSelector: _TypeAlias = DataRole | DataRoleRef | str
 if _TYPE_CHECKING:
     from ._owners import Plot as _Plot
     from .scales import Alpha
-    from .plots import HistogramGeometry, HistogramKde, RaincloudGeometry
+    from .plots import BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry
     from ._native import Color, Text
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus]
@@ -406,6 +409,7 @@ NativeDataValue: _TypeAlias = _Union[
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "Alpha",
+    "MarkWidth", "Baseline", "BarSpacing",
 ]
 
 _UNSET: object = object()

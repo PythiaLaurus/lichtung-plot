@@ -246,6 +246,80 @@ const BAR_SAMPLES: &[Field] = &[
     )),
     category("units", false),
 ];
+const BAR_HEIGHTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("height", true),
+    custom("height_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("height_cf_time"),
+    custom("height_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("lower", false),
+    numeric("upper", false),
+    numeric("error_minus", false),
+    numeric("error_plus", false),
+];
+const BAR_SPANS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("start", true),
+    custom("start_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("start_cf_time"),
+    custom("start_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("end", true),
+    custom("end_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("end_cf_time"),
+    custom("end_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("lower", false),
+    numeric("upper", false),
+    numeric("error_minus", false),
+    numeric("error_plus", false),
+];
+const BAR_MATRIX_HEIGHTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series_keys", true),
+    custom("series_keys_type", false, |_| {
+        grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("series_keys_cf_time"),
+    custom("series_keys_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    collection("heights"),
+];
+const BAR_MATRIX_ESTIMATES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series_keys", true),
+    custom("series_keys_type", false, |_| {
+        grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("series_keys_cf_time"),
+    custom("series_keys_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    collection("estimates"),
+];
 const BAR_INTERVALS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -453,6 +527,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("samples", BAR_SAMPLES),
             group("estimates", BAR_ESTIMATES),
             group("estimates_with_intervals", BAR_INTERVALS),
+            group("heights", BAR_HEIGHTS),
+            group("spans", BAR_SPANS),
+            group("heights_matrix", BAR_MATRIX_HEIGHTS),
+            group("estimates_matrix", BAR_MATRIX_ESTIMATES),
         ],
         K::Raincloud => vec![
             group("samples", RAINCLOUD_SAMPLES),
@@ -486,6 +564,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         };
         if shape["properties"].get("lower").is_some() && shape["properties"].get("upper").is_some(){
             shape=grammar::dependent_pair(shape,"lower","upper");
+        }
+        if shape["properties"].get("error_minus").is_some() && shape["properties"].get("error_plus").is_some(){
+            shape=grammar::dependent_pair(shape,"error_minus","error_plus");
         }
         for (name, kind) in [("x_cf_time","x_type"), ("y_cf_time","y_type")] {
             if shape["properties"].get(name).is_some() {

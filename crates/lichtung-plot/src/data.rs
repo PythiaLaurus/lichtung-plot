@@ -43,12 +43,14 @@ pub use key::{
     UnavailableKey,
 };
 pub use payload::{DataPayload, DataValueType};
+mod quantity;
 pub(crate) use protocol::{select_value, DomainSlot};
 pub use protocol::{
     AxisValueType, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
     DataRoleInfo, DataRoleRef, DataSelector, DataValue, MemberAddress, SourceMember, SourceMembers,
     SourceMembersEntry,
 };
+pub use quantity::QuantityValues;
 pub use roles::DataRole;
 pub(crate) use source::ObservationLocation;
 pub use status::EstimateStatusBinding;
@@ -419,6 +421,18 @@ impl<'src, 'op> PlotData<'src, 'op> {
         side: usize,
     ) -> Option<&'op crate::coordinates::time::PreparedTemporalAxis> {
         self.scope.temporal_axes.get(side)?.as_ref()
+    }
+
+    /// Use the rendered temporal frame when present, otherwise prepare the
+    /// same declaration domain for a result-only operation.
+    pub(crate) fn resolved_temporal_axis(
+        &self,
+        side: usize,
+    ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
+        if let Some(axis) = self.temporal_axis(side) {
+            return Ok(Some(axis.clone()));
+        }
+        self.source.prepared_temporal_axis(side)
     }
 
     pub(crate) fn facet_selector(

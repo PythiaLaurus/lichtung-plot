@@ -117,7 +117,9 @@ pub(super) fn capture(
         CellValueData::Boolean(v) => context.boolean(v, role, &field)?,
         CellValueData::Text(v) => context.text_values(v, role, &field)?,
         CellValueData::Numeric(v) => context.numeric(v, role, &field)?,
-        CellValueData::Axis(_) => return Err(invalid("unsupported cell value axis")),
+        CellValueData::Axis(_) | CellValueData::Duration(_) => {
+            return Err(invalid("unsupported cell value axis"))
+        }
     };
     table.insert("values", values);
     Ok(table.into())

@@ -129,10 +129,78 @@ macro_rules! bar_modes {
         records!($family,estimates,estimates_from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates(estimate)));
         records!($family,estimates_with_error_bars,estimates_with_error_bars_from_data,interval_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates_with_error_bars(estimate,Bounds::new(lower,upper))));
         records!($family,estimates_with_intervals,estimates_with_intervals_from_data,independent_interval_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates_with_intervals(estimate,lower,upper)));
+        records!($family,heights,heights_from_data,heights_input,(category:AxisInput=>bind_axis,height:AxisInput=>bind_axis),(),Plot::$native(category,BarInput::heights(height)));
+        records!($family,heights_with_error_bars,heights_with_error_bars_from_data,heights_error_input,(category:AxisInput=>bind_axis,height:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::heights_with_error_bars(height,Bounds::new(lower,upper))));
+        records!($family,heights_with_offsets,heights_with_offsets_from_data,heights_offsets_input,(category:AxisInput=>bind_axis,height:AxisInput=>bind_axis,minus:NumericInput=>bind_numeric,plus:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::heights_with_offsets(height,minus,plus)));
+        records!($family,spans,spans_from_data,spans_input,(category:AxisInput=>bind_axis,start:AxisInput=>bind_axis,end:AxisInput=>bind_axis),(),Plot::$native(category,BarInput::spans(start,end)));
+        records!($family,spans_with_error_bars,spans_with_error_bars_from_data,spans_error_input,(category:AxisInput=>bind_axis,start:AxisInput=>bind_axis,end:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::spans_with_error_bars(start,end,Bounds::new(lower,upper))));
+        records!($family,spans_with_offsets,spans_with_offsets_from_data,spans_offsets_input,(category:AxisInput=>bind_axis,start:AxisInput=>bind_axis,end:AxisInput=>bind_axis,minus:NumericInput=>bind_numeric,plus:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::spans_with_offsets(start,end,minus,plus)));
     };
 }
 bar_modes!(Bar, bar);
 bar_modes!(HorizontalBar, horizontal_bar);
+impl PlotAdapter<'_, kind::Bar> {
+    fn matrix_input(
+        category: impl AxisInput,
+        series_keys: impl AxisInput,
+        values: ndarray::ArrayView2<'_, f64>,
+        heights: bool,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(None);
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_matrix_axis(source, "category", false)
+        })?;
+        let series_keys = capture.bind(series_keys, 1, |input, source| {
+            input.bind_matrix_axis(source, "series_keys", true)
+        })?;
+        category
+            .validate_unique_keys("categories (category)")
+            .map_err(|error| binding("categories", error.to_string()))?;
+        series_keys
+            .validate_unique_keys("series_keys (series)")
+            .map_err(|error| binding("series_keys", error.to_string()))?;
+        let rows = values.nrows();
+        let columns = values.ncols();
+        length("category", category.name(), rows, category.len())?;
+        length(
+            "series_keys",
+            series_keys.name(),
+            columns,
+            series_keys.len(),
+        )?;
+        let flat = values.iter().copied().collect::<Vec<_>>();
+        let matrix = lichtung_plot::data::NdArray::new([rows, columns], flat)?;
+        let plot = if heights {
+            Plot::bar_heights_matrix(category, series_keys, matrix)
+        } else {
+            Plot::bar_estimates_matrix(category, series_keys, matrix)
+        };
+        Ok(Self::bound(
+            plot,
+            None,
+            Some(rows.saturating_mul(columns)),
+            capture.reference(),
+        ))
+    }
+
+    /// Bind direct matrix heights with ordered category and series axes.
+    pub fn heights_matrix(
+        category: impl AxisInput,
+        series_keys: impl AxisInput,
+        heights: ndarray::ArrayView2<'_, f64>,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(category, series_keys, heights, true)
+    }
+
+    /// Bind direct matrix estimates with ordered category and series axes.
+    pub fn estimates_matrix(
+        category: impl AxisInput,
+        series_keys: impl AxisInput,
+        estimates: ndarray::ArrayView2<'_, f64>,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(category, series_keys, estimates, false)
+    }
+}
 impl PlotAdapter<'_, kind::Line> {
     /// Bind bounds with exactly the line's single-variable or selected-column shape.
     pub fn band(

@@ -340,6 +340,36 @@ let frame = plot.render_for_picking()?;
   选择误差线与该区间相交的记录，均按输入单位判断。默认全部端点参与自动定域；
   加 `domain="drawn"` 可排除未绘制的端点。用 `get_interval_selection()` 读回规则，
   用 `.interval_selection(None)` 或 Rust `.clear_interval_selection()` 恢复全选。
+- 有向柱区分相对高度与绝对端点。`BarInput::heights` 从解析后的基线画到
+  `baseline + height`（允许负高度）；`BarInput::spans(start, end)` 直接连接有序
+  两端，不接受基线。时间值轴上高度是精确时长，跨度使用相容的时间值；缺少时间
+  基线会报错，绝不使用 Unix epoch。Python 可写
+  `bar(df, category="x", height="h", baseline="b", native_scale=True)`、
+  `bar(df, category="x", start="s", end="e")`，以及
+  `bar(df, categories="cat", series_keys=keys, heights=matrix, baseline=b)`；
+  `estimates=matrix` 提供绝对矩阵端点。给定 `estimates`／`samples` 仍从基线画到
+  绝对数值。
+- 宽度、基线、间隙与对齐是独立声明：`.bar_width(MarkWidth::slot/data/duration/px(...))`、
+  `.baseline(Baseline::constant(...)/values(...))`、
+  `.spacing(BarSpacing::gap_fraction/data/duration/px(...))` 与
+  `.bar_align(BarAlign::{Center,Start,End})`。Python 接受
+  `.bar_width(slot=..., data=..., duration=..., px=..., MarkWidth...)`、
+  `.baseline(...)`、`.spacing(gap=..., data=..., ...)` 与
+  `.bar_align("center"/"start"/"end")`。标量广播；逐单元向量可重复一致的值，同一
+  单元内冲突的原值会报错；`CellValues.keyed` 按键表提供原始分面／位置／系列键的
+  实体值。`get_bar_width()`、`get_baseline()`、`get_spacing()` 与
+  `get_bar_align()` 无需准备即可读声明；`clear_bar_width()` 与
+  `clear_baseline()` 恢复家族缺省。图元、误差臂／帽、附着显著性、附加点、命中与
+  配方读回共用同一份实体中心和端点。配方保存 `bar_width`、`baseline`、
+  `bar_align` 与 `bar_spacing`；样式配方只迁移标量宽度／间隙和对齐。
+- 分组柱图在原生数值 x 轴上用 `.position(Position::dodge().x(4.0))`
+  将整组跨度固定为 4 个原单位。Python 写作 `.position(Position.dodge(x=4.0))`，
+  横柱改用 `y`。例如位置 10 有两个系列，`.spacing(gap=0.25)` 让两根柱的
+  中心分别落在 9 和 11，柱宽均为 1.5。序位键可用槽比例，时间差用时长，
+  固定屏幕跨度可用 `PositionOffset.px(40)`。缺系列时默认留槽；
+  `compact=True` 在各锚点去掉空槽，`.spacing("compact")` 则去掉槽内留白。
+  Python 中 `.position("identity")` 让各系列共用同一锚点，`.position(None)`
+  恢复家族缺省，`get_position()` 读回声明。
 - `HistogramInput` 和 `RaincloudInput` 在构造时选择原始样本或给定几何。
   `HistogramGeometry::bins(lower, upper, height, stat)` 保留给定箱高；可选的
   `.kde(...)` 和 `.rug(...)` 使用各自对齐的列，省略的组件不会补算。雨云图的

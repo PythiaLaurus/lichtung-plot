@@ -370,6 +370,7 @@ pub struct DataComponentInfo {
     path: Arc<[ComponentPathPart]>,
     name: Option<String>,
     value_type: DataValueType,
+    array_type: Option<ArrayValueType>,
     axis_type: Option<AxisValueType>,
     cf_reference: Option<super::CfTimeReference>,
     shape: Arc<[usize]>,
@@ -398,6 +399,7 @@ impl DataComponentInfo {
             path: path.into(),
             name: name.map(str::to_owned),
             value_type,
+            array_type: None,
             axis_type: None,
             cf_reference: None,
             shape: Arc::from([length]),
@@ -630,10 +632,29 @@ impl DataComponentInfo {
                 AxisValues::Instant(values) => Self::instant(path, values),
                 AxisValues::Duration(values) => Self::duration(path, values),
             },
+            DataPayload::Array(array) => {
+                let mut component = Self {
+                    path: path.into(),
+                    name: None,
+                    value_type: DataValueType::Array,
+                    array_type: Some(array.array_type()),
+                    axis_type: None,
+                    cf_reference: None,
+                    shape: array.shape().into(),
+                    nullable: true,
+                    has_nulls: false,
+                    relation: None,
+                    unit: None,
+                };
+                component.value_type = value.value_type();
+                component.axis_type = payload_axis_type(value);
+                return Ok(component);
+            }
             DataPayload::EstimateStatuses(statuses) => Self {
                 path: path.into(),
                 name: None,
                 value_type: DataValueType::EstimateStatuses,
+                array_type: None,
                 axis_type: None,
                 cf_reference: None,
                 shape: Arc::from([statuses.len()]),
@@ -695,7 +716,7 @@ impl DataComponentInfo {
     }
     /// Array type, when the component itself is an array.
     pub fn array_type(&self) -> Option<ArrayValueType> {
-        None
+        self.array_type
     }
     /// Axis type, when the component itself is an axis.
     pub fn axis_type(&self) -> Option<AxisValueType> {

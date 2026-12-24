@@ -2840,8 +2840,10 @@ fn bar_sample_policies(
             match &mut input.source {
                 crate::spec::BarSource::Samples { statistic, error_bar, .. } => Ok((statistic, error_bar)),
                 crate::spec::BarSource::Estimates { .. }
-                | crate::spec::BarSource::Intervals { .. } => Err(crate::Error::Data(
-                    "bar statistic and error_bar are sample-only; supplied estimates and intervals retain their supplied values".into(),
+                | crate::spec::BarSource::Intervals { .. }
+                | crate::spec::BarSource::Heights { .. }
+                | crate::spec::BarSource::Spans { .. } => Err(crate::Error::Data(
+                    "bar statistic and error_bar are sample-only; supplied values retain their supplied endpoints".into(),
                 )),
             }
         }
@@ -2866,6 +2868,75 @@ fn set_bar_statistic(
     }
     Ok(())
 }
+
+macro_rules! bar_extent_methods {
+    ($kind:ident) => {
+        impl Plot<crate::kind::$kind> {
+            /// Set the full entity width in slots, original data units, exact duration or CSS pixels.
+            #[must_use]
+            pub fn bar_width(mut self, width: impl Into<Option<crate::plots::MarkWidth>>) -> Self {
+                self.description.payload_mut().bar_width = width.into();
+                self
+            }
+
+            /// Read the authored bar width declaration without preparing the plot.
+            #[must_use]
+            pub fn get_bar_width(&self) -> Option<&crate::plots::MarkWidth> {
+                self.description.bar_width_spec()
+            }
+
+            /// Restore the family/theme width rule.
+            #[must_use]
+            pub fn clear_bar_width(mut self) -> Self {
+                self.description.payload_mut().bar_width = None;
+                self
+            }
+
+            /// Set a constant or bound signed baseline on the value axis.
+            #[must_use]
+            pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
+                self.description.payload_mut().bar_baseline = baseline.into();
+                self
+            }
+
+            /// Read the authored baseline declaration without preparing the plot.
+            #[must_use]
+            pub fn get_baseline(&self) -> Option<&crate::plots::Baseline> {
+                self.description.bar_baseline_spec()
+            }
+
+            /// Restore the family default zero baseline where applicable.
+            #[must_use]
+            pub fn clear_baseline(mut self) -> Self {
+                self.description.payload_mut().bar_baseline = None;
+                self
+            }
+
+            /// Align the full body around its category/series anchor.
+            #[must_use]
+            pub fn bar_align(mut self, align: crate::plots::BarAlign) -> Self {
+                self.description.payload_mut().bar_align = align;
+                self
+            }
+
+            /// Read the authored body alignment.
+            #[must_use]
+            pub fn get_bar_align(&self) -> crate::plots::BarAlign {
+                self.description.bar_align_spec()
+            }
+
+            /// Read the authored spacing policy.
+            #[must_use]
+            pub fn get_spacing(&self) -> &crate::plots::BarSpacing {
+                self.description.bar_spacing_ref()
+            }
+        }
+    };
+}
+bar_extent_methods!(Bar);
+bar_extent_methods!(HorizontalBar);
+bar_extent_methods!(StackedBar);
+bar_extent_methods!(StackedHorizontalBar);
 
 impl Plot<crate::kind::Bar> {
     /// Set spacing between series inside each category.

@@ -9,6 +9,7 @@ use crate::alpha::{
 use crate::data::{
     category::CategoryKey, source::sort_source_by, GroupDimension, PlotData, RawKey,
 };
+use crate::input::AxisValues;
 use crate::Error;
 
 use crate::builder::PlotDescription;
@@ -19,7 +20,7 @@ use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
 use crate::elements::{ElementRole, LayerSlot, MemberKey};
 use crate::orchestrator::registration::CategoricalBinding;
 use crate::render::backend::{FillStyle, PointStyle};
-use crate::spec::{BarInput, BarSource, BarSpacing, ErrorBarKind};
+use crate::spec::{BarInput, BarSource, ErrorBarKind};
 use crate::stats::cell::{self, validate_sample_statistic, CellKey, FacetIdentity, Observations};
 use crate::stats::stat_error;
 use crate::stats::{stable_sum, SampleRows, SampleView, Summary};
@@ -44,86 +45,18 @@ fn reduces_rows(chart: &PlotDescription) -> bool {
 
 pub(crate) struct BarSignificance {
     pub(crate) appearance: crate::theme::annotation::EffectiveSignificance,
-    mode: BarMode,
-    group_span: f64,
 }
 
 impl BarSignificance {
     pub(crate) fn new(
         chart: &PlotDescription,
         theme: &crate::text::TextRequestContext<'_, '_>,
-        horizontal: bool,
+        _horizontal: bool,
     ) -> Result<Self, Error> {
         Ok(Self {
             appearance: theme.effective_significance(chart.significance_mark_style_override())?,
-            mode: mode(chart),
-            group_span: theme
-                .marks
-                .get_extents()
-                .get_categories()
-                .group_span(horizontal),
         })
     }
-
-    pub(crate) fn center(&self, mark: &PreparedBarSignificance, series_count: usize) -> f64 {
-        mark.series_index
-            .map_or(mark.category_index as f64 + 0.5, |series| {
-                category_center(
-                    mark.category_index,
-                    Some(series),
-                    series_count,
-                    self.mode,
-                    self.group_span,
-                )
-            })
-    }
-}
-
-/// The same categorical occupancy grammar drives selected polygons, attached
-/// points/significance anchors and pre-selection mark pitch in both directions.
-pub(crate) fn category_center(
-    category_index: usize,
-    series_index: Option<usize>,
-    series_count: usize,
-    mode: BarMode,
-    group_span: f64,
-) -> f64 {
-    let center = category_index as f64 + 0.5;
-    if mode != BarMode::Grouped {
-        return center;
-    }
-    let slot_width = group_span;
-    let slot = slot_width / series_count.max(1) as f64;
-    center - slot_width / 2.0 + slot * (series_index.unwrap_or(0) as f64 + 0.5)
-}
-
-pub(crate) fn category_bar_geometry(
-    bar: &PreparedBar,
-    series_count: usize,
-    mode: BarMode,
-    spacing: BarSpacing,
-    horizontal: bool,
-    geometry: &crate::theme::mark::CategoryMarkGeometry,
-) -> (f64, f64) {
-    let center = category_center(
-        bar.category_index,
-        bar.series_index,
-        series_count,
-        mode,
-        geometry.group_span(horizontal),
-    );
-    let thickness = match mode {
-        BarMode::Single | BarMode::Stacked => geometry.body_breadth(horizontal),
-        BarMode::Grouped => {
-            let slot_width = geometry.group_span(horizontal);
-            let slot = slot_width / series_count.max(1) as f64;
-            match spacing {
-                BarSpacing::Comfort => slot * 0.82,
-                BarSpacing::Compact => slot,
-            }
-        }
-    };
-    (center, thickness)
 }
 
 /// Preserve actual occupied slots on the categorical axis; absent series
@@ -137,25 +70,24 @@ pub(crate) fn intrinsic_body_minimum(
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
-    let prepared = retained(registered.map(|registered| registered.family.as_ref()))?;
+    let registered = registered.expect("prepared Bar occurrence");
+    let prepared = retained(Some(registered.family.as_ref()))?;
     let series = &prepared.series;
     let horizontal = matches!(
         chart.kind(),
         crate::plots::PlotKind::HorizontalBar | crate::plots::PlotKind::StackedHorizontalBar
     );
-    let categories = &registered
-        .expect("prepared Bar occurrence")
+    let groups = registered
         .axes
         .groups(usize::from(horizontal))
-        .expect("prepared Bar categories")
-        .raw;
-    if categories.is_empty() || prepared.bars.is_empty() {
+        .expect("prepared Bar categories");
+    let categories_count = groups.raw.len();
+    if categories_count == 0 || prepared.bars.is_empty() {
         return Err(Error::Render(
             "bar intrinsic has no prepared category or segment".into(),
         ));
     }
-    let mode = mode(chart);
-
+    let slots = geometry::slot_geometries(chart, registered, prepared, horizontal)?;
     let body = theme
         .marks
         .get_fills()
@@ -164,8 +96,30 @@ pub(crate) fn intrinsic_body_minimum(
         .backend_style((0, 0, 0));
     let mut pitch = 1.0_f64 / 1024.0;
     let mut numeric = 0.0_f64;
-
-    for bar in &prepared.bars {
+    let pitch_for_room =
+        |pitch: &mut f64, room: geometry::SlotAffine, ink: f64| -> Result<(), Error> {
+            if ink <= 0.0 || room.fixed <= 0.0 {
+                return Ok(());
+            }
+            let needed = (ink - room.pixels) / room.fixed;
+            if !needed.is_finite() {
+                return Err(Error::Render(
+                    "bar containing pitch exceeds spatial range".into(),
+                ));
+            }
+            *pitch = pitch.max(needed);
+            Ok(())
+        };
+    let pitch_for_quantity = |pitch: &mut f64, quantity: geometry::SlotAffine, quantum: f64| {
+        if quantity.fixed <= 0.0 {
+            return;
+        }
+        let needed = (quantum - quantity.pixels) / quantity.fixed;
+        if needed.is_finite() {
+            *pitch = pitch.max(needed);
+        }
+    };
+    for (bar, geometry) in prepared.bars.iter().zip(&slots) {
         let body = fill_style(bar.fill_alpha, body.clone());
         let body_ink = crate::render::geometry::rectangular_fill_ink_bounds(&body)?;
         let outline = crate::render::geometry::rectangular_fill_ink_outset(&body)?;
@@ -179,67 +133,73 @@ pub(crate) fn intrinsic_body_minimum(
                 .get_uncertainty()
                 .backend_style(),
         ))?;
-        if bar.category_index >= categories.len()
+        if bar.category_index >= categories_count
             || bar.series_index.is_some_and(|index| index >= series.len())
         {
             return Err(Error::Render(
                 "bar occupied slot exceeds prepared category/series".into(),
             ));
         }
-        let (center, thickness) = category_bar_geometry(
-            bar,
-            series.len(),
-            mode,
-            chart.bar_spacing_spec(),
-            horizontal,
-            theme.marks.get_extents().get_categories(),
-        );
-        // Distinct source slot edges must survive the canonical pixel quantum
-        // even when their paint is transparent or the scientific height is zero.
-        pitch = pitch.max((1.0 / 1024.0) / thickness);
-        let relative = center - (bar.category_index as f64 + 0.5);
-        let half = thickness / 2.0;
+        pitch_for_quantity(&mut pitch, geometry.width, 1.0 / 1024.0);
+        if geometry.width.fixed <= 0.0 && geometry.width.pixels <= 0.0 {
+            return Err(Error::Render(
+                "bar width rule leaves no positive width".into(),
+            ));
+        }
+        if geometry.width.pixels < 0.0 && geometry.width.fixed > 0.0 {
+            pitch = pitch.max(-geometry.width.pixels / geometry.width.fixed);
+        }
+        let category_fixed = geometry::SlotAffine::fixed(bar.category_index as f64);
+        let category_after = geometry::SlotAffine::fixed((bar.category_index + 1) as f64);
+        if let Some(subslot) = geometry.fit_limit {
+            let gap = geometry.gap.unwrap_or_default();
+            let total = geometry.width.add(gap);
+            let available = subslot.sub(total);
+            if available.fixed > 0. && available.pixels < 0. {
+                pitch = pitch.max(-available.pixels / available.fixed);
+            }
+        }
         if let Some(ink) = body_ink {
             let (low, high) = if horizontal {
                 (ink.bottom, ink.top)
             } else {
                 (ink.left, ink.right)
             };
-            let left_room = 0.5 + relative - half;
-            let right_room = 0.5 - relative - half;
-            pitch = pitch.max(crate::layout::interior::ink_pitch(
+            pitch_for_room(
+                &mut pitch,
+                geometry.left.sub(category_fixed),
                 (-low).max(0.0),
-                left_room,
-            )?);
-            pitch = pitch.max(crate::layout::interior::ink_pitch(
+            )?;
+            pitch_for_room(
+                &mut pitch,
+                category_after.sub(geometry.right),
                 high.max(0.0),
-                right_room,
-            )?);
+            )?;
         }
         if bar.drawn_interval().is_some() && interval > 0.0 {
-            let cap = thickness
-                * theme
-                    .marks
-                    .get_extents()
-                    .get_categories()
-                    .get_uncertainty_cap_ratio()
-                    .as_f64();
-            pitch = pitch.max((1.0 / 1024.0) / (2.0 * cap));
-            let left_room = 0.5 + relative - cap;
-            let right_room = 0.5 - relative - cap;
-            if left_room <= 0.0 || right_room <= 0.0 {
-                return Err(Error::Render(
-                    "bar interval cap exceeds its declared slot".into(),
-                ));
-            }
-            pitch = pitch.max((interval / 2.0) / left_room);
-            pitch = pitch.max((interval / 2.0) / right_room);
+            let cap_ratio = theme
+                .marks
+                .get_extents()
+                .get_categories()
+                .get_uncertainty_cap_ratio()
+                .as_f64();
+            let cap_half = geometry.width.scale(cap_ratio);
+            pitch_for_quantity(&mut pitch, cap_half.scale(2.0), 1.0 / 1024.0);
+            pitch_for_room(
+                &mut pitch,
+                geometry.center.sub(category_fixed).sub(cap_half),
+                interval / 2.0,
+            )?;
+            pitch_for_room(
+                &mut pitch,
+                category_after.sub(geometry.center).sub(cap_half),
+                interval / 2.0,
+            )?;
             numeric = numeric.max(interval);
         }
     }
-
     for point in &prepared.points {
-        if point.category_index >= categories.len()
+        if point.category_index >= categories_count
             || point
                 .series_index
                 .is_some_and(|index| index >= series.len())
@@ -248,26 +208,17 @@ pub(crate) fn intrinsic_body_minimum(
                 "bar supplemental point exceeds prepared category/series".into(),
             ));
         }
-        let center = category_center(
-            point.category_index,
-            point.series_index,
-            series.len(),
-            mode,
-            theme
-                .marks
-                .get_extents()
-                .get_categories()
-                .group_span(horizontal),
-        );
-        let relative = center - (point.category_index as f64 + 0.5);
+        let center = slots[point.entity_index].center;
+        let category_fixed = geometry::SlotAffine::fixed(point.category_index as f64);
+        let category_after = geometry::SlotAffine::fixed((point.category_index + 1) as f64);
         if let Some(ink) = crate::render::geometry::point_ink_bounds(&point.style)? {
             let (low, high) = if horizontal {
                 (ink.bottom, ink.top)
             } else {
                 (ink.left, ink.right)
             };
-            pitch = pitch.max((-low).max(0.0) / (0.5 + relative));
-            pitch = pitch.max(high.max(0.0) / (0.5 - relative));
+            pitch_for_room(&mut pitch, center.sub(category_fixed), (-low).max(0.0))?;
+            pitch_for_room(&mut pitch, category_after.sub(center), high.max(0.0))?;
             numeric = numeric.max(if horizontal {
                 ink.right - ink.left
             } else {
@@ -276,7 +227,7 @@ pub(crate) fn intrinsic_body_minimum(
         }
     }
     let categories = f64::from(
-        u32::try_from(categories.len())
+        u32::try_from(categories_count)
             .map_err(|_| Error::Render("bar category count exceeds coordinate range".into()))?,
     );
     let categorical = pitch * categories;
@@ -284,9 +235,9 @@ pub(crate) fn intrinsic_body_minimum(
         return Err(Error::Render("bar category hard span overflowed".into()));
     }
     let numeric = if (if horizontal {
-        registered.expect("prepared occurrence").raw_windows()[0]
+        registered.raw_windows()[0]
     } else {
-        registered.expect("prepared occurrence").raw_windows()[1]
+        registered.raw_windows()[1]
     })
     .is_none()
     {
@@ -301,13 +252,25 @@ pub(crate) fn intrinsic_body_minimum(
     })
 }
 
+mod extent;
+pub(crate) mod geometry;
 mod measurements;
 mod result;
+pub(crate) use extent::{ResolvedBaseline, ResolvedGap, ResolvedWidth};
+pub(crate) use geometry::{aligned_edges, prepare_entities};
 
 #[derive(Debug, Clone)]
 struct BarScientific {
     value: f64,
     slots: std::sync::Arc<[usize]>,
+    endpoint: Option<BarEndpoint>,
+}
+
+#[derive(Debug, Clone)]
+enum BarEndpoint {
+    Date(crate::data::Date),
+    Instant(crate::data::Timestamp),
+    Duration(crate::data::Duration, crate::data::DurationUnit),
 }
 
 fn retain_scientific_slot(slots: &mut Vec<usize>, capture: bool, row: usize) -> Result<(), Error> {
@@ -348,6 +311,9 @@ pub(crate) struct PreparedBar {
     scientific: Option<BarScientific>,
     pub(crate) line_alpha: Option<ResolvedAlpha>,
     pub(crate) fill_alpha: Option<ResolvedAlpha>,
+    pub(crate) width: Option<ResolvedWidth>,
+    pub(crate) gap: Option<ResolvedGap>,
+    pub(crate) baseline: Option<ResolvedBaseline>,
 }
 
 impl PreparedBar {
@@ -383,6 +349,7 @@ pub(crate) struct PreparedBarSignificance {
 /// One strict supplemental point resolved to an ordinary bar anchor.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedBarPoint {
+    pub(crate) entity_index: usize,
     pub(crate) layer_index: usize,
     pub(crate) row_index: usize,
     pub(crate) category_index: usize,
@@ -686,7 +653,9 @@ pub(crate) fn bar_color_and_slot(
 
 #[derive(Debug)]
 pub(crate) struct BarShape {
+    pub(crate) group: Option<crate::data::GroupKey>,
     pub(crate) observation: Option<(usize, Option<usize>)>,
+    pub(crate) data_position: Option<crate::coordinates::DataPosition>,
     pub(crate) polygon: [crate::render::backend::Point2D; 4],
     pub(crate) fill: FillStyle,
     pub(crate) interval: Option<[[crate::render::backend::Point2D; 2]; 3]>,
@@ -780,7 +749,7 @@ impl BarPayload {
             )?;
         }
         for (idx, bar) in self.bars.iter().enumerate() {
-            let mut mark = PrimaryMarkTag::role(ElementRole::Bar);
+            let mut mark = PrimaryMarkTag::role(ElementRole::Bar).with_group(bar.group.clone());
             if let Some((slot, id)) = bar.observation {
                 mark = mark.with_row(slot, id);
             } else {
@@ -790,6 +759,7 @@ impl BarPayload {
                     mark.source_members = Some(source.members.clone());
                 }
             }
+            mark.data_pos.clone_from(&bar.data_position);
             with_mark_tag(backend, &mark, |b| b.draw_polygon(&bar.polygon, &bar.fill))?;
             for (seg_idx, line) in bar.interval.iter().flatten().enumerate() {
                 let role = if seg_idx == 0 {
@@ -1003,6 +973,146 @@ impl BarPayload {
         result.deferred_annotation_text = deferred_annotation_text;
         Ok(result)
     }
+}
+
+fn numeric_axis_coordinate(
+    chart: &PlotDescription,
+    values: &crate::NumericValues,
+    logical: usize,
+    row: usize,
+) -> Option<crate::coordinates::DataCoordinate> {
+    let value = values.get(row).flatten()?;
+    let physical = chart.payload.axis_order.pair([0, 1])[logical];
+    let unit = values.get_unit().or_else(|| chart.source_unit(physical));
+    let target = chart.estimate_unit(logical);
+    let displayed = match (unit, target) {
+        (Some(from), Some(to)) if !from.same_representation(to) => from
+            .converter_in(to, chart.axis_equivalency(physical))
+            .ok()?
+            .convert(value)
+            .ok()?,
+        _ => value,
+    };
+    crate::coordinates::DataCoordinate::numeric(crate::coordinates::NumericCoordinate(
+        displayed,
+        target.or(unit).cloned(),
+    ))
+    .ok()
+}
+
+fn native_position_coordinate(
+    chart: &PlotDescription,
+    positions: &AxisValues,
+    logical: usize,
+    row: usize,
+) -> Option<crate::coordinates::DataCoordinate> {
+    match positions {
+        AxisValues::Numeric(values) => numeric_axis_coordinate(chart, values, logical, row),
+        AxisValues::Date(values) => Some(crate::coordinates::DataCoordinate::date(
+            values.get(row).flatten()?,
+        )),
+        AxisValues::Instant(values) => Some(crate::coordinates::DataCoordinate::instant(
+            values.get(row).flatten()?.clone(),
+        )),
+        AxisValues::Duration(values) => Some(crate::coordinates::DataCoordinate::duration(
+            values.get(row).flatten()?,
+        )),
+        AxisValues::Category(_) | AxisValues::Keys(_) => None,
+    }
+}
+
+fn temporal_span_end(
+    values: &AxisValues,
+    row: usize,
+) -> Option<crate::coordinates::DataCoordinate> {
+    match values {
+        AxisValues::Date(values) => Some(crate::coordinates::DataCoordinate::date(
+            values.get(row).flatten()?,
+        )),
+        AxisValues::Instant(values) => Some(crate::coordinates::DataCoordinate::instant(
+            values.get(row).flatten()?.clone(),
+        )),
+        AxisValues::Duration(values) => Some(crate::coordinates::DataCoordinate::duration(
+            values.get(row).flatten()?,
+        )),
+        _ => None,
+    }
+}
+
+fn temporal_height_end(
+    input: &BarInput,
+    bar: &PreparedBar,
+    row: usize,
+) -> Option<crate::coordinates::DataCoordinate> {
+    let values = input.heights_values()?;
+    let AxisValues::Duration(durations) = values else {
+        return None;
+    };
+    let height = durations.get(row).flatten()?.nanoseconds();
+    let day_ns: i128 = 86_400_000_000_000;
+    let coordinate = match bar.baseline? {
+        extent::ResolvedBaseline::Instant { raw, .. } => {
+            let end = raw.checked_add(height)?;
+            crate::coordinates::DataCoordinate::instant(
+                crate::data::Timestamp::from_unix_ns(end).ok()?,
+            )
+        }
+        extent::ResolvedBaseline::Duration { raw, .. } => {
+            let end = raw.checked_add(height)?;
+            crate::coordinates::DataCoordinate::duration(crate::data::Duration::from_nanos(end))
+        }
+        extent::ResolvedBaseline::Date { raw, .. } => {
+            if height % day_ns != 0 {
+                return None;
+            }
+            let end = raw.checked_add(height / day_ns)?;
+            let days = i64::try_from(end).ok()?;
+            crate::coordinates::DataCoordinate::date(
+                crate::data::Date::from_days_since_epoch(days).ok()?,
+            )
+        }
+        extent::ResolvedBaseline::Numeric { .. } => return None,
+    };
+    Some(coordinate)
+}
+
+/// The picked scientific position of one prepared bar entity.
+pub(crate) fn bar_pick_data_position(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    bar: &PreparedBar,
+    entity_end: f64,
+) -> Option<crate::coordinates::DataPosition> {
+    let (positions, category_logical) = chart.native_positions()?;
+    let input = chart.bar_input()?;
+    let row = data.row_index(bar.first_row?);
+    let category = native_position_coordinate(chart, positions, category_logical, row)?;
+    let value_logical = 1 - category_logical;
+    let value = match &input.source {
+        BarSource::Spans { end, .. } if end.temporal_kind().is_some() => {
+            temporal_span_end(end, row)?
+        }
+        BarSource::Heights { values, .. } if values.temporal_kind().is_some() => {
+            temporal_height_end(input, bar, row)?
+        }
+        _ => {
+            let unit = chart
+                .estimate_unit(value_logical)
+                .cloned()
+                .or_else(|| chart.source_unit(value_logical).cloned());
+            crate::coordinates::DataCoordinate::numeric(crate::coordinates::NumericCoordinate(
+                entity_end, unit,
+            ))
+            .ok()?
+        }
+    };
+    let logical = if category_logical == 0 {
+        [category, value]
+    } else {
+        [value, category]
+    };
+    let [x, y] = chart.payload.axis_order.pair(logical);
+    Some(crate::coordinates::DataPosition::new(x, y))
 }
 
 pub(crate) fn mode(chart: &crate::builder::PlotDescription) -> BarMode {
@@ -1249,6 +1359,10 @@ fn copy_level_order(levels: &[String]) -> crate::Result<Vec<String>> {
     clippy::type_complexity,
     reason = "original build outputs move directly into their axis and policy owners without a retained wrapper"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one bar preparation pass builds direct, aggregated, stacked and matrix entities"
+)]
 fn prepare_core(
     chart: &crate::builder::PlotDescription,
     data: PlotData<'_, '_>,
@@ -1264,8 +1378,25 @@ fn prepare_core(
         .ok_or_else(|| Error::Data("bar: y column not set".into()))?;
 
     let categories = crate::data::strict_strings(data, x_col, "bar")?;
-    let values = crate::data::strict_finite_f64(data, y_col, "bar")?;
-    let sample_range = sample_range(chart, data, mode, &values)?;
+    let direct = chart
+        .bar_input()
+        .is_some_and(|input| input.is_direct_records() || input.matrix().is_some());
+    if let Some(matrix) = chart.bar_input().and_then(crate::spec::BarInput::matrix) {
+        matrix
+            .categories
+            .validate_unique_keys("categories (category)")?;
+        matrix.series.validate_unique_keys("series_keys (series)")?;
+    }
+    let values = if direct {
+        Vec::new()
+    } else {
+        crate::data::strict_finite_f64(data, y_col, "bar")?
+    };
+    let sample_range = if direct {
+        None
+    } else {
+        sample_range(chart, data, mode, &values)?
+    };
 
     let channels = crate::data::collective_channels(
         data,
@@ -1293,8 +1424,9 @@ fn prepare_core(
     let (facet_identity, dimensions) = facet_identity(chart, data)?;
     let callback_rows = callback_rows(chart, data)?;
     let operation = data.source_resources();
-    let capture =
-        operation.captures_results() || (operation.pick_collector.is_some() && reduces_rows(chart));
+    let capture = operation.captures_results()
+        || (operation.pick_collector.is_some() && reduces_rows(chart))
+        || extent::needs_source_members(chart);
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
             callback_rows: callback_rows.as_ref(),
@@ -1309,37 +1441,52 @@ fn prepare_core(
             series: chart.legend_group_values(),
         })
     };
-    let (bars, mut categories, series, hues) = match mode {
-        BarMode::Single => prepare_single(categories, hues, values, hue_order, summary()?),
-        BarMode::Grouped => {
-            let groups = channels
-                .groups
-                .ok_or_else(|| Error::Data("clustered bar requires a series column".into()))?;
-            prepare_grouped(
-                categories,
-                groups,
-                hues,
-                values,
-                group_order,
-                hue_order,
-                summary()?,
-            )
-        }
-        BarMode::Stacked => {
-            let groups = channels
-                .groups
-                .ok_or_else(|| Error::Data("stacked bar requires a series column".into()))?;
-            prepare_stacked(
-                categories,
-                groups,
-                hues,
-                values,
-                group_order,
-                hue_order,
-                capture,
-            )
-        }
-    }?;
+    let (bars, mut categories, series, hues) = if direct {
+        prepare_direct(
+            chart,
+            data,
+            mode,
+            &categories,
+            channels.groups.as_deref(),
+            hues,
+            group_order,
+            hue_order,
+            &facet_identity,
+            capture,
+        )?
+    } else {
+        match mode {
+            BarMode::Single => prepare_single(categories, hues, values, hue_order, summary()?),
+            BarMode::Grouped => {
+                let groups = channels
+                    .groups
+                    .ok_or_else(|| Error::Data("clustered bar requires a series column".into()))?;
+                prepare_grouped(
+                    categories,
+                    groups,
+                    hues,
+                    values,
+                    group_order,
+                    hue_order,
+                    summary()?,
+                )
+            }
+            BarMode::Stacked => {
+                let groups = channels
+                    .groups
+                    .ok_or_else(|| Error::Data("stacked bar requires a series column".into()))?;
+                prepare_stacked(
+                    categories,
+                    groups,
+                    hues,
+                    values,
+                    group_order,
+                    hue_order,
+                    capture,
+                )
+            }
+        }?
+    };
     let mut prepared = PreparedBars::new(bars, sample_range)?;
     apply_category_order(
         &mut prepared,
@@ -1348,9 +1495,24 @@ fn prepare_core(
         mode,
         !data.is_full_plot(),
     )?;
+    let series_column = chart.legend_group_values();
+    extent::resolve(
+        &extent::ExtentContext {
+            chart,
+            data,
+            categories: &categories,
+            series: &series,
+            category_column: category,
+            series_column,
+            facet_identity: &facet_identity,
+        },
+        &mut prepared,
+    )?;
     prepared.convert_estimates(chart, mode)?;
-    if let Some(bounds) = chart.bar_bound_cols() {
-        apply_precomputed_bounds(chart, data, &mut prepared, &categories, &series, bounds)?;
+    if !direct {
+        if let Some(bounds) = chart.bar_bound_cols() {
+            apply_precomputed_bounds(chart, data, &mut prepared, &categories, &series, bounds)?;
+        }
     }
     select_intervals(chart, data, &mut prepared)?;
     Ok((prepared, categories, series, hues))
@@ -1400,7 +1562,10 @@ fn callback_rows(
         // These policies use the observations directly, unlike the bootstrap
         // which returns draws in the estimator's own coordinates.
         let side = chart.payload.axis_order.pair([0, 1])[measurements::value_axis(chart)];
-        if let Some(unit) = input.values().get_unit() {
+        if let Some(unit) = input
+            .numeric_values()
+            .and_then(crate::NumericValues::get_unit)
+        {
             if !chart
                 .source_unit(side)
                 .is_some_and(|output| unit.accepts_declaration(output))
@@ -1689,6 +1854,18 @@ fn apply_precomputed_bounds(
     Ok(())
 }
 
+fn index_keys(keys: &[RawKey]) -> Result<std::collections::HashMap<RawKey, usize>, Error> {
+    let mut index = std::collections::HashMap::new();
+    index
+        .try_reserve(keys.len())
+        .map_err(|e| Error::Data(format!("point layer key index: {e}").into()))?;
+    for (slot, key) in keys.iter().enumerate() {
+        crate::operation::check()?;
+        index.entry(key.clone()).or_insert(slot);
+    }
+    Ok(index)
+}
+
 fn prepare_point_layers(
     source: &crate::builder::PlotDescription,
     data: PlotData<'_, '_>,
@@ -1713,6 +1890,8 @@ fn prepare_point_layers(
         categories,
     )?;
     let series_keys = crate::significance::series_keys(source, series_order)?;
+    let cells = geometry::bar_index(prepared, 0..prepared.bars.len())?;
+    let series_keys = index_keys(&series_keys)?;
     let mut points = Vec::new();
     let panel = data.source_facet_path();
     for (layer_index, layer) in source.bar_point_layers().iter().enumerate() {
@@ -1748,12 +1927,13 @@ fn prepare_point_layers(
         let keys = crate::data::source::collect_source(
             category_keys.iter().map(|key| address.identity(key)),
         )?;
+        let keys = index_keys(&keys)?;
         let slots = layer.route.slots(panel.as_ref(), count)?;
         crate::data::source::reserve_source(&mut points, slots.len())?;
         for row in slots {
             crate::operation::check()?;
             let resolve = |values: &crate::CategoryValues,
-                           order: &[crate::data::RawKey],
+                           order: &std::collections::HashMap<RawKey, usize>,
                            role: &str| {
                 let key = values.key_at(row).ok_or_else(|| {
                     Error::Data(
@@ -1764,28 +1944,23 @@ fn prepare_point_layers(
                         .into(),
                     )
                 })?;
-                order.iter().position(|other| other == &key).ok_or_else(|| {
+                order.get(&key).copied().ok_or_else(|| {
                     Error::Data(format!("{context}: unknown {role} {key:?} at row {row}").into())
                 })
             };
             let key = address.get(row)?;
-            let category_index = keys.iter().position(|other| other == &key).ok_or_else(|| {
+            let category_index = keys.get(&key).copied().ok_or_else(|| {
                 Error::Data(format!("{context}: unknown category {key:?} at row {row}").into())
             })?;
             let series_index = layer
                 .series_values()
                 .map(|values| resolve(values, &series_keys, "series"))
                 .transpose()?;
-            if !prepared
-                .bars
-                .iter()
-                .any(|bar| bar.category_index == category_index && bar.series_index == series_index)
-            {
-                return Err(Error::Data(format!(
+            let entity_index = *cells.get(&(category_index, series_index)).ok_or_else(|| Error::Data(format!(
                     "{context}: category/series at row {row} does not resolve to a prepared bar cell"
-                ).into()));
-            }
+                ).into()))?;
             points.push(PreparedBarPoint {
+                entity_index,
                 layer_index,
                 row_index: row,
                 category_index,
@@ -1833,8 +2008,46 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
     let y_col = chart
         .y_col()
         .ok_or_else(|| Error::Data("bar: y column not set".into()))?;
+    let input = chart
+        .bar_input()
+        .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?;
+    let direct = input.is_direct_records() || input.matrix().is_some();
     let categories = strings(x_col, "bar")?;
-    let values = numbers(y_col, "bar")?;
+    let values = if direct {
+        Vec::new()
+    } else {
+        numbers(y_col, "bar")?
+    };
+    let row_count = categories.len();
+    if let Some(matrix) = input.matrix() {
+        let expected = [matrix.categories.len(), matrix.series.len()];
+        if matrix.values.shape() != expected {
+            return Err(Error::Data(
+                format!(
+                    "bar matrix expects [categories, series] = {expected:?}, got shape {:?}",
+                    matrix.values.shape()
+                )
+                .into(),
+            ));
+        }
+        if row_count != expected[0].saturating_mul(expected[1]) {
+            return Err(Error::Data(
+                "bar: matrix category/value length mismatch".into(),
+            ));
+        }
+    }
+    if let BarSource::Heights { values, .. } = &input.source {
+        if values.len() != row_count {
+            return Err(Error::Data("bar: height/value length mismatch".into()));
+        }
+    }
+    if let BarSource::Spans { start, end, .. } = &input.source {
+        if start.len() != row_count || end.len() != row_count {
+            return Err(Error::Data(
+                "bar: span start/end/value length mismatch".into(),
+            ));
+        }
+    }
     let category_name = column(x_col)?.name();
     let facet_columns = {
         let (row, column, wrap, _) = chart.facet_columns();
@@ -1851,7 +2064,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         .iter()
         .map(|key| column(key).map(crate::data::DataColumn::name))
         .collect::<Result<Vec<_>, _>>()?;
-    let mark_cells = (0..values.len())
+    let mark_cells = (0..row_count)
         .map(|index| {
             let mut identity = String::new();
             for field in facet_values
@@ -1867,20 +2080,27 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         })
         .collect::<Vec<_>>();
     let channels = crate::data::source_collective_channels(chart, Some(&mark_cells), "bar")?;
-    if categories.len() != values.len()
+    if (!direct && categories.len() != values.len())
         || channels
             .groups
             .as_ref()
-            .is_some_and(|groups| groups.len() != values.len())
-        || facet_values.iter().any(|facet| facet.len() != values.len())
+            .is_some_and(|groups| groups.len() != row_count)
+        || facet_values.iter().any(|facet| facet.len() != row_count)
     {
         return Err(Error::Data(
-            "bar: category/value/series/facet length mismatch".into(),
+            format!(
+                "bar: category/value/series/facet length mismatch: categories={}, values={}, series={:?}, facets={:?}",
+                categories.len(),
+                values.len(),
+                channels.groups.as_ref().map(Vec::len),
+                facet_values.iter().map(Vec::len).collect::<Vec<_>>()
+            )
+            .into(),
         ));
     }
 
     let mut cells: Vec<(Vec<String>, usize)> = Vec::new();
-    for index in 0..values.len() {
+    for index in 0..row_count {
         let mut key = facet_values
             .iter()
             .map(|facet| facet[index].clone())
@@ -1900,9 +2120,6 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
             "bar input requires at least one rendered category cell".into(),
         ));
     }
-    let input = chart
-        .bar_input()
-        .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?;
     if let BarSource::Samples {
         statistic,
         error_bar,
@@ -1914,11 +2131,13 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
     if let Some(units_column) = chart.bar_units_col() {
         strings(units_column, "bar sampling units")?;
     }
-    if let Some((lower_column, upper_column)) = chart.bar_bound_cols() {
-        let lower = numbers(lower_column, "bar estimate bounds")?;
-        let upper = numbers(upper_column, "bar estimate bounds")?;
-        for row in 0..values.len() {
-            validate_endpoints(input, row, values[row], lower[row], upper[row])?;
+    if !direct {
+        if let Some((lower_column, upper_column)) = chart.bar_bound_cols() {
+            let lower = numbers(lower_column, "bar estimate bounds")?;
+            let upper = numbers(upper_column, "bar estimate bounds")?;
+            for row in 0..values.len() {
+                validate_endpoints(input, row, values[row], lower[row], upper[row])?;
+            }
         }
     }
     for (key, rows) in cells {
@@ -1933,7 +2152,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
             labels.push(format!("series {series_name}={}", key[category_index + 1]));
         }
         let cell = labels.join(", ");
-        if !input.is_samples() && rows != 1 {
+        if !direct && !input.is_samples() && rows != 1 {
             return Err(Error::Data(
                 format!(
                 "bar estimate cell `{cell}` has {rows} finite observations; exactly one is required"
@@ -2081,6 +2300,123 @@ pub(crate) fn guide_sources(
 }
 
 #[expect(
+    clippy::too_many_arguments,
+    reason = "direct bar records retain the prepared facet and series association in one pass"
+)]
+#[expect(
+    clippy::type_complexity,
+    reason = "original build outputs move directly into their axis and policy owners without a retained wrapper"
+)]
+fn prepare_direct(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    mode: BarMode,
+    categories: &[String],
+    groups: Option<&[String]>,
+    hues: Option<(&crate::CategoryValues, &[String])>,
+    series_order: Vec<String>,
+    hue_order: Vec<String>,
+    facet_identity: &crate::stats::cell::FacetIdentity,
+    capture: bool,
+) -> Result<(Vec<PreparedBar>, Vec<String>, Vec<String>, Vec<String>), Error> {
+    let input = chart
+        .bar_input()
+        .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?;
+    if let Some(matrix) = input.matrix() {
+        let expected = [matrix.categories.len(), matrix.series.len()];
+        let actual = matrix.values.shape();
+        if actual != expected {
+            return Err(Error::Data(
+                format!(
+                    "bar matrix expects [categories, series] = {expected:?}, got shape {actual:?}"
+                )
+                .into(),
+            ));
+        }
+    }
+    let row_count = data.height();
+    if categories.len() != row_count {
+        return Err(Error::Data("bar: category/value length mismatch".into()));
+    }
+    if mode != BarMode::Single {
+        let groups = groups
+            .ok_or_else(|| Error::Data("clustered/stacked bar requires a series column".into()))?;
+        if groups.len() != row_count {
+            return Err(Error::Data(
+                "bar: category/value/series length mismatch".into(),
+            ));
+        }
+    }
+    let _ = facet_identity;
+    let mut category_levels = Vec::new();
+    let mut series_levels = series_order;
+    let mut hue_levels = hue_order;
+    let mut bars = Vec::new();
+    crate::data::source::reserve_source(&mut bars, row_count)?;
+    for (row, category) in categories.iter().take(row_count).enumerate() {
+        crate::operation::check()?;
+        let category_index = level_index(&mut category_levels, category.clone())?;
+        let series_index = if mode == BarMode::Single {
+            None
+        } else {
+            let label = groups
+                .and_then(|groups| groups.get(row))
+                .ok_or_else(|| Error::Data("bar series is missing a row".into()))?;
+            Some(level_index(&mut series_levels, label.clone())?)
+        };
+        let hue_key = prepare_hue_key(
+            hues,
+            row,
+            &mut hue_levels,
+            bars.iter()
+                .filter_map(|bar: &PreparedBar| bar.hue_key.as_ref()),
+        )?;
+        let absolute_estimate = input.matrix().is_some() && !input.is_heights();
+        let value = if absolute_estimate {
+            let values = input
+                .numeric_values()
+                .ok_or_else(|| Error::Data("bar matrix estimate values are missing".into()))?;
+            let slot = data.row_index(row);
+            let value = values
+                .get(slot)
+                .ok_or_else(|| Error::Data("bar matrix estimate row is missing".into()))?
+                .ok_or_else(|| Error::Data("bar matrix estimate contains null".into()))?;
+            if !value.is_finite() {
+                return Err(Error::Data("bar matrix estimate must be finite".into()));
+            }
+            value
+        } else {
+            0.0
+        };
+        bars.push(PreparedBar {
+            category_index,
+            series_index,
+            hue_key,
+            start: 0.0,
+            end: value,
+            nonzero: value != 0.0,
+            interval: None,
+            first_row: Some(row),
+            draw_interval: true,
+            scientific: capture.then(|| BarScientific {
+                value,
+                slots: vec![row].into(),
+                endpoint: None,
+            }),
+            line_alpha: None,
+            fill_alpha: None,
+            width: None,
+            gap: None,
+            baseline: None,
+        });
+    }
+    if bars.is_empty() {
+        return Err(Error::Data("bar: no groups".into()));
+    }
+    Ok((bars, category_levels, series_levels, hue_levels))
+}
+
+#[expect(
     clippy::type_complexity,
     reason = "original build outputs move directly into their axis and policy owners without a retained wrapper"
 )]
@@ -2169,9 +2505,13 @@ fn prepare_single(
             scientific: summary.capture.then(|| BarScientific {
                 value,
                 slots: cell.slots.into(),
+                endpoint: None,
             }),
             line_alpha: None,
             fill_alpha: None,
+            width: None,
+            gap: None,
+            baseline: None,
         });
     }
 
@@ -2181,6 +2521,10 @@ fn prepare_single(
 #[expect(
     clippy::type_complexity,
     reason = "original build outputs move directly into their axis and policy owners without a retained wrapper"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "grouped bar preparation preserves ordered cells and summary diagnostics"
 )]
 fn prepare_grouped(
     categories: Vec<String>,
@@ -2286,9 +2630,13 @@ fn prepare_grouped(
             scientific: summary.capture.then(|| BarScientific {
                 value,
                 slots: cell.slots.into(),
+                endpoint: None,
             }),
             line_alpha: None,
             fill_alpha: None,
+            width: None,
+            gap: None,
+            baseline: None,
         });
     }
 
@@ -2387,6 +2735,7 @@ fn prepare_stacked(
                     capture.then(|| BarScientific {
                         value: sum,
                         slots: slots.into(),
+                        endpoint: None,
                     }),
                 ))
             },
@@ -2447,6 +2796,9 @@ fn prepare_stacked(
                 scientific: scientific.clone(),
                 line_alpha: None,
                 fill_alpha: None,
+                width: None,
+                gap: None,
+                baseline: None,
             });
         }
     }
@@ -2530,7 +2882,10 @@ fn summarize(
                 dimensions: summary.dimensions,
                 series: series.as_ref(),
                 estimate: None,
-                unit: summary.input.values().get_unit(),
+                unit: summary
+                    .input
+                    .numeric_values()
+                    .and_then(crate::NumericValues::get_unit),
             });
             cell::summarize(
                 view.map_or(Observations::Plain(values), Observations::Aligned),
@@ -2556,6 +2911,13 @@ fn summarize(
                 .into(),
             )),
         },
+        BarSource::Heights { .. } | BarSource::Spans { .. } => Err(Error::Data(
+            format!(
+                "bar: {} supplied heights/spans do not use cell summaries",
+                context()
+            )
+            .into(),
+        )),
     }
 }
 

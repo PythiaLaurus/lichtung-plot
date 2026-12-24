@@ -1824,7 +1824,10 @@ pub(crate) struct SharedPayload {
     pub(crate) panel_themes: super::panel_themes::PanelThemes,
     pub(crate) significance_layout: Option<crate::elements::SignificanceLayout>,
     pub(crate) significance: Vec<crate::significance::SignificanceAnnotation>,
-    pub(super) bar_spacing: BarSpacing,
+    pub(crate) bar_spacing: BarSpacing,
+    pub(crate) bar_width: Option<crate::plots::MarkWidth>,
+    pub(crate) bar_align: crate::plots::BarAlign,
+    pub(crate) bar_baseline: Option<crate::plots::Baseline>,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
     pub(crate) histogram_space: crate::stats::BinSpace,
@@ -2066,7 +2069,10 @@ impl PlotDescription {
         dst.alpha.clone_from(&src.alpha);
         dst.significance_layout = src.significance_layout;
         dst.significance.clone_from(&src.significance);
-        dst.bar_spacing = src.bar_spacing;
+        dst.bar_spacing = src.bar_spacing.clone();
+        dst.bar_width.clone_from(&src.bar_width);
+        dst.bar_align = src.bar_align;
+        dst.bar_baseline.clone_from(&src.bar_baseline);
         dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
@@ -2284,6 +2290,9 @@ impl PlotDescription {
                 significance_layout: None,
                 significance: Vec::new(),
                 bar_spacing: BarSpacing::default(),
+                bar_width: None,
+                bar_align: crate::plots::BarAlign::default(),
+                bar_baseline: None,
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
                 histogram_cumulative: crate::stats::Cumulative::Off,

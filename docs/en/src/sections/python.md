@@ -465,6 +465,24 @@ p.encode("svg")
 p.significance_layout(None)  # restore theme spacing and anchor order
 ```
 
+### Bar extents and directed records
+
+`bar` accepts `height`, `start`/`end`, and matrix `heights`/`estimates`
+forms in addition to samples and absolute estimates. `height` is a signed delta
+from `baseline`; `start`/`end` are directed absolute endpoints and reject a
+baseline. Chained `.bar_width(...)`, `.baseline(...)`, `.spacing(...)` and
+`.bar_align(...)` declare full entity width, baseline, intra-group gap and
+alignment independently. Read them with `.get_bar_width()`,
+`.get_baseline()`, `.get_spacing()` and `.get_bar_align()`; clear width or
+baseline with `.clear_bar_width()` or `.clear_baseline()`. `.spacing(gap=...)`
+declares a ratio of the series sub-slot; `data=`, `duration=` and `px=` declare
+the net gap in original units, exact time or CSS pixels. When both width and
+gap are explicit, each grouped body is allocated by its full width and
+half-gap padding on both sides around the original anchor. Bound vectors,
+matrices and `CellValues.keyed` tables follow original entity keys. The same
+prepared centers and endpoints drive error arms, attached significance labels,
+supplemental bar points, picking and recipe readback.
+
 ### Alpha, series keys and numeric policies
 
 Alpha values are finite opacity coefficients from 0 to 1. Lists, tuples and

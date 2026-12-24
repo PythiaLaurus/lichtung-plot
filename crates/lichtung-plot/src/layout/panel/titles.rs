@@ -24,7 +24,7 @@ fn parallel_rotation(
             let Some(frame) = theme.reference.as_ref() else {
                 return Ok(None);
             };
-            frame.rotation(from, to, theme)?
+            frame.rotation(from, to)?
         }
         Orientation::Automatic(_) => return Ok(None),
     };

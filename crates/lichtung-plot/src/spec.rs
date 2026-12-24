@@ -5,17 +5,19 @@ use crate::significance::SignificancePlan;
 use crate::NumericValues;
 
 mod bar;
+mod bar_extent;
 mod categorical;
 mod estimate;
 mod facet;
 mod output;
 pub(crate) mod ticks;
 
+pub(crate) use bar::{BarErrorSpec, BarMatrix, BarSource, ConfidenceIntervalAlgorithm};
 pub use bar::{
     BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind,
     PercentileInterval, StandardDeviation, StandardError,
 };
-pub(crate) use bar::{BarSource, ConfidenceIntervalAlgorithm};
+pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
@@ -34,14 +36,68 @@ pub use ticks::{
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
 
-/// Spacing preset for multiple series within one bar category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Spacing policy for multiple series within one bar category.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum BarSpacing {
     /// Keep visible space between series bars inside each category.
     #[default]
     Comfort,
     /// Make series bars within each category touch side-by-side.
     Compact,
+    /// Declared net gap between series inside each category.
+    Gap {
+        /// Unit of the declared gap.
+        unit: GapUnit,
+        /// Original scalar, vector, matrix or keyed gap values.
+        value: crate::data::QuantityValues,
+    },
+}
+
+impl BarSpacing {
+    /// Declare a gap as a fraction of each assigned series sub-slot.
+    pub fn gap_fraction(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Fraction, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Fraction,
+            value,
+        })
+    }
+    /// Declare a gap in original category-axis units.
+    pub fn gap_data(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Data, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Data,
+            value,
+        })
+    }
+    /// Declare a gap as an exact elapsed duration.
+    pub fn gap_duration(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Duration, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Duration,
+            value,
+        })
+    }
+    /// Declare a gap as a constant CSS pixel width.
+    pub fn gap_px(value: impl Into<crate::data::QuantityValues>) -> crate::Result<Self> {
+        let value = value.into();
+        crate::spec::bar_extent::validate_gap_values(GapUnit::Px, &value)?;
+        Ok(Self::Gap {
+            unit: GapUnit::Px,
+            value,
+        })
+    }
+    /// Borrow the explicit gap declaration, when present.
+    #[must_use]
+    pub const fn get_gap(&self) -> Option<(GapUnit, &crate::data::QuantityValues)> {
+        match self {
+            Self::Gap { unit, value } => Some((*unit, value)),
+            Self::Comfort | Self::Compact => None,
+        }
+    }
 }
 
 /// Analysis coordinate used to learn histogram boundaries.

@@ -2023,6 +2023,25 @@ impl TemporalDomainCollector {
         });
     }
 
+    /// Include one exact temporal scalar with its optional source zone.
+    pub(crate) fn observe_exact(
+        &mut self,
+        kind: TemporalKind,
+        raw: i128,
+        zone: Option<&TimeZone>,
+        axis_name: &str,
+    ) -> Result<()> {
+        self.observe_kind(kind, axis_name)?;
+        if kind == TemporalKind::Instant {
+            self.zone_state.observe(zone);
+        }
+        if kind == TemporalKind::Duration {
+            self.duration_unit.get_or_insert(DurationUnit::Nanosecond);
+        }
+        self.include(raw);
+        Ok(())
+    }
+
     pub(crate) fn observe_axis_values(
         &mut self,
         values: &crate::input::AxisValues,

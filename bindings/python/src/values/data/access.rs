@@ -2266,6 +2266,7 @@ pub(in crate::values) fn payload_object(
     value: &DataPayload,
 ) -> PyResult<Py<PyAny>> {
     use crate::values::{
+        bar::{PyBarSpacing, PyBaseline, PyMarkWidth},
         histogram::{PyHistogramKde, PyRaincloudGeometry},
         PyAlphaEncoding, PyHistogramGeometry,
     };
@@ -2315,6 +2316,9 @@ pub(in crate::values) fn payload_object(
                 .call1((encoding,))?
                 .unbind())
         }
+        DataPayload::MarkWidth(native) => wrap!(PyMarkWidth, native),
+        DataPayload::Baseline(native) => wrap!(PyBaseline, native),
+        DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
         _ => Err(PyTypeError::new_err("unsupported native data payload")),
     }
 }

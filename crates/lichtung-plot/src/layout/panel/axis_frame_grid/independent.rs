@@ -208,6 +208,68 @@ fn parallel_tick_span(
     Ok(Some(FixedParallelSpan { spine, ends }))
 }
 
+/// Measure the parallel spine and endpoint overhang for any selected tick set.
+/// A single generated tick still needs one complete label span; exact/automatic
+/// callers that only allow fixed multi-tick sets retain parallel_tick_span.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "parallel requirement shares projection, labels, typography and fit scope"
+)]
+pub(crate) fn parallel_tick_requirement(
+    ticks: &[crate::layout::DisplayTick],
+    eligible: &[usize],
+    scaled: Option<&[f64]>,
+    projection: &Projection,
+    panel: PixelRect,
+    horizontal: bool,
+    side: AxisSide,
+    theme: &TextRequestContext<'_, '_>,
+    scope: &FitScope,
+) -> Result<Option<FixedParallelSpan>> {
+    let role = theme.tick_text_appearance(side);
+    if role.hidden() {
+        return Ok(None);
+    }
+    let mut labels: Vec<(f64, i64, i64, i64)> = Vec::new();
+    crate::data::source::reserve_source(&mut labels, ticks.len())?;
+    measure_major_label_extents(
+        &mut labels,
+        ticks,
+        eligible,
+        scaled,
+        projection,
+        panel,
+        horizontal,
+        side,
+        theme,
+        scope,
+    )?;
+    let Some(first) = labels.first().copied() else {
+        return Ok(None);
+    };
+    let spine = if labels.len() == 1 {
+        crate::layout::kernel::required_length(
+            first.3 as f64 / 1024.0 + 2.0 * crate::layout::LABEL_CLEARANCE,
+        )?
+    } else {
+        let Some(spine) = parallel_label_span(&mut labels, horizontal)? else {
+            return Ok(None);
+        };
+        spine
+    };
+    let first = labels[0];
+    let last = labels[labels.len() - 1];
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "measured endpoint extents are layout quanta"
+    )]
+    let ends = [
+        (first.1 as f64 / 1024. - first.0 * spine).max(0.),
+        (last.2 as f64 / 1024. - (1. - last.0) * spine).max(0.),
+    ];
+    Ok(Some(FixedParallelSpan { spine, ends }))
+}
+
 pub(crate) struct AxisPanelPlan {
     edge: Edge,
     reference: AxisRef,

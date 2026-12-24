@@ -1116,6 +1116,26 @@ fn convert(
     Ok(())
 }
 
+fn convert_delta(
+    value: &mut NumericValues,
+    source: &Unit,
+    target: &Unit,
+    relation: Option<Equivalency>,
+    rows: Option<&[usize]>,
+) -> Result<()> {
+    value.restrict_measurements(rows)?;
+    if relation.is_some() {
+        return Err(Error::Data(
+            "signed heights and relative errors require an affine unit conversion".into(),
+        ));
+    }
+    let declared = value.declared_source(Some(source)).unwrap_or(source);
+    let source_delta = declared.difference()?;
+    let target_delta = target.difference()?;
+    *value = value.convert_in(&source_delta, &target_delta, None)?;
+    Ok(())
+}
+
 fn convert_bounds(
     bounds: &mut Bounds,
     source: &Unit,
@@ -1197,6 +1217,35 @@ impl PlotInput {
                     | BarSource::Intervals { values, bounds } => {
                         convert(values, source, target, relation)?;
                         convert_bounds(bounds, source, target, relation, rows)?;
+                    }
+                    BarSource::Heights { values, error } => {
+                        if let AxisValues::Numeric(values) = values {
+                            convert_delta(values, source, target, relation, rows)?;
+                        }
+                        if let Some(crate::spec::BarErrorSpec::Bounds(bounds)) = error {
+                            convert_bounds(bounds, source, target, relation, rows)?;
+                        } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) =
+                            error
+                        {
+                            convert_delta(minus, source, target, relation, rows)?;
+                            convert_delta(plus, source, target, relation, rows)?;
+                        }
+                    }
+                    BarSource::Spans { start, end, error } => {
+                        if let AxisValues::Numeric(start) = start {
+                            convert(start, source, target, relation)?;
+                        }
+                        if let AxisValues::Numeric(end) = end {
+                            convert(end, source, target, relation)?;
+                        }
+                        if let Some(crate::spec::BarErrorSpec::Bounds(bounds)) = error {
+                            convert_bounds(bounds, source, target, relation, rows)?;
+                        } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) =
+                            error
+                        {
+                            convert_delta(minus, source, target, relation, rows)?;
+                            convert_delta(plus, source, target, relation, rows)?;
+                        }
                     }
                 }
             }

@@ -78,6 +78,7 @@ current row positions rather than guessing original IDs.
 | `Line::from_data(&frame, "time", ["b", "a"])`, with equivalent Scatter and sample-distribution forms | Keep the real x or category and the selected variable order; column labels supply the native group, hue or positioned series. Direct many-y calls accept ordered borrowed Series/Column collections. |
 | `Line::indexed_from_data(&frame, ["a", "b"])`, with equivalent Scatter methods | Use row positions as x. `indexed_numeric_from_data` discovers supported numeric columns in schema order. |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])`, with equivalent Violin/Raincloud methods | Column label is the category and cells are samples. `numeric_columns_from_data` explicitly discovers numeric columns. |
+| `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | Bind signed heights/spans, baselines and width/gap controls by DataFrame field; `heights_matrix_from_data(&frame, "cat", ["u", "v"])` and `estimates_matrix_from_data` bind ordered matrix columns. |
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | Rectangle with separate row display labels; `records_from_data` binds categorical cell records instead. |
 | `Matrix::from_data(&frame, ["b", "a"])?.column_labels(["B", "A"])?` | Ordered scatter-matrix variables with independent display labels, not heatmap inference. |
 

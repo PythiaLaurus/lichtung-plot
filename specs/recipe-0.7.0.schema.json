@@ -4063,12 +4063,6 @@
       },
       "type": "array"
     },
-    "BarSpacing": {
-      "enum": [
-        "comfort",
-        "compact"
-      ]
-    },
     "BinClosure": {
       "enum": [
         "left",
@@ -34523,6 +34517,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -35883,6 +35880,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "density_support",
                         "density_boundary",
                         "density_support_norm",
@@ -37143,6 +37143,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -38355,6 +38358,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -39535,6 +39541,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -40713,6 +40722,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -41964,6 +41976,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -43321,6 +43336,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -44592,6 +44610,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -45855,6 +45876,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -46573,6 +46597,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -47306,6 +47333,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -48020,6 +48050,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -49278,6 +49311,9 @@
                         "labels_at",
                         "group",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -49634,7 +49670,6 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
-                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -50999,6 +51034,551 @@
                       },
                       "required": [
                         "estimates_with_intervals"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "heights": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "error_minus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "height": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "height_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "height_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "height_type": {
+                              "enum": [
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "lower": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "height"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "heights"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "spans": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "end": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "end_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "end_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "end_type": {
+                              "enum": [
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "error_minus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "lower": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "start": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "start_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "start_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "start_type": {
+                              "enum": [
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "start",
+                            "end"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "spans"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "heights_matrix": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "heights": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "series_keys": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "series_keys_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "series_keys_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "series_keys_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "series_keys",
+                            "heights"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "heights_matrix"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "estimates_matrix": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "estimates": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "series_keys": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "series_keys_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "series_keys_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "series_keys_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "series_keys",
+                            "estimates"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "estimates_matrix"
                       ],
                       "type": "object"
                     }
@@ -51104,7 +51684,6 @@
                         "regression_band",
                         "line_path_style",
                         "connection",
-                        "position",
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
@@ -52469,6 +53048,551 @@
                         "estimates_with_intervals"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "heights": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "error_minus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "height": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "height_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "height_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "height_type": {
+                              "enum": [
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "lower": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "height"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "heights"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "spans": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "end": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "end_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "end_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "end_type": {
+                              "enum": [
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "error_minus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "lower": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "start": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "start_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "start_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "start_type": {
+                              "enum": [
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "start",
+                            "end"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "spans"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "heights_matrix": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "heights": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "series_keys": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "series_keys_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "series_keys_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "series_keys_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "series_keys",
+                            "heights"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "heights_matrix"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "estimates_matrix": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "estimates": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "series_keys": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "series_keys_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "series_keys_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "series_keys_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "series_keys",
+                            "estimates"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "estimates_matrix"
+                      ],
+                      "type": "object"
                     }
                   ]
                 },
@@ -52547,7 +53671,6 @@
                         "display_mask",
                         "annotation_values",
                         "annotation_kind",
-                        "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -52604,7 +53727,6 @@
                         "histogram_kde_overlay",
                         "histogram_element",
                         "point_layers",
-                        "bar_point_layers",
                         "estimate_status",
                         "interval_selection",
                         "point_alpha",
@@ -53792,7 +54914,6 @@
                         "display_mask",
                         "annotation_values",
                         "annotation_kind",
-                        "bar_spacing",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -53848,7 +54969,6 @@
                         "histogram_kde_overlay",
                         "histogram_element",
                         "point_layers",
-                        "bar_point_layers",
                         "estimate_status",
                         "interval_selection",
                         "point_alpha",
@@ -55036,6 +56156,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -56389,6 +57512,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -57738,6 +58864,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -59459,6 +60588,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -60638,6 +61770,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -61827,6 +62962,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -62062,6 +63200,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -63327,6 +64468,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -64022,6 +65166,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -65199,6 +66346,9 @@
                         "annotation_values",
                         "annotation_kind",
                         "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
                         "histogram_bins",
                         "histogram_stat",
                         "histogram_bin_space",
@@ -67499,11 +68649,243 @@
           ],
           "type": "object"
         },
+        "bar_align": {
+          "enum": [
+            "center",
+            "start",
+            "end"
+          ]
+        },
         "bar_point_layers": {
           "$ref": "#/$defs/BarPointLayerDeclarations"
         },
         "bar_spacing": {
-          "$ref": "#/$defs/BarSpacing"
+          "anyOf": [
+            {
+              "enum": [
+                "comfort",
+                "compact"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "vector",
+                    "matrix",
+                    "keyed"
+                  ]
+                },
+                "unit": {
+                  "enum": [
+                    "fraction",
+                    "data",
+                    "duration",
+                    "px"
+                  ]
+                },
+                "value": {},
+                "value_cf_time": {
+                  "type": "object"
+                },
+                "value_duration_unit": {
+                  "enum": [
+                    "ns",
+                    "us",
+                    "ms",
+                    "s",
+                    "min",
+                    "h",
+                    "d",
+                    "w"
+                  ]
+                },
+                "value_type": {
+                  "enum": [
+                    "numeric",
+                    "category",
+                    "date",
+                    "instant",
+                    "duration"
+                  ]
+                }
+              },
+              "required": [
+                "unit",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "bar_width": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "scalar",
+                "vector",
+                "matrix",
+                "keyed"
+              ]
+            },
+            "unit": {
+              "enum": [
+                "slot",
+                "data",
+                "duration",
+                "px"
+              ]
+            },
+            "value": {},
+            "value_cf_time": {
+              "type": "object"
+            },
+            "value_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "value_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            }
+          },
+          "required": [
+            "unit",
+            "value"
+          ],
+          "type": "object"
+        },
+        "baseline": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/f64"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "date": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "date"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "fold": {
+                      "$ref": "#/$defs/Option_u32"
+                    },
+                    "offset_seconds": {
+                      "$ref": "#/$defs/Option_i32"
+                    },
+                    "timestamp": {
+                      "$ref": "#/$defs/String"
+                    },
+                    "timezone": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/String"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "offset_seconds": {
+                              "$ref": "#/$defs/i32"
+                            }
+                          },
+                          "required": [
+                            "offset_seconds"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "timestamp"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "duration_ns": {
+                      "pattern": "^-?[0-9]+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "duration_ns"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "vector",
+                    "matrix",
+                    "keyed"
+                  ]
+                },
+                "value": {},
+                "value_cf_time": {
+                  "type": "object"
+                },
+                "value_duration_unit": {
+                  "enum": [
+                    "ns",
+                    "us",
+                    "ms",
+                    "s",
+                    "min",
+                    "h",
+                    "d",
+                    "w"
+                  ]
+                },
+                "value_type": {
+                  "enum": [
+                    "numeric",
+                    "category",
+                    "date",
+                    "instant",
+                    "duration"
+                  ]
+                }
+              },
+              "required": [
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "binding": {
           "$ref": "#/$defs/String"
@@ -73443,6 +74825,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -73593,6 +74977,8 @@
                         "connection",
                         "interaction_connectors",
                         "bar_spacing",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -73723,6 +75109,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -73852,6 +75240,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -73984,6 +75374,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -74114,6 +75506,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "color_label_format",
@@ -74259,6 +75653,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -74407,6 +75803,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -74558,6 +75956,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -74709,6 +76109,8 @@
                         "connection",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -74826,6 +76228,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -74933,6 +76337,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -75048,6 +76454,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -75200,6 +76608,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -75584,7 +76994,6 @@
                         "line_path_style",
                         "connection",
                         "interaction_connectors",
-                        "bar_spacing",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -75602,7 +77011,6 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
-                        "bar_point_layers",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "point_alpha",
@@ -75733,7 +77141,6 @@
                         "line_path_style",
                         "connection",
                         "interaction_connectors",
-                        "bar_spacing",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -75750,7 +77157,6 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
-                        "bar_point_layers",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "point_alpha",
@@ -75882,6 +77288,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -76025,6 +77433,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -76168,6 +77578,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -76312,6 +77724,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -76441,6 +77855,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -76581,6 +77997,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -76690,6 +78108,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "estimate_labels",
@@ -76842,6 +78262,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -76957,6 +78379,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -77114,6 +78538,8 @@
                         "legend_composition",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -77267,6 +78693,13 @@
         "axis_text": {
           "$ref": "#/$defs/AxisTextStyles"
         },
+        "bar_align": {
+          "enum": [
+            "center",
+            "start",
+            "end"
+          ]
+        },
         "bar_point_layers": {
           "items": {
             "additionalProperties": false,
@@ -77284,7 +78717,116 @@
           "type": "array"
         },
         "bar_spacing": {
-          "$ref": "#/$defs/BarSpacing"
+          "anyOf": [
+            {
+              "enum": [
+                "comfort",
+                "compact"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "vector",
+                    "matrix",
+                    "keyed"
+                  ]
+                },
+                "unit": {
+                  "enum": [
+                    "fraction",
+                    "data",
+                    "duration",
+                    "px"
+                  ]
+                },
+                "value": {},
+                "value_cf_time": {
+                  "type": "object"
+                },
+                "value_duration_unit": {
+                  "enum": [
+                    "ns",
+                    "us",
+                    "ms",
+                    "s",
+                    "min",
+                    "h",
+                    "d",
+                    "w"
+                  ]
+                },
+                "value_type": {
+                  "enum": [
+                    "numeric",
+                    "category",
+                    "date",
+                    "instant",
+                    "duration"
+                  ]
+                }
+              },
+              "required": [
+                "unit",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "bar_width": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "scalar",
+                "vector",
+                "matrix",
+                "keyed"
+              ]
+            },
+            "unit": {
+              "enum": [
+                "slot",
+                "data",
+                "duration",
+                "px"
+              ]
+            },
+            "value": {},
+            "value_cf_time": {
+              "type": "object"
+            },
+            "value_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "value_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            }
+          },
+          "required": [
+            "unit",
+            "value"
+          ],
+          "type": "object"
         },
         "caption": {
           "$ref": "#/$defs/ProseStyle"
@@ -78534,6 +80076,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -78684,6 +80228,8 @@
                         "connection",
                         "interaction_connectors",
                         "bar_spacing",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -78814,6 +80360,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -78943,6 +80491,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -79075,6 +80625,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -79205,6 +80757,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "color_label_format",
@@ -79350,6 +80904,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -79498,6 +81054,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -79649,6 +81207,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -79800,6 +81360,8 @@
                         "connection",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -79917,6 +81479,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -80024,6 +81588,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -80139,6 +81705,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -80291,6 +81859,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -80675,7 +82245,6 @@
                         "line_path_style",
                         "connection",
                         "interaction_connectors",
-                        "bar_spacing",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -80693,7 +82262,6 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
-                        "bar_point_layers",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "point_alpha",
@@ -80824,7 +82392,6 @@
                         "line_path_style",
                         "connection",
                         "interaction_connectors",
-                        "bar_spacing",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -80841,7 +82408,6 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
-                        "bar_point_layers",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "point_alpha",
@@ -80973,6 +82539,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -81116,6 +82684,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -81259,6 +82829,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -81403,6 +82975,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -81532,6 +83106,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -81672,6 +83248,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -81781,6 +83359,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "estimate_labels",
@@ -81933,6 +83513,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -82048,6 +83630,8 @@
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
@@ -82205,6 +83789,8 @@
                         "legend_composition",
                         "bar_spacing",
                         "histogram_element",
+                        "bar_width",
+                        "bar_align",
                         "point_outline_visible",
                         "markers_visible",
                         "color_by_sign",
@@ -82358,6 +83944,13 @@
         "axis_text": {
           "$ref": "#/$defs/AxisTextStyles"
         },
+        "bar_align": {
+          "enum": [
+            "center",
+            "start",
+            "end"
+          ]
+        },
         "bar_point_layers": {
           "items": {
             "additionalProperties": false,
@@ -82375,7 +83968,116 @@
           "type": "array"
         },
         "bar_spacing": {
-          "$ref": "#/$defs/BarSpacing"
+          "anyOf": [
+            {
+              "enum": [
+                "comfort",
+                "compact"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "vector",
+                    "matrix",
+                    "keyed"
+                  ]
+                },
+                "unit": {
+                  "enum": [
+                    "fraction",
+                    "data",
+                    "duration",
+                    "px"
+                  ]
+                },
+                "value": {},
+                "value_cf_time": {
+                  "type": "object"
+                },
+                "value_duration_unit": {
+                  "enum": [
+                    "ns",
+                    "us",
+                    "ms",
+                    "s",
+                    "min",
+                    "h",
+                    "d",
+                    "w"
+                  ]
+                },
+                "value_type": {
+                  "enum": [
+                    "numeric",
+                    "category",
+                    "date",
+                    "instant",
+                    "duration"
+                  ]
+                }
+              },
+              "required": [
+                "unit",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "bar_width": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "scalar",
+                "vector",
+                "matrix",
+                "keyed"
+              ]
+            },
+            "unit": {
+              "enum": [
+                "slot",
+                "data",
+                "duration",
+                "px"
+              ]
+            },
+            "value": {},
+            "value_cf_time": {
+              "type": "object"
+            },
+            "value_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "value_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            }
+          },
+          "required": [
+            "unit",
+            "value"
+          ],
+          "type": "object"
         },
         "caption": {
           "$ref": "#/$defs/ProseStyle"

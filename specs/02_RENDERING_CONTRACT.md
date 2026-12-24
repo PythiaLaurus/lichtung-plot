@@ -129,6 +129,47 @@ the baseline, estimate and both endpoints. Recipe `input.estimates_with_interval
 requires `category`, `value`, `lower` and `upper`; `input.estimates` with endpoints
 continues to require containment. Supplied results retain their members and
 actual endpoints without estimating a level, sample count or new interval.
+`BarInput::heights(values)` draws signed increments from the resolved baseline
+to `baseline + height`; relative error offsets anchor at that actual end while
+absolute Bounds do not add the baseline. `BarInput::spans(start, end)` draws
+directed absolute endpoints and accepts no baseline. Both preserve exact temporal
+endpoints on temporal value axes; heights require exact durations and a matching
+explicit temporal baseline. `MarkWidth`, `Baseline`, `BarAlign` and the gap
+branch of `BarSpacing` resolve once into shared category/series slot geometry.
+
+Ordinary Bar and HorizontalBar accept identity or one dodge on the category
+axis (x and y respectively). The default groups bound series side by side.
+Explicit identity co-locates their anchors. Dodge selects the bound Series by
+role or source field and preserves absent slots in the declaration's series
+order; compact dodge closes absent slots at each anchor. An explicit dodge
+span is the full group extent in slots, source units, elapsed time or CSS px.
+Each occupied subslot has equal width in that space. A supplied body width
+and its padding must fit; report the offending key, width, gap and span if
+they do not. An automatic width uses the subslot less the declared padding.
+When both widths and gaps are physical quantities, place the group in source
+space before converting edges on nonlinear axes. Full recipes preserve the
+declaration; style application keeps the receiver's placement.
+
+Without a fixed span, a complete group with explicit widths and gaps uses the
+sum of body widths and the adjoining half-gaps, centered on the original
+category anchor. Comfort/compact spacing and gap-only automatic width retain
+their assigned subslots. Marks, uncertainty arms/caps, attached significance,
+pairwise series brackets, supplemental points, picking and recipe readback consume
+the same prepared centers and starts/ends. Data width, gap and baseline units
+convert in their role (deltas with difference conversions, points with point
+conversions); slot/px widths stay relative or post-projection. Numeric native
+positions require exact binary64 representability; ordinal key axes retain their
+exact original key identities rather than collapsing them through numeric
+conversion. Bar-matrix axes retain original keys and types (including exact
+integers, temporal values and explicit raw keys) across source binding,
+rebinding, recipes, results, legend, positioning, adapters and picking. Each
+matrix axis requires unique original keys by raw-key equality; duplicate keys
+reject with the axis and key named. Long-form height/span records may repeat
+original anchors. Bound width/gap/baseline payloads are exposed under their
+roles; scalar/getter-only configuration remains declaration readback. Recipe
+modes `heights`, `spans`, `heights_matrix` and `estimates_matrix` and the
+`bar_width`, `baseline`, `bar_align`, `bar_spacing` fields preserve
+declarations.
 
 Built-in summaries reduce each sample cell in observation space:
 `Summary::{Mean,Median,Quantile(q),Sum}`, default Mean, with type-7 quantiles

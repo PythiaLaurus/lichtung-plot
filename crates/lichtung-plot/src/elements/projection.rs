@@ -13,7 +13,6 @@ use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
 use crate::layout::panel::{BorrowedAxisMapping, FrozenAxis};
 use crate::layout::{FrozenProjectionAxis, Layout, Projection};
 use crate::orchestrator::registration::{FamilyRef, PlotRegistration};
-use crate::plots::bar_data::BarMode;
 use crate::text::position::DataValue;
 use crate::{Error, Result};
 
@@ -348,9 +347,7 @@ pub(crate) enum CategorySeriesProjection {
     Unsupported,
     Bars {
         series_index: HashMap<RawKey, usize>,
-        series_count: usize,
-        mode: BarMode,
-        group_span: f64,
+        centers: crate::plots::bar_data::geometry::BarCenters,
     },
     Distribution {
         centers: HashMap<usize, HashMap<RawKey, f64>>,
@@ -577,7 +574,7 @@ impl PanelProjectionMetadata {
                 index.entry(key.clone()).or_insert(slot);
                 positions.push((key, position));
             }
-            let series = capture_series(registered, side, count)?;
+            let series = capture_series(registered, side, count, layout)?;
             metadata.categories[side] = Some(CategoryProjectionMetadata {
                 positions,
                 index,
@@ -741,21 +738,15 @@ impl CategoryProjectionMetadata {
             )),
             CategorySeriesProjection::Bars {
                 series_index,
-                series_count,
-                mode,
-                group_span,
+                centers,
             } => {
                 let Some(&series_index) = series_index.get(series_key) else {
                     return Err(Error::Data(
                         "projected category-series coordinate references an absent series".into(),
                     ));
                 };
-                Ok(crate::plots::bar_data::category_center(
-                    category_index,
-                    Some(series_index),
-                    *series_count,
-                    *mode,
-                    *group_span,
+                centers.get(&(category_index, Some(series_index))).copied().ok_or_else(|| Error::Data(
+                    "projected category-series coordinate has no occupied bar".into(),
                 ))
             }
             CategorySeriesProjection::Distribution { centers } => centers
@@ -776,9 +767,10 @@ fn capture_series(
     registered: &PlotRegistration<'_>,
     side: usize,
     category_count: usize,
+    layout: &crate::layout::Layout,
 ) -> Result<CategorySeriesProjection> {
     match registered.family.as_ref() {
-        FamilyRef::Bars { mode, marks, .. } => {
+        FamilyRef::Bars { marks, .. } => {
             let keys = crate::significance::series_keys(registered.source, &marks.series)?;
             let series_count = marks.series.len();
             if keys.len() != series_count {
@@ -800,17 +792,15 @@ fn capture_series(
                     ));
                 }
             }
-            let group_span = registered
-                .appearance
-                .marks
-                .get_extents()
-                .get_categories()
-                .group_span(side == 1);
+            let centers = crate::plots::bar_data::geometry::positioned_centers(
+                registered,
+                marks,
+                &layout.projection,
+                side == 1,
+            )?;
             Ok(CategorySeriesProjection::Bars {
                 series_index,
-                series_count,
-                mode,
-                group_span,
+                centers,
             })
         }
         FamilyRef::Distribution { marks, .. } => {

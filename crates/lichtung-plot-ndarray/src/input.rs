@@ -7,7 +7,8 @@ use ndarray::{ArrayView, ArrayView1, ArrayView2, Dimension, Ix1, Ix2};
 use crate::error::{binding, length, unsupported, BindingResult};
 use crate::{
     binding::{ArrayElement, ArraySource},
-    data::{AxisValues, BindingSelector, SourceRows},
+    data::{AxisValues, BindingSelector, DataSourceRef, QuantityValues, SourceRows},
+    plots::{BarSpacing, Baseline, GapUnit, MarkWidth, WidthUnit},
     BooleanValues, CategoryValues, NumericValues,
 };
 
@@ -454,6 +455,18 @@ pub trait AxisInput: sealed::Sealed {
             .repeat_rows(copies)
             .map_err(|error| binding(role, error.to_string()))
     }
+    /// Bind one bar-matrix axis while preserving exact original keys.
+    fn bind_matrix_axis(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        _keys_only: bool,
+    ) -> BindingResult<AxisValues>
+    where
+        Self: Sized,
+    {
+        self.bind_axis(source, role)
+    }
 }
 impl AxisInput for usize {
     fn bind_axis(
@@ -507,6 +520,42 @@ fn axis<T: ArrayElement>(
         Err(unsupported::<T>(role))
     }
 }
+fn matrix_keys<T: ArrayElement>(
+    values: ArrayView1<'_, T>,
+    present: Option<ArrayView1<'_, bool>>,
+    role: &'static str,
+) -> BindingResult<AxisValues> {
+    let keys = (0..values.len())
+        .map(|index| {
+            if present.as_ref().is_some_and(|present| !present[index]) {
+                return Ok(None);
+            }
+            let value = values[index]
+                .recipe_key()
+                .ok_or_else(|| binding(role, "unsupported matrix key element"))?;
+            Ok(Some(value))
+        })
+        .collect::<BindingResult<Vec<_>>>()?;
+    crate::data::RawKeyValues::nullable(role, keys)
+        .map(AxisValues::Keys)
+        .map_err(|error| binding(role, error.to_string()))
+}
+
+fn matrix_axis<T: ArrayElement>(
+    values: ArrayView1<'_, T>,
+    present: Option<ArrayView1<'_, bool>>,
+    role: &'static str,
+    keys_only: bool,
+) -> BindingResult<AxisValues> {
+    if T::CATEGORY {
+        return axis(values, present, role);
+    }
+    if T::ID || T::BOOLEAN || keys_only {
+        return matrix_keys(values, present, role);
+    }
+    axis(values, present, role)
+}
+
 impl<T: ArrayElement> AxisInput for ArrayView1<'_, T> {
     fn bind_axis(
         self,
@@ -514,6 +563,14 @@ impl<T: ArrayElement> AxisInput for ArrayView1<'_, T> {
         role: &'static str,
     ) -> BindingResult<AxisValues> {
         axis(self, None, role)
+    }
+    fn bind_matrix_axis(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        matrix_axis(self, None, role, keys_only)
     }
 }
 impl<T: ArrayElement> AxisInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
@@ -523,6 +580,14 @@ impl<T: ArrayElement> AxisInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
         role: &'static str,
     ) -> BindingResult<AxisValues> {
         axis(self.0, Some(self.1), role)
+    }
+    fn bind_matrix_axis(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        matrix_axis(self.0, Some(self.1), role, keys_only)
     }
 }
 impl AxisInput for AxisValues {
@@ -562,6 +627,32 @@ impl AxisInput for CategoryValues {
         _: usize,
     ) -> BindingResult<AxisValues> {
         Ok(AxisValues::Category(self))
+    }
+}
+impl AxisInput for crate::data::RawKeyValues {
+    fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Keys(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Keys(self))
+    }
+    fn bind_matrix_axis(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: bool,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Keys(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::RawKeyValues {
+    fn native_slots(&self) -> bool {
+        true
     }
 }
 impl sealed::Sealed for lichtung_plot::data::DateValues {
@@ -1057,5 +1148,222 @@ fn annotation_grid<T: ArrayElement>(
         )?))
     } else {
         Err(unsupported::<T>(ROLE))
+    }
+}
+
+fn check_control_length(
+    quantity: &QuantityValues,
+    expected: Option<usize>,
+    role: &'static str,
+) -> BindingResult<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    match quantity {
+        QuantityValues::Vector(values) => length(role, values.name(), expected, values.len()),
+        QuantityValues::Matrix(values) => length(role, role, expected, values.len()),
+        _ => Ok(()),
+    }
+}
+
+/// A width declaration or a logical width binding with its explicit unit.
+pub trait BarWidthInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_bar_width(
+        self,
+        source: Option<&dyn ArraySource>,
+        reference: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<MarkWidth>;
+}
+impl sealed::Sealed for MarkWidth {}
+impl BarWidthInput for MarkWidth {
+    fn bind_bar_width(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<MarkWidth> {
+        check_control_length(self.get_value(), expected, role)?;
+        Ok(self)
+    }
+}
+impl<B: AxisInput> sealed::Sealed for (WidthUnit, B) {}
+impl<B: AxisInput> BarWidthInput for (WidthUnit, B) {
+    fn bind_bar_width(
+        self,
+        source: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<MarkWidth> {
+        let (unit, input) = self;
+        let axis = input.bind_axis(source, role)?;
+        let quantity = QuantityValues::Vector(axis);
+        check_control_length(&quantity, expected, role)?;
+        let width = match unit {
+            WidthUnit::Slot => MarkWidth::slot(quantity),
+            WidthUnit::Data => MarkWidth::data(quantity),
+            WidthUnit::Duration => MarkWidth::duration(quantity),
+            WidthUnit::Px => MarkWidth::px(quantity),
+        };
+        width.map_err(|error| crate::error::binding(role, error.to_string()))
+    }
+}
+
+/// A constant baseline or a logical baseline binding.
+pub trait BaselineInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_baseline(
+        self,
+        source: Option<&dyn ArraySource>,
+        reference: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<Baseline>;
+}
+impl sealed::Sealed for Baseline {}
+impl BaselineInput for Baseline {
+    fn bind_baseline(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<Baseline> {
+        if let Some(values) = self.get_values() {
+            check_control_length(values, expected, role)?;
+        }
+        Ok(self)
+    }
+}
+impl BaselineInput for f64 {
+    fn bind_baseline(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        _: Option<usize>,
+        _: &'static str,
+    ) -> BindingResult<Baseline> {
+        Ok(Baseline::constant(self))
+    }
+}
+fn axis_baseline(
+    axis: AxisValues,
+    expected: Option<usize>,
+    role: &'static str,
+) -> BindingResult<Baseline> {
+    let quantity = QuantityValues::Vector(axis);
+    check_control_length(&quantity, expected, role)?;
+    match quantity {
+        QuantityValues::Vector(axis) => Ok(Baseline::values(axis)),
+        _ => unreachable!("constructed vector quantity"),
+    }
+}
+macro_rules! direct_baseline {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl BaselineInput for $ty {
+            fn bind_baseline(
+                self,
+                _: Option<&dyn ArraySource>,
+                _: Option<&DataSourceRef>,
+                expected: Option<usize>,
+                role: &'static str,
+            ) -> BindingResult<Baseline> {
+                axis_baseline(self.bind_axis(None, role)?, expected, role)
+            }
+        }
+    )+};
+}
+direct_baseline!(
+    AxisValues,
+    NumericValues,
+    CategoryValues,
+    crate::data::DateValues,
+    crate::data::TimeValues,
+    crate::data::DurationValues,
+);
+impl<T: ArrayElement> BaselineInput for ArrayView1<'_, T> {
+    fn bind_baseline(
+        self,
+        source: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<Baseline> {
+        axis_baseline(self.bind_axis(source, role)?, expected, role)
+    }
+}
+impl<T: ArrayElement> BaselineInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
+    fn bind_baseline(
+        self,
+        source: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<Baseline> {
+        axis_baseline(self.bind_axis(source, role)?, expected, role)
+    }
+}
+impl BaselineInput for usize {
+    fn bind_baseline(
+        self,
+        source: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<Baseline> {
+        axis_baseline(self.bind_axis(source, role)?, expected, role)
+    }
+}
+
+/// A spacing rule or a logical gap binding with its explicit unit.
+pub trait GapInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_gap(
+        self,
+        source: Option<&dyn ArraySource>,
+        reference: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<BarSpacing>;
+}
+impl sealed::Sealed for BarSpacing {}
+impl GapInput for BarSpacing {
+    fn bind_gap(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<BarSpacing> {
+        if let Some((_, value)) = self.get_gap() {
+            check_control_length(value, expected, role)?;
+        }
+        Ok(self)
+    }
+}
+impl<B: AxisInput> sealed::Sealed for (GapUnit, B) {}
+impl<B: AxisInput> GapInput for (GapUnit, B) {
+    fn bind_gap(
+        self,
+        source: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+        expected: Option<usize>,
+        role: &'static str,
+    ) -> BindingResult<BarSpacing> {
+        let (unit, input) = self;
+        let axis = input.bind_axis(source, role)?;
+        let quantity = QuantityValues::Vector(axis);
+        check_control_length(&quantity, expected, role)?;
+        let spacing = match unit {
+            GapUnit::Fraction => BarSpacing::gap_fraction(quantity),
+            GapUnit::Data => BarSpacing::gap_data(quantity),
+            GapUnit::Duration => BarSpacing::gap_duration(quantity),
+            GapUnit::Px => BarSpacing::gap_px(quantity),
+        };
+        spacing.map_err(|error| crate::error::binding(role, error.to_string()))
     }
 }

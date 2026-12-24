@@ -2,6 +2,7 @@
 //! Reading and extracting declarations never prepares a rendered scene.
 
 mod address;
+pub(crate) mod bar_controls;
 mod bindings;
 pub(crate) mod boxes;
 pub(crate) mod capture;

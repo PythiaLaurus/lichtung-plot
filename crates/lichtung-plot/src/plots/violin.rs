@@ -674,7 +674,7 @@ pub(crate) fn measure_marks(
             x_levels,
             group_levels,
             &grouped_maxima,
-            0.72,
+            crate::significance::GroupAnchors::Uniform(0.72),
             base_display_range,
             &layout.projection,
             false,

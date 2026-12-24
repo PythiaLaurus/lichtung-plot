@@ -64,7 +64,35 @@ choice!(crate::units::Equivalency {
     FrequencyAngularFrequency=>"frequency_angular_frequency", MassEnergy=>"mass_energy"
 });
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
-choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
+impl Encode for BarSpacing {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Comfort => Value::from("comfort"),
+            Self::Compact => Value::from("compact"),
+            Self::Gap { unit, value } => {
+                let mut fields = InlineTable::new();
+                fields.insert("unit", Value::from(unit.name()));
+                if let Some(value) = value.get_scalar() {
+                    fields.insert(
+                        "value",
+                        crate::builder::recipe::encode_axis_value(value)
+                            .unwrap_or_else(|_| Value::from("0")),
+                    );
+                    fields.insert("kind", Value::from("scalar"));
+                }
+                fields.into()
+            }
+        }
+    }
+}
+impl Codec for BarSpacing {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        crate::recipe::bar_controls::spacing_schema(ctx)
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        crate::recipe::bar_controls::decode_static_spacing(item)
+    }
+}
 choice!(DensityBoundary {Truncate=>"truncate",Reflect=>"reflect"});
 choice!(SupportNorm {WholeDensity=>"whole_density",WithinSupport=>"within_support"});
 impl TryEncode for Kernel {
@@ -614,7 +642,26 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("annotation_kind", false, |_| {
         grammar::choices(&["numeric", "text"])
     }),
-    grammar::optional::<BarSpacing>("bar_spacing"),
+    grammar::custom(
+        "bar_spacing",
+        false,
+        crate::recipe::bar_controls::spacing_schema,
+    ),
+    grammar::custom(
+        "bar_width",
+        false,
+        crate::recipe::bar_controls::width_schema,
+    ),
+    grammar::custom(
+        "baseline",
+        false,
+        crate::recipe::bar_controls::baseline_schema,
+    ),
+    grammar::custom(
+        "bar_align",
+        false,
+        crate::recipe::bar_controls::align_schema,
+    ),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
     grammar::optional::<crate::stats::BinSpace>("histogram_bin_space"),
@@ -955,7 +1002,12 @@ impl Blueprint {
             "legend_composition",
             Some(LegendComposition::default()),
         )?;
-        let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
+        let bar_controls = crate::recipe::bar_controls::read(
+            fields,
+            path,
+            binding.as_deref().or(fallback),
+            requirements,
+        )?;
         let histogram_bins = field(fields, "histogram_bins", Some(HistogramBins::default()))?;
         let histogram_space = field(
             fields,
@@ -1237,6 +1289,7 @@ impl Blueprint {
                 for (key, units) in matrix_units {
                     description.edit_matrix_units(key, |u| *u = units)?;
                 }
+                bar_controls.install(description, resolver)?;
                 let payload = description.payload_mut();
                 payload.position = position;
                 payload.caption = caption;
@@ -1281,7 +1334,6 @@ impl Blueprint {
                     )
                 };
                 payload.annotation_values = payload.input.bind_annotations(cell_labels)?;
-                payload.bar_spacing = bar_spacing;
                 payload.histogram_bins = histogram_bins;
                 payload.histogram_stat = histogram_stat;
                 payload.histogram_kde_overlay = histogram_kde_overlay;
@@ -2387,12 +2439,7 @@ impl PlotDescription {
         if let Some(value) = self.interaction_connectors {
             fields.insert("interaction_connectors", value.encode());
         }
-        authored(
-            &mut fields,
-            "bar_spacing",
-            &payload.bar_spacing,
-            &BarSpacing::default(),
-        );
+        crate::recipe::bar_controls::capture(self, &mut fields, context, path)?;
         if payload.histogram_bins != HistogramBins::default() {
             fields.insert(
                 "histogram_bins",

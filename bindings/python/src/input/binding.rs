@@ -730,7 +730,7 @@ impl Direct {
         }
     }
 
-    fn numeric(&self) -> PyResult<Array2<Option<f64>>> {
+    pub(super) fn numeric(&self) -> PyResult<Array2<Option<f64>>> {
         match &self.data {
             Data::Nd(values) => values.numeric(),
             Data::NdColumns(columns) => {

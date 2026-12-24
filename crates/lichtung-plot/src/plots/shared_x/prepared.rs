@@ -612,6 +612,7 @@ struct ReferenceAxisConfig<'a, 'src> {
     labels: Option<&'a crate::formatting::Labels>,
     scientific_overlays:
         &'a [crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>],
+    appearance: Option<&'a crate::theme::ResolvedTheme>,
     facet_cell: Option<&'a crate::layout::FacetCell>,
     temporal_axes: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
 }
@@ -654,6 +655,7 @@ pub(crate) fn prepare_panel_axes(
         members: panel.canvas_axes.each_ref().map(Option::as_ref),
         labels: Some(&panel.policy.labels),
         scientific_overlays: &panel.scientific_overlays,
+        appearance: Some(&panel.appearance),
         facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
         temporal_axes: [
             panel.scope.temporal_axes[0].as_ref(),
@@ -1370,6 +1372,7 @@ pub(crate) fn prepare_registered(
                     members: panel.canvas_axes.each_ref().map(Option::as_ref),
                     estimate_fallback,
                     scientific_overlays: &panel.scientific_overlays,
+                    appearance: Some(&panel.appearance),
                     facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
                     temporal_axes: [
                         panel.scope.temporal_axes[0].as_ref(),
@@ -1744,11 +1747,20 @@ fn prepare(
             );
             let slots = (0.0, levels.len() as f64);
             categories[usize::from(horizontal)] = Some(levels);
-            let values = crate::layout::anchored_auto_range(
-                range,
-                windows[usize::from(!horizontal)],
-                0.0,
-            )?;
+            let value_side = usize::from(!horizontal);
+            let temporal = prepared_axes
+                .as_ref()
+                .and_then(|axes| axes.sources()[value_side].temporal.as_ref())
+                .or(temporal_axes[value_side]);
+            let values = if let Some(frame) = temporal {
+                if let Some(window) = windows[value_side] {
+                    window
+                } else {
+                    frame.display_extent()?
+                }
+            } else {
+                crate::layout::anchored_auto_range(range, windows[value_side], 0.0)?
+            };
             if horizontal {
                 [values, slots]
             } else {
@@ -1906,6 +1918,13 @@ fn prepare(
             source.temporal.as_ref(),
             &specs[side].scale,
         )?;
+        let bars = match reference {
+            Some(PreparedFamily::Bars { marks, .. }) => reference_config
+                .as_ref()
+                .and_then(|config| config.appearance)
+                .map(|appearance| (marks, appearance)),
+            _ => None,
+        };
         ranges[side] = if let Some(window) = windows[side] {
             window
         } else if specs[side].temporal_window.is_some() {
@@ -1915,7 +1934,7 @@ fn prepare(
                 .expect("typed temporal window")
                 .display_extent()?
         } else {
-            positions.extent(chart, source.temporal.as_ref())?
+            positions.extent(chart, source.temporal.as_ref(), bars)?
         };
         source.positions = Some(Box::new(positions));
     }

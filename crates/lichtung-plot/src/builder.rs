@@ -785,6 +785,44 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a grouped bar plot from `[category, series]` heights.
+    ///
+    /// Each cell draws from the resolved baseline to `baseline + height`.
+    /// Both ordered axes retain their original keys; the matrix orientation
+    /// is never transposed implicitly.
+    #[must_use]
+    pub fn bar_heights_matrix(
+        categories: impl Into<AxisValues>,
+        series_keys: impl Into<AxisValues>,
+        heights: crate::data::NdArray<f64, 2>,
+    ) -> Plot<crate::kind::Bar> {
+        let (categories, _series, input) =
+            crate::input::bar_matrix_inputs(categories.into(), series_keys.into(), heights, true);
+        Self::new(PlotInput::Bar {
+            category: crate::input::Positions::new(categories),
+            input,
+        })
+    }
+
+    /// Construct a grouped bar plot from `[category, series]` absolute estimates.
+    #[must_use]
+    pub fn bar_estimates_matrix(
+        categories: impl Into<AxisValues>,
+        series_keys: impl Into<AxisValues>,
+        estimates: crate::data::NdArray<f64, 2>,
+    ) -> Plot<crate::kind::Bar> {
+        let (categories, _series, input) = crate::input::bar_matrix_inputs(
+            categories.into(),
+            series_keys.into(),
+            estimates,
+            false,
+        );
+        Self::new(PlotInput::Bar {
+            category: crate::input::Positions::new(categories),
+            input,
+        })
+    }
+
     /// Construct a horizontal bar plot.
     #[must_use]
     pub fn horizontal_bar(

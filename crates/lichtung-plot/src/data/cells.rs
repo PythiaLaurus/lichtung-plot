@@ -1,6 +1,8 @@
 //! Independent cell inputs retain their own key domain and a separate
 //! projection onto the original observations of the consuming plot.
-use super::{AxisValues, DataComponentInfo, DataPayload, GroupKeys, RawKeyValues, TextValues};
+use super::{
+    AxisValues, DataComponentInfo, DataPayload, DurationValues, GroupKeys, RawKeyValues, TextValues,
+};
 use crate::{AnnotationValues, BooleanValues, CategoryValues, Error, NumericValues, Result};
 use std::{collections::HashMap, sync::Arc};
 
@@ -16,6 +18,8 @@ pub enum CellValueData {
     Boolean(BooleanValues),
     /// Original coordinates.
     Axis(AxisValues),
+    /// Exact elapsed durations.
+    Duration(DurationValues),
 }
 
 macro_rules! cell_column {
@@ -25,7 +29,22 @@ macro_rules! cell_column {
         }
     )+};
 }
-cell_column!(NumericValues => Numeric, TextValues => Text, BooleanValues => Boolean, AxisValues => Axis);
+cell_column!(NumericValues => Numeric, TextValues => Text, BooleanValues => Boolean, AxisValues => Axis, DurationValues => Duration);
+
+impl PartialEq for CellValueData {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Numeric(a), Self::Numeric(b)) => a == b,
+            (Self::Text(a), Self::Text(b)) => {
+                a.name() == b.name() && a.len() == b.len() && a.get_source() == b.get_source()
+            }
+            (Self::Boolean(a), Self::Boolean(b)) => a == b,
+            (Self::Axis(a), Self::Axis(b)) => a == b,
+            (Self::Duration(a), Self::Duration(b)) => a == b,
+            _ => false,
+        }
+    }
+}
 
 impl CellValueData {
     pub(crate) fn payload(&self) -> DataPayload {
@@ -34,6 +53,7 @@ impl CellValueData {
             Self::Text(v) => DataPayload::TextValues(v.clone()),
             Self::Boolean(v) => DataPayload::Boolean(v.clone()),
             Self::Axis(v) => DataPayload::Axis(v.clone()),
+            Self::Duration(v) => DataPayload::Duration(v.clone()),
         }
     }
 
@@ -43,13 +63,21 @@ impl CellValueData {
             Self::Text(v) => v.name(),
             Self::Boolean(v) => v.name(),
             Self::Axis(v) => v.name(),
+            Self::Duration(v) => v.name(),
         }
     }
 }
 
-/// An immutable auxiliary table. Key order for a heatmap is row, then column.
+/// An immutable auxiliary table. Key order follows its authored dimensions.
 #[derive(Debug, Clone)]
 pub struct CellValues(Arc<Keyed>);
+
+impl PartialEq for CellValues {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || self.0.keys == other.0.keys && self.0.values == other.0.values
+    }
+}
 
 #[derive(Debug)]
 struct Keyed {
@@ -69,6 +97,7 @@ impl CellValues {
             CellValueData::Text(v) => v.len(),
             CellValueData::Boolean(v) => v.len(),
             CellValueData::Axis(v) => v.len(),
+            CellValueData::Duration(v) => v.len(),
         };
         if length != keys.len() {
             return Err(Error::Data(
@@ -112,6 +141,11 @@ impl CellValues {
 
     pub(crate) fn members(&self) -> &RawKeyValues {
         &self.0.members
+    }
+
+    /// Actual independent value table branch.
+    pub fn get_keyed(&self) -> Option<(&GroupKeys, &CellValueData)> {
+        Some((&self.0.keys, &self.0.values))
     }
     pub(crate) fn components(&self) -> &[DataComponentInfo] {
         &self.0.components

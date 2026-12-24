@@ -134,7 +134,7 @@ from lengths or a similar upstream plotting signature.
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |
 | Dumbbell | category, left, right, endpoints | Native DumbbellEndpoints policy. |
 | Heatmap | grid / selected columns | Rectangle; records(x, y, fill) explicitly binds categorical cell records. |
-| Bar | category, samples | Native raw-sample summary statistic/default error-bar policy; explicit modes below. |
+| Bar | category, samples | Native raw-sample summary statistic/default error-bar policy; explicit modes below, including `heights`, `spans`, matrix and extent controls. |
 | HorizontalBar | category, samples | Same sample/estimate distinctions, sample statistics and native sign/reference capabilities. |
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
 | StackedHorizontalBar | category, value, series | Same stack semantics and exact native family. |
@@ -146,6 +146,30 @@ from lengths or a similar upstream plotting signature.
 | Matrix | variables / selected x and y columns | Ordered square columns or rectangular `pairs_from_data(source, x_columns, y_columns)`; explicit numeric discovery for the square; `corner(bool)`; no generic facets. |
 | Beeswarm | category, value, color | Constructor-owned numeric color. |
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
+
+Both Rust adapters generate `heights`, `spans` and matching `_with_error_bars`/
+`_with_offsets` constructors (with `_from_data`), plus `heights_matrix`/
+`estimates_matrix` on `Bar` (`*_from_data` on Polars). Adapters forward
+`.bar_width(BarWidthInput)`, `.baseline(BaselineInput)`, `.bar_align(BarAlign)`,
+`.spacing_gap(GapInput)` and the `clear_*`/`get_*` readers on ordinary and
+stacked bar families. Binding forms take native `MarkWidth`/`Baseline`/
+`BarSpacing` values or an explicit `(WidthUnit, binding)`/`(GapUnit, binding)`
+pair resolved against the retained source; logical indices remain indices and do
+not masquerade as scalar widths. Matrix constructors retain `[category, series]`
+orientation and bind ordered series keys/columns. Both matrix axes preserve
+exact original keys and types (including exact integers, temporal values and
+explicit raw keys) through source capture, rebinding, recipes, results, legend,
+positioning and picking; series keys remain grouping keys rather than being
+unconditionally numericized. Each matrix axis rejects duplicate keys by exact
+raw-key equality with the axis and key in the diagnostic. Python `spacing`
+accepts comfort/compact, a native `BarSpacing`, or exactly one of `gap` (ratio),
+`data`, `duration` or `px`; it has no overlapping fraction/unit aliases.
+
+Ordinary Bar and HorizontalBar forward `position` and `get_position` through
+both adapters. Their dodge dimension is the actual Series role or its bound
+field name. A numeric dodge span is a source difference, a slot span is a
+relative width, and an elapsed span preserves the original temporal precision.
+Positioning does not change the original series key or observation membership.
 
 Bar/HorizontalBar `with_error_bar(category, samples, policy)` takes native
 `impl Into<ErrorBar>`. Native samples and both vertical/horizontal `Plot`

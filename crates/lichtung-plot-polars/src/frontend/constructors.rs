@@ -190,10 +190,138 @@ macro_rules! bar_modes {
             (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric,
                 lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
             Plot::$native(category, BarInput::estimates_with_intervals(estimate, lower, upper)));
+        records!($kind, heights, heights_from_data, heights_input,
+            (category: AxisInput => bind_axis, height: AxisInput => bind_axis), (),
+            Plot::$native(category, BarInput::heights(height)));
+        records!($kind, heights_with_error_bars, heights_with_error_bars_from_data, heights_error_input,
+            (category: AxisInput => bind_axis, height: AxisInput => bind_axis,
+                lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::heights_with_error_bars(height, Bounds::new(lower, upper))));
+        records!($kind, heights_with_offsets, heights_with_offsets_from_data, heights_offsets_input,
+            (category: AxisInput => bind_axis, height: AxisInput => bind_axis,
+                minus: NumericInput => bind_numeric, plus: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::heights_with_offsets(height, minus, plus)));
+        records!($kind, spans, spans_from_data, spans_input,
+            (category: AxisInput => bind_axis, start: AxisInput => bind_axis, end: AxisInput => bind_axis), (),
+            Plot::$native(category, BarInput::spans(start, end)));
+        records!($kind, spans_with_error_bars, spans_with_error_bars_from_data, spans_error_input,
+            (category: AxisInput => bind_axis, start: AxisInput => bind_axis, end: AxisInput => bind_axis,
+                lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::spans_with_error_bars(start, end, Bounds::new(lower, upper))));
+        records!($kind, spans_with_offsets, spans_with_offsets_from_data, spans_offsets_input,
+            (category: AxisInput => bind_axis, start: AxisInput => bind_axis, end: AxisInput => bind_axis,
+                minus: NumericInput => bind_numeric, plus: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::spans_with_offsets(start, end, minus, plus)));
     };
 }
 bar_modes!(Bar, bar);
 bar_modes!(HorizontalBar, horizontal_bar);
+
+impl<'source> PlotAdapter<'source, kind::Bar> {
+    fn matrix_input(
+        source: Option<&'source DataFrame>,
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+        heights: bool,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_matrix_axis(source, "category", false)
+        })?;
+        category
+            .validate_unique_keys("categories (category)")
+            .map_err(|error| binding("categories", error.to_string()))?;
+        let columns = series.bind_columns(source)?;
+        length(
+            "category",
+            category.name(),
+            columns.first().map_or(0, Column::len),
+            category.len(),
+        )?;
+        let rows = category.len();
+        let width = columns.len();
+        let mut flat = Vec::with_capacity(rows.saturating_mul(width));
+        for row in 0..rows {
+            for column in &columns {
+                let values = crate::numeric::values(column)?;
+                let value = values.get(row).copied().flatten().ok_or_else(|| {
+                    binding(
+                        "heights_matrix",
+                        format!(
+                            "column {:?} has a missing value at row {row}",
+                            column.name()
+                        ),
+                    )
+                })?;
+                if !value.is_finite() {
+                    return Err(binding(
+                        "heights_matrix",
+                        format!(
+                            "column {:?} has a non-finite value at row {row}",
+                            column.name()
+                        ),
+                    ));
+                }
+                flat.push(value);
+            }
+        }
+        let series_keys = CategoryValues::new(
+            "series_keys",
+            columns
+                .iter()
+                .map(|column| column.name().as_str().to_owned()),
+        )?;
+        AxisValues::Category(series_keys.clone())
+            .validate_unique_keys("series_keys (series)")
+            .map_err(|error| binding("series_keys", error.to_string()))?;
+        let matrix = lichtung_plot::data::NdArray::new([rows, width], flat)?;
+        let plot = if heights {
+            Plot::bar_heights_matrix(category, series_keys, matrix)
+        } else {
+            Plot::bar_estimates_matrix(category, series_keys, matrix)
+        };
+        Ok(Self::bound(
+            plot,
+            source,
+            Some(rows.saturating_mul(width)),
+            capture.reference(),
+        ))
+    }
+
+    /// Bind direct matrix heights from ordered columns.
+    pub fn heights_matrix(
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(None, category, series, true)
+    }
+
+    /// Bind matrix heights from a category field and ordered value columns.
+    pub fn heights_matrix_from_data(
+        source: &'source DataFrame,
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(Some(source), category, series, true)
+    }
+
+    /// Bind direct matrix estimates from ordered columns.
+    pub fn estimates_matrix(
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(None, category, series, false)
+    }
+
+    /// Bind matrix estimates from a category field and ordered value columns.
+    pub fn estimates_matrix_from_data(
+        source: &'source DataFrame,
+        category: impl AxisInput,
+        series: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::matrix_input(Some(source), category, series, false)
+    }
+}
 
 impl PlotAdapter<'_, kind::Line> {
     /// Bind independently supplied lower/upper bounds, not a new interval estimator.

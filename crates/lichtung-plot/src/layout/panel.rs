@@ -48,8 +48,8 @@ pub(crate) use sources::{
 };
 
 pub(crate) use axis_frame_grid::{
-    build_plot_grid_lines, validate_borrowed_axis_source, validate_local_grid_lines, AxisOmissions,
-    AxisPanelPlan, AxisSystemPlan, GridPlan,
+    build_plot_grid_lines, parallel_tick_requirement, validate_borrowed_axis_source,
+    validate_local_grid_lines, AxisOmissions, AxisPanelPlan, AxisSystemPlan, GridPlan,
 };
 pub(crate) use cells::category_label_span;
 pub(crate) use cells::{TickConstraint, LABEL_CLEARANCE};

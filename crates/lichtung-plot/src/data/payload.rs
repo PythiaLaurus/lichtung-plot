@@ -7,7 +7,7 @@ use super::{
     RawKeyValues, TimeValues, VariableValues,
 };
 use crate::{
-    plots::{HistogramGeometry, HistogramKde, RaincloudGeometry},
+    plots::{BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry},
     scales::AlphaEncoding,
     BooleanValues, CategoryValues, NumericValues,
 };
@@ -70,4 +70,7 @@ payloads!(
     Variables(VariableValues) => "variables",
     KeyColumns(KeyColumns) => "key_columns",
     AlphaEncoding(AlphaEncoding) => "alpha_encoding",
+    MarkWidth(MarkWidth) => "mark_width",
+    Baseline(Baseline) => "baseline",
+    BarSpacing(BarSpacing) => "bar_spacing",
 );

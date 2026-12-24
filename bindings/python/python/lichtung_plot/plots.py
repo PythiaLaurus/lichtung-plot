@@ -3,8 +3,11 @@
 from enum import Enum as _Enum
 
 from ._native import (
+    BarSpacing,
+    Baseline,
     Cell,
     CellStyle,
+    MarkWidth,
     TableField,
     HeatmapNullRowAnnotation,
     WaterfallLabels,
@@ -57,6 +60,24 @@ from ._owners import (
     Waterfall,
 )
 
+class WidthUnit(_Enum):
+    """Unit of one declared full bar/body entity width."""
+
+    SLOT = "slot"
+    DATA = "data"
+    DURATION = "duration"
+    PX = "px"
+
+
+class GapUnit(_Enum):
+    """Unit of one declared net intra-group gap."""
+
+    FRACTION = "fraction"
+    DATA = "data"
+    DURATION = "duration"
+    PX = "px"
+
+
 class CellSide(_Enum):
     """Physical edge of a table cell."""
 
@@ -98,6 +119,11 @@ class PlotKind(_Enum):
 
 
 __all__ = [
+    "BarSpacing",
+    "Baseline",
+    "GapUnit",
+    "MarkWidth",
+    "WidthUnit",
     "Cell",
     "CellSide",
     "CellStyle",

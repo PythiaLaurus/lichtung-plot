@@ -1004,6 +1004,98 @@ impl<'a> RoleInventory<'a> {
         self.numeric(Role::Upper, bounds.upper());
     }
 
+    fn array(&mut self, role: Role, values: crate::data::ArrayValues) {
+        let shape = values.shape();
+        let length = values.len();
+        let payload = crate::data::DataPayload::Array(values);
+        let component = crate::data::DataComponentInfo::captured("values", &payload)
+            .expect("native array component");
+        let domain = self.domain(DomainSlot::Observations, length, vec![component]);
+        self.push(role, payload, Some(shape), None, vec![domain]);
+    }
+
+    fn quantity_control(
+        &mut self,
+        role: Role,
+        payload: DataPayload,
+        quantity: &data::QuantityValues,
+        path: Vec<ComponentPathPart>,
+    ) {
+        match quantity {
+            data::QuantityValues::Scalar(_) => {}
+            data::QuantityValues::Vector(values) => {
+                let component = DataComponentInfo::position(path, values);
+                let shape = Some(vec![values.len()]);
+                let name = values.name().to_owned();
+                let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
+                self.push(role, payload, shape, Some(&name), vec![domain]);
+            }
+            data::QuantityValues::Matrix(array) => {
+                let shape = array.shape();
+                let component =
+                    DataComponentInfo::captured_at(path, &DataPayload::Array(array.clone()))
+                        .expect("bar control matrix component");
+                let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
+                self.push(role, payload, Some(shape), None, vec![domain]);
+            }
+            data::QuantityValues::Keyed(cells) => {
+                let length = cells.keys().len();
+                let domain = self
+                    .domain(DomainSlot::Cells(role), length, cells.components().to_vec())
+                    .with_keys(cells.members());
+                let name = cells.values().name().to_owned();
+                self.push(role, payload, None, Some(&name), vec![domain]);
+            }
+        }
+    }
+
+    fn bar_extent_controls(&mut self, plot: &PlotDescription) {
+        if !matches!(
+            plot.kind(),
+            crate::plots::PlotKind::Bar
+                | crate::plots::PlotKind::HorizontalBar
+                | crate::plots::PlotKind::StackedBar
+                | crate::plots::PlotKind::StackedHorizontalBar
+        ) {
+            return;
+        }
+        if let Some(width) = plot.bar_width_spec().cloned() {
+            if !matches!(width.get_value(), data::QuantityValues::Scalar(_)) {
+                let quantity = width.get_value().clone();
+                self.quantity_control(
+                    Role::BarWidth,
+                    DataPayload::MarkWidth(width),
+                    &quantity,
+                    vec!["get_value".into()],
+                );
+            }
+        }
+        if let Some(baseline) = plot.bar_baseline_spec().cloned() {
+            if let Some(quantity) = baseline.get_values().cloned() {
+                if !matches!(quantity, data::QuantityValues::Scalar(_)) {
+                    self.quantity_control(
+                        Role::Baseline,
+                        DataPayload::Baseline(baseline),
+                        &quantity,
+                        vec!["get_values".into()],
+                    );
+                }
+            }
+        }
+        if let Some((_, quantity)) = plot.bar_spacing_ref().get_gap() {
+            let quantity = quantity.clone();
+            if !matches!(quantity, data::QuantityValues::Scalar(_)) {
+                let spacing = plot.bar_spacing_ref().clone();
+                self.quantity_control(
+                    Role::Gap,
+                    DataPayload::BarSpacing(spacing),
+                    &quantity,
+                    vec!["get_gap".into(), ComponentPathPart::Index(1)],
+                );
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive scientific schema over all current input families"
@@ -1139,17 +1231,39 @@ impl<'a> RoleInventory<'a> {
                 self.numeric(Role::Fill, fill);
             }
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
-                self.axis(Role::Category, category.values());
-                self.numeric(
-                    if input.is_samples() {
-                        Role::Samples
-                    } else {
-                        Role::Estimate
-                    },
-                    input.values(),
-                );
-                if let Some(bounds) = input.bounds() {
-                    self.bounds(bounds);
+                if let Some(matrix) = input.matrix() {
+                    self.axis(Role::Category, &matrix.categories);
+                    self.axis(Role::Series, &matrix.series);
+                    self.array(
+                        if matrix.heights {
+                            Role::Height
+                        } else {
+                            Role::Estimate
+                        },
+                        crate::data::ArrayValues::F64D2(matrix.values.clone()),
+                    );
+                } else {
+                    self.axis(Role::Category, category.values());
+                    match &input.source {
+                        crate::spec::BarSource::Heights { values, .. } => {
+                            self.axis(Role::Height, values);
+                        }
+                        crate::spec::BarSource::Spans { start, end, .. } => {
+                            self.axis(Role::Start, start);
+                            self.axis(Role::End, end);
+                        }
+                        _ => self.numeric(
+                            if input.is_samples() {
+                                Role::Samples
+                            } else {
+                                Role::Estimate
+                            },
+                            input.numeric_values().expect("ordinary numeric bar input"),
+                        ),
+                    }
+                    if let Some(bounds) = input.bounds() {
+                        self.bounds(bounds);
+                    }
                 }
                 if let Some(weights) = input.weights() {
                     match weights {
@@ -1243,6 +1357,7 @@ impl<'a> RoleInventory<'a> {
     fn primary(&mut self) {
         self.primary_input();
         let plot = self.description.expect("actual primary declaration");
+        self.bar_extent_controls(plot);
         if let Some(labels) = &plot.payload.point_labels {
             self.labels(&labels.original);
         }

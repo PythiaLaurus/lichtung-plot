@@ -391,6 +391,44 @@ keeps the displayed positions. Full recipes cannot store a function.
   limits unless you specify `domain="drawn"`. Read the rule with
   `get_interval_selection()` and restore all arms with
   `.interval_selection(None)` or Rust `.clear_interval_selection()`.
+- Directed bars distinguish relative heights from absolute endpoints.
+  `BarInput::heights` draws from the resolved baseline to `baseline + height`
+  (negative heights are allowed); `BarInput::spans(start, end)` draws directly
+  between ordered endpoints and accepts no baseline. On temporal value axes
+  heights are exact durations and spans use matching temporal values; a missing
+  time baseline is an error, never Unix epoch. Python uses
+  `bar(df, category="x", height="h", baseline="b", native_scale=True)`,
+  `bar(df, category="x", start="s", end="e")`, and
+  `bar(df, categories="cat", series_keys=keys, heights=matrix, baseline=b)`;
+  `estimates=matrix` supplies absolute matrix endpoints. Supplied
+  `estimates`/`samples` still draw from the baseline to the absolute value.
+- Width, baseline, gap and alignment are independent declarations:
+  `.bar_width(MarkWidth::slot/data/duration/px(...))`,
+  `.baseline(Baseline::constant(...)/values(...))`,
+  `.spacing(BarSpacing::gap_fraction/data/duration/px(...))` and
+  `.bar_align(BarAlign::{Center,Start,End})`. Python accepts
+  `.bar_width(slot=..., data=..., duration=..., px=..., MarkWidth...)`,
+  `.baseline(...)`, `.spacing(gap=..., data=..., ...)` and
+  `.bar_align("center"/"start"/"end")`. Scalars broadcast; per-cell vectors
+  may repeat a consistent value but conflicting source values in one cell are
+  errors, and `CellValues.keyed` supplies an entity table by original
+  facet/position/series keys. `get_bar_width()`, `get_baseline()`,
+  `get_spacing()` and `get_bar_align()` read declarations without preparing;
+  `clear_bar_width()` and `clear_baseline()` restore family defaults. Marks,
+  error arms/caps, attached significance, supplemental points, picking and
+  recipe readback share the same prepared entity centers and endpoints.
+  Recipes capture `bar_width`, `baseline`, `bar_align` and `bar_spacing`;
+  style recipes transfer only scalar width/spacing and alignment.
+- For grouped bars, `.position(Position::dodge().x(4.0))` fixes the full
+  group span at four source units on a native numeric x axis. In Python use
+  `.position(Position.dodge(x=4.0))`; use `y` on a horizontal bar. With two
+  series at 10 and `.spacing(gap=0.25)`, the centers are 9 and 11 and the
+  bodies are 1.5 units wide. Use a slot fraction for ordinal keys, a duration
+  for temporal differences, or `PositionOffset.px(40)` for a fixed screen span.
+  Absent series keep their slots. `compact=True` closes those slots at each
+  anchor, whereas `.spacing("compact")` removes padding inside each slot.
+  `.position("identity")` puts all series at the same anchor in Python;
+  `.position(None)` restores the default. `get_position()` reads the declaration.
 - `HistogramInput` and `RaincloudInput` choose raw samples or supplied geometry
   at construction. `HistogramGeometry::bins(lower, upper, height, stat)` keeps
   the supplied bin heights; optional `.kde(...)` and `.rug(...)` supply their

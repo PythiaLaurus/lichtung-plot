@@ -1,6 +1,7 @@
 //! Typed ordinary-bar inputs and generated error-bar specifications.
 
 use super::estimate::Bounds;
+use crate::data::{AxisValues, NdArray};
 use crate::stats::{IntervalFunction, SampleView, Summary};
 use crate::{CategoryValues, Error, NumericValues};
 
@@ -12,6 +13,7 @@ const MAX_RESAMPLES: usize = 1_000_000;
 #[derive(Debug, Clone)]
 pub struct BarInput {
     pub(crate) source: BarSource,
+    pub(crate) matrix: Option<BarMatrix>,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +32,37 @@ pub(crate) enum BarSource {
         values: NumericValues,
         bounds: Bounds,
     },
+    Heights {
+        values: AxisValues,
+        error: Option<BarErrorSpec>,
+    },
+    Spans {
+        start: AxisValues,
+        end: AxisValues,
+        error: Option<BarErrorSpec>,
+    },
+}
+
+/// Supplied error endpoints or signed relative offsets for a bar entity.
+#[derive(Debug, Clone)]
+pub(crate) enum BarErrorSpec {
+    /// Absolute bounds on the value axis.
+    Bounds(Bounds),
+    /// Relative negative and positive sizes from the actual entity endpoint.
+    Offsets {
+        minus: NumericValues,
+        plus: NumericValues,
+    },
+}
+
+/// Actual ordered axes and original matrix retained for readback and recipes.
+#[derive(Debug, Clone)]
+pub(crate) struct BarMatrix {
+    pub(crate) categories: AxisValues,
+    pub(crate) series: AxisValues,
+    pub(crate) values: NdArray<f64, 2>,
+    pub(crate) heights: bool,
+    pub(crate) expanded_series: CategoryValues,
 }
 
 impl BarInput {
@@ -55,6 +88,7 @@ impl BarInput {
                 values,
                 bounds: None,
             },
+            matrix: None,
         }
     }
 
@@ -67,6 +101,7 @@ impl BarInput {
                 values,
                 bounds: Some(bounds),
             },
+            matrix: None,
         }
     }
 
@@ -87,6 +122,101 @@ impl BarInput {
                 values,
                 bounds: Bounds::new(lower, upper),
             },
+            matrix: None,
+        }
+    }
+
+    /// Use one signed relative height per supplied entity record.
+    ///
+    /// Each record draws from the resolved baseline to `baseline + height`.
+    /// A time value axis requires exact duration heights and an explicit time
+    /// baseline; an instant is never converted to Unix epoch.
+    #[must_use]
+    pub fn heights(values: impl Into<AxisValues>) -> Self {
+        Self {
+            source: BarSource::Heights {
+                values: values.into(),
+                error: None,
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use signed relative heights with supplied absolute error bounds.
+    #[must_use]
+    pub fn heights_with_error_bars(values: impl Into<AxisValues>, bounds: Bounds) -> Self {
+        Self {
+            source: BarSource::Heights {
+                values: values.into(),
+                error: Some(BarErrorSpec::Bounds(bounds)),
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use signed relative heights with minus/plus errors measured from the
+    /// actual entity endpoint `baseline + height`.
+    #[must_use]
+    pub fn heights_with_offsets(
+        values: impl Into<AxisValues>,
+        minus: NumericValues,
+        plus: NumericValues,
+    ) -> Self {
+        Self {
+            source: BarSource::Heights {
+                values: values.into(),
+                error: Some(BarErrorSpec::Offsets { minus, plus }),
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use directly supplied directed start/end entities.
+    #[must_use]
+    pub fn spans(start: impl Into<AxisValues>, end: impl Into<AxisValues>) -> Self {
+        Self {
+            source: BarSource::Spans {
+                start: start.into(),
+                end: end.into(),
+                error: None,
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use directed start/end entities with supplied absolute error bounds.
+    #[must_use]
+    pub fn spans_with_error_bars(
+        start: impl Into<AxisValues>,
+        end: impl Into<AxisValues>,
+        bounds: Bounds,
+    ) -> Self {
+        Self {
+            source: BarSource::Spans {
+                start: start.into(),
+                end: end.into(),
+                error: Some(BarErrorSpec::Bounds(bounds)),
+            },
+            matrix: None,
+        }
+    }
+
+    /// Use directed start/end entities with minus/plus errors measured from
+    /// their actual end.
+    #[must_use]
+    pub fn spans_with_offsets(
+        start: impl Into<AxisValues>,
+        end: impl Into<AxisValues>,
+        minus: NumericValues,
+        plus: NumericValues,
+    ) -> Self {
+        Self {
+            source: BarSource::Spans {
+                start: start.into(),
+                end: end.into(),
+                error: Some(BarErrorSpec::Offsets { minus, plus }),
+            },
+            matrix: None,
         }
     }
 
@@ -100,39 +230,107 @@ impl BarInput {
 
     /// A callback can change the physical quantity (e.g. length to variance).
     pub(crate) fn position_column(&self) -> Option<&NumericValues> {
-        (!self.custom_summary()).then(|| self.values())
+        if self.custom_summary() {
+            return None;
+        }
+        match &self.source {
+            BarSource::Spans { start, .. } => match start {
+                AxisValues::Numeric(values) => Some(values),
+                _ => None,
+            },
+            _ => self.numeric_values(),
+        }
     }
 
-    pub(crate) const fn values(&self) -> &NumericValues {
+    pub(crate) fn temporal_axis_values(&self) -> Option<&AxisValues> {
+        match &self.source {
+            BarSource::Spans { start, end, .. } => start
+                .temporal_kind()
+                .map(|_| start)
+                .or_else(|| end.temporal_kind().map(|_| end)),
+            BarSource::Heights { values, .. } => values.temporal_kind().map(|_| values),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn numeric_values(&self) -> Option<&NumericValues> {
         match &self.source {
             BarSource::Samples { values, .. }
             | BarSource::Estimates { values, .. }
-            | BarSource::Intervals { values, .. } => values,
+            | BarSource::Intervals { values, .. }
+            | BarSource::Heights {
+                values: AxisValues::Numeric(values),
+                ..
+            } => Some(values),
+            BarSource::Heights { .. } | BarSource::Spans { .. } => None,
+        }
+    }
+
+    pub(crate) const fn heights_values(&self) -> Option<&AxisValues> {
+        match &self.source {
+            BarSource::Heights { values, .. } => Some(values),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn spans_values(&self) -> Option<(&AxisValues, &AxisValues)> {
+        match &self.source {
+            BarSource::Spans { start, end, .. } => Some((start, end)),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn error_spec(&self) -> Option<&BarErrorSpec> {
+        match &self.source {
+            BarSource::Heights { error, .. } | BarSource::Spans { error, .. } => error.as_ref(),
+            _ => None,
         }
     }
 
     pub(crate) const fn bounds(&self) -> Option<&Bounds> {
         match &self.source {
-            BarSource::Samples { .. } | BarSource::Estimates { bounds: None, .. } => None,
             BarSource::Estimates {
                 bounds: Some(bounds),
                 ..
             }
-            | BarSource::Intervals { bounds, .. } => Some(bounds),
+            | BarSource::Intervals { bounds, .. }
+            | BarSource::Heights {
+                error: Some(BarErrorSpec::Bounds(bounds)),
+                ..
+            }
+            | BarSource::Spans {
+                error: Some(BarErrorSpec::Bounds(bounds)),
+                ..
+            } => Some(bounds),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn matrix(&self) -> Option<&BarMatrix> {
+        self.matrix.as_ref()
+    }
+
+    pub(crate) fn value_name(&self) -> &str {
+        match &self.source {
+            BarSource::Heights { values, .. } => values.raw_name(),
+            BarSource::Spans { end, .. } => end.raw_name(),
+            _ => self
+                .numeric_values()
+                .map_or("value", crate::NumericValues::raw_name),
         }
     }
 
     pub(crate) const fn error_bar(&self) -> Option<&ErrorBar> {
         match &self.source {
             BarSource::Samples { error_bar, .. } => Some(error_bar),
-            BarSource::Estimates { .. } | BarSource::Intervals { .. } => None,
+            _ => None,
         }
     }
 
     pub(crate) const fn statistic(&self) -> Option<&Summary> {
         match &self.source {
             BarSource::Samples { statistic, .. } => Some(statistic),
-            BarSource::Estimates { .. } | BarSource::Intervals { .. } => None,
+            _ => None,
         }
     }
 
@@ -169,6 +367,21 @@ impl BarInput {
     pub(crate) const fn is_samples(&self) -> bool {
         matches!(&self.source, BarSource::Samples { .. })
     }
+
+    pub(crate) const fn is_heights(&self) -> bool {
+        matches!(&self.source, BarSource::Heights { .. })
+    }
+
+    pub(crate) const fn is_spans(&self) -> bool {
+        matches!(&self.source, BarSource::Spans { .. })
+    }
+
+    pub(crate) const fn is_direct_records(&self) -> bool {
+        matches!(
+            &self.source,
+            BarSource::Heights { .. } | BarSource::Spans { .. }
+        )
+    }
 }
 
 /// Raw bar samples with sample-only generated error-bar configuration.
@@ -204,6 +417,7 @@ impl From<BarSamples> for BarInput {
                 error_bar: samples.error_bar,
                 statistic: samples.statistic,
             },
+            matrix: None,
         }
     }
 }

@@ -164,6 +164,64 @@ impl RaincloudInput {
     }
 }
 
+/// Build the flattened row domain and retained matrix axes for bar matrices.
+pub(crate) fn bar_matrix_inputs(
+    categories: AxisValues,
+    series: AxisValues,
+    values: crate::data::NdArray<f64, 2>,
+    heights: bool,
+) -> (AxisValues, crate::CategoryValues, BarInput) {
+    let category_count = categories.len();
+    let series_count = series.len();
+    let expanded_series_values = Positions::new(series.clone())
+        .groups(false)
+        .cloned()
+        .unwrap_or_else(|_| {
+            crate::CategoryValues::new("series", Vec::<String>::new())
+                .expect("empty category vector")
+        });
+    let mut category_indices = Vec::with_capacity(category_count.saturating_mul(series_count));
+    let mut series_indices = Vec::with_capacity(category_count.saturating_mul(series_count));
+    for category in 0..category_count {
+        for series_index in 0..series_count {
+            category_indices.push(category);
+            series_indices.push(series_index);
+        }
+    }
+    let expanded_categories = categories
+        .select_positions(&category_indices)
+        .unwrap_or_else(|_| categories.clone());
+    let expanded_series = expanded_series_values
+        .select(&series_indices)
+        .unwrap_or_else(|_| expanded_series_values.clone());
+    let flat = crate::NumericValues::nullable(
+        if heights { "height" } else { "estimate" },
+        values.iter().map(Option::<&f64>::copied),
+    );
+    let source = if heights {
+        crate::spec::BarSource::Heights {
+            values: AxisValues::Numeric(flat),
+            error: None,
+        }
+    } else {
+        crate::spec::BarSource::Estimates {
+            values: flat,
+            bounds: None,
+        }
+    };
+    let input = BarInput {
+        source,
+        matrix: Some(crate::spec::BarMatrix {
+            categories,
+            series,
+            values,
+            heights,
+            expanded_series: expanded_series.clone(),
+        }),
+    };
+    (expanded_categories, expanded_series, input)
+}
+
 /// Native values accepted by continuous, categorical or temporal plot axes.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -244,6 +302,12 @@ impl From<NumericValues> for AxisValues {
 impl From<CategoryValues> for AxisValues {
     fn from(values: CategoryValues) -> Self {
         Self::Category(values)
+    }
+}
+
+impl From<crate::data::RawKeyValues> for AxisValues {
+    fn from(values: crate::data::RawKeyValues) -> Self {
+        Self::Keys(values)
     }
 }
 
@@ -363,6 +427,27 @@ impl AxisValues {
             Self::Duration(_) => Some(TemporalKind::Duration),
             Self::Numeric(_) | Self::Category(_) | Self::Keys(_) => None,
         }
+    }
+
+    /// Reject duplicate original keys on one matrix axis.
+    pub fn validate_unique_keys(&self, axis: &str) -> crate::Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        for slot in 0..self.len() {
+            crate::operation::check()?;
+            let Some(key) = self.position_key(slot) else {
+                continue;
+            };
+            if !seen.insert(key.clone()) {
+                return Err(crate::Error::Data(
+                    format!(
+                        "bar matrix {axis} axis: duplicate key {}",
+                        crate::labels::format_raw_key_identity(&key)
+                    )
+                    .into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Original slot validity, independent of finite range.
@@ -563,7 +648,10 @@ impl PlotInput {
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
                     BarSource::Samples { values, .. } => Some(values),
-                    BarSource::Estimates { .. } | BarSource::Intervals { .. } => None,
+                    BarSource::Estimates { .. }
+                    | BarSource::Intervals { .. }
+                    | BarSource::Heights { .. }
+                    | BarSource::Spans { .. } => None,
                 }
             }
             _ => None,
@@ -698,9 +786,7 @@ impl PlotInput {
                 deltas: estimate, ..
             } => Some(estimate.raw_name()),
             Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.raw_name()),
-            Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
-                Some(input.values().raw_name())
-            }
+            Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => Some(input.value_name()),
             Self::Heatmap { y, .. } => Some(y.name()),
             Self::Histogram { .. }
             | Self::Density { .. }

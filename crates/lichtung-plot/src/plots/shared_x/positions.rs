@@ -35,6 +35,42 @@ impl SlotMap {
         }
     }
 
+    pub(crate) fn center_at(&self, owner: usize) -> Option<f64> {
+        self.centers.get(owner).copied()
+    }
+
+    pub(crate) const fn step(&self) -> f64 {
+        self.step
+    }
+
+    pub(crate) const fn scale(&self) -> &AxisScale {
+        &self.scale
+    }
+
+    /// Slot-coordinate value whose local remap projects to one axis data
+    /// coordinate for the given owner. This supports asymmetric data widths
+    /// on nonlinear scales without flattening both edges to one half-width.
+    pub(crate) fn slot_for_data(&self, owner: usize, target: f64) -> Result<f64> {
+        let center = *self
+            .centers
+            .get(owner)
+            .ok_or_else(|| Error::Data("bar width references an absent category slot".into()))?;
+        let offset = if self.scale.is_linear() {
+            (target - center) / self.step
+        } else {
+            let target_scaled = self.scale.forward(target)?;
+            let center_scaled = self.scale.forward(center)?;
+            (target_scaled - center_scaled) / self.step
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "slot indices are bounded by the number of group levels"
+        )]
+        {
+            Ok(owner as f64 + 0.5 + offset)
+        }
+    }
+
     pub(crate) fn place(&self, value: f64, owner: Option<usize>) -> Result<f64> {
         if self.centers.is_empty() || !value.is_finite() {
             return Ok(value);
@@ -178,6 +214,10 @@ impl NativePositions {
         &self,
         chart: &PlotDescription,
         frame: Option<&PreparedTemporalAxis>,
+        bars: Option<(
+            &crate::plots::bar_data::PreparedBars,
+            &crate::theme::ResolvedTheme,
+        )>,
     ) -> Result<(f64, f64)> {
         use crate::elements::{
             primary_emit::{resolve_bar_width_override, resolve_body_width_override},
@@ -210,6 +250,43 @@ impl NativePositions {
             _ => 1.,
         };
         let half = (0.5 * width.max(1.)) * slots.step;
+        if let Some((prepared, appearance)) = bars {
+            let horizontal = matches!(
+                chart.kind(),
+                crate::plots::PlotKind::HorizontalBar
+                    | crate::plots::PlotKind::StackedHorizontalBar
+            );
+            let geometry = appearance.marks.get_extents().get_categories();
+            let (_, logical) = chart.input_ref().positions().ok_or_else(invalid)?;
+            let converter = chart.estimate_converter(logical)?;
+            let geoms = crate::plots::bar_data::geometry::resolve_slot_geometries(
+                chart,
+                prepared,
+                geometry.group_span(horizontal),
+                geometry.body_breadth(horizontal),
+                &self.groups.raw,
+                &self.groups.keys,
+                Some(slots),
+                converter,
+                frame,
+            )?;
+            for (bar, geom) in prepared.bars.iter().zip(&geoms) {
+                let Some(&center) = slots.centers.get(bar.category_index) else {
+                    continue;
+                };
+                let center_scaled = slots.scale.forward(center)?;
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "category indices are bounded by admitted category levels"
+                )]
+                let base = bar.category_index as f64 + 0.5;
+                for edge in [geom.left.fixed, geom.right.fixed] {
+                    let scaled = center_scaled + (edge - base) * slots.step;
+                    lo = lo.min(scaled);
+                    hi = hi.max(scaled);
+                }
+            }
+        }
         let mut lower = slots.scale.inverse(lo - half)?;
         let mut upper = slots.scale.inverse(hi + half)?;
         if let Some(frame) = frame {
