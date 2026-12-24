@@ -13,6 +13,7 @@ use crate::{
 mod bin;
 mod density;
 mod expression;
+mod percentiles;
 mod summary;
 
 pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -40,6 +41,7 @@ pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
         summary::schema(ctx),
         density::schema(ctx),
         bin::schema(ctx),
+        percentiles::schema(ctx),
     ])
 }
 
@@ -130,6 +132,16 @@ fn selection_schema() -> serde_json::Value {
         ),
         grammar::object(
             [
+                ("kind", grammar::literal("percentiles")),
+                (
+                    "field",
+                    grammar::choices(&["percentile", "y", "group", "hue"]),
+                ),
+            ],
+            &["kind", "field"],
+        ),
+        grammar::object(
+            [
                 ("kind", grammar::literal("count_points")),
                 (
                     "field",
@@ -166,6 +178,7 @@ pub(super) fn encode(stat: &Stat, path: &str, capture: &mut super::Capture) -> R
     summary::encode(stat, &mut fields)?;
     density::encode(stat, &mut fields, capture, path)?;
     bin::encode(stat, &mut fields)?;
+    percentiles::encode(stat, &mut fields);
     Ok(Value::from(fields))
 }
 
@@ -194,6 +207,9 @@ pub(super) fn decode(item: &Item) -> Result<Stat> {
     if item.get("kind").and_then(Item::as_str) == Some("summary") {
         return summary::decode(item);
     }
+    if item.get("kind").and_then(Item::as_str) == Some("percentiles") {
+        return percentiles::decode(item);
+    }
     let fields = table(item, &["kind", "missing"])?;
     match str_field(fields, "kind")? {
         "count_points" => match fields.get("missing").map(Item::as_str) {
@@ -221,6 +237,7 @@ fn selection(field: &StatField, kind: &str) -> Result<InlineTable> {
         StatField::CountPoints(_)
         | StatField::Summary(_)
         | StatField::Interval(_)
+        | StatField::Percentile(_)
         | StatField::Density(_)
         | StatField::Rank(_)
         | StatField::Bin(_) => "field",
@@ -270,6 +287,9 @@ fn output(item: &Item, producer: &str) -> Result<StatField> {
             _ => None,
         }
         .ok_or_else(|| invalid(format!("unknown {producer} selection {family}.{name}")));
+    }
+    if producer == "percentiles" {
+        return percentiles::selection(item, family).map(Into::into);
     }
     if family != producer {
         return Err(invalid(

@@ -101,6 +101,13 @@ class IntervalField(_Enum):
     UPPER = "upper"
 
 
+class PercentileField(_Enum):
+    PERCENTILE = "percentile"
+    Y = "y"
+    GROUP = "group"
+    HUE = "hue"
+
+
 class SummaryField(_Enum):
     X = "x"
     GROUP = "group"
@@ -139,7 +146,7 @@ class Kernel(_Enum):
                               atol=atol, rtol=rtol, max_evals=max_evals)
 
 
-StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | RankField | FitField | SummaryField | IntervalField | WaterfallField | _DataRole
+StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | RankField | FitField | SummaryField | IntervalField | PercentileField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
 ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
@@ -147,6 +154,7 @@ ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityP
 __all__ = [
     "SummaryField",
     "IntervalField",
+    "PercentileField",
     "DisplayInterval",
     "WaterfallField",
     "DensityField",

@@ -257,7 +257,7 @@ impl Group<'_> {
         match (&spec.interval, ordered) {
             (DisplayInterval::Percentile(lo, hi), Some(sample)) => {
                 if multiple_observations(view)? {
-                    bounds = Some((sample.quantile(*lo / 100.)?, sample.quantile(*hi / 100.)?));
+                    bounds = Some((sample.percentile(*lo)?, sample.percentile(*hi)?));
                 }
             }
             (DisplayInterval::Levels(levels), Some(sample)) => {

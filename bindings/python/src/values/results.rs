@@ -5,7 +5,7 @@ use lichtung_plot::{
     stats::{
         BinField, CountPointsField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField,
         FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows, FitResponse,
-        FitResult, IntervalField, RankField, RenderWithResults, ScientificResult,
+        FitResult, IntervalField, PercentileField, RankField, RenderWithResults, ScientificResult,
         ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
     },
 };
@@ -224,7 +224,7 @@ pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
         return Ok(field.get().native.clone());
     }
     let module = PyModule::import(value.py(), STATS)?;
-    let parsers: [(&str, FieldParser); 8] = [
+    let parsers: [(&str, FieldParser); 9] = [
         ("CountPointsField", |name| {
             CountPointsField::from_name(name).map(Into::into)
         }),
@@ -238,6 +238,9 @@ pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
         ("FitField", |name| FitField::from_name(name).map(Into::into)),
         ("IntervalField", |name| {
             IntervalField::from_name(name).map(Into::into)
+        }),
+        ("PercentileField", |name| {
+            PercentileField::from_name(name).map(Into::into)
         }),
         ("SummaryField", |name| {
             SummaryField::from_name(name).map(Into::into)
@@ -281,6 +284,7 @@ pub(crate) fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyA
         StatField::Rank(field) => enum_member(py, STATS, "RankField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
         StatField::Interval(field) => enum_member(py, STATS, "IntervalField", field.name()),
+        StatField::Percentile(field) => enum_member(py, STATS, "PercentileField", field.name()),
         StatField::Summary(field) => enum_member(py, STATS, "SummaryField", field.name()),
         StatField::Waterfall(field) => enum_member(py, STATS, "WaterfallField", field.name()),
         StatField::Original(role) => {

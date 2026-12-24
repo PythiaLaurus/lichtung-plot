@@ -350,7 +350,9 @@ assert list(result.values(I.LOWER)) == [2, 4, 0, 3]
 
 `Stat.summary()` 默认求均值，不计算区间。使用 `interval="sd"` 在估计值两侧各取
 一个样本标准差，或用 `DisplayInterval.percentile(10, 90)` 取第 10 和第 90 百分位数。
-这两种单级区间的端点用 `S.LOWER` 和 `S.UPPER` 读取。自定义区间函数可以读取
+这两种单级区间的端点用 `S.LOWER` 和 `S.UPPER` 读取。带权百分位区间端点与
+`Stat.percentiles(at=...)` 共用 0–100 查找，目标质量按声明的端点百分位值除以精确 100；
+无权端点保留 type-7 binary64 插值。自定义区间函数可以读取
 原观测和 `g.estimate`，返回绝对端点，或返回 `None` 让该处留空。
 
 `DisplayInterval.levels` 接受 `(0, 1]` 内互不重复的概率。普通样本用线性插值
@@ -387,7 +389,47 @@ assert list(layer.integer(DataRole.WEIGHTS)) == [2**53, 2**53 + 1]
 Rust 的 `Layer::weights` 接收 `IntegerValues` 频数或 `NumericValues`
 个案权重，`Layer::sampling_units` 绑定抽样单位。ndarray 和 Polars
 适配器分别用 `frequency_weights`、`weights` 和 `sampling_units`。
-分箱、密度和点归约只接受数值权重，传入抽样单位会报错。
+分箱和密度只接受数值权重；分箱、密度、点归约和百分位都会拒绝抽样单位。
+
+### 组内百分位
+
+Rust 用 `Stat::percentiles([0., 25., 50., 75., 100.])?`，Python 用
+`Stat.percentiles(at=[0, 25, 50, 75, 100])` 请求 `[0, 100]` 内有限且
+唯一的百分位，并保持声明顺序。`Stat::percentiles_count(5)?` /
+`Stat.percentiles(count=5)` 取 `count >= 2` 个含 0 与 100 的等距百分位；
+`at` 与 `count` 互斥，可用 `get_at()`／`get_count()` 读回实际声明。
+Rust 构造器返回 `Result`，非法请求在计算任何观测前失败。
+
+归约按实际面板分面、`group` 和 `hue` 进行，不要求绑定 `x`。实际取法
+由声明决定，绝不把读回的 0–100 输出列再转成概率。绑定的数值 case 权重或
+精确频数权重采用精确累计质量的经验分布逆 CDF：`at` 的目标质量是声明的
+binary64 百分位与精确 100 的精确比例，`count` 的目标质量是精确的
+`index/(count-1)`。无权显式 `at` 保持binary64 type-7 插值；无权 `count`
+直接按整数 `(n-1)*index` 除以 `(count-1)` 取商余：余数为零直接取该顺序
+统计量，非零时把精确余数比例交给现有数值内核插值相邻顺序统计量，不先生成
+会舍入的 0–100 中间值。每个实际组只为全部请求百分位排序一次。缺失或非有限
+观测及权重均报错；权重必须是无量纲、有限、非负且组内总权为正。零权观测仍保留为成员，
+百分位拒绝 `sampling_units` 与 `compare_key`。输出字段为
+`PercentileField::{Percentile, Y, Group, Hue}`：`Percentile` 是请求的
+0–100 百分位，`Y` 继承响应单位，绑定相应角色时提供 `Group`／`Hue`。
+结果行按请求百分位定键，每个派生行都保留实际的响应与权重成员，不捏造新观测 ID。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import PercentileField as P, Stat
+
+point = Element.point(x=after_stat(P.PERCENTILE), y=after_stat(P.Y))
+line = Element.line(x=after_stat(P.PERCENTILE), y=after_stat(P.Y))
+layer = Layer(
+    [point, line], y=[0., 8.],
+    stat=Stat.percentiles(count=5),
+)
+run = Drawing(axes=("x", "y")).add(layer).render_with_results()
+result = run.results[0].value
+assert list(result.values(P.PERCENTILE)) == [0., 25., 50., 75., 100.]
+assert list(result.values(P.Y)) == [0., 2., 4., 6., 8.]
+```
 
 ### 按观测时间比较各组名次
 
@@ -450,6 +492,7 @@ plot = Drawing(axes=("x", "y")).add(layer)
 累计的字段，并保留每箱原成员。可用 `width=` 或 `edges=` 传入函数，
 按各总体选择箱宽或箱界。`layer.get_stat().get_bins()` 只读回规则。
 
+
 ### 在指定位置求密度
 
 下面两个观测值 1 和 3 的权重分别占总量的四分之一和四分之三。
@@ -474,7 +517,6 @@ plot = Drawing(axes=("x", "y")).add(layer)
 对分组数据，`fit.grid_scope("plot")` 让各组共用求值位置；
 `fit.normalization("pooled")` 让每组在整个分布上的密度积分等于该组的权重占比。
 这些方法返回新的统计声明。用 `layer.get_stat()` 读取已绑定到图层的声明。
-
 
 ### 统计重合点或保留首次观测
 

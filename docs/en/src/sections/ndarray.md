@@ -233,6 +233,13 @@ floating-point conversion. Bind independent resampling keys with
 receives exact frequencies through `group.integer(DataRole::Weights)` and keys
 through `group.axis(DataRole::SamplingUnits)`.
 
+`Stat::percentiles([0., 50., 100.])?` and `Stat::percentiles_count(5)?` use the same
+binding: bind the observation column with `.y(1usize)`, optional numeric
+mass with `.weights(2usize)` or exact counts with `.frequency_weights(2usize)`,
+and optional `.hue(...)` / `.group(...)`; no `x` binding is required.
+Select `PercentileField::Percentile` / `PercentileField::Y` with `after_stat`.
+Percentiles reject `sampling_units` and `compare_key`.
+
 ### Facets, marginals, matrices and insets
 
 Pass bound adapters directly to `Plot::facet_series(panels, layout)`. To mix

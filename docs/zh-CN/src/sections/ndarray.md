@@ -195,6 +195,12 @@ Gaussian、Epanechnikov、Triangular 和 Uniform；带宽策略为 Scott、Silve
 `group.integer(DataRole::Weights)` 读取精确频数，通过
 `group.axis(DataRole::SamplingUnits)` 读取键。
 
+`Stat::percentiles([0., 50., 100.])?` 与 `Stat::percentiles_count(5)?` 采用同一绑定：用
+`.y(1usize)` 绑定观测列，可选用 `.weights(2usize)` 绑定数值质量或用
+`.frequency_weights(2usize)` 绑定精确频数，还可选 `.hue(...)`／`.group(...)`，
+不要求绑定 `x`。再用 `after_stat` 选择 `PercentileField::Percentile`／
+`PercentileField::Y`。百分位拒绝 `sampling_units` 与 `compare_key`。
+
 ### 分面、边际图、矩阵与插图
 
 把绑定后的适配器直接传给 `Plot::facet_series(panels, layout)`。需要混用图族时，

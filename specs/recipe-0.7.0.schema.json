@@ -28282,6 +28282,56 @@
                           "bins"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "oneOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "at": {
+                                "allOf": [
+                                  {
+                                    "maxItems": 1000000,
+                                    "minItems": 1,
+                                    "uniqueItems": true
+                                  }
+                                ],
+                                "items": {
+                                  "maximum": 100,
+                                  "minimum": 0,
+                                  "type": "number"
+                                },
+                                "type": "array"
+                              },
+                              "kind": {
+                                "const": "percentiles"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "at"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "count": {
+                                "maximum": 1000000,
+                                "minimum": 2,
+                                "type": "integer"
+                              },
+                              "kind": {
+                                "const": "percentiles"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "count"
+                            ],
+                            "type": "object"
+                          }
+                        ]
                       }
                     ]
                   },
@@ -63708,6 +63758,56 @@
                           "bins"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "oneOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "at": {
+                                "allOf": [
+                                  {
+                                    "maxItems": 1000000,
+                                    "minItems": 1,
+                                    "uniqueItems": true
+                                  }
+                                ],
+                                "items": {
+                                  "maximum": 100,
+                                  "minimum": 0,
+                                  "type": "number"
+                                },
+                                "type": "array"
+                              },
+                              "kind": {
+                                "const": "percentiles"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "at"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "count": {
+                                "maximum": 1000000,
+                                "minimum": 2,
+                                "type": "integer"
+                              },
+                              "kind": {
+                                "const": "percentiles"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "count"
+                            ],
+                            "type": "object"
+                          }
+                        ]
                       }
                     ]
                   },
@@ -84549,6 +84649,56 @@
                     "bins"
                   ],
                   "type": "object"
+                },
+                {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "at": {
+                          "allOf": [
+                            {
+                              "maxItems": 1000000,
+                              "minItems": 1,
+                              "uniqueItems": true
+                            }
+                          ],
+                          "items": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "type": "array"
+                        },
+                        "kind": {
+                          "const": "percentiles"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "at"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "count": {
+                          "maximum": 1000000,
+                          "minimum": 2,
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "const": "percentiles"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "count"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               ]
             },
@@ -85394,6 +85544,27 @@
             },
             "kind": {
               "const": "interval"
+            }
+          },
+          "required": [
+            "kind",
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "enum": [
+                "percentile",
+                "y",
+                "group",
+                "hue"
+              ]
+            },
+            "kind": {
+              "const": "percentiles"
             }
           },
           "required": [

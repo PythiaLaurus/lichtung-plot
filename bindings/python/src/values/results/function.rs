@@ -10,7 +10,7 @@ use lichtung_plot::{
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyBool, PyDict, PyInt, PyTuple},
+    types::{PyBool, PyBytes, PyDict, PyInt, PyString, PyTuple},
 };
 
 use super::{PyStatFieldInfo, PyStatResult};
@@ -449,6 +449,74 @@ impl PyStat {
     }
     fn get_interval(&self, py: Python<'_>) -> PyResult<Option<super::interval::PyDisplayInterval>> {
         super::interval::interval_snapshot(py, self)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(at=None, *, count=None))]
+    fn percentiles(
+        at: Option<&Bound<'_, PyAny>>,
+        count: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let native = match (at, count) {
+            (Some(_), Some(_)) => {
+                return Err(crate::data_error(
+                    "percentiles accepts exactly one of at or count",
+                ))
+            }
+            (None, None) => return Err(crate::data_error("percentiles requires at or count")),
+            (Some(at), None) => {
+                if at.is_instance_of::<PyString>() || at.is_instance_of::<PyBytes>() {
+                    return Err(PyTypeError::new_err(
+                        "percentiles at must be an iterable of numbers, not str or bytes",
+                    ));
+                }
+                // Validate as the iterator advances. The core applies the same
+                // capacity and duplicate checks as for a Rust declaration.
+                let mut failure = None;
+                let values = at.try_iter()?.map_while(|item| {
+                    match item.and_then(|value| crate::input::numeric_argument(&value)) {
+                        Ok(value) => Some(value),
+                        Err(error) => {
+                            failure = Some(error);
+                            None
+                        }
+                    }
+                });
+                let result = Stat::percentiles(values);
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                result.map_err(native_error)?
+            }
+            (None, Some(count)) => {
+                if count.is_instance_of::<PyBool>()
+                    || crate::input::instance(count, "numpy", "bool_")?
+                {
+                    return Err(PyTypeError::new_err(
+                        "Boolean values are not numeric arguments",
+                    ));
+                }
+                let count: usize = count.extract().map_err(|_| {
+                    crate::data_error("percentile count must be a nonnegative integer")
+                })?;
+                Stat::percentiles_count(count).map_err(native_error)?
+            }
+        };
+        Ok(Self {
+            native,
+            roots: Vec::new(),
+        })
+    }
+
+    fn get_at<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .get_at()
+            .map(|at| PyTuple::new(py, at.iter().copied()))
+            .transpose()
+    }
+
+    fn get_count(&self) -> Option<usize> {
+        self.native.get_count()
     }
 
     #[staticmethod]

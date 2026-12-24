@@ -2,10 +2,10 @@
 use super::{distribution::sorted_quantile, FitWeights};
 use crate::{
     data::source::{collect_source, reserve_source, sort_numeric_source, sort_source_by},
-    numeric::binary::units,
+    numeric::binary::{units, SegmentParameter},
     operation, Error, Result,
 };
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint};
 
 /// The weighted form only stores positions of positive mass. Its cumulative
 /// mass is in the same exact integer units as the bound weights.
@@ -44,7 +44,7 @@ impl OrderedSample {
         }
         if selected.is_empty() {
             return Err(Error::Data(
-                "weighted intervals need positive total weight".into(),
+                "weighted samples need positive total weight".into(),
             ));
         }
         Ok(Self {
@@ -61,6 +61,57 @@ impl OrderedSample {
         } else {
             Ok(sorted_quantile(&self.values, p))
         }
+    }
+
+    /// Weighted inverse CDF for an exact rational probability in [0, 1].
+    /// The total mass is unsigned and ordered samples retain only positive mass.
+    fn quantile_fraction(&self, numerator: &BigUint, denominator: &BigUint) -> Result<f64> {
+        let Some(cumulative) = &self.cumulative else {
+            return Err(Error::Data(
+                "fractional quantile requires an explicit weighted sample".into(),
+            ));
+        };
+        let total = &cumulative[cumulative.len() - 1];
+        let product = total * numerator;
+        let target = (product + denominator - 1_u8) / denominator;
+        let index = cumulative.partition_point(|w| w < &target);
+        Ok(self.values[index])
+    }
+
+    /// One 0–100 percentile lookup shared by grouped percentile declarations
+    /// and single percentile intervals. Weighted samples compare the exact
+    /// declared percentile divided by 100; unweighted samples retain type-7
+    /// interpolation on the binary64 ratio.
+    pub(super) fn percentile(&self, percentile: f64) -> Result<f64> {
+        if self.cumulative.is_some() {
+            let numerator = units(percentile)?.into_parts().1;
+            let denominator = BigUint::from(100_u8) << 1074_usize;
+            return self.quantile_fraction(&numerator, &denominator);
+        }
+        Ok(sorted_quantile(&self.values, percentile / 100.0))
+    }
+
+    /// One of `count` equally spaced 0–100 percentile nodes selected by its
+    /// exact index ratio. Unweighted samples keep the integer type-7 rank and
+    /// pass only its remainder ratio to the numeric interpolation kernel.
+    pub(super) fn percentile_count(&self, index: usize, count: usize) -> Result<f64> {
+        let denominator = count - 1;
+        if self.cumulative.is_some() {
+            return self.quantile_fraction(&BigUint::from(index), &BigUint::from(denominator));
+        }
+        let n = self.values.len();
+        let rank = (n - 1) as u128 * index as u128;
+        let divisor = denominator as u128;
+        let quotient = usize::try_from(rank / divisor)
+            .map_err(|_| Error::Data("percentile rank exceeds the observed sample".into()))?;
+        let remainder = rank % divisor;
+        if remainder == 0 {
+            return Ok(self.values[quotient]);
+        }
+        let lower = units(self.values[quotient])?;
+        let delta = units(self.values[quotient + 1])? - &lower;
+        SegmentParameter::new(BigInt::from(remainder), BigInt::from(denominator))
+            .interpolate(&lower, &delta)
     }
 
     /// The first upper endpoint reaching the target is nondecreasing as the

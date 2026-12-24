@@ -62,6 +62,10 @@ fields!(IntervalField {
     X=>"x", Group=>"group", Hue=>"hue", Level=>"level", Lower=>"lower", Upper=>"upper",
 });
 
+fields!(PercentileField {
+    Percentile=>"percentile", Y=>"y", Group=>"group", Hue=>"hue",
+});
+
 fields!(SummaryField {
     X => "x", Group => "group", Hue => "hue", Estimate => "estimate", Lower => "lower", Upper => "upper", N => "n", WeightSum => "weight_sum",
 });
@@ -86,6 +90,8 @@ pub enum StatField {
     Fit(FitField),
     /// A level-specific field from a summary interval table.
     Interval(IntervalField),
+    /// Actual requested-percentile output field.
+    Percentile(PercentileField),
     /// A field from a summary table.
     Summary(SummaryField),
     /// Actual ordered cumulative contribution field.
@@ -138,6 +144,12 @@ impl From<IntervalField> for StatField {
     }
 }
 
+impl From<PercentileField> for StatField {
+    fn from(value: PercentileField) -> Self {
+        Self::Percentile(value)
+    }
+}
+
 impl From<SummaryField> for StatField {
     fn from(value: SummaryField) -> Self {
         Self::Summary(value)
@@ -161,6 +173,7 @@ impl StatField {
             Self::Fit(field) => field.name(),
             Self::Summary(field) => field.name(),
             Self::Interval(field) => field.name(),
+            Self::Percentile(field) => field.name(),
             Self::Waterfall(field) => field.name(),
             Self::Original(role) => role.as_str(),
             Self::Custom(field) => field.name(),
@@ -268,6 +281,14 @@ impl<D> StatFieldInfo<D> {
             self.field,
             StatField::Summary(SummaryField::Lower | SummaryField::Upper)
         ));
+    }
+
+    pub(super) fn percentile_cell(&mut self) {
+        self.key_fields = match self.field {
+            StatField::Percentile(_) => &[StatField::Percentile(PercentileField::Percentile)],
+            _ => unreachable!("percentile field"),
+        };
+        self.nullable = Some(false);
     }
 
     /// Fields identifying one row within the producer's group. Empty when no
@@ -737,6 +758,14 @@ impl StatResult {
             field.summary_cell();
         }
         data.intervals = intervals.map(|(method, nested)| IntervalReport { method, nested });
+        self
+    }
+
+    pub(super) fn with_percentile_cells(mut self) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new result");
+        for field in &mut data.fields {
+            field.percentile_cell();
+        }
         self
     }
 

@@ -15,6 +15,8 @@ pub(crate) mod grouped;
 mod interval;
 mod kernel;
 mod ordered;
+mod percentiles;
+pub(crate) use percentiles::MAX_PERCENTILES;
 mod points;
 mod population;
 mod rank;
@@ -41,7 +43,7 @@ pub use kernel::{
 pub(crate) use kernel::{DensityDomain, WidthRule};
 pub(crate) use population::LayerSample;
 pub use results::{
-    BinField, CountPointsField, DensityField, FitField, IntervalField, RankField,
+    BinField, CountPointsField, DensityField, FitField, IntervalField, PercentileField, RankField,
     RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
     StatResult, SummaryField, WaterfallField,
 };

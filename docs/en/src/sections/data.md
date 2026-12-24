@@ -413,9 +413,12 @@ assert list(result.values(I.LOWER)) == [2, 4, 0, 3]
 By default `Stat.summary()` computes means without intervals. Use
 `interval="sd"` for one sample standard deviation on either side of the
 estimate, or `DisplayInterval.percentile(10, 90)` for the 10th and 90th
-percentiles. These single intervals use `S.LOWER` and `S.UPPER`. A custom
-interval receives the original observations and `g.estimate`; return
-absolute endpoints or `None` to leave a gap.
+percentiles. These single intervals use `S.LOWER` and `S.UPPER`. Weighted
+percentile endpoints share the 0–100 lookup of `Stat.percentiles(at=...)`,
+targeting the exact declared endpoint divided by 100; unweighted endpoints
+retain type-7 binary64 interpolation. A custom interval receives the original
+observations and `g.estimate`; return absolute endpoints or `None` to leave
+a gap.
 
 `DisplayInterval.levels` accepts distinct probabilities in `(0, 1]`.
 Quantiles use linear interpolation for ordinary samples and the empirical
@@ -456,8 +459,57 @@ Full recipes for built-in summaries keep both bindings when replacing data.
 In Rust, pass `IntegerValues` to `Layer::weights` for frequencies or
 `NumericValues` for case weights. Use `Layer::sampling_units` for cluster
 keys. The ndarray and Polars adapters use `frequency_weights`, `weights`
-and `sampling_units`, respectively. Binning, density and point reductions accept
-numeric weights only and reject cluster keys.
+and `sampling_units`, respectively. Binning and density accept numeric weights
+only; binning, density, point reductions and percentiles reject cluster keys.
+
+### Percentiles within observed groups
+
+`Stat::percentiles([0., 25., 50., 75., 100.])?` in Rust or
+`Stat.percentiles(at=[0, 25, 50, 75, 100])` in Python requests finite,
+unique percentiles in `[0, 100]` in declaration order. Use
+`Stat::percentiles_count(5)?` / `Stat.percentiles(count=5)` for
+`count >= 2` equally spaced percentiles including 0 and 100. `at` and
+`count` are mutually exclusive, and `get_at()` / `get_count()` read back
+which declaration was used. The Rust constructors return a `Result`; invalid
+requests fail before any observations are evaluated.
+
+The reduction uses each actual panel facet, `group`, and `hue`; `x` is
+not required. The declaration fixes the actual lookup, never a read-back 0–100
+output field. Bound numeric case weights or exact frequency weights use the
+empirical inverse CDF of the exact cumulative mass: `at` targets the exact
+ratio of the declared binary64 percentile to exact 100, and `count` targets
+`index/(count-1)`. Unweighted explicit `at` retains type-7 binary64
+interpolation on the declared value divided by 100. Unweighted `count` takes
+the exact integer type-7 rank `(n-1)*index/(count-1)`: a zero remainder
+returns that order statistic, and a nonzero remainder interpolates the adjacent
+order statistics through the numeric kernel with the exact remainder ratio,
+without generating a rounded 0–100 intermediate. Each group is sorted once for
+all requested percentiles. Missing or non-finite observations and weights are
+errors. Weights must be dimensionless, finite, nonnegative and have positive total mass in each
+actual group. Zero-weight observations remain members, and percentiles reject
+`sampling_units` and `compare_key`. The output fields are
+`PercentileField::{Percentile, Y, Group, Hue}`: `Percentile` is the
+requested 0–100 value, `Y` inherits the response unit, and `Group` /
+`Hue` are present when those roles are bound. Result rows are keyed by the
+requested percentile, and every derived row retains the actual response and
+weight members without creating new observation IDs.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import PercentileField as P, Stat
+
+point = Element.point(x=after_stat(P.PERCENTILE), y=after_stat(P.Y))
+line = Element.line(x=after_stat(P.PERCENTILE), y=after_stat(P.Y))
+layer = Layer(
+    [point, line], y=[0., 8.],
+    stat=Stat.percentiles(count=5),
+)
+run = Drawing(axes=("x", "y")).add(layer).render_with_results()
+result = run.results[0].value
+assert list(result.values(P.PERCENTILE)) == [0., 25., 50., 75., 100.]
+assert list(result.values(P.Y)) == [0., 2., 4., 6., 8.]
+```
 
 ### Rank groups at each observation time
 
@@ -554,7 +606,6 @@ Use `fit.grid(None)` to return to automatic positions. For grouped data,
 equal to its share of the total mass under whole-density normalization.
 These methods return a new declaration. Use `layer.get_stat()` to inspect
 the version bound to a layer.
-
 
 ### Count coincident points or keep one observation
 

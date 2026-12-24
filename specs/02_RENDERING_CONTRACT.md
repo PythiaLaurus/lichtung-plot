@@ -2941,6 +2941,9 @@ retained records, including records with zero weight. Frequency sums are exact
 integers. A single interval adds nullable absolute `Lower` and `Upper` columns.
 SD and SE follow the sample bar rules. Bootstrap draws rerun the estimator
 with their aligned observations. Percentile endpoints use numbers in `[0,100]`.
+A weighted percentile interval endpoint shares the 0–100 lookup of
+`Stat::percentiles(at)`, targeting the exact declared endpoint divided by 100;
+unweighted endpoints retain type-7 binary64 interpolation.
 
 `DisplayInterval::levels` instead produces a second domain, in requested
 level order and then position order. `IntervalField::{X,Level,Lower,Upper}`
@@ -2963,6 +2966,44 @@ Full recipes preserve the group qualifier on a member key as a nested
 The same preparation supplies the line,
 the bands and the returned tables. Portable recipes preserve built-in choices
 and the distinct summary and interval field families.
+
+`Stat::percentiles(at)` and `Stat::percentiles_count(count)` request finite
+unique probabilities in `[0, 100]` in declaration order, or `count >= 2`
+equally spaced percentiles including both endpoints. `at` and `count` are
+mutually exclusive declarations; `get_at()` and `get_count()` read back which
+form was supplied. Rust constructors return `Result` and reject invalid
+requests before binding. Both forms accept at most 1,000,000
+nodes. Validate an explicit sequence as it is read and check the count before
+allocating equally spaced nodes.
+
+Each actual panel facet, explicit group and hue is one reduction unit over the
+bound numeric `Y`; `x` is not required. A group's observations are ordered once
+for all requested percentiles. The declaration fixes the actual lookup; the
+0–100 output field is never read back to form a probability. Bound numeric case
+weights or exact frequency weights use the empirical inverse CDF of the exact
+cumulative mass, with no conversion of frequencies through binary64. For `at`,
+each weighted target is the exact ratio of the declared binary64 percentile to
+exact 100. For `count`, each node index has exact ratio `index/(count-1)`.
+Unweighted explicit `at` retains the existing type-7 binary64 interpolation on
+the declared value divided by 100. Unweighted `count` uses the type-7 rank
+`(n-1)*index/(count-1)` directly as an integer quotient and remainder:
+a zero remainder returns that order statistic, and a nonzero remainder
+interpolates the adjacent order statistics through the numeric kernel using the
+exact remainder ratio, without first forming a rounded 0–100 probability.
+Missing or non-finite observations and weights are errors by default. Weights must be dimensionless, finite, nonnegative and have
+positive total mass in the selected group; percentiles reject `sampling_units`
+and `compare_key`. The result fields are
+`PercentileField::{Percentile, Y, Group, Hue}`; `Percentile` is the requested
+0–100 value, `Y` inherits the response unit, and `Group` / `Hue` appear when
+those roles are bound. Every output row's `key_fields()` is the percentile
+field and `nullable()` is false. The result domain keys are the requested
+percentiles; every row preserves membership of the actual response and bound
+weights, including zero-weight observations, without creating new observation
+IDs or including unrelated display columns. Point and line elements can consume
+the result through `after_stat`, defaulting their coordinates to the
+percentile and response; multiple marks on one layer share one result per group.
+Portable recipes preserve `at` and `count` declarations separately and the
+percentiles field family.
 
 `Stat::count_points()` and `Stat::unique_rows()` each produce one ordered
 domain of observed cells per panel. Equality uses the bound input columns

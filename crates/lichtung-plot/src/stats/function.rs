@@ -98,6 +98,87 @@ impl Stat {
         })
     }
 
+    /// Request sample percentiles in the supplied declaration order.
+    ///
+    /// Unweighted explicit `at` uses type-7 binary64 interpolation. Weighted
+    /// groups use the empirical inverse CDF of the exact cumulative mass with
+    /// the declared binary64 percentile divided by exact 100. Only the
+    /// response and weights contribute membership.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lichtung_plot::{
+    ///     elements::after_stat,
+    ///     stats::{PercentileField, Stat},
+    ///     Element, Layer, NumericValues,
+    /// };
+    ///
+    /// let layer = Layer::new([Element::point()
+    ///     .x(after_stat(PercentileField::Percentile))
+    ///     .y(after_stat(PercentileField::Y))])
+    /// .stat(Stat::percentiles([0.0, 50.0, 100.0])?)?
+    /// .y(NumericValues::new("response", [0.0, 8.0]))?;
+    /// let result = layer.stat_result()?;
+    /// let lichtung_plot::data::DataPayload::Numeric(y) =
+    ///     result.values(PercentileField::Y)?
+    /// else {
+    ///     unreachable!()
+    /// };
+    /// assert_eq!(y.iter().flatten().collect::<Vec<_>>(), [0.0, 4.0, 8.0]);
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    pub fn percentiles(at: impl IntoIterator<Item = f64>) -> Result<Self> {
+        let spec = super::percentiles::PercentilesSpec::at(at)?;
+        Ok(Self {
+            outputs: super::percentiles::PercentilesSpec::outputs(None),
+            producer: Producer::Percentiles(Arc::new(spec)),
+        })
+    }
+
+    /// Request count equally spaced percentiles including both endpoints.
+    ///
+    /// Weighted groups select exact `index/(count-1)` mass; unweighted groups
+    /// take the integer type-7 rank quotient and remainder ratio directly
+    /// without forming a rounded 0–100 intermediate.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lichtung_plot::stats::Stat;
+    ///
+    /// let stat = Stat::percentiles_count(5)?;
+    /// assert_eq!(stat.get_count(), Some(5));
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    pub fn percentiles_count(count: usize) -> Result<Self> {
+        let spec = super::percentiles::PercentilesSpec::count(count)?;
+        Ok(Self {
+            outputs: super::percentiles::PercentilesSpec::outputs(None),
+            producer: Producer::Percentiles(Arc::new(spec)),
+        })
+    }
+
+    pub(crate) fn percentiles_spec(&self) -> Option<&super::percentiles::PercentilesSpec> {
+        if let Producer::Percentiles(spec) = &self.producer {
+            Some(spec)
+        } else {
+            None
+        }
+    }
+
+    /// Explicit percentile sequence, when this is an at-declared producer.
+    pub fn get_at(&self) -> Option<&[f64]> {
+        self.percentiles_spec()
+            .and_then(super::percentiles::PercentilesSpec::at_values)
+    }
+
+    /// Equal-distance percentile count, when this is a count-declared producer.
+    pub fn get_count(&self) -> Option<usize> {
+        self.percentiles_spec()
+            .and_then(super::percentiles::PercentilesSpec::count_value)
+    }
+
     pub(crate) fn summary_spec(&self) -> Option<&SummarySpec> {
         if let Producer::Summary(spec) = &self.producer {
             Some(spec)
@@ -222,6 +303,7 @@ enum Producer {
     Function(Arc<Compute>),
     Points(Reduction),
     Summary(Arc<SummarySpec>),
+    Percentiles(Arc<super::percentiles::PercentilesSpec>),
     Density(Arc<DensitySpec>),
     Bin(Arc<BinSpec>),
     Rank(RankSpec),
@@ -234,6 +316,7 @@ impl PartialEq for Stat {
             (Producer::Points(a), Producer::Points(b)) => a == b,
             (Producer::Rank(a), Producer::Rank(b)) => a == b,
             (Producer::Summary(a), Producer::Summary(b)) => Arc::ptr_eq(a, b),
+            (Producer::Percentiles(a), Producer::Percentiles(b)) => Arc::ptr_eq(a, b),
             (Producer::Bin(a), Producer::Bin(b)) => Arc::ptr_eq(a, b),
             (Producer::Density(a), Producer::Density(b)) => Arc::ptr_eq(a, b),
             _ => false,
@@ -248,6 +331,7 @@ impl std::hash::Hash for Stat {
             Producer::Points(op) => op.hash(state),
             Producer::Rank(spec) => spec.hash(state),
             Producer::Summary(s) => std::ptr::hash(Arc::as_ptr(s), state),
+            Producer::Percentiles(s) => std::ptr::hash(Arc::as_ptr(s), state),
             Producer::Bin(s) => std::ptr::hash(Arc::as_ptr(s), state),
             Producer::Density(s) => std::ptr::hash(Arc::as_ptr(s), state),
         }
@@ -304,6 +388,7 @@ impl Stat {
         match self.producer {
             Producer::Function(_) => None,
             Producer::Summary(ref s) => (!s.local()).then_some("summary"),
+            Producer::Percentiles(_) => Some("percentiles"),
             Producer::Density(ref s) => (!s.local()).then_some("density"),
             Producer::Bin(ref s) => (!s.bins.function_rule()).then_some("bin"),
             Producer::Rank(_) => Some("rank"),
@@ -325,6 +410,10 @@ impl Stat {
     }
 
     pub(crate) fn may_bind(&self, field: &StatField) -> bool {
+        if self.percentiles_spec().is_some() {
+            use super::PercentileField as P;
+            return matches!(field, StatField::Percentile(P::Group | P::Hue));
+        }
         if self.rank_spec().is_some() {
             return matches!(field, StatField::Original(DataRole::Hue));
         }
@@ -367,6 +456,7 @@ impl Stat {
         match self.producer {
             Producer::Function(_) => None,
             Producer::Summary(ref s) => s.coordinate(role),
+            Producer::Percentiles(_) => super::percentiles::PercentilesSpec::coordinate(role),
             Producer::Density(ref s) => s.coordinate(role),
             Producer::Bin(ref s) => s.coordinate(role),
             Producer::Rank(_) => match role {
@@ -392,6 +482,8 @@ impl Stat {
             self.outputs = spec.outputs(Some(layer));
         } else if let Some(spec) = self.summary_spec() {
             self.outputs = spec.outputs(Some(layer));
+        } else if matches!(self.producer, Producer::Percentiles(_)) {
+            self.outputs = super::percentiles::PercentilesSpec::outputs(Some(layer));
         }
         self
     }
@@ -466,7 +558,10 @@ impl Stat {
     ) -> Result<StatResult> {
         operation::run(options, || {
             let authored = authored_layer(layer)?;
-            if self.summary_spec().is_some() || self.is_distribution() || self.rank_spec().is_some()
+            if self.summary_spec().is_some()
+                || self.percentiles_spec().is_some()
+                || self.is_distribution()
+                || self.rank_spec().is_some()
             {
                 authored.validate_mappings(true)?;
             }
@@ -474,6 +569,10 @@ impl Stat {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates the panel and dispatches grouped and shared statistical producers"
+    )]
     pub(crate) fn prepare<T>(
         &self,
         layer: &AuthoredLayer,
@@ -513,6 +612,9 @@ impl Stat {
         }
         if let Some(spec) = self.summary_spec() {
             spec.validate(layer)?;
+        }
+        if self.percentiles_spec().is_some() {
+            super::percentiles::PercentilesSpec::validate(layer)?;
         }
         let sources: Arc<[DataValue]> = inputs.into();
         let groups = select_groups(
@@ -559,6 +661,16 @@ impl Stat {
                     slots: &slots,
                     key: key.as_ref(),
                     facet,
+                };
+                return consume(Some(first), group.compute(spec)?);
+            }
+            if let Producer::Percentiles(spec) = &self.producer {
+                let group = super::percentiles::Group {
+                    layer,
+                    owner,
+                    sources: sources.as_ref(),
+                    slots: &slots,
+                    key: key.as_ref(),
                 };
                 return consume(Some(first), group.compute(spec)?);
             }

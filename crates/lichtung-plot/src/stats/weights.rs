@@ -128,14 +128,7 @@ impl FitWeights {
         }
         for slot in 0..len {
             crate::operation::check()?;
-            let ok = match self {
-                Self::Numeric(v) => v
-                    .get(slot)
-                    .flatten()
-                    .is_some_and(|w| w.is_finite() && w >= 0.),
-                Self::Frequency(v) => v.get(slot).flatten().is_some_and(|w| !w.is_negative()),
-            };
-            if !ok {
+            if !self.is_nonnegative_finite(slot) {
                 let value = match self {
                     Self::Numeric(v) => v.get(slot).flatten().map(|w| w.to_string()),
                     Self::Frequency(v) => v.get(slot).flatten().map(|w| w.to_bigint().to_string()),
@@ -150,6 +143,16 @@ impl FitWeights {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn is_nonnegative_finite(&self, slot: usize) -> bool {
+        match self {
+            Self::Numeric(v) => v
+                .get(slot)
+                .flatten()
+                .is_some_and(|w| w.is_finite() && w >= 0.),
+            Self::Frequency(v) => v.get(slot).flatten().is_some_and(|w| !w.is_negative()),
+        }
     }
 
     pub(crate) fn select(&self, slots: &[usize]) -> Result<Self> {
