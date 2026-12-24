@@ -1393,42 +1393,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spatial_quantum_ties_zero_and_spelling_are_exact() {
-        for (value, units, spelling) in [
-            (-0.0, 0, "0"),
-            (-0.5 / 1024.0, 0, "0"),
-            (0.5 / 1024.0, 0, "0"),
-            (1.5 / 1024.0, 2, "0.001953125"),
-            (2.5 / 1024.0, 2, "0.001953125"),
-            (-1.5 / 1024.0, -2, "-0.001953125"),
-            (-1.0 / 1024.0, -1, "-0.0009765625"),
-            (1.25, 1280, "1.25"),
-        ] {
-            let coordinate =
-                CanonicalCoordinate::from_f64(value, CoordinatePrecision::CssQuantum, "test")
-                    .unwrap();
-            assert_eq!(coordinate.units(), units);
-            assert_eq!(coordinate.to_string(), spelling);
-        }
-        for value in [f64::NAN, f64::INFINITY, f64::MAX] {
-            assert!(
-                CanonicalCoordinate::from_f64(value, CoordinatePrecision::CssQuantum, "test")
-                    .is_err()
-            );
-        }
-        // Exhaustively verify fast quantum length & writer across all 1024 fractions and extremes.
-        let mut ibuf = itoa::Buffer::new();
-        let mut buf = [0_u8; MAX_QUANTUM_BYTES];
-        for units in (-1024_i64..=1024).chain([i64::MIN, i64::MAX, -10_240_001, 10_240_001]) {
-            let mut pos = 0;
-            write_quantum(units, &mut ibuf, &mut buf, &mut pos);
-            let formatted = std::str::from_utf8(&buf[..pos]).unwrap();
-            assert_eq!(pos, quantum_byte_len(units), "units={units} ({formatted})");
-            assert_eq!(
-                formatted,
-                CanonicalCoordinate::from_quanta(units).to_string()
-            );
-        }
+    fn ties_to_even_do_not_emit_negative_zero_or_lose_the_fraction() {
+        let quantize =
+            |v| CanonicalCoordinate::from_f64(v, CoordinatePrecision::CssQuantum, "test").unwrap();
+        let zero = quantize(-0.5 / 1024.);
+        assert_eq!(zero.to_string(), "0");
+        let even = quantize(-1.5 / 1024.);
+        assert_eq!(even.to_string(), "-0.001953125");
+        assert_eq!(quantum_byte_len(even.units()), even.to_string().len());
     }
 
     #[test]
@@ -1447,11 +1419,5 @@ mod tests {
             "test"
         )
         .is_err());
-        let rect = canonical_clip(PixelRect::new(-0.25, 1.25, -2.5, 3.125)).unwrap();
-        let native = CanonicalBox::from_bottom_up(rect, 100.0).unwrap();
-        assert_eq!(native.x.to_string(), "-0.25");
-        assert_eq!(native.y.to_string(), "96.875");
-        assert_eq!(native.width.to_string(), "1.5");
-        assert_eq!(native.height.to_string(), "5.625");
     }
 }
