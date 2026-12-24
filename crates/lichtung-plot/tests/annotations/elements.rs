@@ -964,3 +964,103 @@ fn published_summary_draws_one_ribbon_per_mass_from_the_same_reduction() -> Resu
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     Ok(())
 }
+
+#[test]
+fn published_density_layers_share_coordinates_only_within_their_own_plot() -> Result<()> {
+    use lichtung_plot::{
+        data::{DataPayload, SourceMember, SourceRows},
+        elements::{after_stat, DrawnSelector, LayerSlot, Overlay},
+        layout::{FacetSpec, PanelPath},
+        stats::{
+            Bandwidth, DensityField as F, DistributionNormalization, DistributionScope, Kernel,
+            ScientificResult, Stat,
+        },
+        Canvas,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let width = Bandwidth::function(move |sample| {
+        count.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(sample.values().len(), 1);
+        Ok(1.)
+    });
+    let spec = Stat::density(width)
+        .kernel(Kernel::Triangular)
+        .grid_scope(DistributionScope::Plot)
+        .normalization(DistributionNormalization::Pooled)
+        .cumulative(true);
+    let plot = |offset: f64| -> Result<_> {
+        let curve = Element::line().y(after_stat(F::Density));
+        let layer = Layer::new([curve])
+            .stat(spec.clone())?
+            .x(NumericValues::new(
+                "distance",
+                [offset + 2., offset, offset + 7.],
+            ))?
+            .weights(NumericValues::new("mass", [3., 1., 0.]))?
+            .source_rows(SourceRows::new([71, 83, 95])?)?;
+        Plot::scatter(
+            NumericValues::new("x", [offset, offset + 2.]),
+            NumericValues::new("y", [0., 0.]),
+        )
+        .facet(FacetSpec::column(CategoryValues::new("site", ["a", "b"])?))
+        .add_with(
+            layer,
+            Overlay::split(CategoryValues::new("site", ["b", "a", "b"])?),
+        )
+    };
+    let page = Canvas::grid(2, 1)?
+        .panel(0, 0, plot(0.)?)?
+        .panel(1, 0, plot(10.)?)?;
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let run = page.render_with_results()?;
+    drop(page);
+    assert_eq!(run.results().len(), 4);
+    for row in 0..2 {
+        let mut grid = None;
+        let offset = if row == 0 { 0. } else { 10. };
+        for (site, mass, ids) in [("a", 0.25, &[83][..]), ("b", 0.75, &[71, 95][..])] {
+            let panel = PanelPath::root().panel(row, 0).facet(site);
+            let entry = run.results().iter().find(|v| v.panel() == &panel).unwrap();
+            let ScientificResult::Stat(result) = entry.value() else {
+                panic!("density layer")
+            };
+            let DataPayload::Numeric(x) = result.values(F::X)? else {
+                panic!("grid")
+            };
+            let x = x.iter().flatten().collect::<Vec<_>>();
+            assert_eq!((x[0], x[x.len() - 1]), (offset - 3., offset + 5.));
+            if let Some(previous) = grid.replace(x) {
+                assert_eq!(grid.as_ref(), Some(&previous));
+            }
+            let DataPayload::Numeric(cdf) = result.values(F::Cumulative)? else {
+                panic!("probability")
+            };
+            assert_eq!(cdf.iter().flatten().last(), Some(mass));
+            let relation = result.get_members(F::Density)?[0].as_ref().unwrap();
+            assert_eq!(
+                relation.entries()[0]
+                    .members()
+                    .unwrap()
+                    .iter()
+                    .filter_map(SourceMember::row_id)
+                    .collect::<Vec<_>>(),
+                ids
+            );
+            let selector = DrawnSelector::new()
+                .panel(panel)
+                .slot(LayerSlot::Added(0))
+                .role(ElementRole::Line);
+            let curve = run.output().select_drawn(&selector)?;
+            assert!(!curve.is_empty() && curve.height() > 0.);
+        }
+    }
+    assert!(svg(run.output())?.contains("<svg"));
+    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
+    assert_eq!(calls.load(Ordering::Relaxed), 4);
+    Ok(())
+}

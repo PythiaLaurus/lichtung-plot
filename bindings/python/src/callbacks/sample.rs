@@ -224,6 +224,21 @@ fn call<'py>(callback: &Bound<'py, PyAny>, view: &SampleView<'_>) -> PyResult<Bo
     },))
 }
 
+pub(crate) fn bind_kernel(
+    py: Python<'_>,
+    native: &Arc<lichtung_plot::stats::KernelFunction>,
+    roots: &CallbackRoots,
+) -> PyResult<()> {
+    for (index, root) in roots.iter().enumerate() {
+        root.try_borrow(py)?
+            .bind_element(gc::ElementCallback::Kernel(
+                gc::KernelId(native.clone()),
+                index,
+            ));
+    }
+    Ok(())
+}
+
 pub(crate) fn kernel_function(
     callback: &Bound<'_, PyAny>,
     role: &'static str,
@@ -266,6 +281,11 @@ pub(crate) fn bandwidth_function(
     } else {
         Bandwidth::function(evaluate)
     };
+    if let Bandwidth::Function(f) | Bandwidth::FactorFunction(f) = &native {
+        roots[0]
+            .try_borrow(callback.py())?
+            .bind_element(gc::ElementCallback::Bandwidth(f.clone()));
+    }
     Ok((native, roots))
 }
 

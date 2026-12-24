@@ -39,6 +39,40 @@ struct DensityDisplayData {
     domain: DataDomainInfo,
 }
 
+pub(super) fn density_fields(
+    owner: &ElementRef,
+    keys: &crate::data::group_key::CollectiveKeys,
+    members: &SourceMembers,
+    x: crate::NumericValues,
+    density: crate::NumericValues,
+    cumulative: Option<crate::NumericValues>,
+) -> Result<StatResult> {
+    let len = x.len();
+    let mut columns = vec![
+        (DensityField::X.into(), DataPayload::Numeric(x)),
+        (DensityField::Density.into(), DataPayload::Numeric(density)),
+    ];
+    if let Some(column) = cumulative {
+        columns.push((
+            DensityField::Cumulative.into(),
+            DataPayload::Numeric(column),
+        ));
+    }
+    for (field, key) in [
+        (DensityField::Group, keys.group.as_ref()),
+        (DensityField::Hue, keys.hue.as_ref()),
+    ] {
+        if let Some(key) = key {
+            crate::data::source::reserve_source(&mut columns, 1)?;
+            columns.push((field.into(), key.column(len)?));
+        }
+    }
+    let relations =
+        crate::data::source::collect_source((0..len).map(|_| Ok(Some(members.clone()))))?;
+    StatResult::single_domain(owner, keys.key().as_ref(), columns, relations)
+        .map(StatResult::with_density_nodes)
+}
+
 impl DensityResult {
     /// The same actual evaluation fields consumed by scientific readback.
     pub fn fields(&self) -> &StatResult {
@@ -122,7 +156,6 @@ impl DensityResult {
         members: &SourceMembers,
     ) -> Result<Self> {
         let keys = crate::data::group_key::CollectiveKeys::new(chart, identity)?;
-        let group = keys.key();
         let x = measured(
             numeric_column(values.name, values.grid.iter().copied())?,
             values.measure.map(|m| m.position.target()),
@@ -131,36 +164,11 @@ impl DensityResult {
             numeric_column("density", values.densities.iter().copied())?,
             values.measure.map(|m| m.height.target()),
         )?;
-        let mut columns = vec![
-            (DensityField::X.into(), DataPayload::Numeric(x)),
-            (DensityField::Density.into(), DataPayload::Numeric(density)),
-        ];
-        if let Some((cdf, unit)) = values.cumulative {
-            let column = numeric_column("cumulative", cdf.iter().copied())?.unit(unit)?;
-            columns.push((
-                DensityField::Cumulative.into(),
-                DataPayload::Numeric(column),
-            ));
-        }
-        for (field, key) in [
-            (DensityField::Group, keys.group.as_ref()),
-            (DensityField::Hue, keys.hue.as_ref()),
-        ] {
-            if let Some((name, key)) = key {
-                crate::data::source::reserve_source(&mut columns, 1)?;
-                columns.push((
-                    field.into(),
-                    crate::data::group_key::key_column(
-                        name,
-                        std::iter::repeat_n(key.clone(), values.grid.len()),
-                    )?,
-                ));
-            }
-        }
-        let relations = crate::data::source::collect_source(
-            (0..values.grid.len()).map(|_| Ok(Some(members.clone()))),
-        )?;
-        let fields = StatResult::single_domain(owner, group.as_ref(), columns, relations)?;
+        let cumulative = values
+            .cumulative
+            .map(|(cdf, unit)| numeric_column("cumulative", cdf.iter().copied())?.unit(unit))
+            .transpose()?;
+        let fields = density_fields(owner, &keys, members, x, density, cumulative)?;
         let values_measure = values.measure;
         let display = values
             .display

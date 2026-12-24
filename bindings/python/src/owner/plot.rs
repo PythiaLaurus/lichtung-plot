@@ -3458,11 +3458,7 @@ owner_api! {
             config.native = if grid.is_none() {
                 config.native.clear_grid()
             } else {
-                let points = if let Ok(grid) = grid.cast::<values::data::access::PyEvaluationGrid>() {
-                    grid.get().native.clone()
-                } else {
-                    core::data::EvaluationGrid::points(input::direct_axis(grid)?)
-                };
+                let points=values::distribution::grid(grid)?;
                 config.native.grid(points).map_err(crate::native_error)?
             };
             Ok(NativePlot::Density(config))
@@ -3470,52 +3466,29 @@ owner_api! {
     }
 
     fn get_distribution_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        use core::stats::DistributionScope as Scope;
         let native = native_snapshot(self.native.as_ref())?;
         let scope = match native.as_ref() {
             NativePlot::Density(config) => config.native.get_grid_scope(),
             NativePlot::Histogram(config) => config.native.get_bin_scope(),
             _ => return Err(PyTypeError::new_err("scope requires a sample distribution")),
         };
-        let name = match scope {
-            Scope::Group => "group",
-            Scope::Panel => "panel",
-            Scope::Plot => "plot",
-            Scope::By(by) => return Ok(values::data::access::dimension_tuple(py, by.dimensions())?.into_any().unbind()),
-            _ => return Err(PyValueError::new_err("unsupported distribution scope")),
-        };
-        Ok(PyString::new(py, name).into_any().unbind())
+        values::distribution::get_scope(py,scope)
     }
 
     fn get_distribution_normalization(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        use core::stats::DistributionNormalization as Norm;
         let native = native_snapshot(self.native.as_ref())?;
         let policy = match native.as_ref() {
             NativePlot::Density(config) => config.native.get_normalization(),
             NativePlot::Histogram(config) => config.native.get_normalization(),
             _ => return Err(PyTypeError::new_err("normalization requires a sample distribution")),
         };
-        let name = match policy {
-            Norm::WithinGroup => "within_group",
-            Norm::WithinPanel => "within_panel",
-            Norm::Pooled => "pooled",
-            Norm::By(by) => return Ok(values::data::access::dimension_tuple(py, by.dimensions())?.into_any().unbind()),
-            _ => return Err(PyValueError::new_err("unsupported normalization")),
-        };
-        Ok(PyString::new(py, name).into_any().unbind())
+        values::distribution::get_normalization(py,policy)
     }
 
     #[pyo3(signature = (scope, by))]
     fn distribution_scope(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
-        use core::stats::DistributionScope as Scope;
         Self::update(slf, |native| {
-            let policy = match (scope, by) {
-                (Some("group"), None) => Scope::Group,
-                (Some("panel"), None) => Scope::Panel,
-                (Some("plot"), None) => Scope::Plot,
-                (None, Some(by)) => Scope::by(values::data::access::group_dimensions(by)?).map_err(crate::native_error)?,
-                _ => return Err(PyValueError::new_err("distribution scope requires group, panel, plot, or by alone")),
-            };
+            let policy=values::distribution::scope(scope,by)?;
             match native {
                 NativePlot::Density(mut config) => {
                     config.native = config.native.grid_scope(policy);
@@ -3532,15 +3505,8 @@ owner_api! {
 
     #[pyo3(signature = (scope, by))]
     fn distribution_normalization(slf: &Bound<'_, Self>, scope: Option<&str>, by: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
-        use core::stats::DistributionNormalization as Norm;
         Self::update(slf, |native| {
-            let policy = match (scope, by) {
-                (Some("within_group"), None) => Norm::WithinGroup,
-                (Some("within_panel"), None) => Norm::WithinPanel,
-                (Some("pooled"), None) => Norm::Pooled,
-                (None, Some(by)) => Norm::by(values::data::access::group_dimensions(by)?).map_err(crate::native_error)?,
-                _ => return Err(PyValueError::new_err("normalization requires within_group, within_panel, pooled, or by alone")),
-            };
+            let policy=values::distribution::normalization(scope,by)?;
             match native {
                 NativePlot::Density(mut config) => {
                     config.native = config.native.normalization(policy);
@@ -3568,11 +3534,7 @@ owner_api! {
         let NativePlot::Density(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("density boundary requires a Density"));
         };
-        match config.native.get_boundary() {
-            core::stats::DensityBoundary::Reflect => Ok("reflect"),
-            core::stats::DensityBoundary::Truncate => Ok("truncate"),
-            _ => Err(PyValueError::new_err("unsupported density boundary")),
-        }
+        values::distribution::get_boundary(config.native.get_boundary())
     }
 
     fn get_density_support_norm(&self) -> PyResult<&'static str> {
@@ -3580,11 +3542,7 @@ owner_api! {
         let NativePlot::Density(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("density normalization requires a Density"));
         };
-        match config.native.get_support_norm() {
-            core::stats::SupportNorm::WholeDensity => Ok("whole_density"),
-            core::stats::SupportNorm::WithinSupport => Ok("within_support"),
-            _ => Err(PyValueError::new_err("unsupported density normalization")),
-        }
+        values::distribution::get_support_norm(config.native.get_support_norm())
     }
 
     fn get_density_cumulative(&self) -> PyResult<bool> {
@@ -4850,11 +4808,7 @@ owner_api! {
 
     fn kernel(slf: &Bound<'_, Self>, kernel: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
-            let (kernel, roots) = if let Ok(f) = kernel.extract::<PyRef<'_, values::PyKernelFunction>>() {
-                f.snapshot(kernel.py())?
-            } else {
-                (policy::kernel(kernel.extract()?)?, Vec::new())
-            };
+            let (kernel,roots)=values::distribution::kernel(kernel)?;
             let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.kernel(kernel))?;
             Ok((CallbackSlot::Kernel, roots, edited))
         })
@@ -4878,12 +4832,7 @@ owner_api! {
     }
 
     fn density_support(slf: &Bound<'_, Self>, support: &Bound<'_, PyAny>) -> PyResult<()> {
-        let limits = if support.is_none() {
-            None
-        } else {
-            let (lower,upper) = support.extract::<(Bound<'_,PyAny>,Bound<'_,PyAny>)>()?;
-            Some((input::numeric_argument::<f64>(&lower)?, input::numeric_argument::<f64>(&upper)?))
-        };
+        let limits=values::distribution::support(support)?;
         Self::update(slf, |native| {
             let NativePlot::Density(mut config) = native else {
                 return Err(PyTypeError::new_err("density support requires a Density"));
@@ -4894,11 +4843,7 @@ owner_api! {
     }
 
     fn density_boundary(slf: &Bound<'_, Self>, boundary: &str) -> PyResult<()> {
-        let policy = match boundary {
-            "truncate" => core::stats::DensityBoundary::Truncate,
-            "reflect" => core::stats::DensityBoundary::Reflect,
-            _ => return Err(PyValueError::new_err("density boundary must be truncate or reflect")),
-        };
+        let policy=values::distribution::boundary(boundary)?;
         Self::update(slf, |native| {
             let NativePlot::Density(mut config) = native else {
                 return Err(PyTypeError::new_err("density boundary requires a Density"));
@@ -4909,11 +4854,7 @@ owner_api! {
     }
 
     fn density_support_norm(slf: &Bound<'_, Self>, norm: &str) -> PyResult<()> {
-        let policy = match norm {
-            "whole_density" => core::stats::SupportNorm::WholeDensity,
-            "within_support" => core::stats::SupportNorm::WithinSupport,
-            _ => return Err(PyValueError::new_err("density support_norm must be whole_density or within_support")),
-        };
+        let policy=values::distribution::support_norm(norm)?;
         Self::update(slf, |native| {
             let NativePlot::Density(mut config) = native else {
                 return Err(PyTypeError::new_err("density normalization requires a Density"));

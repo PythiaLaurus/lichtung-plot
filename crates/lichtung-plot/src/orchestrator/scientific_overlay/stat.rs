@@ -15,34 +15,122 @@ pub(crate) struct PreparedStat {
     size_guides: Vec<usize>,
 }
 
-/// A computed coordinate can introduce a date or time axis. Evaluate before
-/// temporal pooling so every consumer uses the same occurrence and domain.
-pub(super) fn prepare_panel(panel: &mut PlotRegistrationBuild<'_>) -> Result<()> {
-    let facet = panel.scope.numeric_owner.original_facet.as_ref();
-    for entry in panel.source.added_layers_spec() {
-        let Some(layer) = entry.as_authored() else {
-            continue;
-        };
-        if layer.visible
-            && layer.stat.is_some()
-            && layer.matches_destination(panel.source, facet, &panel.scope.local_panel_path())
-        {
-            let prepared = prepare(panel, entry.slot, layer)
-                .map_err(|e| e.with_prefix(&format!("added layer {}", entry.slot)))?;
-            reserve_source(&mut panel.scientific_overlays, 1)?;
-            panel.scientific_overlays.push(ScientificOverlaySlot::Stat {
-                slot: entry.slot,
-                prepared: Box::new(prepared),
-            });
+/// Distribution fits are local to a single placement and layer slot.
+/// Ranges name the actual registered facets, including empty cells.
+pub(super) struct Populations<'a> {
+    partitions: &'a [std::ops::Range<usize>],
+    plans: std::collections::HashMap<usize, crate::plots::density::LayerPlan>,
+}
+
+impl<'a> Populations<'a> {
+    pub(super) fn new(partitions: &'a [std::ops::Range<usize>]) -> Self {
+        Self {
+            partitions,
+            plans: std::collections::HashMap::new(),
         }
     }
-    Ok(())
+
+    /// Prepare before pooling temporal axes, once in panel and declaration order.
+    pub(super) fn prepare_panel(
+        &mut self,
+        panels: &mut [PlotRegistrationBuild<'_>],
+        index: usize,
+    ) -> Result<()> {
+        while self
+            .partitions
+            .first()
+            .is_some_and(|range| index >= range.end)
+        {
+            self.plans.clear();
+            self.partitions = &self.partitions[1..];
+        }
+        let partition = self
+            .partitions
+            .first()
+            .filter(|range| range.contains(&index));
+        let source = panels[index].source;
+        for entry in source.added_layers_spec() {
+            let Some(layer) = entry.as_authored() else {
+                continue;
+            };
+            let panel = &panels[index];
+            let facet = panel.scope.numeric_owner.original_facet.as_ref();
+            if layer.visible
+                && layer.stat.is_some()
+                && layer.matches_destination(source, facet, &panel.scope.local_panel_path())
+            {
+                let prepared = prepare(
+                    panel,
+                    entry.slot,
+                    layer,
+                    partition.map(|range| &panels[range.clone()]),
+                    &mut self.plans,
+                )
+                .map_err(|e| e.with_prefix(&format!("added layer {}", entry.slot)))?;
+                let overlays = &mut panels[index].scientific_overlays;
+                reserve_source(overlays, 1)?;
+                overlays.push(ScientificOverlaySlot::Stat {
+                    slot: entry.slot,
+                    prepared: Box::new(prepared),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Only rows routed to an actual destination train shared grids and denominators.
+fn shared_density<'a>(
+    panels: &[PlotRegistrationBuild<'_>],
+    slot: usize,
+    layer: &AuthoredLayer,
+    spec: &crate::stats::DensitySpec,
+    plans: &'a mut std::collections::HashMap<usize, crate::plots::density::LayerPlan>,
+) -> Result<&'a crate::plots::density::LayerPlan> {
+    use std::collections::hash_map::Entry;
+    plans
+        .try_reserve(1)
+        .map_err(|e| Error::Render(format!("layer density populations: {e}").into()))?;
+    match plans.entry(slot) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let len = layer.row_count().unwrap_or_default();
+            let mut mask = Vec::new();
+            reserve_source(&mut mask, len)?;
+            mask.resize(len, false);
+            for panel in panels {
+                crate::operation::check()?;
+                let facet = panel.scope.numeric_owner.original_facet.as_ref();
+                if !layer.matches_destination(panel.source, facet, &panel.scope.local_panel_path())
+                {
+                    continue;
+                }
+                if let Some(keep) = layer.row_mask(facet) {
+                    for (all, here) in mask.iter_mut().zip(keep) {
+                        *all |= here;
+                    }
+                } else {
+                    mask.fill(true);
+                    break;
+                }
+            }
+            let sample = crate::stats::LayerSample::new(
+                layer,
+                panels[0].source.facet_spec(),
+                None,
+                Some(&mask),
+            )?;
+            Ok(entry.insert(spec.train(sample, None)?))
+        }
+    }
 }
 
 fn prepare(
     panel: &PlotRegistrationBuild<'_>,
     slot: usize,
     layer: &AuthoredLayer,
+    siblings: Option<&[PlotRegistrationBuild<'_>]>,
+    plans: &mut std::collections::HashMap<usize, crate::plots::density::LayerPlan>,
 ) -> Result<PreparedStat> {
     let host = panel.source;
     let scope = &panel.scope;
@@ -70,6 +158,15 @@ fn prepare(
         ));
     }
     let inputs = crate::elements::ops::authored_layer_data(layer, &owner, Some(host));
+    let selection = if let (Some(spec), Some(siblings), Some(_)) =
+        (producer.density_spec(), siblings, layer.split.as_ref())
+    {
+        crate::stats::StatSelection::SharedDensity(shared_density(
+            siblings, slot, layer, spec, plans,
+        )?)
+    } else {
+        crate::stats::StatSelection::All
+    };
     let groups = producer.prepare(
         layer,
         &owner,
@@ -79,7 +176,7 @@ fn prepare(
             .original_facet
             .as_ref()
             .zip(host.facet_spec()),
-        crate::stats::StatSelection::All,
+        selection,
         |first, value| Ok((first, value)),
     )?;
     let mut views = Vec::new();

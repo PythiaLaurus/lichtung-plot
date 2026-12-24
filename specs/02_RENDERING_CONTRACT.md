@@ -2768,6 +2768,26 @@ one entry per group with its actual layer and panel. Exporting a process-local
 producer to a portable recipe fails without executing it. Frozen output can
 be reused after the producer is dropped.
 
+`Stat::density` estimates a one-dimensional distribution from the layer's
+finite numeric X observations and optional nonnegative relative weights.
+The density and any cumulative probabilities use the same estimator,
+bandwidth, kernel, support, evaluation grid and mass rules as sample Density.
+Group and hue partition observations within actual panels. Grid sharing and
+normalization are independent. A split layer pools only its own routed rows
+within one plot occurrence. Sharing coordinates across panels fits each
+participating group once. A single-group read resolves the key before fitting;
+other groups need fitting only when they determine the chosen grid.
+
+`DensityField::X` is the unique key of the non-null evaluation rows. Density
+is per unit difference in X. `cumulative(true)` adds the dimensionless
+`DensityField::Cumulative` and selects it as the default y coordinate.
+Explicit mappings may still select `DensityField::Density`. Every node cites
+the group's original X and weight members, including records with zero weight.
+An explicit `DataRole::EvaluationGrid` has its own positional domain without
+observation IDs. Full recipes encode `kind="density"` and bind `grid.points`
+independently of the layer's observation columns. Custom bandwidths and
+kernels are process-local.
+
 `Stat::summary` reduces the finite y observations of each observed x in
 each actual group, preserving input order within cells. Numeric and temporal
 positions are ordered by their original values, using exact instant or duration

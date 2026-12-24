@@ -584,6 +584,13 @@ pub(crate) fn authored_layer_data(
     }
     roles.authored_sources = sources;
     visit_auxiliary_columns(layer, |role, column| roles.axis(role, &column));
+    if let Some(grid) = layer
+        .stat
+        .as_ref()
+        .and_then(|s| s.density_spec()?.grid.as_ref())
+    {
+        roles.density_grid(grid);
+    }
     roles.values
 }
 
@@ -722,6 +729,22 @@ impl<'a> RoleInventory<'a> {
         self.owner.instance()
     }
 
+    fn density_grid(&mut self, grid: &crate::data::EvaluationGrid) {
+        let x = grid.density_points().expect("validated density grid");
+        let domain = self.domain(
+            DomainSlot::EvaluationGrid,
+            x.len(),
+            vec![DataComponentInfo::numeric(vec!["points".into()], x)],
+        );
+        self.push(
+            Role::EvaluationGrid,
+            DataPayload::EvaluationGrid(grid.clone()),
+            None,
+            None,
+            vec![domain],
+        );
+    }
+
     fn domain(
         &self,
         slot: DomainSlot,
@@ -739,6 +762,8 @@ impl<'a> RoleInventory<'a> {
             }
         } else if slot == DomainSlot::Observations {
             rows = self.explicit_rows.as_ref();
+        } else if slot == DomainSlot::EvaluationGrid {
+            revision = self.revision(Role::EvaluationGrid);
         }
         DataDomainInfo::bound(
             DataDomainRef::bound(self.owner, slot, revision),
@@ -1031,19 +1056,7 @@ impl<'a> RoleInventory<'a> {
             } => {
                 self.numeric(Role::Value, values);
                 if let Some(grid) = grid {
-                    let x = grid.density_points().expect("validated density grid");
-                    let domain = self.domain(
-                        DomainSlot::EvaluationGrid,
-                        x.len(),
-                        vec![DataComponentInfo::numeric(vec!["points".into()], x)],
-                    );
-                    self.push(
-                        Role::EvaluationGrid,
-                        DataPayload::EvaluationGrid(grid.clone()),
-                        None,
-                        None,
-                        vec![domain],
-                    );
+                    self.density_grid(grid);
                 }
                 if let Some(weights) = weights {
                     self.numeric(Role::Weights, weights);

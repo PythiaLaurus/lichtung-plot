@@ -6,6 +6,7 @@ pub(crate) mod component;
 pub(crate) mod composition;
 pub(crate) mod cvd;
 pub(crate) mod data;
+pub(crate) mod distribution;
 pub(crate) mod elements;
 mod font;
 mod guides;

@@ -68,6 +68,13 @@ impl PartialEq for BandwidthFunction {
     }
 }
 
+impl Eq for BandwidthFunction {}
+impl std::hash::Hash for BandwidthFunction {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(std::sync::Arc::as_ptr(&self.0), state);
+    }
+}
+
 impl BandwidthFunction {
     pub(crate) fn apply(&self, sample: &super::SampleView<'_>) -> crate::Result<f64> {
         let width = super::summary::call(self.0.as_ref(), sample)?;

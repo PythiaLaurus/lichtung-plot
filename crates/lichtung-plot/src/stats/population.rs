@@ -1,5 +1,8 @@
 //! Independent population choices for binning, evaluation and probability mass.
 
+mod layer;
+pub(crate) use layer::LayerSample;
+
 use super::{FitWeights, SampleRows};
 use crate::{
     data::source::collect_source,
@@ -186,11 +189,16 @@ impl DistributionSource for crate::builder::PlotDescription {
 
 /// One dimension per distinct scientific variable. A second role for the same
 /// collective can address it, but cannot make a second copy of the mass.
+enum DimensionValues<'a> {
+    Column(&'a crate::CategoryValues),
+    Fixed(&'a RawKey),
+}
+
 struct Dimension<'a> {
     role: GroupDimension,
     alias: Option<GroupDimension>,
     name: RawKey,
-    values: &'a crate::CategoryValues,
+    values: DimensionValues<'a>,
 }
 
 pub(crate) struct PopulationKeys<'a> {
@@ -212,7 +220,7 @@ impl<'a> PopulationKeys<'a> {
                     role,
                     alias,
                     name: values.original_field(),
-                    values,
+                    values: DimensionValues::Column(values),
                 });
             }
         };
@@ -224,6 +232,23 @@ impl<'a> PopulationKeys<'a> {
             add(Hue, None, hue);
         }
         Self { fields }
+    }
+
+    /// A broadcast or explicitly targeted layer has one real panel key
+    /// for its entire sample, independently of the host's row count.
+    fn fixed_facets(mut self, facets: &'a [(GroupDimension, RawKey, RawKey)]) -> Self {
+        for (role, name, key) in facets.iter().rev() {
+            self.fields.insert(
+                0,
+                Dimension {
+                    role: *role,
+                    alias: None,
+                    name: name.clone(),
+                    values: DimensionValues::Fixed(key),
+                },
+            );
+        }
+        self
     }
 
     pub(crate) fn resolve(&self, scope: &DistributionScope) -> Result<Vec<usize>> {
@@ -297,13 +322,14 @@ impl<'a> PopulationKeys<'a> {
     pub(crate) fn row(&self, slot: usize) -> Result<Vec<RawKey>> {
         self.fields
             .iter()
-            .map(|d| {
-                d.values.key_at(slot).ok_or_else(|| {
+            .map(|d| match d.values {
+                DimensionValues::Fixed(key) => Ok(key.clone()),
+                DimensionValues::Column(column) => column.key_at(slot).ok_or_else(|| {
                     Error::Data(
                         format!("missing distribution dimension {:?} at slot {slot}", d.role)
                             .into(),
                     )
-                })
+                }),
             })
             .collect()
     }
@@ -355,13 +381,13 @@ mod tests {
                     role: GroupDimension::Group,
                     alias: Some(GroupDimension::Hue),
                     name: RawKey::from("hue"),
-                    values: &hue,
+                    values: DimensionValues::Column(&hue),
                 },
                 Dimension {
                     role: GroupDimension::FacetColumn,
                     alias: None,
                     name: RawKey::from("site"),
-                    values: &site,
+                    values: DimensionValues::Column(&site),
                 },
             ],
         };

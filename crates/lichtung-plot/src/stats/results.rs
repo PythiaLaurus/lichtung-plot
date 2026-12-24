@@ -207,6 +207,11 @@ impl StatFieldInfo<()> {
 impl<D> StatFieldInfo<D> {
     // Other producers (including supplied estimates) can use the same
     // field family with different keys. Only the producer declares a row key.
+    pub(super) fn density_node(&mut self) {
+        self.key_fields = &[StatField::Density(DensityField::X)];
+        self.nullable = Some(false);
+    }
+
     pub(super) fn summary_cell(&mut self) {
         self.key_fields = match self.field {
             StatField::Summary(_) => &[StatField::Summary(SummaryField::X)],
@@ -638,6 +643,13 @@ impl StatResult {
 
     pub(crate) fn result_domains(&self) -> &ResultDomains {
         &self.0.domains
+    }
+
+    pub(crate) fn with_density_nodes(mut self) -> Self {
+        for field in &mut Arc::get_mut(&mut self.0).expect("new result").fields {
+            field.density_node();
+        }
+        self
     }
 
     pub(super) fn with_summary_cells(

@@ -10,6 +10,7 @@ use crate::{
     stats::{CountPointsField, IntervalField, Stat, StatField, SummaryField},
 };
 
+mod density;
 mod summary;
 
 pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -23,11 +24,22 @@ pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
         ),
         grammar::object([("kind", grammar::literal("unique_rows"))], &["kind"]),
         summary::schema(ctx),
+        density::schema(ctx),
     ])
 }
 
 pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
     let selection = grammar::one_of([
+        grammar::object(
+            [
+                ("kind", grammar::literal("density")),
+                (
+                    "field",
+                    grammar::choices(&["x", "density", "cumulative", "group", "hue"]),
+                ),
+            ],
+            &["kind", "field"],
+        ),
         grammar::object(
             [
                 ("kind", grammar::literal("summary")),
@@ -94,7 +106,7 @@ pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
     ]))
 }
 
-pub(super) fn encode(stat: &Stat, path: &str) -> Result<Value> {
+pub(super) fn encode(stat: &Stat, path: &str, capture: &mut super::Capture) -> Result<Value> {
     let mut fields = InlineTable::new();
     let kind = stat.builtin_name().ok_or_else(|| {
         invalid(format!(
@@ -106,10 +118,14 @@ pub(super) fn encode(stat: &Stat, path: &str) -> Result<Value> {
         fields.insert("missing", Value::from("omit_null"));
     }
     summary::encode(stat, &mut fields)?;
+    density::encode(stat, &mut fields, capture, path)?;
     Ok(Value::from(fields))
 }
 
 pub(super) fn decode(item: &Item) -> Result<Stat> {
+    if item.get("kind").and_then(Item::as_str) == Some("density") {
+        return density::decode(item);
+    }
     if item.get("kind").and_then(Item::as_str) == Some("summary") {
         return summary::decode(item);
     }
@@ -145,7 +161,10 @@ pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Re
         };
         selection.insert("kind", Value::from(family));
         let key = match field {
-            StatField::CountPoints(_) | StatField::Summary(_) | StatField::Interval(_) => "field",
+            StatField::CountPoints(_)
+            | StatField::Summary(_)
+            | StatField::Interval(_)
+            | StatField::Density(_) => "field",
             StatField::Original(_) => "role",
             _ => return Err(invalid("incompatible statistical output family")),
         };
@@ -170,6 +189,14 @@ pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Re
 fn output(item: &Item, producer: &str) -> Result<StatField> {
     let fields = table(item, &["kind", "field", "role"])?;
     let family = str_field(fields, "kind")?;
+    if producer == "density" {
+        table(item, &["kind", "field"])?;
+        let name = str_field(fields, "field")?;
+        return crate::stats::DensityField::from_name(name)
+            .filter(|_| family == producer)
+            .map(Into::into)
+            .ok_or_else(|| invalid(format!("unknown density selection {family}.{name}")));
+    }
     if producer == "summary" {
         table(item, &["kind", "field"])?;
         let name = str_field(fields, "field")?;

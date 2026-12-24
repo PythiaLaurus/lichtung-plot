@@ -24,6 +24,7 @@ use crate::{
             access::{axis_object, PyGroupKey, PyLayer, PySourceMembers},
             PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues, PyRawKeyValues,
         },
+        distribution,
         units::extract_unit,
     },
 };
@@ -106,8 +107,170 @@ pub(crate) struct PyStat {
     pub(crate) roots: CallbackRoots,
 }
 
+impl PyStat {
+    fn density_config(&self) -> PyResult<lichtung_plot::stats::DensityStat> {
+        self.native
+            .as_density()
+            .ok_or_else(|| PyTypeError::new_err("requires a density statistic"))
+    }
+    fn with_density(
+        &self,
+        py: Python<'_>,
+        spec: lichtung_plot::stats::DensityStat,
+        extra: &[Py<callbacks::CallbackHolder>],
+    ) -> PyResult<Self> {
+        let native = Stat::from(spec);
+        let roots = callbacks::ElementCallbacks::index(py, self.roots.iter().chain(extra))?
+            .stat(py, &native)?;
+        Ok(Self { native, roots })
+    }
+    fn kernel_start(&self) -> PyResult<usize> {
+        use lichtung_plot::stats::Bandwidth;
+        Ok(usize::from(matches!(
+            self.density_config()?.get_bandwidth(),
+            Bandwidth::Function(_) | Bandwidth::FactorFunction(_)
+        )))
+    }
+}
+
 #[pymethods]
 impl PyStat {
+    #[staticmethod]
+    fn density(bandwidth: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (width, roots) = crate::values::bandwidth(bandwidth)?;
+        Ok(Self {
+            native: Stat::density(width).into(),
+            roots,
+        })
+    }
+    fn bandwidth(&self, bandwidth: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let spec = self.density_config()?;
+        let (width, extra) = crate::values::bandwidth(bandwidth)?;
+        self.with_density(bandwidth.py(), spec.bandwidth(width), &extra)
+    }
+    fn kernel(&self, kernel: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let spec = self.density_config()?;
+        let (k, extra) = distribution::kernel(kernel)?;
+        self.with_density(kernel.py(), spec.kernel(k), &extra)
+    }
+    fn adjust(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] factor: f64,
+    ) -> PyResult<Self> {
+        self.with_density(py, self.density_config()?.adjust(factor), &[])
+    }
+    fn support(&self, support: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let spec = self.density_config()?;
+        let new = match distribution::support(support)? {
+            Some((a, b)) => spec.support(a, b),
+            None => spec.clear_support(),
+        };
+        self.with_density(support.py(), new, &[])
+    }
+    fn boundary(&self, py: Python<'_>, boundary: &str) -> PyResult<Self> {
+        self.with_density(
+            py,
+            self.density_config()?
+                .boundary(distribution::boundary(boundary)?),
+            &[],
+        )
+    }
+    fn support_norm(&self, py: Python<'_>, norm: &str) -> PyResult<Self> {
+        self.with_density(
+            py,
+            self.density_config()?
+                .support_norm(distribution::support_norm(norm)?),
+            &[],
+        )
+    }
+    fn cumulative(&self, py: Python<'_>, enabled: bool) -> PyResult<Self> {
+        self.with_density(py, self.density_config()?.cumulative(enabled), &[])
+    }
+    fn grid(&self, points: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let spec = self.density_config()?;
+        let new = if points.is_none() {
+            spec.clear_grid()
+        } else {
+            spec.grid(distribution::grid(points)?)
+                .map_err(native_error)?
+        };
+        self.with_density(points.py(), new, &[])
+    }
+    #[pyo3(signature=(scope=None,*,by=None))]
+    fn grid_scope(
+        &self,
+        py: Python<'_>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        self.with_density(
+            py,
+            self.density_config()?
+                .grid_scope(distribution::scope(scope, by)?),
+            &[],
+        )
+    }
+    #[pyo3(signature=(scope=None,*,by=None))]
+    fn normalization(
+        &self,
+        py: Python<'_>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        self.with_density(
+            py,
+            self.density_config()?
+                .normalization(distribution::normalization(scope, by)?),
+            &[],
+        )
+    }
+    fn get_bandwidth(&self, py: Python<'_>) -> PyResult<crate::values::PyBandwidth> {
+        crate::values::PyBandwidth::from_native(
+            py,
+            self.density_config()?.get_bandwidth(),
+            self.roots
+                .get(..self.kernel_start()?)
+                .ok_or_else(|| PyTypeError::new_err("cleared bandwidth"))?,
+        )
+    }
+    fn get_kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        crate::values::kernel_config(
+            py,
+            self.density_config()?.get_kernel(),
+            self.roots
+                .get(self.kernel_start()?..)
+                .ok_or_else(|| PyTypeError::new_err("cleared density"))?,
+        )
+    }
+    fn get_adjust(&self) -> PyResult<f64> {
+        Ok(self.density_config()?.get_adjust())
+    }
+    fn get_support(&self) -> PyResult<Option<(f64, f64)>> {
+        Ok(self.density_config()?.get_support())
+    }
+    fn get_boundary(&self) -> PyResult<&'static str> {
+        distribution::get_boundary(self.density_config()?.get_boundary())
+    }
+    fn get_support_norm(&self) -> PyResult<&'static str> {
+        distribution::get_support_norm(self.density_config()?.get_support_norm())
+    }
+    fn get_cumulative(&self) -> PyResult<bool> {
+        Ok(self.density_config()?.get_cumulative())
+    }
+    fn get_grid(&self) -> PyResult<Option<data::access::PyEvaluationGrid>> {
+        Ok(self
+            .density_config()?
+            .get_grid()
+            .cloned()
+            .map(|native| data::access::PyEvaluationGrid { native }))
+    }
+    fn get_grid_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        distribution::get_scope(py, self.density_config()?.get_grid_scope())
+    }
+    fn get_normalization(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        distribution::get_normalization(py, self.density_config()?.get_normalization())
+    }
     #[staticmethod]
     #[pyo3(signature=(statistic=None,*,interval=None,missing="error",output_unit=None))]
     fn summary(

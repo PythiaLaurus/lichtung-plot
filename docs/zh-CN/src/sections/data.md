@@ -250,6 +250,31 @@ assert list(result.values(I.LOWER)) == [2, 4, 0, 3]
 可能重叠而不嵌套。读取 `result.interval_method` 和 `result.intervals_nested`
 可核实计算方法及嵌套情况。用 `result.members(I.LOWER)` 可追溯每个端点的原观测。
 
+### 在指定位置求密度
+
+下面两个观测值 1 和 3 的权重分别占总量的四分之一和四分之三。
+曲线表示密度。要知道某个位置及其左侧占多少概率，可读取累计概率。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import DensityField as F, Stat
+
+curve = Element.line(x=after_stat(F.X), y=after_stat(F.DENSITY))
+fit = (Stat.density(bandwidth=1.0).kernel("triangular")
+       .grid([0., 1., 2., 3., 4.]).cumulative(True))
+layer = Layer(curve, x=[1., 3.], weights=[1., 3.], stat=fit)
+result = layer.stat_result()
+assert list(result.values(F.DENSITY)) == [0., 0.25, 0., 0.75, 0.]
+assert list(result.values(F.CUMULATIVE)) == [0., 0.125, 0.25, 0.625, 1.]
+plot = Drawing(axes=("x", "y")).add(layer)
+```
+
+五个求值位置独立于两个观测值。`fit.grid(None)` 恢复自动网格。
+对分组数据，`fit.grid_scope("plot")` 让各组共用求值位置；
+`fit.normalization("pooled")` 让每组在整个分布上的密度积分等于该组的权重占比。
+这些方法返回新的统计声明。用 `layer.get_stat()` 读取已绑定到图层的声明。
+
 ### 统计重合点或保留首次观测
 
 多个观测落在同一位置时，`Stat.count_points()` 默认用点面积表示该位置的权重和。

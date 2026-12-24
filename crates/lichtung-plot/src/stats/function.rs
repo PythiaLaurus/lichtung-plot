@@ -15,6 +15,9 @@ use crate::{
 };
 
 use super::{grouped::SummarySpec, DisplayInterval, Summary};
+mod density;
+pub(crate) use density::DensitySpec;
+pub use density::DensityStat;
 
 /// A summary producer whose interval and unit can be configured before binding.
 /// It dereferences to [`Stat`] for inspection and unmounted computation.
@@ -122,6 +125,7 @@ type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync + std::pan
 pub(crate) enum StatSelection<'a> {
     All,
     One(Option<&'a GroupKey>),
+    SharedDensity(&'a crate::plots::density::LayerPlan),
 }
 
 /// A reusable statistical producer. Inspecting its output declarations never
@@ -137,6 +141,7 @@ enum Producer {
     Function(Arc<Compute>),
     Points(Reduction),
     Summary(Arc<SummarySpec>),
+    Density(Arc<DensitySpec>),
 }
 
 impl PartialEq for Stat {
@@ -145,6 +150,7 @@ impl PartialEq for Stat {
             (Producer::Function(a), Producer::Function(b)) => Arc::ptr_eq(a, b),
             (Producer::Points(a), Producer::Points(b)) => a == b,
             (Producer::Summary(a), Producer::Summary(b)) => Arc::ptr_eq(a, b),
+            (Producer::Density(a), Producer::Density(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -156,6 +162,7 @@ impl std::hash::Hash for Stat {
             Producer::Function(f) => std::ptr::hash(Arc::as_ptr(f).cast::<()>(), state),
             Producer::Points(op) => op.hash(state),
             Producer::Summary(s) => std::ptr::hash(Arc::as_ptr(s), state),
+            Producer::Density(s) => std::ptr::hash(Arc::as_ptr(s), state),
         }
     }
 }
@@ -202,12 +209,14 @@ impl Stat {
     pub fn is_function(&self) -> bool {
         matches!(self.producer, Producer::Function(_))
             || self.summary_spec().is_some_and(SummarySpec::local)
+            || self.density_spec().is_some_and(DensitySpec::local)
     }
 
     pub(crate) fn builtin_name(&self) -> Option<&'static str> {
         match self.producer {
             Producer::Function(_) => None,
             Producer::Summary(ref s) => (!s.local()).then_some("summary"),
+            Producer::Density(ref s) => (!s.local()).then_some("density"),
             Producer::Points(Reduction::Unique) => Some("unique_rows"),
             Producer::Points(Reduction::Count { .. }) => Some("count_points"),
         }
@@ -225,6 +234,12 @@ impl Stat {
     }
 
     pub(crate) fn may_bind(&self, field: &StatField) -> bool {
+        if self.density_spec().is_some() {
+            return matches!(
+                field,
+                StatField::Density(super::DensityField::Group | super::DensityField::Hue)
+            );
+        }
         if let Some(spec) = self.summary_spec() {
             use super::{IntervalField as I, SummaryField as S};
             return matches!(field, StatField::Summary(S::Group | S::Hue | S::WeightSum))
@@ -252,6 +267,7 @@ impl Stat {
         match self.producer {
             Producer::Function(_) => None,
             Producer::Summary(ref s) => s.coordinate(role),
+            Producer::Density(ref s) => s.coordinate(role),
             Producer::Points(reduction) => reduction
                 .field(role)
                 .filter(|field| self.outputs.iter().any(|output| output.field() == *field)),
@@ -261,6 +277,8 @@ impl Stat {
     pub(crate) fn bound_to(mut self, layer: &AuthoredLayer) -> Self {
         if let Producer::Points(reduction) = self.producer {
             self.outputs = reduction.outputs(Some(layer));
+        } else if let Some(spec) = self.density_spec() {
+            self.outputs = spec.outputs(Some(layer));
         } else if let Some(spec) = self.summary_spec() {
             self.outputs = spec.outputs(Some(layer));
         }
@@ -337,7 +355,7 @@ impl Stat {
     ) -> Result<StatResult> {
         operation::run(options, || {
             let authored = authored_layer(layer)?;
-            if self.summary_spec().is_some() {
+            if self.summary_spec().is_some() || self.density_spec().is_some() {
                 authored.validate_mappings(true)?;
             }
             self.prepare_one(authored, &layer.reference, layer.data_values(), None, group)
@@ -357,18 +375,7 @@ impl Stat {
         let rows = layer.row_count().ok_or_else(|| {
             Error::Data("statistical function requires bound input columns".into())
         })?;
-        if inputs.is_empty() {
-            return Err(Error::Data(
-                "no accessible input columns for statistical function".into(),
-            ));
-        }
-        for input in &inputs {
-            if !matches!(input.info().domains(), [domain] if domain.shape()==[rows]) {
-                return Err(Error::Data(
-                    "statistical input requires one aligned row domain per role".into(),
-                ));
-            }
-        }
+        let inputs = observation_columns(inputs, rows)?;
         let columns = crate::data::group_key::StatisticalGroups::new(
             layer.group.as_ref(),
             layer.hue.as_ref(),
@@ -393,6 +400,32 @@ impl Stat {
             selection,
             owner,
         )?;
+        if let Some(spec) = self.density_spec() {
+            if groups.is_empty() {
+                return Ok(Vec::new());
+            }
+            let local;
+            let plan = if let StatSelection::SharedDensity(shared) = selection {
+                shared
+            } else {
+                let sample = super::LayerSample::new(
+                    layer,
+                    facet.map(|(_, spec)| spec),
+                    facet.map(|(cell, _)| cell),
+                    layer.overlay_row_mask.as_deref(),
+                )?;
+                let selected = matches!(selection, StatSelection::One(_)).then(|| groups[0].1[0]);
+                local = spec.train(sample, selected)?;
+                &local
+            };
+            return collect_source(groups.into_iter().map(|(_, slots)| {
+                operation::checkpoint()?;
+                consume(
+                    Some(slots[0]),
+                    plan.evaluate(spec, layer, owner, &sources, &slots)?,
+                )
+            }));
+        }
         collect_source(groups.into_iter().map(|(key, slots)| {
             operation::checkpoint()?;
             let first = slots[0];
@@ -464,6 +497,25 @@ impl Stat {
     }
 }
 
+fn observation_columns(mut inputs: Vec<DataValue>, rows: usize) -> Result<Vec<DataValue>> {
+    // Evaluation coordinates have their own domain, even when their length
+    // happens to match the observation count.
+    inputs.retain(|v| v.info().role() != Some(DataRole::EvaluationGrid));
+    if inputs.is_empty() {
+        return Err(Error::Data(
+            "no accessible input columns for statistical function".into(),
+        ));
+    }
+    for input in &inputs {
+        if !matches!(input.info().domains(), [domain] if domain.shape()==[rows]) {
+            return Err(Error::Data(
+                "statistical input requires one aligned row domain per role".into(),
+            ));
+        }
+    }
+    Ok(inputs)
+}
+
 fn authored_layer(layer: &Layer) -> Result<&AuthoredLayer> {
     operation::phase(crate::errors::OperationPhase::Prepare)?;
     let LayerDeclaration::Authored(authored) = &layer.declaration else {
@@ -488,7 +540,7 @@ fn select_groups(
         Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase,
     };
     match selection {
-        StatSelection::All => Ok(groups),
+        StatSelection::All | StatSelection::SharedDensity(_) => Ok(groups),
         StatSelection::One(None) => match groups.len() {
             0 => Err(Error::Data(
                 Diagnostic::new(

@@ -859,7 +859,11 @@ impl Layer {
     /// Attach a statistical producer. The element mappings must select its own fields.
     pub fn stat(mut self, stat: impl Into<crate::stats::Stat>) -> Result<Self> {
         let layer = self.authored_mut()?;
-        layer.stat = Some(stat.into().bound_to(layer));
+        let stat = stat.into();
+        if stat.density_spec().is_some_and(|s| s.grid.is_some()) {
+            layer.bump_role(crate::data::DataRole::EvaluationGrid);
+        }
+        layer.stat = Some(stat.bound_to(layer));
         layer.validate_mappings(false)?;
         Ok(self)
     }

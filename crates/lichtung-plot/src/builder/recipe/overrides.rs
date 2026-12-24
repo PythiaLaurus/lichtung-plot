@@ -5148,6 +5148,7 @@ struct PendingAuthoredLayer {
     name: Option<String>,
     elements: Vec<PendingElement>,
     stat: Option<crate::stats::Stat>,
+    grid: Option<BindingRequirement>,
     weights: Option<BindingRequirement>,
     compare_key: Option<PendingAxis>,
     x: Option<PendingAxis>,
@@ -5202,6 +5203,7 @@ impl PendingAddedLayer {
                     name,
                     elements,
                     stat,
+                    grid,
                     weights,
                     compare_key,
                     x,
@@ -5293,6 +5295,15 @@ impl PendingAddedLayer {
                     layer.from_read_element = from_read_element;
                     layer.overlay_row_mask =
                         source_filters::resolve(source_filters, layer.row_count(), res)?;
+                    let stat = if let Some(grid) = grid {
+                        let density = stat
+                            .and_then(|s| s.as_density())
+                            .ok_or_else(|| invalid("grid requires a density statistic"))?;
+                        let points = res.with_nested_layer(|res| grid.numeric(res))?;
+                        Some(density.grid(points)?.into())
+                    } else {
+                        stat
+                    };
                     layer.stat = stat.map(|stat| stat.bound_to(&layer));
                     layer.validate_alignment()?;
                     layer.validate_mappings(true)?;
@@ -5451,7 +5462,7 @@ fn encode_added_layer(
     let l = entry.as_authored().expect("authored added layer");
     let mut t = InlineTable::new();
     if let Some(stat) = &l.stat {
-        t.insert("stat", statistical::encode(stat, path)?);
+        t.insert("stat", statistical::encode(stat, path, capture)?);
     }
     t.insert("slot", entry.slot.encode());
     if let Some(n) = &l.name {
@@ -5879,6 +5890,17 @@ fn decode_added_layer(
     let arc_end = layer_group.optional("arc_end", BindingValueType::Numeric)?;
     let split = layer_group.optional("split", BindingValueType::Category)?;
     let split_col = layer_group.optional("split_col", BindingValueType::Category)?;
+    let grid = t
+        .get("stat")
+        .and_then(|s| s.get("grid"))
+        .map(|item| {
+            crate::recipe::plot_input::read_grid(
+                item,
+                &format!("{path}.stat.grid"),
+                &mut requirements.bindings,
+            )
+        })
+        .transpose()?;
     let endpoint_count = [x0.is_some(), y0.is_some(), x1.is_some(), y1.is_some()]
         .into_iter()
         .filter(|present| *present)
@@ -6038,6 +6060,7 @@ fn decode_added_layer(
             name,
             elements,
             stat,
+            grid,
             weights,
             compare_key,
             x,

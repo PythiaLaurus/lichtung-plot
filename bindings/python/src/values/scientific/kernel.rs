@@ -11,7 +11,7 @@ use pyo3::prelude::*;
     skip_from_py_object
 )]
 pub(crate) struct PyKernelFunction {
-    native: KernelFunction,
+    native: std::sync::Arc<KernelFunction>,
     roots: CallbackRoots,
 }
 
@@ -24,7 +24,7 @@ impl PartialEq for PyKernelFunction {
 impl PyKernelFunction {
     pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Kernel, CallbackRoots)> {
         Ok((
-            self.native.clone().into(),
+            Kernel::Function(self.native.clone()),
             clone_live_roots(py, &self.roots)?,
         ))
     }
@@ -67,6 +67,8 @@ impl PyKernelFunction {
             native = native.cdf(sample::kernel_function(cdf, "CDF", &mut roots)?);
         }
         native.validate().map_err(crate::native_error)?;
+        let native = std::sync::Arc::new(native);
+        sample::bind_kernel(shape.py(), &native, &roots)?;
         Ok(Self { native, roots })
     }
     #[getter]
@@ -123,7 +125,7 @@ pub(crate) fn kernel_config(
 ) -> PyResult<Py<PyAny>> {
     if let Kernel::Function(native) = kernel {
         let declaration = PyKernelFunction {
-            native: native.as_ref().clone(),
+            native: native.clone(),
             roots: clone_live_roots(py, roots)?,
         };
         return Ok(Py::new(py, declaration)?.into_any());

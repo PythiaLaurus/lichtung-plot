@@ -156,6 +156,20 @@ impl<'a> ElementCallbacks<'a> {
             if let Some(DisplayInterval::Function(f)) = stat.get_interval() {
                 self.pin(py, &ElementCallback::Interval(f.clone()), &mut pins)?;
             }
+        } else if let Some(density) = stat.as_density() {
+            use lichtung_plot::stats::{Bandwidth, Kernel};
+            if let Bandwidth::Function(f) | Bandwidth::FactorFunction(f) = density.get_bandwidth() {
+                self.pin(py, &ElementCallback::Bandwidth(f.clone()), &mut pins)?;
+            }
+            if let Kernel::Function(f) = density.get_kernel() {
+                for index in 0..=usize::from(f.has_cdf()) {
+                    self.pin(
+                        py,
+                        &ElementCallback::Kernel(super::gc::KernelId(f.clone()), index),
+                        &mut pins,
+                    )?;
+                }
+            }
         } else if stat.is_function() {
             self.pin(py, &ElementCallback::Stat(stat.clone()), &mut pins)?;
         }

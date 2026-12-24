@@ -27994,6 +27994,66 @@
                           "statistic"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "adjust": {
+                            "$ref": "#/$defs/f64"
+                          },
+                          "bandwidth": {
+                            "$ref": "#/$defs/Bandwidth"
+                          },
+                          "boundary": {
+                            "$ref": "#/$defs/DensityBoundary"
+                          },
+                          "cumulative": {
+                            "$ref": "#/$defs/bool"
+                          },
+                          "grid": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "binding": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "points": {
+                                "$ref": "#/$defs/VectorReference"
+                              }
+                            },
+                            "required": [
+                              "points"
+                            ],
+                            "type": "object"
+                          },
+                          "grid_scope": {
+                            "$ref": "#/$defs/DistributionScope"
+                          },
+                          "kernel": {
+                            "$ref": "#/$defs/Kernel"
+                          },
+                          "kind": {
+                            "const": "density"
+                          },
+                          "normalization": {
+                            "$ref": "#/$defs/DistributionNormalization"
+                          },
+                          "support": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "support_norm": {
+                            "$ref": "#/$defs/SupportNorm"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "bandwidth"
+                        ],
+                        "type": "object"
                       }
                     ]
                   },
@@ -57197,6 +57257,66 @@
                           "statistic"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "adjust": {
+                            "$ref": "#/$defs/f64"
+                          },
+                          "bandwidth": {
+                            "$ref": "#/$defs/Bandwidth"
+                          },
+                          "boundary": {
+                            "$ref": "#/$defs/DensityBoundary"
+                          },
+                          "cumulative": {
+                            "$ref": "#/$defs/bool"
+                          },
+                          "grid": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "binding": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "points": {
+                                "$ref": "#/$defs/VectorReference"
+                              }
+                            },
+                            "required": [
+                              "points"
+                            ],
+                            "type": "object"
+                          },
+                          "grid_scope": {
+                            "$ref": "#/$defs/DistributionScope"
+                          },
+                          "kernel": {
+                            "$ref": "#/$defs/Kernel"
+                          },
+                          "kind": {
+                            "const": "density"
+                          },
+                          "normalization": {
+                            "$ref": "#/$defs/DistributionNormalization"
+                          },
+                          "support": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "support_norm": {
+                            "$ref": "#/$defs/SupportNorm"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "bandwidth"
+                        ],
+                        "type": "object"
                       }
                     ]
                   },
@@ -77212,6 +77332,66 @@
                     "statistic"
                   ],
                   "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "adjust": {
+                      "$ref": "#/$defs/f64"
+                    },
+                    "bandwidth": {
+                      "$ref": "#/$defs/Bandwidth"
+                    },
+                    "boundary": {
+                      "$ref": "#/$defs/DensityBoundary"
+                    },
+                    "cumulative": {
+                      "$ref": "#/$defs/bool"
+                    },
+                    "grid": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/$defs/String"
+                        },
+                        "points": {
+                          "$ref": "#/$defs/VectorReference"
+                        }
+                      },
+                      "required": [
+                        "points"
+                      ],
+                      "type": "object"
+                    },
+                    "grid_scope": {
+                      "$ref": "#/$defs/DistributionScope"
+                    },
+                    "kernel": {
+                      "$ref": "#/$defs/Kernel"
+                    },
+                    "kind": {
+                      "const": "density"
+                    },
+                    "normalization": {
+                      "$ref": "#/$defs/DistributionNormalization"
+                    },
+                    "support": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "support_norm": {
+                      "$ref": "#/$defs/SupportNorm"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "bandwidth"
+                  ],
+                  "type": "object"
                 }
               ]
             },
@@ -77619,6 +77799,28 @@
                       "field": {
                         "enum": [
                           "x",
+                          "density",
+                          "cumulative",
+                          "group",
+                          "hue"
+                        ]
+                      },
+                      "kind": {
+                        "const": "density"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
                           "group",
                           "hue",
                           "n",
@@ -77726,6 +77928,28 @@
             "properties": {
               "after_stat": {
                 "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
+                          "density",
+                          "cumulative",
+                          "group",
+                          "hue"
+                        ]
+                      },
+                      "kind": {
+                        "const": "density"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
                   {
                     "additionalProperties": false,
                     "properties": {

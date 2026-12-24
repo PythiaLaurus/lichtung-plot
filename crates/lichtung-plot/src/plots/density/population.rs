@@ -230,7 +230,7 @@ impl Plan {
         .map(Some)
     }
 
-    fn from_samples(
+    pub(super) fn from_samples(
         values: &[f64],
         grid_scope: &DistributionScope,
         normalization: &DistributionNormalization,

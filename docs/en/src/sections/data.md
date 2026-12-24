@@ -306,6 +306,35 @@ Read `result.interval_method` and `result.intervals_nested` to check how the
 bounds were computed and whether they nest. Use `result.members(I.LOWER)`
 to trace each endpoint to its observations.
 
+### Evaluate a density at chosen positions
+
+Here the observations at 1 and 3 carry one quarter and three quarters of
+the mass. The line shows the density. Read the cumulative probability to
+find the fraction of the mass at or below a position.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import DensityField as F, Stat
+
+curve = Element.line(x=after_stat(F.X), y=after_stat(F.DENSITY))
+fit = (Stat.density(bandwidth=1.0).kernel("triangular")
+       .grid([0., 1., 2., 3., 4.]).cumulative(True))
+layer = Layer(curve, x=[1., 3.], weights=[1., 3.], stat=fit)
+result = layer.stat_result()
+assert list(result.values(F.DENSITY)) == [0., 0.25, 0., 0.75, 0.]
+assert list(result.values(F.CUMULATIVE)) == [0., 0.125, 0.25, 0.625, 1.]
+plot = Drawing(axes=("x", "y")).add(layer)
+```
+
+The five evaluation positions are independent of the two observations.
+Use `fit.grid(None)` to return to automatic positions. For grouped data,
+`fit.grid_scope("plot")` gives each group the same coordinates, while
+`fit.normalization("pooled")` makes the integral of each group's curve
+equal to its share of the total mass under whole-density normalization.
+These methods return a new declaration. Use `layer.get_stat()` to inspect
+the version bound to a layer.
+
 ### Count coincident points or keep one observation
 
 At the same position, several observations may represent a large share of

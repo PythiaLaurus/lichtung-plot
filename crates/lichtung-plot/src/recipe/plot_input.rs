@@ -44,6 +44,41 @@ fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a It
         .ok_or_else(|| invalid(format!("missing input field {name:?}")))
 }
 
+pub(crate) fn grid_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::group(ctx, modes::EVALUATION_GRID)
+}
+
+pub(crate) fn read_grid(
+    item: &Item,
+    path: &str,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BindingRequirement> {
+    let mut binding = Group::new(
+        item,
+        &grammar::names(modes::EVALUATION_GRID),
+        path,
+        format!("{path}.points"),
+        None,
+        requirements,
+    )?;
+    binding.required("points", Numeric)
+}
+
+pub(crate) fn capture_grid(
+    grid: &crate::data::EvaluationGrid,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let mut record = InlineTable::new();
+    record.insert(
+        "points",
+        context.with_nested_plot(|ctx| {
+            ctx.numeric(grid.density_points()?, "grid", &format!("{path}.points"))
+        })?,
+    );
+    Ok(record.into())
+}
+
 fn numeric_bounds(
     lower: &BindingRequirement,
     upper: &BindingRequirement,
@@ -152,19 +187,11 @@ pub(crate) fn read(
             let mut group = group!()?;
             let values = group.required("values", Numeric)?;
             let weights = group.optional("weights", Numeric)?;
-            let grid = if let Some(item) = group.fields.get("grid") {
-                let mut binding = Group::new(
-                    item,
-                    &grammar::names(modes::EVALUATION_GRID),
-                    format!("{prefix}.grid"),
-                    format!("{prefix}.grid.points"),
-                    None,
-                    requirements,
-                )?;
-                Some(binding.required("points", Numeric)?)
-            } else {
-                None
-            };
+            let grid = group
+                .fields
+                .get("grid")
+                .map(|item| read_grid(item, &format!("{prefix}.grid"), requirements))
+                .transpose()?;
             Ok(Box::new(move |resolver| {
                 let values = values.numeric(resolver)?;
                 let weights = weights.map(|w| w.numeric(resolver)).transpose()?;
@@ -1013,18 +1040,10 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         } => {
             put!("samples", "values", values, numeric);
             if let Some(grid) = grid {
-                let mut record = InlineTable::new();
-                record.insert(
-                    "points",
-                    context.with_nested_plot(|ctx| {
-                        ctx.numeric(
-                            grid.density_points()?,
-                            "grid",
-                            &format!("{path}.input.samples.grid.points"),
-                        )
-                    })?,
+                fields.insert(
+                    "grid",
+                    capture_grid(grid, context, &format!("{path}.input.samples.grid"))?,
                 );
-                fields.insert("grid", record.into());
             }
             if let Some(weights) = weights {
                 put!("samples", "weights", weights, numeric);

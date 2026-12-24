@@ -25,13 +25,14 @@ pub(crate) mod results;
 mod summary;
 mod weights;
 pub use field::CustomField;
-pub(crate) use function::StatSelection;
-pub use function::{Stat, StatGroup, StatResultBuilder, SummaryStat};
+pub(crate) use function::{DensitySpec, StatSelection};
+pub use function::{DensityStat, Stat, StatGroup, StatResultBuilder, SummaryStat};
 pub use interval::{DisplayInterval, IntervalLevels, IntervalMethod};
 pub use kernel::{
     Bandwidth, BandwidthFunction, DensityBoundary, Kernel, KernelFunction, SupportNorm,
 };
 pub(crate) use kernel::{DensityDomain, WidthRule};
+pub(crate) use population::LayerSample;
 pub use results::{
     BinField, CountPointsField, DensityField, FitField, IntervalField, RenderWithResults,
     ScientificResult, ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField,

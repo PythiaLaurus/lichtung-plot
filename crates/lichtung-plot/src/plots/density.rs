@@ -24,6 +24,8 @@ use crate::Plot;
 use super::kde::grid::{density_grid, SUPPORT_BANDWIDTHS};
 #[cfg(test)]
 use super::kde::grid::{MAX_GRID_POINTS, MIN_GRID_POINTS};
+mod layer;
+pub(crate) use layer::LayerPlan;
 mod population;
 pub(crate) use population::Plan;
 pub(crate) mod result;
@@ -793,6 +795,14 @@ fn prepare_density_for_chart(
     prepare_density_ordered(data, value_col, &channels, order, policy)
 }
 
+struct DensityNodes {
+    grid: Vec<f64>,
+    densities: Vec<f64>,
+    cumulative: Option<Vec<f64>>,
+    bandwidth: Option<f64>,
+    denominator: population::Mass,
+}
+
 impl DensitySample {
     fn evaluate(
         &self,
@@ -802,10 +812,32 @@ impl DensitySample {
         slots: Option<Vec<usize>>,
         policy: DensityPolicy<'_>,
     ) -> crate::Result<DensityCurve> {
+        let nodes = self.nodes(first, || identity.description(collapsed), policy)?;
+        Ok(DensityCurve {
+            identity: crate::data::source::copy_source_pair(identity)?,
+            grid: nodes.grid,
+            densities: nodes.densities,
+            cumulative: nodes.cumulative,
+            line_alpha: None,
+            fill_alpha: None,
+            capture: slots.map(|slots| DensityCapture {
+                denominator: nodes.denominator,
+                bandwidth: nodes.bandwidth,
+                kernel: policy.kernel.clone(),
+                slots,
+            }),
+        })
+    }
+
+    fn nodes(
+        &self,
+        first: usize,
+        description: impl Fn() -> String,
+        policy: DensityPolicy<'_>,
+    ) -> crate::Result<DensityNodes> {
         use crate::stats::distribution::probability::{Distribution, Evaluation};
         let samples = &self.values;
         let weights = self.weights.as_deref();
-        let description = || identity.description(collapsed);
         let (grid, bandwidth, mass, denominator) = if let Some(plan) = policy.plan {
             let (points, bandwidth, mass, denominator) = plan.resolve(first);
             (
@@ -816,7 +848,7 @@ impl DensitySample {
             )
         } else {
             let (low, high, bandwidth, weight_sum) =
-                density_support(samples, weights, &self.callback_slots, description, policy)?;
+                density_support(samples, weights, &self.callback_slots, &description, policy)?;
             let grid = if let Some(points) = policy.grid {
                 crate::data::source::collect_source(points.iter().copied().map(Ok))?
             } else {
@@ -851,19 +883,12 @@ impl DensitySample {
             }
         };
 
-        Ok(DensityCurve {
-            identity: crate::data::source::copy_source_pair(identity)?,
+        Ok(DensityNodes {
             grid,
             densities: evaluation.density,
             cumulative: evaluation.cumulative,
-            line_alpha: None,
-            fill_alpha: None,
-            capture: slots.map(|slots| DensityCapture {
-                denominator,
-                bandwidth,
-                kernel: policy.kernel.clone(),
-                slots,
-            }),
+            denominator,
+            bandwidth,
         })
     }
 

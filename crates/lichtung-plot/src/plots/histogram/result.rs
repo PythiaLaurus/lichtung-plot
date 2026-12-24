@@ -446,14 +446,9 @@ impl Series {
             (BinField::Group, keys.group.as_ref()),
             (BinField::Hue, keys.hue.as_ref()),
         ] {
-            if let Some((name, key)) = key {
-                columns.push((
-                    field.into(),
-                    crate::data::group_key::key_column(
-                        name,
-                        std::iter::repeat_n(key.clone(), self.bins.len()),
-                    )?,
-                ));
+            if let Some(key) = key {
+                crate::data::source::reserve_source(columns, 1)?;
+                columns.push((field.into(), key.column(self.bins.len())?));
             }
         }
         Ok(())

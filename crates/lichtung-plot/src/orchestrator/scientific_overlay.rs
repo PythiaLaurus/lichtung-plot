@@ -745,8 +745,10 @@ pub(crate) fn unify_temporal_axes<'a>(
     frame: Option<&crate::animation::FrameTraining>,
 ) -> Result<()> {
     let mut collected = CanvasTemporal::new();
-    for panel in panels.iter_mut() {
-        stat::prepare_panel(panel)?;
+    let mut populations = stat::Populations::new(partitions);
+    for index in 0..panels.len() {
+        populations.prepare_panel(panels, index)?;
+        let panel = &mut panels[index];
         let index = panel.scope.id.slot;
         let path = panel.scope.local_panel_path();
         let mut insert = |axis, domain: CollectedTemporal| -> Result<()> {
