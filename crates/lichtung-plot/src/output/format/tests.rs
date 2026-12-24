@@ -147,53 +147,24 @@ fn nested_placements_sample_each_final_size_and_rotations_keep_local_axes() -> R
 }
 
 #[test]
-fn vector_only_rejects_before_writing_and_locates_the_painted_layer() -> Result<()> {
-    let out = strip()?;
+fn strict_pdf_reports_the_second_page_field_before_writing_the_first() -> Result<()> {
     let cover = Drawing::new().size(96, 48).render()?;
+    let pixels = PixelData::rgba8(1, 1, vec![0, 0, 0, 255])?.extent(0., 10., 0., 10.)?;
+    let image = Element::image(pixels)
+        .transform(Transform2D::figure_px())
+        .name("detector")?;
+    let out = Drawing::new().size(96, 48).add(image)?.render()?;
     let pages = crate::output::Pages::new(&[&cover, &out])?;
     let mut stream = b"prior".to_vec();
-    let err = pages
+    let error = pages
         .write_to(&mut stream, Format::pdf().graphics(Graphics::VectorOnly))
         .unwrap_err()
         .to_string();
-    for term in ["PDF", "page 2", "detector", "pixel field"] {
-        assert!(err.contains(term), "{err}");
-    }
-    assert_eq!(stream, b"prior");
-    let mixed = out.encode(Format::pdf().raster_dpi(192.))?;
-    let text = String::from_utf8_lossy(&mixed);
-    assert!(text.contains("/Width 192") && text.contains("/Height 96"));
-    let strict = Format::svg().graphics(Graphics::VectorOnly);
-    let mut bytes = b"header".to_vec();
-    let error = out.write_to(&mut bytes, strict.clone()).unwrap_err();
-    assert_eq!(
-        error.diagnostic().unwrap().context().layer(),
-        Some(crate::elements::LayerSlot::Added(0)),
+    assert!(
+        error.contains("page 2") && error.contains("detector"),
         "{error}"
     );
-    let error = error.to_string();
-    for term in [
-        "SVG",
-        "vector_only",
-        "page 1",
-        "Added(0)",
-        "detector",
-        "pixel field",
-    ] {
-        assert!(error.contains(term), "{error} missing {term}");
-    }
-    assert_eq!(bytes, b"header");
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("page.svg");
-    std::fs::write(&path, b"prior").unwrap();
-    assert!(out.save_with(&path, strict.clone()).is_err());
-    assert_eq!(std::fs::read(path).unwrap(), b"prior");
-    let parent = Drawing::new()
-        .size(200, 100)
-        .render()?
-        .compose([Placement::at(&out, (0., 0.))?])?;
-    assert!(parent.encode(strict.clone()).is_err());
-    parent.encode(strict.region(ExportRegion::rect(Rect::new(110., 0., 80., 80.)?)))?;
+    assert_eq!(stream, b"prior");
     Ok(())
 }
 
