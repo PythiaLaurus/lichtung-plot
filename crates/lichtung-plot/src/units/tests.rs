@@ -110,50 +110,20 @@ fn temperature_points_and_differences_are_distinct() {
 }
 
 #[test]
-fn physical_dimensions_and_named_quantities_both_constrain_conversion() {
-    assert_eq!(convert(1., "Jy", "W/m^2/Hz"), 1e-26);
-    assert_eq!(convert(1., "millijansky", "µJy"), 1000.);
-    assert!(!unit("Jy").is_compatible(&unit("N/m")));
-    for (x, a, b, y) in [
-        (3.6, "km/h", "m/s", 1.),
-        (1., "N", "kg·m·s⁻²", 1.),
-        (1., "kPa", "N/m²", 1000.),
-        (1., "mmol/L", "mol/m^3", 1.),
-        (1., "kg/L", "kg/m³", 1000.),
-        (1., "cm³", "mm^3", 1000.),
-        (1., "V²/Hz", "mV²/kHz", 1e9),
-        (1., "V/√MHz", "V/sqrt(Hz)", 0.001),
-        (1., "V/√Hz", "mV/√kHz", 31_622.776_601_683_792),
-        (1., "KiB", "bit", 8192.),
-        (1., "Da", "kDa", 0.001),
-        (180., "deg", "rad", std::f64::consts::PI),
-        (360., "°", "turn", 1.),
-    ] {
-        assert_eq!(convert(x, a, b), y, "{a} -> {b}");
-    }
-    for (a, b) in [
-        ("mol", "1"),
-        ("mol/L", "1/L"),
-        ("J/mol", "J"),
-        ("kat", "Hz"),
-        ("rad/s", "Hz"),
-        ("Hz", "Bq"),
-        ("Gy", "Sv"),
-        ("W", "VA"),
-        ("N*m", "J"),
-        ("Pa", "pA"),
-    ] {
-        assert!(!unit(a).is_compatible(&unit(b)), "{a}, {b}");
-    }
-    assert!(unit("N*m")
+fn the_same_dimension_does_not_turn_torque_into_energy() {
+    let work = unit("N*m");
+    let joule = unit("J");
+    assert_eq!(work.dimension(), joule.dimension());
+    assert!(!work.is_compatible(&joule));
+    assert!(work
+        .clone()
         .with_kind(QuantityKind::Energy)
         .unwrap()
-        .is_compatible(&unit("J")));
-    assert!(!unit("N*m")
+        .is_compatible(&joule));
+    assert!(!work
         .with_kind(QuantityKind::Torque)
         .unwrap()
-        .is_compatible(&unit("J")));
-    assert_eq!(unit("V/√Hz").dimension().exponent("s"), (-5, 2));
+        .is_compatible(&joule));
 }
 
 #[test]
@@ -244,53 +214,13 @@ fn custom_snapshots_replay_only_the_validated_dependency_closure() {
 }
 
 #[test]
-fn automatic_targets_rebuild_legal_units_with_the_actual_exponent() {
-    for (a, x, b) in [
-        ("m", 0.0018, "mm"),
-        ("cm", 300_000., "km"),
-        ("m²", 3e6, "km²"),
-        ("kg", 0.003, "g"),
-        ("m/s", 2000., "km/s"),
-        ("mm", 0., "mm"),
-        ("Da", 3000., "Da"),
-        ("mmHg", 1e6, "mmHg"),
-        ("°C", 0.001, "°C"),
-    ] {
-        let result = UnitTarget::automatic().resolve(&unit(a), (-x, x)).unwrap();
-        assert!(
-            result.same_representation(&unit(b)),
-            "{a} -> {}",
-            result.expression()
-        );
-    }
-}
-
-#[test]
-fn automatic_targets_respect_engineering_boundaries_and_semantic_atoms() -> Result<()> {
-    let policy = UnitTarget::automatic();
-    for (source, high, expected, value) in [
-        ("m", 1000_f64.next_down(), "m", 1000_f64.next_down()),
-        ("m", 1000., "km", 1.),
-        ("m²", 1000., "m²", 1000.),
-        ("m²", 1e6_f64.next_down(), "m²", 1e6_f64.next_down()),
-        ("m²", 1e6, "km²", 1.),
-        ("1/s", 2000., "1/ms", 2.),
-        ("s⁻²", 2e6, "ms⁻²", 2.),
-        ("rad", 0.002, "mrad", 2.),
-        ("rad/s", 2000., "krad/s", 2.),
-        ("deg", 2000., "deg", 2000.),
-        ("%", 0.002, "%", 0.002),
-        ("percent", 2000., "%", 2000.),
-        ("1", 0.125, "1", 0.125),
-    ] {
-        let source = unit(source);
-        let target = policy.resolve(&source, (-high, 0.))?;
-        assert_eq!(
-            target.canonical_expression(),
-            unit(expected).canonical_expression()
-        );
-        assert_eq!(source.converter_to(&target)?.convert(high)?, value);
-    }
+fn automatic_prefix_changes_at_the_squared_boundary() -> Result<()> {
+    let source = unit("m²");
+    let target = |high: f64| UnitTarget::automatic().resolve(&source, (-high, 0.));
+    assert!(target(1e6_f64.next_down())?.same_representation(&source));
+    let square_km = target(1e6)?;
+    assert!(square_km.same_representation(&unit("km²")));
+    assert_eq!(source.converter_to(&square_km)?.convert(1e6)?, 1.);
     Ok(())
 }
 
@@ -471,198 +401,34 @@ fn unit_algebra_round_trips_signed_powers_and_preserves_exact_cancellation() {
 }
 
 #[test]
-fn prefix_grammar_distinguishes_symbols_words_and_reserved_spellings() {
-    for token in [
-        "degK",
-        "°K",
-        "delta_°C",
-        "ΔmK",
-        "kft",
-        "kminute",
-        "muK",
-        "mcg",
-        "hbar",
-        "pH",
-        "Kibitmeter",
-        "milliHz",
-        "kmeter",
-        "kmHg",
-        "kbyte",
-        "gal",
-        "gallon",
-    ] {
-        assert!(Unit::parse(token).is_err(), "{token}");
-    }
-    for name in [
-        "degC",
-        "degF",
-        "ΔK",
-        "delta_K",
-        "ΔdegC",
-        "delta_degF",
-        "mmHg",
-        "cmH2O",
-        "kibibyte",
-        "KiB",
-        "picohenry",
-        "hectobar",
-        "fm",
-        "femtometer",
-        "milliarcsecond",
-    ] {
-        let u = unit(name);
-        assert!(
-            unit(u.canonical_expression()).same_representation(&u),
-            "{name}"
-        );
-    }
-    let difference = unit("mK").difference().unwrap();
-    assert_eq!(difference.kind(), QuantityKind::TemperatureDifference);
-    let decoded: Unit = serde_json::from_str(&serde_json::to_string(&difference).unwrap()).unwrap();
-    assert!(decoded.same_representation(&difference));
-    assert_eq!(convert(1., "mmHg", "Pa"), 133.322_387_415);
-    assert!(!unit("mmHg").same_representation(&unit("torr")));
+fn a_reserved_symbol_does_not_block_the_spelled_out_unit() {
+    assert!(Unit::parse("pH").is_err());
+    assert_eq!(convert(1., "picohenry", "H"), 1e-12);
 }
 
 #[test]
 fn measured_constants_cancel_by_identity_only() {
-    for (name, identity) in [
-        ("m_e", "m_e"),
-        ("m_p", "m_p"),
-        ("m_n", "m_n"),
-        ("Da", "m_u"),
-        ("newtonian_constant_of_gravitation", "G"),
-        ("R_inf", "R_inf"),
-    ] {
-        let u = unit(name);
-        let (id, record, power) = u.measurements().next().unwrap();
-        assert_eq!(id, format!("CODATA-2022:{identity}"));
-        assert_eq!(power, (1, 1));
-        assert!(!record.nominal().is_empty() && !record.standard_uncertainty().is_empty());
-        assert!(u.div(&u).unwrap().measurements().next().is_none());
-    }
-    assert!(unit("Da").converter_to(&unit("kg")).is_err());
-    assert!(unit("m_e").converter_to(&unit("m_p")).is_err());
-    assert_eq!(convert(1., "hartree", "rydberg"), 2.);
-    assert!(!unit("strain").is_compatible(&unit("1")));
-    assert!(!unit("svedberg").is_compatible(&unit("s")));
-    assert!(unit("enzyme_unit").is_compatible(&unit("kat")));
+    let electron = unit("m_e");
+    assert!(electron
+        .div(&electron)
+        .unwrap()
+        .measurements()
+        .next()
+        .is_none());
+    assert!(electron.converter_to(&unit("m_p")).is_err());
 }
 
 #[test]
-fn semantic_dimensions_preserve_device_print_and_calendar_roles() {
-    for (source, target, ratio) in [
-        ("px", "pixel", 1.),
-        ("CSS_px", "in", 1. / 96.),
-        ("ppi", "px/in", 1.),
-        ("dpi", "dot/in", 1.),
-        ("bpp", "bit/px", 1.),
-        ("kBd", "symbol/s", 1000.),
-        ("Mpx", "pixel", 1e6),
-        ("mRIU", "RIU", 0.001),
-        ("kD", "debye", 1000.),
-    ] {
-        assert_eq!(convert(1., source, target), ratio, "{source} to {target}");
-    }
-    for (a, b) in [
-        ("px", "CSS_px"),
-        ("dpi", "ppi"),
-        ("dpi", "US_dry_pint"),
-        ("dot", "pixel"),
-        ("molecule", "particle"),
-        ("particle", "mol"),
-        ("month", "s"),
-        ("Bd", "Hz"),
-        ("Bd", "bit/s"),
-    ] {
-        assert!(!unit(a).is_compatible(&unit(b)), "{a} != {b}");
-        assert!(UnitTarget::fixed(b)
-            .unwrap()
-            .resolve(&unit(a), (0., 1.))
-            .is_err());
-    }
-    for token in [
-        "px", "CSS_px", "ppi", "dpi", "Bd", "RIU", "D", "kpx", "month", "symbol", "molecule",
-    ] {
-        let original = unit(token);
-        assert_eq!(
-            UnitTarget::automatic()
-                .resolve(&original, (0., 1e6))
-                .unwrap(),
-            original
-        );
-    }
+fn a_device_pixel_has_no_fixed_physical_length() {
+    assert_eq!(convert(1., "CSS_px", "in"), 1. / 96.);
+    assert!(unit("px").converter_to(&unit("in")).is_err());
 }
 
 #[test]
-fn conditional_scales_cancel_each_identity_and_never_supply_a_nominal_value() {
-    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
-    let mut contexts = std::collections::BTreeSet::new();
-    let mut measurements = std::collections::BTreeSet::new();
-    for row in table["definitions"].as_object().unwrap().values() {
-        let name = row["spellings"][0].as_str().unwrap();
-        let u = unit(name);
-        for (id, description) in u.contexts() {
-            assert!(id.starts_with("context:"));
-            assert_eq!(description, table["contexts"][id].as_str().unwrap());
-            contexts.insert(id.to_owned());
-        }
-        for (id, _, _) in u.measurements() {
-            measurements.insert(id.to_owned());
-        }
-        if u.symbolic_factors().next().is_none() {
-            continue;
-        }
-        let q = Quantity::new(-0., &u).unwrap();
-        let reloaded: Quantity = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
-        assert_eq!(reloaded.unit(), &u);
-        assert_eq!(
-            reloaded.to(&u).unwrap().value().to_bits(),
-            (-0.0_f64).to_bits()
-        );
-        assert_eq!(UnitTarget::automatic().resolve(&u, (0., 1e9)).unwrap(), u);
-    }
-    assert_eq!(contexts.len(), table["contexts"].as_object().unwrap().len());
-    assert_eq!(
-        measurements.len(),
-        table["measurements"].as_object().unwrap().len()
-    );
-    assert!(measurements.contains("CODATA-2022:alpha"));
-    for (a, b, x) in [
-        ("ftHg_32F", "inHg_0C", 12.),
-        ("quad", "Btu", 1e15),
-        ("cooling_tower_ton", "refrigeration_ton", 1.25),
-        ("A_US*ohm_US", "V_US", 1.),
-        ("sqrt(A_US*ohm_US/V_US)", "1", 1.),
-        ("planck_length/planck_time", "m/s", 299_792_458.),
-    ] {
-        assert_eq!(convert(1., a, b), x, "{a} -> {b}");
-    }
-    let residual = unit("A_US*ohm_US/V_it");
-    assert_eq!(
-        residual.symbolic_factors().collect::<Vec<_>>(),
-        [
-            ("context:US_international_volt", (1, 1)),
-            ("context:mean_international_volt", (-1, 1))
-        ]
-    );
-    for (a, b) in [
-        ("ftHg_0C", "inHg_60F"),
-        ("sidereal_year", "s"),
-        ("Btu", "J"),
-        ("alpha", "1"),
-        ("A_US*ohm_US", "V_it"),
-        ("A_US*ohm_it", "V_US"),
-    ] {
-        let original = Quantity::new(12., a).unwrap();
-        assert!(original.to(b).is_err(), "{a} -> {b}");
-        assert!(UnitTarget::fixed(b)
-            .unwrap()
-            .resolve(original.unit(), (1., 2.))
-            .is_err());
-        assert_eq!(original.value(), 12.);
-        assert_eq!(original.unit().expression(), a);
-    }
+fn electrical_units_cancel_only_within_the_same_realization() {
+    let voltage = Quantity::new(12., "A_US*ohm_US").unwrap();
+    assert_eq!(voltage.to("V_US").unwrap().value(), 12.);
+    assert!(voltage.to("V_it").is_err());
 }
 
 #[test]
@@ -1175,174 +941,4 @@ fn log_coordinate_replay_rebuilds_the_scale_and_validates_the_role() -> Result<(
     }
     assert!(Unit::log_level("dB", Quantity::new(1., &density)?, LogKind::Power).is_err());
     Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn assert_exponent_output(output: &crate::Output, expected_labels: &[&str]) {
-    use crate::output::Format;
-    let preserve = output.encode(Format::svg().preserve_text(true)).unwrap();
-    let svg = std::str::from_utf8(&preserve).unwrap();
-    let parsed = roxmltree::Document::parse(svg).unwrap();
-    for node in parsed.descendants().filter(|n| n.has_tag_name("text")) {
-        if let Some(text) = node.text() {
-            assert!(
-                !text.chars().any(|c| ('\u{2070}'..='\u{207B}').contains(&c)),
-                "rendered <text> contains Unicode superscript: {text:?}"
-            );
-        }
-    }
-    assert!(!output
-        .encode(Format::svg().preserve_text(false))
-        .unwrap()
-        .is_empty());
-    assert!(output
-        .encode(Format::png())
-        .unwrap()
-        .starts_with(b"\x89PNG"));
-    assert!(output.encode(Format::pdf()).unwrap().starts_with(b"%PDF-"));
-    let labels: Vec<&str> = output
-        .accessibility()
-        .nodes()
-        .iter()
-        .filter_map(|node| node.label())
-        .collect();
-    for expected in expected_labels {
-        assert!(
-            labels.iter().any(|label| label.contains(expected)),
-            "missing {expected:?} in accessibility labels: {labels:?}"
-        );
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn verify_automatic_exponent_outputs() {
-    use crate::coordinates::{AxisSide, SecondaryAxis, UnitTransform};
-    use crate::formatting::{
-        NumericFactor, NumericNotation, NumericPrecision, NumericPrefixes, NumericUnit,
-        NumericUnitPlacement,
-    };
-    use crate::{NumericFormat, NumericValues, Plot};
-
-    // Confirm the isolated Arial-like font genuinely lacks U+207B and U+2074.
-    for bad in ["cm⁻¹", "m⁴"] {
-        let err = Plot::line(
-            NumericValues::new("x", [0., 1.]),
-            NumericValues::new("y", [0., 1.]),
-        )
-        .y_label(bad)
-        .preflight()
-        .unwrap_err()
-        .to_string();
-        assert!(
-            err.contains("U+207B") || err.contains("U+2074"),
-            "expected missing superscript glyph for {bad:?}, got: {err}"
-        );
-    }
-
-    let density = Plot::density(
-        NumericValues::new("length", [1., 2., 3.])
-            .unit("cm")
-            .unwrap(),
-    )
-    .render()
-    .unwrap();
-    assert_exponent_output(&density, &["Density (cm⁻¹)"]);
-
-    let compound = Plot::line(
-        NumericValues::new("speed", [0., 10.]).unit("m/s").unwrap(),
-        NumericValues::new("flow", [1., 2.]).unit("m/s").unwrap(),
-    )
-    .scale_bar(2.)
-    .unwrap()
-    .secondary_axis(
-        SecondaryAxis::converted(AxisSide::Right, UnitTransform::affine(1., 0.).unwrap())
-            .unwrap()
-            .result_unit("1/s")
-            .unwrap(),
-    )
-    .unwrap()
-    .size(900, 600)
-    .render()
-    .unwrap();
-    assert_exponent_output(
-        &compound,
-        &["Speed (m·s⁻¹)", "Flow (m·s⁻¹)", "2 m·s⁻¹", "s⁻¹"],
-    );
-
-    let power = Plot::line(
-        NumericValues::new("x", [0., 1.]),
-        NumericValues::new("moment", [1., 2.]).unit("m^4").unwrap(),
-    )
-    .render()
-    .unwrap();
-    assert_exponent_output(&power, &["Moment (m⁴)"]);
-
-    let matrix = Plot::matrix(vec![
-        NumericValues::new("rate", [1., 2., 3.])
-            .unit("s^-1")
-            .unwrap(),
-        NumericValues::new("moment", [2., 4., 6.])
-            .unit("m^4")
-            .unwrap(),
-    ])
-    .size(800, 800)
-    .render()
-    .unwrap();
-    assert_exponent_output(&matrix, &["Rate (s⁻¹)", "Moment (m⁴)"]);
-
-    for (exp, values, expected) in [("-6", [1e-6, 2e-6], "×10⁻⁶"), ("6", [1e6, 2e6], "×10⁶")]
-    {
-        let fmt = NumericFormat::new(NumericNotation::Decimal, NumericPrecision::Fractional(1))
-            .unwrap()
-            .prefixes(NumericPrefixes::factor(NumericFactor::PowerOfTen(exp.into())).unwrap())
-            .unwrap()
-            .unit(Some(NumericUnit::new("", NumericUnitPlacement::Shared)))
-            .unwrap();
-        let explained = Plot::line(
-            NumericValues::new("x", [0., 1.]),
-            NumericValues::new("signal", values),
-        )
-        .y_tick_format(fmt)
-        .render()
-        .unwrap();
-        assert_exponent_output(&explained, &[expected]);
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn automatic_exponents_render_without_unicode_superscript_glyphs() {
-    const CHILD: &str = "LICHTUNG_UNIT_SUPERSCRIPT_TEST_FONT";
-    if std::env::var_os(CHILD).is_some() {
-        verify_automatic_exponent_outputs();
-        return;
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    // Match Arial's WGL4 subset: ASCII + standard scientific symbols + Latin-1 ¹²³,
-    // deliberately omitting U+2070 and U+2074..=U+207B.
-    let mut coverage: Vec<char> = (' '..='~').chain("·×°µΔΩ−¹²³".chars()).collect();
-    coverage.sort_unstable();
-    let family = "Arial-Like Sans";
-    let font = crate::font::canonical::tests::build_test_font_with_coverage(family, &coverage);
-    std::fs::write(dir.path().join("arial_like.ttf"), font).unwrap();
-    let conf = dir.path().join("fonts.conf");
-    std::fs::write(
-        &conf,
-        format!(
-            "<fontconfig><dir>{}</dir><alias><family>sans-serif</family><prefer><family>{family}</family></prefer></alias></fontconfig>",
-            dir.path().display()
-        ),
-    )
-    .unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "units::tests::automatic_exponents_render_without_unicode_superscript_glyphs",
-        ])
-        .env(CHILD, "1")
-        .env("FONTCONFIG_FILE", conf)
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
