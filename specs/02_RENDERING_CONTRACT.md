@@ -149,7 +149,10 @@ spread, `PercentileInterval` remains the original observation distribution, and
 other statistics even for singleton cells). With built-in intervals a singleton cell otherwise renders
 its selected statistic without error bar. `Sum` reuses stacked-bar additive unit
 validation, rejecting temperature points and logarithmic levels. Stacked bars
-retain separate supplied sum semantics. Recipe `input.samples` optionally stores
+retain separate supplied sum semantics. Picks of a stacked segment or sample
+bar refer to the source members of that cell, including original row IDs when
+available. The aggregate has no individual observation position.
+Recipe `input.samples` optionally stores
 `statistic` as `"mean"`, `"median"`, `"sum"`, or `{quantile=...}` (omitted
 defaults to mean).
 

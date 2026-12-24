@@ -38,6 +38,10 @@ pub(crate) enum BarMode {
     Stacked,
 }
 
+fn reduces_rows(chart: &PlotDescription) -> bool {
+    mode(chart) == BarMode::Stacked || chart.bar_input().is_some_and(BarInput::is_samples)
+}
+
 pub(crate) struct BarSignificance {
     pub(crate) appearance: crate::theme::annotation::EffectiveSignificance,
     mode: BarMode,
@@ -1288,12 +1292,13 @@ fn prepare_core(
     };
     let (facet_identity, dimensions) = facet_identity(chart, data)?;
     let callback_rows = callback_rows(chart, data)?;
+    let operation = data.source_resources();
+    let capture =
+        operation.captures_results() || (operation.pick_collector.is_some() && reduces_rows(chart));
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
             callback_rows: callback_rows.as_ref(),
-            capture: data.source_resources().captures_results()
-                || (data.source_resources().pick_collector.is_some()
-                    && chart.bar_input().is_some_and(BarInput::is_samples)),
+            capture,
             units: units.as_deref(),
             input: chart
                 .bar_input()
@@ -1331,7 +1336,7 @@ fn prepare_core(
                 values,
                 group_order,
                 hue_order,
-                data.source_resources().captures_results(),
+                capture,
             )
         }
     }?;

@@ -1,6 +1,6 @@
 //! The actual category/series reductions, independent of bar placement.
 
-use super::{BarMode, PreparedBars};
+use super::PreparedBars;
 use crate::{
     builder::PlotDescription,
     data::{DataPayload, DataRole, ExactInteger, IntegerValues, PlotData, SourceMembers},
@@ -49,9 +49,7 @@ impl PreparedBars {
         let chart = registered.source;
         if context.operation.pick_collector.is_none()
             || !chart.primary_present_spec()
-            || !chart
-                .bar_input()
-                .is_some_and(crate::plots::BarInput::is_samples)
+            || !super::reduces_rows(chart)
         {
             return Ok(Vec::new());
         }
@@ -64,7 +62,7 @@ impl PreparedBars {
             let capture = bar
                 .scientific
                 .as_ref()
-                .expect("sample pick captures the reduction");
+                .expect("aggregate pick captures the reduction");
             let slots = crate::data::source::collect_source(
                 capture.slots.iter().map(|&i| Ok(data.row_index(i))),
             )?;
@@ -166,11 +164,7 @@ impl PreparedBars {
                 )?),
             ));
         }
-        if super::mode(chart) == BarMode::Stacked
-            || chart
-                .bar_input()
-                .is_some_and(crate::plots::BarInput::is_samples)
-        {
+        if super::reduces_rows(chart) {
             let counts = IntegerValues::new(
                 "n",
                 self.bars.iter().map(|bar| {
