@@ -174,9 +174,11 @@ pub(crate) fn extend_connection(
     let (Some(x), Some(y)) = (&layer.x, &layer.y) else {
         return Ok(());
     };
+    let side = usize::from(!horizontal);
     let Some(values) = (if horizontal { x } else { y }).as_numeric() else {
         return Ok(());
     };
+    let source_conv = layer.connection_sources[side].as_ref();
     for (rows, group) in partitions(x.len().min(y.len()), layer, mask)? {
         let mut previous = None;
         for row in rows {
@@ -186,9 +188,17 @@ pub(crate) fn extend_connection(
                 previous = None;
                 continue;
             }
-            let coord = ConnectionCoordinate::numeric(
-                values.get(row).flatten().expect("present line value"),
-            );
+            let display = values.get(row).flatten().expect("present line value");
+            let coord = match source_conv {
+                Some((src_col, converter)) => {
+                    if let Some(source) = src_col.get(row).flatten().filter(|v| v.is_finite()) {
+                        ConnectionCoordinate::converted_numeric(display, source, converter)
+                    } else {
+                        ConnectionCoordinate::numeric(display)
+                    }
+                }
+                None => ConnectionCoordinate::numeric(display),
+            };
             if let Some((start, from)) = previous {
                 extent
                     .include(from, coord, scale, &mut include)

@@ -46,7 +46,7 @@ pub(crate) struct PreparedLine {
     layers: Vec<PointLayer>,
     primary_accent_slots: usize,
     temporal_divisors: [Option<u128>; 2],
-    x_converter: Option<crate::units::Converter>,
+    converters: [Option<crate::units::Converter>; 2],
     categorical_x: bool,
 }
 
@@ -71,6 +71,7 @@ struct LinePoint {
     source_x: Option<f64>,
     exact_x: Option<i128>,
     y: f64,
+    source_y: Option<f64>,
     exact_y: Option<i128>,
     interval: Option<(f64, f64)>,
     hue_key: Option<CategoryKey>,
@@ -128,15 +129,20 @@ fn line_connection_point<'a>(
     point: &LinePoint,
     order: crate::builder::AxisOrder,
     temporal_divisors: [Option<u128>; 2],
-    x_converter: Option<&'a crate::units::Converter>,
+    converters: &'a [Option<crate::units::Converter>; 2],
     categorical_x: bool,
 ) -> ConnectionPoint<'a> {
     let x_side = order.pair([0, 1])[0];
-    let coord = |side: usize, display: f64, exact: Option<i128>| {
+    let coord = |side: usize, display: f64, source: Option<f64>, exact: Option<i128>| {
         if side == x_side && categorical_x {
             ConnectionCoordinate::categorical(display)
-        } else if side == x_side {
-            match (point.source_x, x_converter, exact, temporal_divisors[side]) {
+        } else {
+            match (
+                source,
+                converters[side].as_ref(),
+                exact,
+                temporal_divisors[side],
+            ) {
                 (Some(source), Some(converter), _, _) => {
                     ConnectionCoordinate::converted_numeric(display, source, converter)
                 }
@@ -145,31 +151,24 @@ fn line_connection_point<'a>(
                 }
                 _ => ConnectionCoordinate::numeric(display),
             }
-        } else {
-            match (exact, temporal_divisors[side]) {
-                (Some(exact), Some(divisor)) => {
-                    ConnectionCoordinate::temporal(display, exact, divisor)
-                }
-                _ => ConnectionCoordinate::numeric(display),
-            }
         }
     };
     ConnectionPoint::new(
-        coord(0, point.x, point.exact_x),
-        coord(1, point.y, point.exact_y),
+        coord(0, point.x, point.source_x, point.exact_x),
+        coord(1, point.y, point.source_y, point.exact_y),
     )
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "threads axis order, temporal divisors, optional unit converter and categorical flag into connection_piece"
+    reason = "threads axis order, temporal divisors, optional unit converters and categorical flag into connection_piece"
 )]
 fn group_connection_pieces(
     template: &ConnectionTemplate,
     order: crate::builder::AxisOrder,
     group: &LineGroup,
     temporal_divisors: [Option<u128>; 2],
-    x_converter: Option<&crate::units::Converter>,
+    converters: &[Option<crate::units::Converter>; 2],
     categorical_x: bool,
     project: &mut impl FnMut(f64, f64) -> Result<Projected, Error>,
     context: &str,
@@ -183,14 +182,14 @@ fn group_connection_pieces(
             &pair[0],
             order,
             temporal_divisors,
-            x_converter,
+            converters,
             categorical_x,
         );
         let to = line_connection_point(
             &pair[1],
             order,
             temporal_divisors,
-            x_converter,
+            converters,
             categorical_x,
         );
         let vertices =
@@ -988,29 +987,33 @@ impl PreparedLine {
             return Err(Error::Data(format!("{family}: x must be numeric").into()));
         };
         let categorical_x = conditions.is_some();
-        let source_x_column = if kind == PlotKind::Step && x_column.is_numeric() {
-            match chart.x_data_column() {
-                Some(crate::data::DataColumn::Numeric(col)) => Some(col),
-                _ => None,
+        let retains_source_units =
+            matches!(kind, PlotKind::Line | PlotKind::Step | PlotKind::LinePath);
+        let axis_converter = |logical: usize,
+                              numeric: bool,
+                              column: Option<crate::data::DataColumn<'_>>|
+         -> Result<Option<crate::units::Converter>, Error> {
+            if !retains_source_units || !numeric {
+                return Ok(None);
             }
-        } else {
-            None
-        };
-        let x_converter = if kind == PlotKind::Step && x_column.is_numeric() {
-            let x_side = chart.payload.axis_order.pair([0, 1])[0];
-            let from = source_x_column
-                .and_then(crate::NumericValues::get_unit)
-                .or_else(|| chart.source_unit(x_side));
-            let to = chart.payload.axes[x_side].effective_unit();
+            let display_side = chart.payload.axis_order.pair([0, 1])[logical];
+            let col_unit = match column {
+                Some(crate::data::DataColumn::Numeric(col)) => col.get_unit(),
+                _ => None,
+            };
+            let from = col_unit.or_else(|| chart.source_unit(display_side));
+            let to = chart.payload.axes[display_side].effective_unit();
             match (from, to) {
-                (Some(from), Some(to)) if !from.same_representation(to) => {
-                    Some(from.converter_in(to, chart.axis_equivalency(x_side))?)
-                }
-                _ => None,
+                (Some(from), Some(to)) if !from.same_representation(to) => Ok(Some(
+                    from.converter_in(to, chart.axis_equivalency(display_side))?,
+                )),
+                _ => Ok(None),
             }
-        } else {
-            None
         };
+        let mut converters = [
+            axis_converter(0, x_column.is_numeric(), chart.x_data_column())?,
+            axis_converter(1, y_column.is_numeric(), chart.y_data_column())?,
+        ];
         if x.is_empty() || x.len() != y.len() || channels.rows.len() != x.len() {
             return Err(Error::Data(
                 format!("{family}: aligned columns must have equal non-zero lengths").into(),
@@ -1140,9 +1143,28 @@ impl PreparedLine {
             }
             let mut points = crate::data::source::collect_source(rows.iter().map(|row| {
                 let row = *row;
+                let convert_coord = |raw: f64, converter: Option<&crate::units::Converter>, axis: &str| -> Result<(f64, Option<f64>), Error> {
+                    if let Some(converter) = converter {
+                        let converted = converter.convert(raw)?;
+                        if !converted.is_finite() {
+                            return Err(Error::Data(
+                                format!(
+                                    "{family}: converted {axis} value at source row {} is not finite",
+                                    data.source_row(row)
+                                )
+                                .into(),
+                            ));
+                        }
+                        Ok((converted, Some(raw)))
+                    } else {
+                        Ok((raw, None))
+                    }
+                };
+                let (display_x, source_x) = convert_coord(x[row], converters[0].as_ref(), "x")?;
+                let (display_y, source_y) = convert_coord(y[row], converters[1].as_ref(), "y")?;
                 let interval = if let Some((lower, upper)) = &bounds {
                     let (lower, upper) = (lower[row], upper[row]);
-                    if lower > y[row] || y[row] > upper {
+                    if lower > display_y || display_y > upper {
                         return Err(Error::Data(
                             format!(
                                 "line: source row {} must satisfy lower <= y <= upper",
@@ -1155,27 +1177,12 @@ impl PreparedLine {
                 } else {
                     None
                 };
-                let (display_x, source_x) = if let Some(converter) = &x_converter {
-                    let raw = x[row];
-                    let converted = converter.convert(raw)?;
-                    if !converted.is_finite() {
-                        return Err(Error::Data(
-                            format!(
-                                "{family}: converted x value at source row {} is not finite",
-                                data.source_row(row)
-                            )
-                            .into(),
-                        ));
-                    }
-                    (converted, Some(raw))
-                } else {
-                    (x[row], None)
-                };
                 Ok(LinePoint {
                     x: display_x,
                     source_x,
                     exact_x: exact_x_values.as_ref().map(|exact| exact[row]),
-                    y: y[row],
+                    y: display_y,
+                    source_y,
                     exact_y: exact_y_values.as_ref().map(|exact| exact[row]),
                     alpha: ObservationAlpha::resolve(data, &alpha, row)?,
                     interval,
@@ -1306,9 +1313,11 @@ impl PreparedLine {
         if chart.payload.axis_order == crate::builder::AxisOrder::Transposed {
             ranges.swap(0, 1);
             temporal_divisors.swap(0, 1);
+            converters.swap(0, 1);
             for group in &mut groups {
                 for point in &mut group.points {
                     std::mem::swap(&mut point.x, &mut point.y);
+                    std::mem::swap(&mut point.source_x, &mut point.source_y);
                     std::mem::swap(&mut point.exact_x, &mut point.exact_y);
                 }
             }
@@ -1330,7 +1339,7 @@ impl PreparedLine {
                                 point,
                                 chart.payload.axis_order,
                                 temporal_divisors,
-                                x_converter.as_ref(),
+                                &converters,
                                 categorical_x,
                             );
                             [p.x, p.y][side]
@@ -1372,7 +1381,7 @@ impl PreparedLine {
                 layers,
                 primary_accent_slots,
                 temporal_divisors,
-                x_converter,
+                converters,
                 categorical_x,
             },
             ranges,
@@ -1609,7 +1618,7 @@ fn project(
                 chart.payload.axis_order,
                 group,
                 prepared.temporal_divisors,
-                prepared.x_converter.as_ref(),
+                &prepared.converters,
                 prepared.categorical_x,
                 &mut fit_project,
                 &context,

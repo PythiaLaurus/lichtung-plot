@@ -326,12 +326,16 @@ mapped to `ConnectionTemplate::vh`, `hv`, and `mid`), `show_markers` defaulting
 to `false`, and without arbitrary `connection(...)` overrides. Step accepts
 numeric, exact temporal (including odd nanosecond spacing via exact `i128`
 deltas), and categorical x; `StepWhere::Mid` requires an interpolable x axis
-and is rejected with `Error::Data` on categorical x. When a numeric Step x axis
-undergoes unit conversion, Step retains x in its authored source unit during
-ordering, duplicate checking and midpoint interpolation before converting to
-display units, so decreasing or nonlinear unit conversions (such as wavelength
-to frequency) preserve original-data `Pre`/`Post` semantics and exact source
-midpoints.
+and is rejected with `Error::Data` on categorical x.
+
+When a numeric Line, Step, LinePath, or connected `Element::line` layer
+undergoes unit conversion on either logical axis (including transposed axes),
+sorting, duplicate checking, and explicit connection template interpolation or
+extrapolation evaluate in the authored source unit before converting to display
+units, so decreasing or nonlinear unit conversions (such as wavelength to
+frequency) preserve original-data order, `Pre`/`vh` vs `Post`/`hv` semantics,
+exact source midpoints, and extrapolated automatic domains; undeclared-template
+Line and LinePath continue to connect projected display vertices directly.
 
 Stairs (`Plot::stairs(edges, values)`
 and `Plot::stairs_indexed(values)`) renders `n` supplied constant-height intervals

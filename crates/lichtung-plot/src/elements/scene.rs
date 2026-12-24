@@ -3724,6 +3724,8 @@ pub(crate) struct AuthoredLayer {
     pub(crate) elements: Vec<Element>,
     pub(crate) x: Option<AxisValues>,
     pub(crate) y: Option<AxisValues>,
+    /// Pre-conversion source coordinates and unit converters for `Element::line(connection=...)`.
+    pub(crate) connection_sources: [Option<(NumericValues, crate::units::Converter)>; 2],
     pub(crate) hue: Option<CategoryValues>,
     pub(crate) group: Option<CategoryValues>,
     pub(crate) source_rows: Option<SourceRows>,
@@ -3833,6 +3835,17 @@ impl AuthoredLayer {
         })
     }
 
+    pub(crate) fn has_connected_line(&self) -> bool {
+        fn walk(elements: &[Element]) -> bool {
+            elements.iter().any(|el| match &el.kind {
+                ElementKind::Line { connection, .. } => connection.is_some(),
+                ElementKind::Group { children } => walk(children),
+                _ => false,
+            })
+        }
+        walk(&self.elements)
+    }
+
     pub(crate) fn new(elements: Vec<Element>) -> Self {
         Self {
             axis_order: crate::builder::AxisOrder::Direct,
@@ -3847,6 +3860,7 @@ impl AuthoredLayer {
             elements,
             x: None,
             y: None,
+            connection_sources: [None, None],
             hue: None,
             group: None,
             source_rows: None,
@@ -3900,6 +3914,7 @@ impl AuthoredLayer {
             elements: Vec::new(),
             x: self.x.clone(),
             y: self.y.clone(),
+            connection_sources: self.connection_sources.clone(),
             hue: self.hue.clone(),
             group: self.group.clone(),
             source_rows: self.source_rows.clone(),

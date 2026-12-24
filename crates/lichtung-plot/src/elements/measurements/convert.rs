@@ -536,6 +536,24 @@ impl Plan<'_> {
         let binding = layer.binding_frame_in(base)?;
         self.check_bound_curves(layer, binding)?;
         self.arc_columns(layer, binding)?;
+        if layer.has_connected_line() {
+            for (i, col) in [layer.x.as_ref(), layer.y.as_ref()].into_iter().enumerate() {
+                if let Some(AxisValues::Numeric(v)) = col {
+                    if self.active(i, binding[i]) {
+                        if let Some(target) = self.target(i, binding[i]) {
+                            let source = v.get_unit().or(self.source(i, binding[i]));
+                            if let Some(source) = source {
+                                if !source.same_representation(target) {
+                                    let conv = source
+                                        .converter_in(target, self.relation(i, binding[i]))?;
+                                    layer.connection_sources[i] = Some((v.clone(), conv));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (i, cols) in [
             [&mut layer.x, &mut layer.x0, &mut layer.x1],
             [&mut layer.y, &mut layer.y0, &mut layer.y1],

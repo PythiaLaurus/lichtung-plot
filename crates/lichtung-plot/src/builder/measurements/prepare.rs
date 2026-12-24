@@ -1267,24 +1267,29 @@ impl PlotInput {
             convert(value, source, target, relation)
         };
         match self {
-            Self::Scatter { x, y }
-            | Self::Line { x, y }
-            | Self::Trajectory { x, y, .. }
-            | Self::LinePath { x, y, .. } => {
+            Self::Scatter { x, y } | Self::Trajectory { x, y, .. } => {
                 if let AxisValues::Numeric(value) = if side == 0 { x } else { y } {
                     convert(value, source, target, relation)?;
                 }
             }
+            Self::Line { x, y } | Self::LinePath { x, y, .. } => {
+                // Retain authored units on both logical axes so x-sorting and explicit
+                // connection templates evaluate in original scientific coordinates before
+                // converting to display units.
+                if let AxisValues::Numeric(value) = if side == 0 { x } else { y } {
+                    value.restrict_measurements(rows)?;
+                    Self::retain_samples(value, source);
+                }
+            }
             Self::Step { x, y } => {
                 if side == 0 {
-                    // Retain step x in its authored unit so ordering and midpoint
-                    // placement stay invariant under decreasing or nonlinear conversions.
                     if let AxisValues::Numeric(value) = x {
                         value.restrict_measurements(rows)?;
                         Self::retain_samples(value, source);
                     }
                 } else {
-                    convert(y, source, target, relation)?;
+                    y.restrict_measurements(rows)?;
+                    Self::retain_samples(y, source);
                 }
             }
             Self::Regression { x, y } => {

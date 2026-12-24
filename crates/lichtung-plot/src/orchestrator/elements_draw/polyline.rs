@@ -20,13 +20,14 @@ fn connection_axis_error(row: usize, axis: &str, detail: impl AsRef<str>) -> Err
     Error::Data(format!("connection: row {row}, {axis}-axis: {}", detail.as_ref()).into())
 }
 
-fn connection_coordinate(
+fn connection_coordinate<'a>(
     values: &AxisValues,
+    source_conv: Option<&'a (crate::NumericValues, crate::units::Converter)>,
     index: usize,
     frame: &FrameContext<'_>,
     is_x: bool,
     row: usize,
-) -> Result<Option<ConnectionCoordinate<'static>>> {
+) -> Result<Option<ConnectionCoordinate<'a>>> {
     let side = usize::from(!is_x);
     let axis = if is_x { "x" } else { "y" };
     match values {
@@ -34,7 +35,16 @@ fn connection_coordinate(
             .get(index)
             .flatten()
             .filter(|value| value.is_finite())
-            .map(ConnectionCoordinate::numeric)),
+            .map(|display| match source_conv {
+                Some((src_col, converter)) => {
+                    if let Some(source) = src_col.get(index).flatten().filter(|v| v.is_finite()) {
+                        ConnectionCoordinate::converted_numeric(display, source, converter)
+                    } else {
+                        ConnectionCoordinate::numeric(display)
+                    }
+                }
+                None => ConnectionCoordinate::numeric(display),
+            })),
         AxisValues::Category(_) | AxisValues::Keys(_) => {
             if !super::axis_value_present(values, index) {
                 return Ok(None);
@@ -138,10 +148,10 @@ fn temporal_coordinate(
     ))
 }
 
-fn connection_coordinates(
-    layer: &AuthoredLayer,
+fn connection_coordinates<'a>(
+    layer: &'a AuthoredLayer,
     frame: &FrameContext<'_>,
-) -> Result<Vec<Option<ConnectionPoint<'static>>>> {
+) -> Result<Vec<Option<ConnectionPoint<'a>>>> {
     let (Some(xv), Some(yv)) = (&layer.x, &layer.y) else {
         return Ok(Vec::new());
     };
@@ -150,8 +160,22 @@ fn connection_coordinates(
     crate::data::source::reserve_source(&mut coordinates, n)?;
     for row in 0..n {
         crate::operation::check()?;
-        let x = connection_coordinate(xv, row, frame, true, row)?;
-        let y = connection_coordinate(yv, row, frame, false, row)?;
+        let x = connection_coordinate(
+            xv,
+            layer.connection_sources[0].as_ref(),
+            row,
+            frame,
+            true,
+            row,
+        )?;
+        let y = connection_coordinate(
+            yv,
+            layer.connection_sources[1].as_ref(),
+            row,
+            frame,
+            false,
+            row,
+        )?;
         coordinates.push(match (x, y) {
             (Some(x), Some(y)) => Some(ConnectionPoint::new(x, y)),
             _ => None,
