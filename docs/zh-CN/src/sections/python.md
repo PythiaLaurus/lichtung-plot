@@ -187,6 +187,39 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 来源时只接受直接值。`get_geometry()` 返回原始分箱值、统计量、科学维名称以及
 提供的辅助组件。
 
+用 `kde_overlay="match_area"` 或 `kde_overlay="expected_bin_mass"` 为直方图
+叠加同量纲的 KDE 曲线。样本直方图用入箱的正质量观测拟合内部 KDE；
+`composite="kde_and_rug"` 保留原有未缩放密度曲线的三联图。给定几何中的
+`kde_x`/`kde_y` 原样使用，不重新估计。`match_area` 对非累计曲线乘
+`sum(height * width)`，累计曲线按最高累计值缩放；例如等宽 2、总数 10 的
+count 柱得到 `20 f(x)`。`expected_bin_mass` 对每箱积分后乘总体，因而在
+非等宽箱以及累计／反累计方向下仍给出逐箱期望质量。给定分段线性积分、期望箱
+缩放和面积匹配乘积保留精确运算直到最终显示值，而 `.kde_raw` 保持未缩放。
+`get_kde_overlay()`
+读回规则，`.kde_overlay(None)` 清除；结果提供 `.kde_overlay`、`.kde_scale`
+和未缩放原密度 `.kde_raw`，`.geometry.get_kde()` 保存实际显示的叠层曲线。
+该结果几何是显示读回而非原始密度输入；直接作为 `geometry=...` 传入会被拒绝，
+不会再次缩放。需要再次套用规则时，由箱列和 `.kde_raw` 重建给定几何：
+
+```python
+import lichtung_plot as lp
+
+result = plot.stat_result()
+bins = result.geometry.get_bins()
+x, raw_density = result.kde_raw
+raw_plot = lp.histogram(
+    bin_lower=bins.bin_lower,
+    bin_upper=bins.bin_upper,
+    bin_height=bins.bin_height,
+    bin_stat=bins.bin_stat,
+    value_dimension=result.geometry.value_dimension,
+    height_dimension=result.geometry.height_dimension,
+    kde_x=x,
+    kde_y=raw_density,
+    kde_overlay="match_area",
+)
+```
+
 样本 `density` 还接受可选的 `kernel`、`bandwidth` 与 `adjust` 参数，并提供同名
 链式方法及 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。`kernel`
 取 `"gaussian"`、`"epanechnikov"`、`"triangular"` 或 `"uniform"`；`bandwidth`

@@ -231,7 +231,12 @@ HistogramGeometry::bins owns contiguous finite lower/upper edges, nonnegative
 finite supplied heights and their declared HistogramStat. Its optional KDE
 and rug components are independently aligned and never inferred or normalized.
 A supplied density curve requires density heights; sample normalization cannot
-redefine a supplied statistic. Absent components produce no marks. The inferred
+redefine a supplied statistic. Absent components produce no marks. A geometry
+returned by a histogram result with an active kde_overlay is display readback,
+not a raw density input: its KDE column is the scaled or derived overlay curve,
+and supplying that geometry directly is rejected instead of treating the curve
+as raw density or scaling it twice. Rebuild a fresh geometry from the bin
+columns and HistogramResult::kde_raw to reapply an overlay. The inferred
 scientific value dimension uses the original rug x name or "value"; the height
 dimension uses the original bin height name or the statistic name. Explicit
 scientific dimensions and display-title overrides are independent.
@@ -3302,11 +3307,92 @@ before division, display conversion, axis reversal or clipping. With
 accumulation enabled, sample results add `CumulativeMass`,
 `CumulativeProbability` and `CumulativePercent`. They hold C, C/D and 100C/D;
 the last two are null for zero D. Frequency integrates to mass, density to
-probability. The result geometry describes the integrated ordinate and can
-be used directly without repeating the scan. Supplied heights retain their
-original field and contribute only the corresponding cumulative field.
+probability. Without a KDE overlay, the result geometry describes the
+integrated ordinate and can be used directly without repeating the scan.
+Supplied heights retain their original field and contribute only the
+corresponding cumulative field.
 Integrate supplied rates over actual widths. No denominator is inferred
-from supplied values. A KDE cannot share the cumulative ordinate.
+from supplied values. Without a KDE overlay, a raw density KDE cannot share a
+cumulative axis and supplied KDE heights require density bins; an explicit
+overlay permits count, probability, percent and frequency axes and both
+cumulative directions using the rules below.
+
+`Histogram::kde_overlay` selects `KdeOverlay::MatchArea` or
+`KdeOverlay::ExpectedBinMass`; the default is absent and preserves the legacy
+`HistogramComposite::KdeAndRug` density triple plot and raw supplied KDE
+behavior. A sample histogram with no composite fits its internal KDE for the
+overlay without adding a rug; `HistogramComposite::KdeAndRug` retains its rug
+and both internal and precomputed curve branches. A supplied geometry must
+already carry its own KDE curve; its values and membership are never
+re-estimated, normalized or replaced, and nondefault sample kernel or bandwidth
+options remain rejected. Sample weights, admitted bin ranges, shared bin
+scopes, normalization denominators, grouping and facets retain the ordinary
+histogram policies. The raw KDE uses the histogram's positive admitted
+weights and W/D share for internal estimates; supplied KDE keeps its own
+ordinate. The `kde_raw` columns independently convert the raw density to the
+target position coordinate and its natural inverse-position or Δdecade⁻¹ unit,
+rounding that raw readback once; a nonzero raw conversion that rounds to zero
+is rejected as underflow rather than zeroed. The displayed overlay is a
+`DENSITY_CURVE` element with the curve's normal editable stroke and picking, not
+sample observations.
+
+`KdeOverlay::MatchArea` keeps the continuous curve. For a non-cumulative
+histogram its actual display multiplier is `Σ(displayed bin height × measure
+width)` on the final displayed axes, where the measure width is the displayed
+physical bin width for `BinMeasure::Data` and the actual per-bin Δdecade width
+for `BinMeasure::Transformed`; the raw KDE multiplied by the factor has the
+area of the displayed bars (for equal width 2 and count total 10 the factor is
+20). The displayed non-cumulative density combines the original source-unit
+density, this exact multiplier and the absolute inverse display position
+Jacobian `|dx_source/dx_target|`, including affine, nonlinear and decreasing
+unit conversions, before one final displayed-value rounding; decreasing
+conversions reverse the displayed nodes. For a cumulative histogram the
+displayed line is the forward CDF or reverse survival integral, scaled by the
+highest displayed cumulative bin height and reversed with decreasing display
+coordinates; the direction follows the authored original-coordinate scan
+independent of display axis reversal. When an internal estimate already carries
+the W/D population share, the exposed multiplier is the quotient applied to that
+raw curve so the displayed result still matches the bars. Transformation of the
+displayed curve does not alter bin counts, members, denominators or supplied
+KDE rows.
+
+`KdeOverlay::ExpectedBinMass` integrates the KDE probability over each original
+bin in its measure (physical source/display interval for data rates, log10
+interval for transformed per-decade rates) and multiplies by the population.
+For sample histograms the local positive sample mass is split by the
+conditional bin probabilities; normalized statistics divide by the actual
+normalization denominator D, using the displayed physical or decade width for
+frequency and density. For supplied geometry, where no sample denominator
+exists, the represented population is inferred from the supplied raw,
+pre-cumulative heights: count, probability and percent use their raw height
+sum, while frequency and density use `Σ(raw height × measure width)`. The
+resulting expected bin values are converted with the same bin statistic and
+target-unit rules as the bars. In a cumulative histogram, expected increments
+are scanned inclusively in the authored direction; an axis reversal keeps the
+values attached to their bins. The displayed overlay is one derived polyline
+node per displayed bin center in the displayed statistic unit; these nodes are
+prepared expectations, not source records, and for supplied curves integrate
+the supplied density values without re-estimating them. A supplied curve is
+integrated piecewise-linearly and is not rescaled to unit area.
+
+Exact rational arithmetic preserves supplied piecewise-linear bin and cumulative
+integrals from the binary64 node/value operands; a bin needs at most two partial
+endpoint node segments plus middle whole segments, bounding its denominator
+growth. Do not round a segment, bin fraction, population product, width quotient
+or cumulative prefix before the final displayed ordinate. Expected-bin values
+keep the exact fraction through population/denominator and width division and
+through affine/ratio display conversion, rounding each displayed height once.
+Match-area accumulates `Σ(displayed height × width)` from exact products and
+combines the exact multiplier, original density and position Jacobian before
+final displayed node rounding for non-cumulative curves, or exact cumulative
+values and multiplier for cumulative curves; `kde_raw` remains the separately
+rounded natural-unit raw columns. The exposed `kde_scale` is the binary64
+rounding of that exact multiplier, so an unrepresentable nonzero multiplier can
+round to zero while a representable final displayed node remains nonzero.
+Numeric scaling rounds a nonzero final value that underflows binary64 to zero;
+an overflowing final value fails instead of claiming a finite result. A unit
+conversion of a nonzero raw or displayed density whose final conversion rounds
+to zero is rejected under `10_SCIENTIFIC_UNITS.md` instead of being zeroed.
 
 Histogram sample preparation retains exact integer counts, bin membership and
 the denominator only when scientific results are requested. Its HistogramResult
@@ -3314,8 +3400,21 @@ shares bin fields and the native geometry, retains the actual KDE bandwidth
 when computed, and distinguishes bin, curve and rug domains. A supplied bin
 height retains its actual declared statistic; missing sample counts, sample
 denominators and estimated bandwidths are not inferred. Its source membership
-identifies the supplied rows. A returned HistogramGeometry can itself be
-supplied to another histogram without re-binning.
+identifies the supplied rows. Without an overlay, a returned HistogramGeometry
+can itself be supplied to another histogram without re-binning. With an overlay,
+geometry contains the actual displayed overlay curve and displayed bin heights
+as display readback, not raw density input; supplying that geometry directly is
+rejected rather than treating the curve as raw density or scaling it twice. To
+re-supply raw KDE data, construct fresh geometry from the bin columns and
+`HistogramResult::kde_raw()` density columns in displayed coordinates and natural
+density units, preserving any explicit dimensions, decade widths or rug. The
+result also exposes `kde_overlay`, the actual `kde_scale` for match-area
+scaling, and `kde_raw`. The KDE result domain retains the raw KDE nodes and
+original members, not the derived expected-bin centers. Full recipes store
+`histogram_kde_overlay = "match_area"` or `"expected_bin_mass"`; overriding
+the geometry component or statistic changes the scientific inputs without
+synthesizing samples. Overlay scaling does not stack or fill histogram bars;
+those are shared position operations.
 
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.

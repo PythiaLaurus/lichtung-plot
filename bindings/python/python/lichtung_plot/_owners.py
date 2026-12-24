@@ -3465,6 +3465,21 @@ class Histogram(
         self._owner.composite_precomputed_kde_from_data(data, x, y)
         return self
 
+    def kde_overlay(
+        self, mode: Literal["match_area", "expected_bin_mass"] | None
+    ) -> Histogram:
+        """Scale the KDE overlay to displayed histogram units. None clears it.
+
+        Result geometry with an overlay is display readback and is rejected as
+        raw density input; rebuild from the bins and kde_raw to apply a rule again.
+        """
+        self._owner.histogram_kde_overlay(mode)
+        return self
+
+    def get_kde_overlay(self) -> Literal["match_area", "expected_bin_mass"] | None:
+        """Return the configured KDE overlay scaling rule."""
+        return self._owner.get_histogram_kde_overlay()
+
 
 
 class Density(
@@ -4578,6 +4593,7 @@ def scatter(
 def histogram(
     *, geometry: HistogramGeometry,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
 ) -> Histogram: ...
 
@@ -4592,6 +4608,7 @@ def histogram(
     weights: _NumericInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
 ) -> Histogram: ...
 
 
@@ -4606,6 +4623,7 @@ def histogram(
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
 ) -> Histogram: ...
 
@@ -4629,6 +4647,7 @@ def histogram(
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
@@ -4652,6 +4671,8 @@ def histogram(
     if weights is not None:
         plot.weights(weights)
     plot.bin_scope(bin_scope).normalization(normalization)
+    if kde_overlay is not None:
+        plot.kde_overlay(kde_overlay)
     return plot.cumulative(cumulative).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 

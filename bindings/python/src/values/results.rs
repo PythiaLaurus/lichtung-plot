@@ -620,6 +620,28 @@ impl PyHistogramResult {
         self.native.kde_bandwidth_unit().map(Into::into)
     }
 
+    #[getter]
+    fn kde_overlay(&self) -> Option<&'static str> {
+        self.native
+            .kde_overlay()
+            .map(lichtung_plot::plots::KdeOverlay::name)
+    }
+
+    #[getter]
+    fn kde_scale(&self) -> Option<f64> {
+        self.native.kde_scale()
+    }
+
+    #[getter]
+    fn kde_raw(&self) -> Option<(PyNumericValues, PyNumericValues)> {
+        self.native.kde_raw().map(|(x, y)| {
+            (
+                PyNumericValues { native: x.clone() },
+                PyNumericValues { native: y.clone() },
+            )
+        })
+    }
+
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         domains_object(py, self.native.domains())
     }

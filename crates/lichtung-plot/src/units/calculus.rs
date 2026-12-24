@@ -308,18 +308,17 @@ pub(super) fn slope(
     }
 }
 
-/// Apply an absolute Jacobian, with the ordinate still exact at the final rounding.
-pub(super) fn propagate(
-    value: f64,
+/// Apply an absolute Jacobian to an already exact ordinate, rounding only once.
+pub(super) fn propagate_ratio(
+    value: &Q,
     invert: bool,
     mut derivative: impl FnMut(usize) -> Result<Bounds>,
 ) -> Result<f64> {
-    if !value.is_finite() || value < 0. {
+    if value.is_negative() {
         return Err(error(
             "uncertainty or density must be finite and nonnegative",
         ));
     }
-    let x = Q::from_float(value).expect("finite ordinate");
     math::certify(|bits| {
         let range = derivative(bits)?;
         let positive = if range.1.is_negative() {
@@ -330,6 +329,24 @@ pub(super) fn propagate(
         if !positive.0.is_positive() {
             return Err(error("singular physical derivative"));
         }
-        Ok(times(if invert { inverse(positive) } else { positive }, &x))
+        Ok(times(
+            if invert { inverse(positive) } else { positive },
+            value,
+        ))
     })
+}
+
+/// Apply an absolute Jacobian, with the ordinate still exact at the final rounding.
+pub(super) fn propagate(
+    value: f64,
+    invert: bool,
+    derivative: impl FnMut(usize) -> Result<Bounds>,
+) -> Result<f64> {
+    if !value.is_finite() || value < 0. {
+        return Err(error(
+            "uncertainty or density must be finite and nonnegative",
+        ));
+    }
+    let x = Q::from_float(value).expect("finite ordinate");
+    propagate_ratio(&x, invert, derivative)
 }

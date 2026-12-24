@@ -136,12 +136,17 @@ pub(crate) fn active_primary_children_in(
                     if geom.get_rug().is_some() {
                         out.push((R::Rug, None, 0));
                     }
-                } else if matches!(
-                    p.histogram_composite.as_ref(),
-                    HistogramComposite::KdeAndRug(_)
-                ) {
-                    out.push((R::DensityCurve, None, 0));
-                    out.push((R::Rug, None, 0));
+                } else {
+                    let composite = matches!(
+                        p.histogram_composite.as_ref(),
+                        HistogramComposite::KdeAndRug(_)
+                    );
+                    if composite || p.histogram_kde_overlay.is_some() {
+                        out.push((R::DensityCurve, None, 0));
+                    }
+                    if composite {
+                        out.push((R::Rug, None, 0));
+                    }
                 }
             }
         }

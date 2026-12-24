@@ -309,11 +309,45 @@ fraction of the slot width (default 0.2).
   `HistogramComposite::KdeAndRug(HistogramKde::Precomputed { x, y })`, using
   aligned `NumericValues` columns. `HistogramStat::Density` selects which
   statistic is displayed.
+- `Plot::kde_overlay(KdeOverlay::MatchArea)` scales a sample KDE or supplied
+  density curve to the displayed histogram area (or the highest cumulative
+  value) so count, probability, percent and frequency axes can share one
+  axis. `KdeOverlay::ExpectedBinMass` integrates the KDE over each bin and
+  multiplies by the population, drawing one derived node per bin center in
+  the displayed statistic. Supplied KDE values are used as supplied and are
+  never re-estimated. An implicit sample overlay fits its internal KDE
+  without adding a rug; the legacy density composite keeps its rug. Read the
+  requested rule with `get_kde_overlay()`, the actual match-area multiplier
+  and raw density with `HistogramResult::kde_scale()` and `kde_raw()`.
+  Supplied piecewise-linear integrals, expected-bin scaling and match-area
+  products remain exact until the final displayed value; the displayed
+  match-area density combines original density, exact multiplier and display
+  position Jacobian before rounding, while `kde_raw` independently rounds raw
+  natural-unit columns and rejects nonzero conversions that underflow.
 - A bin width is a physical quantity. When samples are measured in millimetres,
   `HistogramBins::Width(10.)` sets a 10 mm width; displaying the axis in
   centimetres shows 1 cm-wide bins. A recipe retains that width when the sample
   column is replaced with readings stored in centimetres, and `data` reports
   the replacement readings in centimetres.
+
+With an active KDE overlay, `HistogramResult::geometry()` is display readback:
+its bins hold displayed heights and its KDE column holds the scaled or derived
+overlay curve, not raw density. Supplying that geometry directly to another
+histogram is rejected instead of treating the curve as raw density or scaling
+it twice. To apply an overlay again, rebuild fresh geometry from the bins and
+`kde_raw()`, copying any explicit dimensions, decade widths or rug you need:
+
+```rust
+let bins = result.geometry().get_bins();
+let (x, raw_density) = result.kde_raw().unwrap();
+let raw = lichtung_plot::plots::HistogramGeometry::bins(
+    bins.bin_lower().clone(),
+    bins.bin_upper().clone(),
+    bins.bin_height().clone(),
+    bins.bin_stat(),
+)
+.kde(x.clone(), raw_density.clone());
+```
 
 The renderer computes documented display statistics but does not choose
 hypothesis tests. Supply adjusted p-values as `Significance` display data. The

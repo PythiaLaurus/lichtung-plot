@@ -4,10 +4,15 @@
 use crate::{
     data::{source::reserve_source, ExactInteger},
     numeric::binary::{signed_ratio, units},
-    stats::{DistributionMass, HistogramStat},
+    stats::{Cumulative, DistributionMass, HistogramStat},
     Error, Result,
 };
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint};
+use num_rational::BigRational;
+use num_traits::Zero;
+
+const BINARY_UNIT_BITS: usize = 1074;
+const PRODUCT_UNIT_BITS: usize = 2148;
 
 /// A denominator is trained independently of the groups sharing edges.
 /// Preserve its integer representation through every per-bin ratio.
@@ -23,6 +28,13 @@ impl Total {
             count: 0,
             weight: weighted.then_some(BigUint::ZERO),
         }
+    }
+
+    /// Exact mass in binary64 subnormal integer units, or the exact row count.
+    pub(super) fn exact_units(&self) -> BigUint {
+        self.weight
+            .clone()
+            .unwrap_or_else(|| BigUint::from(self.count) << BINARY_UNIT_BITS)
     }
 
     pub(super) fn add(&mut self, weight: Option<f64>) -> Result<Option<BigUint>> {
@@ -57,6 +69,196 @@ impl Total {
             None => DistributionMass::Count(ExactInteger::from(self.count)),
         })
     }
+}
+
+/// Exact mass-like ratio before one KDE fraction and optional width division.
+/// All intermediate products stay in integer units and round to binary64 once.
+#[derive(Debug, Clone)]
+pub(super) struct ExactMassRatio {
+    numerator: BigUint,
+    denominator: BigUint,
+}
+
+impl ExactMassRatio {
+    fn from_units(numerator: BigUint, scale_bits: usize) -> Self {
+        Self {
+            numerator,
+            denominator: BigUint::from(1_u8) << scale_bits,
+        }
+    }
+
+    fn from_total(total: &Total) -> Self {
+        Self::from_units(total.exact_units(), BINARY_UNIT_BITS)
+    }
+
+    fn from_total_division(local: &Total, denominator: &Total) -> Result<Self> {
+        let denominator = denominator.exact_units();
+        if denominator.bits() == 0 {
+            return Err(Error::Data(
+                "histogram: expected bin mass requires a positive denominator".into(),
+            ));
+        }
+        Ok(Self {
+            numerator: local.exact_units(),
+            denominator,
+        })
+    }
+
+    fn width_units(width: f64, index: usize) -> Result<BigUint> {
+        if !width.is_finite() || width <= 0. {
+            return Err(Error::Data(
+                format!("histogram: bin {index} width must be finite positive").into(),
+            ));
+        }
+        Ok(units(width)?.into_parts().1)
+    }
+
+    fn validate_fraction(fraction: &BigRational, index: usize) -> Result<()> {
+        if fraction.numer() < &BigInt::ZERO {
+            return Err(Error::Data(
+                format!("histogram: KDE bin {index} integral is not finite nonnegative").into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn value_ratio(
+        &self,
+        fraction: &BigRational,
+        percent: bool,
+        width_units: Option<&BigUint>,
+    ) -> BigRational {
+        let mut numerator = &self.numerator * fraction.numer().magnitude();
+        let mut denominator = &self.denominator * fraction.denom().magnitude();
+        if let Some(width) = width_units {
+            numerator <<= BINARY_UNIT_BITS;
+            denominator *= width;
+        }
+        if percent {
+            numerator *= 100_u8;
+        }
+        BigRational::new(numerator.into(), denominator.into())
+    }
+
+    pub(super) fn expected_ratios(
+        &self,
+        fractions: &[BigRational],
+        widths: Option<&[f64]>,
+        percent: bool,
+    ) -> Result<Vec<BigRational>> {
+        if widths.is_some_and(|widths| widths.len() != fractions.len()) {
+            return Err(Error::Render(
+                "histogram: expected bin widths do not match fractions".into(),
+            ));
+        }
+        let mut values = Vec::new();
+        reserve_source(&mut values, fractions.len())?;
+        for (index, fraction) in fractions.iter().enumerate() {
+            crate::operation::check()?;
+            Self::validate_fraction(fraction, index)?;
+            let width_units = widths
+                .map(|widths| Self::width_units(widths[index], index))
+                .transpose()?;
+            values.push(self.value_ratio(fraction, percent, width_units.as_ref()));
+        }
+        Ok(values)
+    }
+
+    pub(super) fn cumulative_ratios(
+        &self,
+        fractions: &[BigRational],
+        direction: Cumulative,
+        percent: bool,
+    ) -> Result<Vec<BigRational>> {
+        for (index, fraction) in fractions.iter().enumerate() {
+            crate::operation::check()?;
+            Self::validate_fraction(fraction, index)?;
+        }
+        let mut values = Vec::new();
+        reserve_source(&mut values, fractions.len())?;
+        values.resize(fractions.len(), BigRational::zero());
+        let mut running = BigRational::zero();
+        if direction == Cumulative::Reverse {
+            for index in (0..fractions.len()).rev() {
+                crate::operation::check()?;
+                running += &fractions[index];
+                values[index] = self.value_ratio(&running, percent, None);
+            }
+        } else {
+            for (index, fraction) in fractions.iter().enumerate() {
+                crate::operation::check()?;
+                running += fraction;
+                values[index] = self.value_ratio(&running, percent, None);
+            }
+        }
+        Ok(values)
+    }
+}
+
+/// Select the exact sample mass base for expected bin values and whether the
+/// resulting statistic carries the extra percent factor.
+pub(super) fn sample_expected_base(
+    local: &Total,
+    denominator: &Total,
+    stat: HistogramStat,
+    cumulative: Cumulative,
+) -> Result<(ExactMassRatio, bool)> {
+    let target = if cumulative == Cumulative::Off {
+        stat
+    } else {
+        cumulative.height(stat)
+    };
+    match target {
+        HistogramStat::Count | HistogramStat::Frequency => {
+            Ok((ExactMassRatio::from_total(local), false))
+        }
+        HistogramStat::Probability | HistogramStat::Density => Ok((
+            ExactMassRatio::from_total_division(local, denominator)?,
+            false,
+        )),
+        HistogramStat::Percent => Ok((
+            ExactMassRatio::from_total_division(local, denominator)?,
+            true,
+        )),
+    }
+}
+
+/// Exact supplied-geometry population base inferred from raw pre-cumulative
+/// heights, matching count/probability/percent sums and rate area sums.
+pub(super) fn supplied_expected_base(
+    stat: HistogramStat,
+    heights: &[f64],
+    widths: &[f64],
+) -> Result<ExactMassRatio> {
+    if heights.len() != widths.len() {
+        return Err(Error::Render(
+            "histogram: supplied bin heights do not match expected bins".into(),
+        ));
+    }
+    let rate = matches!(stat, HistogramStat::Frequency | HistogramStat::Density);
+    let mut total = BigUint::ZERO;
+    for (index, (&height, &width)) in heights.iter().zip(widths).enumerate() {
+        crate::operation::check()?;
+        if !height.is_finite() || height < 0. {
+            return Err(Error::Data(
+                format!("histogram: supplied bin {index} height is not finite nonnegative").into(),
+            ));
+        }
+        let height_units = units(height)?.into_parts().1;
+        if rate {
+            total += height_units * ExactMassRatio::width_units(width, index)?;
+        } else {
+            total += height_units;
+        }
+    }
+    Ok(ExactMassRatio::from_units(
+        total,
+        if rate {
+            PRODUCT_UNIT_BITS
+        } else {
+            BINARY_UNIT_BITS
+        },
+    ))
 }
 
 #[derive(Debug)]

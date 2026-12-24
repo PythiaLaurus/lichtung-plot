@@ -280,8 +280,9 @@ fn main() -> lichtung_plot::Result<()> {
 交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、`density` 和
 `bandwidth` 列读出单位；归一化宽度和散点横向位置无量纲。给定箱、核密度曲线
 节点或雨云几何会被直接复用，不再估计核密度，也不为给定曲线推断带宽。用
-`plot.get_geometry()` 读取原几何，直方图用 `result.geometry`、雨云图用
-`plot.stat_result()` 读取换算后的几何。
+`plot.get_geometry()` 读取原几何，未启用叠层的直方图用 `result.geometry`、
+雨云图用 `plot.stat_result()` 读取换算后的几何。若直方图结果启用了 KDE 叠层，
+其几何保存显示后的曲线；请由箱列和 `kde_raw` 重建原始给定几何。
 
 #### 在横轴上标出距离
 

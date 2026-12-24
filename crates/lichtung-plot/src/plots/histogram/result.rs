@@ -25,8 +25,12 @@ use crate::{
 
 /// The scientific values of one histogram occurrence.
 ///
-/// The geometry can be supplied directly to another histogram. A supplied
-/// geometry has no implicit sample count or inferred observation membership.
+/// Without an overlay, the geometry can be supplied directly to another
+/// histogram. With an overlay it is display readback: its KDE column is scaled
+/// or derived and is rejected if supplied directly as raw density. Rebuild a
+/// fresh geometry from the bin columns and [`Self::kde_raw`] to reapply a rule.
+/// A supplied geometry has no implicit sample count or inferred observation
+/// membership.
 #[derive(Debug, Clone)]
 pub struct HistogramResult(Arc<HistogramData>);
 
@@ -41,11 +45,18 @@ struct HistogramData {
     denominator: Option<DistributionMass>,
     kde_bandwidth: Option<f64>,
     kde_bandwidth_unit: Option<crate::units::Unit>,
+    kde_overlay: Option<crate::plots::KdeOverlay>,
+    kde_scale: Option<f64>,
+    raw_kde: Option<(NumericValues, NumericValues)>,
     domains: ResultDomains,
 }
 
 impl HistogramResult {
     /// Actual bin geometry and optional independent KDE and rug.
+    ///
+    /// With an overlay, the bin heights and KDE curve are displayed values and
+    /// the geometry is rejected as a direct raw-density input. Use [`Self::kde_raw`]
+    /// with a fresh [`HistogramGeometry`] to re-supply the raw density.
     pub fn geometry(&self) -> &HistogramGeometry {
         &self.0.geometry
     }
@@ -90,6 +101,21 @@ impl HistogramResult {
     /// Nonlinear display conversions retain the original kernel unit.
     pub fn kde_bandwidth_unit(&self) -> Option<&crate::units::Unit> {
         self.0.kde_bandwidth_unit.as_ref()
+    }
+    /// Requested KDE overlay scaling rule, if any.
+    pub fn kde_overlay(&self) -> Option<crate::plots::KdeOverlay> {
+        self.0.kde_overlay
+    }
+    /// Actual display multiplier for a match-area KDE overlay.
+    pub fn kde_scale(&self) -> Option<f64> {
+        self.0.kde_scale
+    }
+    /// Raw KDE density before display-area scaling, in displayed x and natural density units.
+    ///
+    /// Use these columns to construct fresh supplied geometry when reapplying an
+    /// overlay; the returned display geometry is not raw density.
+    pub fn kde_raw(&self) -> Option<(&NumericValues, &NumericValues)> {
+        self.0.raw_kde.as_ref().map(|(x, y)| (x, y))
     }
     /// Actual independent result domains.
     pub fn domains(&self) -> &[DataDomainInfo] {
@@ -166,6 +192,21 @@ fn push_numeric_domain(
 }
 
 impl Series {
+    fn overlay_kde_columns(&self) -> Result<Option<(NumericValues, NumericValues)>> {
+        let Some(curve) = &self.curve else {
+            return Ok(None);
+        };
+        let x = measured(
+            numeric("kde_x", curve.iter().map(|point| point.x))?,
+            self.measure.as_ref().map(|m| m.position.target()),
+        )?;
+        let y = measured(
+            numeric("kde_density", curve.iter().map(|point| point.y))?,
+            self.height_unit.as_ref(),
+        )?;
+        Ok(Some((x, y)))
+    }
+
     fn decreasing(&self) -> bool {
         self.measure
             .as_ref()
@@ -182,16 +223,18 @@ impl Series {
                 bins.bin_height()
                     .measured_result(self.bins.iter().map(|b| b.height), unit)?,
             );
-            if let (Some((x, y)), Some(curve)) = (
-                input
-                    .get_kde()
-                    .and_then(crate::plots::HistogramKde::get_precomputed),
-                &self.curve,
-            ) {
-                geometry.set_kde(
-                    x.clone(),
-                    y.measured_result(curve.iter().map(|p| p.y), unit)?,
-                );
+            if self.kde_overlay.is_none() {
+                if let (Some((x, y)), Some(curve)) = (
+                    input
+                        .get_kde()
+                        .and_then(crate::plots::HistogramKde::get_precomputed),
+                    &self.curve,
+                ) {
+                    geometry.set_kde(
+                        x.clone(),
+                        y.measured_result(curve.iter().map(|p| p.y), unit)?,
+                    );
+                }
             }
             if let Some(rug) = input.get_rug() {
                 geometry.set_rug(
@@ -259,7 +302,13 @@ impl Series {
         let height = self.height_unit.as_ref();
         let (mut geometry, name, kde) = if let Some(input) = supplied {
             let Some(m) = units else {
-                return self.geometry_without_position(input);
+                let mut geometry = self.geometry_without_position(input)?;
+                if self.kde_overlay.is_some() {
+                    if let Some((x, y)) = self.overlay_kde_columns()? {
+                        geometry.set_kde(x, y);
+                    }
+                }
+                return Ok(geometry);
             };
             let geometry = m.bin_geometry(input, &self.bins)?;
             (geometry, input.get_value_dimension(), input.get_kde())
@@ -280,30 +329,34 @@ impl Series {
             };
             (geometry, name, kde)
         };
-        if let (Some(curve), Some(kde)) = (&self.curve, kde) {
-            let (x, y) = if let Some((x, y)) = kde.get_precomputed() {
-                if let Some(m) = units {
-                    (
-                        m.ordered_column(x, curve.iter().map(|p| p.x), m.position.target())?,
-                        m.ordered_column(y, curve.iter().map(|p| p.y), m.height.target())?,
-                    )
-                } else if self.bin_measure == crate::stats::BinMeasure::Transformed {
-                    (
-                        x.clone(),
-                        y.measured_result(
-                            curve.iter().map(|p| p.y),
-                            height.expect("per decade rate"),
-                        )?,
-                    )
+        if self.kde_overlay.is_none() {
+            if let (Some(curve), Some(kde)) = (&self.curve, kde) {
+                let (x, y) = if let Some((x, y)) = kde.get_precomputed() {
+                    if let Some(m) = units {
+                        (
+                            m.ordered_column(x, curve.iter().map(|p| p.x), m.position.target())?,
+                            m.ordered_column(y, curve.iter().map(|p| p.y), m.height.target())?,
+                        )
+                    } else if self.bin_measure == crate::stats::BinMeasure::Transformed {
+                        (
+                            x.clone(),
+                            y.measured_result(
+                                curve.iter().map(|p| p.y),
+                                height.expect("per decade rate"),
+                            )?,
+                        )
+                    } else {
+                        (x.clone(), y.clone())
+                    }
                 } else {
-                    (x.clone(), y.clone())
-                }
-            } else {
-                (
-                    measured(numeric(name, curve.iter().map(|p| p.x))?, position)?,
-                    measured(numeric("density", curve.iter().map(|p| p.y))?, height)?,
-                )
-            };
+                    (
+                        measured(numeric(name, curve.iter().map(|p| p.x))?, position)?,
+                        measured(numeric("density", curve.iter().map(|p| p.y))?, height)?,
+                    )
+                };
+                geometry.set_kde(x, y);
+            }
+        } else if let Some((x, y)) = self.overlay_kde_columns()? {
             geometry.set_kde(x, y);
         }
         if let Some(rug) = supplied.and_then(HistogramGeometry::get_rug) {
@@ -649,6 +702,10 @@ impl BinTable<'_> {
     }
 }
 impl Series {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "preserve the exact bin, raw KDE, overlay and rug result assembly order"
+    )]
     fn scientific_result(
         &self,
         source: &PlotDescription,
@@ -674,18 +731,41 @@ impl Series {
             .iter()
             .find(|value| value.info().role() == Some(DataRole::Geometry));
         let inputs = sample_inputs(&originals);
-
-        if let Some((x, y)) = geometry
-            .get_kde()
-            .and_then(crate::plots::HistogramKde::get_precomputed)
-        {
+        let raw_kde = if self.kde_overlay.is_some() {
+            let points = self.raw_kde.as_ref().ok_or_else(|| {
+                Error::Render("histogram KDE overlay missing raw density curve".into())
+            })?;
+            let x = measured(
+                numeric("kde_x", points.iter().map(|point| point.x))?,
+                self.measure.as_ref().map(|m| m.position.target()),
+            )?;
+            let y_unit = if self.bin_measure == crate::stats::BinMeasure::Transformed {
+                Some(crate::units::Unit::parse("decade")?.difference()?.pow(-1)?)
+            } else if let Some(m) = self.measure.as_ref() {
+                Some(m.position.target().difference()?.pow(-1)?)
+            } else {
+                None
+            };
+            let y = measured(
+                numeric("kde_density", points.iter().map(|point| point.y))?,
+                y_unit.as_ref(),
+            )?;
+            Some((x, y))
+        } else {
+            None
+        };
+        let kde_columns = if self.kde_overlay.is_some() {
+            raw_kde.as_ref().map(|(x, y)| (x, y))
+        } else {
+            geometry
+                .get_kde()
+                .and_then(crate::plots::HistogramKde::get_precomputed)
+        };
+        if let Some((x, y)) = kde_columns {
             let members = if let Some(supplied) = supplied {
                 // Actual geometry declaration order: bins, optional KDE, optional rug.
                 supplied_members(&supplied.info().domains()[1], self.decreasing())?
-            } else if matches!(
-                source.histogram_composite_spec(),
-                crate::plots::HistogramComposite::KdeAndRug(crate::plots::HistogramKde::Internal)
-            ) {
+            } else if self.kde_internal {
                 let whole =
                     SourceMembers::from_slots(&inputs, self.composite_slots.iter().copied())?;
                 crate::data::source::collect_source((0..x.len()).map(|_| Ok(Some(whole.clone()))))?
@@ -730,6 +810,9 @@ impl Series {
                 members,
             )?;
         }
+        if let Some(overlay) = self.kde_overlay {
+            geometry.mark_overlay_curve(overlay);
+        }
         Ok(HistogramResult(crate::data::source::source_arc(
             HistogramData {
                 geometry,
@@ -745,6 +828,9 @@ impl Series {
                 kde_bandwidth_unit: self
                     .kde_bandwidth
                     .and_then(|_| self.measure.as_ref().map(|m| m.bandwidth.target().clone())),
+                kde_overlay: self.kde_overlay,
+                kde_scale: self.kde_scale,
+                raw_kde,
                 domains,
             },
         )?))

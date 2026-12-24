@@ -266,9 +266,36 @@ let frame = plot.render_for_picking()?;
   `HistogramComposite::KdeAndRug(HistogramKde::Precomputed { x, y })` 添加在别处
   计算的核密度曲线，坐标来自对齐的 `NumericValues` 列。
   `HistogramStat::Density` 选择要显示的统计量。
+- `Plot::kde_overlay(KdeOverlay::MatchArea)` 将样本 KDE 或给定密度曲线缩放到
+  显示直方图的面积（累计图按最高累计值），使 count、probability、percent 和
+  frequency 轴共用同一坐标。`KdeOverlay::ExpectedBinMass` 对每箱积分 KDE 后
+  乘总体，按显示统计量在每箱中心画出派生节点。给定的 KDE 数值原样使用，
+  不重新估计。样本未另设 composite 时只拟合内部 KDE，不添加 rug；原有密度
+  三联图保留自己的 rug。`get_kde_overlay()` 读回规则，
+  `HistogramResult::kde_scale()` 和 `kde_raw()` 分别读回实际面积倍率和原密度。
+  给定分段线性积分、期望箱缩放和面积匹配乘积保留精确运算直到最终显示值；
+  显示的面积匹配密度将原密度、精确倍率与显示位置 Jacobian 合并后再舍入，
+  `kde_raw` 独立舍入自然单位原列，并拒绝非零到零的换算下溢。
 - 箱宽是实际物理量。样本以毫米计时，`HistogramBins::Width(10.)` 表示 10 mm
   的箱宽；横轴改用厘米显示后，每个箱宽为 1 cm。把配方中的样本列替换成以厘米
   存储的读数时，配方会保留这一箱宽，`data` 读回的替换列也以厘米表示。
+
+启用 KDE 叠层时，`HistogramResult::geometry()` 是显示读回：其中箱高为显示高度，
+KDE 列则是已缩放或派生的叠层曲线，而不是原始密度。将该几何直接作为另一个直方图
+的给定几何会被拒绝，不会把它当作原始密度或再次缩放。需要再次套用叠层时，请由箱列
+与 `kde_raw()` 重建新的给定几何，并按需保留显式维名、decade 宽度和 rug：
+
+```rust
+let bins = result.geometry().get_bins();
+let (x, raw_density) = result.kde_raw().unwrap();
+let raw = lichtung_plot::plots::HistogramGeometry::bins(
+    bins.bin_lower().clone(),
+    bins.bin_upper().clone(),
+    bins.bin_height().clone(),
+    bins.bin_stat(),
+)
+.kde(x.clone(), raw_density.clone());
+```
 
 绘图器可以计算文档中明确约定的展示统计量，但不代为选择假设检验。调整后的 p 值应
 作为 `Significance` 展示数据传入。下面的完整示例构造显式两两比较，本身不执行推断

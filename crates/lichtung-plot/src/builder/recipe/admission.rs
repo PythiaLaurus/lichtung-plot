@@ -287,6 +287,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
                 "histogram_bin_space",
                 "histogram_bin_measure",
                 "histogram_composite",
+                "histogram_kde_overlay",
             ],
         ),
         (

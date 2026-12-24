@@ -127,6 +127,12 @@ Raincloud 的 `geometry` 接收摘要（`category`、`q1`、`median`、`q3`）�
 样本 Histogram 的 `composite_precomputed_kde(x, y)` 快照直接传入的核密度列；
 `composite_precomputed_kde_from_data(source, x, y)` 使用独立源并在快照后释放
 借用。两者都不改变样本、分箱、统计量或主源，仍需显式选择 `Density`。
+`Histogram::kde_overlay(KdeOverlay::MatchArea)` 和
+`Histogram::kde_overlay(KdeOverlay::ExpectedBinMass)` 将样本或给定 KDE 叠层
+缩放到显示直方图单位，不重新估计给定曲线；`get_kde_overlay()` 与
+`clear_kde_overlay()` 读回或恢复原有密度三联图行为。未设 composite 的样本
+叠层只拟合内部 KDE，不添加 rug；给定几何保留自己的可选 rug。带叠层的结果几何
+属于显示读回，会被拒绝作为原始密度输入；请用其箱列与 `kde_raw` 列重建给定几何。
 
 样本 `Density` 转发 `.kernel(Kernel)`、`.bandwidth(Bandwidth)` 与 `.adjust(f64)`，
 并提供 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。内置核为

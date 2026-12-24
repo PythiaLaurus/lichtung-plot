@@ -3269,6 +3269,36 @@ impl Plot<crate::kind::Histogram> {
         self
     }
 
+    /// Scale the KDE overlay to the displayed histogram axes.
+    ///
+    /// A sample histogram without an explicit composite fits its internal KDE
+    /// for the overlay without adding a rug. Supplied geometry uses its own
+    /// supplied KDE and never re-estimates it. Result geometry with an active
+    /// overlay is display readback and is rejected as direct raw-density input;
+    /// rebuild fresh supplied geometry from the result's `kde_raw` columns.
+    #[must_use]
+    pub fn kde_overlay(mut self, overlay: crate::plots::KdeOverlay) -> Self {
+        self.description.payload_mut().histogram_kde_overlay = Some(overlay);
+        self.description.renew_role(DataRole::Kde);
+        self.description.renew_domain(DomainSlot::HistogramKde);
+        self
+    }
+
+    /// Restore the legacy unscaled KDE composite or supplied curve, if any.
+    #[must_use]
+    pub fn clear_kde_overlay(mut self) -> Self {
+        self.description.payload_mut().histogram_kde_overlay = None;
+        self.description.renew_role(DataRole::Kde);
+        self.description.renew_domain(DomainSlot::HistogramKde);
+        self
+    }
+
+    /// Borrow the configured KDE overlay scaling rule.
+    #[must_use]
+    pub fn get_kde_overlay(&self) -> Option<crate::plots::KdeOverlay> {
+        self.description.histogram_kde_overlay_spec()
+    }
+
     /// Borrow the original geometry, if this histogram uses supplied bins.
     pub fn get_geometry(&self) -> Option<&crate::plots::HistogramGeometry> {
         self.description.histogram_geometry_input()

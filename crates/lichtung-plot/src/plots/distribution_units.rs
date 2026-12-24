@@ -7,6 +7,7 @@ use crate::{
     units::{Converter, Unit},
     Error, NumericValues, Result,
 };
+use num_rational::BigRational;
 
 impl HistogramInput {
     pub(crate) fn measurement(&self) -> &NumericValues {
@@ -281,6 +282,32 @@ impl Measure {
             value
         };
         self.height.convert(natural)
+    }
+
+    pub(super) fn convert_bin_height_ratio(
+        &self,
+        bounds: (f64, f64),
+        height: &BigRational,
+    ) -> Result<f64> {
+        if self.density && !self.position.is_affine() {
+            let natural = self.position.convert_bin_density_ratio(bounds, height)?;
+            self.height.convert(natural)
+        } else {
+            self.ordinate_ratio(bounds.0, height)
+        }
+    }
+
+    pub(super) fn convert_height_ratio(&self, height: &BigRational) -> Result<f64> {
+        self.height.convert_ratio(height)
+    }
+
+    fn ordinate_ratio(&self, x: f64, value: &BigRational) -> Result<f64> {
+        if self.jacobian {
+            let natural = self.position.convert_density_ratio(x, value)?;
+            self.height.convert(natural)
+        } else {
+            self.height.convert_ratio(value)
+        }
     }
 
     pub fn grid(&self, grid: &mut [f64]) -> Result<()> {

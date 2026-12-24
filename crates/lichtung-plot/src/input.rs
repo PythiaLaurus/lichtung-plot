@@ -39,6 +39,10 @@ impl HistogramInput {
     }
 
     /// Render caller-computed bins and any independently supplied KDE/rug.
+    ///
+    /// Result geometry from an active KDE overlay contains a displayed curve
+    /// and is rejected as raw density input; reconstruct it from the bins and
+    /// the result's raw KDE columns to reapply an overlay.
     #[must_use]
     pub fn geometry(input: HistogramGeometry) -> Self {
         Self {

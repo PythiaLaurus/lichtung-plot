@@ -182,6 +182,18 @@ Histogram/Raincloud geometry constructors preserve native geometry order and
 preflight restrictions, including unsupported faceting and supplied Raincloud
 series/significance combinations.
 
+Histogram also forwards `kde_overlay`: Python `histogram(...,
+kde_overlay="match_area")` or `"expected_bin_mass"`, `.kde_overlay(mode)`
+and `.get_kde_overlay()`; both Rust adapters expose
+`.kde_overlay(KdeOverlay)`, `.clear_kde_overlay()` and `.get_kde_overlay()`.
+Sample histograms fit their internal KDE for an implicit overlay; supplied
+geometry supplies its KDE and is never re-estimated. Read the scientific
+result's `kde_overlay`, `kde_scale` and `kde_raw` (Python properties; Rust
+methods). With an overlay, result geometry contains the displayed curve and is
+rejected as a direct supplied geometry; rebuild a raw supplied geometry from its
+bins and `kde_raw` columns before applying a rule again. Full recipes retain
+`histogram_kde_overlay`.
+
 `interval_selection` and `get_interval_selection` retain the native rule.
 Both Rust adapters expose `interval_selection_mask` on eligible families. It
 binds one Boolean column from the retained source or a direct vector, including

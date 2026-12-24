@@ -174,6 +174,24 @@ before converting the resulting ordinate to another compatible unit.
 For example, `1` to `decade` gives `p_z = ln(10) · r · p_r` at positive
 `r`. A unit-density bin from 1 to 10 becomes a bin of average density 9
 from 0 to 1. A geometric `AxisScale::Log10` alone leaves the measure intact.
+Histogram `kde_overlay` retains raw KDE density in its natural inverse-position
+or Δdecade⁻¹ unit. The `kde_raw` readback independently converts raw density
+to the displayed coordinate's natural inverse-position or Δdecade⁻¹ unit and
+rounds that column once; any nonzero raw conversion that would round to zero is
+rejected as binary64 underflow, never relaxed to zero. The displayed
+`MatchArea` density instead combines the original source-unit density, the
+exact match-area multiplier and the absolute inverse position Jacobian
+`|dx_source/dx_target|` before one final binary64 rounding, including affine,
+nonlinear and decreasing position conversions; decreasing conversions reverse
+the displayed node order (and cumulative node order). `ExpectedBinMass`
+converts per-bin expectations with the same bin width, target-unit and Jacobian
+rules as bars. Supplied KDE columns keep their own values and are never
+re-estimated. Result geometry with an overlay is display readback and is
+rejected as a direct raw-density input; `kde_raw` is the raw
+displayed-coordinate/natural-unit pair used to construct fresh geometry.
+Supplied overlay integrals, match-area products and expected-bin scaling retain
+exact binary64-ratio arithmetic until the final displayed value, including
+display unit conversion; `kde_scale` is the binary64-rounded exact multiplier.
 
 Use the existing scientific `expression` for these atoms and their powers.
 ASCII uses `delta_` in place of `Δ`, for example `delta_dB[power]^-1`.

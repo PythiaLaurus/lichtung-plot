@@ -323,6 +323,27 @@ impl HistogramStat {
     }
 }
 
+/// How a histogram KDE overlay is scaled to share the displayed histogram axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KdeOverlay {
+    /// Scale the continuous KDE (or cumulative integral) to the histogram's area
+    /// or maximum cumulative height in display coordinates.
+    MatchArea,
+    /// Integrate the KDE over each bin and multiply by the population to show
+    /// expected per-bin mass in the histogram's displayed statistic.
+    ExpectedBinMass,
+}
+
+impl KdeOverlay {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::MatchArea => "match_area",
+            Self::ExpectedBinMass => "expected_bin_mass",
+        }
+    }
+}
+
 /// Density-curve source for an opt-in composite over sample-owned histogram input.
 #[derive(Debug, Clone)]
 pub enum HistogramKde {

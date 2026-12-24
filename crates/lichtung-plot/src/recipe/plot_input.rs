@@ -1332,6 +1332,7 @@ fn capture_histogram(
     context: &mut Capture,
     path: &str,
 ) -> Result<Value> {
+    geometry.validate_resupply()?;
     let prefix = format!("{path}.input.geometry");
     let mut fields = InlineTable::new();
     let mut bins = InlineTable::new();

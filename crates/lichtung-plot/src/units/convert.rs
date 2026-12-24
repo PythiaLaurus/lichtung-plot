@@ -239,6 +239,33 @@ impl Converter {
         })
     }
 
+    /// Convert an exact rational ordinate, rounding only the final result.
+    pub(crate) fn convert_ratio(&self, value: &Q) -> Result<f64> {
+        let apply = || {
+            crate::operation::check()?;
+            let zero = Q::zero();
+            self.validate(value > &zero, value < &zero)?;
+            if let Some(map) = &self.0.affine {
+                return map.apply_ratio(value.numer().clone(), value.denom().magnitude(), false);
+            }
+            if value == &zero
+                && (self.source().0.log.is_none()
+                    || self.target().0.log.is_some()
+                        && self.0.scale.as_rational().is_some_and(One::is_one))
+            {
+                return Ok(0.);
+            }
+            self.evaluate(value.clone())
+        };
+        apply().map_err(|e| {
+            e.with_prefix(&format!(
+                "{value} {} to {}",
+                self.source().expression(),
+                self.target().expression()
+            ))
+        })
+    }
+
     /// Convert a retained integer measurement without first rounding it.
     pub fn convert_integer(&self, value: &ExactInteger) -> Result<f64> {
         crate::operation::check()?;
@@ -326,26 +353,45 @@ impl Converter {
         calculus::propagate(uncertainty, false, |bits| self.local_slope(at, bits))
     }
 
+    pub(crate) fn convert_density_ratio(&self, at: f64, density: &Q) -> Result<f64> {
+        if density < &Q::zero() {
+            return Err(error(
+                "uncertainty or density must be finite and nonnegative",
+            ));
+        }
+        calculus::propagate_ratio(density, true, |bits| self.local_slope(at, bits))
+    }
+
     /// Convert a continuous nonnegative density per source unit to a density
     /// per target unit at this source position, multiplying by |dx/dy|.
     pub fn convert_density(&self, at: f64, density: f64) -> Result<f64> {
-        calculus::propagate(density, true, |bits| self.local_slope(at, bits))
+        if !density.is_finite() || density < 0. {
+            return Err(error(
+                "uncertainty or density must be finite and nonnegative",
+            ));
+        }
+        let ratio = Q::from_float(density).expect("finite density");
+        self.convert_density_ratio(at, &ratio)
     }
 
-    /// Preserve the mass in a finite bin. Its new average density uses
-    /// the ratio of physical widths, even for decreasing transformations.
+    /// Preserve the mass in a finite bin from an exact rational density.
     /// The two boundaries must remain distinct in the destination.
-    pub fn convert_bin_density(&self, range: (f64, f64), density: f64) -> Result<f64> {
+    pub(crate) fn convert_bin_density_ratio(&self, range: (f64, f64), density: &Q) -> Result<f64> {
         if range.0 >= range.1 {
             return Err(error("density bin must have positive width"));
         }
         self.convert_interval(range)?;
+        if density < &Q::zero() {
+            return Err(error(
+                "uncertainty or density must be finite and nonnegative",
+            ));
+        }
         if self.is_affine() {
-            return self.convert_density(range.0, density);
+            return self.convert_density_ratio(range.0, density);
         }
         let left = Q::from_float(range.0).expect("finite boundary");
         let right = Q::from_float(range.1).expect("finite boundary");
-        calculus::propagate(density, true, |bits| {
+        calculus::propagate_ratio(density, true, |bits| {
             if self.is_decreasing() {
                 // |(k/b-k/a)/(b-a)|=k/(a*b).
                 return Ok(calculus::times(
@@ -369,6 +415,19 @@ impl Converter {
                 &(&right - &left).recip(),
             ))
         })
+    }
+
+    /// Preserve the mass in a finite bin. Its new average density uses
+    /// the ratio of physical widths, even for decreasing transformations.
+    /// The two boundaries must remain distinct in the destination.
+    pub fn convert_bin_density(&self, range: (f64, f64), density: f64) -> Result<f64> {
+        if !density.is_finite() || density < 0. {
+            return Err(error(
+                "uncertainty or density must be finite and nonnegative",
+            ));
+        }
+        let ratio = Q::from_float(density).expect("finite density");
+        self.convert_bin_density_ratio(range, &ratio)
     }
 
     /// Map a closed, ordered interval; restore ascending order after a

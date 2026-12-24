@@ -188,6 +188,14 @@ Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct
 kernel-density columns; `composite_precomputed_kde_from_data(source, x, y)`
 snapshots an independent source without retaining its borrow. Neither changes
 the samples, bins, statistic or main source; select `Density` explicitly.
+`Histogram::kde_overlay(KdeOverlay::MatchArea)` and
+`Histogram::kde_overlay(KdeOverlay::ExpectedBinMass)` scale sample or supplied
+KDE overlays to the displayed histogram units without re-estimating supplied
+curves. `get_kde_overlay()` and `clear_kde_overlay()` inspect or restore the
+legacy density composite behavior. Sample overlays without a composite fit the
+internal KDE without a rug; supplied geometry keeps its own optional rug. A
+result geometry carrying an overlay is display readback and is rejected as raw
+density input; rebuild supplied geometry from its bins and `kde_raw` columns.
 
 ### Alpha, significance and layered content
 

@@ -134,7 +134,8 @@ The default `"data"` gives a rate per unit of the displayed variable.
 `get_bin_space()` and `result.bin_space` return `("data", None)` or
 `("log10", reference)`. Read the rate measure via `get_bin_measure()` or
 `result.bin_measure`. A per-decade rate keeps its integration widths in
-`result.geometry.get_bins().decade_widths` for use with `histogram(geometry=...)`.
+`result.geometry.get_bins().decade_widths` when reconstructing raw supplied
+geometry from its bins and `kde_raw` for `histogram(geometry=...)`.
 For supplied `bin_stat="density"` or `"frequency"`, pass `decade_widths=`
 with one positive integration width per bin in the same input table.
 The heights are already per decade. Display coordinates may have been
@@ -197,9 +198,21 @@ positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
 `.bandwidth` and frozen results retain the actual computation; an explicit
 positive absolute bandwidth allows singleton and constant samples.
 The parameters leave grid selection and display normalization specific
-to each family. Histogram estimation requires `.stat("density").composite("kde_and_rug")`.
-Supplied geometry and curves reject nondefault estimation policies.
-A replacement region uses its own plot's configuration.
+to each family. The legacy histogram density triple plot uses
+`.stat("density").composite("kde_and_rug")`. `kde_overlay="match_area"` or
+`"expected_bin_mass"` instead scales a sample internal KDE (without a rug
+unless the composite is also selected) or a supplied KDE to the displayed
+histogram units; supplied curves are never re-estimated. `get_kde_overlay()`
+reads the rule and `.kde_overlay(None)` clears it. Results expose `.kde_overlay`,
+`.kde_scale` and raw `.kde_raw` columns while `result.geometry.get_kde()` holds
+the displayed overlay. A result geometry with an overlay is display readback and
+is rejected as direct supplied geometry instead of being scaled twice; construct
+a fresh histogram from its bins and `.kde_raw` columns to apply a rule again.
+Supplied piecewise-linear integrals, expected-bin scaling and match-area
+products retain exact values until rounding final displayed nodes; `.kde_scale`
+is that multiplier rounded to binary64 and `.kde_raw` remains unscaled.
+Supplied geometry and curves reject nondefault estimation policies. A replacement
+region uses its own plot's configuration.
 
 `Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))` declares a
 triangular shape on standardized offsets. Omit `support` for the real line.

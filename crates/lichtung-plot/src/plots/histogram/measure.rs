@@ -173,12 +173,9 @@ pub(super) fn original_heights(
 
 /// A mass or per-decade axis can be measured even when positions are
 /// plain numbers. Never manufacture a dimensionless position declaration.
-pub(super) fn convert_unmeasured_positions(
+pub(super) fn unmeasured_height_conversion(
     chart: &PlotDescription,
-    bins: &mut [Bin],
-    curve: Option<&mut [KdePoint]>,
-    rugs: &mut [RugSegment],
-) -> Result<Option<crate::units::Unit>> {
+) -> Result<Option<(crate::units::Converter, crate::units::Unit)>> {
     let Some(height) = chart.distribution_height_unit(None)? else {
         return Ok(None);
     };
@@ -194,6 +191,18 @@ pub(super) fn convert_unmeasured_positions(
     }
     let target = chart.payload.axes[side].effective_unit().unwrap_or(&height);
     let converter = height.converter_to(target)?;
+    Ok(Some((converter, target.clone())))
+}
+
+pub(super) fn convert_unmeasured_positions(
+    chart: &PlotDescription,
+    bins: &mut [Bin],
+    curve: Option<&mut [KdePoint]>,
+    rugs: &mut [RugSegment],
+) -> Result<Option<crate::units::Unit>> {
+    let Some((converter, target)) = unmeasured_height_conversion(chart)? else {
+        return Ok(None);
+    };
     for bin in bins {
         crate::operation::check()?;
         bin.height = converter.convert(bin.height)?;
@@ -207,10 +216,18 @@ pub(super) fn convert_unmeasured_positions(
         rug.baseline = converter.convert(rug.baseline)?;
         rug.top = converter.convert(rug.top)?;
     }
-    Ok(Some(target.clone()))
+    Ok(Some(target))
 }
 
 impl Measure {
+    pub(super) fn convert_density_at(&self, x: f64, density: f64, per_decade: bool) -> Result<f64> {
+        if per_decade {
+            Ok(density)
+        } else {
+            self.position.convert_density(x, density)
+        }
+    }
+
     pub(super) fn histogram(
         &self,
         bins: &mut [Bin],

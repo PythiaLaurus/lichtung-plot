@@ -688,6 +688,12 @@ impl PlotDescription {
         reason = "one exhaustive pre-backend validator covers every typed chart channel"
     )]
     pub(crate) fn validate_channel_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+        let kde_overlay = self.histogram_kde_overlay_spec();
+        if kde_overlay.is_some() && kind != PlotKind::Histogram {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: kde_overlay is supported only by Histogram").into(),
+            ));
+        }
         if self.has_panel_annotations() && kind == PlotKind::Matrix {
             return Err(Error::Data(
                 "matrix: panel text annotations require one standard chart panel".into(),
@@ -709,6 +715,7 @@ impl PlotDescription {
             self.validate_bin_space()?;
         }
         if self.payload.histogram_cumulative != crate::stats::Cumulative::Off
+            && kde_overlay.is_none()
             && (self.histogram_composite_spec().is_enabled()
                 || self
                     .histogram_geometry_input()
@@ -719,6 +726,7 @@ impl PlotDescription {
             ));
         }
         if let Some(geometry) = self.histogram_geometry_input() {
+            geometry.validate_resupply()?;
             if kind != PlotKind::Histogram {
                 return Err(Error::Data(format!(
                     "plot kind {kind:?}: precomputed histogram composite geometry is supported only by Histogram"
@@ -736,6 +744,19 @@ impl PlotDescription {
             {
                 return Err(Error::Data(
                     "histogram: supplied bin heights cannot change their declared statistic".into(),
+                ));
+            }
+            if kde_overlay.is_some() && geometry.get_kde().is_none() {
+                return Err(Error::Data(
+                    "histogram: kde_overlay requires a supplied KDE curve on geometry".into(),
+                ));
+            }
+            if kde_overlay.is_none()
+                && geometry.get_kde().is_some()
+                && geometry.get_bins().bin_stat() != HistogramStat::Density
+            {
+                return Err(Error::Data(
+                    "histogram: a supplied KDE density curve requires density bin heights".into(),
                 ));
             }
             if self.payload.histogram_bin_scope != crate::stats::DistributionScope::Panel
@@ -814,7 +835,7 @@ impl PlotDescription {
                     .into(),
                 ));
             }
-            if self.histogram_stat_spec() != HistogramStat::Density {
+            if kde_overlay.is_none() && self.histogram_stat_spec() != HistogramStat::Density {
                 return Err(Error::Data(
                     "histogram: HistogramComposite::KdeAndRug requires HistogramStat::Density so bars and curve share one density axis"
                         .into(),

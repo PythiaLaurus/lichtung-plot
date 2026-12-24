@@ -226,6 +226,45 @@ Optional kernel-density and rug components take their own `kde_data` and
 returns the original bin values, statistic, scientific dimension names and any
 supplied auxiliary components.
 
+Use `kde_overlay="match_area"` or `kde_overlay="expected_bin_mass"` to give a
+histogram a same-dimension KDE overlay. For a sample histogram the internal KDE
+is fitted on the admitted positive-mass observations; `composite="kde_and_rug"`
+keeps the legacy unscaled density-and-rug triple plot. For supplied geometry
+with `kde_x`/`kde_y` the supplied curve is used as given and never re-estimated.
+`match_area` multiplies the non-cumulative curve by `sum(height * width)` (or
+scales the cumulative curve by the highest cumulative height); for example
+count bars of equal width 2 and total 10 give `20 f(x)`. `expected_bin_mass`
+integrates each bin and multiplies by the population, so unequal widths and
+cumulative or reverse scans remain per-bin expected mass. Supplied
+piecewise-linear integrals, expected-bin scaling and match-area products retain
+exact precision until the final displayed value, while `.kde_raw` stays
+unscaled. `get_kde_overlay()`
+reads the rule, `.kde_overlay(None)` clears it; results expose `.kde_overlay`,
+`.kde_scale` and the unscaled `.kde_raw` pair, while `.geometry.get_kde()`
+contains the actual displayed overlay curve. That result geometry is display
+readback, not raw density input, and passing it directly as `geometry=...` is
+rejected rather than scaling it twice. To apply a rule again, rebuild supplied
+geometry from the bins and `.kde_raw`:
+
+```python
+import lichtung_plot as lp
+
+result = plot.stat_result()
+bins = result.geometry.get_bins()
+x, raw_density = result.kde_raw
+raw_plot = lp.histogram(
+    bin_lower=bins.bin_lower,
+    bin_upper=bins.bin_upper,
+    bin_height=bins.bin_height,
+    bin_stat=bins.bin_stat,
+    value_dimension=result.geometry.value_dimension,
+    height_dimension=result.geometry.height_dimension,
+    kde_x=x,
+    kde_y=raw_density,
+    kde_overlay="match_area",
+)
+```
+
 Sample `density` accepts optional `kernel`, `bandwidth` and `adjust` arguments,
 with the same chained methods and `get_kernel()`, `get_bandwidth()`,
 `get_adjust()` readback. `kernel` is `"gaussian"`, `"epanechnikov"`,

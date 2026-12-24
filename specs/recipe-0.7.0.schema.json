@@ -21199,6 +21199,12 @@
         }
       ]
     },
+    "KdeOverlay": {
+      "enum": [
+        "match_area",
+        "expected_bin_mass"
+      ]
+    },
     "Kernel": {
       "enum": [
         "gaussian",
@@ -30515,6 +30521,16 @@
         }
       ]
     },
+    "Option_KdeOverlay": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/KdeOverlay"
+        }
+      ]
+    },
     "Option_LayerSlot": {
       "anyOf": [
         {
@@ -34524,6 +34540,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -37128,6 +37145,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -38318,6 +38336,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -39488,6 +39507,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "fill_alpha",
@@ -40731,6 +40751,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "bar_point_layers",
                         "estimate_status",
                         "interval_selection",
@@ -42086,6 +42107,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -43348,6 +43370,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -44605,6 +44628,7 @@
                         "significance_layout",
                         "significance_mark_style",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -45317,6 +45341,7 @@
                         "significance_layout",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "fill_alpha",
@@ -46048,6 +46073,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "fill_alpha",
@@ -46755,6 +46781,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -48003,6 +48030,7 @@
                         "interaction_styles",
                         "guides",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -48328,6 +48356,7 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "estimate_status",
                         "point_alpha",
@@ -49790,6 +49819,7 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "estimate_status",
                         "point_alpha",
@@ -51257,6 +51287,7 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -52495,6 +52526,7 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -53730,6 +53762,7 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -55074,6 +55107,7 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -56418,6 +56452,7 @@
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -58139,6 +58174,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -59311,6 +59347,7 @@
                         "interaction_styles",
                         "facet",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -60494,6 +60531,7 @@
                         "guides",
                         "facet",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -60723,6 +60761,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -61985,6 +62024,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -62669,6 +62709,7 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -63860,6 +63901,7 @@
                         "facet",
                         "facet_shrink",
                         "histogram_composite",
+                        "histogram_kde_overlay",
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
@@ -68487,6 +68529,9 @@
         },
         "histogram_cumulative": {
           "$ref": "#/$defs/Cumulative"
+        },
+        "histogram_kde_overlay": {
+          "$ref": "#/$defs/Option_KdeOverlay"
         },
         "histogram_normalization": {
           "$ref": "#/$defs/DistributionNormalization"

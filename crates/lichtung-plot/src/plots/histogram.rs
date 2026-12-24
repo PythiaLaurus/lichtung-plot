@@ -18,7 +18,7 @@ use crate::{Error, NumericValues};
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D};
 use crate::spec::{
-    HistogramBins, HistogramComposite, HistogramKde, HistogramStat, PlotMeasureContext,
+    HistogramBins, HistogramComposite, HistogramKde, HistogramStat, KdeOverlay, PlotMeasureContext,
 };
 #[cfg(test)]
 use crate::Plot;
@@ -32,6 +32,7 @@ mod layer;
 pub(crate) use layer::LayerPlan;
 mod mass;
 mod measure;
+mod overlay;
 mod population;
 pub(crate) use population::Plan;
 mod result;
@@ -95,6 +96,10 @@ struct Series {
     measured_widths: Option<Vec<f64>>,
     statistical_edges: Option<std::sync::Arc<space::LogGrid>>,
     bin_measure: crate::stats::BinMeasure,
+    kde_overlay: Option<KdeOverlay>,
+    kde_scale: Option<f64>,
+    raw_kde: Option<Vec<KdePoint>>,
+    kde_internal: bool,
 }
 
 pub(crate) fn intrinsic_body_minimum(
@@ -227,6 +232,7 @@ impl Series {
         let mut kde_bandwidth = None;
         let mut composite_slots = Vec::new();
         let cumulative = source.payload.histogram_cumulative;
+        let overlay = source.histogram_kde_overlay_spec();
         let mut supplied_original = None;
         let mut statistical_edges = None;
         let bin_measure = source.histogram_bin_measure();
@@ -235,14 +241,37 @@ impl Series {
             measure.is_some() || source.per_decade() || source.histogram_has_mass_unit()
         });
         let mut height_unit = measure.as_ref().map(|m| m.height.target().clone());
+        let mut prepared_kde: Option<overlay::PreparedKde> = None;
+        let mut kde_internal = false;
+        let mut source_widths: Option<Vec<f64>> = None;
+        let mut raw_geometry_heights: Option<(HistogramStat, Vec<f64>)> = None;
+        let mut sample_masses: Option<(mass::Total, mass::Total)> = None;
+        let mut rug_values_for_overlay: Option<Vec<f64>> = None;
         let (mut range, mut bins, mut curve, mut rugs) = if let Some(input) =
             source.histogram_geometry_input()
         {
+            input.validate_resupply()?;
             let input = measure::author_geometry(source, input, measure.as_deref())?;
-            let range = input.validate()?;
-            let mut bins = supplied_bins(input.get_bins())?;
+            let range = if overlay.is_some() {
+                input.validate_with_overlay(true)?
+            } else {
+                input.validate()?
+            };
+            if overlay.is_some() && input.get_kde().is_none() {
+                return Err(Error::Data(
+                    "histogram: kde_overlay requires a supplied KDE curve on geometry".into(),
+                ));
+            }
+            let raw_bins = supplied_bins(input.get_bins())?;
+            let raw_heights =
+                crate::data::source::collect_source(raw_bins.iter().map(|bin| Ok(bin.height)))?;
+            let stat = input.get_bins().bin_stat();
+            raw_geometry_heights = Some((stat, raw_heights));
+            if bin_measure == crate::stats::BinMeasure::Transformed {
+                source_widths = Some(supplied_decade_widths(input.get_bins())?);
+            }
+            let mut bins = raw_bins;
             if cumulative != Cumulative::Off {
-                let stat = input.get_bins().bin_stat();
                 if data.source_resources().captures_results() {
                     supplied_original = Some((
                         stat,
@@ -256,20 +285,31 @@ impl Series {
                     input.get_bins().decade_widths(),
                 )?;
             }
-            (
-                range,
-                bins,
-                input
-                    .get_kde()
-                    .and_then(HistogramKde::get_precomputed)
-                    .map(|(x, y)| supplied_curve(x, y))
-                    .transpose()?,
-                input
-                    .get_rug()
-                    .map(supplied_rugs)
-                    .transpose()?
-                    .unwrap_or_default(),
-            )
+            let source_curve = input
+                .get_kde()
+                .and_then(HistogramKde::get_precomputed)
+                .map(|(x, y)| overlay::supplied_curve(x, y))
+                .transpose()?;
+            let rugs = input
+                .get_rug()
+                .map(supplied_rugs)
+                .transpose()?
+                .unwrap_or_default();
+            if overlay.is_some() {
+                let source_curve = source_curve
+                    .ok_or_else(|| Error::Data("histogram: missing supplied KDE curve".into()))?;
+                let edges = bin_edges(&bins)?;
+                prepared_kde = Some(overlay::prepare_supplied_kde(
+                    source_curve,
+                    &edges,
+                    source.per_decade(),
+                    overlay,
+                    cumulative,
+                )?);
+                (range, bins, None, rugs)
+            } else {
+                (range, bins, source_curve, rugs)
+            }
         } else {
             let pick_ids = source
                 .source_row_map()
@@ -332,13 +372,24 @@ impl Series {
                     .into(),
                 );
             }
+            sample_masses = Some((
+                prepared.local_total.clone(),
+                prepared.denominator_total.clone(),
+            ));
             if data.source_resources().captures_results() {
                 contributions = prepared.contributions;
             }
             let range = (prepared.edges[0], prepared.edges[prepared.edges.len() - 1]);
+            let kde = match source.histogram_composite_spec() {
+                HistogramComposite::KdeAndRug(kde) => Some(kde.clone()),
+                HistogramComposite::HistogramOnly if overlay.is_some() => {
+                    Some(HistogramKde::Internal)
+                }
+                HistogramComposite::HistogramOnly => None,
+            };
             // A histogram's own KDE and rug use just the admitted sample,
             // in input order. Keep the original declaration slots for both.
-            if source.histogram_composite_spec().is_enabled() {
+            if kde.is_some() {
                 crate::data::source::reserve_source(&mut composite_slots, values.len())?;
                 let mut row = 0;
                 values.retain(|&x| {
@@ -350,15 +401,41 @@ impl Series {
                     inside
                 });
             }
-            let (curve, bandwidth) = prepare_density_curve(
-                source,
-                &composite_slots,
-                &values,
-                range,
-                measure.as_deref(),
-                prepared.share,
-            )?;
-            kde_bandwidth = bandwidth;
+            let mut curve = None;
+            if let Some(kde) = kde {
+                let prepared = overlay::prepare_density_curve(
+                    source,
+                    &composite_slots,
+                    &values,
+                    range,
+                    measure.as_deref(),
+                    prepared.share,
+                    kde,
+                    overlay,
+                    cumulative,
+                    &prepared.edges,
+                )?;
+                kde_bandwidth = prepared.bandwidth;
+                kde_internal = prepared.internal;
+                if overlay.is_some() {
+                    prepared_kde = Some(prepared);
+                } else {
+                    curve = Some(prepared.density);
+                }
+            }
+            if bin_measure == crate::stats::BinMeasure::Transformed {
+                source_widths = Some(
+                    statistical_edges
+                        .as_ref()
+                        .map(|edges| edges.widths.clone())
+                        .ok_or_else(|| {
+                            Error::Render(
+                                "histogram: transformed rate widths require a shared bin plan"
+                                    .into(),
+                            )
+                        })?,
+                );
+            }
             let bins = crate::data::source::collect_source(
                 prepared.heights.iter().enumerate().map(|(i, height)| {
                     Ok(Bin {
@@ -368,12 +445,14 @@ impl Series {
                     })
                 }),
             )?;
-
-            let mut maximum = prepared.heights.iter().copied().fold(0.0_f64, f64::max);
-            if let Some(curve) = &curve {
+            let rugs = if overlay.is_some() {
+                if source.histogram_composite_spec().is_enabled() {
+                    rug_values_for_overlay = Some(values);
+                }
+                Vec::new()
+            } else if let Some(curve) = &curve {
+                let mut maximum = prepared.heights.iter().copied().fold(0.0_f64, f64::max);
                 maximum = curve.iter().map(|p| p.y).fold(maximum, f64::max);
-            }
-            let rugs = if curve.is_some() {
                 let top = maximum
                     * owner
                         .marks()
@@ -404,6 +483,50 @@ impl Series {
             (range, bins, curve, rugs)
         };
 
+        let mut expected_source_values = None;
+        let mut source_bounds = None;
+        if overlay == Some(KdeOverlay::ExpectedBinMass) {
+            let prepared = prepared_kde
+                .as_ref()
+                .ok_or_else(|| Error::Render("histogram KDE overlay missing preparation".into()))?;
+            let fractions = prepared.bin_fractions.as_ref().ok_or_else(|| {
+                Error::Render("histogram expected bin masses missing KDE integrals".into())
+            })?;
+            let widths = if bin_measure == crate::stats::BinMeasure::Transformed {
+                source_widths.clone().ok_or_else(|| {
+                    Error::Data("histogram: transformed rate measure requires bin widths".into())
+                })?
+            } else {
+                crate::data::source::collect_source(bins.iter().map(|bin| {
+                    let width = bin.upper - bin.lower;
+                    if width.is_finite() && width > 0. {
+                        Ok(width)
+                    } else {
+                        Err(Error::Data(
+                            "histogram: bin width is not finite positive".into(),
+                        ))
+                    }
+                }))?
+            };
+            let (stat, supplied) = match &raw_geometry_heights {
+                Some((stat, heights)) => (*stat, Some(heights.as_slice())),
+                None => (source.histogram_stat_spec(), None),
+            };
+            expected_source_values = Some(overlay::expected_source_heights(
+                stat,
+                cumulative,
+                fractions,
+                &widths,
+                sample_masses
+                    .as_ref()
+                    .map(|(local, denominator)| (local, denominator)),
+                supplied,
+            )?);
+            source_bounds = Some(crate::data::source::collect_source(
+                bins.iter().map(|bin| Ok((bin.lower, bin.upper))),
+            )?);
+        }
+
         let alpha = source.prepare_scoped_alpha(
             AlphaTarget::Fill,
             AlphaUnitKind::Bin,
@@ -427,12 +550,16 @@ impl Series {
                     },
                 ))?);
             }
-            units.histogram(
-                &mut bins,
-                curve.as_deref_mut(),
-                &mut rugs,
-                &mut kde_bandwidth,
-            )?;
+            if overlay.is_some() {
+                units.histogram(&mut bins, None, &mut rugs, &mut kde_bandwidth)?;
+            } else {
+                units.histogram(
+                    &mut bins,
+                    curve.as_deref_mut(),
+                    &mut rugs,
+                    &mut kde_bandwidth,
+                )?;
+            }
             if units.position.is_decreasing() {
                 bin_alphas.reverse();
                 if let Some(rows) = &mut bin_rows {
@@ -444,6 +571,9 @@ impl Series {
                 }
             }
             range = (bins[0].lower, bins[bins.len() - 1].upper);
+        } else if overlay.is_some() {
+            height_unit =
+                measure::convert_unmeasured_positions(source, &mut bins, None, &mut rugs)?;
         } else {
             height_unit = measure::convert_unmeasured_positions(
                 source,
@@ -452,6 +582,77 @@ impl Series {
                 &mut rugs,
             )?;
         }
+
+        let mut raw_kde = None;
+        let mut kde_scale = None;
+        if let Some(mode) = overlay {
+            let prepared = prepared_kde
+                .take()
+                .ok_or_else(|| Error::Render("histogram KDE overlay missing preparation".into()))?;
+            let outcome = overlay::apply(
+                source,
+                &overlay::OverlayInput {
+                    mode,
+                    prepared,
+                    bins: &bins,
+                    source_widths: source_widths.as_deref(),
+                    measure: measure.as_deref(),
+                    per_decade: source.per_decade(),
+                    cumulative,
+                    expected_source_values: expected_source_values.take(),
+                    source_bounds: source_bounds.take(),
+                },
+            )?;
+            curve = Some(outcome.curve);
+            raw_kde = Some(outcome.raw_kde);
+            kde_scale = outcome.scale;
+        }
+
+        if let Some(rug_values) = rug_values_for_overlay {
+            let maximum = bins
+                .iter()
+                .map(|bin| bin.height)
+                .chain(curve.iter().flatten().map(|point| point.y))
+                .fold(0.0_f64, f64::max);
+            let top = maximum
+                * owner
+                    .marks()
+                    .get_extents()
+                    .get_sampled_rug_height()
+                    .as_f64();
+            if !top.is_finite() {
+                return Err(Error::Render(
+                    "sampled rug height exceeds finite geometry".into(),
+                ));
+            }
+            rugs = if top > 0.0 {
+                crate::geometry::validate_rug_count(rug_values.len())?;
+                crate::data::source::collect_source(rug_values.iter().enumerate().map(
+                    |(slot, &x)| {
+                        let x = if let Some(units) = measure.as_deref() {
+                            units.position.convert(x).map_err(|error| {
+                                error.with_prefix(&format!("histogram rug {slot}"))
+                            })?
+                        } else {
+                            x
+                        };
+                        if !x.is_finite() {
+                            return Err(Error::Data(
+                                format!("histogram rug {slot} is not finite").into(),
+                            ));
+                        }
+                        Ok(RugSegment {
+                            x,
+                            baseline: 0.0,
+                            top,
+                        })
+                    },
+                ))?
+            } else {
+                Vec::new()
+            };
+        }
+
         let maximum = bins
             .iter()
             .map(|b| b.height)
@@ -479,8 +680,47 @@ impl Series {
             measured_widths,
             statistical_edges,
             bin_measure,
+            kde_overlay: overlay,
+            kde_scale,
+            raw_kde,
+            kde_internal,
         })
     }
+}
+
+fn supplied_decade_widths(bins: &crate::plots::HistogramBinsData) -> Result<Vec<f64>, Error> {
+    let widths = bins.decade_widths().ok_or_else(|| {
+        Error::Data("histogram: transformed rates require supplied decade widths".into())
+    })?;
+    crate::data::source::collect_source((0..widths.len()).map(|row| {
+        let value = finite(widths, row, "histogram decade width")?;
+        if value > 0. {
+            Ok(value)
+        } else {
+            Err(Error::Data(
+                format!("histogram: expected positive decade width at bin {row}").into(),
+            ))
+        }
+    }))
+}
+
+fn bin_edges(bins: &[Bin]) -> Result<Vec<f64>, Error> {
+    let first = bins
+        .first()
+        .ok_or_else(|| Error::Data("histogram: at least one bin is required".into()))?;
+    let mut edges = Vec::new();
+    crate::data::source::reserve_source(&mut edges, bins.len() + 1)?;
+    edges.push(first.lower);
+    for (slot, bin) in bins.iter().enumerate() {
+        crate::operation::check()?;
+        if !bin.lower.is_finite() || !bin.upper.is_finite() || bin.lower >= bin.upper {
+            return Err(Error::Data(
+                format!("histogram: bin {slot} must have finite increasing edges").into(),
+            ));
+        }
+        edges.push(bin.upper);
+    }
+    Ok(edges)
 }
 
 #[derive(Debug)]
@@ -775,6 +1015,8 @@ fn project(
 #[derive(Debug)]
 struct PreparedHistogram {
     share: Option<(f64, f64)>,
+    local_total: mass::Total,
+    denominator_total: mass::Total,
     edges: Vec<f64>,
     heights: Vec<f64>,
     contributions: Option<HistogramContributions>,
@@ -796,107 +1038,6 @@ impl HistogramContributions {
         }
         Ok(())
     }
-}
-
-fn prepare_density_curve(
-    chart: &crate::builder::PlotDescription,
-    slots: &[usize],
-    values: &[f64],
-    x_range: (f64, f64),
-    measure: Option<&Measure>,
-    share: Option<(f64, f64)>,
-) -> Result<(Option<Vec<KdePoint>>, Option<f64>), Error> {
-    let HistogramComposite::KdeAndRug(kde) = chart.histogram_composite_spec() else {
-        return Ok((None, None));
-    };
-    let mut actual_bandwidth = None;
-    let mut curve = match kde {
-        HistogramKde::Internal if share.is_some_and(|(mass, _)| mass == 0.) => {
-            let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
-            crate::data::source::collect_source(
-                grid.into_iter().map(|x| Ok(KdePoint { x, y: 0. })),
-            )?
-        }
-        HistogramKde::Internal => {
-            let fit = super::kde::WidthFit::axis(chart, 0);
-            // A zero mass still contributes a row to a bin and to the rug.
-            // Exclude it from both fitting and evaluation, including callbacks.
-            let mut positive;
-            let (sample, weights, rows) = if fit.weighted() {
-                positive = super::kde::DensitySample::new(values.len(), true)?;
-                for (&x, &slot) in values.iter().zip(slots) {
-                    crate::operation::check()?;
-                    positive.include(x, slot, fit.weight(slot)?, fit.bandwidth.custom())?;
-                }
-                (
-                    positive.values.as_slice(),
-                    positive.weights.as_deref(),
-                    positive.callback_slots.as_slice(),
-                )
-            } else {
-                (values, None, slots)
-            };
-            let (_, bandwidth) = fit
-                .estimate(sample, weights, rows.iter().copied())
-                .map_err(|error| error.with_prefix("histogram KDE"))?;
-            actual_bandwidth = Some(bandwidth);
-            let grid = super::kde::grid::resolved_grid(
-                std::iter::once((sample, bandwidth)),
-                x_range.0,
-                x_range.1,
-                chart.density_kernel_spec(),
-                KDE_GRID_POINTS,
-            )
-            .map_err(|error| error.with_prefix("histogram KDE"))?;
-            let densities = crate::stats::distribution::probability::Distribution {
-                weights,
-                share,
-                ..Default::default()
-            }
-            .evaluate(sample, &grid, bandwidth, chart.density_kernel_spec())
-            .map_err(|error| error.with_prefix("histogram KDE"))?
-            .density;
-            let mut curve = Vec::new();
-            crate::data::source::reserve_source(&mut curve, grid.len())?;
-
-            curve.extend(
-                grid.into_iter()
-                    .zip(densities)
-                    .map(|(x, y)| KdePoint { x, y }),
-            );
-            curve
-        }
-        HistogramKde::Precomputed { x, y } => {
-            let (x, y) = measure::author_curve(x, y, measure, false)?;
-            crate::geometry::validate_kde(&x, &y, x_range)?;
-            supplied_curve(&x, &y)?
-        }
-    };
-    if chart.per_decade() {
-        for point in &mut curve {
-            crate::operation::check()?;
-            point.y = if point.y < 1. {
-                point.y * std::f64::consts::LN_10 * point.x
-            } else {
-                point.y * point.x * std::f64::consts::LN_10
-            };
-            if !point.y.is_finite() {
-                return Err(Error::Data(
-                    "histogram: KDE per decade exceeds finite range".into(),
-                ));
-            }
-        }
-    }
-    Ok((Some(curve), actual_bandwidth))
-}
-
-fn supplied_curve(x: &NumericValues, y: &NumericValues) -> Result<Vec<KdePoint>, Error> {
-    crate::data::source::collect_source((0..x.len()).map(|row| {
-        Ok(KdePoint {
-            x: finite(x, row, "histogram KDE finite x")?,
-            y: finite(y, row, "histogram KDE density")?,
-        })
-    }))
 }
 
 fn supplied_bins(input: &crate::plots::HistogramBinsData) -> Result<Vec<Bin>, Error> {
@@ -1321,7 +1462,9 @@ fn finish_histogram(
 ) -> Result<PreparedHistogram, Error> {
     let ReducedBins { mut mass, members } =
         reduce_bins(values, weights, &edges, closure, explicit, capture)?;
+    let local_total = mass.total.clone();
     let share = mass.normalize(pool)?;
+    let denominator_total = mass.total.clone();
     if !mass.has_mass() && !matches!(stat, HistogramStat::Count | HistogramStat::Frequency) {
         return Err(Error::Data(
             "histogram: normalization requires positive mass inside the bin edges".into(),
@@ -1346,6 +1489,8 @@ fn finish_histogram(
     let contributions = members.map(|members| HistogramContributions { mass, members });
     Ok(PreparedHistogram {
         share,
+        local_total,
+        denominator_total,
         edges,
         heights,
         contributions,

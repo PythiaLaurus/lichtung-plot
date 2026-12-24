@@ -330,8 +330,10 @@ quartiles. Violin and sample raincloud profiles expose units on `coordinate`,
 `density` and `bandwidth`; normalized widths and strip positions are
 dimensionless. Supplied bins, kernel-density nodes and raincloud geometry are
 reused without fitting, and a supplied curve has no inferred bandwidth. Compare
-`plot.get_geometry()` with the converted histogram's `result.geometry` or the
-raincloud's `plot.stat_result()`.
+`plot.get_geometry()` with the converted histogram's `result.geometry` (without
+an overlay) or the raincloud's `plot.stat_result()`. If the histogram result
+has a KDE overlay, its geometry holds the displayed curve; rebuild raw supplied
+geometry from its bins and `kde_raw` columns.
 
 #### Showing a distance with a scale bar
 

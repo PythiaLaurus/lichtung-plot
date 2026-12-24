@@ -1,5 +1,9 @@
 use super::{aligned, dimension, finite};
-use crate::{plots::HistogramKde, stats::HistogramStat, Error, NumericValues};
+use crate::{
+    plots::{HistogramKde, KdeOverlay},
+    stats::HistogramStat,
+    Error, NumericValues,
+};
 
 const MAX_BINS: usize = 1_000_000;
 const MAX_KDE_POINTS: usize = 2_048;
@@ -165,14 +169,28 @@ impl HistogramRugData {
 ///
 /// Each component owns its original columns in its own alignment domain.
 /// Scientific validation occurs at preparation; no component is estimated,
-/// normalized or borrowed from another domain.
-#[derive(Debug, Clone, PartialEq)]
+/// normalized or borrowed from another domain. Geometry returned from a result
+/// with a KDE overlay carries the displayed curve and is rejected as direct
+/// supplied geometry; reconstruct a fresh geometry from the bins and the
+/// result's raw KDE columns.
+#[derive(Debug, Clone)]
 pub struct HistogramGeometry {
     bins: HistogramBinsData,
     kde: Option<HistogramKde>,
     rug: Option<HistogramRugData>,
     value_dimension: Option<String>,
     height_dimension: Option<String>,
+    overlay_curve: Option<KdeOverlay>,
+}
+
+impl PartialEq for HistogramGeometry {
+    fn eq(&self, other: &Self) -> bool {
+        self.bins == other.bins
+            && self.kde == other.kde
+            && self.rug == other.rug
+            && self.value_dimension == other.value_dimension
+            && self.height_dimension == other.height_dimension
+    }
 }
 
 impl HistogramGeometry {
@@ -227,6 +245,7 @@ impl HistogramGeometry {
             rug: None,
             value_dimension: None,
             height_dimension: None,
+            overlay_curve: None,
         }
     }
 
@@ -251,6 +270,26 @@ impl HistogramGeometry {
 
     pub(crate) fn set_kde(&mut self, x: NumericValues, density: NumericValues) {
         self.kde = Some(HistogramKde::Precomputed { x, y: density });
+        self.overlay_curve = None;
+    }
+
+    pub(crate) fn mark_overlay_curve(&mut self, overlay: KdeOverlay) {
+        self.overlay_curve = Some(overlay);
+    }
+
+    /// Reject a returned display geometry whose curve is already scaled or
+    /// derived by a KDE overlay. Callers must rebuild it from raw density.
+    pub(crate) fn validate_resupply(&self) -> Result<(), Error> {
+        if let Some(overlay) = self.overlay_curve {
+            return Err(Error::Data(
+                format!(
+                    "histogram: geometry returned with a scaled {} KDE overlay cannot be re-supplied as a raw density curve; rebuild it from the bins and HistogramResult::kde_raw()",
+                    overlay.name()
+                )
+                .into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Add or replace independently supplied rug segments.
@@ -330,11 +369,16 @@ impl HistogramGeometry {
     }
 
     pub(crate) fn validate(&self) -> Result<(f64, f64), Error> {
+        self.validate_with_overlay(false)
+    }
+
+    pub(crate) fn validate_with_overlay(&self, kde_overlay: bool) -> Result<(f64, f64), Error> {
+        self.validate_resupply()?;
         dimension(self.get_value_dimension(), "histogram value dimension")?;
         dimension(self.get_height_dimension(), "histogram height dimension")?;
         let range = self.bins.validate()?;
         if let Some(kde) = self.get_kde() {
-            if self.bins.stat != HistogramStat::Density {
+            if !kde_overlay && self.bins.stat != HistogramStat::Density {
                 return Err(Error::Data(
                     "histogram: a supplied KDE density curve requires density bin heights".into(),
                 ));

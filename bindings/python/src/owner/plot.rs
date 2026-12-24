@@ -4735,6 +4735,41 @@ owner_api! {
         })
     }
 
+    fn histogram_kde_overlay(slf: &Bound<'_, Self>, mode: Option<&str>) -> PyResult<()> {
+        let overlay = match mode {
+            None => None,
+            Some("match_area") => Some(core::plots::KdeOverlay::MatchArea),
+            Some("expected_bin_mass") => Some(core::plots::KdeOverlay::ExpectedBinMass),
+            Some(_) => {
+                return Err(PyValueError::new_err(
+                    "kde_overlay must be 'match_area' or 'expected_bin_mass'",
+                ))
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Histogram(config) = native else {
+                return Err(PyTypeError::new_err(
+                    "kde_overlay requires a Histogram",
+                ));
+            };
+            let mut config = config;
+            config.native = if let Some(overlay) = overlay {
+                config.native.kde_overlay(overlay)
+            } else {
+                config.native.clear_kde_overlay()
+            };
+            Ok(NativePlot::Histogram(config))
+        })
+    }
+
+    fn get_histogram_kde_overlay(&self) -> PyResult<Option<&'static str>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("kde_overlay requires a Histogram"));
+        };
+        Ok(config.native.get_kde_overlay().map(core::plots::KdeOverlay::name))
+    }
+
     fn kernel(slf: &Bound<'_, Self>, kernel: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
             let (kernel,roots)=values::distribution::kernel(kernel)?;

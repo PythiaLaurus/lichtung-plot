@@ -5,7 +5,8 @@ use crate::data::source::reserve_source;
 use crate::numeric::binary::{signed_ratio, units, BinarySum};
 use crate::stats::{DensityBoundary, Kernel, SupportNorm};
 use crate::{Error, Result};
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint};
+use num_rational::BigRational;
 use std::f64::consts::{PI, SQRT_2};
 
 /// The actual probability curve and optional cumulative mass on the same grid.
@@ -237,6 +238,7 @@ impl Distribution<'_> {
         range: (f64, f64),
         h: f64,
         kernel: &Evaluator,
+        exact: bool,
     ) -> Result<(Vec<Component>, MixtureMass, bool)> {
         let reflect = self.boundary == DensityBoundary::Reflect;
         let finite = reflect || self.norm == SupportNorm::WithinSupport;
@@ -248,7 +250,7 @@ impl Distribution<'_> {
                 .checked_mul(if reflect { 3 } else { 1 })
                 .ok_or_else(|| Error::Data("density: too many reflected samples".into()))?,
         )?;
-        let mut mass = MixtureSum::new(self.weights.is_some());
+        let mut mass = MixtureSum::new(self.weights.is_some() || exact);
         let width = standardized(range.1, range.0, h);
         for (i, &sample) in samples.iter().enumerate() {
             crate::operation::check()?;
@@ -303,6 +305,63 @@ impl Distribution<'_> {
     ) -> Result<Evaluation> {
         self.evaluate_fitted(samples, grid, h, &Evaluator::prepare(kernel)?)
     }
+
+    /// Conditional probability mass in each ordered finite interval, without
+    /// applying a population share. The same components and normalizer as the
+    /// evaluated curves are used; zero-mass intervals retain exact short-width
+    /// behavior through `probability`.
+    pub(crate) fn interval_masses(
+        self,
+        samples: &[f64],
+        edges: &[f64],
+        h: f64,
+        kernel: &Kernel,
+    ) -> Result<Vec<BigRational>> {
+        if edges.len() < 2 {
+            return Err(Error::Data(
+                "density: interval masses require at least two edges".into(),
+            ));
+        }
+        if !edges.iter().all(|v| v.is_finite()) || edges.windows(2).any(|p| p[0] >= p[1]) {
+            return Err(Error::Data(
+                "density: interval edges must be finite and strictly increasing".into(),
+            ));
+        }
+        let evaluator = Evaluator::prepare(kernel)?;
+        let range = (edges[0], edges[edges.len() - 1]);
+        let (components, mass, _) = self.components(samples, range, h, &evaluator, true)?;
+        let denominator = mass
+            .exact
+            .as_ref()
+            .filter(|value| value.bits() > 0)
+            .ok_or_else(|| Error::Data("density: invalid interval mass denominator".into()))?;
+        let mut values = Vec::new();
+        reserve_source(&mut values, edges.len() - 1)?;
+        for pair in edges.windows(2) {
+            crate::operation::check()?;
+            let (a, b) = (pair[0], pair[1]);
+            let width = standardized(b, a, h);
+            let mut sum = MixtureSum::new(true);
+            for component in &components {
+                let left = component.coordinate(a, h);
+                let right = component.coordinate(b, h);
+                let area = probability(&evaluator, left, right, width, component.image.is_some())?;
+                if !area.is_finite() || area < 0. {
+                    return Err(Error::Data("density: invalid interval mass".into()));
+                }
+                sum.add(component.weight, area);
+            }
+            let numerator = sum
+                .finish()
+                .exact
+                .ok_or_else(|| Error::Data("density: invalid interval mass numerator".into()))?;
+            values.push(BigRational::new(
+                BigInt::from(numerator),
+                BigInt::from(denominator.clone()),
+            ));
+        }
+        Ok(values)
+    }
     pub(crate) fn evaluate_fitted(
         self,
         samples: &[f64],
@@ -325,7 +384,7 @@ impl Distribution<'_> {
         #[cfg(test)]
         super::KDE_CALLS.with(|count| count.set(count.get() + 1));
         let range = self.support.unwrap_or((grid[0], grid[grid.len() - 1]));
-        let (mut components, mass, finite) = self.components(samples, range, h, kernel)?;
+        let (mut components, mass, finite) = self.components(samples, range, h, kernel, false)?;
         let normalizer = kernel.normalizer();
         let mut density = Vec::new();
         reserve_source(&mut density, grid.len())?;
